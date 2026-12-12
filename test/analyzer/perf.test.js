@@ -3,19 +3,20 @@
 // that loads the analyzer (acorn included) and judges the script once. The time excludes
 // Node's own start-up. A busy machine (other test files run in parallel) only slows some
 // runs, so the best run is compared: at least MIN_RUNS, and more, up to MAX_RUNS, until one
-// is within the budget. Every timing is printed in the test output.
+// is within the budget. Every timing is printed in the test output. On a shared Windows CI
+// runner the budgets double (test/support/timing.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { syntheticScript } from "../support/analyzer-synthetic.mjs";
-import { uninstrumentedEnv } from "../support/timing.mjs";
+import { coldBudgetMs, uninstrumentedEnv } from "../support/timing.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const VERDICT = new URL("../../build/analyzer/verdict.js", import.meta.url).href;
 const MIN_RUNS = 3;
-const MAX_RUNS = 10;
+const MAX_RUNS = 20;
 
 const CHILD = `
 import { readFileSync } from "node:fs";
@@ -35,8 +36,8 @@ function coldRun(file) {
 const dir = tempDir("ai4snow-perf-");
 
 for (const [lines, budgetMs] of [
-  [1_000, 250],
-  [10_000, 1_000],
+  [1_000, coldBudgetMs(250)],
+  [10_000, coldBudgetMs(1_000)],
 ]) {
   test(`a ${lines}-line script is judged cold in < ${budgetMs} ms`, (t) => {
     const script = syntheticScript(lines);

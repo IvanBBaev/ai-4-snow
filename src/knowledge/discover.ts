@@ -1,0 +1,34 @@
+// Builds (or rebuilds) an instance's knowledge base in one signed-in session.
+
+import type { InstanceProfile } from "../config.js";
+import { withExecutor, type FailureKind } from "../runner.js";
+import type { FetchLike } from "../session.js";
+import { extract, ExtractError } from "./extract.js";
+import { knowledgeDir, writeKnowledge, type KnowledgeMeta } from "./store.js";
+
+export type DiscoverResult =
+  | { ok: true; dir: string; meta: KnowledgeMeta }
+  | { ok: false; failure: FailureKind | "extract"; message: string };
+
+const DISCOVER_TIMEOUT_MS = 30 * 60_000;
+
+export async function discover(
+  profile: InstanceProfile,
+  progress: (line: string) => void = () => undefined,
+  fetchImpl?: FetchLike,
+): Promise<DiscoverResult> {
+  const started = Date.now();
+  const outcome = await withExecutor(profile, { timeoutMs: DISCOVER_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}) }, async (executor) => {
+    try {
+      return { extracted: await extract(executor, progress) };
+    } catch (error) {
+      if (error instanceof ExtractError) return { error: error.message };
+      throw error;
+    }
+  });
+  if (!outcome.ok) return { ok: false, failure: outcome.failure, message: outcome.message };
+  if ("error" in outcome.value) return { ok: false, failure: "extract", message: outcome.value.error ?? "" };
+  const host = new URL(profile.baseUrl).host;
+  const meta = writeKnowledge(profile.name, host, outcome.value.extracted, Date.now() - started);
+  return { ok: true, dir: knowledgeDir(profile.name), meta };
+}

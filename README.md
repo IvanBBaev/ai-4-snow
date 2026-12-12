@@ -88,6 +88,7 @@ with its line number.
 | `--timeout <seconds>` | Default 300 |
 | `--allow-protected` | Required for protected instances |
 | `--no-history` | Skip the local history file |
+| `--no-discover` | Do not build the instance knowledge on first use |
 
 Exit codes: `0` ok · `1` the script failed · `2` the script did not run (auth, CSRF,
 network, timeout) · `64` usage or configuration.
@@ -95,6 +96,27 @@ network, timeout) · `64` usage or configuration.
 Every run is appended to `~/.config/ai-4-snow/history/<instance>.jsonl` (script, options,
 result; never credentials). The instance also records each run in
 `sys_script_execution_history`.
+
+## Instance knowledge
+
+On first use of an instance (`run` or `probe`), ai-4-snow documents it into
+`~/.config/ai-4-snow/knowledge/<instance>/`: all tables with their hierarchy, every
+dictionary field (type, reference target, flags), choice values, reference relations,
+application scopes (with their JavaScript level), active plugins, and an index of the
+code — script includes, business rules, client scripts, UI actions, scripted REST APIs,
+flows, relationships. Metadata only: no business records. Protected instances are only
+scanned on an explicit `discover --allow-protected`.
+
+```sh
+ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
+ai-4-snow kb status -i dev
+ai-4-snow kb table x_app_ticket -i dev    # fields incl. inherited, choices, refs in/out, code
+ai-4-snow kb search "work order" -i dev
+```
+
+The files are TSV with a header row (`INDEX.md` describes them), so agents can also
+`grep` them directly. A large instance (11k tables, 285k fields) takes about two
+minutes and ~40 MB.
 
 ## Using it from an AI agent
 

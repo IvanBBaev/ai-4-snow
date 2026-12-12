@@ -19,7 +19,11 @@ import {
   setDefaultInstance,
 } from "./config.js";
 import { recordRun } from "./history.js";
+import { discover } from "./knowledge/discover.js";
+import { knowledgeDir, readMeta } from "./knowledge/store.js";
+import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { probe, runScript } from "./runner.js";
+import type { InstanceProfile } from "./config.js";
 
 const HELP = `ai-4-snow — run background scripts on ServiceNow instances
 
@@ -32,6 +36,14 @@ Usage:
   ai-4-snow use <name>               Make <name> the default instance
   ai-4-snow guide                    Print the guide for AI agents (Copilot, Claude, …)
 
+Instance knowledge (metadata, built automatically on first use of an instance):
+  ai-4-snow discover [-i name]       (Re)build the knowledge base of the instance
+  ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
+  ai-4-snow kb table <table> [-i name]
+                                     Table with inherited fields, choices, references, code
+  ai-4-snow kb search <term> [-i name]
+                                     Tables and fields whose name or label contains <term>
+
 Run options:
   -i, --instance <name>   Instance to use (default: the one set with "use")
   --scope <sys_id>        Application scope sys_id (default: global)
@@ -40,6 +52,7 @@ Run options:
   --timeout <seconds>     Give up waiting after this long (default 300)
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --no-history            Do not append the run to the local history
+  --no-discover           Do not build the knowledge base on first use
 
 The script runs inside a function: "return" a JSON-serialisable value to get it
 back as "result". Thrown errors come back as "error" with the line number.
@@ -85,6 +98,26 @@ function listInstances(): number {
   return EXIT.ok;
 }
 
+async function buildKnowledge(profile: InstanceProfile): Promise<Record<string, unknown>> {
+  process.stderr.write(`ai-4-snow: building knowledge for "${profile.name}"…\n`);
+  const result = await discover(profile, (line) => process.stderr.write(`  ${line}\r`));
+  process.stderr.write("\n");
+  if (!result.ok) return { ok: false, failure: result.failure, message: result.message };
+  return { ok: true, dir: result.dir, discoveredAt: result.meta.discoveredAt, build: result.meta.info.build, durationMs: result.meta.durationMs, counts: result.meta.counts, warnings: result.meta.warnings };
+}
+
+/**
+ * On first use of an instance, build its knowledge base before the command runs.
+ * Protected instances are never scanned implicitly: they get a hint instead.
+ */
+async function ensureKnowledge(profile: InstanceProfile, skip: boolean): Promise<Record<string, unknown> | undefined> {
+  if (skip || readMeta(profile.name)) return undefined;
+  if (profile.protected) {
+    return { status: "missing", hint: `ai-4-snow discover -i ${profile.name} --allow-protected` };
+  }
+  return { status: "built", ...(await buildKnowledge(profile)) };
+}
+
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -97,6 +130,7 @@ async function main(argv: string[]): Promise<number> {
       timeout: { type: "string" },
       "allow-protected": { type: "boolean" },
       "no-history": { type: "boolean" },
+      "no-discover": { type: "boolean" },
       host: { type: "string" },
       user: { type: "string" },
       protected: { type: "boolean" },
@@ -139,8 +173,41 @@ async function main(argv: string[]): Promise<number> {
     case "probe": {
       const profile = loadInstance(resolveInstanceName(values.instance));
       const result = await probe(profile);
-      print({ host: new URL(profile.baseUrl).host, ...result });
+      const knowledge = result.ok ? await ensureKnowledge(profile, Boolean(values["no-discover"])) : undefined;
+      print({ host: new URL(profile.baseUrl).host, ...result, ...(knowledge ? { knowledge } : {}) });
       return result.ok ? EXIT.ok : EXIT.channel;
+    }
+
+    case "discover": {
+      const profile = loadInstance(resolveInstanceName(values.instance));
+      if (profile.protected && !values["allow-protected"]) {
+        return fail(`instance "${profile.name}" is protected; pass --allow-protected to scan it`);
+      }
+      const result = await buildKnowledge(profile);
+      print({ instance: profile.name, host: new URL(profile.baseUrl).host, ...result });
+      return result.ok ? EXIT.ok : EXIT.channel;
+    }
+
+    case "kb": {
+      const [sub, arg] = rest;
+      const name = resolveInstanceName(values.instance);
+      const meta = readMeta(name);
+      if (sub === "status") {
+        print(meta ? { instance: name, dir: knowledgeDir(name), discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts, warnings: meta.warnings } : { instance: name, status: "missing", hint: `ai-4-snow discover -i ${name}` });
+        return EXIT.ok;
+      }
+      if (!meta) return fail(`no knowledge for "${name}" yet; run: ai-4-snow discover -i ${name}`);
+      if (sub === "table" && arg) {
+        const view = tableView(loadKnowledge(name), arg);
+        if (!view) return fail(`table "${arg}" not found in the knowledge of "${name}" (try: ai-4-snow kb search ${arg})`);
+        process.stdout.write(view);
+        return EXIT.ok;
+      }
+      if (sub === "search" && arg) {
+        process.stdout.write(search(loadKnowledge(name), arg));
+        return EXIT.ok;
+      }
+      return fail("usage: kb status | kb table <table> | kb search <term>  [-i name]");
     }
 
     case "run": {
@@ -161,8 +228,9 @@ async function main(argv: string[]): Promise<number> {
         raw: Boolean(values.raw),
         timeoutMs: timeoutSec * 1000,
       };
+      const knowledge = await ensureKnowledge(profile, Boolean(values["no-discover"]));
       const result = await runScript(profile, script, options);
-      const output: Record<string, unknown> = { host: new URL(profile.baseUrl).host, ...result };
+      const output: Record<string, unknown> = { host: new URL(profile.baseUrl).host, ...result, ...(knowledge ? { knowledge } : {}) };
       if (!values["no-history"]) output.historyFile = recordRun(script, options, result);
       print(output);
       if (result.ok) return EXIT.ok;

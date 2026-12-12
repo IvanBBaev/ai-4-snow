@@ -14,10 +14,18 @@ on the instance. It works from any agent that can run a terminal command
 
 1. Pick the instance: `ai-4-snow instances` lists them (`name`, `host`, `protected`,
    `ready`, `default`). Always pass `-i <name>` explicitly; never guess.
-2. Write the script to a file (e.g. `query.js`) — avoids shell-quoting problems on
+2. Look up the schema in the instance knowledge **before** writing the script — never
+   guess table or field names (custom and scoped apps differ per instance):
+   - `ai-4-snow kb search "<words>" -i <name>` — tables and fields by name or label
+   - `ai-4-snow kb table <table> -i <name>` — every field incl. inherited ones, types,
+     reference targets, choice values, tables that reference it, business rules /
+     client scripts / UI actions on it
+   - For anything else, `grep` the TSV files in the folder `ai-4-snow kb status`
+     prints (`INDEX.md` there lists the files and columns).
+3. Write the script to a file (e.g. `query.js`) — avoids shell-quoting problems on
    every OS. Prefer read-only scripts.
-3. Run it: `ai-4-snow run query.js -i <name>`
-4. Read the JSON. On `"failure": "script"` fix the script using `error.message` /
+4. Run it: `ai-4-snow run query.js -i <name>`
+5. Read the JSON. On `"failure": "script"` fix the script using `error.message` /
    `error.line` and run again. On any other failure, stop and report `message`.
 
 ## The script contract
@@ -54,6 +62,19 @@ Rules for the script:
   Run writes with `--rollback`.
 - Never print or return passwords, tokens or other credentials.
 
+## Instance knowledge
+
+The first `run` or `probe` on an instance builds its knowledge base automatically
+(metadata only, no business records; ~2 minutes on a large instance) and reports it
+under `knowledge` in the output. Protected instances are never scanned implicitly —
+the output then carries a `knowledge.hint`. Rebuild after an upgrade or after large
+configuration changes with `ai-4-snow discover -i <name>`; `kb status` shows when it
+was built and for which build tag. The knowledge reflects the instance at that time:
+when a field is missing from it, check the live instance before concluding it does not exist.
+
+Scopes in `scopes.tsv` carry `js_level`: scoped apps with `es_latest` accept modern
+syntax when the script runs with `--scope`; the global scope is ES5.
+
 ## Command reference
 
 ```
@@ -64,12 +85,19 @@ ai-4-snow instances              # configured instances (no secrets)
 ai-4-snow add <name> --host <host> --user <user> [--protected]
 ai-4-snow use <name>             # set the default instance
 ai-4-snow guide                  # print this guide
+ai-4-snow discover -i <name>     # (re)build the instance knowledge
+ai-4-snow kb status -i <name>    # knowledge folder, build tag, counts
+ai-4-snow kb table <table> -i <name>
+ai-4-snow kb search <term> -i <name>
 ```
+
+`kb table` and `kb search` print Markdown, not JSON.
 
 - `--scope` takes an application scope **sys_id** (default `global`).
 - `--allow-protected` is needed for instances marked protected (production,
   customer). Only pass it when the user explicitly named that instance for the task.
 - `--raw` posts the script without the wrapper (no `result` / `error`, only `logs`).
+- `--no-discover` skips the automatic knowledge build on first use.
 
 ## Output
 

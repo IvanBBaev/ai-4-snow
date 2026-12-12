@@ -1,0 +1,158 @@
+// Read-side views over a stored knowledge base, rendered as compact Markdown
+// for agents: one table with everything it inherits, and a name/label search.
+
+import { readTsv, type Row } from "./store.js";
+
+const MAX_CHOICES_PER_FIELD = 20;
+const MAX_LIST = 40;
+
+export interface Knowledge {
+  tables: Map<string, Row>;
+  fieldsByTable: Map<string, Row[]>;
+  choices: Map<string, Row[]>;
+  relations: Row[];
+  children: Map<string, string[]>;
+  code: Record<string, Row[]>;
+}
+
+function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
+  const map = new Map<string, Row[]>();
+  for (const row of rows) {
+    const k = key(row);
+    const list = map.get(k);
+    if (list) list.push(row);
+    else map.set(k, [row]);
+  }
+  return map;
+}
+
+export function loadKnowledge(instance: string): Knowledge {
+  const tables = new Map(readTsv(instance, "tables").map((row) => [row.name ?? "", row]));
+  const children = new Map<string, string[]>();
+  for (const row of tables.values()) {
+    if (!row.parent) continue;
+    const list = children.get(row.parent);
+    if (list) list.push(row.name ?? "");
+    else children.set(row.parent, [row.name ?? ""]);
+  }
+  return {
+    tables,
+    fieldsByTable: groupBy(readTsv(instance, "fields"), (row) => row.table ?? ""),
+    choices: groupBy(readTsv(instance, "choices"), (row) => `${row.table}.${row.field}`),
+    relations: readTsv(instance, "relations"),
+    children,
+    code: {
+      business_rules: readTsv(instance, "business_rules"),
+      client_scripts: readTsv(instance, "client_scripts"),
+      ui_actions: readTsv(instance, "ui_actions"),
+    },
+  };
+}
+
+/** The table itself, then its parent, up to the root. */
+export function ancestry(kb: Knowledge, table: string): string[] {
+  const chain: string[] = [];
+  let current: string | undefined = table;
+  while (current && !chain.includes(current) && kb.tables.has(current)) {
+    chain.push(current);
+    current = kb.tables.get(current)?.parent || undefined;
+  }
+  return chain;
+}
+
+const cell = (value: string | undefined): string => (value ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+
+function capped(items: string[], max = MAX_LIST): string {
+  return items.length > max ? `${items.slice(0, max).join(", ")}, … (+${items.length - max})` : items.join(", ");
+}
+
+export function tableView(kb: Knowledge, name: string): string | undefined {
+  const table = kb.tables.get(name);
+  if (!table) return undefined;
+  const chain = ancestry(kb, name);
+  const lines: string[] = [];
+  lines.push(`# ${name} — ${table.label}`);
+  lines.push(
+    `scope: ${table.scope || "global"} · extends: ${chain.length > 1 ? chain.slice(1).join(" → ") : "(none)"} · extendable: ${table.extendable === "true" ? "yes" : "no"}`,
+  );
+  const kids = (kb.children.get(name) ?? []).sort();
+  if (kids.length) lines.push(`children (${kids.length}): ${capped(kids)}`);
+
+  // Closest definition of each field wins (a child may redefine a parent's field).
+  const seen = new Set<string>();
+  const withChoices: Array<{ field: string; values: Row[] }> = [];
+  lines.push("", "## Fields", "", "| field | label | type | reference | flags | defined on |", "|---|---|---|---|---|---|");
+  for (const owner of chain) {
+    const fields = [...(kb.fieldsByTable.get(owner) ?? [])].sort((a, b) => (a.field ?? "").localeCompare(b.field ?? ""));
+    for (const f of fields) {
+      const field = f.field ?? "";
+      if (seen.has(field)) continue;
+      seen.add(field);
+      const flags = [
+        f.mandatory === "true" ? "mandatory" : "",
+        f.read_only === "true" ? "read-only" : "",
+        f.display === "true" ? "display" : "",
+        f.active === "false" ? "inactive" : "",
+      ].filter(Boolean).join(" ");
+      lines.push(`| ${field} | ${cell(f.label)} | ${f.type} | ${f.reference ?? ""} | ${flags} | ${owner === name ? "" : owner} |`);
+      for (const source of chain) {
+        const values = kb.choices.get(`${source}.${field}`);
+        if (values?.length) {
+          withChoices.push({ field, values });
+          break;
+        }
+      }
+    }
+  }
+
+  if (withChoices.length) {
+    lines.push("", "## Choices", "");
+    for (const { field, values } of withChoices) {
+      const shown = values.slice(0, MAX_CHOICES_PER_FIELD).map((c) => `${c.value}=${c.label}`);
+      const more = values.length > MAX_CHOICES_PER_FIELD ? ` … (+${values.length - MAX_CHOICES_PER_FIELD})` : "";
+      lines.push(`- ${field}: ${shown.join(", ")}${more}`);
+    }
+  }
+
+  const targets = new Set(chain);
+  const incoming = kb.relations.filter((r) => targets.has(r.target ?? "")).map((r) => `${r.table}.${r.field}${r.target === name ? "" : ` (→${r.target})`}`);
+  if (incoming.length) lines.push("", `## Referenced by (${incoming.length})`, "", capped(incoming.sort()));
+
+  const onTable = (rows: Row[] | undefined): Row[] => (rows ?? []).filter((r) => targets.has(r.table ?? ""));
+  const brs = onTable(kb.code.business_rules);
+  if (brs.length) {
+    lines.push("", `## Business rules (${brs.length}, incl. parents)`, "");
+    for (const r of brs.slice(0, MAX_LIST)) {
+      const ops = ["insert", "update", "delete", "query"].filter((op) => r[op] === "true").join("/");
+      lines.push(`- ${r.when} ${r.order} ${r.name} [${ops}]${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.scope} · ${r.sys_id}`);
+    }
+    if (brs.length > MAX_LIST) lines.push(`- … (+${brs.length - MAX_LIST})`);
+  }
+  const cs = onTable(kb.code.client_scripts);
+  if (cs.length) {
+    lines.push("", `## Client scripts (${cs.length})`, "");
+    for (const r of cs.slice(0, MAX_LIST)) lines.push(`- ${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`);
+    if (cs.length > MAX_LIST) lines.push(`- … (+${cs.length - MAX_LIST})`);
+  }
+  const ua = onTable(kb.code.ui_actions);
+  if (ua.length) {
+    lines.push("", `## UI actions (${ua.length})`, "");
+    lines.push(capped(ua.map((r) => `${r.name}${r.active === "true" ? "" : " (inactive)"}`)));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function search(kb: Knowledge, term: string): string {
+  const needle = term.toLowerCase();
+  const hit = (...values: Array<string | undefined>): boolean => values.some((v) => (v ?? "").toLowerCase().includes(needle));
+  const tables = [...kb.tables.values()].filter((t) => hit(t.name, t.label));
+  const fields: Row[] = [];
+  for (const rows of kb.fieldsByTable.values()) for (const f of rows) if (hit(f.field, f.label)) fields.push(f);
+  const lines = [`# "${term}"`, "", `## Tables (${tables.length})`, ""];
+  for (const t of tables.slice(0, MAX_LIST)) lines.push(`- ${t.name} — ${t.label}${t.parent ? ` (extends ${t.parent})` : ""} · ${t.scope}`);
+  if (tables.length > MAX_LIST) lines.push(`- … (+${tables.length - MAX_LIST})`);
+  lines.push("", `## Fields (${fields.length})`, "");
+  for (const f of fields.slice(0, MAX_LIST * 2)) lines.push(`- ${f.table}.${f.field} — ${f.label} · ${f.type}${f.reference ? `→${f.reference}` : ""}`);
+  if (fields.length > MAX_LIST * 2) lines.push(`- … (+${fields.length - MAX_LIST * 2})`);
+  return `${lines.join("\n")}\n`;
+}

@@ -277,8 +277,20 @@ function safeReaddir(dir: string): string[] {
 }
 
 /** Meta of the current build (or of `build`, resolved earlier in the same command). */
-export function readMeta(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): KnowledgeMeta | undefined {
-  if (!build) return undefined;
+export function readMeta(instance: string, home?: string, build?: Snapshot): KnowledgeMeta | undefined {
+  if (build) return readBuildMeta(build);
+  // A concurrent discover may publish newer builds and prune the one just resolved before its
+  // meta.json is read: resolve again rather than report the knowledge as missing.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const current = currentBuild(instance, home);
+    if (!current) return undefined;
+    const meta = readBuildMeta(current);
+    if (meta || existsSync(current.dir)) return meta;
+  }
+  return undefined;
+}
+
+function readBuildMeta(build: Snapshot): KnowledgeMeta | undefined {
   const file = path.join(build.dir, "meta.json");
   if (!existsSync(file)) return undefined;
   try {

@@ -296,13 +296,21 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 ### B-112 — Credential-store spike outcome
 - **Status:** pending OD-12 (spike done; the owner decides)
 - **Decision:** none. The spike recommends zero-dependency OS tools: macOS `security -i` with a
-  base64-wrapped `-X` payload, a Windows DPAPI blob via `powershell.exe -Command -`, Linux
+  base64-wrapped `-X` payload, a Windows DPAPI blob via `powershell.exe -Command -` (spawned
+  without the inherited `PSModulePath`), Linux
   `secret-tool`, and the `.env` profile as the explicit, reported fallback. `@napi-rs/keyring`
   as an optional dependency is the fallback option if Windows latency or PowerShell lockdown
   turns out unacceptable.
-- **Reason:** measured on macOS: 25–40 ms per read; no prompt across Node upgrades, because the
-  ACL trusts `/usr/bin/security`; same-user exposure equal to the native module. The option keeps
-  zero runtime deps and installs from any mirror. Linux, Windows and WSL are still to verify.
+- **Reason:** measured per read:
+  - macOS (local and CI): 17–40 ms, no prompt across Node upgrades, because the ACL trusts
+    `/usr/bin/security`.
+  - Linux (CI): about 10 ms.
+  - Windows (CI): about 0.38 s with pwsh 7.
+  The option's same-user exposure equals the native module's. CI also showed that the native
+  module fails on headless Linux exactly as `secret-tool` does, and refuses secrets of 2560
+  bytes or more on Windows. The option keeps zero runtime deps and installs from any mirror.
+  Still to verify: Windows PowerShell 5.1 DPAPI (it failed in CI under a pwsh 7 parent), the
+  owner's Windows machine, and WSL.
 - **Source:** [spikes/credential-store.md](spikes/credential-store.md); ENG-28, SEC-R-15,
   SEC-R-16.
 

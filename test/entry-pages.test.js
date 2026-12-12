@@ -22,12 +22,32 @@ const APP_TWO = "fedcba9876543210fedcba9876543210";
 const EMAIL = /[\w.+-]+@[\w-]+\.[a-z]{2,}/i;
 
 const table = (sysId, name, label, parent = "", scope = "global") => [sysId, name, label, parent, scope, "1"];
-const field = (tableName, name, label, type = "string", reference = "", scope = "global") => [tableName, name, label, type, reference, "40", "0", "0", "1", "0", scope];
+const field = (tableName, name, label, type = "string", reference = "", scope = "global") => [
+  tableName,
+  name,
+  label,
+  type,
+  reference,
+  "40",
+  "0",
+  "0",
+  "1",
+  "0",
+  scope,
+];
 
 function extracted() {
   const inventory = Array.from({ length: 45 }, (_, i) => table(`t_inv${i}`, `x_acme_inv_t${String(i).padStart(2, "0")}`, `Inventory ${i}`, "", "s_inv"));
   return plausible({
-    info: { instanceName: "acme-dev", build: "glide-xanadu-07-02-2024__patch1-09-25-2024", war: "", timeZone: "UTC", dateFormat: "yyyy-MM-dd", timeFormat: "", discoveredBy: "someone@example.com" },
+    info: {
+      instanceName: "acme-dev",
+      build: "glide-xanadu-07-02-2024__patch1-09-25-2024",
+      war: "",
+      timeZone: "UTC",
+      dateFormat: "yyyy-MM-dd",
+      timeFormat: "",
+      discoveredBy: "someone@example.com",
+    },
     warnings: [],
     datasets: {
       scopes: [
@@ -82,7 +102,27 @@ test("kb page serves the entry pages, rendered together on first use and read fr
   assert.match(index.stdout, /^\[ai4snow\] instance=acme-dev /);
   assert.match(index.stdout, /# Knowledge of acme-dev — start here/);
   const ids = Object.keys(readManifest(pages).pages);
-  for (const id of ["index", "overview", "domains/index", "domains/itsm", "domains/people", "domains/vendor-x_acme", "domains/global-custom", "scopes/index", "scopes/index-custom", "scopes/index-servicenow", "scopes/global", "scopes/x_acme_wo", "scopes/x_acme_inv", "scopes/x_acme_inv.tables", "scopes/sn_itsm_ext", "glossary/index", "glossary/itsm", "glossary/x_acme_wo", "glossary/x_acme_inv"]) {
+  for (const id of [
+    "index",
+    "overview",
+    "domains/index",
+    "domains/itsm",
+    "domains/people",
+    "domains/vendor-x_acme",
+    "domains/global-custom",
+    "scopes/index",
+    "scopes/index-custom",
+    "scopes/index-servicenow",
+    "scopes/global",
+    "scopes/x_acme_wo",
+    "scopes/x_acme_inv",
+    "scopes/x_acme_inv.tables",
+    "scopes/sn_itsm_ext",
+    "glossary/index",
+    "glossary/itsm",
+    "glossary/x_acme_wo",
+    "glossary/x_acme_inv",
+  ]) {
     assert.ok(ids.includes(id), id);
   }
   assert.ok(!ids.some((id) => id.startsWith("domains/cmdb") || id.startsWith("domains/hr")), "a pack without its tables has no page");
@@ -155,7 +195,12 @@ test("scope pages: facts, dependencies, entry points; over 40 tables continue in
 
 test("domain packs: the shipped packs are valid; a pack appears when its tables exist; vendor and global-custom domains are derived", () => {
   assert.ok(DOMAIN_PACKS.some((p) => p.id === "itsm" && p.roots.includes("task")));
-  for (const bad of [[{ id: "index", title: "x", roots: [], core: [], scopes: [], depth: 0 }], [{ id: "a-b", title: "x", roots: [], core: [], scopes: [], depth: 0 }], [{ id: "a", title: "x", roots: [], core: [1], scopes: [], depth: 0 }], [{ id: "a", title: "x", roots: [], core: [], scopes: [], depth: 9 }]]) {
+  for (const bad of [
+    [{ id: "index", title: "x", roots: [], core: [], scopes: [], depth: 0 }],
+    [{ id: "a-b", title: "x", roots: [], core: [], scopes: [], depth: 0 }],
+    [{ id: "a", title: "x", roots: [], core: [1], scopes: [], depth: 0 }],
+    [{ id: "a", title: "x", roots: [], core: [], scopes: [], depth: 9 }],
+  ]) {
     assert.throws(() => validatePacks(bad), /domain packs/);
   }
   const home = tempDir("ai4snow-entry-");
@@ -163,7 +208,10 @@ test("domain packs: the shipped packs are valid; a pack appears when its tables 
   const build = currentBuild(NAME, home);
   const meta = readMeta(NAME, home, build);
   const model = withEntryModel({ instance: NAME, home, build }, meta, (m) => m);
-  assert.deepEqual(model.domains.map((d) => d.id), ["itsm", "people", "vendor-x_acme", "global-custom"]);
+  assert.deepEqual(
+    model.domains.map((d) => d.id),
+    ["itsm", "people", "vendor-x_acme", "global-custom"],
+  );
   const itsm = model.domains[0];
   assert.deepEqual(itsm.core, ["task", "incident"]);
   assert.deepEqual(itsm.tables, ["incident", "task", "wm_order", "x_acme_wo_order"]);
@@ -182,7 +230,10 @@ test("kb pages build: the entry pages and the domain packs' core cards; a second
   for (const id of ["tables/task", "tables/incident", "tables/sys_user", "index"]) assert.ok(ids.includes(id), id);
   assert.ok(!ids.includes("tables/x_acme_wo_order"), "custom applications' cards stay lazy");
   const again = await kb(env, "pages", "build");
-  assert.deepEqual([again.json.rendered, again.json.cached, again.json.entryPages.rendered, again.json.entryPages.cached], [0, 3, 0, first.json.entryPages.pages]);
+  assert.deepEqual(
+    [again.json.rendered, again.json.cached, again.json.entryPages.rendered, again.json.entryPages.cached],
+    [0, 3, 0, first.json.entryPages.pages],
+  );
 });
 
 test("a new build does not carry entry pages forward (their inputs are not tracked); kb page renders them again", async () => {
@@ -234,7 +285,10 @@ test("the core set of the B-309 snapshot builds well within budget, inside every
   assert.ok(built.tables > 10 && built.entryPages.pages > 100, JSON.stringify(built));
   const render = () => withEntryModel(source, meta, (model) => renderEntryPages(source.context, model));
   const pages = render();
-  assert.deepEqual(render().map((p) => p.text), pages.map((p) => p.text));
+  assert.deepEqual(
+    render().map((p) => p.text),
+    pages.map((p) => p.text),
+  );
   for (const page of pages) {
     const type = parsePage(page.text).fields.page_type;
     assert.ok(page.tokens <= TOKEN_BUDGETS[type].hard, `${page.id}: ${page.tokens}`);

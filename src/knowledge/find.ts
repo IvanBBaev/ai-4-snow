@@ -42,7 +42,13 @@ const definesField = (kb: Knowledge, table: string, field: string): boolean =>
 /** The tables and fields to score: all of them, or index.db's candidates holding every word. */
 function candidates(kb: Knowledge, want: string[], kind: FindKind): { tables: Iterable<Row>; fields: Iterable<Row> } {
   if (kb.index) {
-    const tables = kind === "field" ? [] : kb.index.findTables(want).map((name) => kb.tables.get(name)).filter((row): row is Row => row !== undefined);
+    const tables =
+      kind === "field"
+        ? []
+        : kb.index
+            .findTables(want)
+            .map((name) => kb.tables.get(name))
+            .filter((row): row is Row => row !== undefined);
     return { tables, fields: kind === "table" ? [] : kb.index.findFields(want) };
   }
   const all = function* (): Generator<Row> {
@@ -115,7 +121,9 @@ export function find(kb: Knowledge, query: string, options: FindOptions = {}, in
   }
 
   const shown = tables.slice(0, limit);
-  const lines = [`# find "${query}" — ${shown.length} of ${tables.length} table(s)${tables.length > shown.length ? " (refine with more words or --kind)" : ""}`];
+  const lines = [
+    `# find "${query}" — ${shown.length} of ${tables.length} table(s)${tables.length > shown.length ? " (refine with more words or --kind)" : ""}`,
+  ];
   shown.forEach(({ name, row }, i) => {
     const parent = row.parent ? ` · extends ${row.parent}` : "";
     const scope = row.scope && row.scope !== "global" ? ` · ${row.scope}` : "";

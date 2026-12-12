@@ -4,7 +4,25 @@
 // unknown field is dropped, which widens the query; the drop is recorded in `invalid`.
 
 // Longest first, so "NOT IN" wins over "IN" and ">=" over ">".
-const OPERATORS = ["ISNOTEMPTY", "ISEMPTY", "ANYTHING", "NOT IN", "NOT LIKE", "NOTLIKE", "STARTSWITH", "ENDSWITH", "BETWEEN", "LIKE", "IN", "!=", ">=", "<=", "=", ">", "<"];
+const OPERATORS = [
+  "ISNOTEMPTY",
+  "ISEMPTY",
+  "ANYTHING",
+  "NOT IN",
+  "NOT LIKE",
+  "NOTLIKE",
+  "STARTSWITH",
+  "ENDSWITH",
+  "BETWEEN",
+  "LIKE",
+  "IN",
+  "!=",
+  ">=",
+  "<=",
+  "=",
+  ">",
+  "<",
+];
 const NO_VALUE = new Set(["ISNOTEMPTY", "ISEMPTY", "ANYTHING"]);
 const ALIASES = { "==": "=", "<>": "!=", CONTAINS: "LIKE", "DOES NOT CONTAIN": "NOT LIKE", NOTLIKE: "NOT LIKE" };
 const NUMERIC = /^-?\d+(\.\d+)?$/;
@@ -89,14 +107,16 @@ export class Query {
 
   /** Rows of `table` that match, sorted. Terms on unknown fields are dropped (and recorded). */
   run(db, table) {
-    const groups = this.groups
-      .map((clauses) =>
-        clauses
-          .map((clause) => clause.filter((term) => this.known(db, table, term)))
-          .filter((clause) => clause.length > 0),
-      );
+    const groups = this.groups.map((clauses) =>
+      clauses.map((clause) => clause.filter((term) => this.known(db, table, term))).filter((clause) => clause.length > 0),
+    );
     const rows = db.rows(table).filter((row) => groups.some((clauses) => clauses.every((clause) => clause.some((term) => matches(db, table, row, term)))));
-    return sortRows(db, table, rows, this.order.filter((o) => db.walk(table, undefined, o.field)));
+    return sortRows(
+      db,
+      table,
+      rows,
+      this.order.filter((o) => db.walk(table, undefined, o.field)),
+    );
   }
 
   known(db, table, term) {

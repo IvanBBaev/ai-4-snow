@@ -27,12 +27,20 @@ function entries(model: EntryModel, shard: Shard): Entry[] {
   const add = (label: string, name: string, kind: string, note: string, flagged: boolean): void => {
     const key = normalLabel(label);
     const first = key.charAt(0);
-    out.push({ key: `${key}\u0000${name}`, row: `| ${text(label, 80) || "(no label)"} | ${name} | ${kind} | ${note} |`, flagged, letter: /[a-z]/.test(first) ? first : "#" });
+    out.push({
+      key: `${key}\u0000${name}`,
+      row: `| ${text(label, 80) || "(no label)"} | ${name} | ${kind} | ${note} |`,
+      flagged,
+      letter: /[a-z]/.test(first) ? first : "#",
+    });
   };
   for (const name of shard.tables) {
     const t = kb.tables.get(name) ?? {};
     const others = (model.labels.get(normalLabel(t.label ?? "")) ?? []).filter((other) => other !== name);
-    const notes = [t.parent ? `extends ${ident(t.parent)}` : "", others.length ? `**label shared with ${capped(others.map(ident), SHARED_NAMES)}**` : ""].filter(Boolean);
+    const notes = [
+      t.parent ? `extends ${ident(t.parent)}` : "",
+      others.length ? `**label shared with ${capped(others.map(ident), SHARED_NAMES)}**` : "",
+    ].filter(Boolean);
     const kind = t.kind && t.kind !== "table" ? t.kind : "table";
     add(t.label ?? "", ident(name), kind, notes.join(" — "), others.length > 0);
   }
@@ -48,7 +56,9 @@ function entries(model: EntryModel, shard: Shard): Entry[] {
     }
     for (const f of fields) {
       const same = (byLabel.get(normalLabel(f.label ?? "")) ?? []).filter((other) => other !== f.field).sort(byCodePoint);
-      const notes = [f.reference ? `→${ident(f.reference)}` : "", same.length ? `**same label as ${capped(same.map(ident), SHARED_NAMES)}**` : ""].filter(Boolean);
+      const notes = [f.reference ? `→${ident(f.reference)}` : "", same.length ? `**same label as ${capped(same.map(ident), SHARED_NAMES)}**` : ""].filter(
+        Boolean,
+      );
       add(f.label ?? "", `${ident(table)}.${ident(f.field ?? "")}`, "field", notes.join(" — "), same.length > 0);
     }
   }

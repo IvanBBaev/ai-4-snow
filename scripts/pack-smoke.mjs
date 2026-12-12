@@ -47,7 +47,10 @@ const SHELLS = {
   cmd: { windowsOnly: true, probe: ["cmd.exe", ["/d", "/c", "exit 0"]], run: () => ["cmd.exe", ["/d", "/c", script("cmd")]] },
 };
 
-const required = values.shells?.split(",").map((name) => name.trim()).filter(Boolean);
+const required = values.shells
+  ?.split(",")
+  .map((name) => name.trim())
+  .filter(Boolean);
 for (const name of required ?? []) {
   if (!SHELLS[name]) {
     console.error(`pack smoke: unknown shell "${name}" (known: ${Object.keys(SHELLS).join(", ")})`);

@@ -17,8 +17,7 @@ const run = (script, rules) => {
 };
 
 // A call `name(...)` or `x.name(...)`, by its method name.
-const calleeName = (call) =>
-  call.callee.type === "Identifier" ? call.callee.name : call.callee.property && call.callee.property.name;
+const calleeName = (call) => (call.callee.type === "Identifier" ? call.callee.name : call.callee.property && call.callee.property.name);
 
 // Collects, for every call to `name`, what the walk context says at that call.
 const probe = (script, name, read) => {
@@ -45,8 +44,22 @@ test("one walk serves every rule, in source order, with enter before leave", () 
   });
   run("a(b, `${c}`); d.e(f)", [rule("1"), rule("2")]);
   assert.deepEqual(events, [
-    "1>a", "2>a", "1>b", "2>b", "1>c", "2>c", "1<a:expression", "2<a:expression",
-    "1>d", "2>d", "1>e", "2>e", "1>f", "2>f", "1<e:expression", "2<e:expression",
+    "1>a",
+    "2>a",
+    "1>b",
+    "2>b",
+    "1>c",
+    "2>c",
+    "1<a:expression",
+    "2<a:expression",
+    "1>d",
+    "2>d",
+    "1>e",
+    "2>e",
+    "1>f",
+    "2>f",
+    "1<e:expression",
+    "2<e:expression",
   ]);
 });
 
@@ -93,11 +106,7 @@ test("loop stack: bounds for inclusive, reversed and stepped counters", () => {
   assert.equal(bounds("var i = 0; 100 > i; i += 25").iterations, 4);
   assert.equal(bounds("var i = 0; i < n; i++"), undefined, "a non-literal end has no bounds");
   assert.equal(bounds("var i = 0; i < 10; i--"), undefined, "a loop that never reaches its end has no bounds");
-  assert.equal(
-    probe("for (var i = 0; i < 10; i++) { i = 0; target(); }", "target", (_, ctx) => ctx.loop.bounds)[0],
-    undefined,
-    "the body writes the counter",
-  );
+  assert.equal(probe("for (var i = 0; i < 10; i++) { i = 0; target(); }", "target", (_, ctx) => ctx.loop.bounds)[0], undefined, "the body writes the counter");
   assert.equal(
     probe("for (var i = 0; i < 3; i++) {} for (i = 0; i < 3; i++) { target(); }", "target", (_, ctx) => ctx.loop.bounds.iterations)[0],
     3,
@@ -108,9 +117,7 @@ test("loop stack: bounds for inclusive, reversed and stepped counters", () => {
 test("loop stack: iterator and element drivers", () => {
   const drivers = (script) =>
     probe(script, "target", (_, ctx) => ctx.loops.map((l) => `${l.kind}:${l.driverRole}:${l.driver?.name}:${l.driverMethod ?? ""}`))[0];
-  assert.deepEqual(drivers("var gr = new GlideRecord('incident'); gr.query(); while (gr.next()) { target(); }"), [
-    "while:iterator:gr:next",
-  ]);
+  assert.deepEqual(drivers("var gr = new GlideRecord('incident'); gr.query(); while (gr.next()) { target(); }"), ["while:iterator:gr:next"]);
   assert.deepEqual(drivers("var it = list.iterator(); do { target(); } while (it.hasNext());"), ["do-while:iterator:it:hasNext"]);
   assert.deepEqual(drivers("for (var k in obj) { target(); }"), ["for-in:element:k:"]);
   assert.deepEqual(drivers("for (const v of arr) { target(); }"), ["for-of:element:v:"]);
@@ -134,11 +141,7 @@ test("loop stack: nesting, containment and the once-only parts of a loop head", 
   );
   assert.deepEqual(depth("for (var i = target(); i < target(); target()) {}"), [0, 1, 1], "init runs once");
   assert.deepEqual(depth("for (var k in target()) { target(); }"), [0, 1], "the iterated object is evaluated once");
-  assert.deepEqual(
-    depth("for (var i = 0; i < 2; i++) { arr.forEach(function (x) { target(); }); }"),
-    [1],
-    "a callback written in the loop is contained by it",
-  );
+  assert.deepEqual(depth("for (var i = 0; i < 2; i++) { arr.forEach(function (x) { target(); }); }"), [1], "a callback written in the loop is contained by it");
   const [fnNode] = probe("function f() { for (;;) target(); }", "target", (_, ctx) => ctx.loop.fn.node.type);
   assert.equal(fnNode, "FunctionDeclaration");
 });

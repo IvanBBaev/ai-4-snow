@@ -187,8 +187,7 @@ function decodeEscapes(raw: string): string {
 
 const WORD = /(?:[\p{ID_Continue}$\u200c\u200d]|\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\}))+/gu;
 const WORD_AT = new RegExp(WORD.source, "uy");
-const ASSIGNMENT =
-  /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*(?:new\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(\s*)?/g;
+const ASSIGNMENT = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*(?:new\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(\s*)?/g;
 /** Longest member chain followed; longer chains are untyped receivers. */
 const MAX_CHAIN = 8;
 /** Distinct typed receivers kept per variable; past it the variable is also untyped. */
@@ -230,9 +229,7 @@ export function fallbackFindings(source: Source): Finding[] {
   for (const match of m.matchAll(ASSIGNMENT)) {
     const receivers = variables.get(match[1]!) ?? new Map<string, Receiver>();
     const receiver: Receiver =
-      match[2] === undefined
-        ? { table: null }
-        : { name: stripGlobal(match[2].replace(/\s+/g, "")), table: literalArg(match.index + match[0].length) ?? null };
+      match[2] === undefined ? { table: null } : { name: stripGlobal(match[2].replace(/\s+/g, "")), table: literalArg(match.index + match[0].length) ?? null };
     if (receivers.size < MAX_RECEIVERS) receivers.set(`${receiver.name ?? ""}|${receiver.table ?? ""}`, receiver);
     else receivers.set("|", { table: null });
     variables.set(match[1]!, receivers);
@@ -363,9 +360,7 @@ export function fallbackFindings(source: Source): Finding[] {
         line,
         column,
         snippet: source.snippet(line, column),
-        message:
-          `${h.what}: ${h.effects.join("; or ")}. The script does not parse, so a text scan found this; ` +
-          "fix the syntax for an exact check.",
+        message: `${h.what}: ${h.effects.join("; or ")}. The script does not parse, so a text scan found this; ` + "fix the syntax for an exact check.",
         confidence: "medium",
       };
     });

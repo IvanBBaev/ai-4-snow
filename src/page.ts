@@ -38,11 +38,7 @@ export function decodeHtmlEntities(text: string): string {
     const lower = entity.toLowerCase();
     const named = NAMED_ENTITIES[lower];
     if (named !== undefined) return named;
-    const code = lower.startsWith("#x")
-      ? Number.parseInt(lower.slice(2), 16)
-      : lower.startsWith("#")
-        ? Number.parseInt(lower.slice(1), 10)
-        : Number.NaN;
+    const code = lower.startsWith("#x") ? Number.parseInt(lower.slice(2), 16) : lower.startsWith("#") ? Number.parseInt(lower.slice(1), 10) : Number.NaN;
     return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
   });
 }
@@ -69,10 +65,7 @@ export function listFormFields(html: string): string[] {
 
 /** True when the document is the instance's login form (session not accepted). */
 export function isLoginPage(html: string): boolean {
-  return (
-    /<input\b[^>]*\bname\s*=\s*["']user_password["']/i.test(html) ||
-    /<form\b[^>]*\baction\s*=\s*["'][^"']*login\.do/i.test(html)
-  );
+  return /<input\b[^>]*\bname\s*=\s*["']user_password["']/i.test(html) || /<form\b[^>]*\baction\s*=\s*["'][^"']*login\.do/i.test(html);
 }
 
 /** A platform error that means the script did not compile; its line, when the message has one. */
@@ -97,17 +90,11 @@ export function parseScriptResponse(html: string): PageOutput | null {
   if (!completed?.[1]) return null;
   const pre = html.match(/<pre\b[^>]*>([\s\S]*?)<\/pre>/i);
   // Trim only ASCII whitespace: a trailing U+00A0 is data.
-  const output = pre?.[1]
-    ? decodeHtmlEntities(pre[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).replace(
-        /[ \t\r\n]+$/,
-        "",
-      )
-    : "";
+  const output = pre?.[1] ? decodeHtmlEntities(pre[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).replace(/[ \t\r\n]+$/, "") : "";
   const result: PageOutput = {
     output,
     scope: completed[1].trim(),
-    historyId:
-      html.match(/sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i)?.[1] ?? "",
+    historyId: html.match(/sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i)?.[1] ?? "",
   };
   // verify with B-219: the link the page shows when rollback recording is on.
   const rollbackContext = rollbackContextOf(html);
@@ -157,13 +144,15 @@ export const SSO_MARKER = /\bname\s*=\s*["']SAMLRequest["']/i;
 // provisional: verify in B-219
 export const LOCKED_MARKER = /\b(user|account) (is |has been )?locked( out)?\b|\blocked out\b/i;
 // provisional: verify in B-219
-export const PASSWORD_CHANGE_MARKER = /\b(change_password|password_change|sys_user_change_password)\.do\b|\bpassword (has )?expired\b|\bmust change (your )?password\b/i;
+export const PASSWORD_CHANGE_MARKER =
+  /\b(change_password|password_change|sys_user_change_password)\.do\b|\bpassword (has )?expired\b|\bmust change (your )?password\b/i;
 /** Scripts - Background behind an elevated role (e.g. security_admin) that is not active at login. */
 // provisional: verify in B-219
 export const ELEVATION_MARKER = /\belevat(e|ed|ion) (of )?(roles?|privileges?)\b|\brequires? (an )?elevated role\b/i;
 /** The form refused to a signed-in user without the role glide.script_processor.admin names. */
 // provisional: verify in B-219
-export const NO_ACCESS_MARKER = /\bsecurity restricted\b|\bsecurity constraints prevent access\b|\bnot authori[sz]ed to (view|access)\b|\byou do not have (the )?(permission|access|rights?)\b|\binsufficient (rights|privileges)\b/i;
+export const NO_ACCESS_MARKER =
+  /\bsecurity restricted\b|\bsecurity constraints prevent access\b|\bnot authori[sz]ed to (view|access)\b|\byou do not have (the )?(permission|access|rights?)\b|\binsufficient (rights|privileges)\b/i;
 // provisional: verify in B-219
 export const LOGIN_LOCATION = /(^|\/)login\.do\b/i;
 
@@ -248,7 +237,8 @@ export function classifyFormAnswer(answer: PageAnswer, instanceHost: string, log
   return { failure: "auth", reason: "unknown" };
 }
 
-const SECRET_PAIR = /\b(JSESSIONID|glide_[a-z_]+|BIGipServer[\w.-]*|sysparm_ck|g_ck|[\w-]*(token|session|password|passwd|secret|cookie)[\w-]*)(\s*[=:]\s*)(["']?)[^\s"';&<>,]+/gi;
+const SECRET_PAIR =
+  /\b(JSESSIONID|glide_[a-z_]+|BIGipServer[\w.-]*|sysparm_ck|g_ck|[\w-]*(token|session|password|passwd|secret|cookie)[\w-]*)(\s*[=:]\s*)(["']?)[^\s"';&<>,]+/gi;
 const LONG_TOKEN = /[A-Za-z0-9+/_.-]{20,}={0,2}/g;
 
 /**

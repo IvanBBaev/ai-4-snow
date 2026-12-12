@@ -21,12 +21,19 @@ export function dataDir(env) {
 }
 
 /** Writes a complete instance file into env.AI4SNOW_HOME. */
-export function writeInstance(env, name, { host = `${name}1.service-now.com`, user = "admin", password = "pw", protected: isProtected = false, customDomain = false } = {}) {
+export function writeInstance(
+  env,
+  name,
+  { host = `${name}1.service-now.com`, user = "admin", password = "pw", protected: isProtected = false, customDomain = false } = {},
+) {
   const dir = path.join(env.AI4SNOW_HOME, "instances");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const file = path.join(dir, `${name}.env`);
-  writeFileSync(file, `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n${customDomain ? "SN_CUSTOM_DOMAIN=true\n" : ""}`);
+  writeFileSync(
+    file,
+    `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n${customDomain ? "SN_CUSTOM_DOMAIN=true\n" : ""}`,
+  );
   chmodSync(file, 0o600);
   return file;
 }
@@ -38,7 +45,21 @@ export const CLOSED_STDOUT = {
   },
 };
 
-export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform, stdoutSink, stderrIsTTY = false, validate = true, cwd } = {}) {
+export async function runCli(
+  argv,
+  {
+    env = testEnv(),
+    fetchImpl,
+    stdin = "",
+    stdinIsTTY = false,
+    now = () => FIXED_NOW,
+    platform = process.platform,
+    stdoutSink,
+    stderrIsTTY = false,
+    validate = true,
+    cwd,
+  } = {},
+) {
   let stdout = "";
   let stderr = "";
   const io = {

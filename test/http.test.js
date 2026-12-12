@@ -19,7 +19,27 @@ const skip = hasOpenssl ? false : "openssl is needed to make a test certificate"
 /** A self-signed certificate for localhost, made at test time (nothing committed). */
 function certificate() {
   const dir = tempDir("ai4snow-tls-");
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path.join(dir, "key.pem"), "-out", path.join(dir, "cert.pem"), "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], { stdio: "ignore" });
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      path.join(dir, "key.pem"),
+      "-out",
+      path.join(dir, "cert.pem"),
+      "-days",
+      "1",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=DNS:localhost,IP:127.0.0.1",
+    ],
+    { stdio: "ignore" },
+  );
   return { key: readFileSync(path.join(dir, "key.pem"), "utf8"), cert: readFileSync(path.join(dir, "cert.pem"), "utf8") };
 }
 
@@ -48,46 +68,58 @@ test("headers slower than the built-in 300 s cap would allow still arrive within
 
 test("a body that stalls fails with the body timeout code", { skip }, async () => {
   const { key, cert } = tlsMaterial();
-  const port = await listen(https.createServer({ key, cert }, (_req, res) => {
-    res.write("start");
-  }));
-  await assert.rejects(createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { [REQUEST_TIMEOUT]: 150 }), (error) => error.cause?.code === "UND_ERR_BODY_TIMEOUT");
+  const port = await listen(
+    https.createServer({ key, cert }, (_req, res) => {
+      res.write("start");
+    }),
+  );
+  await assert.rejects(
+    createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { [REQUEST_TIMEOUT]: 150 }),
+    (error) => error.cause?.code === "UND_ERR_BODY_TIMEOUT",
+  );
 });
 
 test("a whole run works over the transport: cookies, form, POST, logout", { skip }, async () => {
   const { key, cert } = tlsMaterial();
   const seen = [];
   let nonceAnswer;
-  const port = await listen(https.createServer({ key, cert }, (req, res) => {
-    let body = "";
-    req.on("data", (c) => (body += c));
-    req.on("end", async () => {
-      seen.push(`${req.method} ${req.url} ${req.headers.cookie ?? "-"}`);
-      if (req.url === "/login.do") {
-        res.writeHead(LOGIN_OK.status, LOGIN_OK.headers);
-        return res.end();
-      }
-      if (req.url === "/sys.scripts.do" && req.method === "GET") return res.end(FORM);
-      if (req.url === "/sys.scripts.do") {
-        const answer = await nonceAnswer({ body: new URLSearchParams(body) });
-        return res.end(answer.body);
-      }
-      res.end("");
-    });
-  }));
+  const port = await listen(
+    https.createServer({ key, cert }, (req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", async () => {
+        seen.push(`${req.method} ${req.url} ${req.headers.cookie ?? "-"}`);
+        if (req.url === "/login.do") {
+          res.writeHead(LOGIN_OK.status, LOGIN_OK.headers);
+          return res.end();
+        }
+        if (req.url === "/sys.scripts.do" && req.method === "GET") return res.end(FORM);
+        if (req.url === "/sys.scripts.do") {
+          const answer = await nonceAnswer({ body: new URLSearchParams(body) });
+          return res.end(answer.body);
+        }
+        res.end("");
+      });
+    }),
+  );
   nonceAnswer = scriptResult({ n: 7 });
   const profile = { name: "dev", baseUrl: `https://127.0.0.1:${port}`, user: "admin", password: "pw", protected: false, file: "" };
   const result = await runScript(profile, "return {n: 7};", { fetchImpl: createTransport({ env: {}, ca: cert }) });
   assert.equal(result.ok, true, result.message);
   assert.deepEqual(result.result, { n: 7 });
-  assert.deepEqual(seen.map((line) => line.split(" ").slice(0, 2).join(" ")), ["POST /login.do", "GET /sys.scripts.do", "POST /sys.scripts.do", "GET /logout.do"]);
+  assert.deepEqual(
+    seen.map((line) => line.split(" ").slice(0, 2).join(" ")),
+    ["POST /login.do", "GET /sys.scripts.do", "POST /sys.scripts.do", "GET /logout.do"],
+  );
   assert.match(seen[1], /JSESSIONID=abc/);
 });
 
 test("an untrusted certificate is a transport failure with the cause code", { skip }, async () => {
   const { key, cert } = tlsMaterial();
   const port = await listen(https.createServer({ key, cert }, (_req, res) => res.end("x")));
-  await assert.rejects(createTransport({ env: {} })(`https://127.0.0.1:${port}/`), (error) => /SELF_SIGNED|UNABLE_TO_VERIFY|CERT/.test(error.cause?.code ?? ""));
+  await assert.rejects(createTransport({ env: {} })(`https://127.0.0.1:${port}/`), (error) =>
+    /SELF_SIGNED|UNABLE_TO_VERIFY|CERT/.test(error.cause?.code ?? ""),
+  );
 });
 
 test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", { skip }, async () => {
@@ -142,8 +174,19 @@ test("NODE_TLS_REJECT_UNAUTHORIZED=0 exits 64 with a hint and sends nothing", as
 
 test("a cookie deleted with Max-Age=0 or a past Expires is not sent again", async () => {
   const instance = fakeFetch({
-    "POST login.do": { status: 302, headers: [["set-cookie", "JSESSIONID=abc; Path=/"], ["set-cookie", "glide_user=u1; Path=/"]] },
-    "GET a": { headers: [["set-cookie", "JSESSIONID=; Max-Age=0"], ["set-cookie", "glide_user=x; Expires=Thu, 01 Jan 1970 00:00:00 GMT"]] },
+    "POST login.do": {
+      status: 302,
+      headers: [
+        ["set-cookie", "JSESSIONID=abc; Path=/"],
+        ["set-cookie", "glide_user=u1; Path=/"],
+      ],
+    },
+    "GET a": {
+      headers: [
+        ["set-cookie", "JSESSIONID=; Max-Age=0"],
+        ["set-cookie", "glide_user=x; Expires=Thu, 01 Jan 1970 00:00:00 GMT"],
+      ],
+    },
     "GET b": { body: "" },
   });
   const session = new UiSession("https://dev1.service-now.com", new AbortController().signal, instance.fetchImpl);
@@ -160,7 +203,10 @@ test("a host given as an IP address connects without SNI, and a request that can
   const ok = await createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`);
   assert.equal(await ok.text(), "ip ok");
   // An invalid header value makes https.request throw synchronously: a rejection, no stray timer.
-  await assert.rejects(createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { headers: { "X-Bad": "a\nb" }, [REQUEST_TIMEOUT]: 50 }), (error) => error instanceof TypeError || error.message.includes("fetch failed"));
+  await assert.rejects(
+    createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { headers: { "X-Bad": "a\nb" }, [REQUEST_TIMEOUT]: 50 }),
+    (error) => error instanceof TypeError || error.message.includes("fetch failed"),
+  );
   await new Promise((resolve) => setTimeout(resolve, 100));
 });
 

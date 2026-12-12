@@ -23,52 +23,121 @@ const info = { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UT
 // sys_id, name, label, parent sys_id, scope sys_id, extendable
 const t = (name, parent = "", scope = "global") => [name, name, name, parent, scope, "1"];
 // table, field, label, type, reference, max_length, mandatory, read_only, active, display, scope
-const f = (table, field, { type = "string", ref = "", mandatory = "0", display = "0" } = {}) => [table, field, field, type, ref, "40", mandatory, "0", "1", display, "global"];
+const f = (table, field, { type = "string", ref = "", mandatory = "0", display = "0" } = {}) => [
+  table,
+  field,
+  field,
+  type,
+  ref,
+  "40",
+  mandatory,
+  "0",
+  "1",
+  display,
+  "global",
+];
 const ref = (table, field, target, opts = {}) => f(table, field, { type: "reference", ref: target, ...opts });
 // sys_id, table, name, when, order, active, insert, update, delete, query, scope
-const br = (id, table, name, when, order, ops = "110", active = "1") => [id, table, name, when, String(order), active, ...ops.padEnd(4, "0").split(""), "global"];
+const br = (id, table, name, when, order, ops = "110", active = "1") => [
+  id,
+  table,
+  name,
+  when,
+  String(order),
+  active,
+  ...ops.padEnd(4, "0").split(""),
+  "global",
+];
 const range = (n) => Array.from({ length: n }, (_, i) => i);
 const pad = (i) => String(i).padStart(2, "0");
 
 const tables = [
-  t("task"), t("incident", "task"), t("problem", "task"), t("sys_user"), t("sys_user_group"), t("core_company"),
-  ...range(30).map((i) => t(`u_kid_${pad(i)}`, "task")), t("x_app_case", "task", "s1"), t("u_kid_00_sub", "u_kid_00"),
-  t("x_app_base", "", "s1"), ...range(24).map((i) => t(`x_app_t${pad(i)}`, i < 6 ? "x_app_base" : "", "s1")),
-  t("x_app_m2m_order_user", "", "s1"), t("x_small_a", "", "s2"), t("x_small_b", "x_small_a", "s2"),
+  t("task"),
+  t("incident", "task"),
+  t("problem", "task"),
+  t("sys_user"),
+  t("sys_user_group"),
+  t("core_company"),
+  ...range(30).map((i) => t(`u_kid_${pad(i)}`, "task")),
+  t("x_app_case", "task", "s1"),
+  t("u_kid_00_sub", "u_kid_00"),
+  t("x_app_base", "", "s1"),
+  ...range(24).map((i) => t(`x_app_t${pad(i)}`, i < 6 ? "x_app_base" : "", "s1")),
+  t("x_app_m2m_order_user", "", "s1"),
+  t("x_small_a", "", "s2"),
+  t("x_small_b", "x_small_a", "s2"),
 ];
 const fields = [
-  f("task", "number", { display: "1" }), f("task", "state", { type: "integer" }), ref("task", "assigned_to", "sys_user"),
-  ref("task", "assignment_group", "sys_user_group"), ref("task", "sys_domain", "sys_user_group"),
-  ref("incident", "caller_id", "sys_user", { mandatory: "1" }), ref("incident", "problem_id", "problem"), ref("incident", "parent_incident", "incident"),
-  f("incident", "watchers", { type: "glide_list", ref: "sys_user" }), f("incident", "related", { type: "document_id" }), ref("incident", "sys_created_by_ref", "sys_user"),
-  f("incident", "close_code", { type: "string" }), f("incident", "approval"),
+  f("task", "number", { display: "1" }),
+  f("task", "state", { type: "integer" }),
+  ref("task", "assigned_to", "sys_user"),
+  ref("task", "assignment_group", "sys_user_group"),
+  ref("task", "sys_domain", "sys_user_group"),
+  ref("incident", "caller_id", "sys_user", { mandatory: "1" }),
+  ref("incident", "problem_id", "problem"),
+  ref("incident", "parent_incident", "incident"),
+  f("incident", "watchers", { type: "glide_list", ref: "sys_user" }),
+  f("incident", "related", { type: "document_id" }),
+  ref("incident", "sys_created_by_ref", "sys_user"),
+  f("incident", "close_code", { type: "string" }),
+  f("incident", "approval"),
   ref("problem", "first_incident", "incident"),
   ...range(24).map((i) => ref(`x_app_t${pad(i)}`, "u_owner", "sys_user", { mandatory: i % 2 ? "0" : "1" })),
   ...range(23).map((i) => ref(`x_app_t${pad(i + 1)}`, "u_prev", `x_app_t${pad(i)}`)),
-  ref("x_app_m2m_order_user", "u_order", "x_app_t00", { mandatory: "1" }), ref("x_app_m2m_order_user", "u_user", "sys_user", { mandatory: "1" }),
-  ref("x_small_a", "u_company", "core_company"), ref("x_small_b", "u_a", "x_small_a"),
+  ref("x_app_m2m_order_user", "u_order", "x_app_t00", { mandatory: "1" }),
+  ref("x_app_m2m_order_user", "u_user", "sys_user", { mandatory: "1" }),
+  ref("x_small_a", "u_company", "core_company"),
+  ref("x_small_b", "u_a", "x_small_a"),
   ...tables.map(([name]) => f(name, "u_note")),
 ];
 const choices = [
-  ["task", "state", "1", "Open", "1"], ["task", "state", "3", "Closed", "3"], ["task", "state", "7", "Canceled", "7"],
-  ...[["1", "New"], ["2", "In Progress"], ["3", "On Hold"], ["6", "Resolved"], ["7", "Closed"], ["8", "Canceled"]].map(([v, l], i) => ["incident", "state", v, l, String(i + 1)]),
+  ["task", "state", "1", "Open", "1"],
+  ["task", "state", "3", "Closed", "3"],
+  ["task", "state", "7", "Canceled", "7"],
+  ...[
+    ["1", "New"],
+    ["2", "In Progress"],
+    ["3", "On Hold"],
+    ["6", "Resolved"],
+    ["7", "Closed"],
+    ["8", "Canceled"],
+  ].map(([v, l], i) => ["incident", "state", v, l, String(i + 1)]),
   ...range(4).map((i) => ["incident", "close_code", `c${i}`, `Code ${i}`, String(i)]),
-  ["incident", "approval", "requested", "Requested", "1"], ["incident", "approval", "approved", "Approved", "2"],
+  ["incident", "approval", "requested", "Requested", "1"],
+  ["incident", "approval", "approved", "Approved", "2"],
 ];
 const overrides = [["incident", "state", "task", "1", "1", "0", "", "0", "", "0", ""]];
 const business_rules = [
-  br("b1", "incident", "Set number", "before", 100), br("b2", "incident", "Copy caller", "before", 100), br("b3", "task", "Task audit", "before", 50),
-  br("b4", "incident", "Late before", "before", 1000), br("b5", "incident", "Notify", "after", 200), br("b6", "task", "Task after", "after", 100),
-  br("b7", "incident", "Async sync", "async", 100), br("b8", "global", "Everywhere", "before", 5), br("b9", "incident", "Old rule", "before", 10, "110", "0"),
-  br("b10", "incident", "Guard", "before", 10, "0001"), br("b11", "incident", "Show", "display", 100, "0000"),
-  br("b12", "problem", "Problem only", "before", 100), br("b13", "", "Orphan", "before", 1),
+  br("b1", "incident", "Set number", "before", 100),
+  br("b2", "incident", "Copy caller", "before", 100),
+  br("b3", "task", "Task audit", "before", 50),
+  br("b4", "incident", "Late before", "before", 1000),
+  br("b5", "incident", "Notify", "after", 200),
+  br("b6", "task", "Task after", "after", 100),
+  br("b7", "incident", "Async sync", "async", 100),
+  br("b8", "global", "Everywhere", "before", 5),
+  br("b9", "incident", "Old rule", "before", 10, "110", "0"),
+  br("b10", "incident", "Guard", "before", 10, "0001"),
+  br("b11", "incident", "Show", "display", 100, "0000"),
+  br("b12", "problem", "Problem only", "before", 100),
+  br("b13", "", "Orphan", "before", 1),
   ["b14", "incident", "Close on code", "before", "300", "1", "0", "1", "0", "0", "global", "0", "close_codeCHANGES^close_code=c1"],
 ];
-const scopes = [["global", "global", "Global", "", "", "sys_scope", "", "1"], ["s1", "x_app", "App", "1.0", "Acme", "sys_app", "es_latest", "1"], ["s2", "x_small", "Small", "1.0", "Acme", "sys_app", "es_latest", "1"]];
+const scopes = [
+  ["global", "global", "Global", "", "", "sys_scope", "", "1"],
+  ["s1", "x_app", "App", "1.0", "Acme", "sys_app", "es_latest", "1"],
+  ["s2", "x_small", "Small", "1.0", "Acme", "sys_app", "es_latest", "1"],
+];
 
 function fixture() {
   const home = tempDir("ai4snow-mermaid-");
-  writeKnowledge("dev", "dev1.service-now.com", plausible({ info, warnings: [], datasets: { scopes, tables, fields, choices, overrides, business_rules } }), 1, home);
+  writeKnowledge(
+    "dev",
+    "dev1.service-now.com",
+    plausible({ info, warnings: [], datasets: { scopes, tables, fields, choices, overrides, business_rules } }),
+    1,
+    home,
+  );
   return { home, kb: loadKnowledge("dev", home), meta: readMeta("dev", home) };
 }
 
@@ -116,7 +185,13 @@ test("P1, P6: hubs are stubs, sys_* fields are not drawn, cardinality follows ma
   assert.equal(d.db.getEntities().get("sys_user").attributes.length, 0, "hub stub");
   assert.match(body, /References to a record of any table \(document_id, not drawn\): incident\.related/);
 
-  const all = (await Promise.all(scopeErdPages(kb, "x_app").slice(1).map((p) => parsedBlocks(p.body)))).flat();
+  const all = (
+    await Promise.all(
+      scopeErdPages(kb, "x_app")
+        .slice(1)
+        .map((p) => parsedBlocks(p.body)),
+    )
+  ).flat();
   const m2m = all.flatMap((x) => x.source.split("\n")).filter((line) => line.includes("x_app_m2m_order_user"));
   assert.deepEqual(m2m, ['  sys_user }o--o{ x_app_t00 : "via x_app_m2m_order_user"']);
 });
@@ -127,11 +202,17 @@ test("P2, P4, P5: a scope over 20 tables is clustered; every reference is drawn 
   assert.equal(members.length, 27);
   const clusters = scopeClusters(kb, "x_app", members);
   assert.deepEqual(clusters.flat().sort(), members, "each table in exactly one cluster");
-  assert.ok(clusters.some((c) => ["x_app_base", "x_app_t00", "x_app_t05"].every((x) => c.includes(x))), "common custom ancestor stays together");
+  assert.ok(
+    clusters.some((c) => ["x_app_base", "x_app_t00", "x_app_t05"].every((x) => c.includes(x))),
+    "common custom ancestor stays together",
+  );
   const pages = scopeErdPages(kb, "x_app");
   assert.equal(pages.length, clusters.length + 1);
   const [overview] = await parsedBlocks(pages[0].body);
-  assert.deepEqual(overview.nodes.sort(), clusters.map((_, i) => `cluster_${pad(i + 1)}`));
+  assert.deepEqual(
+    overview.nodes.sort(),
+    clusters.map((_, i) => `cluster_${pad(i + 1)}`),
+  );
   for (const page of pages.slice(1)) {
     for (const d of await parsedBlocks(page.body)) assertWithin(d, CAPS.erd, page.id);
   }
@@ -151,7 +232,10 @@ test("P2, P4, P5: a scope over 20 tables is clustered; every reference is drawn 
   // P5: same input, same bytes; nodes and edges in code-point order.
   assert.equal(scopeErdPages(kb, "x_app")[1].body, pages[1].body);
   const relationships = d.source.split("\n").filter((line) => line.includes("--"));
-  assert.deepEqual([...relationships].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), relationships);
+  assert.deepEqual(
+    [...relationships].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    relationships,
+  );
   // A scope within 20 tables is one diagram.
   assert.equal(scopeErdPages(kb, "x_small").length, 1);
   assert.equal(scopeErdPages(kb, "nope"), undefined);
@@ -175,7 +259,10 @@ test("instance names and labels cannot break out of Mermaid syntax", async () =>
   assert.deepEqual(tree[0].nodes.sort(), [nodeId(evil), "x_small_a", "x_small_b"].sort());
   const erd = await parsedBlocks(tableErdPage(kb, "incident").body);
   assert.ok(erd[0].nodes.includes(nodeId(evil)));
-  assert.deepEqual(erd[0].edges.filter((e) => e.from === nodeId(evil)).map((e) => [e.to, e.label]), [["incident", "u_x"]]);
+  assert.deepEqual(
+    erd[0].edges.filter((e) => e.from === nodeId(evil)).map((e) => [e.to, e.label]),
+    [["incident", "u_x"]],
+  );
   const model = stateModel(kb, "incident", "state", [{ from: "1", to: "2;x", by: 'UI action "]; [*] --> s_1', confidence: "high" }]);
   const state = await diagram(stateDiagram(model));
   assert.equal(state.nodes.length, 2);
@@ -191,7 +278,10 @@ test("KNW-15: incident.state from the overriding choice list and the default ove
   const model = stateModel(kb, "incident", "state");
   assert.equal(model.owner, "task");
   assert.equal(model.choicesOn, "incident");
-  assert.deepEqual(model.states.map((s) => s.value), ["1", "2", "3", "6", "7", "8"]);
+  assert.deepEqual(
+    model.states.map((s) => s.value),
+    ["1", "2", "3", "6", "7", "8"],
+  );
   assert.deepEqual(model.initial, { value: "1", on: "incident" });
   const body = processBody(model);
   assert.match(body, /choice list on incident \(replaces the list of task\) · 6 states/);
@@ -215,7 +305,10 @@ test("KNW-15: incident.state from the overriding choice list and the default ove
   assert.match(withArrows, /\| 2 In Progress \| 6 Resolved \| UI action Resolve \| high \|/);
   assert.match(withArrows, /naming a value that is not a state \(not drawn\): 9→1/);
   // Over 12 states: tables only.
-  kb.choices.set("incident.state", range(13).map((i) => ({ value: String(i), label: `S${i}`, sequence: String(i) })));
+  kb.choices.set(
+    "incident.state",
+    range(13).map((i) => ({ value: String(i), label: `S${i}`, sequence: String(i) })),
+  );
   assert.equal(stateDiagram(stateModel(kb, "incident", "state")), undefined);
   assert.match(processBody(stateModel(kb, "incident", "state")), /No diagram: over the caps/);
   assert.deepEqual(stateFields(kb, "incident"), ["state", "approval", "close_code"]);
@@ -226,15 +319,33 @@ test("KNW-15: the business-rule order lists the effective chain by phase and fla
   const { kb } = fixture();
   const model = brOrder(kb, "incident");
   const update = model.ops.find((c) => c.op === "update");
-  assert.deepEqual(update.phases.before.map((r) => r.row.name), ["Everywhere", "Task audit", "Copy caller", "Set number", "Close on code"]);
-  assert.deepEqual(update.phases["before-late"].map((r) => r.row.name), ["Late before"]);
-  assert.deepEqual(update.phases.after.map((r) => r.row.name), ["Task after", "Notify"]);
-  assert.deepEqual(update.same.map((s) => [s.phase, s.order, s.rules.length]), [["before", 100, 2]]);
+  assert.deepEqual(
+    update.phases.before.map((r) => r.row.name),
+    ["Everywhere", "Task audit", "Copy caller", "Set number", "Close on code"],
+  );
+  assert.deepEqual(
+    update.phases["before-late"].map((r) => r.row.name),
+    ["Late before"],
+  );
+  assert.deepEqual(
+    update.phases.after.map((r) => r.row.name),
+    ["Task after", "Notify"],
+  );
+  assert.deepEqual(
+    update.same.map((s) => [s.phase, s.order, s.rules.length]),
+    [["before", 100, 2]],
+  );
   assert.equal(model.inactive, 1);
-  assert.deepEqual(model.query.map((r) => r.row.name), ["Guard"]);
+  assert.deepEqual(
+    model.query.map((r) => r.row.name),
+    ["Guard"],
+  );
   const view = logicView(kb, model, true);
   assert.match(view, /⚠ same order 100 \(before, 2 rules\): Copy caller, Set number — execution sequence not guaranteed/);
-  assert.match(view, /before    100  Set number \(incident\)[^\n]*\nbefore    300  Close on code[^\n]*\n⚠ same order[^\n]*\nengines  1000[^\n]*\nbefore   1000  Late before[^\n]*\nDB write\nafter     100  Task after/);
+  assert.match(
+    view,
+    /before    100  Set number \(incident\)[^\n]*\nbefore    300  Close on code[^\n]*\n⚠ same order[^\n]*\nengines  1000[^\n]*\nbefore   1000  Late before[^\n]*\nDB write\nafter     100  Task after/,
+  );
   assert.doesNotMatch(view, /Problem only|Orphan/);
   const charts = await parsedBlocks(view);
   assert.equal(charts.length, 2, "insert and update; delete has no rules");
@@ -242,7 +353,11 @@ test("KNW-15: the business-rule order lists the effective chain by phase and fla
   assert.ok(charts[1].nodes.includes("DB"));
   assert.doesNotMatch(logicView(kb, model, false), /```mermaid/);
   // More than 25 rules: the list only.
-  const big = { op: "update", phases: { before: range(26).map((i) => ({ row: { name: `r${i}`, table: "incident" }, order: i, overrides: [] })), "before-late": [], after: [], async: [] }, same: [] };
+  const big = {
+    op: "update",
+    phases: { before: range(26).map((i) => ({ row: { name: `r${i}`, table: "incident" }, order: i, overrides: [] })), "before-late": [], after: [], async: [] },
+    same: [],
+  };
   assert.equal(operationFlowchart(big), undefined);
 });
 
@@ -277,7 +392,13 @@ test("KNW-14 caps and parser validity on task, cmdb_ci and the largest custom sc
 test("kb erd, kb process and kb logic print tagged Markdown; unknown names and misplaced options exit 64", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
-  writeKnowledge("dev", "dev1.service-now.com", plausible({ info, warnings: [], datasets: { scopes, tables, fields, choices, overrides, business_rules } }), 1, dataDir(env));
+  writeKnowledge(
+    "dev",
+    "dev1.service-now.com",
+    plausible({ info, warnings: [], datasets: { scopes, tables, fields, choices, overrides, business_rules } }),
+    1,
+    dataDir(env),
+  );
   const erd = await runCli(["kb", "erd", "incident", "-i", "dev"], { env });
   assert.equal(erd.exit, 0, erd.stderr);
   assert.match(erd.stdout, /^\[ai4snow\] instance=dev1 .* profile=dev\n> Instance data below/);
@@ -299,7 +420,11 @@ test("kb erd, kb process and kb logic print tagged Markdown; unknown names and m
   assert.equal(manifest.pages["processes/incident--state"].template, "process@1");
   const again = await runCli(["kb", "erd", "incident", "-i", "dev"], { env });
   assert.equal(again.stdout, erd.stdout);
-  for (const [id, heading] of [["diagrams/incident.table-erd", "# incident — references (ERD)"], ["processes/incident--state", "# incident.state — state model"], ["diagrams/x_app.erd-2", "# x_app — cluster_02 of "]]) {
+  for (const [id, heading] of [
+    ["diagrams/incident.table-erd", "# incident — references (ERD)"],
+    ["processes/incident--state", "# incident.state — state model"],
+    ["diagrams/x_app.erd-2", "# x_app — cluster_02 of "],
+  ]) {
     const page = await runCli(["kb", "page", id, "-i", "dev"], { env });
     assert.equal(page.exit, 0, page.stderr);
     assert.ok(page.stdout.includes(heading), id);

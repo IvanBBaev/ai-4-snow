@@ -232,11 +232,18 @@ function sharedKnowledge(source: PageSource): ChainKnowledge {
 /** The table with file base `base` (the exact `table` when given); undefined when there is none. */
 function tableNamed(tables: ReadonlyMap<string, Row>, base: string, table?: string): string | undefined {
   const candidates = table !== undefined ? [table] : [base, ...(base.startsWith("_") ? [base.slice(1)] : [])];
-  return candidates.find((t) => tables.has(t) && fileBase(t) === base) ?? (table === undefined ? [...tables.keys()].find((t) => fileBase(t) === base) : undefined);
+  return (
+    candidates.find((t) => tables.has(t) && fileBase(t) === base) ?? (table === undefined ? [...tables.keys()].find((t) => fileBase(t) === base) : undefined)
+  );
 }
 
 /** Adds the fields and choices of `name`'s ancestry, read through their row indexes (B-313), unless `filled` has them. */
-function fillChain(kb: ChainKnowledge, name: string, indexes: { fields?: RowIndex | undefined; choices?: RowIndex | undefined }, filled = new Set<string>()): void {
+function fillChain(
+  kb: ChainKnowledge,
+  name: string,
+  indexes: { fields?: RowIndex | undefined; choices?: RowIndex | undefined },
+  filled = new Set<string>(),
+): void {
   for (const table of ancestry(kb, name)) {
     if (filled.has(table)) continue;
     filled.add(table);
@@ -301,7 +308,8 @@ export function servePage(source: PageSource, ref: PageRef): Served {
   if (hit !== undefined) return { found: true, id: ref.id, body: hit, cached: true };
   // A card and its parts enter the manifest together: a cached card that lists no such part has none.
   const known = pagesOf(manifest, ref.base);
-  if (ref.part && !known.includes(ref.id) && cachedBody(dir, manifest, context, cardId(ref.base)) !== undefined) return { found: false, table: true, pages: known };
+  if (ref.part && !known.includes(ref.id) && cachedBody(dir, manifest, context, cardId(ref.base)) !== undefined)
+    return { found: false, table: true, pages: known };
   return withCardKnowledge(source, ref.base, ref.table, (loaded) => (loaded ? renderAndCache(source, ref, loaded) : { found: false, table: false, pages: [] }));
 }
 
@@ -378,7 +386,13 @@ export function buildPages(source: PageSource, set: "core" | "all", options: { k
   }
 }
 
-function buildSet(source: PageSource, kb: Knowledge, set: "core" | "all", manifest: Manifest | undefined, core: (name: string) => boolean = isCoreTable): PagesBuild {
+function buildSet(
+  source: PageSource,
+  kb: Knowledge,
+  set: "core" | "all",
+  manifest: Manifest | undefined,
+  core: (name: string) => boolean = isCoreTable,
+): PagesBuild {
   const { context } = source;
   const dir = pagesDir(source.build.dir);
   const names = [...kb.tables.keys()].filter((name) => set === "all" || core(name)).sort(byCodePoint);
@@ -509,7 +523,9 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
     const fields = parsePage(text)?.fields;
     if (fields?.page_id !== id || fields.content_hash !== entry.content_hash || fields.source_hash !== entry.source_hash) return undefined;
     const copy = restampPage(text, next.context);
-    return copy === undefined ? undefined : { id, path: entry.path, template: entry.template, sourceHash: entry.source_hash, contentHash: entry.content_hash, text: copy, tokens: 0 };
+    return copy === undefined
+      ? undefined
+      : { id, path: entry.path, template: entry.template, sourceHash: entry.source_hash, contentHash: entry.content_hash, text: copy, tokens: 0 };
   };
 
   // Through the new build's index.db when it is usable (B-602), else its TSVs, one table chain at a time.

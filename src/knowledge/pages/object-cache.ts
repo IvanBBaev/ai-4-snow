@@ -9,7 +9,18 @@ import path from "node:path";
 import { pagePath } from "../paths.js";
 import { readTsv, type Row } from "../store.js";
 import type { PageSource } from "./cache.js";
-import { MANIFEST_FORMAT, PageWriter, pagesDir, parsePage, readManifest, storeManifest, type Manifest, type ManifestEntry, type PageContext, type RenderedPage } from "./core.js";
+import {
+  MANIFEST_FORMAT,
+  PageWriter,
+  pagesDir,
+  parsePage,
+  readManifest,
+  storeManifest,
+  type Manifest,
+  type ManifestEntry,
+  type PageContext,
+  type RenderedPage,
+} from "./core.js";
 import { FLOW_TEMPLATE, renderFlowPage } from "./flow.js";
 import { INTEGRATION_TEMPLATE, renderInboundPage, renderIntegrationIndex, renderOutboundPage } from "./integration.js";
 import { objectPageId, objectStems, resolveStem, scopeFolder, sysIdOf, type ObjectKind, type ObjectPageRef } from "./objects.js";
@@ -89,13 +100,22 @@ const by = (rows: Row[], key: string): Map<string, Row[]> => {
 };
 
 /** Object rows by sys_id, and their stems, for one folder of one kind. */
-function stemsOf(kind: Exclude<ObjectKind, "integrations">, folder: string, rows: Row[], nameOf: (row: Row) => string): { rows: Map<string, Row>; stems: Map<string, string> } {
+function stemsOf(
+  kind: Exclude<ObjectKind, "integrations">,
+  folder: string,
+  rows: Row[],
+  nameOf: (row: Row) => string,
+): { rows: Map<string, Row>; stems: Map<string, string> } {
   const byId = new Map<string, Row>();
   for (const row of rows) {
     const id = sysIdOf(row.sys_id);
     if (id) byId.set(id, row);
   }
-  const stems = objectStems(kind, folder, [...byId].map(([sysId, row]) => ({ name: nameOf(row), sysId })));
+  const stems = objectStems(
+    kind,
+    folder,
+    [...byId].map(([sysId, row]) => ({ name: nameOf(row), sysId })),
+  );
   return { rows: byId, stems };
 }
 

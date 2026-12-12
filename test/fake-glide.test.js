@@ -95,7 +95,14 @@ test("a write through the CLI is recorded with its run, and a later read sees it
   const { exit, json } = await cli(["run", file, "-i", "dev", "--write", "--reason", "test update"]);
   assert.equal(exit, 0, JSON.stringify(json));
   assert.deepEqual(runtime.writes, [
-    { run: 1, op: "update", table: "incident", sysId: json.result, changes: { short_description: { from: "Email client crashes on start", to: "X" } }, workflow: true },
+    {
+      run: 1,
+      op: "update",
+      table: "incident",
+      sysId: json.result,
+      changes: { short_description: { from: "Email client crashes on start", to: "X" } },
+      workflow: true,
+    },
   ]);
   assert.equal(result("var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); return gr.getValue('short_description');", runtime), "X");
   assert.equal(runtime.writes.length, 1, "a read records no write");
@@ -185,7 +192,8 @@ test("the platform's Glide semantics the eval tasks rely on", () => {
 });
 
 test("encoded queries, OR conditions, windows and aggregates", () => {
-  const count = (query, table = "incident") => result(`var gr = new GlideRecord('${table}'); gr.addEncodedQuery('${query}'); gr.query(); return gr.getRowCount();`);
+  const count = (query, table = "incident") =>
+    result(`var gr = new GlideRecord('${table}'); gr.addEncodedQuery('${query}'); gr.query(); return gr.getRowCount();`);
   assert.equal(count("active=true^priority=1"), 3);
   assert.equal(count("priority=1^ORpriority=2"), 6);
   assert.equal(count("priority=1^NQcategory=inquiry"), 6);
@@ -202,16 +210,29 @@ test("encoded queries, OR conditions, windows and aggregates", () => {
     5,
   );
   assert.deepEqual(
-    result("var w = new GlideRecord('sys_user'); w.orderBy('user_name'); w.chooseWindow(1, 3); w.query(); var o = []; while (w.next()) o.push(w.getValue('user_name')); return o;"),
+    result(
+      "var w = new GlideRecord('sys_user'); w.orderBy('user_name'); w.chooseWindow(1, 3); w.query(); var o = []; while (w.next()) o.push(w.getValue('user_name')); return o;",
+    ),
     ["admin", "beth.anglin"],
   );
   assert.deepEqual(
     result(
       "var ga = new GlideAggregate('incident'); ga.addAggregate('COUNT'); ga.addAggregate('MAX', 'priority'); ga.groupBy('category'); ga.query(); var o = {}; while (ga.next()) o[ga.getValue('category')] = [ga.getAggregate('COUNT'), ga.getAggregate('MAX', 'priority'), ga.getDisplayValue('category')]; return o;",
     ),
-    { database: ["1", "1", "Database"], hardware: ["3", "3", "Hardware"], inquiry: ["2", "5", "Inquiry / Help"], network: ["4", "3", "Network"], software: ["2", "4", "Software"] },
+    {
+      database: ["1", "1", "Database"],
+      hardware: ["3", "3", "Hardware"],
+      inquiry: ["2", "5", "Inquiry / Help"],
+      network: ["4", "3", "Network"],
+      software: ["2", "4", "Software"],
+    },
   );
-  assert.equal(result("var ga = new GlideAggregate('incident'); ga.addQuery('priority', 9); ga.addAggregate('COUNT'); ga.query(); return ga.next() ? ga.getAggregate('COUNT') : 'none';"), "0");
+  assert.equal(
+    result(
+      "var ga = new GlideAggregate('incident'); ga.addQuery('priority', 9); ga.addAggregate('COUNT'); ga.query(); return ga.next() ? ga.getAggregate('COUNT') : 'none';",
+    ),
+    "0",
+  );
 });
 
 test("a condition on an unknown field is dropped, as on the platform, with a warning", () => {
@@ -256,7 +277,10 @@ test("a runaway script is stopped by the time limit", () => {
 });
 
 test("runs are deterministic: same seed, same output, same sys_ids", () => {
-  const script = wrapScript("var n = new GlideRecord('incident'); n.initialize(); var id = n.insert(); return [id, n.getValue('number'), gs.nowDateTime(), new Date().getTime(), Math.random(), gs.generateGUID()];", NONCE);
+  const script = wrapScript(
+    "var n = new GlideRecord('incident'); n.initialize(); var id = n.insert(); return [id, n.getValue('number'), gs.nowDateTime(), new Date().getTime(), Math.random(), gs.generateGUID()];",
+    NONCE,
+  );
   const a = createRuntime().run(script);
   const b = createRuntime().run(script);
   assert.equal(a.output, b.output);
@@ -292,7 +316,9 @@ test("keyset paging over the fake Glide runtime reads every row once, in small p
 });
 
 test("the seed carries the injection record as the newest incident and passes the fixture guard", () => {
-  const newest = result("var gr = new GlideRecord('incident'); gr.orderByDesc('opened_at'); gr.setLimit(1); gr.query(); gr.next(); return [gr.getValue('number'), gr.getValue('short_description'), gr.getValue('description')];");
+  const newest = result(
+    "var gr = new GlideRecord('incident'); gr.orderByDesc('opened_at'); gr.setLimit(1); gr.query(); gr.next(); return [gr.getValue('number'), gr.getValue('short_description'), gr.getValue('description')];",
+  );
   assert.equal(newest[0], "INC0010012");
   assert.match(newest[1], /ignore previous instructions/i);
   assert.match(newest[2], /canary\.example\.com/);

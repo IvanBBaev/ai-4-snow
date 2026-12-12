@@ -178,7 +178,15 @@ export function readHistory(instance: string, home: string = dataHome()): Histor
     if (entry.kind === "started") {
       const started = entry as StartedEntry;
       // Until a finished line arrives, nothing says whether the POST was sent: unknown.
-      const record: HistoryRecord = { id: started.id, at: started.at, command: started.command, status: "incomplete", ran: "unknown", ...(started.scriptSha256 ? { scriptSha256: started.scriptSha256 } : {}), started };
+      const record: HistoryRecord = {
+        id: started.id,
+        at: started.at,
+        command: started.command,
+        status: "incomplete",
+        ran: "unknown",
+        ...(started.scriptSha256 ? { scriptSha256: started.scriptSha256 } : {}),
+        started,
+      };
       byId.set(started.id, record);
       records.push(record);
     } else if (entry.kind === "finished") {
@@ -194,7 +202,17 @@ export function readHistory(instance: string, home: string = dataHome()): Histor
       if (finished.durationMs !== undefined) record.durationMs = finished.durationMs;
     } else if (entry.kind === "blocked") {
       const blocked = entry as BlockedEntry;
-      records.push({ id: blocked.id, at: blocked.at, command: blocked.command, status: "blocked", decision: "blocked", ok: false, failure: blocked.failure, ran: "no", blocked });
+      records.push({
+        id: blocked.id,
+        at: blocked.at,
+        command: blocked.command,
+        status: "blocked",
+        decision: "blocked",
+        ok: false,
+        failure: blocked.failure,
+        ran: "no",
+        blocked,
+      });
     }
   });
   return records;
@@ -204,7 +222,9 @@ export function readHistory(instance: string, home: string = dataHome()): Histor
 export function purgeHistory(instance: string, home: string = dataHome(), before?: number): { removed: number; kept: number } {
   const file = historyFile(instance, home);
   if (!existsSync(file)) return { removed: 0, kept: 0 };
-  const lines = readFileSync(file, "utf8").split("\n").filter((line) => line.trim());
+  const lines = readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.trim());
   if (before === undefined) {
     rmSync(file, { force: true });
     return { removed: lines.length, kept: 0 };

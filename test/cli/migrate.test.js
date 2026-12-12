@@ -28,7 +28,10 @@ test("migrate moves the old layout, keeps the content, and is idempotent", async
   const env = legacyTree();
   const first = await runCli(["migrate"], { env });
   assert.equal(first.exit, 0);
-  assert.deepEqual(first.json.moved.map((m) => m.item), ["knowledge", "history"]);
+  assert.deepEqual(
+    first.json.moved.map((m) => m.item),
+    ["knowledge", "history"],
+  );
   assert.equal(first.json.dataDir, dataDir(env));
   assert.equal(readFileSync(path.join(dataDir(env), "knowledge", "dev", "meta.json"), "utf8"), '{"format":1}');
   assert.equal(readFileSync(path.join(dataDir(env), "history", "dev.jsonl"), "utf8"), '{"at":"x"}\n');
@@ -43,8 +46,14 @@ test("migrate never overwrites: an existing target is skipped and reported", asy
   const env = legacyTree();
   mkdirSync(path.join(dataDir(env), "history"), { recursive: true });
   const { json } = await runCli(["migrate"], { env });
-  assert.deepEqual(json.moved.map((m) => m.item), ["knowledge"]);
-  assert.deepEqual(json.skipped.map((m) => m.item), ["history"]);
+  assert.deepEqual(
+    json.moved.map((m) => m.item),
+    ["knowledge"],
+  );
+  assert.deepEqual(
+    json.skipped.map((m) => m.item),
+    ["history"],
+  );
   assert.ok(existsSync(path.join(env.AI4SNOW_HOME, "history", "dev.jsonl")));
 });
 

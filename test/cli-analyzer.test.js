@@ -8,7 +8,8 @@ import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch
 import { tempDir } from "./support/tmp.mjs";
 
 const READ = "var ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;";
-const WRITE = "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn 1;";
+const WRITE =
+  "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn 1;";
 const ES2015 = "let n = 1;\nreturn n;";
 const SYNTAX = "var = 1;";
 const PROPERTY = "gs.setProperty('glide.x', 'y');\nreturn 1;";
@@ -86,7 +87,10 @@ test("tier X needs --allow <RULE>; --write does not unlock it", async () => {
 });
 
 test("on a protected instance, tier X is refused even with the confirmation and --allow", async () => {
-  const { exit, json, instance } = await run(PROPERTY, ["--allow-protected", "--allow", "WRITE-PROPERTY", "--reason", "x"], { protectedProd: true, instance: "prod" });
+  const { exit, json, instance } = await run(PROPERTY, ["--allow-protected", "--allow", "WRITE-PROPERTY", "--reason", "x"], {
+    protectedProd: true,
+    instance: "prod",
+  });
   assert.equal(exit, 3);
   assert.equal(json.failure, "blocked");
   assert.deepEqual(json.analysis.refused, ["WRITE-PROPERTY"]);
@@ -117,7 +121,10 @@ test("check needs no instance profiles: pass is exit 0, block is exit 3, usage i
   assert.deepEqual([write.json.decision, write.json.mode, write.json.ok], ["block", "write", false]);
   const approved = await runCli(["check", file(WRITE), "--write", "--reason", "x"], { env });
   assert.equal(approved.exit, 0);
-  assert.ok(approved.json.analysis.findings.some((f) => f.rule === "WRITE-DML" && f.action === "info"), "check shows info findings");
+  assert.ok(
+    approved.json.analysis.findings.some((f) => f.rule === "WRITE-DML" && f.action === "info"),
+    "check shows info findings",
+  );
   assert.equal((await runCli(["check", file(WRITE), "--write"], { env })).exit, 64);
   const piped = await runCli(["check", "-"], { env, stdin: ES2015 });
   assert.equal(piped.exit, 3);
@@ -154,7 +161,10 @@ test("attempt guard: attempt counts per file, repeat on an identical script, STO
   writeFileSync(file, `${WRITE}\n// edited`);
   const third = await go();
   assert.deepEqual([third.json.attempt, third.json.repeat, third.json.stopRetrying], [3, undefined, true]);
-  assert.equal(third.json.next, "STOP: the analyzer blocked 3 attempts in a row (rules: WRITE-DML). Do not retry; report the findings to the user and ask how to proceed.");
+  assert.equal(
+    third.json.next,
+    "STOP: the analyzer blocked 3 attempts in a row (rules: WRITE-DML). Do not retry; report the findings to the user and ask how to proceed.",
+  );
   assert.deepEqual(third.instance.calls, []);
   writeFileSync(file, READ);
   assert.equal((await go()).exit, 0);
@@ -199,8 +209,16 @@ test("--file passes a local file as A4S.params.<name>, intact, keeping line 1", 
   const literal = /__a4s = \(function \(P\).*?\}\)\((\{.*?\})\); var A4S/.exec(line1);
   assert.equal(JSON.parse(literal[1]).params.data, content);
   const [started] = readHistory("dev", dataDir(env));
-  assert.deepEqual(started.started.flags.files.map((f) => f.name), ["data"]);
-  for (const bad of [["--file", "data"], ["--file", `1x=${data}`], ["--file", `data=${data}`, "--file", `data=${data}`], ["--file", `data=${data}`, "--raw"]]) {
+  assert.deepEqual(
+    started.started.flags.files.map((f) => f.name),
+    ["data"],
+  );
+  for (const bad of [
+    ["--file", "data"],
+    ["--file", `1x=${data}`],
+    ["--file", `data=${data}`, "--file", `data=${data}`],
+    ["--file", `data=${data}`, "--raw"],
+  ]) {
     assert.equal((await runCli(["run", file, "-i", "dev", ...bad], { env, fetchImpl: instance.fetchImpl })).exit, 64, bad.join(" "));
   }
 });

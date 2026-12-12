@@ -77,6 +77,7 @@ export async function headlessTurn(driver, { workspace, index, text, session, op
       if (value) for (const event of driver.parseLine(value, session)) emit(event);
     },
   });
-  if (outcome.exit !== 0 || outcome.timedOut) emit({ type: "agent-error", exit: outcome.exit, timedOut: outcome.timedOut, stderr: outcome.stderr.slice(0, 2000) });
+  if (outcome.exit !== 0 || outcome.timedOut)
+    emit({ type: "agent-error", exit: outcome.exit, timedOut: outcome.timedOut, stderr: outcome.stderr.slice(0, 2000) });
   return outcome;
 }

@@ -59,7 +59,7 @@ const PIECES = [
   ":",
   "\\",
   "/",
-  "<>|?*\"",
+  '<>|?*"',
   "x".repeat(150),
   "a.b",
   "con.",
@@ -86,7 +86,10 @@ test("property: 10k random names give no device names, no case collisions and no
     assert.ok(!isDeviceName(s), s);
     // Few distinct sys_id prefixes, so N3 collisions really happen.
     objects.push({ name, sysId: `${hex(rand, 2).padStart(12, "0")}${hex(rand, 20)}` });
-    const id = rand() < 0.1 ? DEVICES[i % DEVICES.length].toLowerCase() : Array.from({ length: 1 + Math.floor(rand() * 80) }, () => "abcdefghijklmnopqrstuvwxyz0123456789_"[Math.floor(rand() * 37)]).join("");
+    const id =
+      rand() < 0.1
+        ? DEVICES[i % DEVICES.length].toLowerCase()
+        : Array.from({ length: 1 + Math.floor(rand() * 80) }, () => "abcdefghijklmnopqrstuvwxyz0123456789_"[Math.floor(rand() * 37)]).join("");
     identifiers.add(id);
   }
 
@@ -101,7 +104,10 @@ test("property: 10k random names give no device names, no case collisions and no
     assert.ok(isSafeSegment(file), file);
     assert.ok(!isDeviceName(file), file);
   }
-  assert.ok(objectFiles.some((file) => /--[0-9a-f]{32}\.md$/.test(file)), "the generator produced N3 collisions");
+  assert.ok(
+    objectFiles.some((file) => /--[0-9a-f]{32}\.md$/.test(file)),
+    "the generator produced N3 collisions",
+  );
 
   const registry = new PathRegistry();
   for (const file of objectFiles) registry.claim(`script-includes/global/${file}`);

@@ -66,7 +66,9 @@ function tablesOf(script, wrap = (body) => wrapScript(body, GOLDEN_NONCE)) {
 }
 
 function unlisted(scripts) {
-  return Object.entries(scripts).flatMap(([name, script]) => [...tablesOf(script)].filter((table) => !ALLOWED_TABLES.has(table)).map((table) => `${name}: ${table}`));
+  return Object.entries(scripts).flatMap(([name, script]) =>
+    [...tablesOf(script)].filter((table) => !ALLOWED_TABLES.has(table)).map((table) => `${name}: ${table}`),
+  );
 }
 
 test("discovery scripts query only allow-listed metadata tables", () => {
@@ -91,22 +93,45 @@ test("an unlisted or dynamic table in a discovery script fails the allow-list", 
   const added = { file: "incidents", table: "incident", query: "", fields: ["sys_id", "number"], order: ["number"], pageSize: 100 };
   assert.deepEqual(unlisted(discoveryScripts([added])), ["page-incidents: incident", "page-incidents-next: incident"]);
   assert.deepEqual(unlisted({ dynamic: "var t = 'sys_' + 'user'; var gr = new GlideRecord(t); gr.query();" }), ["dynamic: <dynamic GlideRecord argument>"]);
-  assert.deepEqual(unlisted({ reassigned: "var T = 'sys_scope'; T = 'sys_user'; var gr = new GlideRecord(T);" }), ["reassigned: <dynamic GlideRecord argument>"]);
+  assert.deepEqual(unlisted({ reassigned: "var T = 'sys_scope'; T = 'sys_user'; var gr = new GlideRecord(T);" }), [
+    "reassigned: <dynamic GlideRecord argument>",
+  ]);
   assert.deepEqual(unlisted({ literal: "var ga = new GlideAggregate('sys_user'); ga.query();" }), ["literal: sys_user"]);
 });
 
 // Fields that hold script bodies or markup: none is read until the iteration-1 decision panel
 // decides which code is fetched (OD-17).
 const BODY_FIELDS = new Set([
-  "script", "operation_script", "client_script", "processing_script", "condition_script", "script_true", "script_false",
-  "server_script", "html", "template", "css", "content", "payload", "xml", "trigger_outputs",
+  "script",
+  "operation_script",
+  "client_script",
+  "processing_script",
+  "condition_script",
+  "script_true",
+  "script_false",
+  "server_script",
+  "html",
+  "template",
+  "css",
+  "content",
+  "payload",
+  "xml",
+  "trigger_outputs",
 ]);
 
 test("no dataset reads a script body or a secret field, and every condition and endpoint is masked before it is stored", () => {
   for (const spec of DATASETS) {
-    assert.deepEqual(spec.fields.filter((field) => BODY_FIELDS.has(field)), [], spec.file);
+    assert.deepEqual(
+      spec.fields.filter((field) => BODY_FIELDS.has(field)),
+      [],
+      spec.file,
+    );
     // OD-17: password2 and other encrypted values are never read.
-    assert.deepEqual(spec.fields.filter((field) => isSecretFieldName(field) || /password|encrypted/.test(field)), [], spec.file);
+    assert.deepEqual(
+      spec.fields.filter((field) => isSecretFieldName(field) || /password|encrypted/.test(field)),
+      [],
+      spec.file,
+    );
     for (const field of spec.fields.filter((name) => /(^|_)(condition|qual|clause)$/.test(name) && name !== "dynamic_ref_qual")) {
       assert.equal(spec.redact?.[field], "text", `${spec.file}.${field} is masked`);
     }

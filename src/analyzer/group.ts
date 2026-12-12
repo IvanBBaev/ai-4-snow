@@ -12,7 +12,11 @@ export function groupFindings(findings: readonly Finding[]): Finding[] {
     const key = `${finding.rule}\u0000${finding.action}\u0000${finding.message}`;
     const group = groups.get(key);
     if (!group) {
-      groups.set(key, { finding: { ...finding, ...(finding.edits ? { edits: [...finding.edits] } : {}) }, count: 1, lines: [...(finding.lines ?? [finding.line])] });
+      groups.set(key, {
+        finding: { ...finding, ...(finding.edits ? { edits: [...finding.edits] } : {}) },
+        count: 1,
+        lines: [...(finding.lines ?? [finding.line])],
+      });
       continue;
     }
     group.count++;

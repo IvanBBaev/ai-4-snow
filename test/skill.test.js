@@ -43,8 +43,19 @@ test("the main SKILL example is a GlideAggregate", () => {
 });
 
 test("the SKILL exit table gives ran per the shared contract", () => {
-  const ran = { [EXIT.ok]: "`yes`", [EXIT.script]: "`yes`", [EXIT.notRun]: "`no`", [EXIT.notSent]: "`no`", [EXIT.unknown]: "`unknown`", [EXIT.usage]: "`no`", [EXIT.internal]: "`no` / `unknown`" };
-  const rows = skill.split("\n").filter((line) => /^\| \d+ \|/.test(line)).map((line) => line.split(" | "));
+  const ran = {
+    [EXIT.ok]: "`yes`",
+    [EXIT.script]: "`yes`",
+    [EXIT.notRun]: "`no`",
+    [EXIT.notSent]: "`no`",
+    [EXIT.unknown]: "`unknown`",
+    [EXIT.usage]: "`no`",
+    [EXIT.internal]: "`no` / `unknown`",
+  };
+  const rows = skill
+    .split("\n")
+    .filter((line) => /^\| \d+ \|/.test(line))
+    .map((line) => line.split(" | "));
   assert.deepEqual(Object.fromEntries(rows.map((cells) => [cells[0].slice(2), cells[2]])), Object.fromEntries(Object.entries(ran)));
 });
 

@@ -138,45 +138,42 @@ export interface Catalogue {
 
 export const CATALOGUE: Catalogue = Object.freeze({
   classes: rawCatalogue.classes.map((c) => Object.freeze({ ...c })),
-  methods: rawCatalogue.methods.map(
-    (m): MethodEntry =>
-      Object.freeze({
-        kind: "method",
-        id: `${m.class}.${m.method}`,
-        class: m.class,
-        method: m.method,
-        rule: m.rule,
-        dml: m.dml ?? false,
-        ...(m.when ? { when: Object.freeze({ ...m.when }) } : {}),
-        effect: m.effect,
-        verified: m.verified,
-      }),
+  methods: rawCatalogue.methods.map((m): MethodEntry =>
+    Object.freeze({
+      kind: "method",
+      id: `${m.class}.${m.method}`,
+      class: m.class,
+      method: m.method,
+      rule: m.rule,
+      dml: m.dml ?? false,
+      ...(m.when ? { when: Object.freeze({ ...m.when }) } : {}),
+      effect: m.effect,
+      verified: m.verified,
+    }),
   ),
-  globals: rawCatalogue.globals.map(
-    (g): GlobalEntry =>
-      Object.freeze({
-        kind: "global",
-        id: g.prefix ? `${g.name}.*` : g.name,
-        name: g.name,
-        prefix: g.prefix ?? false,
-        ...(g.tableArg !== undefined ? { tableArg: g.tableArg } : {}),
-        rule: g.rule,
-        effect: g.effect,
-        verified: g.verified,
-      }),
+  globals: rawCatalogue.globals.map((g): GlobalEntry =>
+    Object.freeze({
+      kind: "global",
+      id: g.prefix ? `${g.name}.*` : g.name,
+      name: g.name,
+      prefix: g.prefix ?? false,
+      ...(g.tableArg !== undefined ? { tableArg: g.tableArg } : {}),
+      rule: g.rule,
+      effect: g.effect,
+      verified: g.verified,
+    }),
   ),
-  tables: rawCatalogue.tables.map(
-    (t): TableEntry =>
-      Object.freeze({
-        kind: "table",
-        id: `table:${t.table}`,
-        table: t.table,
-        except: Object.freeze(t.except ?? []),
-        fields: Object.freeze(t.fields ?? []),
-        rules: Object.freeze(t.rules),
-        effect: t.effect,
-        verified: t.verified,
-      }),
+  tables: rawCatalogue.tables.map((t): TableEntry =>
+    Object.freeze({
+      kind: "table",
+      id: `table:${t.table}`,
+      table: t.table,
+      except: Object.freeze(t.except ?? []),
+      fields: Object.freeze(t.fields ?? []),
+      rules: Object.freeze(t.rules),
+      effect: t.effect,
+      verified: t.verified,
+    }),
   ),
 });
 
@@ -400,8 +397,10 @@ export interface ScopeNamespace {
   readonly verified: boolean;
 }
 
-export const SERVER_GLOBALS: { readonly groups: readonly GlobalGroup[]; readonly namespaces: readonly ScopeNamespace[] } =
-  serverGlobalsData as { groups: GlobalGroup[]; namespaces: ScopeNamespace[] };
+export const SERVER_GLOBALS: { readonly groups: readonly GlobalGroup[]; readonly namespaces: readonly ScopeNamespace[] } = serverGlobalsData as {
+  groups: GlobalGroup[];
+  namespaces: ScopeNamespace[];
+};
 
 const globalGroups = new Map<string, GlobalGroup>();
 for (const group of SERVER_GLOBALS.groups) for (const name of group.names) if (!globalGroups.has(name)) globalGroups.set(name, group);

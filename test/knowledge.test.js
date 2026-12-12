@@ -13,7 +13,18 @@ import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/ex
 import { discover } from "../build/knowledge/discover.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
 import { STAGING_DIR } from "../build/knowledge/staging.js";
-import { BUILDS_DIR, CURRENT_FILE, currentBuild, escapeTsv, knowledgeDir, lockFile, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
+import {
+  BUILDS_DIR,
+  CURRENT_FILE,
+  currentBuild,
+  escapeTsv,
+  knowledgeDir,
+  lockFile,
+  readMeta,
+  readTsv,
+  unescapeTsv,
+  writeKnowledge,
+} from "../build/knowledge/store.js";
 import { ancestry, fieldView, loadKnowledge, search, tableView } from "../build/knowledge/view.js";
 
 beforeEach(() => {
@@ -24,8 +35,15 @@ const extracted = plausible({
   info: { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" },
   warnings: [],
   datasets: {
-    scopes: [["global", "global", "Global", "", "", "sys_scope", "", "1"], ["s1", "x_app", "App", "1.0", "Acme", "sys_app", "es_latest", "1"]],
-    tables: [["t1", "task", "Task", "", "global", "1"], ["t2", "incident", "Incident", "t1", "global", "0"], ["t3", "x_app_ticket", "Ticket", "t1", "s1", "0"]],
+    scopes: [
+      ["global", "global", "Global", "", "", "sys_scope", "", "1"],
+      ["s1", "x_app", "App", "1.0", "Acme", "sys_app", "es_latest", "1"],
+    ],
+    tables: [
+      ["t1", "task", "Task", "", "global", "1"],
+      ["t2", "incident", "Incident", "t1", "global", "0"],
+      ["t3", "x_app_ticket", "Ticket", "t1", "s1", "0"],
+    ],
     fields: [
       ["task", "number", "Number", "string", "", "40", "0", "1", "1", "1", "global"],
       ["task", "state", "State", "integer", "", "40", "0", "0", "1", "0", "global"],
@@ -35,8 +53,15 @@ const extracted = plausible({
       ["x_app_ticket", "related", "Related incident", "reference", "incident", "32", "0", "0", "1", "0", "s1"],
       ["x_app_ticket", "notes", "Notes\twith tab", "string", "", "4000", "0", "0", "1", "0", "s1"],
     ],
-    choices: [["task", "state", "1", "Open", "1"], ["incident", "state", "1", "New", "1"], ["incident", "state", "7", "Closed", "7"]],
-    business_rules: [["b1", "incident", "Set caller", "before", "100", "1", "1", "1", "0", "0", "global"], ["b2", "task", "Task audit", "after", "200", "0", "0", "1", "0", "0", "global"]],
+    choices: [
+      ["task", "state", "1", "Open", "1"],
+      ["incident", "state", "1", "New", "1"],
+      ["incident", "state", "7", "Closed", "7"],
+    ],
+    business_rules: [
+      ["b1", "incident", "Set caller", "before", "100", "1", "1", "1", "0", "0", "global"],
+      ["b2", "task", "Task audit", "after", "200", "0", "0", "1", "0", "0", "global"],
+    ],
     client_scripts: [["c1", "incident", "onLoad caller", "onLoad", "", "desktop", "1", "global"]],
     ui_actions: [["u1", "incident", "Resolve", "resolve", "1", "0", "1", "0", "global"]],
     script_includes: [["si1", "x_app.Util", "1", "0", "public", "s1"]],
@@ -52,11 +77,17 @@ test("TSV escaping round-trips tabs, newlines and backslashes", () => {
 test("stored files resolve scopes, parents and booleans, and derive relations", () => {
   writeKnowledge("dev", "dev1.service-now.com", extracted, 10);
   const tables = readTsv("dev", "tables");
-  assert.deepEqual(tables.find((t) => t.name === "x_app_ticket"), { name: "x_app_ticket", label: "Ticket", parent: "task", scope: "x_app", extendable: "false", kind: "table" });
+  assert.deepEqual(
+    tables.find((t) => t.name === "x_app_ticket"),
+    { name: "x_app_ticket", label: "Ticket", parent: "task", scope: "x_app", extendable: "false", kind: "table" },
+  );
   const caller = readTsv("dev", "fields").find((f) => f.field === "caller_id");
   assert.equal(caller.mandatory, "true");
   assert.equal(readTsv("dev", "fields").find((f) => f.field === "notes").label, "Notes\twith tab");
-  assert.deepEqual(readTsv("dev", "relations").map((r) => `${r.table}.${r.field}->${r.target}`), ["task.assigned_to->sys_user", "incident.caller_id->sys_user", "x_app_ticket.related->incident"]);
+  assert.deepEqual(
+    readTsv("dev", "relations").map((r) => `${r.table}.${r.field}->${r.target}`),
+    ["task.assigned_to->sys_user", "incident.caller_id->sys_user", "x_app_ticket.related->incident"],
+  );
   assert.equal(readTsv("dev", "script_includes")[0].scope, "x_app");
   const meta = readMeta("dev");
   assert.equal(meta.counts.fields, extracted.datasets.fields.length);
@@ -84,27 +115,47 @@ test("a table view shows inherited fields, the closest definition, choices, refe
 
 test("dictionary overrides give a child table the effective values, marked with the table they are on", () => {
   const base = extracted.datasets;
-  writeKnowledge("dev", "dev1", {
-    ...extracted,
-    datasets: {
-      ...base,
-      tables: [...base.tables, ["t4", "x_app_incident", "App incident", "t2", "s1", "0"]],
-      fields: base.fields.filter(([table, field]) => !(table === "incident" && field === "state")),
-      overrides: [
-        ["incident", "state", "task", "1", "2", "1", "1", "0", "1", "0", "active=true"],
-        ["x_app_incident", "state", "task", "true", "3", "false", "false", "false", "false", "false", ""],
-      ],
+  writeKnowledge(
+    "dev",
+    "dev1",
+    {
+      ...extracted,
+      datasets: {
+        ...base,
+        tables: [...base.tables, ["t4", "x_app_incident", "App incident", "t2", "s1", "0"]],
+        fields: base.fields.filter(([table, field]) => !(table === "incident" && field === "state")),
+        overrides: [
+          ["incident", "state", "task", "1", "2", "1", "1", "0", "1", "0", "active=true"],
+          ["x_app_incident", "state", "task", "true", "3", "false", "false", "false", "false", "false", ""],
+        ],
+      },
     },
-  }, 10);
+    10,
+  );
   const stored = readTsv("dev", "overrides");
-  assert.deepEqual(stored[0], { table: "incident", field: "state", base_table: "task", default_override: "true", default_value: "2", mandatory_override: "true", mandatory: "true", read_only_override: "false", read_only: "true", ref_qual_override: "false", reference_qual: "active=true" });
+  assert.deepEqual(stored[0], {
+    table: "incident",
+    field: "state",
+    base_table: "task",
+    default_override: "true",
+    default_value: "2",
+    mandatory_override: "true",
+    mandatory: "true",
+    read_only_override: "false",
+    read_only: "true",
+    ref_qual_override: "false",
+    reference_qual: "active=true",
+  });
   const kb = loadKnowledge("dev");
 
   const incident = tableView(kb, "incident");
   assert.match(incident, /\| state \| State \| integer \|  \| mandatory \| task · overridden on incident \|/);
   assert.match(incident, /## Overrides\n\n- state: default 2 · mandatory yes \(overridden on incident\)\n/);
   assert.match(incident, /- state \(overridden on incident\): 1=New, 7=Closed/);
-  assert.match(fieldView(kb, "incident", "state"), /type: integer · max 40 · mandatory\n[^]*overrides: default 2 · mandatory yes \(overridden on incident\)\n[^]*choices \(2, overridden on incident\)/);
+  assert.match(
+    fieldView(kb, "incident", "state"),
+    /type: integer · max 40 · mandatory\n[^]*overrides: default 2 · mandatory yes \(overridden on incident\)\n[^]*choices \(2, overridden on incident\)/,
+  );
 
   // The closest override wins per attribute; the others still come from further up.
   assert.match(tableView(kb, "x_app_incident"), /- state: default 3 \(overridden on x_app_incident\) · mandatory yes \(overridden on incident\)/);
@@ -135,7 +186,24 @@ const v2 = plausible({
     fields: [
       ...extracted.datasets.fields,
       ["incident", "u_vendor", "Vendor", "reference", "core_company", "32", "0", "0", "1", "0", "global", "", "simple", "", "vendor=true^active=true", ""],
-      ["incident", "u_approver", "Approver", "reference", "sys_user", "32", "0", "0", "1", "0", "global", "", "advanced", "javascript:new x_app.Refs().approvers()", "", ""],
+      [
+        "incident",
+        "u_approver",
+        "Approver",
+        "reference",
+        "sys_user",
+        "32",
+        "0",
+        "0",
+        "1",
+        "0",
+        "global",
+        "",
+        "advanced",
+        "javascript:new x_app.Refs().approvers()",
+        "",
+        "",
+      ],
       ["incident", "u_plain", "Plain", "reference", "sys_user", "32", "0", "0", "1", "0", "global", "", "simple", "", "", ""],
       ["incident", "u_table", "Target table", "table_name", "", "80", "0", "0", "1", "0", "global", "", "simple", "", "", ""],
       ["incident", "u_document", "Document", "document_id", "", "32", "0", "0", "1", "0", "global", "u_table", "simple", "", "", ""],
@@ -144,7 +212,16 @@ const v2 = plausible({
     ui_actions: [["u1", "incident", "Resolve", "resolve", "1", "0", "1", "0", "global", "1", CONDITION, "2026-01-02 03:04:05"]],
     flows: [["f1", "Order flow", "flow", "published", "1", "s1", "system", "2026-01-02 03:04:05"]],
     flow_triggers: [
-      ["tr1", "f1", "record_create", "td1", JSON.stringify([{ name: "table", value: "incident" }, { name: "condition", value: { value: "active=true" } }])],
+      [
+        "tr1",
+        "f1",
+        "record_create",
+        "td1",
+        JSON.stringify([
+          { name: "table", value: "incident" },
+          { name: "condition", value: { value: "active=true" } },
+        ]),
+      ],
       ["tr2", "f1", "record_update", "td2", gzipSync(JSON.stringify({ table: "x_app_ticket", condition: "state=3" })).toString("base64")],
       ["tr3", "f1", "scheduled", "td3", "not json"],
       ["tr4", "f1", "record_update", "td4", JSON.stringify({ table: "incident", condition: "u_ref=1^password=Sup3rSecret" })],
@@ -188,19 +265,44 @@ test("code, flow and REST datasets store metadata columns; a flow trigger's tabl
   assert.deepEqual([br.advanced, br.filter_condition, br.sys_updated_on, br.scope], ["true", "active=true", "2026-01-02 03:04:05", "global"]);
   const ua = readTsv("dev", "ui_actions")[0];
   assert.deepEqual([ua.form_link, ua.condition, ua.scope], ["true", CONDITION, "global"], "stored as extracted (the extractor masks)");
-  assert.deepEqual(readTsv("dev", "flows")[0], { sys_id: "f1", name: "Order flow", type: "flow", status: "published", active: "true", scope: "x_app", run_as: "system", sys_updated_on: "2026-01-02 03:04:05" });
+  assert.deepEqual(readTsv("dev", "flows")[0], {
+    sys_id: "f1",
+    name: "Order flow",
+    type: "flow",
+    status: "published",
+    active: "true",
+    scope: "x_app",
+    run_as: "system",
+    sys_updated_on: "2026-01-02 03:04:05",
+  });
   assert.deepEqual(
     readTsv("dev", "flow_triggers").map((t) => [t.sys_id, t.trigger_type, t.table, t.condition]),
-    [["tr1", "record_create", "incident", "active=true"], ["tr2", "record_update", "x_app_ticket", "state=3"], ["tr3", "scheduled", "", ""], ["tr4", "record_update", "incident", "u_ref=1^password=[REDACTED:secret]"]],
+    [
+      ["tr1", "record_create", "incident", "active=true"],
+      ["tr2", "record_update", "x_app_ticket", "state=3"],
+      ["tr3", "scheduled", "", ""],
+      ["tr4", "record_update", "incident", "u_ref=1^password=[REDACTED:secret]"],
+    ],
   );
   const op = readTsv("dev", "rest_resources")[0];
-  assert.deepEqual([op.api, op.http_method, op.operation_uri, op.requires_authentication, op.requires_acl_authorization, op.scope], ["api1", "GET", "/api/x_app/v1/orders/{id}", "true", "false", "x_app"]);
+  assert.deepEqual(
+    [op.api, op.http_method, op.operation_uri, op.requires_authentication, op.requires_acl_authorization, op.scope],
+    ["api1", "GET", "/api/x_app/v1/orders/{id}", "true", "false", "x_app"],
+  );
   assert.deepEqual(readTsv("dev", "rest_messages")[0].scope, "x_app");
-  assert.deepEqual(readTsv("dev", "rest_functions")[0], { sys_id: "fn1", rest_message: "rm1", name: "post", http_method: "POST", endpoint: "${base}/orders?key=1" });
+  assert.deepEqual(readTsv("dev", "rest_functions")[0], {
+    sys_id: "fn1",
+    rest_message: "rm1",
+    name: "post",
+    http_method: "POST",
+    endpoint: "${base}/orders?key=1",
+  });
   const meta = readMeta("dev");
-  for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"]) assert.ok(meta.counts[file] >= 1, file);
+  for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"])
+    assert.ok(meta.counts[file] >= 1, file);
   const index = readFileSync(path.join(currentBuild("dev").dir, "INDEX.md"), "utf8");
-  for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"]) assert.match(index, new RegExp(`\\| ${file}\\.tsv \\| [1-9]`));
+  for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"])
+    assert.match(index, new RegExp(`\\| ${file}\\.tsv \\| [1-9]`));
 });
 
 test("the extractor stores endpoints and conditions whole, with their secrets masked, before a page is stored", () => {
@@ -211,13 +313,19 @@ test("the extractor stores endpoints and conditions whole, with their secrets ma
   const [action] = redactRows(spec("ui_actions"), v2.datasets.ui_actions);
   assert.equal(action[10], `u_header=[REDACTED:secret]^${LONG}`, "whole, the bearer token masked");
   const triggers = redactRows(spec("flow_triggers"), v2.datasets.flow_triggers).map((row) => row[4]);
-  assert.deepEqual(triggers, [
-    '{"table":"incident","condition":"active=true"}',
-    '{"table":"x_app_ticket","condition":"state=3"}',
-    "",
-    '{"table":"incident","condition":"u_ref=1^password=[REDACTED:secret]"}',
-  ], "only the table and the masked condition of a trigger are kept");
-  const [fn] = redactRows(spec("rest_functions"), [["fn1", "rm1", "get", "GET", "user:pw@host.example.com/x?token=abc&sig=s1&q=a@b.example.com#access_token=eyJhbGciOi.eyJzdWIi.c2ln"]]);
+  assert.deepEqual(
+    triggers,
+    [
+      '{"table":"incident","condition":"active=true"}',
+      '{"table":"x_app_ticket","condition":"state=3"}',
+      "",
+      '{"table":"incident","condition":"u_ref=1^password=[REDACTED:secret]"}',
+    ],
+    "only the table and the masked condition of a trigger are kept",
+  );
+  const [fn] = redactRows(spec("rest_functions"), [
+    ["fn1", "rm1", "get", "GET", "user:pw@host.example.com/x?token=abc&sig=s1&q=a@b.example.com#access_token=eyJhbGciOi.eyJzdWIi.c2ln"],
+  ]);
   assert.equal(fn[4], "[REDACTED:secret]@host.example.com/x?token=[REDACTED:secret]&sig=[REDACTED:secret]&q=a@b.example.com#access_token=[REDACTED:secret]");
   assert.deepEqual(redactRows(spec("rest_functions"), [["fn2", "rm1", "get", "GET", "${base_url}/v1/items?page=2"]])[0][4], "${base_url}/v1/items?page=2");
 });
@@ -228,10 +336,21 @@ test("database views and remote tables are marked, a view missing from sys_db_ob
   const discovered = await runCli(["discover", "-i", "dev"], { env, fetchImpl: fakeInstance(v2).fetchImpl });
   assert.equal(discovered.exit, 0, JSON.stringify(discovered.json));
   const tables = new Map(readTsv("dev", "tables").map((t) => [t.name, t]));
-  assert.deepEqual(tables.get("incident_sla_view"), { name: "incident_sla_view", label: "Incident SLA", parent: "", scope: "global", extendable: "false", kind: "view" });
+  assert.deepEqual(tables.get("incident_sla_view"), {
+    name: "incident_sla_view",
+    label: "Incident SLA",
+    parent: "",
+    scope: "global",
+    extendable: "false",
+    kind: "view",
+  });
   assert.equal(tables.get("x_app_ticket").kind, "remote");
   assert.equal(tables.get("incident").kind, "table");
-  assert.equal(readTsv("dev", "rest_messages")[0].endpoint, "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=2", "masked on the way to the staging files");
+  assert.equal(
+    readTsv("dev", "rest_messages")[0].endpoint,
+    "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=2",
+    "masked on the way to the staging files",
+  );
   assert.equal(readTsv("dev", "ui_actions")[0].condition, `u_header=[REDACTED:secret]^${LONG}`);
   // Nothing secret is stored (datasets, raw rows, indexes) or printed.
   const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
@@ -248,7 +367,13 @@ test("database views and remote tables are marked, a view missing from sys_db_ob
     assert.match(out.stdout, /\[REDACTED:secret\]/);
     for (const secret of SECRETS) assert.ok(!out.stdout.includes(secret), `${secret} printed`);
   }
-  assert.deepEqual(readTsv("dev", "db_view_tables").map((j) => [j.view, j.table, j.prefix, j.left_join]), [["incident_sla_view", "task_sla", "tsla", "true"], ["incident_sla_view", "incident", "inc", "false"]]);
+  assert.deepEqual(
+    readTsv("dev", "db_view_tables").map((j) => [j.view, j.table, j.prefix, j.left_join]),
+    [
+      ["incident_sla_view", "task_sla", "tsla", "true"],
+      ["incident_sla_view", "incident", "inc", "false"],
+    ],
+  );
   const view = await runCli(["kb", "table", "incident_sla_view", "-i", "dev"], { env });
   assert.equal(view.exit, 0, view.stdout);
   assert.match(view.stdout, /kind: database view/);
@@ -313,7 +438,10 @@ test("a failing required dataset stops the extraction", async () => {
       return { ok: false, failure: "script", error: { message: "boom" }, logs: [] };
     },
   };
-  await assert.rejects(extract(executor, () => undefined, [{ file: "main", table: "t", query: "", fields: ["x"], pageSize: 2 }]), /main: boom/);
+  await assert.rejects(
+    extract(executor, () => undefined, [{ file: "main", table: "t", query: "", fields: ["x"], pageSize: 2 }]),
+    /main: boom/,
+  );
 });
 
 // --- B-015: discovery integrity ---
@@ -359,38 +487,84 @@ test("instance info that is missing or of the wrong shape fails the extraction b
   const bad = [undefined, null, "glide", [], { instanceName: "dev1" }, { ...extracted.info, build: "" }, { ...extracted.info, build: 7 }];
   for (const info of bad) {
     const executor = executorFor(() => ({ rows: [] }), info);
-    await assert.rejects(extract(executor, () => undefined, ONE), /instance info is malformed/, JSON.stringify(info));
+    await assert.rejects(
+      extract(executor, () => undefined, ONE),
+      /instance info is malformed/,
+      JSON.stringify(info),
+    );
     assert.equal(executor.posted.length, 1);
   }
 });
 
 test("a page without rows or with rows of the wrong arity fails a required dataset, never ends it", async () => {
-  const bad = [undefined, null, {}, { rows: "a,b" }, { rows: [["a", "b"]] }, { rows: [[1]] }, { rows: ["a"] }, { rows: [["a"]] }, { rows: [["a"]], first: "", last: "" }];
+  const bad = [
+    undefined,
+    null,
+    {},
+    { rows: "a,b" },
+    { rows: [["a", "b"]] },
+    { rows: [[1]] },
+    { rows: ["a"] },
+    { rows: [["a"]] },
+    { rows: [["a"]], first: "", last: "" },
+  ];
   for (const value of bad) {
-    await assert.rejects(extract(executorFor(() => value), () => undefined, ONE), /main: page 1 is malformed/, JSON.stringify(value));
+    await assert.rejects(
+      extract(
+        executorFor(() => value),
+        () => undefined,
+        ONE,
+      ),
+      /main: page 1 is malformed/,
+      JSON.stringify(value),
+    );
   }
   const second = executorFor((start) => (start === 0 ? { rows: [["a"], ["b"]], first: fakeSysId(0), last: fakeSysId(1) } : { count: 0 }));
-  await assert.rejects(extract(second, () => undefined, ONE), /main: page 2 is malformed: rows is not an array/);
-  const optional = await extract(executorFor(() => ({})), () => undefined, [{ ...ONE[0], optional: true }]);
+  await assert.rejects(
+    extract(second, () => undefined, ONE),
+    /main: page 2 is malformed: rows is not an array/,
+  );
+  const optional = await extract(
+    executorFor(() => ({})),
+    () => undefined,
+    [{ ...ONE[0], optional: true }],
+  );
   assert.equal(optional.datasets.main, undefined);
   assert.match(optional.warnings[0], /main skipped: page 1 is malformed/);
 });
 
 test("a table that ignores the keyset stops at the first page that does not advance", async () => {
   const executor = executorFor(() => ({ rows: [["a"], ["b"]], first: fakeSysId(0), last: fakeSysId(1), count: 1000 }));
-  await assert.rejects(extract(executor, () => undefined, ONE), new RegExp(`main: page 2 does not start after sys_id ${fakeSysId(1)}; the table ignores the keyset`));
+  await assert.rejects(
+    extract(executor, () => undefined, ONE),
+    new RegExp(`main: page 2 does not start after sys_id ${fakeSysId(1)}; the table ignores the keyset`),
+  );
   assert.equal(executor.posted.length, 3);
   const unordered = executorFor(() => ({ rows: [["a"], ["b"]], first: fakeSysId(1), last: fakeSysId(0) }));
-  await assert.rejects(extract(unordered, () => undefined, ONE), /main: page 1 is not in sys_id order/);
+  await assert.rejects(
+    extract(unordered, () => undefined, ONE),
+    /main: page 1 is not in sys_id order/,
+  );
 });
 
 test("paging stops at the row count plus 10 %, or at the fixed cap without a count", async () => {
-  const endless = (count) => (start) => ({ rows: [[`a${start}`], [`b${start}`]], first: fakeSysId(start), last: fakeSysId(start + 1), ...(start === 0 && count ? { count } : {}) });
+  const endless = (count) => (start) => ({
+    rows: [[`a${start}`], [`b${start}`]],
+    first: fakeSysId(start),
+    last: fakeSysId(start + 1),
+    ...(start === 0 && count ? { count } : {}),
+  });
   const growing = executorFor(endless(4));
-  await assert.rejects(extract(growing, () => undefined, ONE), /main: more than 3 pages of 2 rows/);
+  await assert.rejects(
+    extract(growing, () => undefined, ONE),
+    /main: more than 3 pages of 2 rows/,
+  );
   assert.equal(growing.posted.length, 1 + 3);
   const uncounted = executorFor(endless());
-  await assert.rejects(extract(uncounted, () => undefined, ONE), /main: more than 400 pages/);
+  await assert.rejects(
+    extract(uncounted, () => undefined, ONE),
+    /main: more than 400 pages/,
+  );
   assert.equal(uncounted.posted.length, 1 + 400);
 });
 
@@ -405,7 +579,10 @@ test("keyset paging never repeats or skips a row while rows are added and remove
     async exec(script) {
       if (script.includes("glide.sys.default.tz")) return { ok: true, result: extracted.info, logs: [] };
       const { after, size } = pageRequest(script);
-      const ids = [...table.keys()].sort().filter((id) => id > after).slice(0, size);
+      const ids = [...table.keys()]
+        .sort()
+        .filter((id) => id > after)
+        .slice(0, size);
       const result = { rows: ids.map((id) => [table.get(id)]), first: ids[0] ?? "", last: ids.at(-1) ?? "" };
       const cursor = ids.at(-1) ?? after;
       changes++;
@@ -423,8 +600,15 @@ test("keyset paging never repeats or skips a row while rows are added and remove
   const values = out.datasets.main.map(([value]) => value);
   assert.equal(new Set(values).size, values.length, "no row twice");
   const kept = Array.from({ length: 40 }, (_, i) => `r${i * 10}`).filter((value) => !removed.has(value));
-  assert.deepEqual(kept.filter((value) => !values.includes(value)), [], "no unchanged row skipped");
-  assert.ok(values.some((value) => value.startsWith("added")), "rows added after the cursor are read");
+  assert.deepEqual(
+    kept.filter((value) => !values.includes(value)),
+    [],
+    "no unchanged row skipped",
+  );
+  assert.ok(
+    values.some((value) => value.startsWith("added")),
+    "rows added after the cursor are read",
+  );
   assert.ok(!values.some((value) => value.startsWith("before")), "rows added behind the cursor are not");
   assert.ok(removed.size > 3, "several pages");
   assert.deepEqual(out.warnings, []);
@@ -510,7 +694,10 @@ test("an interruption at page N resumes at page N, without fetching the finished
   assert.ok(!pages.some((page) => /^(scopes|tables) /.test(page)), "finished datasets are not fetched again");
   assert.equal(resumed.meta.counts.fields, extracted.datasets.fields.length);
   assert.equal(resumed.meta.counts.tables, extracted.datasets.tables.length);
-  assert.deepEqual(readTsv("dev", "fields").map((f) => `${f.table}.${f.field}`), extracted.datasets.fields.map((r) => `${r[0]}.${r[1]}`));
+  assert.deepEqual(
+    readTsv("dev", "fields").map((f) => `${f.table}.${f.field}`),
+    extracted.datasets.fields.map((r) => `${r[0]}.${r[1]}`),
+  );
   assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE], "the staging is gone");
 });
 
@@ -639,9 +826,17 @@ test("discover --incremental reads only the changed rows and builds what a full 
   assert.equal(first.meta.refresh.mode, "full");
   assert.ok(first.meta.refresh.datasets.fields.updated, "every build records each dataset's watermark");
 
-  live.update("fields", (r) => r[0] === "task" && r[1] === "number", (r) => (r[2] = "Task number"));
+  live.update(
+    "fields",
+    (r) => r[0] === "task" && r[1] === "number",
+    (r) => (r[2] = "Task number"),
+  );
   live.insert("fields", ["task", "u_priority", "Priority", "integer", "", "40", "0", "0", "1", "0", "global"], fakeSysId(1));
-  live.update("business_rules", (r) => r[0] === "b1", (r) => (r[2] = "Set caller v2"));
+  live.update(
+    "business_rules",
+    (r) => r[0] === "b1",
+    (r) => (r[2] = "Set caller v2"),
+  );
   const refreshed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
   assert.equal(refreshed.ok, true, refreshed.message);
   assert.deepEqual(refreshed.refresh, { mode: "incremental", base: first.meta.buildId, changed: live.changed.length });
@@ -684,10 +879,22 @@ test("an incremental refresh reads everything when a timestamp cannot show the c
     assert.equal(result.refresh.mode, "full");
     return result.refresh.reason;
   };
-  assert.match(await reasonOf(() => undefined, { now: () => Date.now() + 31 * 86_400_000 }), /^the last full discover was 31 days ago \(limit 30, AI4SNOW_KB_MAX_AGE_DAYS\)$/);
+  assert.match(
+    await reasonOf(() => undefined, { now: () => Date.now() + 31 * 86_400_000 }),
+    /^the last full discover was 31 days ago \(limit 30, AI4SNOW_KB_MAX_AGE_DAYS\)$/,
+  );
   assert.match(await reasonOf((live) => (live.info = { ...live.info, build: "glide-next" })), /^the instance build changed \(glide-test → glide-next\)$/);
   assert.match(await reasonOf((live) => (live.info = { ...live.info, instanceName: "other1" })), /clone or reset is suspected/);
-  assert.equal(await reasonOf((live) => live.update("scopes", (r) => r[1] === "x_app", (r) => (r[3] = "1.1"))), "the applications (sys_scope) changed");
+  assert.equal(
+    await reasonOf((live) =>
+      live.update(
+        "scopes",
+        (r) => r[1] === "x_app",
+        (r) => (r[3] = "1.1"),
+      ),
+    ),
+    "the applications (sys_scope) changed",
+  );
 
   process.env.AI4SNOW_HOME = tempDir("ai4snow-kb-");
   const none = await discover(PROFILE, { session: liveInstance(extracted).session, datasets: small(25), incremental: true });
@@ -801,7 +1008,10 @@ test("old builds beyond 2 are pruned: the current one and the one before it stay
   for (const dir of leftovers) mkdirSync(dir);
   for (const dir of leftovers.slice(0, 2)) utimesSync(dir, old, old);
   writeKnowledge("dev", "dev1", extracted, 10);
-  assert.deepEqual(leftovers.map((dir) => existsSync(dir)), [false, false, true]);
+  assert.deepEqual(
+    leftovers.map((dir) => existsSync(dir)),
+    [false, false, true],
+  );
 });
 
 test("an open handle on the current build's files does not stop the next builds", () => {

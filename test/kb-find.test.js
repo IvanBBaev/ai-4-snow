@@ -26,19 +26,28 @@ function setup() {
     t("h", "u_order_work_log", "Order Work Log"),
   ];
   const fields = [
-    f("task", "number", "Number"), f("task", "state", "State", "integer"), f("task", "short_description", "Short description"),
+    f("task", "number", "Number"),
+    f("task", "state", "State", "integer"),
+    f("task", "short_description", "Short description"),
     ...Array.from({ length: 30 }, (_, i) => f("task", `u_task_extra_${i}`, `Task extra ${i}`)),
     f("x_acme_wo_order", "u_vendor_ref", "Vendor reference", "reference", "core_company"),
     f("x_acme_wo_task", "order", "Work order", "reference", "x_acme_wo_order"),
     f("sc_req_item", "u_work_order", "Work order", "reference", "wm_order"),
     ...tables.map((row) => f(row[1], "u_own", "Own field")),
   ];
-  const choices = [["task", "state", "1", "Open", "1"], ["task", "state", "3", "Closed", "3"]];
+  const choices = [
+    ["task", "state", "1", "Open", "1"],
+    ["task", "state", "3", "Closed", "3"],
+  ];
   writeKnowledge("dev", "acme1.service-now.com", plausible({ info, warnings: [], datasets: { tables, fields, choices } }), 1, dataDir(env));
   return env;
 }
 
-const ranked = (stdout) => stdout.split("\n").filter((line) => /^\d+\. /.test(line)).map((line) => line.replace(/^\d+\. (\S+).*/, "$1"));
+const ranked = (stdout) =>
+  stdout
+    .split("\n")
+    .filter((line) => /^\d+\. /.test(line))
+    .map((line) => line.replace(/^\d+\. (\S+).*/, "$1"));
 
 test("stemming and tokens: plural and word order do not matter", () => {
   assert.equal(stem("orders"), "order");
@@ -98,7 +107,10 @@ test("kb table prints the card, --part one of its parts, --all every field's det
   assert.match(card.stdout, /\nParts: fields · read one with: kb table x_acme_wo_order --part <part>\[-<n>\]\n/);
   const fields = await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev", "--part", "fields"], { env });
   assert.equal(fields.exit, 0);
-  assert.match(fields.stdout, /# x_acme_wo_order — fields\ncard: x_acme_wo_order\.md\n\n## Own fields \(2\)\n\n\| field \|[^\n]*\n\|---[^\n]*\n\| u_own \| Own field \|/);
+  assert.match(
+    fields.stdout,
+    /# x_acme_wo_order — fields\ncard: x_acme_wo_order\.md\n\n## Own fields \(2\)\n\n\| field \|[^\n]*\n\|---[^\n]*\n\| u_own \| Own field \|/,
+  );
   const full = (await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev", "--all"], { env })).stdout;
   assert.match(full, /\| u_task_extra_1 \|/);
 
@@ -106,7 +118,11 @@ test("kb table prints the card, --part one of its parts, --all every field's det
   assert.equal(missing.exit, 64);
   assert.equal(missing.json.failure, "knowledge");
   assert.match(missing.json.hint, /--part <part> -i dev, where <part> is one of: fields$/);
-  for (const argv of [["--part", "tables"], ["--part", "fields-0"], ["--part", "fields", "--all"]]) {
+  for (const argv of [
+    ["--part", "tables"],
+    ["--part", "fields-0"],
+    ["--part", "fields", "--all"],
+  ]) {
     const bad = await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev", ...argv], { env });
     assert.equal(bad.exit, 64, argv.join(" "));
     assert.equal(bad.json.failure, "usage");

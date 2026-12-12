@@ -81,7 +81,11 @@ test("URLs in messages never carry a query string or fragment", async () => {
   const error = new TypeError("fetch failed for https://dev.example.test/login.do?sysparm_ck=s3cret");
   assert.equal(networkErrorMessage(error), "fetch failed for https://dev.example.test/login.do");
   const redirected = await runScript(profile, "return 1;", {
-    fetchImpl: fakeFetch(scriptsBackground(scriptResult(1), { "GET sys.scripts.do": { status: 302, body: "", headers: { location: "https://dev.example.test/login.do?sysparm_ck=s3cret" } } })).fetchImpl,
+    fetchImpl: fakeFetch(
+      scriptsBackground(scriptResult(1), {
+        "GET sys.scripts.do": { status: 302, body: "", headers: { location: "https://dev.example.test/login.do?sysparm_ck=s3cret" } },
+      }),
+    ).fetchImpl,
   });
   assert.equal(redirected.failure, "auth");
   assert.match(redirected.message, /redirected to https:\/\/dev\.example\.test\/login\.do\)/);

@@ -24,7 +24,11 @@ mkdirSync(target, { recursive: true });
 const sums = [];
 for (const [from, to] of files) {
   copyFileSync(path.join(source, from), path.join(target, to));
-  sums.push(`${createHash("sha256").update(readFileSync(path.join(target, to))).digest("hex")}  ${to}\n`);
+  sums.push(
+    `${createHash("sha256")
+      .update(readFileSync(path.join(target, to)))
+      .digest("hex")}  ${to}\n`,
+  );
 }
 writeFileSync(path.join(target, "VERSION"), `${installed}\n`);
 writeFileSync(path.join(target, "SHA256SUMS"), sums.join(""));

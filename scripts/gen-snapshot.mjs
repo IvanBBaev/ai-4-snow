@@ -41,7 +41,10 @@ function prng(seed) {
   let c = 0xb7e15162;
   let d = seed >>> 0;
   const next = () => {
-    a >>>= 0; b >>>= 0; c >>>= 0; d >>>= 0;
+    a >>>= 0;
+    b >>>= 0;
+    c >>>= 0;
+    d >>>= 0;
     const t = (a + b) | 0;
     a = b ^ (b >>> 9);
     b = (c + (c << 3)) | 0;
@@ -85,19 +88,63 @@ const APP_WORDS = (
 ).split(" ");
 /** Labels an agent must survive: TSV escapes, Markdown table cells, non-ASCII. */
 const ODD_LABELS = [
-  "Tab\there", "Line one\nline two", "Pipe | separated", "Back\\slash", "Carriage\rreturn",
-  "Größe (Ä/Ö/Ü)", "Café crème", "Número de señal", "名前", "Статус", "Priorité ⚑", "Rocket 🚀 launch",
-  "Zero\u200bwidth", "Combining e\u0301", "Quote \"double\" 'single'", "Ångström | Ω\tTab\nNL",
+  "Tab\there",
+  "Line one\nline two",
+  "Pipe | separated",
+  "Back\\slash",
+  "Carriage\rreturn",
+  "Größe (Ä/Ö/Ü)",
+  "Café crème",
+  "Número de señal",
+  "名前",
+  "Статус",
+  "Priorité ⚑",
+  "Rocket 🚀 launch",
+  "Zero\u200bwidth",
+  "Combining e\u0301",
+  "Quote \"double\" 'single'",
+  "Ångström | Ω\tTab\nNL",
 ];
 const TYPES = [
-  ["string", 30], ["integer", 8], ["boolean", 10], ["reference", 16], ["glide_date_time", 8],
-  ["glide_date", 3], ["decimal", 3], ["choice", 6], ["journal_input", 1], ["html", 1], ["script", 1],
-  ["glide_list", 2], ["currency", 2], ["email", 1], ["url", 1], ["user_roles", 1], ["sys_class_name", 0],
+  ["string", 30],
+  ["integer", 8],
+  ["boolean", 10],
+  ["reference", 16],
+  ["glide_date_time", 8],
+  ["glide_date", 3],
+  ["decimal", 3],
+  ["choice", 6],
+  ["journal_input", 1],
+  ["html", 1],
+  ["script", 1],
+  ["glide_list", 2],
+  ["currency", 2],
+  ["email", 1],
+  ["url", 1],
+  ["user_roles", 1],
+  ["sys_class_name", 0],
 ];
-const MAX_LENGTH = { string: "100", integer: "40", boolean: "40", reference: "32", choice: "40", script: "8000", html: "65000", journal_input: "4000", glide_list: "4000", email: "100", url: "1024" };
+const MAX_LENGTH = {
+  string: "100",
+  integer: "40",
+  boolean: "40",
+  reference: "32",
+  choice: "40",
+  script: "8000",
+  html: "65000",
+  journal_input: "4000",
+  glide_list: "4000",
+  email: "100",
+  url: "1024",
+};
 const STATES = ["1=New", "2=In Progress", "3=On Hold", "6=Resolved", "7=Closed", "8=Canceled"];
 
-const title = (name) => name.split("_").filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+const title = (name) =>
+  name
+    .split("_")
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -117,7 +164,16 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
   for (const word of APP_WORDS.slice(0, APPS)) {
     const sysId = r.hex();
     apps.push({ sysId, prefix: `x_acme_${word}` });
-    scopes.push([sysId, `x_acme_${word}`, `Acme ${title(word)}`, `${1 + r.int(5)}.${r.int(10)}.${r.int(20)}`, "Acme", "sys_app", r.chance(0.5) ? "es_latest" : "helsinki_es5", r.chance(0.95) ? "1" : "0"]);
+    scopes.push([
+      sysId,
+      `x_acme_${word}`,
+      `Acme ${title(word)}`,
+      `${1 + r.int(5)}.${r.int(10)}.${r.int(20)}`,
+      "Acme",
+      "sys_app",
+      r.chance(0.5) ? "es_latest" : "helsinki_es5",
+      r.chance(0.95) ? "1" : "0",
+    ]);
   }
 
   // Tables: a platform core with the task and CMDB hierarchies, then generated tables.
@@ -131,16 +187,44 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
     return t;
   };
   const core = [
-    ["sys_user", ""], ["sys_user_group", ""], ["sys_user_role", ""], ["core_company", ""], ["cmn_location", ""],
-    ["cmn_department", ""], ["sys_db_object", ""], ["sys_dictionary", ""], ["sys_choice", ""], ["sys_script", ""],
-    ["sys_script_include", ""], ["sys_attachment", ""], ["kb_knowledge", ""], ["sys_metadata", ""],
-    ["task", ""], ["incident", "task"], ["problem", "task"], ["change_request", "task"], ["change_task", "task"],
-    ["problem_task", "task"], ["incident_task", "task"], ["sc_request", "task"], ["sc_req_item", "task"],
-    ["sc_task", "task"], ["planned_task", "task"], ["pm_project", "planned_task"], ["pm_project_task", "planned_task"],
-    ["cmdb", ""], ["cmdb_ci", "cmdb"], ["cmdb_ci_hardware", "cmdb_ci"], ["cmdb_ci_computer", "cmdb_ci_hardware"],
-    ["cmdb_ci_server", "cmdb_ci_computer"], ["cmdb_ci_unix_server", "cmdb_ci_server"],
-    ["cmdb_ci_linux_server", "cmdb_ci_unix_server"], ["cmdb_ci_win_server", "cmdb_ci_server"],
-    ["cmdb_ci_appl", "cmdb_ci"], ["cmdb_ci_service", "cmdb_ci"], ["cmdb_ci_netgear", "cmdb_ci_hardware"],
+    ["sys_user", ""],
+    ["sys_user_group", ""],
+    ["sys_user_role", ""],
+    ["core_company", ""],
+    ["cmn_location", ""],
+    ["cmn_department", ""],
+    ["sys_db_object", ""],
+    ["sys_dictionary", ""],
+    ["sys_choice", ""],
+    ["sys_script", ""],
+    ["sys_script_include", ""],
+    ["sys_attachment", ""],
+    ["kb_knowledge", ""],
+    ["sys_metadata", ""],
+    ["task", ""],
+    ["incident", "task"],
+    ["problem", "task"],
+    ["change_request", "task"],
+    ["change_task", "task"],
+    ["problem_task", "task"],
+    ["incident_task", "task"],
+    ["sc_request", "task"],
+    ["sc_req_item", "task"],
+    ["sc_task", "task"],
+    ["planned_task", "task"],
+    ["pm_project", "planned_task"],
+    ["pm_project_task", "planned_task"],
+    ["cmdb", ""],
+    ["cmdb_ci", "cmdb"],
+    ["cmdb_ci_hardware", "cmdb_ci"],
+    ["cmdb_ci_computer", "cmdb_ci_hardware"],
+    ["cmdb_ci_server", "cmdb_ci_computer"],
+    ["cmdb_ci_unix_server", "cmdb_ci_server"],
+    ["cmdb_ci_linux_server", "cmdb_ci_unix_server"],
+    ["cmdb_ci_win_server", "cmdb_ci_server"],
+    ["cmdb_ci_appl", "cmdb_ci"],
+    ["cmdb_ci_service", "cmdb_ci"],
+    ["cmdb_ci_netgear", "cmdb_ci_hardware"],
   ];
   for (const [name, parent] of core) addTable(name, parent, "global", title(name));
   // A deep scoped chain below task (depth 7 from task) for ancestry walks.
@@ -218,7 +302,14 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
     });
     return name;
   };
-  const sysFields = [["sys_id", "GUID"], ["sys_created_on", "glide_date_time"], ["sys_created_by", "string"], ["sys_updated_on", "glide_date_time"], ["sys_updated_by", "string"], ["sys_mod_count", "integer"]];
+  const sysFields = [
+    ["sys_id", "GUID"],
+    ["sys_created_on", "glide_date_time"],
+    ["sys_created_by", "string"],
+    ["sys_updated_on", "glide_date_time"],
+    ["sys_updated_by", "string"],
+    ["sys_mod_count", "integer"],
+  ];
   for (const t of order) {
     if (t.parent) continue;
     for (const [element, type] of sysFields) addField(t, element, type, { label: title(element), mandatory: "0", readOnly: "1", active: "1", scope: "global" });
@@ -226,26 +317,78 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
   }
   const fixed = (name, list) => {
     const t = tables.get(name);
-    for (const [element, type, reference = ""] of list) addField(t, element, type, { label: title(element), reference, mandatory: "0", readOnly: "0", active: "1", display: element === "number" || element === "name" ? "1" : "0", scope: "global" });
+    for (const [element, type, reference = ""] of list)
+      addField(t, element, type, {
+        label: title(element),
+        reference,
+        mandatory: "0",
+        readOnly: "0",
+        active: "1",
+        display: element === "number" || element === "name" ? "1" : "0",
+        scope: "global",
+      });
   };
   fixed("task", [
-    ["number", "string"], ["short_description", "string"], ["description", "string"], ["state", "integer"],
-    ["priority", "integer"], ["impact", "integer"], ["urgency", "integer"], ["active", "boolean"],
-    ["assigned_to", "reference", "sys_user"], ["assignment_group", "reference", "sys_user_group"],
-    ["opened_by", "reference", "sys_user"], ["opened_at", "glide_date_time"], ["closed_by", "reference", "sys_user"],
-    ["closed_at", "glide_date_time"], ["cmdb_ci", "reference", "cmdb_ci"], ["company", "reference", "core_company"],
-    ["location", "reference", "cmn_location"], ["parent", "reference", "task"], ["watch_list", "glide_list", "sys_user"],
-    ["work_notes", "journal_input"], ["comments", "journal_input"], ["due_date", "glide_date_time"],
-    ["escalation", "integer"], ["approval", "string"], ["contact_type", "string"], ["sla_due", "glide_date_time"],
+    ["number", "string"],
+    ["short_description", "string"],
+    ["description", "string"],
+    ["state", "integer"],
+    ["priority", "integer"],
+    ["impact", "integer"],
+    ["urgency", "integer"],
+    ["active", "boolean"],
+    ["assigned_to", "reference", "sys_user"],
+    ["assignment_group", "reference", "sys_user_group"],
+    ["opened_by", "reference", "sys_user"],
+    ["opened_at", "glide_date_time"],
+    ["closed_by", "reference", "sys_user"],
+    ["closed_at", "glide_date_time"],
+    ["cmdb_ci", "reference", "cmdb_ci"],
+    ["company", "reference", "core_company"],
+    ["location", "reference", "cmn_location"],
+    ["parent", "reference", "task"],
+    ["watch_list", "glide_list", "sys_user"],
+    ["work_notes", "journal_input"],
+    ["comments", "journal_input"],
+    ["due_date", "glide_date_time"],
+    ["escalation", "integer"],
+    ["approval", "string"],
+    ["contact_type", "string"],
+    ["sla_due", "glide_date_time"],
   ]);
   fixed("incident", [
-    ["caller_id", "reference", "sys_user"], ["category", "string"], ["subcategory", "string"], ["incident_state", "integer"],
-    ["close_code", "string"], ["close_notes", "string"], ["problem_id", "reference", "problem"],
-    ["caused_by", "reference", "change_request"], ["severity", "integer"], ["reopen_count", "integer"],
-    ["resolved_at", "glide_date_time"], ["resolved_by", "reference", "sys_user"], ["state", "integer"],
+    ["caller_id", "reference", "sys_user"],
+    ["category", "string"],
+    ["subcategory", "string"],
+    ["incident_state", "integer"],
+    ["close_code", "string"],
+    ["close_notes", "string"],
+    ["problem_id", "reference", "problem"],
+    ["caused_by", "reference", "change_request"],
+    ["severity", "integer"],
+    ["reopen_count", "integer"],
+    ["resolved_at", "glide_date_time"],
+    ["resolved_by", "reference", "sys_user"],
+    ["state", "integer"],
   ]);
-  fixed("sys_user", [["user_name", "string"], ["name", "string"], ["email", "email"], ["manager", "reference", "sys_user"], ["department", "reference", "cmn_department"], ["company", "reference", "core_company"], ["active", "boolean"]]);
-  fixed("cmdb_ci", [["name", "string"], ["serial_number", "string"], ["install_status", "integer"], ["operational_status", "integer"], ["owned_by", "reference", "sys_user"], ["support_group", "reference", "sys_user_group"], ["location", "reference", "cmn_location"]]);
+  fixed("sys_user", [
+    ["user_name", "string"],
+    ["name", "string"],
+    ["email", "email"],
+    ["manager", "reference", "sys_user"],
+    ["department", "reference", "cmn_department"],
+    ["company", "reference", "core_company"],
+    ["active", "boolean"],
+  ]);
+  fixed("cmdb_ci", [
+    ["name", "string"],
+    ["serial_number", "string"],
+    ["install_status", "integer"],
+    ["operational_status", "integer"],
+    ["owned_by", "reference", "sys_user"],
+    ["support_group", "reference", "sys_user_group"],
+    ["location", "reference", "cmn_location"],
+  ]);
 
   const all = [...order];
   const references = ["sys_user", "sys_user", "sys_user_group", "task", "cmdb_ci", "core_company", "cmn_location", "cmn_department"];
@@ -275,10 +418,11 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
   let fieldCount = all.reduce((s, t) => s + t.fields.length, 0);
   const fieldTarget = Math.max(n("fields"), fieldCount + all.length);
   // Every table owns at least one field of its own, so fields ≥ tables always holds.
-  for (const t of all) if (!t.fields.some((f) => !f.element.startsWith("sys_"))) {
-    addField(t, `u_${r.pick(WORDS)}`, "string");
-    fieldCount++;
-  }
+  for (const t of all)
+    if (!t.fields.some((f) => !f.element.startsWith("sys_"))) {
+      addField(t, `u_${r.pick(WORDS)}`, "string");
+      fieldCount++;
+    }
   for (; fieldCount < fieldTarget; fieldCount++) {
     const t = weighted();
     const type = randomType();
@@ -292,16 +436,46 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
   // Choices: the task state model (redefined on incident), then lists on random choice fields.
   const lists = [];
   const addList = (table, element, entries) => lists.push({ table, element, entries });
-  addList("task", "state", STATES.map((s) => s.split("=")));
-  addList("incident", "state", [...STATES, "9=Awaiting Caller"].map((s) => s.split("=")));
-  for (const element of ["priority", "impact", "urgency"]) addList("task", element, ["1=High", "2=Medium", "3=Low", "4=Planning", "5=Minimal"].slice(0, element === "priority" ? 5 : 3).map((s) => s.split("=")));
+  addList(
+    "task",
+    "state",
+    STATES.map((s) => s.split("=")),
+  );
+  addList(
+    "incident",
+    "state",
+    [...STATES, "9=Awaiting Caller"].map((s) => s.split("=")),
+  );
+  for (const element of ["priority", "impact", "urgency"])
+    addList(
+      "task",
+      element,
+      ["1=High", "2=Medium", "3=Low", "4=Planning", "5=Minimal"].slice(0, element === "priority" ? 5 : 3).map((s) => s.split("=")),
+    );
   const categories = ["inquiry", "software", "hardware", "network", "database", "security", "facilities", "access", "payroll", "telephony"];
-  addList("incident", "category", categories.map((c) => [c, title(c)]));
-  addList("incident", "subcategory", categories.flatMap((c) => WORDS.slice(0, 6).map((w) => [`${c}_${w}`, `${title(c)} ${title(w)}`])));
-  addList("incident", "close_code", ["Solved (Work Around)", "Solved (Permanently)", "Not Solved (Too Costly)", "Closed/Resolved by Caller", "Duplicate | Known error"].map((l, i) => [String(i + 1), l]));
+  addList(
+    "incident",
+    "category",
+    categories.map((c) => [c, title(c)]),
+  );
+  addList(
+    "incident",
+    "subcategory",
+    categories.flatMap((c) => WORDS.slice(0, 6).map((w) => [`${c}_${w}`, `${title(c)} ${title(w)}`])),
+  );
+  addList(
+    "incident",
+    "close_code",
+    ["Solved (Work Around)", "Solved (Permanently)", "Not Solved (Too Costly)", "Closed/Resolved by Caller", "Duplicate | Known error"].map((l, i) => [
+      String(i + 1),
+      l,
+    ]),
+  );
   let choiceCount = lists.reduce((s, l) => s + l.entries.length, 0);
   const choiceTarget = n("choices", choiceCount);
-  const choosable = all.flatMap((t) => t.fields.filter((f) => f.type === "choice" || f.type === "string" || f.type === "integer").map((f) => [t.name, f.element, f.type]));
+  const choosable = all.flatMap((t) =>
+    t.fields.filter((f) => f.type === "choice" || f.type === "string" || f.type === "integer").map((f) => [t.name, f.element, f.type]),
+  );
   const listed = new Set(lists.map((l) => `${l.table}.${l.element}`));
   while (choiceCount < choiceTarget && choosable.length) {
     const [table, element, type] = r.pick(choosable);
@@ -321,37 +495,82 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
   }
 
   // Code records; business rules and client scripts cluster on the task tree.
-  const pickTable = () => (r.chance(0.3) ? r.pick(treeOf.task) : r.chance(0.5) ? r.pick(["incident", "incident", "task", "change_request", "sc_req_item"]) : r.pick(all).name);
+  const pickTable = () =>
+    r.chance(0.3) ? r.pick(treeOf.task) : r.chance(0.5) ? r.pick(["incident", "incident", "task", "change_request", "sc_req_item"]) : r.pick(all).name;
   const codeScope = () => (r.chance(0.6) ? r.pick(apps).sysId : "global");
   const bool = (p) => (r.chance(p) ? "1" : "0");
   const codeName = () => `${title(r.pick(WORDS))} ${r.pick(WORDS)}${r.chance(0.01) ? ` ${r.pick(ODD_LABELS)}` : ""}`;
   const fill = (key, row) => Array.from({ length: n(key) }, row);
   const camel = (w) => w[0].toUpperCase() + w.slice(1);
-  const scriptIncludes = fill("script_includes", () => [r.hex(), `${r.chance(0.6) ? `${r.pick(apps).prefix}.` : "global."}${camel(r.pick(WORDS))}${camel(r.pick(WORDS))}${r.chance(0.5) ? "Util" : "Ajax"}${r.int(1000)}`, bool(0.9), bool(0.2), r.chance(0.8) ? "package_private" : "public", codeScope()]);
-  const businessRules = fill("business_rules", () => [r.hex(), pickTable(), codeName(), r.pick(["before", "after", "async", "display"]), String(r.int(20) * 50 + 100), bool(0.85), bool(0.6), bool(0.7), bool(0.1), bool(0.05), codeScope()]);
+  const scriptIncludes = fill("script_includes", () => [
+    r.hex(),
+    `${r.chance(0.6) ? `${r.pick(apps).prefix}.` : "global."}${camel(r.pick(WORDS))}${camel(r.pick(WORDS))}${r.chance(0.5) ? "Util" : "Ajax"}${r.int(1000)}`,
+    bool(0.9),
+    bool(0.2),
+    r.chance(0.8) ? "package_private" : "public",
+    codeScope(),
+  ]);
+  const businessRules = fill("business_rules", () => [
+    r.hex(),
+    pickTable(),
+    codeName(),
+    r.pick(["before", "after", "async", "display"]),
+    String(r.int(20) * 50 + 100),
+    bool(0.85),
+    bool(0.6),
+    bool(0.7),
+    bool(0.1),
+    bool(0.05),
+    codeScope(),
+  ]);
   const clientScripts = fill("client_scripts", () => {
     const type = r.pick(["onLoad", "onChange", "onSubmit", "onCellEdit"]);
-    return [r.hex(), pickTable(), codeName(), type, type === "onChange" ? r.pick(["state", "priority", "category", "assigned_to"]) : "", r.pick(["0", "1", "10"]), bool(0.85), codeScope()];
+    return [
+      r.hex(),
+      pickTable(),
+      codeName(),
+      type,
+      type === "onChange" ? r.pick(["state", "priority", "category", "assigned_to"]) : "",
+      r.pick(["0", "1", "10"]),
+      bool(0.85),
+      codeScope(),
+    ];
   });
-  const uiActions = fill("ui_actions", () => [r.hex(), pickTable(), codeName(), r.chance(0.5) ? `${r.pick(WORDS)}_${r.pick(WORDS)}` : "", bool(0.9), bool(0.4), bool(0.6), bool(0.3), codeScope()]);
+  const uiActions = fill("ui_actions", () => [
+    r.hex(),
+    pickTable(),
+    codeName(),
+    r.chance(0.5) ? `${r.pick(WORDS)}_${r.pick(WORDS)}` : "",
+    bool(0.9),
+    bool(0.4),
+    bool(0.6),
+    bool(0.3),
+    codeScope(),
+  ]);
   const restApis = fill("rest_apis", () => {
     const app = r.pick(apps);
     return [r.hex(), title(`${r.pick(WORDS)}_${r.pick(WORDS)}`), `/api/${app.prefix}/${r.pick(WORDS)}`, bool(0.9), app.sysId];
   });
   const flows = fill("flows", () => [r.hex(), codeName(), r.pick(["flow", "subflow", "action"]), r.pick(["published", "draft"]), bool(0.8), codeScope()]);
   const relationships = fill("relationships", () => [r.hex(), codeName(), r.pick(all).name, r.pick(all).name, bool(0.3), codeScope()]);
-  const plugins = fill("plugins", (_, i) => [`com.acme.synthetic.${r.pick(WORDS)}_${i}`, title(`${r.pick(WORDS)}_${r.pick(WORDS)}`), `${1 + r.int(9)}.${r.int(10)}.${r.int(10)}`]);
+  const plugins = fill("plugins", (_, i) => [
+    `com.acme.synthetic.${r.pick(WORDS)}_${i}`,
+    title(`${r.pick(WORDS)}_${r.pick(WORDS)}`),
+    `${1 + r.int(9)}.${r.int(10)}.${r.int(10)}`,
+  ]);
 
   // Rows in the extractor's order (code-unit order, not locale order).
   const sorted = [...order].sort((a, b) => cmp(a.name, b.name));
   const sysIdOf = (n_) => tables.get(n_)?.sysId ?? "";
-  const by = (...cols) => (a, b) => {
-    for (const c of cols) {
-      const d = cmp(a[c], b[c]);
-      if (d) return d;
-    }
-    return 0;
-  };
+  const by =
+    (...cols) =>
+    (a, b) => {
+      for (const c of cols) {
+        const d = cmp(a[c], b[c]);
+        if (d) return d;
+      }
+      return 0;
+    };
   return {
     info: {
       instanceName: "acme-synthetic",
@@ -371,7 +590,9 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
       scopes: scopes.sort(by(1)),
       tables: sorted.map((t) => [t.sysId, t.name, t.label, sysIdOf(t.parent), t.scope, t.extendable ? "1" : "0"]),
       fields: sorted.flatMap((t) =>
-        [...t.fields].sort((a, b) => cmp(a.element, b.element)).map((f) => [t.name, f.element, f.label, f.type, f.reference, f.maxLength, f.mandatory, f.readOnly, f.active, f.display, f.scope]),
+        [...t.fields]
+          .sort((a, b) => cmp(a.element, b.element))
+          .map((f) => [t.name, f.element, f.label, f.type, f.reference, f.maxLength, f.mandatory, f.readOnly, f.active, f.display, f.scope]),
       ),
       choices: lists
         .sort((a, b) => cmp(a.table, b.table) || cmp(a.element, b.element))

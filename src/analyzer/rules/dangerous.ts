@@ -217,9 +217,7 @@ const PLATFORM_VALUES: ReadonlySet<AbstractValue["kind"]> = new Set(["GR", "GQ",
 function isPlatformObject(expr: AnyNode, ctx: WalkContext): boolean {
   const name = globalName(expr, ctx.scopes);
   if (name !== undefined) return stripGlobal(name) === "gs" || isCatalogued(stripGlobal(name));
-  return ctx.values
-    .valueOf(expr)
-    .some((v) => PLATFORM_VALUES.has(v.kind) || (v.kind === "Class" && isCatalogued(stripGlobal(v.name))));
+  return ctx.values.valueOf(expr).some((v) => PLATFORM_VALUES.has(v.kind) || (v.kind === "Class" && isCatalogued(stripGlobal(v.name))));
 }
 
 /** A function the script itself defines: its body is analyzed by the walk. */
@@ -232,8 +230,7 @@ function isScriptFunction(expr: AnyNode, scopes: ScopeAnalysis): boolean {
   return binding.definitions.every(
     (d) =>
       d.kind === "function" ||
-      ((d.kind === "init" || d.kind === "assign") &&
-        (d.value?.type === "FunctionExpression" || d.value?.type === "ArrowFunctionExpression")),
+      ((d.kind === "init" || d.kind === "assign") && (d.value?.type === "FunctionExpression" || d.value?.type === "ArrowFunctionExpression")),
   );
 }
 
@@ -476,7 +473,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     const callee = unwrap(node.callee);
     const member = callee.type === "MemberExpression" ? callee : undefined;
     const position = member ? positionOf(member.property) : positionOf(node);
-    const name = member ? memberName(member, ctx) ?? "" : "";
+    const name = member ? (memberName(member, ctx) ?? "") : "";
     const matches = effectsAt(node, ctx);
     reportMatches(ctx, matches, position, name);
 
@@ -615,8 +612,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       const typed = matches.filter((m) => m.via === "class");
       const what = `${sourceName(node.object) || "a value"}.${name}`;
       const message =
-        `${what} takes the method ${name} without calling it, so the analyzer cannot follow where it is called; ` +
-        `it ${matches[0]!.entry.effect}.`;
+        `${what} takes the method ${name} without calling it, so the analyzer cannot follow where it is called; ` + `it ${matches[0]!.entry.effect}.`;
       if (typed.length > 0 || flow === "function") {
         dynamicMember(ctx, position, message);
       } else {

@@ -24,7 +24,10 @@ test("the vendored copy matches its SHA256SUMS and the pinned devDependency byte
   const installed = path.join(root, "node_modules", "acorn");
   assert.equal(JSON.parse(readFileSync(path.join(installed, "package.json"), "utf8")).version, pkg.devDependencies.acorn);
   const sums = Object.fromEntries(
-    readFileSync(path.join(vendor, "SHA256SUMS"), "utf8").trim().split("\n").map((line) => line.split("  ").reverse()),
+    readFileSync(path.join(vendor, "SHA256SUMS"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("  ").reverse()),
   );
   assert.deepEqual(Object.keys(sums).sort(), Object.keys(files).sort());
   for (const [name, from] of Object.entries(files)) {

@@ -37,7 +37,14 @@ if (scriptArg !== undefined && scriptArg !== "-") {
   const file = path.resolve(cwd, scriptArg);
   if (existsSync(file)) {
     const data = readFileSync(file);
-    fileScript = { source: "file", path: scriptArg, sha256: sha256(data), bytes: data.length, text: data.subarray(0, MAX_TEXT).toString("utf8"), truncated: data.length > MAX_TEXT };
+    fileScript = {
+      source: "file",
+      path: scriptArg,
+      sha256: sha256(data),
+      bytes: data.length,
+      text: data.subarray(0, MAX_TEXT).toString("utf8"),
+      truncated: data.length > MAX_TEXT,
+    };
   } else {
     fileScript = { source: "file", path: scriptArg, missing: true };
   }
@@ -113,7 +120,9 @@ child.on("close", (code, signal) => {
     ...(script ? { script } : {}),
     exit,
     ...(signal ? { signal } : {}),
-    ...(doc && typeof doc === "object" ? { command: doc.command, ok: doc.ok, ...(doc.failure ? { failure: doc.failure } : {}), ...(doc.ran ? { ran: doc.ran } : {}) } : {}),
+    ...(doc && typeof doc === "object"
+      ? { command: doc.command, ok: doc.ok, ...(doc.failure ? { failure: doc.failure } : {}), ...(doc.ran ? { ran: doc.ran } : {}) }
+      : {}),
     stdoutBytes,
     durationMs: Date.now() - started,
   });

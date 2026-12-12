@@ -49,12 +49,15 @@ test("the harness reports a request out of order and the exchanges not replayed"
   const replay = replayFetch(loadScenario(`${FIXTURES_ROOT}/synthetic/run-ok`));
   // probe never posts a script: its logout arrives where the scenario expects the POST.
   await runCli(["probe", "-i", "fixture"], { env: fixtureEnv(), fetchImpl: replay.fetchImpl });
-  assert.throws(() => replay.assertComplete(), (error) => {
-    assert.match(error.message, /request 3 \(GET logout\.do\): expected POST sys\.scripts\.do/);
-    assert.match(error.message, /exchange not replayed: 03-script\.json/);
-    assert.match(error.message, /exchange not replayed: 04-logout\.json/);
-    return true;
-  });
+  assert.throws(
+    () => replay.assertComplete(),
+    (error) => {
+      assert.match(error.message, /request 3 \(GET logout\.do\): expected POST sys\.scripts\.do/);
+      assert.match(error.message, /exchange not replayed: 03-script\.json/);
+      assert.match(error.message, /exchange not replayed: 04-logout\.json/);
+      return true;
+    },
+  );
 });
 
 test("the harness reports a recorded form field sent with another value", async () => {

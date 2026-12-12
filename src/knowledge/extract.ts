@@ -80,8 +80,23 @@ export const DATASETS: DatasetSpec[] = [
     table: "sys_dictionary",
     query: "internal_type!=collection^nameISNOTEMPTY^elementISNOTEMPTY",
     fields: [
-      "name", "element", "column_label", "internal_type", "reference", "max_length", "mandatory", "read_only", "active", "display", "sys_scope",
-      "dependent_on_field", "use_reference_qualifier", "reference_qual", "reference_qual_condition", "dynamic_ref_qual", "sys_id",
+      "name",
+      "element",
+      "column_label",
+      "internal_type",
+      "reference",
+      "max_length",
+      "mandatory",
+      "read_only",
+      "active",
+      "display",
+      "sys_scope",
+      "dependent_on_field",
+      "use_reference_qualifier",
+      "reference_qual",
+      "reference_qual_condition",
+      "dynamic_ref_qual",
+      "sys_id",
     ],
     pageSize: PAGE,
     redact: { reference_qual: "text", reference_qual_condition: "text" },
@@ -94,11 +109,18 @@ export const DATASETS: DatasetSpec[] = [
     table: "sys_dictionary_override",
     query: "",
     fields: [
-      "name", "element", "base_table",
-      "default_value_override", "default_value",
-      "mandatory_override", "mandatory",
-      "read_only_override", "read_only",
-      "reference_qual_override", "reference_qual", "sys_id",
+      "name",
+      "element",
+      "base_table",
+      "default_value_override",
+      "default_value",
+      "mandatory_override",
+      "mandatory",
+      "read_only_override",
+      "read_only",
+      "reference_qual_override",
+      "reference_qual",
+      "sys_id",
     ],
     pageSize: PAGE,
     optional: true,
@@ -122,7 +144,22 @@ export const DATASETS: DatasetSpec[] = [
     file: "business_rules",
     table: "sys_script",
     query: "",
-    fields: ["sys_id", "collection", "name", "when", "order", "active", "action_insert", "action_update", "action_delete", "action_query", "sys_scope", "advanced", "filter_condition", "sys_updated_on"],
+    fields: [
+      "sys_id",
+      "collection",
+      "name",
+      "when",
+      "order",
+      "active",
+      "action_insert",
+      "action_update",
+      "action_delete",
+      "action_query",
+      "sys_scope",
+      "advanced",
+      "filter_condition",
+      "sys_updated_on",
+    ],
     pageSize: PAGE,
     redact: { filter_condition: "text" },
   },
@@ -137,7 +174,20 @@ export const DATASETS: DatasetSpec[] = [
     file: "ui_actions",
     table: "sys_ui_action",
     query: "",
-    fields: ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "sys_scope", "form_link", "condition", "sys_updated_on"],
+    fields: [
+      "sys_id",
+      "table",
+      "name",
+      "action_name",
+      "active",
+      "client",
+      "form_button",
+      "list_button",
+      "sys_scope",
+      "form_link",
+      "condition",
+      "sys_updated_on",
+    ],
     pageSize: PAGE,
     redact: { condition: "text" },
   },
@@ -188,7 +238,19 @@ export const DATASETS: DatasetSpec[] = [
     file: "rest_resources",
     table: "sys_ws_operation",
     query: "",
-    fields: ["sys_id", "web_service_definition", "name", "http_method", "relative_path", "operation_uri", "requires_authentication", "requires_acl_authorization", "active", "sys_scope", "sys_updated_on"],
+    fields: [
+      "sys_id",
+      "web_service_definition",
+      "name",
+      "http_method",
+      "relative_path",
+      "operation_uri",
+      "requires_authentication",
+      "requires_acl_authorization",
+      "active",
+      "sys_scope",
+      "sys_updated_on",
+    ],
     pageSize: PAGE,
     optional: true,
   },
@@ -325,7 +387,10 @@ export function redactRows(spec: DatasetSpec, rows: string[][]): string[][] {
 }
 
 /** A JSON string literal that is also valid ES5 (U+2028/2029 are line terminators there). */
-const es5String = (value: string): string => JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+const es5String = (value: string): string =>
+  JSON.stringify(value)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 
 /**
  * ES5 page script: up to `pageSize` rows after sys_id `after` (all rows from the start when
@@ -340,28 +405,29 @@ export function pageScript(spec: DatasetSpec, after: string): string {
   const first = after === "";
   const all = spec.allDomains === true;
   const since = spec.since !== undefined && GLIDE_DATE_TIME.test(spec.since) ? spec.since : "";
-  const count = first && !all
-    ? [
-        "var count = -1, updated = '';",
-        "try {",
-        "  var ga = new GlideAggregate(T);",
-        "  if (Q) ga.addEncodedQuery(Q);",
-        "  ga.addAggregate('COUNT');",
-        "  ga.query();",
-        "  if (ga.next()) count = parseInt(ga.getAggregate('COUNT'), 10);",
-        "} catch (e) { count = -1; }",
-        "try {",
-        "  var gm = new GlideAggregate(T);",
-        "  if (Q) gm.addEncodedQuery(Q);",
-        "  gm.addAggregate('MAX', 'sys_updated_on');",
-        "  gm.setGroup(false);",
-        "  gm.query();",
-        "  if (gm.next()) updated = String(gm.getAggregate('MAX', 'sys_updated_on') || '');",
-        "} catch (e) { updated = ''; }",
-      ]
-    : first
-      ? ["var count = -1, updated = '';"]
-      : [];
+  const count =
+    first && !all
+      ? [
+          "var count = -1, updated = '';",
+          "try {",
+          "  var ga = new GlideAggregate(T);",
+          "  if (Q) ga.addEncodedQuery(Q);",
+          "  ga.addAggregate('COUNT');",
+          "  ga.query();",
+          "  if (ga.next()) count = parseInt(ga.getAggregate('COUNT'), 10);",
+          "} catch (e) { count = -1; }",
+          "try {",
+          "  var gm = new GlideAggregate(T);",
+          "  if (Q) gm.addEncodedQuery(Q);",
+          "  gm.addAggregate('MAX', 'sys_updated_on');",
+          "  gm.setGroup(false);",
+          "  gm.query();",
+          "  if (gm.next()) updated = String(gm.getAggregate('MAX', 'sys_updated_on') || '');",
+          "} catch (e) { updated = ''; }",
+        ]
+      : first
+        ? ["var count = -1, updated = '';"]
+        : [];
   return [
     `var T = ${es5String(spec.table)}, Q = ${es5String(spec.query)}, A = ${es5String(after)}, N = ${spec.pageSize};`,
     ...(since ? [`var S = ${es5String(since)};`] : []),
@@ -463,8 +529,7 @@ function describe(result: Awaited<ReturnType<ScriptExecutor["exec"]>>): string {
   return result.error?.message ?? result.platformError ?? result.message ?? "unknown failure";
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const INFO_KEYS = ["instanceName", "build", "war", "timeZone", "dateFormat", "timeFormat"] as const;
 
@@ -496,10 +561,7 @@ export function checkInfo(value: unknown): InstanceInfo | string {
   return info as unknown as InstanceInfo;
 }
 
-type Page =
-  | { missing: true }
-  | { rows: string[][]; first: string; last: string; count?: number; updated?: string }
-  | { malformed: string };
+type Page = { missing: true } | { rows: string[][]; first: string; last: string; count?: number; updated?: string } | { malformed: string };
 
 /**
  * Shape-checks one page answer: `rows` is an array of string arrays of the dataset's arity,
@@ -564,12 +626,7 @@ export interface PageTarget {
 /** Code-point order, as sys_ids (lower-case hex) are assumed to sort on the instance. Provisional: verify with B-219. */
 const after = (a: string, b: string): boolean => a > b;
 
-async function extractDataset(
-  executor: ScriptExecutor,
-  spec: DatasetSpec,
-  target: PageTarget,
-  progress: (line: string) => void,
-): Promise<string | undefined> {
+async function extractDataset(executor: ScriptExecutor, spec: DatasetSpec, target: PageTarget, progress: (line: string) => void): Promise<string | undefined> {
   let state: DatasetState = target.state(spec.file) ?? { pages: 0, rows: 0, cursor: "" };
   if (state.done) return undefined;
   let limit = state.pages === 0 ? MAX_PAGES_UNCOUNTED : pageLimit(state.count, spec.pageSize);

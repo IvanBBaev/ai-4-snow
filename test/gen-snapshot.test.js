@@ -42,6 +42,10 @@ test("the synthetic snapshot scales the reference counts and carries hostile lab
   assert.ok(tables.some((t) => t.scope.startsWith("x_acme_")));
   assert.ok(tables.every((t) => t.scope === "global" || t.scope.startsWith("x_acme_")));
   const labels = readTsv("synthetic", "fields", home, build).map((f) => f.label);
-  for (const needle of ["\t", "\n", "|", "\\"]) assert.ok(labels.some((l) => l.includes(needle)), JSON.stringify(needle));
+  for (const needle of ["\t", "\n", "|", "\\"])
+    assert.ok(
+      labels.some((l) => l.includes(needle)),
+      JSON.stringify(needle),
+    );
   assert.ok(labels.some((l) => /[^\x00-\x7f]/.test(l)));
 });

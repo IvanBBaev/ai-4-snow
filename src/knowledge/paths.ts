@@ -68,13 +68,7 @@ export function slug(text: string, max: number = SLUG_MAX): string {
 
 /** True when `segment` is a safe file or folder name (N1, N4, N6). */
 export function isSafeSegment(segment: string): boolean {
-  return (
-    segment.length > 0 &&
-    segment.length <= SEGMENT_MAX &&
-    SAFE_SEGMENT.test(segment) &&
-    !/^[.-]|[.-]$/.test(segment) &&
-    !isDeviceName(segment)
-  );
+  return segment.length > 0 && segment.length <= SEGMENT_MAX && SAFE_SEGMENT.test(segment) && !/^[.-]|[.-]$/.test(segment) && !isDeviceName(segment);
 }
 
 /**
@@ -83,7 +77,8 @@ export function isSafeSegment(segment: string): boolean {
  * only, so a failure is a generator bug.
  */
 export function identifierName(name: string): string {
-  if (!IDENTIFIER.test(name) || name.length > IDENTIFIER_MAX) throw new Error(`"${name}" is not a platform identifier ([a-z0-9_], at most ${IDENTIFIER_MAX} characters)`);
+  if (!IDENTIFIER.test(name) || name.length > IDENTIFIER_MAX)
+    throw new Error(`"${name}" is not a platform identifier ([a-z0-9_], at most ${IDENTIFIER_MAX} characters)`);
   return avoidDeviceName(name);
 }
 

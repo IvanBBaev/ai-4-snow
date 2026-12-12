@@ -57,7 +57,12 @@ function assertAgentStderr(stderr) {
 const isAscii = (text) => [...text].every((char) => char.charCodeAt(0) < 0x7f);
 
 test("--ascii prints pure ASCII that parses to the same document", async () => {
-  const run = (flags) => runCli(["run", "-i", "dev", "--no-history", ...flags], { env: devEnv(), stdin: "return 1;", fetchImpl: fakeFetch(scriptsBackground(scriptResult(UNICODE))).fetchImpl });
+  const run = (flags) =>
+    runCli(["run", "-i", "dev", "--no-history", ...flags], {
+      env: devEnv(),
+      stdin: "return 1;",
+      fetchImpl: fakeFetch(scriptsBackground(scriptResult(UNICODE))).fetchImpl,
+    });
   const plain = await run([]);
   assert.equal(plain.exit, 0, plain.stderr);
   assert.deepEqual(plain.json.result, UNICODE);
@@ -72,7 +77,11 @@ test("--ascii prints pure ASCII that parses to the same document", async () => {
 });
 
 test("--ascii also covers error envelopes, as a global flag too", async () => {
-  for (const argv of [["run", "-i", "dév", "--ascii"], ["--ascii", "nöpe"], ["nöpe", "--ascii"]]) {
+  for (const argv of [
+    ["run", "-i", "dév", "--ascii"],
+    ["--ascii", "nöpe"],
+    ["nöpe", "--ascii"],
+  ]) {
     const { exit, stdout, json } = await runCli(argv, { env: devEnv() });
     assert.equal(exit, 64);
     assert.ok(isAscii(stdout), stdout);

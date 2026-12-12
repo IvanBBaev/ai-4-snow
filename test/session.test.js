@@ -71,7 +71,10 @@ test("the window lasts 15 minutes and is per instance", async () => {
 
 test("an instance failure does not start a backoff; an expired session does not either", async () => {
   const home = tempDir("ai4snow-backoff-");
-  const maintenance = await probe(profile, { fetchImpl: fakeFetch(scriptsBackground(undefined, { "POST login.do": { status: 503, body: "" } })).fetchImpl, ...session(home, T0) });
+  const maintenance = await probe(profile, {
+    fetchImpl: fakeFetch(scriptsBackground(undefined, { "POST login.do": { status: 503, body: "" } })).fetchImpl,
+    ...session(home, T0),
+  });
   assert.deepEqual([maintenance.failure, maintenance.reason], ["instance", "maintenance"]);
   const expired = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(LOGIN_PAGE)).fetchImpl, ...session(home, T0) });
   assert.deepEqual([expired.failure, expired.reason, expired.ran], ["auth", "session_expired", "no"]);
@@ -90,11 +93,17 @@ test("an unreadable record is ignored; a clock that went back never blocks longe
   const file = authFailFile(home, "dev");
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, "{not json");
-  assert.equal(activeAuthFailure(home, "dev", () => T0), undefined);
+  assert.equal(
+    activeAuthFailure(home, "dev", () => T0),
+    undefined,
+  );
   recordAuthFailure(home, "dev", "locked", () => T0);
   assert.equal(activeAuthFailure(home, "dev", () => T0 + 10 * MINUTE).remainingMs, 5 * MINUTE);
   assert.equal(activeAuthFailure(home, "dev", () => T0 - 10 * MINUTE).reason, "locked");
-  assert.equal(activeAuthFailure(home, "dev", () => T0 - AUTH_BACKOFF_MS), undefined);
+  assert.equal(
+    activeAuthFailure(home, "dev", () => T0 - AUTH_BACKOFF_MS),
+    undefined,
+  );
 });
 
 test("an unknown page's excerpt never carries the password", async () => {

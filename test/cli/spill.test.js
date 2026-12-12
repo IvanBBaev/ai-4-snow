@@ -19,7 +19,12 @@ function setup() {
 }
 
 async function run(value, extra = [], { env, script, cwd } = setup(), deps = {}) {
-  return runCli(["run", script, "-i", "dev", "--no-history", ...extra], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(value))).fetchImpl, cwd: () => cwd, ...deps });
+  return runCli(["run", script, "-i", "dev", "--no-history", ...extra], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptResult(value))).fetchImpl,
+    cwd: () => cwd,
+    ...deps,
+  });
 }
 
 test("a 200 KB result: stdout under 4 KB, the spill file round-trips", async () => {
@@ -61,7 +66,11 @@ test("--max-stdout and AI4SNOW_MAX_STDOUT set the budget; bad values exit 64 bef
   const ctx = setup();
   ctx.env.AI4SNOW_MAX_STDOUT = "2048";
   assert.equal((await run({ text: "y".repeat(3000) }, [], ctx)).json.truncated, true);
-  for (const [extra, envValue, failure] of [[["--max-stdout", "10"], undefined, "usage"], [["--max-stdout", "1.5k"], undefined, "usage"], [[], "lots", "config"]]) {
+  for (const [extra, envValue, failure] of [
+    [["--max-stdout", "10"], undefined, "usage"],
+    [["--max-stdout", "1.5k"], undefined, "usage"],
+    [[], "lots", "config"],
+  ]) {
     const c = setup();
     if (envValue) c.env.AI4SNOW_MAX_STDOUT = envValue;
     const instance = fakeFetch({});
@@ -98,11 +107,23 @@ test("a compile error: kind compile, at most 5 source lines, no script echo in l
   // Parses for the analyzer (so it is sent); the fake platform answers with a compile error on line 3.
   const lines = ["var a = 1;", "var b = 2;", "var c = a + b;", "var d = 4;", "var e = 5;", "var f = 6;", "return a;"];
   writeFileSync(ctx.script, lines.join("\n"));
-  const echo = ["(function () { try { var __ai4snowResult = (function () {var a = 1;", ...lines.slice(1), "})(); if (typeof __ai4snowResult !== 'undefined') { gs.print('x'); } } catch (e) {} })();"];
+  const echo = [
+    "(function () { try { var __ai4snowResult = (function () {var a = 1;",
+    ...lines.slice(1),
+    "})(); if (typeof __ai4snowResult !== 'undefined') { gs.print('x'); } } catch (e) {} })();",
+  ];
   const body = `Script completed in scope global: script<PRE>Script compilation error: syntax error (null.null.script; line 3)<BR/>${echo.join("<BR/>")}<BR/></PRE>`;
-  const { exit, json } = await runCli(["run", ctx.script, "-i", "dev", "--no-history"], { env: ctx.env, fetchImpl: fakeFetch(scriptsBackground({ body })).fetchImpl });
+  const { exit, json } = await runCli(["run", ctx.script, "-i", "dev", "--no-history"], {
+    env: ctx.env,
+    fetchImpl: fakeFetch(scriptsBackground({ body })).fetchImpl,
+  });
   assert.equal(exit, 1);
-  assert.deepEqual(json.error, { kind: "compile", message: "Script compilation error: syntax error (null.null.script; line 3)", line: 3, source: lines.slice(0, 5) });
+  assert.deepEqual(json.error, {
+    kind: "compile",
+    message: "Script compilation error: syntax error (null.null.script; line 3)",
+    line: 3,
+    source: lines.slice(0, 5),
+  });
   assert.deepEqual(json.logs, []);
   assert.ok(!("platformError" in json));
 });

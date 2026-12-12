@@ -37,7 +37,14 @@ export function parseLine(message, session) {
   }
   if (message.type === "result") {
     const usage = message.usage ?? {};
-    return [{ type: "usage", inputTokens: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0), outputTokens: usage.output_tokens ?? 0, costUsd: message.total_cost_usd }];
+    return [
+      {
+        type: "usage",
+        inputTokens: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+        outputTokens: usage.output_tokens ?? 0,
+        costUsd: message.total_cost_usd,
+      },
+    ];
   }
   return [];
 }

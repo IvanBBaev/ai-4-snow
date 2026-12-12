@@ -21,7 +21,18 @@ import {
   type PageAnswer,
   type PageVerdict,
 } from "./page.js";
-import { newNonce, parseOutput, withTrailer, wrapScript, type CappedResult, type CaptureContext, type LiveIdentity, type PlatformMessages, type ScriptError, type WrapHooks } from "./protocol.js";
+import {
+  newNonce,
+  parseOutput,
+  withTrailer,
+  wrapScript,
+  type CappedResult,
+  type CaptureContext,
+  type LiveIdentity,
+  type PlatformMessages,
+  type ScriptError,
+  type WrapHooks,
+} from "./protocol.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike } from "./session.js";
 
 /**
@@ -61,12 +72,10 @@ export const REASON_HINT: Readonly<Record<FailureReason, string>> = {
   password_change: "The password must be changed; sign in once in a browser, set a new password, then update SN_PASSWORD",
   hibernating: "The developer instance is asleep; wake it on the developer portal, then try again",
   maintenance: "The instance is down or being upgraded; try again later",
-  no_access:
-    "The user needs the role named by the system property glide.script_processor.admin (default background_script_admin); see README → Authentication",
+  no_access: "The user needs the role named by the system property glide.script_processor.admin (default background_script_admin); see README → Authentication",
   elevation: "Scripts - Background needs an elevated role, which ai-4-snow cannot elevate to; see README → Authentication",
   unknown: "Open the instance in a browser as this user to see what it shows; the excerpt is the start of the page",
-  backoff:
-    "Report the earlier sign-in failure to the user and stop; do not retry. Signing in again sooner is the user's decision; see README → Authentication",
+  backoff: "Report the earlier sign-in failure to the user and stop; do not retry. Signing in again sooner is the user's decision; see README → Authentication",
   session_expired: "The session ended early; running the same command again starts a new session",
 };
 
@@ -246,13 +255,7 @@ function backoff(profile: InstanceProfile, options: SessionOptions): SessionOutc
   };
 }
 
-async function postScript(
-  session: UiSession,
-  tracker: Tracker,
-  csrfToken: string,
-  script: string,
-  options: ExecOptions,
-): Promise<ExecResult> {
+async function postScript(session: UiSession, tracker: Tracker, csrfToken: string, script: string, options: ExecOptions): Promise<ExecResult> {
   const nonce = newNonce();
   const fields: Record<string, string> = {
     script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer, options.hooks),
@@ -436,8 +439,20 @@ export async function probe(profile: InstanceProfile, options: SessionOptions & 
     exec: script === undefined ? undefined : await executor.exec(script),
   }));
   const body = outcome.ok
-    ? { ok: true, formFields: outcome.value.formFields, ran: outcome.value.exec?.ran ?? ("no" as Ran), ...(outcome.value.exec ? { exec: outcome.value.exec } : {}) }
-    : { ok: false, failure: outcome.failure, message: outcome.message, ran: outcome.ran, ...failureDetail(outcome), ...(outcome.cause ? { cause: outcome.cause } : {}) };
+    ? {
+        ok: true,
+        formFields: outcome.value.formFields,
+        ran: outcome.value.exec?.ran ?? ("no" as Ran),
+        ...(outcome.value.exec ? { exec: outcome.value.exec } : {}),
+      }
+    : {
+        ok: false,
+        failure: outcome.failure,
+        message: outcome.message,
+        ran: outcome.ran,
+        ...failureDetail(outcome),
+        ...(outcome.cause ? { cause: outcome.cause } : {}),
+      };
   return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 

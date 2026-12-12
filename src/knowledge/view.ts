@@ -8,7 +8,6 @@ import { currentBuild, readTsv, type Row, type Snapshot } from "./store.js";
 const MAX_CHOICES_PER_FIELD = 20;
 const MAX_LIST = 40;
 
-
 /** Code-point order (never localeCompare): the same bytes whatever LANG is (KNW G8). */
 export function byCodePoint(a: string, b: string): number {
   const left = [...a];
@@ -187,8 +186,22 @@ function capped(items: string[], max = MAX_LIST): string {
 
 /** Inherited fields worth showing by default (besides mandatory and display ones). */
 const KEY_FIELDS = new Set([
-  "sys_id", "number", "name", "short_description", "description", "state", "active", "priority", "category",
-  "assigned_to", "assignment_group", "opened_by", "opened_at", "closed_at", "sys_created_on", "sys_updated_on",
+  "sys_id",
+  "number",
+  "name",
+  "short_description",
+  "description",
+  "state",
+  "active",
+  "priority",
+  "category",
+  "assigned_to",
+  "assignment_group",
+  "opened_by",
+  "opened_at",
+  "closed_at",
+  "sys_created_on",
+  "sys_updated_on",
 ]);
 const DEFAULT_REFS = 15;
 const DEFAULT_CODE = 10;
@@ -283,7 +296,8 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
   const cs = groupVariants(onTable("client_scripts"));
   if (cs.variants.length) {
     lines.push("", `## Client scripts (${cs.variants.length}${overrideCount(cs.overrides)})`, "");
-    const line = (r: Row): string => `${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`;
+    const line = (r: Row): string =>
+      `${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`;
     lines.push(...variantLines(kb, cs.variants.slice(0, max), line));
     if (cs.variants.length > max) lines.push(`- … (+${cs.variants.length - max})`);
   }
@@ -322,7 +336,8 @@ function kindLines(kb: Knowledge, name: string, table: Row): string[] {
   const joins = [...(kb.views.get(name) ?? [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0) || byCodePoint(a.prefix ?? "", b.prefix ?? ""));
   if (joins.length) {
     lines.push("", "## Joined tables", "", "| prefix | table | order | left join | where |", "|---|---|---|---|---|");
-    for (const j of joins) lines.push(`| ${cell(j.prefix)} | ${cell(j.table)} | ${cell(j.order)} | ${j.left_join === "true" ? "yes" : "no"} | ${cell(j.where_clause)} |`);
+    for (const j of joins)
+      lines.push(`| ${cell(j.prefix)} | ${cell(j.table)} | ${cell(j.order)} | ${j.left_join === "true" ? "yes" : "no"} | ${cell(j.where_clause)} |`);
   }
   return lines;
 }
@@ -359,7 +374,9 @@ export function fieldView(kb: Knowledge, table: string, field: string): string |
   const overrides = overridesOf(kb, chain, owner, field);
   const flags = flagsOf(row, overrides);
   const lines = [`# ${table}.${field} — ${row.label}`];
-  lines.push(`type: ${row.type}${row.reference ? ` → ${row.reference}` : ""}${row.max_length ? ` · max ${row.max_length}` : ""}${flags.length ? ` · ${flags.join(" ")}` : ""}`);
+  lines.push(
+    `type: ${row.type}${row.reference ? ` → ${row.reference}` : ""}${row.max_length ? ` · max ${row.max_length}` : ""}${flags.length ? ` · ${flags.join(" ")}` : ""}`,
+  );
   lines.push(`defined on: ${owner}${owner === table ? "" : " (inherited)"} · scope: ${row.scope || "global"}`);
   const redefined = chain.filter((t) => t !== owner && kb.fieldsByTable.get(t)?.some((f) => f.field === field));
   if (redefined.length) lines.push(`also defined on: ${redefined.join(", ")}`);
@@ -369,7 +386,9 @@ export function fieldView(kb: Knowledge, table: string, field: string): string |
     if (values?.length) {
       const shown = values.slice(0, MAX_CHOICES_PER_FIELD).map((c) => `${c.value}=${c.label}`);
       const below = source !== owner && chain.indexOf(source) < chain.indexOf(owner);
-      lines.push(`choices (${values.length}${below ? `, overridden on ${source}` : source === table ? "" : `, on ${source}`}): ${shown.join(", ")}${values.length > MAX_CHOICES_PER_FIELD ? ", …" : ""}`);
+      lines.push(
+        `choices (${values.length}${below ? `, overridden on ${source}` : source === table ? "" : `, on ${source}`}): ${shown.join(", ")}${values.length > MAX_CHOICES_PER_FIELD ? ", …" : ""}`,
+      );
       break;
     }
   }

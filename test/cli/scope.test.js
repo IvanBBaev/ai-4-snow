@@ -62,7 +62,10 @@ test("check --scope reads the scope's js_level from the instance's knowledge; an
   const unknown = await runCli(["check", "-", "-i", "acme-dev", "--scope", "x_acme_w"], { env, stdin: ES2015 });
   assert.equal(unknown.exit, 64);
   assert.equal(unknown.json.failure, "usage");
-  assert.match(unknown.json.message, /^KB-UNKNOWN-SCOPE: the scope x_acme_w is not in the knowledge of this instance \(knowledge built .*\); did you mean x_acme_wo\?$/);
+  assert.match(
+    unknown.json.message,
+    /^KB-UNKNOWN-SCOPE: the scope x_acme_w is not in the knowledge of this instance \(knowledge built .*\); did you mean x_acme_wo\?$/,
+  );
   const global = await runCli(["check", "-", "-i", "acme-dev"], { env, stdin: ES2015 });
   assert.deepEqual(global.json.analysis.target, { scope: "global", es: "es5" });
   // The resolved scope reaches B-612's scoped-app rule; global keeps gs.print.
@@ -88,15 +91,26 @@ test("probe --capabilities: a global scope that refuses ES2015+ syntax is record
   assert.ok(runtime.runs[0].script.includes(ES_PROBE_SCRIPT));
   assert.equal((await runCli(["check", "-", "-i", "dev", "--es", "es2021"], { env, stdin: ES2015 })).exit, 64);
   const history = await runCli(["history", "list", "-i", "dev"], { env });
-  assert.deepEqual(history.json.entries.map((e) => [e.command, e.status]), [["probe", "finished"]]);
+  assert.deepEqual(
+    history.json.entries.map((e) => [e.command, e.status]),
+    [["probe", "finished"]],
+  );
 });
 
 test("probe --capabilities on a global scope that compiles ES2021 raises the global target until the build tag changes", async () => {
   const { env } = setup();
   const runtime = createRuntime({ ecmaVersion: 2021 });
-  const { exit, json } = await runCli(["probe", "-i", "dev", "--capabilities"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl });
+  const { exit, json } = await runCli(["probe", "-i", "dev", "--capabilities"], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl,
+  });
   assert.equal(exit, 0, JSON.stringify(json));
-  assert.deepEqual(json.capabilities, { globalEs: "es2021", build: "glide-fake-01-02-2026__patch0-fake", recorded: true, detail: "the global scope compiled and ran ES2015+ syntax on build glide-fake-01-02-2026__patch0-fake" });
+  assert.deepEqual(json.capabilities, {
+    globalEs: "es2021",
+    build: "glide-fake-01-02-2026__patch0-fake",
+    recorded: true,
+    detail: "the global scope compiled and ran ES2015+ syntax on build glide-fake-01-02-2026__patch0-fake",
+  });
   assert.equal(json.ran, "yes");
   assert.ok(json.untrusted.includes("capabilities"));
   const raised = await runCli(["check", "-", "-i", "dev"], { env, stdin: ES2015 });
@@ -106,7 +120,11 @@ test("probe --capabilities on a global scope that compiles ES2021 raises the glo
   assert.match(esLevel(raised.json)[0], /legacy semantics/);
   assert.equal((await runCli(["check", "-", "-i", "dev", "--es", "es2021"], { env, stdin: ES2015 })).json.analysis.target.source, "flag");
   // A later run reported another build: the probe no longer counts.
-  recordLive(knowledgeDir("dev", dataDir(env)), { format: 1, at: new Date(FIXED_NOW + 60_000).toISOString(), host: "dev1.service-now.com", build: "glide-next" }, undefined);
+  recordLive(
+    knowledgeDir("dev", dataDir(env)),
+    { format: 1, at: new Date(FIXED_NOW + 60_000).toISOString(), host: "dev1.service-now.com", build: "glide-next" },
+    undefined,
+  );
   const upgraded = await runCli(["check", "-", "-i", "dev"], { env, stdin: ES2015, now: () => FIXED_NOW + 120_000 });
   assert.deepEqual(upgraded.json.analysis.target, { scope: "global", es: "es5" });
 });

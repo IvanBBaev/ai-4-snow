@@ -338,7 +338,12 @@ export class IndexDb implements KnowledgeIndex {
     try {
       const version = (db.prepare("PRAGMA user_version").get() as { user_version?: unknown } | undefined)?.user_version;
       if (version !== INDEX_DB_FORMAT) throw new Error("incomplete or other format");
-      const recorded = new Map((db.prepare("SELECT dataset, size, columns FROM info").all() as Array<{ dataset: string; size: number; columns: string }>).map((row) => [row.dataset, row]));
+      const recorded = new Map(
+        (db.prepare("SELECT dataset, size, columns FROM info").all() as Array<{ dataset: string; size: number; columns: string }>).map((row) => [
+          row.dataset,
+          row,
+        ]),
+      );
       const columns = new Map<string, string[] | undefined>();
       for (const dataset of Object.keys(DATASETS)) {
         const row = recorded.get(dataset);
@@ -410,19 +415,26 @@ export class IndexDb implements KnowledgeIndex {
 
   findTables(words: readonly string[]): string[] {
     if (!words.length || !this.columns.get("tables")) return [];
-    return this.query(`SELECT DISTINCT "name" FROM ${tableOf("tables")} WHERE rowid IN (SELECT rowid FROM "find_tables" WHERE "find_tables" MATCH ?)`, ftsQuery(words)).map((row) => row.name ?? "");
+    return this.query(
+      `SELECT DISTINCT "name" FROM ${tableOf("tables")} WHERE rowid IN (SELECT rowid FROM "find_tables" WHERE "find_tables" MATCH ?)`,
+      ftsQuery(words),
+    ).map((row) => row.name ?? "");
   }
 
   findFields(words: readonly string[]): Row[] {
     if (!words.length || !this.columns.get("fields")) return [];
-    return this.query(`SELECT * FROM ${tableOf("fields")} WHERE rowid IN (SELECT rowid FROM "find_fields" WHERE "find_fields" MATCH ?) ORDER BY rowid`, ftsQuery(words));
+    return this.query(
+      `SELECT * FROM ${tableOf("fields")} WHERE rowid IN (SELECT rowid FROM "find_fields" WHERE "find_fields" MATCH ?) ORDER BY rowid`,
+      ftsQuery(words),
+    );
   }
 
   tablesWithField(field: string): ReadonlySet<string> {
     let tables = this.withField.get(field);
     if (!tables) {
       const columns = this.columns.get("fields");
-      const rows = columns?.includes("table") && columns.includes("field") ? this.query(`SELECT DISTINCT "table" FROM ${tableOf("fields")} WHERE "field" = ?`, field) : [];
+      const rows =
+        columns?.includes("table") && columns.includes("field") ? this.query(`SELECT DISTINCT "table" FROM ${tableOf("fields")} WHERE "field" = ?`, field) : [];
       tables = new Set(rows.map((row) => row.table ?? ""));
       this.withField.set(field, tables);
     }
@@ -444,7 +456,8 @@ export class IndexDb implements KnowledgeIndex {
     const lazy: Record<string, Row[] | undefined> = {};
     const whole = (dataset: string): Row[] => (lazy[dataset] ??= this.all(dataset));
     const code = {} as Record<string, Row[]>;
-    for (const dataset of ["business_rules", "client_scripts", "ui_actions"]) Object.defineProperty(code, dataset, { enumerable: true, get: () => whole(dataset) });
+    for (const dataset of ["business_rules", "client_scripts", "ui_actions"])
+      Object.defineProperty(code, dataset, { enumerable: true, get: () => whole(dataset) });
     const kb: Knowledge = {
       tables,
       views: new LazyMap(

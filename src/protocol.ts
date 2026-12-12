@@ -226,7 +226,7 @@ const PRELUDE = [
   "if (converted) { m.converted = converted; }",
   "return m;",
   "}",
-"function tableOf(gr) { try { return str(gr.getTableName()); } catch (e) { return 'the record'; } }",
+  "function tableOf(gr) { try { return str(gr.getTableName()); } catch (e) { return 'the record'; } }",
   "function failed(gr, what) {",
   "var m = [], last;",
   "try { if (has(gr, 'getLastErrorMessage')) { last = gr.getLastErrorMessage(); if (last) { m.push(str(last)); } } } catch (e) {}",
@@ -294,8 +294,11 @@ const REASON_MAX = 120;
 
 /** One line, no comment terminator, at most 120 characters (PRD-07, SEC-R-06). */
 export function sanitiseReason(reason: string): string {
-  // eslint-disable-next-line no-control-regex
-  const flat = reason.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\*\//g, "* /").replace(/\s+/g, " ").trim();
+  const flat = reason
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .replace(/\*\//g, "* /")
+    .replace(/\s+/g, " ")
+    .trim();
   return flat.length > REASON_MAX ? `${flat.slice(0, REASON_MAX - 1)}…` : flat;
 }
 

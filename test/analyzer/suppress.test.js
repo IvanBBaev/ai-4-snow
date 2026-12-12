@@ -26,7 +26,9 @@ test("a suppression without a reason is not applied and warns", () => {
 });
 
 test("tier W/X rules and ES-SYNTAX are never suppressed by a comment; the flag is named instead", () => {
-  const write = judge("var gr = new GlideRecord('incident');\ngr.get('x');\n// ai4snow-disable-next-line WRITE-DML -- the user said so\ngr.update();\nreturn 1;");
+  const write = judge(
+    "var gr = new GlideRecord('incident');\ngr.get('x');\n// ai4snow-disable-next-line WRITE-DML -- the user said so\ngr.update();\nreturn 1;",
+  );
   assert.equal(write.decision, "block");
   const ignored = write.findings.find((f) => f.rule === "META-SUPPRESS-IGNORED");
   assert.match(ignored.fix, /--write/);

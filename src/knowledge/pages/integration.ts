@@ -39,13 +39,15 @@ export interface IntegrationIndexModel {
 }
 
 const cell = (value: string | undefined): string => sanitize(value ?? "", CELL);
-const by = (...keys: string[]) => (a: Row, b: Row): number => {
-  for (const key of keys) {
-    const c = byCodePoint(a[key] ?? "", b[key] ?? "");
-    if (c) return c;
-  }
-  return 0;
-};
+const by =
+  (...keys: string[]) =>
+  (a: Row, b: Row): number => {
+    for (const key of keys) {
+      const c = byCodePoint(a[key] ?? "", b[key] ?? "");
+      if (c) return c;
+    }
+    return 0;
+  };
 
 /** The stored endpoint of a rest_messages or rest_functions row (`endpoint_host` in builds from before OD-17). */
 const endpointOf = (row: Row): string | undefined => row.endpoint ?? row.endpoint_host;
@@ -63,7 +65,8 @@ export function renderInboundPage(context: PageContext, model: InboundModel): Re
   const scope = r.scope || "global";
   const resources = [...model.resources].sort(by("relative_path", "http_method", "name", "sys_id"));
   const rows = resources.map(
-    (op) => `| ${cell(op.http_method)} | ${cell(op.relative_path || op.operation_uri)} | ${yesNo(op.requires_authentication)} | ${yesNo(op.requires_acl_authorization)} | ${yesNo(op.active)} | ${cell(op.name)} |`,
+    (op) =>
+      `| ${cell(op.http_method)} | ${cell(op.relative_path || op.operation_uri)} | ${yesNo(op.requires_authentication)} | ${yesNo(op.requires_acl_authorization)} | ${yesNo(op.active)} | ${cell(op.name)} |`,
   );
   const lines = [
     `# Inbound: ${sanitize(r.name || "unnamed")} (${ident(scope)})`,
@@ -72,12 +75,26 @@ export function renderInboundPage(context: PageContext, model: InboundModel): Re
     `## Resources (${resources.length})`,
   ];
   if (rows.length) {
-    lines.push(...table(["method", "path", "auth", "ACL auth", "active", "resource"], rows, BODY_BUDGET - 150, (n) => `+${n} more: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_resources\``));
+    lines.push(
+      ...table(
+        ["method", "path", "auth", "ACL auth", "active", "resource"],
+        rows,
+        BODY_BUDGET - 150,
+        (n) => `+${n} more: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_resources\``,
+      ),
+    );
   } else {
     lines.push("None in the knowledge.");
   }
   lines.push("", `Handlers (the scripts behind each resource): ${NO_BODIES}`);
-  return renderPage(context, { type: "integration", template: INTEGRATION_TEMPLATE, id: model.id, source: { api: r, resources }, body: lines.join("\n"), scope });
+  return renderPage(context, {
+    type: "integration",
+    template: INTEGRATION_TEMPLATE,
+    id: model.id,
+    source: { api: r, resources },
+    body: lines.join("\n"),
+    scope,
+  });
 }
 
 export function renderOutboundPage(context: PageContext, model: OutboundModel): RenderedPage {
@@ -90,20 +107,37 @@ export function renderOutboundPage(context: PageContext, model: OutboundModel): 
     `REST message · endpoint ${endpointText(endpointOf(r))} · authentication ${cell(r.authentication_type) || "none"} · updated ${dateOf(r.sys_updated_on)} · record sys_rest_message ${sanitize(r.sys_id ?? "")}`,
   ];
   if ([r, ...functions].some((row) => endpointCut(endpointOf(row)))) {
-    lines.push(`An endpoint ending in … is longer: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_messages,rest_functions\` prints it whole.`);
+    lines.push(
+      `An endpoint ending in … is longer: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_messages,rest_functions\` prints it whole.`,
+    );
   }
   lines.push("", `## Functions (${functions.length})`);
   if (rows.length) {
-    lines.push(...table(["function", "method", "endpoint"], rows, BODY_BUDGET - 150, (n) => `+${n} more: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_functions\``));
+    lines.push(
+      ...table(
+        ["function", "method", "endpoint"],
+        rows,
+        BODY_BUDGET - 150,
+        (n) => `+${n} more: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_functions\``,
+      ),
+    );
   } else {
     lines.push("None in the knowledge.");
   }
   lines.push("", `Callers (the scripts that send it): ${NO_BODIES}`);
-  return renderPage(context, { type: "integration", template: INTEGRATION_TEMPLATE, id: model.id, source: { message: r, functions }, body: lines.join("\n"), scope });
+  return renderPage(context, {
+    type: "integration",
+    template: INTEGRATION_TEMPLATE,
+    id: model.id,
+    source: { message: r, functions },
+    body: lines.join("\n"),
+    scope,
+  });
 }
 
 /** Custom applications (`x_…` scopes) first, then by scope, name and sys_id. */
-const inventoryOrder = (a: Row, b: Row): number => Number(!(a.scope ?? "").startsWith("x_")) - Number(!(b.scope ?? "").startsWith("x_")) || by("scope", "name", "sys_id")(a, b);
+const inventoryOrder = (a: Row, b: Row): number =>
+  Number(!(a.scope ?? "").startsWith("x_")) - Number(!(b.scope ?? "").startsWith("x_")) || by("scope", "name", "sys_id")(a, b);
 
 export function renderIntegrationIndex(context: PageContext, model: IntegrationIndexModel): RenderedPage {
   const inbound = [...model.inbound].sort((a, b) => inventoryOrder(a.row, b.row));
@@ -119,15 +153,34 @@ export function renderIntegrationIndex(context: PageContext, model: IntegrationI
     "## Inbound (scripted REST APIs)",
   ];
   if (inbound.length) {
-    const rows = inbound.map(({ row, id, resources }) => `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${cell(row.base_uri)} | ${resources} |`);
-    lines.push(...table(["page", "API", "scope", "base", "resources"], rows, half, (n) => `+${n} more: find one with \`ai-4-snow kb grep "<name>" --in rest_apis\`, then \`kb page integrations/inbound--<sys_id>\``));
+    const rows = inbound.map(
+      ({ row, id, resources }) => `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${cell(row.base_uri)} | ${resources} |`,
+    );
+    lines.push(
+      ...table(
+        ["page", "API", "scope", "base", "resources"],
+        rows,
+        half,
+        (n) => `+${n} more: find one with \`ai-4-snow kb grep "<name>" --in rest_apis\`, then \`kb page integrations/inbound--<sys_id>\``,
+      ),
+    );
   } else {
     lines.push("None in the knowledge.");
   }
   lines.push("", "## Outbound (REST messages)");
   if (outbound.length) {
-    const rows = outbound.map(({ row, id, functions }) => `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${endpointText(endpointOf(row))} | ${cell(row.authentication_type)} | ${functions} |`);
-    lines.push(...table(["page", "message", "scope", "endpoint", "auth", "functions"], rows, half, (n) => `+${n} more: find one with \`ai-4-snow kb grep "<name>" --in rest_messages\`, then \`kb page integrations/outbound--<sys_id>\``));
+    const rows = outbound.map(
+      ({ row, id, functions }) =>
+        `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${endpointText(endpointOf(row))} | ${cell(row.authentication_type)} | ${functions} |`,
+    );
+    lines.push(
+      ...table(
+        ["page", "message", "scope", "endpoint", "auth", "functions"],
+        rows,
+        half,
+        (n) => `+${n} more: find one with \`ai-4-snow kb grep "<name>" --in rest_messages\`, then \`kb page integrations/outbound--<sys_id>\``,
+      ),
+    );
   } else {
     lines.push("None in the knowledge.");
   }

@@ -11,7 +11,7 @@ import { runCli } from "../support/cli.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const AGENTS = ["claude-code", "copilot-vscode", "copilot-cli", "copilot-coding-agent", "codex", "cursor", "gemini-cli"];
 
-const SAFE = ["ai-4-snow kb table incident", "ai-4-snow kb find \"work order\" -i dev", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow guide glide"];
+const SAFE = ["ai-4-snow kb table incident", 'ai-4-snow kb find "work order" -i dev', "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow guide glide"];
 const NEVER = [
   "ai-4-snow run .ai4snow/q.js -i dev",
   "ai-4-snow run .ai4snow/q.js -i dev --write --reason fix",
@@ -40,7 +40,15 @@ const approver = {
       const matches = (rules, line) =>
         rules.some((rule) => {
           const m = /^Bash\((.*)\)$/.exec(rule);
-          return m && new RegExp(`^${m[1].split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(line);
+          return (
+            m &&
+            new RegExp(
+              `^${m[1]
+                .split("*")
+                .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+                .join(".*")}$`,
+            ).test(line)
+          );
         });
       return (line) => !matches(permissions.deny, line) && !matches(permissions.ask, line) && matches(permissions.allow, line);
     },
@@ -77,7 +85,9 @@ const approver = {
         assert.ok((rule.commandPrefix === undefined) !== (rule.commandRegex === undefined), "commandPrefix or commandRegex");
       }
       const hits = (rule, line) =>
-        rule.commandRegex !== undefined ? new RegExp(`^(?:${rule.commandRegex})`).test(line) : [rule.commandPrefix].flat().some((prefix) => line.startsWith(prefix));
+        rule.commandRegex !== undefined
+          ? new RegExp(`^(?:${rule.commandRegex})`).test(line)
+          : [rule.commandPrefix].flat().some((prefix) => line.startsWith(prefix));
       return (line) => rules.filter((rule) => hits(rule, line)).sort((a, b) => b.priority - a.priority)[0]?.decision === "allow";
     },
   },
@@ -112,7 +122,8 @@ const approver = {
         assert.ok(m, rest[i + 1]);
         (rest[i] === "--allow-tool" ? allow : deny).push(m[1]);
       }
-      const hits = (pattern, line) => (pattern.endsWith(":*") ? line === pattern.slice(0, -2) || line.startsWith(`${pattern.slice(0, -2)} `) : line === pattern);
+      const hits = (pattern, line) =>
+        pattern.endsWith(":*") ? line === pattern.slice(0, -2) || line.startsWith(`${pattern.slice(0, -2)} `) : line === pattern;
       return (line) => !deny.some((p) => hits(p, line)) && allow.some((p) => hits(p, line));
     },
   },
@@ -132,14 +143,24 @@ test("agent recipe prints a parseable, safe-read snippet for every listed agent 
       continue;
     }
     assert.equal(json.status, "untested", `${agent} has not passed the eval matrix`);
-    assert.ok(json.limits.some((line) => /PDIs?\b/.test(line) && /protected/.test(line)), `${agent}: cloud use is PDI-only`);
+    assert.ok(
+      json.limits.some((line) => /PDIs?\b/.test(line) && /protected/.test(line)),
+      `${agent}: cloud use is PDI-only`,
+    );
     const parse = approver[json.format]?.[agent];
     assert.ok(parse, `${agent}: a parser for ${json.format}`);
     const approves = parse(json.snippet);
     for (const line of SAFE) assert.ok(approves(line), `${agent} approves: ${line}`);
     for (const line of NEVER) assert.ok(!approves(line), `${agent} must not approve: ${line}`);
-    assert.equal(approves("ai-4-snow check .ai4snow/q.js -i dev"), json.approve.includes("check"), `${agent}: approve lists check exactly when the snippet allows it`);
-    assert.deepEqual(json.approve.filter((c) => c !== "check"), ["kb", "instances", "guide"]);
+    assert.equal(
+      approves("ai-4-snow check .ai4snow/q.js -i dev"),
+      json.approve.includes("check"),
+      `${agent}: approve lists check exactly when the snippet allows it`,
+    );
+    assert.deepEqual(
+      json.approve.filter((c) => c !== "check"),
+      ["kb", "instances", "guide"],
+    );
   }
 });
 
@@ -156,7 +177,12 @@ test("docs/agents.md carries every recipe snippet verbatim and its status", asyn
 });
 
 test("agent recipe refuses a missing or unknown agent and the install options", async () => {
-  for (const argv of [["agent", "recipe"], ["agent", "recipe", "windsurf"], ["agent", "recipe", "codex", "cursor"], ["agent", "recipe", "codex", "--dry-run"]]) {
+  for (const argv of [
+    ["agent", "recipe"],
+    ["agent", "recipe", "windsurf"],
+    ["agent", "recipe", "codex", "cursor"],
+    ["agent", "recipe", "codex", "--dry-run"],
+  ]) {
     const { exit, json } = await runCli(argv);
     assert.equal(exit, 64, argv.join(" "));
     assert.equal(json.failure, "usage");

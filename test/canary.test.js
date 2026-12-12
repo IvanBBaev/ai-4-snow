@@ -45,17 +45,34 @@ const run = (...extra) => ["run", "SCRIPT", "-i", "dev", ...extra];
 /** Each failure path: arguments, the fake instance, the expected exit, optional setup. */
 const CASES = [
   { name: "run: login.do answers 401", argv: run(), answers: { "POST login.do": { status: 401, body: "" }, "GET logout.do": LOGOUT }, exit: EXIT.notRun },
-  { name: "run: the login is not accepted", argv: run(), answers: { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": LOGOUT }, exit: EXIT.notRun },
-  { name: "run: the form fails to render", argv: run(), answers: scriptsBackground(undefined, { "GET sys.scripts.do": { status: 500, body: "error" } }), exit: EXIT.notRun },
+  {
+    name: "run: the login is not accepted",
+    argv: run(),
+    answers: { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": LOGOUT },
+    exit: EXIT.notRun,
+  },
+  {
+    name: "run: the form fails to render",
+    argv: run(),
+    answers: scriptsBackground(undefined, { "GET sys.scripts.do": { status: 500, body: "error" } }),
+    exit: EXIT.notRun,
+  },
   { name: "run: the CSRF token is rejected", argv: run(), answers: scriptsBackground({ body: "not authorized" }), exit: EXIT.notRun },
   { name: "run: signed out before the POST", argv: run(), answers: scriptsBackground(LOGIN_PAGE), exit: EXIT.notRun },
   { name: "run: connection refused at login", argv: run(), answers: { "POST login.do": fails("ECONNREFUSED"), "GET logout.do": LOGOUT }, exit: EXIT.notRun },
-  { name: "run: header timeout at login", argv: run(), answers: { "POST login.do": fails("UND_ERR_HEADERS_TIMEOUT"), "GET logout.do": LOGOUT }, exit: EXIT.notRun },
+  {
+    name: "run: header timeout at login",
+    argv: run(),
+    answers: { "POST login.do": fails("UND_ERR_HEADERS_TIMEOUT"), "GET logout.do": LOGOUT },
+    exit: EXIT.notRun,
+  },
   { name: "run: the script threw", argv: run(), answers: scriptsBackground(scriptError({ message: "boom", line: 1, stack: "script:1" })), exit: EXIT.script },
   {
     name: "run: compilation error",
     argv: run(),
-    answers: scriptsBackground(() => ({ body: "Script completed in scope global: script<PRE>Script compilation error: missing ; before statement (line 1)<BR/></PRE>" })),
+    answers: scriptsBackground(() => ({
+      body: "Script completed in scope global: script<PRE>Script compilation error: missing ; before statement (line 1)<BR/></PRE>",
+    })),
     exit: EXIT.script,
   },
   { name: "run: no result after the POST", argv: run(), answers: scriptsBackground({ status: 502, body: "<html>Bad gateway</html>" }), exit: EXIT.unknown },
@@ -66,7 +83,12 @@ const CASES = [
     answers: scriptsBackground((call) => new Promise((_, reject) => call.signal.addEventListener("abort", () => reject(call.signal.reason)))),
     exit: EXIT.unknown,
   },
-  { name: "run: extra and forged markers", argv: run(), answers: scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.result}{bad`])), exit: EXIT.script },
+  {
+    name: "run: extra and forged markers",
+    argv: run(),
+    answers: scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.result}{bad`])),
+    exit: EXIT.script,
+  },
   {
     name: "run: the history cannot be written",
     argv: run(),
@@ -75,15 +97,42 @@ const CASES = [
     exit: EXIT.ok,
   },
   { name: "run: protected instance", argv: run(), profile: { protected: true }, answers: {}, exit: EXIT.notSent },
-  { name: "run: protected instance from CI", argv: run("--allow-protected", "--reason", "user confirmed"), profile: { protected: true }, env: { CI: "true" }, answers: {}, exit: EXIT.notSent },
+  {
+    name: "run: protected instance from CI",
+    argv: run("--allow-protected", "--reason", "user confirmed"),
+    profile: { protected: true },
+    env: { CI: "true" },
+    answers: {},
+    exit: EXIT.notSent,
+  },
   { name: "run: --timeout out of range", argv: run("--timeout", "0"), answers: {}, exit: EXIT.usage },
   { name: "run: malformed SN_PROTECTED", argv: run(), profile: { protected: "maybe" }, answers: {}, exit: EXIT.usage },
   { name: "run: invalid host", argv: run(), profile: { host: "https://exa mple.com" }, answers: {}, exit: EXIT.usage },
-  { name: "probe: the login is not accepted", argv: ["probe", "-i", "dev"], answers: { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": LOGOUT }, exit: EXIT.notRun },
+  {
+    name: "probe: the login is not accepted",
+    argv: ["probe", "-i", "dev"],
+    answers: { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": LOGOUT },
+    exit: EXIT.notRun,
+  },
   { name: "probe: DNS failure", argv: ["probe", "-i", "dev"], answers: { "POST login.do": fails("ENOTFOUND"), "GET logout.do": LOGOUT }, exit: EXIT.notRun },
-  { name: "discover: login.do answers 403", argv: ["discover", "-i", "dev"], answers: { "POST login.do": { status: 403, body: "" }, "GET logout.do": LOGOUT }, exit: EXIT.notRun },
-  { name: "discover: malformed instance info", argv: ["discover", "-i", "dev"], answers: scriptsBackground(discoveryAnswer({ info: { build: "" } })), exit: EXIT.notRun },
-  { name: "discover: malformed page", argv: ["discover", "-i", "dev"], answers: scriptsBackground(discoveryAnswer({ malformed: "sys_dictionary" })), exit: EXIT.notRun },
+  {
+    name: "discover: login.do answers 403",
+    argv: ["discover", "-i", "dev"],
+    answers: { "POST login.do": { status: 403, body: "" }, "GET logout.do": LOGOUT },
+    exit: EXIT.notRun,
+  },
+  {
+    name: "discover: malformed instance info",
+    argv: ["discover", "-i", "dev"],
+    answers: scriptsBackground(discoveryAnswer({ info: { build: "" } })),
+    exit: EXIT.notRun,
+  },
+  {
+    name: "discover: malformed page",
+    argv: ["discover", "-i", "dev"],
+    answers: scriptsBackground(discoveryAnswer({ malformed: "sys_dictionary" })),
+    exit: EXIT.notRun,
+  },
   {
     name: "discover: the knowledge folder cannot be written",
     argv: ["discover", "-i", "dev"],
@@ -120,7 +169,10 @@ async function check({ argv, answers, exit, profile = {}, env: extraEnv = {}, se
   const script = path.join(tempDir("ai4snow-canary-"), "q.js");
   writeFileSync(script, "return 1;");
   const instance = fakeFetch(answers);
-  const result = await runCli(argv.map((arg) => (arg === "SCRIPT" ? script : arg)), { env, fetchImpl: instance.fetchImpl });
+  const result = await runCli(
+    argv.map((arg) => (arg === "SCRIPT" ? script : arg)),
+    { env, fetchImpl: instance.fetchImpl },
+  );
   assert.equal(result.exit, exit, `exit ${result.exit}: ${result.stdout}`);
   assertNoCanary("stdout", result.stdout);
   assertNoCanary("stderr", result.stderr);
@@ -138,7 +190,10 @@ async function check({ argv, answers, exit, profile = {}, env: extraEnv = {}, se
 
 test("the canary covers at least 10 failure paths across every exit code", () => {
   assert.ok(CASES.length >= 10);
-  assert.deepEqual([...new Set(CASES.map((c) => c.exit))].sort((a, b) => a - b), Object.values(EXIT).sort((a, b) => a - b));
+  assert.deepEqual(
+    [...new Set(CASES.map((c) => c.exit))].sort((a, b) => a - b),
+    Object.values(EXIT).sort((a, b) => a - b),
+  );
 });
 
 for (const each of CASES) {
@@ -151,5 +206,8 @@ test("credential canary: a successful run and discover leave the password only i
   const ran = await check({ argv: run(), answers: scriptsBackground(scriptResult({ user: USER })), exit: EXIT.ok });
   assert.equal(ran.json.ok, true);
   const discovered = await check({ argv: ["discover", "-i", "dev"], answers: scriptsBackground(discoveryAnswer()), exit: EXIT.ok });
-  assert.ok(discovered.instance.calls.some((call) => call.key === "POST login.do" && call.body.get("user_password") === CANARY), "the canary is the password sent");
+  assert.ok(
+    discovered.instance.calls.some((call) => call.key === "POST login.do" && call.body.get("user_password") === CANARY),
+    "the canary is the password sent",
+  );
 });

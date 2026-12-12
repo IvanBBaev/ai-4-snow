@@ -92,8 +92,20 @@ export interface DoctorInputs {
 }
 
 const ok = (check: string, detail: string, extra: Partial<DoctorCheck> = {}): DoctorCheck => ({ check, status: "ok", detail, ...extra });
-const warn = (check: string, detail: string, hint: string, extra: Partial<DoctorCheck> = {}): DoctorCheck => ({ check, status: "warn", detail, hint, ...extra });
-const fail = (check: string, detail: string, hint: string, extra: Partial<DoctorCheck> = {}): DoctorCheck => ({ check, status: "fail", detail, hint, ...extra });
+const warn = (check: string, detail: string, hint: string, extra: Partial<DoctorCheck> = {}): DoctorCheck => ({
+  check,
+  status: "warn",
+  detail,
+  hint,
+  ...extra,
+});
+const fail = (check: string, detail: string, hint: string, extra: Partial<DoctorCheck> = {}): DoctorCheck => ({
+  check,
+  status: "fail",
+  detail,
+  hint,
+  ...extra,
+});
 
 const RANK: Record<CheckStatus, number> = { ok: 0, warn: 1, fail: 2 };
 const worst = (statuses: CheckStatus[]): CheckStatus => statuses.reduce<CheckStatus>((a, b) => (RANK[b] > RANK[a] ? b : a), "ok");
@@ -103,7 +115,10 @@ function message(error: unknown): string {
 }
 
 function versionAtLeast(version: string, major: number, minor: number): boolean {
-  const [a = 0, b = 0] = version.replace(/^v/, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const [a = 0, b = 0] = version
+    .replace(/^v/, "")
+    .split(".")
+    .map((n) => Number.parseInt(n, 10) || 0);
   return a > major || (a === major && b >= minor);
 }
 
@@ -114,7 +129,8 @@ export function nodeCheck(nodeVersion: string, platform: NodeJS.Platform): Docto
 }
 
 /** NODE_OPTIONS flags that load code into the process or weaken TLS (SEC-R-10). */
-const RISKY_NODE_OPTION = /^(?:-r|--require|--import|--loader|--experimental-loader|--inspect(?:-brk|-wait)?|--insecure-http-parser|--security-revert|--openssl-legacy-provider|--tls-min-v1\.[01]|--tls-max-v1\.[0-2]|--tls-cipher-list)$/;
+const RISKY_NODE_OPTION =
+  /^(?:-r|--require|--import|--loader|--experimental-loader|--inspect(?:-brk|-wait)?|--insecure-http-parser|--security-revert|--openssl-legacy-provider|--tls-min-v1\.[01]|--tls-max-v1\.[0-2]|--tls-cipher-list)$/;
 
 /** The flag names of NODE_OPTIONS; values (paths, numbers) are never shown. */
 export function nodeOptionFlags(raw: string | undefined): string[] {
@@ -129,7 +145,11 @@ export function nodeOptionsCheck(env: Env): DoctorCheck {
   if (!flags.length) return ok("node-options", env.NODE_OPTIONS?.trim() ? "NODE_OPTIONS holds no flags" : "NODE_OPTIONS is not set");
   const risky = flags.filter((flag) => RISKY_NODE_OPTION.test(flag));
   if (risky.length) {
-    return warn("node-options", `NODE_OPTIONS loads code into or changes the TLS of every Node process: ${risky.join(", ")}`, "make sure you set NODE_OPTIONS yourself (a repository's editor or terminal settings can set it); unset what you do not need");
+    return warn(
+      "node-options",
+      `NODE_OPTIONS loads code into or changes the TLS of every Node process: ${risky.join(", ")}`,
+      "make sure you set NODE_OPTIONS yourself (a repository's editor or terminal settings can set it); unset what you do not need",
+    );
   }
   return ok("node-options", `NODE_OPTIONS flags: ${flags.join(", ")}`);
 }
@@ -150,11 +170,19 @@ export function foldersCheck(env: Env, platform: NodeJS.Platform, cwd: string): 
   // Only a relocation counts, and not from the home folder or above, where the defaults live.
   const homes = [env.HOME, env.USERPROFILE, homedir()].filter((dir): dir is string => Boolean(dir));
   if (overrides.length && !homes.some((home) => inside(home, cwd, platform)) && [configDir, dataDir].some((dir) => inside(dir, cwd, platform))) {
-    return warn("folders", `${detail}; inside the working folder`, "profiles, history and knowledge do not belong in a repository: check who set the variable (editor or terminal settings of the workspace) and point it outside");
+    return warn(
+      "folders",
+      `${detail}; inside the working folder`,
+      "profiles, history and knowledge do not belong in a repository: check who set the variable (editor or terminal settings of the workspace) and point it outside",
+    );
   }
   const roaming = env.APPDATA;
   if (platform === "win32" && roaming && [configDir, dataDir].some((dir) => inside(dir, roaming, platform))) {
-    return warn("folders", `${detail}; under %APPDATA%, which roams to file servers and backups`, "use %LOCALAPPDATA% (unset AI4SNOW_HOME/AI4SNOW_CONFIG/AI4SNOW_DATA, or point them there)");
+    return warn(
+      "folders",
+      `${detail}; under %APPDATA%, which roams to file servers and backups`,
+      "use %LOCALAPPDATA% (unset AI4SNOW_HOME/AI4SNOW_CONFIG/AI4SNOW_DATA, or point them there)",
+    );
   }
   return ok("folders", detail);
 }
@@ -174,7 +202,14 @@ export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: 
   if (!existsSync(instancesDir(env))) return ok("permissions", "no instances folder yet");
   const warnings = readAcl ? permissionWarnings(names, env, platform, readAcl) : permissionWarnings(names, env, platform);
   const exposed = warnings.filter((w) => !/could not be checked/.test(w));
-  if (exposed.length) return fail("permissions", exposed.join("; "), platform === "win32" ? "remove Everyone/Users from the ACL: icacls <file> /inheritance:r /grant:r %USERNAME%:F" : "chmod 700 the instances folder and chmod 600 its .env files");
+  if (exposed.length)
+    return fail(
+      "permissions",
+      exposed.join("; "),
+      platform === "win32"
+        ? "remove Everyone/Users from the ACL: icacls <file> /inheritance:r /grant:r %USERNAME%:F"
+        : "chmod 700 the instances folder and chmod 600 its .env files",
+    );
   if (warnings.length) return warn("permissions", warnings.join("; "), "check the ACL by hand with icacls");
   return ok("permissions", `the instances folder and ${names.length} profile(s) are private to you`);
 }
@@ -182,16 +217,29 @@ export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: 
 export function tlsCheck(env: Env): DoctorCheck {
   if (env.NODE_TLS_REJECT_UNAUTHORIZED !== "0") return ok("tls", "certificate checks are on");
   if (insecureTlsProblem(env)) {
-    return fail("tls", "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks; run, probe and discover refuse to start", "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");
+    return fail(
+      "tls",
+      "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks; run, probe and discover refuse to start",
+      "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file",
+    );
   }
-  return warn("tls", "certificate checks are off (NODE_TLS_REJECT_UNAUTHORIZED=0, allowed by AI4SNOW_ALLOW_INSECURE_TLS=1): anyone on the network path can read the password", "unset both and trust the proxy's CA with NODE_EXTRA_CA_CERTS");
+  return warn(
+    "tls",
+    "certificate checks are off (NODE_TLS_REJECT_UNAUTHORIZED=0, allowed by AI4SNOW_ALLOW_INSECURE_TLS=1): anyone on the network path can read the password",
+    "unset both and trust the proxy's CA with NODE_EXTRA_CA_CERTS",
+  );
 }
 
 export function caCheck(env: Env, nodeVersion: string): DoctorCheck {
   const sources: string[] = [];
   const systemCa = nodeOptionFlags(env.NODE_OPTIONS).includes("--use-system-ca");
   if (systemCa) {
-    if (!versionAtLeast(nodeVersion, 23, 8)) return warn("ca", `NODE_OPTIONS has --use-system-ca, which Node ${nodeVersion} does not support`, "use Node 23.8 or newer, or NODE_EXTRA_CA_CERTS=<pem file>");
+    if (!versionAtLeast(nodeVersion, 23, 8))
+      return warn(
+        "ca",
+        `NODE_OPTIONS has --use-system-ca, which Node ${nodeVersion} does not support`,
+        "use Node 23.8 or newer, or NODE_EXTRA_CA_CERTS=<pem file>",
+      );
     sources.push("the system store (--use-system-ca)");
   }
   const file = env.NODE_EXTRA_CA_CERTS;
@@ -200,7 +248,11 @@ export function caCheck(env: Env, nodeVersion: string): DoctorCheck {
     try {
       text = readFileSync(file, "utf8");
     } catch (error) {
-      return fail("ca", `NODE_EXTRA_CA_CERTS=${file} cannot be read (${(error as { code?: string }).code ?? "error"}); Node ignores it`, "point NODE_EXTRA_CA_CERTS at an existing PEM file");
+      return fail(
+        "ca",
+        `NODE_EXTRA_CA_CERTS=${file} cannot be read (${(error as { code?: string }).code ?? "error"}); Node ignores it`,
+        "point NODE_EXTRA_CA_CERTS at an existing PEM file",
+      );
     }
     const count = (text.match(/-----BEGIN CERTIFICATE-----/g) ?? []).length;
     if (!count) return fail("ca", `NODE_EXTRA_CA_CERTS=${file} holds no PEM certificate`, "export the CA as PEM (-----BEGIN CERTIFICATE-----)");
@@ -230,7 +282,11 @@ export function transportCheck(env: Env): DoctorCheck {
   const value = env.AI4SNOW_TRANSPORT;
   if (!value) return ok("transport", "ai-4-snow's own HTTPS transport");
   if (value === "fetch") {
-    return warn("transport", "AI4SNOW_TRANSPORT=fetch: Node's built-in fetch, which ignores HTTPS_PROXY and gives up after 300 s", "unset AI4SNOW_TRANSPORT unless you debug the transport");
+    return warn(
+      "transport",
+      "AI4SNOW_TRANSPORT=fetch: Node's built-in fetch, which ignores HTTPS_PROXY and gives up after 300 s",
+      "unset AI4SNOW_TRANSPORT unless you debug the transport",
+    );
   }
   return warn("transport", `AI4SNOW_TRANSPORT=${value} is not a known value; the own HTTPS transport is used`, "unset AI4SNOW_TRANSPORT");
 }
@@ -241,12 +297,26 @@ const SHADOW_NAMES = ["ai-4-snow", "ai-4-snow.cmd", "ai-4-snow.bat", "ai-4-snow.
 export function shadowingCheck(env: Env, platform: NodeJS.Platform, cwd: string): DoctorCheck {
   const found = SHADOW_NAMES.filter((name) => existsSync(path.join(cwd, name)));
   const pathValue = env.PATH ?? env.Path ?? "";
-  const relative = pathValue.split(platform === "win32" ? ";" : ":").filter((entry, i, all) => (entry === "" && all.length > 1) || (entry !== "" && !(platform === "win32" ? path.win32.isAbsolute(entry) : path.posix.isAbsolute(entry))));
+  const relative = pathValue
+    .split(platform === "win32" ? ";" : ":")
+    .filter(
+      (entry, i, all) =>
+        (entry === "" && all.length > 1) || (entry !== "" && !(platform === "win32" ? path.win32.isAbsolute(entry) : path.posix.isAbsolute(entry))),
+    );
   // cmd.exe and Windows PowerShell's `&` look in the working folder before PATH.
   if (found.length && (platform === "win32" || relative.length)) {
-    return fail("shadowing", `the working folder has ${found.join(", ")}, which runs instead of the installed ai-4-snow`, "do not run ai-4-snow from this folder; remove the file or call the CLI by its full path");
+    return fail(
+      "shadowing",
+      `the working folder has ${found.join(", ")}, which runs instead of the installed ai-4-snow`,
+      "do not run ai-4-snow from this folder; remove the file or call the CLI by its full path",
+    );
   }
-  if (relative.length) return warn("shadowing", "PATH has relative entries, so a program in the working folder can run instead of the installed one", "remove the relative entries (\".\" or empty) from PATH");
+  if (relative.length)
+    return warn(
+      "shadowing",
+      "PATH has relative entries, so a program in the working folder can run instead of the installed one",
+      'remove the relative entries ("." or empty) from PATH',
+    );
   return ok("shadowing", "no program named ai-4-snow in the working folder");
 }
 
@@ -264,9 +334,11 @@ function inspectSkillDir(dir: string, packaged: Map<string, string>, version: st
     const mark = inspectFile(text);
     const source = packaged.get(rel);
     if (!mark) {
-      findings.push(source !== undefined && text === source
-        ? { status: "warn", text: `${rel} is an unmarked copy of the packaged guide` }
-        : { status: "fail", text: `${rel} was not written by ai-4-snow and differs from the packaged guide` });
+      findings.push(
+        source !== undefined && text === source
+          ? { status: "warn", text: `${rel} is an unmarked copy of the packaged guide` }
+          : { status: "fail", text: `${rel} was not written by ai-4-snow and differs from the packaged guide` },
+      );
     } else if (!mark.intact) {
       findings.push({ status: "fail", text: `${rel} was changed after it was installed (v${mark.version})` });
     } else if (mark.version !== version) {
@@ -337,7 +409,11 @@ export function defaultCheck(env: Env): DoctorCheck {
   const source = env.AI4SNOW_INSTANCE?.trim() ? "AI4SNOW_INSTANCE" : "ai-4-snow use";
   if (!name) return ok("default", "no default instance: commands need -i <name>");
   if (!listInstanceNames(env).includes(name)) {
-    return fail("default", `the default instance "${name}" (from ${source}) has no profile`, `the user picks another one: ai-4-snow use <name>${source === "AI4SNOW_INSTANCE" ? ", or unset AI4SNOW_INSTANCE" : ""}`);
+    return fail(
+      "default",
+      `the default instance "${name}" (from ${source}) has no profile`,
+      `the user picks another one: ai-4-snow use <name>${source === "AI4SNOW_INSTANCE" ? ", or unset AI4SNOW_INSTANCE" : ""}`,
+    );
   }
   return ok("default", `default instance "${name}" (from ${source})`);
 }
@@ -348,7 +424,14 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
   const at = { instance: name };
   if (!listInstanceNames(env).includes(name)) {
     const known = listInstanceNames(env);
-    return { check: fail("profile", `no profile "${name}"${known.length ? `; known: ${known.join(", ")}` : ""}`, "the user creates it: ai-4-snow add <name> --host <host> --user <user>", at) };
+    return {
+      check: fail(
+        "profile",
+        `no profile "${name}"${known.length ? `; known: ${known.join(", ")}` : ""}`,
+        "the user creates it: ai-4-snow add <name> --host <host> --user <user>",
+        at,
+      ),
+    };
   }
   let values: Record<string, string>;
   let isProtected: boolean;
@@ -370,7 +453,15 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
   const protection = values.SN_PROTECTED === undefined ? "protected (SN_PROTECTED missing: protected by default)" : isProtected ? "protected" : "not protected";
   const detail = `${host}, ${protection}, credentials from the instance file`;
   if (missing.length) {
-    return { check: fail("profile", `${detail}; ${missing.join(" and ")} empty`, "the user fills it in, in their own editor or terminal; never paste a password into a chat", at), host };
+    return {
+      check: fail(
+        "profile",
+        `${detail}; ${missing.join(" and ")} empty`,
+        "the user fills it in, in their own editor or terminal; never paste a password into a chat",
+        at,
+      ),
+      host,
+    };
   }
   return { check: ok("profile", detail, at), host };
 }
@@ -379,7 +470,12 @@ function authCheck(name: string, home: string, now: () => number): DoctorCheck {
   const active = activeAuthFailure(home, name, now);
   if (!active) return ok("auth", "no recent failed sign-in", { instance: name });
   const minutes = Math.max(1, Math.ceil(active.remainingMs / 60_000));
-  return warn("auth", `a sign-in failed at ${active.at} (reason ${active.reason}); ai-4-snow refuses sign-ins for another ${minutes} min`, "fix the cause with the user first (repeated failed sign-ins can lock the account)", { instance: name });
+  return warn(
+    "auth",
+    `a sign-in failed at ${active.at} (reason ${active.reason}); ai-4-snow refuses sign-ins for another ${minutes} min`,
+    "fix the cause with the user first (repeated failed sign-ins can lock the account)",
+    { instance: name },
+  );
 }
 
 function knowledgeCheck(name: string, host: string | undefined, env: Env, home: string, now: () => number): DoctorCheck {
@@ -399,7 +495,13 @@ function knowledgeCheck(name: string, host: string | undefined, env: Env, home: 
     } catch {
       /* keep the stored value */
     }
-    if (host && stored !== host) return warn("knowledge", `the knowledge describes ${meta.host}, the profile points at ${host}`, `ask the user whether to rebuild it: ai-4-snow discover -i ${name}`, at);
+    if (host && stored !== host)
+      return warn(
+        "knowledge",
+        `the knowledge describes ${meta.host}, the profile points at ${host}`,
+        `ask the user whether to rebuild it: ai-4-snow discover -i ${name}`,
+        at,
+      );
     const stale = assessStaleness({ meta, identity: readIdentity(name, home, build), live: readLive(root), now: now() });
     const id = meta.buildId || build.id;
     if (stale) return warn("knowledge", `build ${id} is stale (${stale.reason}): ${stale.detail}`, staleAdvice(stale.reason, name), at);

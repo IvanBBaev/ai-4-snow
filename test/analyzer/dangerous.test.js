@@ -35,10 +35,17 @@ test("tier-X findings block, are approved by the user, and name their --allow fl
 
 test("a local alias of a global is matched where it is called, with its table argument", () => {
   const security = analyze("var G = GlideMultipleUpdate;\nvar mu = new G('sys_user');\nmu.execute();").filter((f) => f.rule === "WRITE-SECURITY-TABLE");
-  assert.deepEqual(security.map((f) => f.line), [2]);
+  assert.deepEqual(
+    security.map((f) => f.line),
+    [2],
+  );
   const outbound = analyze("var ws = sn_ws;\nvar r = new ws.RESTMessageV2();\nr.execute();");
   assert.ok(outbound.some((f) => f.rule === "SIDE-OUTBOUND" && f.line === 2));
-  assert.deepEqual(outbound.filter((f) => f.rule !== "SIDE-OUTBOUND"), [], "r is typed: execute() is not a bulk write");
+  assert.deepEqual(
+    outbound.filter((f) => f.rule !== "SIDE-OUTBOUND"),
+    [],
+    "r is typed: execute() is not a bulk write",
+  );
 });
 
 test("WRITE-UNFILTERED-BULK carries the binding of the bulk write's record", () => {
@@ -54,12 +61,24 @@ test("WRITE-UNFILTERED-BULK carries the binding of the bulk write's record", () 
 test("CALL-SCRIPT-INCLUDE is information, and uses the knowledge when it is given", () => {
   const script = "var a = new Cleanup();\nvar b = new x_acme_app.Mapper();\nHelper.run();";
   const plain = analyze(script).filter((f) => f.rule === "CALL-SCRIPT-INCLUDE");
-  assert.deepEqual(plain.map((f) => [f.action, f.line, f.column]), [["info", 1, 13], ["info", 2, 13]]);
+  assert.deepEqual(
+    plain.map((f) => [f.action, f.line, f.column]),
+    [
+      ["info", 1, 13],
+      ["info", 2, 13],
+    ],
+  );
   assert.match(plain[0].message, /if it is a script include, the analyzer does not analyze what it does/);
 
   const known = new Set(["Cleanup", "Helper"]);
   const kb = analyze(script, { isScriptInclude: (name) => known.has(name) }).filter((f) => f.rule === "CALL-SCRIPT-INCLUDE");
-  assert.deepEqual(kb.map((f) => [f.line, f.column]), [[1, 13], [3, 1]]);
+  assert.deepEqual(
+    kb.map((f) => [f.line, f.column]),
+    [
+      [1, 13],
+      [3, 1],
+    ],
+  );
   assert.equal(kb[0].message, "Cleanup is a script include; the analyzer does not analyze what it does.");
   assert.ok(kb.every((f) => f.action === "info" && f.unlock === undefined));
 });
@@ -96,8 +115,7 @@ test("no message names the protected-instance confirmation flag", () => {
 // Policy
 
 const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
-const decide = (findings, over, context = { protected: false }) =>
-  decidePrerun({ findings, rules: RULES, flags: flags(over), context });
+const decide = (findings, over, context = { protected: false }) => decidePrerun({ findings, rules: RULES, flags: flags(over), context });
 
 test("policy: --write does not unlock tier X; --allow <RULE> does, one rule at a time", () => {
   const findings = analyze("var gr = new GlideRecord('incident'); gr.deleteMultiple(); gs.setProperty('a', 'b');");
@@ -116,11 +134,7 @@ test("policy: --force never unlocks tier X", () => {
 
 test("policy: tier X on a protected instance is refused even with --allow and --force (R-23)", () => {
   const findings = analyze("var r = new GlideRecord('sys_user_has_role'); r.insert();");
-  const result = decide(
-    findings,
-    { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SECURITY-TABLE"] },
-    { protected: true },
-  );
+  const result = decide(findings, { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SECURITY-TABLE"] }, { protected: true });
   assert.equal(result.decision, "protected");
   assert.deepEqual(result.refused, ["WRITE-SECURITY-TABLE"]);
   assert.equal(result.findings.find((f) => f.rule === "WRITE-SECURITY-TABLE").unlock, undefined);

@@ -449,7 +449,12 @@ export function createGlideApi({ db, print, realm, warnings }) {
       if (s.groupBy.length) {
         const explicit = s.query.order.filter((o) => s.groupBy.includes(o.field));
         const order = explicit.length ? explicit : s.groupBy.map((field) => ({ field, desc: false }));
-        list = sortRows(db, s.table, list.map((g) => g.rows[0]), order).map((first) => list.find((g) => g.rows[0] === first));
+        list = sortRows(
+          db,
+          s.table,
+          list.map((g) => g.rows[0]),
+          order,
+        ).map((first) => list.find((g) => g.rows[0] === first));
       }
       if (s.orderAggregate) {
         const { type, field } = s.orderAggregate;

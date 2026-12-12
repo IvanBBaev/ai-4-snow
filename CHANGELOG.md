@@ -64,6 +64,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark
   (B-309), a fake Glide runtime for tests and agent evals (B-407), and a committed decisions
   log (B-113).
+- Development: `npm run check` adds ESLint, a Prettier format check and line-coverage thresholds
+  (80 % over `src/`, 90 % for the protocol, page, runner and config modules) (B-102).
 - Data-exposure rules `DATA-SECRET-FIELD` (secret-named fields, `getDecryptedValue()`),
   `DATA-SECRET-PROPERTY` and `DATA-CREDENTIAL-TABLE` (tier X), and secret redaction of `result`
   and `logs` on stdout, spill files and history, reported as `redactions: n`; only

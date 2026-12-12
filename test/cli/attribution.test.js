@@ -23,7 +23,10 @@ function setup(options = {}) {
 test("the posted script ends with the attribution trailer and keeps line 1", async () => {
   const { env, script } = setup();
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-  const { exit } = await runCli(["run", script, "-i", "dev", "--reason", "count for INC1\n*/ evil", "--ticket", "CHG0001"], { env, fetchImpl: instance.fetchImpl });
+  const { exit } = await runCli(["run", script, "-i", "dev", "--reason", "count for INC1\n*/ evil", "--ticket", "CHG0001"], {
+    env,
+    fetchImpl: instance.fetchImpl,
+  });
   assert.equal(exit, 0);
   const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
   const lines = posted.split("\n");
@@ -39,7 +42,9 @@ test("the posted script ends with the attribution trailer and keeps line 1", asy
 
 test("--raw gets the trailer as its only addition", async () => {
   const { env, script } = setup();
-  const instance = fakeFetch(scriptsBackground({ body: "<HTML><BODY>[0:00:00.001] Script completed in scope global: script<HR/><PRE>*** Script: 1<BR/></PRE><HR/></BODY></HTML>" }));
+  const instance = fakeFetch(
+    scriptsBackground({ body: "<HTML><BODY>[0:00:00.001] Script completed in scope global: script<HR/><PRE>*** Script: 1<BR/></PRE><HR/></BODY></HTML>" }),
+  );
   writeFileSync(script, "var n = 1;\ngs.print(n);");
   await runCli(["run", script, "-i", "dev", "--raw"], { env, fetchImpl: instance.fetchImpl });
   const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
@@ -58,7 +63,10 @@ test("a protected confirmation without --reason exits 64 with zero requests", as
   for (const argv of [["run", "SCRIPT"], ["discover"], ["probe"]]) {
     const { env, script } = setup({ protected: true });
     const instance = fakeFetch({});
-    const { exit, json, stdout, stderr } = await runCli([...argv.map((a) => (a === "SCRIPT" ? script : a)), "-i", "dev", "--allow-protected"], { env, fetchImpl: instance.fetchImpl });
+    const { exit, json, stdout, stderr } = await runCli([...argv.map((a) => (a === "SCRIPT" ? script : a)), "-i", "dev", "--allow-protected"], {
+      env,
+      fetchImpl: instance.fetchImpl,
+    });
     assert.equal(exit, 64, argv[0]);
     assert.match(json.message, /--reason/);
     assert.deepEqual(instance.calls, []);

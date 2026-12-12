@@ -162,7 +162,9 @@ function readPointer(root: string): string | undefined {
 
 function listBuilds(root: string): string[] {
   try {
-    return readdirSync(path.join(root, BUILDS_DIR)).filter((name) => BUILD_ID.test(name)).sort();
+    return readdirSync(path.join(root, BUILDS_DIR))
+      .filter((name) => BUILD_ID.test(name))
+      .sort();
   } catch {
     return [];
   }
@@ -177,7 +179,9 @@ export function currentBuild(instance: string, home?: string): Snapshot | undefi
   const root = knowledgeDir(instance, home);
   const id = readPointer(root);
   if (id && complete(path.join(root, BUILDS_DIR, id))) return { id, dir: path.join(root, BUILDS_DIR, id) };
-  const newest = listBuilds(root).reverse().find((name) => complete(path.join(root, BUILDS_DIR, name)));
+  const newest = listBuilds(root)
+    .reverse()
+    .find((name) => complete(path.join(root, BUILDS_DIR, name)));
   if (newest) return { id: newest, dir: path.join(root, BUILDS_DIR, newest) };
   if (complete(root)) return migrateFlat(root);
   return undefined;
@@ -193,7 +197,9 @@ export function findBuild(instance: string, id: string, home?: string): Snapshot
 /** The other instances whose knowledge holds build `id` (a build id names one instance's build). */
 export function buildOwners(id: string, home: string = dataHome()): string[] {
   if (!BUILD_ID.test(id)) return [];
-  return safeReaddir(path.join(home, "knowledge")).filter((name) => complete(path.join(home, "knowledge", name, BUILDS_DIR, id))).sort();
+  return safeReaddir(path.join(home, "knowledge"))
+    .filter((name) => complete(path.join(home, "knowledge", name, BUILDS_DIR, id)))
+    .sort();
 }
 
 /**
@@ -213,7 +219,9 @@ function migrateFlat(root: string): Snapshot | undefined {
     const when = typeof discoveredAt === "string" && Date.parse(discoveredAt) ? discoveredAt : statSync(path.join(root, "meta.json")).mtime.toISOString();
     const id = buildId(when, sha256(metaRaw));
     const target = path.join(root, BUILDS_DIR, id);
-    const files = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isFile() && FLAT_FILE.test(entry.name)).map((entry) => entry.name);
+    const files = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && FLAT_FILE.test(entry.name))
+      .map((entry) => entry.name);
     if (!complete(target)) {
       const staging = `${target}.staging-${process.pid}`;
       rmSync(staging, RM);
@@ -338,7 +346,19 @@ function fromV1(meta: KnowledgeMeta, build: Snapshot): KnowledgeMeta {
     release: releaseOf(info.build, info.war ?? ""),
     identity: { instanceName: info.instanceName ?? "" },
     domainSeparated: null,
-    info: { instanceName: "", war: "", timeZone: "", dateFormat: "", timeFormat: "", instanceId: "", dictCount: -1, dictUpdated: "", domainSeparated: null, sessionDomain: "", ...info } as InstanceInfo,
+    info: {
+      instanceName: "",
+      war: "",
+      timeZone: "",
+      dateFormat: "",
+      timeFormat: "",
+      instanceId: "",
+      dictCount: -1,
+      dictUpdated: "",
+      domainSeparated: null,
+      sessionDomain: "",
+      ...info,
+    } as InstanceInfo,
   };
 }
 
@@ -388,7 +408,9 @@ export function readTsv(instance: string, file: string, home?: string, build: Sn
   if (!build) return [];
   const full = path.join(build.dir, `${file}.tsv`);
   if (!existsSync(full)) return [];
-  const lines = readFileSync(full, "utf8").split("\n").filter((line) => line.length > 0);
+  const lines = readFileSync(full, "utf8")
+    .split("\n")
+    .filter((line) => line.length > 0);
   const header = (lines.shift() ?? "").split("\t");
   return lines.map((line) => {
     const cells = line.split("\t");
@@ -400,8 +422,17 @@ export function readTsv(instance: string, file: string, home?: string, build: Sn
 
 /** overrides.tsv: each attribute is an `*_override` flag and the value that applies when it is set. */
 export const OVERRIDE_COLUMNS = [
-  "table", "field", "base_table", "default_override", "default_value", "mandatory_override", "mandatory",
-  "read_only_override", "read_only", "ref_qual_override", "reference_qual",
+  "table",
+  "field",
+  "base_table",
+  "default_override",
+  "default_value",
+  "mandatory_override",
+  "mandatory",
+  "read_only_override",
+  "read_only",
+  "ref_qual_override",
+  "reference_qual",
 ];
 
 /** Columns the DOMAIN_SCOPED files gain on a domain-separated instance (sys_domain, sys_overrides, sys_domain_path). */
@@ -501,7 +532,14 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   const tableOf = (value: string | undefined): string => tableName.get(value ?? "") ?? (value || "");
 
   write("scopes", ["sys_id", "scope", "name", "version", "vendor", "class", "js_level", "active"], scopes, (r) => [
-    r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", r[6] ?? "", bool(r[7]),
+    r[0] ?? "",
+    r[1] ?? "",
+    r[2] ?? "",
+    r[3] ?? "",
+    r[4] ?? "",
+    r[5] ?? "",
+    r[6] ?? "",
+    bool(r[7]),
   ]);
 
   // Database views and remote tables are marked in tables.tsv (kind); a view that is not in
@@ -534,8 +572,21 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   }
 
   const fields = open("fields", [
-    "table", "field", "label", "type", "reference", "max_length", "mandatory", "read_only", "active", "display", "scope",
-    "dependent_on_field", "use_reference_qualifier", "reference_qual", "dynamic_ref_qual",
+    "table",
+    "field",
+    "label",
+    "type",
+    "reference",
+    "max_length",
+    "mandatory",
+    "read_only",
+    "active",
+    "display",
+    "scope",
+    "dependent_on_field",
+    "use_reference_qualifier",
+    "reference_qual",
+    "dynamic_ref_qual",
   ]);
   const relations = open("relations", ["table", "field", "type", "target", "qualifier_kind", "dependent_on_field"]);
   try {
@@ -544,7 +595,23 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
       // The kind (simple / dynamic / advanced) only when a qualifier is set: the platform defaults it on every field.
       const qualifier = kind === "simple" ? condition || qual : qual || condition;
       const qualifierKind = qualifier || dynamic ? kind : "";
-      const row = [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), scopeOf(r[10]), dependent, qualifierKind, qualifier, dynamic];
+      const row = [
+        r[0] ?? "",
+        r[1] ?? "",
+        r[2] ?? "",
+        r[3] ?? "",
+        r[4] ?? "",
+        r[5] ?? "",
+        bool(r[6]),
+        bool(r[7]),
+        bool(r[8]),
+        bool(r[9]),
+        scopeOf(r[10]),
+        dependent,
+        qualifierKind,
+        qualifier,
+        dynamic,
+      ];
       fields.add(row);
       const type = row[3] ?? "";
       // A document_id field points at a record of any table, named by its dependent table field.
@@ -558,7 +625,19 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   }
   const overrides = source.rows("overrides");
   if (overrides) {
-    write("overrides", OVERRIDE_COLUMNS, overrides, (r) => [r[0] ?? "", r[1] ?? "", r[2] ?? "", bool(r[3]), r[4] ?? "", bool(r[5]), bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), r[10] ?? ""]);
+    write("overrides", OVERRIDE_COLUMNS, overrides, (r) => [
+      r[0] ?? "",
+      r[1] ?? "",
+      r[2] ?? "",
+      bool(r[3]),
+      r[4] ?? "",
+      bool(r[5]),
+      bool(r[6]),
+      bool(r[7]),
+      bool(r[8]),
+      bool(r[9]),
+      r[10] ?? "",
+    ]);
   }
   write("choices", ["table", "field", "value", "label", "sequence"], source.rows("choices") ?? [], (r) => r.slice(0, 5));
 
@@ -571,7 +650,11 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
       ["sys_id", "table", "name", "when", "order", "active", "insert", "update", "delete", "query", "scope", "advanced", "filter_condition", "sys_updated_on"],
       ["active", "insert", "update", "delete", "query", "advanced"],
     ],
-    ["client_scripts", ["sys_id", "table", "name", "type", "field", "ui_type", "active", "scope", "isolate_script", "sys_updated_on"], ["active", "isolate_script"]],
+    [
+      "client_scripts",
+      ["sys_id", "table", "name", "type", "field", "ui_type", "active", "scope", "isolate_script", "sys_updated_on"],
+      ["active", "isolate_script"],
+    ],
     [
       "ui_actions",
       ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "scope", "form_link", "condition", "sys_updated_on"],
@@ -582,7 +665,19 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
     ["relationships", ["sys_id", "name", "applies_to", "queries_from", "advanced", "scope"], ["advanced"]],
     [
       "rest_resources",
-      ["sys_id", "api", "name", "http_method", "relative_path", "operation_uri", "requires_authentication", "requires_acl_authorization", "active", "scope", "sys_updated_on"],
+      [
+        "sys_id",
+        "api",
+        "name",
+        "http_method",
+        "relative_path",
+        "operation_uri",
+        "requires_authentication",
+        "requires_acl_authorization",
+        "active",
+        "scope",
+        "sys_updated_on",
+      ],
       ["requires_authentication", "requires_acl_authorization", "active"],
     ],
     ["rest_messages", ["sys_id", "name", "endpoint", "authentication_type", "scope", "sys_updated_on"], []],
@@ -611,10 +706,16 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   const joins = source.rows("db_view_tables");
   if (joins) {
     write("db_view_tables", ["view", "table", "prefix", "order", "where_clause", "left_join"], joins, (r) => [
-      viewName.get(r[1] ?? "") ?? (r[1] ?? ""), tableOf(r[2]), r[3] ?? "", r[4] ?? "", r[5] ?? "", bool(r[6]),
+      viewName.get(r[1] ?? "") ?? r[1] ?? "",
+      tableOf(r[2]),
+      r[3] ?? "",
+      r[4] ?? "",
+      r[5] ?? "",
+      bool(r[6]),
     ]);
   }
-  if (source.rows("remote_tables")) write("remote_tables", ["sys_id", "table", "active", "scope"], remote, (r) => [r[0] ?? "", tableOf(r[1]), bool(r[2]), scopeOf(r[3])]);
+  if (source.rows("remote_tables"))
+    write("remote_tables", ["sys_id", "table", "active", "scope"], remote, (r) => [r[0] ?? "", tableOf(r[1]), bool(r[2]), scopeOf(r[3])]);
   return { counts, hashes, tableNames: names };
 }
 
@@ -693,14 +794,7 @@ export interface WriteHooks {
  * extraction breaks an invariant; any other failure also leaves current.txt unchanged.
  * Callers that may run concurrently hold the instance lock (discover does).
  */
-export function writeKnowledge(
-  instance: string,
-  host: string,
-  extracted: Extracted,
-  durationMs: number,
-  home?: string,
-  hooks: WriteHooks = {},
-): KnowledgeMeta {
+export function writeKnowledge(instance: string, host: string, extracted: Extracted, durationMs: number, home?: string, hooks: WriteHooks = {}): KnowledgeMeta {
   const source: KnowledgeSource = { info: extracted.info, warnings: extracted.warnings, rows: (file) => extracted.datasets[file] };
   return writeKnowledgeFrom(instance, host, source, durationMs, home, hooks);
 }

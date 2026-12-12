@@ -52,7 +52,11 @@ const PLATFORM_TABLES = {
     },
   },
   sys_choice: { label: "Choice", display: "label", fields: { name: {}, element: {}, value: {}, label: {}, sequence: int, inactive: bool, language: {} } },
-  sys_script_include: { label: "Script Include", display: "name", fields: { name: {}, api_name: {}, active: bool, client_callable: bool, access: {}, sys_scope: ref("sys_scope") } },
+  sys_script_include: {
+    label: "Script Include",
+    display: "name",
+    fields: { name: {}, api_name: {}, active: bool, client_callable: bool, access: {}, sys_scope: ref("sys_scope") },
+  },
   sys_script: {
     label: "Business Rule",
     display: "name",
@@ -69,7 +73,11 @@ const PLATFORM_TABLES = {
       sys_scope: ref("sys_scope"),
     },
   },
-  sys_script_client: { label: "Client Script", display: "name", fields: { table: {}, name: {}, type: {}, field_name: {}, ui_type: {}, active: bool, sys_scope: ref("sys_scope") } },
+  sys_script_client: {
+    label: "Client Script",
+    display: "name",
+    fields: { table: {}, name: {}, type: {}, field_name: {}, ui_type: {}, active: bool, sys_scope: ref("sys_scope") },
+  },
   sys_ui_action: {
     label: "UI Action",
     display: "name",
@@ -226,7 +234,15 @@ export class Database {
           is_extendable: [...this.tables.values()].some((t) => t.parent === table.name),
         });
       } else if (name === "sys_dictionary") {
-        rows.push({ sys_id: hashId("sys_dictionary", table.name, ""), name: table.name, element: "", column_label: table.label, internal_type: "collection", active: true, sys_scope: "global" });
+        rows.push({
+          sys_id: hashId("sys_dictionary", table.name, ""),
+          name: table.name,
+          element: "",
+          column_label: table.label,
+          internal_type: "collection",
+          active: true,
+          sys_scope: "global",
+        });
         // The sys fields belong to the base table of a hierarchy.
         const own = table.parent ? table.fields : new Map([...Object.entries(SYS_FIELDS).map(([f, d]) => [f, normaliseField(f, d)]), ...table.fields]);
         for (const [element, def] of own) {
@@ -248,7 +264,16 @@ export class Database {
       } else {
         for (const [element, def] of table.fields) {
           Object.entries(def.choices ?? {}).forEach(([value, label], sequence) => {
-            rows.push({ sys_id: hashId("sys_choice", table.name, element, value), name: table.name, element, value, label, sequence, inactive: false, language: "en" });
+            rows.push({
+              sys_id: hashId("sys_choice", table.name, element, value),
+              name: table.name,
+              element,
+              value,
+              label,
+              sequence,
+              inactive: false,
+              language: "en",
+            });
           });
         }
       }

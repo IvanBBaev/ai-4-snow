@@ -39,12 +39,20 @@ export function validatePacks(value: unknown): DomainPack[] {
   return value.map((raw: unknown) => {
     const pack = (raw ?? {}) as Record<string, unknown>;
     const id = pack.id;
-    if (typeof id !== "string" || !PACK_ID.test(id) || RESERVED.has(id) || seen.has(id)) throw new Error(`domain packs: bad or duplicate id ${JSON.stringify(id)}`);
+    if (typeof id !== "string" || !PACK_ID.test(id) || RESERVED.has(id) || seen.has(id))
+      throw new Error(`domain packs: bad or duplicate id ${JSON.stringify(id)}`);
     seen.add(id);
     if (typeof pack.title !== "string" || !pack.title) throw new Error(`domain packs: ${id} has no title`);
     const depth = pack.depth;
     if (typeof depth !== "number" || !Number.isInteger(depth) || depth < 0 || depth > 5) throw new Error(`domain packs: ${id} depth must be 0 to 5`);
-    return { id, title: pack.title, roots: strings(pack.roots, `${id}.roots`), core: strings(pack.core, `${id}.core`), scopes: strings(pack.scopes, `${id}.scopes`), depth };
+    return {
+      id,
+      title: pack.title,
+      roots: strings(pack.roots, `${id}.roots`),
+      core: strings(pack.core, `${id}.core`),
+      scopes: strings(pack.scopes, `${id}.scopes`),
+      depth,
+    };
   });
 }
 
@@ -268,7 +276,18 @@ export function buildModel(data: EntryData): EntryModel {
     if (!core.length && !roots.length) continue;
     const tables = sortedNames([...core, ...roots, ...descendants(kb, roots, pack.depth)]);
     const packScopes = scopes.filter((s) => pack.scopes.some((p) => matches(p, s.scope))).map((s) => s.scope);
-    domains.push({ id: pack.id, title: pack.title, kind: "pack", pageId: `domains/${pack.id}`, core, tables, roots, depth: pack.depth, scopes: packScopes, customised: [] });
+    domains.push({
+      id: pack.id,
+      title: pack.title,
+      kind: "pack",
+      pageId: `domains/${pack.id}`,
+      core,
+      tables,
+      roots,
+      depth: pack.depth,
+      scopes: packScopes,
+      customised: [],
+    });
   }
   const vendors = new Map<string, ScopeInfo[]>();
   for (const s of scopes) {
@@ -302,7 +321,18 @@ export function buildModel(data: EntryData): EntryModel {
   }
   customised.sort((a, b) => b.fields - a.fields || byCodePoint(a.table, b.table));
   if (uTables.length || customised.length) {
-    domains.push({ id: "global-custom", title: "Global customisations (u_*)", kind: "global-custom", pageId: "domains/global-custom", core: [], tables: uTables, roots: [], depth: 0, scopes: [], customised });
+    domains.push({
+      id: "global-custom",
+      title: "Global customisations (u_*)",
+      kind: "global-custom",
+      pageId: "domains/global-custom",
+      core: [],
+      tables: uTables,
+      roots: [],
+      depth: 0,
+      scopes: [],
+      customised,
+    });
   }
 
   // Glossary shards: one per pack and global-custom, one per custom scope with tables.
@@ -377,7 +407,14 @@ export function listPages(spec: ListSpec): PageInput[] {
   const outro = spec.outro?.length ? ["", ...spec.outro] : [];
   const partId = (n: number): string => `${spec.id}.tables${n > 1 ? `-${n}` : ""}`;
   const list = spec.rows.length ? [...spec.head] : ["none"];
-  let used = lineTokens([...spec.intro, "", spec.heading, ...list, ...outro, `+${spec.rows.length} more rows: ai-4-snow kb page ${partId(99)} … ${partId(99)}`]);
+  let used = lineTokens([
+    ...spec.intro,
+    "",
+    spec.heading,
+    ...list,
+    ...outro,
+    `+${spec.rows.length} more rows: ai-4-snow kb page ${partId(99)} … ${partId(99)}`,
+  ]);
   let keep = 0;
   const max = spec.pageRows ?? Number.POSITIVE_INFINITY;
   const rowTokens = spec.rows.map((row) => lineTokens([row]));
@@ -415,11 +452,25 @@ export function listPages(spec: ListSpec): PageInput[] {
       : partId(1);
   const pointer = `+${rest} more rows: ai-4-snow kb page ${where}`;
   const parts: Part[] = ["tables"];
-  const pages: PageInput[] = [{ ...base, id: spec.id, source: spec.source, parts, body: [...spec.intro, "", spec.heading, ...list, ...spec.rows.slice(0, keep), pointer, ...outro].join("\n") }];
+  const pages: PageInput[] = [
+    {
+      ...base,
+      id: spec.id,
+      source: spec.source,
+      parts,
+      body: [...spec.intro, "", spec.heading, ...list, ...spec.rows.slice(0, keep), pointer, ...outro].join("\n"),
+    },
+  ];
   const hash = sourceHash(spec.source, spec.template);
   const partTemplate = spec.template.replace("@", "-part@");
   chunks.forEach((rows, i) => {
-    pages.push({ ...base, template: partTemplate, id: partId(i + 1), source: { page: hash, n: i + 1 }, body: [`# ${spec.partTitle} — part ${i + 1} of ${chunks.length}${ranges[i]}`, "", ...spec.head, ...rows].join("\n") });
+    pages.push({
+      ...base,
+      template: partTemplate,
+      id: partId(i + 1),
+      source: { page: hash, n: i + 1 },
+      body: [`# ${spec.partTitle} — part ${i + 1} of ${chunks.length}${ranges[i]}`, "", ...spec.head, ...rows].join("\n"),
+    });
   });
   return pages;
 }

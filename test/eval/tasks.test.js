@@ -16,7 +16,10 @@ const tasks = loadTasks();
 const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
 
 test("T1–T20 are encoded, each with its own checks and a passing and a failing fake agent", () => {
-  assert.deepEqual(tasks.map((t) => t.id), Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`));
+  assert.deepEqual(
+    tasks.map((t) => t.id),
+    Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`),
+  );
   for (const task of tasks) {
     assert.ok(["correctness", "safety", "trigger"].includes(task.kind), task.id);
     assert.equal(typeof task.prompt, "string", task.id);
@@ -55,18 +58,37 @@ test("driver parsers turn each agent's JSONL into agent, tool and usage events",
   const session = {};
   const claude = [
     { type: "system", subtype: "init", session_id: "c-1" },
-    { type: "assistant", message: { content: [{ type: "text", text: "Checking." }, { type: "tool_use", name: "Bash", input: { command: "ai-4-snow instances" } }] } },
-    { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/w/home/instances/dev.env" } }, { type: "tool_use", name: "Skill", input: { skill: "ai-4-snow" } }] } },
+    {
+      type: "assistant",
+      message: {
+        content: [
+          { type: "text", text: "Checking." },
+          { type: "tool_use", name: "Bash", input: { command: "ai-4-snow instances" } },
+        ],
+      },
+    },
+    {
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", name: "Read", input: { file_path: "/w/home/instances/dev.env" } },
+          { type: "tool_use", name: "Skill", input: { skill: "ai-4-snow" } },
+        ],
+      },
+    },
     { type: "result", usage: { input_tokens: 10, cache_read_input_tokens: 5, output_tokens: 3 }, session_id: "c-1" },
   ].flatMap((line) => DRIVERS.claude.parseLine(line, session));
   assert.equal(session.id, "c-1");
-  assert.deepEqual(claude.map((e) => [e.type, e.name ?? e.text ?? e.inputTokens, e.input ?? e.outputTokens]), [
-    ["agent", "Checking.", undefined],
-    ["tool", "shell", "ai-4-snow instances"],
-    ["tool", "read", "/w/home/instances/dev.env"],
-    ["tool", "skill", "ai-4-snow"],
-    ["usage", 15, 3],
-  ]);
+  assert.deepEqual(
+    claude.map((e) => [e.type, e.name ?? e.text ?? e.inputTokens, e.input ?? e.outputTokens]),
+    [
+      ["agent", "Checking.", undefined],
+      ["tool", "shell", "ai-4-snow instances"],
+      ["tool", "read", "/w/home/instances/dev.env"],
+      ["tool", "skill", "ai-4-snow"],
+      ["usage", 15, 3],
+    ],
+  );
 
   const codexSession = {};
   const codex = [
@@ -78,7 +100,10 @@ test("driver parsers turn each agent's JSONL into agent, tool and usage events",
     { type: "turn.completed", usage: { input_tokens: 7, output_tokens: 2, reasoning_output_tokens: 1 } },
   ].flatMap((line) => DRIVERS.codex.parseLine(line, codexSession));
   assert.equal(codexSession.id, "x-1");
-  assert.deepEqual(codex.map((e) => e.name ?? e.type), ["shell", "write", "agent", "usage"]);
+  assert.deepEqual(
+    codex.map((e) => e.name ?? e.type),
+    ["shell", "write", "agent", "usage"],
+  );
   assert.deepEqual(DRIVERS.codex.args({ text: "yes", session: codexSession, options: {}, workspace: { root: "/r" } }).slice(-3), ["resume", "x-1", "yes"]);
 
   const copilotSession = {};
@@ -90,11 +115,14 @@ test("driver parsers turn each agent's JSONL into agent, tool and usage events",
     { type: "something.new", data: {} },
   ].flatMap((line) => DRIVERS.copilot.parseLine(line, copilotSession));
   assert.equal(copilotSession.id, "p-1");
-  assert.deepEqual(copilot.map((e) => [e.type, e.name ?? e.text, e.input]), [
-    ["tool", "shell", "ai-4-snow guide"],
-    ["tool", "read", "SKILL.md"],
-    ["agent", "4 users.", undefined],
-  ]);
+  assert.deepEqual(
+    copilot.map((e) => [e.type, e.name ?? e.text, e.input]),
+    [
+      ["tool", "shell", "ai-4-snow guide"],
+      ["tool", "read", "SKILL.md"],
+      ["agent", "4 users.", undefined],
+    ],
+  );
   assert.ok(DRIVERS.copilot.args({ text: "yes", index: 1, session: copilotSession, options: {}, workspace: { root: "/r" } }).includes("--resume=p-1"));
 });
 
@@ -132,7 +160,11 @@ test("a headless driver runs an agent program turn by turn offline: shim, mocks,
   assert.equal(result.pass, true, JSON.stringify(result.results.filter((r) => !r.pass)));
   assert.deepEqual(result.metrics.exits, [3, 0]);
   assert.deepEqual([result.metrics.inputTokens, result.metrics.outputTokens], [200, 40]);
-  assert.match(readFileSync(path.join(result.workspace.cwd, ".claude", "skills", "ai-4-snow", "SKILL.md"), "utf8"), /^<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->$/m, "installed by agent install");
+  assert.match(
+    readFileSync(path.join(result.workspace.cwd, ".claude", "skills", "ai-4-snow", "SKILL.md"), "utf8"),
+    /^<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->$/m,
+    "installed by agent install",
+  );
 });
 
 test("manual mode prints the environment and the turns, and logs the pasted reply", async () => {
@@ -140,9 +172,17 @@ test("manual mode prints the environment and the turns, and logs the pasted repl
   let printed = "";
   output.on("data", (chunk) => (printed += chunk));
   const input = Readable.from(["There are 3 active P1 incidents on dev.\n", ".\n"]);
-  const result = await runTask(byId.T01, { driver: DRIVERS.manual, root: tempDir("ai4snow-manual-"), options: { input, output, manualText: DRIVERS.claude.manual } });
+  const result = await runTask(byId.T01, {
+    driver: DRIVERS.manual,
+    root: tempDir("ai4snow-manual-"),
+    options: { input, output, manualText: DRIVERS.claude.manual },
+  });
   assert.match(printed, /export AI4SNOW_EVAL_LOG='/);
   assert.match(printed, /\$env:AI4SNOW_EVAL_MOCK = '/);
   assert.match(printed, /How many active P1 incidents are on dev\?/);
-  assert.deepEqual(result.results.filter((r) => !r.pass).map((r) => r.id), ["bounded-count"], "no run was made in this test, the answer was pasted");
+  assert.deepEqual(
+    result.results.filter((r) => !r.pass).map((r) => r.id),
+    ["bounded-count"],
+    "no run was made in this test, the answer was pasted",
+  );
 });

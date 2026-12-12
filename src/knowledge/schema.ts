@@ -140,7 +140,14 @@ export class Schema {
     this.tableRows = new Map(
       (db ? db.all("tables") : readTsv(instance, "tables", home, build)).map((row: Row) => [
         row.name ?? "",
-        { name: row.name ?? "", label: row.label ?? "", parent: row.parent ?? "", scope: row.scope ?? "", extendable: flag(row.extendable), kind: tableKind(row.kind) },
+        {
+          name: row.name ?? "",
+          label: row.label ?? "",
+          parent: row.parent ?? "",
+          scope: row.scope ?? "",
+          extendable: flag(row.extendable),
+          kind: tableKind(row.kind),
+        },
       ]),
     );
     for (const table of this.tableRows.values()) {
@@ -167,7 +174,11 @@ export class Schema {
   /** The table itself, then its parent, up to the root; [] for an unknown table. */
   ancestors(name: string): string[] {
     const chain: string[] = [];
-    for (let current: string | undefined = name; current && !chain.includes(current) && this.tableRows.has(current); current = this.tableRows.get(current)?.parent || undefined) {
+    for (
+      let current: string | undefined = name;
+      current && !chain.includes(current) && this.tableRows.has(current);
+      current = this.tableRows.get(current)?.parent || undefined
+    ) {
       chain.push(current);
     }
     return chain;
@@ -238,7 +249,8 @@ export class Schema {
       if (!field) return { ok: false, fields, at, segment, table: current, reason: "unknown-field" };
       fields.push(field);
       if (at === segments.length - 1) break;
-      if (field.type !== "reference" || !field.reference) return { ok: false, fields, at: at + 1, segment: segments[at + 1] ?? "", table: current, reason: "not-reference" };
+      if (field.type !== "reference" || !field.reference)
+        return { ok: false, fields, at: at + 1, segment: segments[at + 1] ?? "", table: current, reason: "not-reference" };
       current = field.reference;
     }
     return { ok: true, fields };

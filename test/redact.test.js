@@ -38,7 +38,12 @@ test("a secret key hides a whole object or array; a __proto__ key stays a plain 
 
 test("credential-like values are redacted whatever their key, also inside text", () => {
   const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----";
-  const { value, redactions } = redactValue({ header: "Bearer abc.def", note: `sent ${JWT} to the API`, cert: `key: ${pem} end`, list: ["Basic Zm9vOmJhcg=="] });
+  const { value, redactions } = redactValue({
+    header: "Bearer abc.def",
+    note: `sent ${JWT} to the API`,
+    cert: `key: ${pem} end`,
+    list: ["Basic Zm9vOmJhcg=="],
+  });
   assert.deepEqual(value, { header: REDACTED, note: `sent ${REDACTED} to the API`, cert: REDACTED, list: [REDACTED] });
   assert.equal(redactions, 4);
   assert.deepEqual(redactValue(JWT), { value: REDACTED, redactions: 1 });
@@ -48,7 +53,13 @@ test("ordinary text is kept: key-value pairs are redacted in logs only", () => {
   const text = "Reset password: done for the Bearer of the ticket";
   assert.deepEqual(redactValue({ short_description: text }).value, { short_description: text });
   const logs = redactLogs(["password=hunter2x", 'cfg {"api_key": "k1"}', "token: abc, user: bob", "3 tokens=5", text]);
-  assert.deepEqual(logs.value, [`password=${REDACTED}`, `cfg {"api_key": "${REDACTED}"}`, `token: ${REDACTED}, user: bob`, "3 tokens=5", `Reset password: ${REDACTED} for the Bearer of the ticket`]);
+  assert.deepEqual(logs.value, [
+    `password=${REDACTED}`,
+    `cfg {"api_key": "${REDACTED}"}`,
+    `token: ${REDACTED}, user: bob`,
+    "3 tokens=5",
+    `Reset password: ${REDACTED} for the Bearer of the ticket`,
+  ]);
   assert.equal(logs.redactions, 4);
 });
 
@@ -140,7 +151,10 @@ test("--allow DATA-SECRET-FIELD shows secrets for that run only; history and pro
   const again = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers() });
   assert.equal(again.json.result.password, REDACTED);
 
-  const prod = await runCli(["run", script, "-i", "prod", "--allow", "DATA-SECRET-FIELD", "--allow-protected", "--reason", "user confirmed"], { env, fetchImpl: answers() });
+  const prod = await runCli(["run", script, "-i", "prod", "--allow", "DATA-SECRET-FIELD", "--allow-protected", "--reason", "user confirmed"], {
+    env,
+    fetchImpl: answers(),
+  });
   assert.equal(prod.exit, 0);
   assert.equal(prod.json.result.password, REDACTED);
   assert.ok(!prod.stdout.includes(PASSWORD));

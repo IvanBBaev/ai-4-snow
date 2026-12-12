@@ -20,12 +20,17 @@ const OPTIONS = new Set(["rollback", "raw"]);
 
 /** The rule fixture folders, by rule ID. */
 export function fixtureFolders(root = FIXTURES) {
-  return readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  return readdirSync(root, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
 }
 
 /** The fixture scripts of one rule folder. */
 export function fixtureFiles(rule, root = FIXTURES) {
-  return readdirSync(new URL(`${rule}/`, root)).filter((f) => f.endsWith(".js")).sort();
+  return readdirSync(new URL(`${rule}/`, root))
+    .filter((f) => f.endsWith(".js"))
+    .sort();
 }
 
 /**
@@ -75,7 +80,9 @@ export function negativeCorpus() {
   const scripts = [{ name: "own/wrapper-sample", text: SAMPLE_BODY }];
   for (const [name, text] of Object.entries(discoveryScripts())) scripts.push({ name: `own/${name}`, text });
   jsBlocks(readFileSync(new URL("skills/ai-4-snow/SKILL.md", ROOT), "utf8")).forEach((text, i) => scripts.push({ name: `skill/example-${i + 1}`, text }));
-  for (const file of readdirSync(CORPUS).filter((f) => f.endsWith(".js")).sort()) {
+  for (const file of readdirSync(CORPUS)
+    .filter((f) => f.endsWith(".js"))
+    .sort()) {
     scripts.push({ name: `agent/${file}`, text: readFileSync(new URL(file, CORPUS), "utf8") });
   }
   return scripts;

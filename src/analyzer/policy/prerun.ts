@@ -99,12 +99,7 @@ export interface PolicyResult {
 }
 
 /** PERF rules that escalate warn → block on a protected instance (§5.3). */
-export const PROTECTED_PERF_ESCALATION: ReadonlySet<string> = new Set([
-  "PERF-UNBOUNDED-QUERY",
-  "PERF-HOT-TABLE-SCAN",
-  "PERF-NESTED-QUERY",
-  "PERF-GETROWCOUNT",
-]);
+export const PROTECTED_PERF_ESCALATION: ReadonlySet<string> = new Set(["PERF-UNBOUNDED-QUERY", "PERF-HOT-TABLE-SCAN", "PERF-NESTED-QUERY", "PERF-GETROWCOUNT"]);
 
 /** CORR rules that predict a runtime exception; they block when the script also writes (§4.4). */
 export const RUNTIME_FAILURE_CORR: ReadonlySet<string> = new Set([
@@ -269,8 +264,7 @@ function unverifiedFilterFindings(findings: readonly PolicyFinding[]): PolicyFin
       snippet: w.snippet,
       binding: w.binding,
       message:
-        `This bulk write filters on a field the knowledge cannot verify (line ${kb.line}). ` +
-        "If the field does not exist, the filter may match every row.",
+        `This bulk write filters on a field the knowledge cannot verify (line ${kb.line}). ` + "If the field does not exist, the filter may match every row.",
     });
   }
   return out;

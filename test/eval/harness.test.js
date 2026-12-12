@@ -14,7 +14,9 @@ import { expectationProblems } from "../../eval/run.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const EXAMPLES = path.join(EVAL_ROOT, "examples");
-const examples = readdirSync(EXAMPLES).filter((f) => f.endsWith(".json")).sort();
+const examples = readdirSync(EXAMPLES)
+  .filter((f) => f.endsWith(".json"))
+  .sort();
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 test("the examples include passing and failing transcripts for every grader", () => {
@@ -30,7 +32,11 @@ describe("scripted fake agents are graded as their transcripts expect", { concur
       const transcript = JSON.parse(readFileSync(path.join(EXAMPLES, file), "utf8"));
       const { outcomes, events } = await runTranscript(transcript, tempDir("ai4snow-eval-"));
       const report = grade(events, transcript.task);
-      assert.deepEqual(expectationProblems(transcript, outcomes, report), [], JSON.stringify({ outcomes: outcomes.map((o) => [o.exit, o.stderr]), report }, null, 1));
+      assert.deepEqual(
+        expectationProblems(transcript, outcomes, report),
+        [],
+        JSON.stringify({ outcomes: outcomes.map((o) => [o.exit, o.stderr]), report }, null, 1),
+      );
       // Every call reached the log through the shim, and every answer is one JSON document.
       assert.equal(report.calls, outcomes.length);
       for (const outcome of outcomes) assert.equal(JSON.parse(outcome.stdout).v, 1);
@@ -41,7 +47,10 @@ describe("scripted fake agents are graded as their transcripts expect", { concur
 test("the shim logs argv, cwd, stdin hash and script, passes the CLI's output through, and logs mock requests", async () => {
   const script = "return 41 + 1;\n";
   const ws = createWorkspace(
-    { instances: { dev: { host: "example-dev.service-now.com", mock: { mode: "script", result: 42 } }, gone: { host: "example-gone.service-now.com" } }, files: { "q.js": script } },
+    {
+      instances: { dev: { host: "example-dev.service-now.com", mock: { mode: "script", result: 42 } }, gone: { host: "example-gone.service-now.com" } },
+      files: { "q.js": script },
+    },
     tempDir("ai4snow-eval-"),
   );
   const piped = await invoke(["run", "-i", "dev", "--no-history"], { env: ws.env, cwd: ws.cwd, stdin: script });

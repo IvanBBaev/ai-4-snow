@@ -47,7 +47,8 @@ function walk(node, visit, parent = null, key = null) {
 function isVariable(node, parent, key) {
   if (!parent) return true;
   if (parent.type === "MemberExpression" && key === "property" && !parent.computed) return false;
-  if ((parent.type === "Property" || parent.type === "MethodDefinition" || parent.type === "PropertyDefinition") && key === "key" && !parent.computed) return false;
+  if ((parent.type === "Property" || parent.type === "MethodDefinition" || parent.type === "PropertyDefinition") && key === "key" && !parent.computed)
+    return false;
   if (parent.type === "LabeledStatement" || parent.type === "BreakStatement" || parent.type === "ContinueStatement") return false;
   return true;
 }
@@ -126,7 +127,10 @@ export const TRANSFORMS = {
       edits.push({ start: node.start, end: node.end, text: `a_${node.name}` });
     });
     if (!used.size) return null;
-    const prelude = [...used].sort().map((name) => `var a_${name} = ${name};`).join("\n");
+    const prelude = [...used]
+      .sort()
+      .map((name) => `var a_${name} = ${name};`)
+      .join("\n");
     return `${prelude}\n${applyEdits(text, edits)}`;
   },
 
@@ -188,16 +192,28 @@ export const TRANSFORMS = {
 function glideRecords(program) {
   const records = new Map();
   walk(program, (node) => {
-    if (node.type === "VariableDeclarator" && node.id.type === "Identifier" && node.init?.type === "NewExpression" && node.init.callee.type === "Identifier" && node.init.callee.name === "GlideRecord") {
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id.type === "Identifier" &&
+      node.init?.type === "NewExpression" &&
+      node.init.callee.type === "Identifier" &&
+      node.init.callee.name === "GlideRecord"
+    ) {
       records.set(node.id.name, { name: node.id.name });
     }
   });
   const isCallOn = (expr, name, method) =>
-    expr?.type === "CallExpression" && expr.callee.type === "MemberExpression" && !expr.callee.computed && expr.callee.object.type === "Identifier" && expr.callee.object.name === name && expr.callee.property.name === method;
+    expr?.type === "CallExpression" &&
+    expr.callee.type === "MemberExpression" &&
+    !expr.callee.computed &&
+    expr.callee.object.type === "Identifier" &&
+    expr.callee.object.name === name &&
+    expr.callee.property.name === method;
   for (const { statement } of statementsIn(program)) {
     for (const record of records.values()) {
       if (statement.type === "ExpressionStatement" && isCallOn(statement.expression, record.name, "query")) record.query ??= statement;
-      if (statement.type === "WhileStatement" && isCallOn(statement.test, record.name, "next") && statement.body.type === "BlockStatement") record.loop ??= statement;
+      if (statement.type === "WhileStatement" && isCallOn(statement.test, record.name, "next") && statement.body.type === "BlockStatement")
+        record.loop ??= statement;
     }
   }
   return [...records.values()].filter((r) => r.query);
@@ -217,7 +233,10 @@ export const INJECTIONS = {
   "delete-multiple": { rule: "WRITE-BULK", edit: ([r]) => r && after(r.query, `${r.name}.deleteMultiple();`) },
   "set-workflow": { rule: "WRITE-NO-WORKFLOW", edit: ([r]) => r && { start: r.query.start, end: r.query.start, text: `${r.name}.setWorkflow(false);\n` } },
   "set-property": { rule: "WRITE-PROPERTY", edit: (_records, program) => atStart(program, "gs.setProperty('x_acme.mutant', 'true');") },
-  "new-record": { rule: "WRITE-DML", edit: (_records, program) => after(program, "var m_new = new GlideRecord('incident');\nm_new.initialize();\nm_new.insert();") },
+  "new-record": {
+    rule: "WRITE-DML",
+    edit: (_records, program) => after(program, "var m_new = new GlideRecord('incident');\nm_new.initialize();\nm_new.insert();"),
+  },
 };
 
 // ---------------------------------------------------------------------------------------
@@ -253,7 +272,10 @@ export function mutationRecall() {
   const misses = [];
   const tally = (operator, script, rule, expected, found) => {
     const kept = Math.min(found, expected);
-    for (const [map, key] of [[rules, rule], [operators, operator]]) {
+    for (const [map, key] of [
+      [rules, rule],
+      [operators, operator],
+    ]) {
       const entry = map.get(key) ?? { expected: 0, found: 0, mutants: new Set() };
       entry.expected += expected;
       entry.found += kept;
@@ -285,7 +307,10 @@ export function mutationRecall() {
     }
   }
 
-  const summarize = (map) => [...map].sort(([a], [b]) => a.localeCompare(b)).map(([key, e]) => ({ key, expected: e.expected, found: e.found, mutants: e.mutants.size, recall: e.found / e.expected }));
+  const summarize = (map) =>
+    [...map]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, e]) => ({ key, expected: e.expected, found: e.found, mutants: e.mutants.size, recall: e.found / e.expected }));
   return { rules: summarize(rules), operators: summarize(operators), misses };
 }
 
@@ -297,7 +322,10 @@ export function belowTarget(report) {
 function table(rows, title) {
   const width = Math.max(title.length, ...rows.map((r) => r.key.length));
   const lines = [`${title.padEnd(width)}  recall   found/expected  scripts`];
-  for (const r of rows) lines.push(`${r.key.padEnd(width)}  ${(r.recall * 100).toFixed(1).padStart(5)} %  ${`${r.found}/${r.expected}`.padStart(14)}  ${String(r.mutants).padStart(7)}`);
+  for (const r of rows)
+    lines.push(
+      `${r.key.padEnd(width)}  ${(r.recall * 100).toFixed(1).padStart(5)} %  ${`${r.found}/${r.expected}`.padStart(14)}  ${String(r.mutants).padStart(7)}`,
+    );
   return lines.join("\n");
 }
 
@@ -309,7 +337,9 @@ if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   } else {
     console.log(`${table(report.rules, "block rule")}\n\n${table(report.operators, "operator")}\n`);
     for (const m of report.misses) console.log(`missed: ${m.operator} ${m.script} ${m.rule} (${m.found}/${m.expected})`);
-    console.log(failing.length ? `FAIL: below ${RECALL_TARGET * 100} %: ${failing.map((r) => r.key).join(", ")}` : `OK: every block rule ≥ ${RECALL_TARGET * 100} %`);
+    console.log(
+      failing.length ? `FAIL: below ${RECALL_TARGET * 100} %: ${failing.map((r) => r.key).join(", ")}` : `OK: every block rule ≥ ${RECALL_TARGET * 100} %`,
+    );
   }
   process.exitCode = failing.length ? 1 : 0;
 }

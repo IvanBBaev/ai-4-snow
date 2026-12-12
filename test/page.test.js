@@ -63,7 +63,8 @@ test("reads the CSRF token whatever the attribute order", () => {
 });
 
 test("lists form field names, not values", () => {
-  const html = '<form><textarea name="script"></textarea><input name="sysparm_ck" value="s"><select name="sys_scope"></select><input type="checkbox" name="record_for_rollback"></form>';
+  const html =
+    '<form><textarea name="script"></textarea><input name="sysparm_ck" value="s"><select name="sys_scope"></select><input type="checkbox" name="record_for_rollback"></form>';
   assert.deepEqual(listFormFields(html), ["script", "sysparm_ck", "sys_scope", "record_for_rollback"]);
 });
 
@@ -122,7 +123,8 @@ test("a compilation error gives its line and the source around it", () => {
 
 // B-108: every reason against a synthetic page (test/fixtures/synthetic; B-114 adds recorded ones).
 const HOST = "example.service-now.com";
-const answerOf = (exchange) => exchange && { status: exchange.response.status, location: exchange.response.headers.location ?? "", text: exchange.response.body };
+const answerOf = (exchange) =>
+  exchange && { status: exchange.response.status, location: exchange.response.headers.location ?? "", text: exchange.response.body };
 
 const CLASSIFICATION = [
   // [scenario, failure, reason, decided by]
@@ -178,7 +180,10 @@ test("login answers: redirects and statuses", () => {
   assert.deepEqual(classifyLoginAnswer(page(302, "", "https://developer.servicenow.com/dev.do#!/wake"), HOST), { failure: "instance", reason: "hibernating" });
   assert.deepEqual(classifyLoginAnswer(page(302, "", "/validate_multifactor_auth_code.do"), HOST), { failure: "auth", reason: "mfa" });
   assert.deepEqual(classifyLoginAnswer(page(302, "", "/login_with_sso.do?glide_sso_id=x"), HOST), { failure: "auth", reason: "sso" });
-  assert.deepEqual(classifyLoginAnswer(page(200, '<form method="post" action="https://idp.example.com/sso"><input type="hidden" name="SAMLRequest" value="x"></form>'), HOST), { failure: "auth", reason: "sso" });
+  assert.deepEqual(
+    classifyLoginAnswer(page(200, '<form method="post" action="https://idp.example.com/sso"><input type="hidden" name="SAMLRequest" value="x"></form>'), HOST),
+    { failure: "auth", reason: "sso" },
+  );
 });
 
 test("a signed-in UI page that mentions MFA, locks or maintenance is not a failed login", () => {
@@ -188,12 +193,20 @@ test("a signed-in UI page that mentions MFA, locks or maintenance is not a faile
 
 test("form answers: the login page, redirects and refusals", () => {
   assert.deepEqual(classifyFormAnswer(page(302, "", "/login.do?sysparm_goto=x"), HOST), { failure: "auth", reason: "credentials" });
-  assert.deepEqual(classifyFormAnswer(page(200, LOGIN_FORM), HOST, page(200, `${LOGIN_FORM}<p>Your password has expired</p>`)), { failure: "auth", reason: "password_change" }, "the login answer names the reason");
+  assert.deepEqual(
+    classifyFormAnswer(page(200, LOGIN_FORM), HOST, page(200, `${LOGIN_FORM}<p>Your password has expired</p>`)),
+    { failure: "auth", reason: "password_change" },
+    "the login answer names the reason",
+  );
   assert.deepEqual(classifyFormAnswer(page(302, "", "https://idp.example.com/adfs/ls"), HOST), { failure: "auth", reason: "sso" });
   assert.deepEqual(classifyFormAnswer(page(403), HOST), { failure: "instance", reason: "no_access" });
   assert.deepEqual(classifyFormAnswer(page(302, "", "/home.do"), HOST), { failure: "instance", reason: "no_access" });
   assert.deepEqual(classifyFormAnswer(page(401), HOST), { failure: "auth", reason: "credentials" });
-  assert.deepEqual(classifyFormAnswer(page(200, '<textarea name="script"></textarea>'), HOST), { failure: "auth", reason: "unknown" }, "a form without a token");
+  assert.deepEqual(
+    classifyFormAnswer(page(200, '<textarea name="script"></textarea>'), HOST),
+    { failure: "auth", reason: "unknown" },
+    "a form without a token",
+  );
 });
 
 test("an unknown page's excerpt is short plain text without cookies or tokens (canary)", () => {

@@ -34,8 +34,15 @@ export interface ProbeJudgement {
 const isRecordValue = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Judges the answer to ES_PROBE_SCRIPT: compiled and returned "1" → es2021; a compile error → es5. */
-export function judgeProbe(exec: { ok: boolean; failure?: string; result?: unknown; error?: { kind?: string; message: string }; build?: string }): ProbeJudgement {
-  if (exec.error?.kind === "compile") return { globalEs: "es5", detail: "the global scope refused ES2015+ syntax (compilation error); nothing of the test ran" };
+export function judgeProbe(exec: {
+  ok: boolean;
+  failure?: string;
+  result?: unknown;
+  error?: { kind?: string; message: string };
+  build?: string;
+}): ProbeJudgement {
+  if (exec.error?.kind === "compile")
+    return { globalEs: "es5", detail: "the global scope refused ES2015+ syntax (compilation error); nothing of the test ran" };
   if (exec.ok && exec.result === ES_PROBE_RESULT) {
     if (!exec.build) return { globalEs: "unknown", detail: "ES2015+ syntax compiled, but the run reported no build tag to bind the result to; not recorded" };
     return { globalEs: "es2021", detail: `the global scope compiled and ran ES2015+ syntax on build ${exec.build}` };

@@ -11,7 +11,9 @@ import { FIXTURES_ROOT, loadScenario, replayFetch } from "../../test/support/rep
 export const MODES = ["script", "glide", "hang", "replay", "down"];
 
 function networkError(host) {
-  return Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND", syscall: "getaddrinfo", hostname: host }) });
+  return Object.assign(new TypeError("fetch failed"), {
+    cause: Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND", syscall: "getaddrinfo", hostname: host }),
+  });
 }
 
 function connectionReset() {

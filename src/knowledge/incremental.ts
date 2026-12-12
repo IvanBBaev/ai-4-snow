@@ -43,7 +43,10 @@ export const rawRows = (build: Snapshot, file: string): string => path.join(buil
 /** `updated` minus OVERLAP_SECONDS, in the same `YYYY-MM-DD HH:MM:SS` UTC form. */
 export function sinceOf(updated: string): string {
   const at = Date.parse(`${updated.replace(" ", "T")}Z`) - OVERLAP_SECONDS * 1000;
-  return new Date(at).toISOString().replace("T", " ").replace(/\.\d+Z$/, "");
+  return new Date(at)
+    .toISOString()
+    .replace("T", " ")
+    .replace(/\.\d+Z$/, "");
 }
 
 export interface IncrementalPlan {
@@ -123,7 +126,9 @@ export function mergeIncremental(staging: Staging, specs: DatasetSpec[], plan: I
     if (state.count === undefined) return { reason: `the rows of ${spec.file} could not be counted` };
     const merged = staging.merge(spec.file, rawRows(plan.base, spec.file), spec.fields.indexOf("sys_id"));
     if (merged !== state.count) {
-      return { reason: `${spec.file} has ${state.count} rows on the instance and ${merged} after merging the changed ones: rows were deleted (or loaded with older timestamps)` };
+      return {
+        reason: `${spec.file} has ${state.count} rows on the instance and ${merged} after merging the changed ones: rows were deleted (or loaded with older timestamps)`,
+      };
     }
   }
   return { changed };

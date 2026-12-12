@@ -63,10 +63,11 @@ export function describeValue(value: AbstractValue): string {
 /** Union of value sets, deduplicated, in first-seen order; collapses to `Unknown` past {@link MAX_UNION}. */
 export function union(...sets: ValueSet[]): ValueSet {
   const seen = new Map<string, AbstractValue>();
-  for (const set of sets) for (const value of set) {
-    const key = describeValue(value);
-    if (!seen.has(key)) seen.set(key, value);
-  }
+  for (const set of sets)
+    for (const value of set) {
+      const key = describeValue(value);
+      if (!seen.has(key)) seen.set(key, value);
+    }
   if (seen.size === 0 || seen.size > MAX_UNION) return [UNKNOWN];
   return [...seen.values()];
 }
@@ -129,9 +130,7 @@ export function createValues(scopes: ScopeAnalysis): Values {
     if (inProgress.has(binding)) return [UNKNOWN];
     inProgress.add(binding);
     const sets = binding.definitions.map((definition) =>
-      (definition.kind === "init" || definition.kind === "assign") && definition.value
-        ? valueOf(definition.value)
-        : [UNKNOWN],
+      (definition.kind === "init" || definition.kind === "assign") && definition.value ? valueOf(definition.value) : [UNKNOWN],
     );
     inProgress.delete(binding);
     const value = union(...sets);
@@ -162,9 +161,7 @@ export function createValues(scopes: ScopeAnalysis): Values {
   };
 
   const strings = (values: Primitive[] | undefined): ValueSet =>
-    values && values.every((v) => typeof v === "string")
-      ? union(values.map((value) => ({ kind: "Str", value: value as string })))
-      : [UNKNOWN];
+    values && values.every((v) => typeof v === "string") ? union(values.map((value) => ({ kind: "Str", value: value as string }))) : [UNKNOWN];
 
   const tablesOf = (args: NewExpression["arguments"]): Array<string | null> => {
     const first = args[0];
@@ -267,11 +264,7 @@ export function createValues(scopes: ScopeAnalysis): Values {
         const left = primitivesOf(expr.left);
         const right = primitivesOf(expr.right);
         if (!left || !right) return [UNKNOWN];
-        return strings(
-          product([left, right], ([a, b]) =>
-            typeof a === "string" || typeof b === "string" ? String(a) + String(b) : (null as Primitive),
-          ),
-        );
+        return strings(product([left, right], ([a, b]) => (typeof a === "string" || typeof b === "string" ? String(a) + String(b) : (null as Primitive))));
       }
       case "Identifier": {
         const binding = scopes.resolve(expr);

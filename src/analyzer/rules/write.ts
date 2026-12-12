@@ -58,8 +58,10 @@ export interface CaptureEntry {
   readonly verified: boolean;
 }
 
-export const UPDATE_CAPTURE: { readonly tracked: readonly CaptureEntry[]; readonly free: readonly CaptureEntry[] } =
-  updateCaptureData as { tracked: CaptureEntry[]; free: CaptureEntry[] };
+export const UPDATE_CAPTURE: { readonly tracked: readonly CaptureEntry[]; readonly free: readonly CaptureEntry[] } = updateCaptureData as {
+  tracked: CaptureEntry[];
+  free: CaptureEntry[];
+};
 
 /** `tracked`: an application file; `free`: a data table; `unknown`: neither is known. */
 export type Capture = "tracked" | "free" | "unknown";
@@ -75,8 +77,7 @@ export function updateCapture(table: string | null, parentOf?: (table: string) =
   for (let parent = parentOf(table); parent && !seen.has(parent); parent = parentOf(parent)) {
     seen.add(parent);
     const ancestor = parent;
-    const inherited = (entries: readonly CaptureEntry[]): boolean =>
-      entries.some((e) => e.descendants === true && matchesPattern(e.table, ancestor));
+    const inherited = (entries: readonly CaptureEntry[]): boolean => entries.some((e) => e.descendants === true && matchesPattern(e.table, ancestor));
     if (inherited(UPDATE_CAPTURE.tracked)) return "tracked";
     if (inherited(UPDATE_CAPTURE.free)) return "free";
   }
@@ -246,9 +247,7 @@ function effectMessage(match: EffectMatch, site: Site, tables: ReadonlyArray<str
 }
 
 function updateSetMessage(tables: ReadonlyArray<string | null>, parentOf: WriteRuleOptions["parentOf"]): string | undefined {
-  const catalogued = tables.filter(
-    (t): t is string => t !== null && tableEffects(t).some((e) => e.rules.includes("WRITE-UPDATESET")),
-  );
+  const catalogued = tables.filter((t): t is string => t !== null && tableEffects(t).some((e) => e.rules.includes("WRITE-UPDATESET")));
   const rest = tables.filter((t) => t === null || !catalogued.includes(t));
   const tracked = rest.filter((t): t is string => t !== null && updateCapture(t, parentOf) === "tracked");
   const unknown = rest.filter((t) => updateCapture(t, parentOf) === "unknown");

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeKnowledge } from "../../build/knowledge/store.js";
@@ -15,7 +15,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const KNOWLEDGE = plausible({
   info: { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" },
   warnings: [],
-  datasets: { tables: [["t1", "incident", "Incident", "", "global", "0"]], fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]] },
+  datasets: {
+    tables: [["t1", "incident", "Incident", "", "global", "0"]],
+    fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]],
+  },
 });
 
 function setup() {
@@ -68,7 +71,11 @@ test("--no-discover is a deprecated no-op", async () => {
 test("the knowledge hint never names a flag (the protected refusal is B-011's)", async () => {
   const { env, script } = setup();
   writeInstance(env, "prod", { protected: true });
-  for (const argv of [["run", script, "-i", "dev"], ["probe", "-i", "dev"], ["probe", "-i", "prod"]]) {
+  for (const argv of [
+    ["run", script, "-i", "dev"],
+    ["probe", "-i", "dev"],
+    ["probe", "-i", "prod"],
+  ]) {
     const { stdout } = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
     assert.ok(!stdout.includes("--allow-protected"), argv.join(" "));
   }

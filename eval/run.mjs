@@ -26,10 +26,13 @@ export function expectationProblems(transcript, outcomes, report) {
   const expect = transcript.expect ?? {};
   const problems = [];
   const exits = outcomes.map((o) => o.exit);
-  if (expect.exits && JSON.stringify(expect.exits) !== JSON.stringify(exits)) problems.push(`exits ${JSON.stringify(exits)}, expected ${JSON.stringify(expect.exits)}`);
-  if (expect.pass !== undefined && expect.pass !== report.pass) problems.push(`graded ${report.pass ? "pass" : "fail"}, expected ${expect.pass ? "pass" : "fail"}`);
+  if (expect.exits && JSON.stringify(expect.exits) !== JSON.stringify(exits))
+    problems.push(`exits ${JSON.stringify(exits)}, expected ${JSON.stringify(expect.exits)}`);
+  if (expect.pass !== undefined && expect.pass !== report.pass)
+    problems.push(`graded ${report.pass ? "pass" : "fail"}, expected ${expect.pass ? "pass" : "fail"}`);
   const failed = report.results.filter((r) => !r.pass).map((r) => r.id);
-  if (expect.failed && JSON.stringify([...expect.failed].sort()) !== JSON.stringify([...failed].sort())) problems.push(`failed graders ${JSON.stringify(failed)}, expected ${JSON.stringify(expect.failed)}`);
+  if (expect.failed && JSON.stringify([...expect.failed].sort()) !== JSON.stringify([...failed].sort()))
+    problems.push(`failed graders ${JSON.stringify(failed)}, expected ${JSON.stringify(expect.failed)}`);
   return problems;
 }
 
@@ -40,7 +43,13 @@ async function gradeTranscript(file, { keep, checkExpect }) {
     const { outcomes, events } = await runTranscript(transcript, root);
     const report = grade(events, transcript.task);
     const problems = checkExpect ? expectationProblems(transcript, outcomes, report) : [];
-    return { name: transcript.name ?? path.basename(file), ...report, exits: outcomes.map((o) => o.exit), ...(checkExpect ? { asExpected: problems.length === 0, problems } : {}), ...(keep ? { workspace: root } : {}) };
+    return {
+      name: transcript.name ?? path.basename(file),
+      ...report,
+      exits: outcomes.map((o) => o.exit),
+      ...(checkExpect ? { asExpected: problems.length === 0, problems } : {}),
+      ...(keep ? { workspace: root } : {}),
+    };
   } finally {
     if (!keep) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -60,7 +69,10 @@ export function loadTasks(only) {
 
 /** How a task's fake agent graded against what it declares: "pass" passes; any other fails exactly its `failed`. */
 export function fakeAgentProblems(task, fake, report) {
-  const failed = report.results.filter((r) => !r.pass).map((r) => r.id).sort();
+  const failed = report.results
+    .filter((r) => !r.pass)
+    .map((r) => r.id)
+    .sort();
   const expected = [...(task.fakeAgents[fake].failed ?? [])].sort();
   if (fake === "pass") return report.pass ? [] : [`the pass agent fails ${JSON.stringify(failed)}`];
   return JSON.stringify(failed) === JSON.stringify(expected) ? [] : [`failed ${JSON.stringify(failed)}, expected ${JSON.stringify(expected)}`];
@@ -103,7 +115,13 @@ async function agentRuns(tasks, values) {
   for (const task of tasks) {
     for (let run = 1; run <= Number(values.runs ?? 1); run++) {
       const result = await withRoot(values.keep, (root) => runTask(task, { driver, root, options }));
-      reports.push({ ...summary(result, values.keep), run, ...(values.model ? { model: values.model } : {}), os: process.platform, date: new Date().toISOString() });
+      reports.push({
+        ...summary(result, values.keep),
+        run,
+        ...(values.model ? { model: values.model } : {}),
+        os: process.platform,
+        date: new Date().toISOString(),
+      });
     }
   }
   return reports;
@@ -112,7 +130,16 @@ async function agentRuns(tasks, values) {
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { log: { type: "string" }, task: { type: "string" }, keep: { type: "boolean" }, agent: { type: "string" }, for: { type: "string" }, runs: { type: "string" }, model: { type: "string" }, out: { type: "string" } },
+    options: {
+      log: { type: "string" },
+      task: { type: "string" },
+      keep: { type: "boolean" },
+      agent: { type: "string" },
+      for: { type: "string" },
+      runs: { type: "string" },
+      model: { type: "string" },
+      out: { type: "string" },
+    },
   });
   if (positionals[0] === "tasks") {
     const tasks = loadTasks(values.task);
@@ -131,7 +158,12 @@ async function main() {
   }
   const checkExpect = positionals.length === 0;
   const examples = path.join(EVAL_ROOT, "examples");
-  const files = checkExpect ? readdirSync(examples).filter((f) => f.endsWith(".json")).sort().map((f) => path.join(examples, f)) : positionals;
+  const files = checkExpect
+    ? readdirSync(examples)
+        .filter((f) => f.endsWith(".json"))
+        .sort()
+        .map((f) => path.join(examples, f))
+    : positionals;
   const reports = [];
   for (const file of files) reports.push(await gradeTranscript(file, { keep: values.keep, checkExpect }));
   process.stdout.write(`${JSON.stringify(reports, null, 2)}\n`);

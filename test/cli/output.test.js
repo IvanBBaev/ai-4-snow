@@ -25,7 +25,10 @@ const stable = (stdout) => stdout.replace(/"durationMs":\d+/, '"durationMs":0');
 test("snapshot: a successful run", async () => {
   const { exit, stdout } = await run(scriptResult({ n: 3 }, ["hi"]));
   assert.equal(exit, 0);
-  assert.equal(stable(stdout), '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":{"n":3},"logs":["hi"],"untrusted":["result","logs"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n');
+  assert.equal(
+    stable(stdout),
+    '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":{"n":3},"logs":["hi"],"untrusted":["result","logs"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n',
+  );
 });
 
 test("snapshot: a script failure", async () => {
@@ -104,7 +107,11 @@ test("the schemas are strict: an unknown field or a missing v fails validation",
   assert.equal(SCHEMAS.use(ok), true);
   assert.equal(SCHEMAS.use({ ...ok, extra: 1 }), false);
   assert.equal(SCHEMAS.use({ ...ok, v: undefined }), false);
-  assert.equal(SCHEMAS.run({ v: 1, command: "run", ok: true, instance: "d", returned: false, result: 1, logs: [], durationMs: 1 }), false, "result without returned");
+  assert.equal(
+    SCHEMAS.run({ v: 1, command: "run", ok: true, instance: "d", returned: false, result: 1, logs: [], durationMs: 1 }),
+    false,
+    "result without returned",
+  );
 });
 
 // B-613 (SAN-20, R-19): the instance-side result cap.
@@ -122,7 +129,11 @@ test("run --max-result: a larger result stays on the instance; its shape comes b
   assert.ok(capped.json.resultCapped.chars > 16 * 1024);
   assert.match(capped.json.warnings.at(-1), /above the --max-result cap of 16 KB and stayed on the instance/);
   assert.doesNotMatch(capped.stdout, /INC1999/);
-  const whole = await runCli(["run", "-", "-i", "dev", "--no-history", "--out", path.join(tempDir("ai4snow-out-"), "r.json")], { env, stdin: script, fetchImpl: fetchImpl() });
+  const whole = await runCli(["run", "-", "-i", "dev", "--no-history", "--out", path.join(tempDir("ai4snow-out-"), "r.json")], {
+    env,
+    stdin: script,
+    fetchImpl: fetchImpl(),
+  });
   assert.equal(whole.json.returned, true, "the 1 MB default lets it through");
   const bad = await runCli(["run", "-", "-i", "dev", "--max-result", "0"], { env, stdin: script });
   assert.equal(bad.exit, 64);

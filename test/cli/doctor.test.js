@@ -59,20 +59,42 @@ test("a clean setup passes every check offline, with zero requests and nothing w
     assert.deepEqual(calls, [], "doctor without --online sends nothing");
     assert.equal(json.online, false);
     const names = json.checks.map((c) => c.check);
-    for (const check of ["node", "node-options", "folders", "layout", "permissions", "tls", "ca", "proxy", "transport", "shadowing", "skill", "default", "profile", "auth", "knowledge"]) {
+    for (const check of [
+      "node",
+      "node-options",
+      "folders",
+      "layout",
+      "permissions",
+      "tls",
+      "ca",
+      "proxy",
+      "transport",
+      "shadowing",
+      "skill",
+      "default",
+      "profile",
+      "auth",
+      "knowledge",
+    ]) {
       assert.ok(names.includes(check), check);
     }
     // icacls on the temp folder is the machine's business on Windows.
     const relevant = json.checks.filter((c) => !(process.platform === "win32" && c.check === "permissions"));
-    assert.deepEqual(relevant.filter((c) => c.status !== "ok"), []);
+    assert.deepEqual(
+      relevant.filter((c) => c.status !== "ok"),
+      [],
+    );
     if (process.platform !== "win32") {
       assert.equal(exit, 0);
       assert.equal(json.ok, true);
       assert.equal(stderr, "");
     }
-    assert.ok(json.checks.every((c) => c.status === "ok" ? c.hint === undefined : typeof c.hint === "string"));
+    assert.ok(json.checks.every((c) => (c.status === "ok" ? c.hint === undefined : typeof c.hint === "string")));
   }
-  assert.match(one((await doctor(ctx, ["-i", "dev"])).json, "profile", "dev").detail, /^dev1\.service-now\.com, not protected, credentials from the instance file$/);
+  assert.match(
+    one((await doctor(ctx, ["-i", "dev"])).json, "profile", "dev").detail,
+    /^dev1\.service-now\.com, not protected, credentials from the instance file$/,
+  );
   assert.deepEqual(snapshot(ctx.env.AI4SNOW_HOME, ctx.home, ctx.cwd), before);
 });
 
@@ -109,7 +131,10 @@ test("folders: a file in place of the config folder fails; a relocation into the
   const roaming = foldersCheck({ AI4SNOW_HOME: "C:\\Users\\ann\\AppData\\Roaming\\a4s", APPDATA: "C:\\Users\\ann\\AppData\\Roaming" }, "win32", "D:\\work");
   assert.equal(roaming.status, "warn");
   assert.match(roaming.detail, /roams/);
-  assert.equal(foldersCheck({ AI4SNOW_HOME: "C:\\Users\\ann\\AppData\\Local\\a4s", APPDATA: "C:\\Users\\ann\\AppData\\Roaming" }, "win32", "D:\\work").status, "ok");
+  assert.equal(
+    foldersCheck({ AI4SNOW_HOME: "C:\\Users\\ann\\AppData\\Local\\a4s", APPDATA: "C:\\Users\\ann\\AppData\\Roaming" }, "win32", "D:\\work").status,
+    "ok",
+  );
 });
 
 test("layout: files of the old layout warn with the migrate hint", async () => {
@@ -273,7 +298,11 @@ test("profile: an empty password, a bad SN_PROTECTED or an unknown -i fails, and
   const unknown = await doctor(ctx, ["-i", "ghost"]);
   assert.equal(unknown.json.instance, "ghost");
   assert.equal(one(unknown.json, "profile", "ghost").status, "fail");
-  assert.deepEqual(find(unknown.json, "profile").map((c) => c.instance), ["ghost"], "-i checks only that profile");
+  assert.deepEqual(
+    find(unknown.json, "profile").map((c) => c.instance),
+    ["ghost"],
+    "-i checks only that profile",
+  );
 });
 
 test("auth: a recent failed sign-in warns while the backoff lasts", async () => {
@@ -287,15 +316,37 @@ test("auth: a recent failed sign-in warns while the backoff lasts", async () => 
 
 test("knowledge: a fresh or merely old build passes; a contradicted one warns with the staleness advice", async () => {
   const ctx = setup();
-  const info = { instanceName: "dev1", instanceId: "id-1", build: "glide-x", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", dictCount: 2, dictUpdated: "", domainSeparated: false, sessionDomain: "" };
-  const knowledge = plausible({ info, warnings: [], datasets: { tables: [["t1", "incident", "Incident", "", "global", "0"]], fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]] } });
+  const info = {
+    instanceName: "dev1",
+    instanceId: "id-1",
+    build: "glide-x",
+    war: "",
+    timeZone: "UTC",
+    dateFormat: "",
+    timeFormat: "",
+    dictCount: 2,
+    dictUpdated: "",
+    domainSeparated: false,
+    sessionDomain: "",
+  };
+  const knowledge = plausible({
+    info,
+    warnings: [],
+    datasets: {
+      tables: [["t1", "incident", "Incident", "", "global", "0"]],
+      fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]],
+    },
+  });
   const { buildId } = writeKnowledge("dev", "dev1.service-now.com", knowledge, 1, dataDir(ctx.env), { now: () => new Date(FIXED_NOW) });
   const fresh = one((await doctor(ctx, ["-i", "dev"])).json, "knowledge", "dev");
   assert.equal(fresh.status, "ok");
   assert.match(fresh.detail, new RegExp(`^build ${buildId}, discovered `));
   const old = one((await doctor(ctx, ["-i", "dev"], {}, { now: () => FIXED_NOW + 400 * 86_400_000 })).json, "knowledge", "dev");
   assert.equal(old.status, "ok", "age alone is never stale (OD-16)");
-  writeFileSync(path.join(dataDir(ctx.env), "knowledge", "dev", "live.json"), JSON.stringify({ format: 1, at: new Date(FIXED_NOW + 86_400_000).toISOString(), host: "dev1.service-now.com", build: "glide-upgraded" }));
+  writeFileSync(
+    path.join(dataDir(ctx.env), "knowledge", "dev", "live.json"),
+    JSON.stringify({ format: 1, at: new Date(FIXED_NOW + 86_400_000).toISOString(), host: "dev1.service-now.com", build: "glide-upgraded" }),
+  );
   const moved = one((await doctor(ctx, ["-i", "dev"], {}, { now: () => FIXED_NOW + 2 * 86_400_000 })).json, "knowledge", "dev");
   assert.equal(moved.status, "warn");
   assert.match(moved.detail, /stale \(build\)/);

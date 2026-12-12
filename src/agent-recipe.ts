@@ -135,7 +135,7 @@ function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       ...COMMON_LIMITS,
       "Copilot CLI matches command prefixes and cannot exclude a flag, so check is not auto-approved (it accepts write flags) and run is never allowed.",
       "Whether sub-command patterns work for binaries other than git and gh is unverified; if kb still asks, approve per call rather than allowing all of ai-4-snow.",
-      "Never save a \"don't ask again\" approval for ai-4-snow run, probe or discover (saved approvals live in ~/.copilot/permissions-config.json); deny rules win over saved approvals and --allow-all.",
+      'Never save a "don\'t ask again" approval for ai-4-snow run, probe or discover (saved approvals live in ~/.copilot/permissions-config.json); deny rules win over saved approvals and --allow-all.',
     ],
   };
 }
@@ -206,16 +206,34 @@ function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
 
 function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   const value = (item: unknown): string => (Array.isArray(item) ? `[${item.map((entry) => JSON.stringify(entry)).join(", ")}]` : JSON.stringify(item));
-  const rule = (fields: [string, unknown][]): string => ["[[rule]]", 'toolName = "run_shell_command"', ...fields.map(([key, item]) => `${key} = ${value(item)}`)].join("\n");
+  const rule = (fields: [string, unknown][]): string =>
+    ["[[rule]]", 'toolName = "run_shell_command"', ...fields.map(([key, item]) => `${key} = ${value(item)}`)].join("\n");
   const snippet = [
     "# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.",
-    rule([["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow check "]], ["decision", "allow"], ["priority", 100]]),
+    rule([
+      ["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow check "]],
+      ["decision", "allow"],
+      ["priority", 100],
+    ]),
     "",
-    rule([["commandRegex", `ai-4-snow .*--(${WRITE_FLAGS.join("|")})\\b`], ["decision", "ask_user"], ["priority", 200]]),
+    rule([
+      ["commandRegex", `ai-4-snow .*--(${WRITE_FLAGS.join("|")})\\b`],
+      ["decision", "ask_user"],
+      ["priority", 200],
+    ]),
     "",
-    rule([["commandPrefix", [...ASK.map((command) => `ai-4-snow ${command}`), "npx ai-4-snow"]], ["decision", "ask_user"], ["priority", 200]]),
+    rule([
+      ["commandPrefix", [...ASK.map((command) => `ai-4-snow ${command}`), "npx ai-4-snow"]],
+      ["decision", "ask_user"],
+      ["priority", 200],
+    ]),
     "",
-    rule([["commandPrefix", DENY.map((command) => `ai-4-snow ${command}`)], ["decision", "deny"], ["priority", 300], ["denyMessage", "A person sets up instance profiles in their own terminal."]]),
+    rule([
+      ["commandPrefix", DENY.map((command) => `ai-4-snow ${command}`)],
+      ["decision", "deny"],
+      ["priority", 300],
+      ["denyMessage", "A person sets up instance profiles in their own terminal."],
+    ]),
     "",
   ].join("\n");
   return {

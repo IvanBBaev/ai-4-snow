@@ -64,7 +64,11 @@ export function objectPageId(kind: Exclude<ObjectKind, "integrations">, folder: 
  * for every object in a clash. Objects without a valid sys_id get no page. The slug is capped so
  * the segment fits N6 and the path N7.
  */
-export function objectStems(kind: Exclude<ObjectKind, "integrations">, folder: string, objects: ReadonlyArray<{ name: string; sysId: string }>): Map<string, string> {
+export function objectStems(
+  kind: Exclude<ObjectKind, "integrations">,
+  folder: string,
+  objects: ReadonlyArray<{ name: string; sysId: string }>,
+): Map<string, string> {
   const { dir, prefix } = placement(kind, folder);
   const room = Math.min(PAGE_PATH_MAX - dir.length - prefix.length, SEGMENT_MAX - prefix.length) - EXT.length;
   const stem = (name: string, id: string, full: boolean): string => {

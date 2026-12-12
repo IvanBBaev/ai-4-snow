@@ -41,7 +41,13 @@ test("agent install --user writes the stamped skill to ~/.agents/skills, idempot
   assert.deepEqual(first.json.targets, ["agents"]);
   const file = path.join(home, ".agents", "skills", "ai-4-snow", "SKILL.md");
   const reference = path.join(path.dirname(file), "glide-reference.md");
-  assert.deepEqual(first.json.changes.map((c) => [c.action, c.path]), [["create", file], ["create", reference]]);
+  assert.deepEqual(
+    first.json.changes.map((c) => [c.action, c.path]),
+    [
+      ["create", file],
+      ["create", reference],
+    ],
+  );
   const installed = readFileSync(file, "utf8");
   const [line, markedVersion, hash] = installed.match(MARKER);
   assert.equal(markedVersion, version);
@@ -63,7 +69,10 @@ test("agent install --user writes the stamped skill to ~/.agents/skills, idempot
 
   const second = await runCli(["agent", "install", "--user"], { env });
   assert.equal(second.exit, 0);
-  assert.deepEqual(second.json.changes.map((c) => c.action), ["unchanged", "unchanged"]);
+  assert.deepEqual(
+    second.json.changes.map((c) => c.action),
+    ["unchanged", "unchanged"],
+  );
   assert.equal(second.json.next, undefined);
   assert.equal(readFileSync(file, "utf8"), installed, "installing twice gives identical bytes");
 });
@@ -129,13 +138,26 @@ test("agent install --project keeps foreign content and agent uninstall restores
     writeFileSync(path.join(project, "AGENTS.md"), `${agentsMd}${eol}## Later rules${eol}`);
     const installed = snapshot(project);
     const again = await runCli(["agent", "install", "--project", project], { env });
-    assert.deepEqual(again.json.changes.map((c) => c.action), ["unchanged", "unchanged", "unchanged"]);
+    assert.deepEqual(
+      again.json.changes.map((c) => c.action),
+      ["unchanged", "unchanged", "unchanged"],
+    );
     assert.deepEqual(snapshot(project), installed, "installing twice gives identical bytes; text after the block survives");
 
     const removed = await runCli(["agent", "uninstall", "--project", project], { env });
     assert.equal(removed.exit, 0, removed.stdout);
-    assert.deepEqual(removed.json.changes.map((c) => [c.target, c.action]), [["copilot", "remove"], ["copilot", "remove"], ["agents-md", "update"]]);
-    assert.deepEqual(removed.json.skipped.map((s) => [s.target, path.basename(s.path), s.reason]), [["copilot", "NOTES.md", "not written by ai-4-snow"]]);
+    assert.deepEqual(
+      removed.json.changes.map((c) => [c.target, c.action]),
+      [
+        ["copilot", "remove"],
+        ["copilot", "remove"],
+        ["agents-md", "update"],
+      ],
+    );
+    assert.deepEqual(
+      removed.json.skipped.map((s) => [s.target, path.basename(s.path), s.reason]),
+      [["copilot", "NOTES.md", "not written by ai-4-snow"]],
+    );
     assert.equal(readFileSync(path.join(project, "AGENTS.md"), "utf8"), `${foreign}${eol}## Later rules${eol}`);
     assert.deepEqual(readdirSync(path.join(project, ".github", "skills", "ai-4-snow")), ["NOTES.md"]);
   }
@@ -148,7 +170,14 @@ test("agent uninstall removes a created AGENTS.md and the skill folder, and leav
   assert.equal((await runCli(["agent", "install", "--project", project], { env })).exit, 0);
   assert.ok(existsSync(path.join(project, ".claude", "skills", "ai-4-snow", "SKILL.md")));
   const removed = await runCli(["agent", "uninstall", "--project", project], { env });
-  assert.deepEqual(removed.json.changes.map((c) => [c.target, c.action]), [["claude", "remove"], ["claude", "remove"], ["agents-md", "remove"]]);
+  assert.deepEqual(
+    removed.json.changes.map((c) => [c.target, c.action]),
+    [
+      ["claude", "remove"],
+      ["claude", "remove"],
+      ["agents-md", "remove"],
+    ],
+  );
   assert.deepEqual(snapshot(project), {});
   assert.ok(!existsSync(path.join(project, ".claude", "skills", "ai-4-snow")));
 
@@ -156,11 +185,21 @@ test("agent uninstall removes a created AGENTS.md and the skill folder, and leav
   const file = path.join(home, ".agents", "skills", "ai-4-snow", "SKILL.md");
   writeFileSync(file, readFileSync(file, "utf8").replace("## Hard rules", "## Hard rules (edited)"));
   const kept = await runCli(["agent", "uninstall"], { env });
-  assert.deepEqual(kept.json.changes.map((c) => [path.basename(c.path), c.action]), [["glide-reference.md", "remove"]]);
-  assert.deepEqual(kept.json.skipped.map((s) => [s.path, s.reason]), [[file, "changed after it was installed; remove it by hand"]]);
+  assert.deepEqual(
+    kept.json.changes.map((c) => [path.basename(c.path), c.action]),
+    [["glide-reference.md", "remove"]],
+  );
+  assert.deepEqual(
+    kept.json.skipped.map((s) => [s.path, s.reason]),
+    [[file, "changed after it was installed; remove it by hand"]],
+  );
   assert.ok(existsSync(file));
   const reinstall = await runCli(["agent", "install"], { env });
-  assert.deepEqual(reinstall.json.changes.map((c) => c.action), ["update", "create"], "install replaces its own changed file");
+  assert.deepEqual(
+    reinstall.json.changes.map((c) => c.action),
+    ["update", "create"],
+    "install replaces its own changed file",
+  );
 });
 
 test("agent install refuses a foreign skill at its path and writes nothing", async () => {

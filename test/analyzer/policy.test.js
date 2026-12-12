@@ -122,7 +122,10 @@ test("tier W/X findings carry resolve approve and their unlock flag until unlock
     findings: [finding("WRITE-DML"), finding("SEC-IMPERSONATE")],
     flags: { write: true, reason: "r", allow: ["SEC-IMPERSONATE"] },
   });
-  assert.deepEqual(unlocked.findings.map((f) => f.action), ["info", "info"]);
+  assert.deepEqual(
+    unlocked.findings.map((f) => f.action),
+    ["info", "info"],
+  );
   assert.equal(unlocked.decision, "pass");
 });
 
@@ -240,10 +243,13 @@ test("protected escalates the listed PERF rules to block fix, but not others", (
     flags: { allowProtected: true, reason: "r" },
     context: { protected: true },
   });
-  assert.deepEqual(r.findings.map((f) => [f.rule, f.action, f.resolve]), [
-    ["PERF-UNBOUNDED-QUERY", "block", "fix"],
-    ["PERF-GR-IN-LOOP", "warn", "fix"],
-  ]);
+  assert.deepEqual(
+    r.findings.map((f) => [f.rule, f.action, f.resolve]),
+    [
+      ["PERF-UNBOUNDED-QUERY", "block", "fix"],
+      ["PERF-GR-IN-LOOP", "warn", "fix"],
+    ],
+  );
 });
 
 test("runtime-failure CORR escalates to block when the script has a W/X finding, even unlocked", () => {
@@ -314,7 +320,10 @@ test("PERF-HUGE-TABLE: only --allow-heavy lowers it to a warning, not --force or
 test("stale knowledge or --kb-unverified downgrades KB findings to info, not on protected", () => {
   for (const context of [{ knowledgeStale: true }, { kbUnverified: true }]) {
     const r = decide({ findings: [finding("KB-UNKNOWN-FIELD"), finding("KB-CHOICE-VALUE")], flags: { write: true, reason: "r" }, context });
-    assert.deepEqual(r.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => f.action), ["info", "info"]);
+    assert.deepEqual(
+      r.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => f.action),
+      ["info", "info"],
+    );
     assert.equal(r.decision, "pass");
   }
   const p = decide({
@@ -329,7 +338,10 @@ test("--write turns KB unknown table/field warnings into fixable blocks; choice 
   const kb = () => [finding("KB-UNKNOWN-FIELD", { action: "warn" }), finding("KB-CHOICE-VALUE")];
   assert.equal(decide({ findings: kb(), flags: {} }).decision, "warn");
   const r = decide({ findings: kb(), flags: { write: true, reason: "r" } });
-  assert.deepEqual([byRule(r, "KB-UNKNOWN-FIELD").action, byRule(r, "KB-UNKNOWN-FIELD").resolve, byRule(r, "KB-CHOICE-VALUE").action], ["block", "fix", "warn"]);
+  assert.deepEqual(
+    [byRule(r, "KB-UNKNOWN-FIELD").action, byRule(r, "KB-UNKNOWN-FIELD").resolve, byRule(r, "KB-CHOICE-VALUE").action],
+    ["block", "fix", "warn"],
+  );
   assert.equal(r.decision, "block");
   assert.equal(decide({ findings: kb(), flags: { write: true, reason: "r", force: true } }).decision, "warn");
 });
@@ -348,7 +360,10 @@ test("suppressions apply to suppressible tier-R rules by line or file-wide", () 
       { rule: "ES-LEVEL", reason: "es2021 probed" },
     ],
   });
-  assert.deepEqual(r.findings.map((f) => f.line), [a.line]);
+  assert.deepEqual(
+    r.findings.map((f) => f.line),
+    [a.line],
+  );
   assert.deepEqual(r.suppressed, [
     { rule: "PERF-GR-IN-LOOP", line: b.line, reason: "12 parents" },
     { rule: "ES-LEVEL", line: c.line, reason: "es2021 probed" },
@@ -363,7 +378,10 @@ test("suppressions never lower tier W/X, DATA-SECRET-*, ES-SYNTAX or non-suppres
     flags: {},
     suppressions: findings.map((f) => ({ rule: f.rule, reason: "trust me" })),
   });
-  assert.deepEqual(rulesOf(r), findings.map((f) => f.rule));
+  assert.deepEqual(
+    rulesOf(r),
+    findings.map((f) => f.rule),
+  );
   assert.deepEqual(r.suppressed, []);
   assert.equal(r.decision, "block");
 });

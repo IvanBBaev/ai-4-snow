@@ -18,7 +18,17 @@ import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 function miniKnowledge(scriptIncludes) {
   const home = tempDir("ai4snow-quality-kb-");
   const extracted = JSON.parse(readFileSync(new URL("extracted.json", KB_FIXTURES), "utf8"));
-  if (scriptIncludes) extracted.datasets.script_includes = scriptIncludes.map((api, i) => [String(i).padStart(32, "0"), api, "1", "0", "public", "global", api.split(".").pop(), ""]);
+  if (scriptIncludes)
+    extracted.datasets.script_includes = scriptIncludes.map((api, i) => [
+      String(i).padStart(32, "0"),
+      api,
+      "1",
+      "0",
+      "public",
+      "global",
+      api.split(".").pop(),
+      "",
+    ]);
   const meta = writeKnowledge("mini", "example.service-now.com", plausible(extracted), 1, home);
   const schema = openSchema("mini", home);
   closeBeforeCleanup(() => schema.close());
@@ -37,7 +47,11 @@ const judge = (script, extra = {}, context = { protected: false }, kb) =>
   judgeScript(script, { flags: flags(extra), context, includeInfo: true, all: true, ...(kb ? { knowledge: kb } : {}) });
 const actionOf = (verdict, rule) => verdict.findings.find((f) => f.rule === rule)?.action;
 /** The findings whose rule starts with `prefix`, as RULE@line:action, sorted. */
-const found = (verdict, prefix) => verdict.findings.filter((f) => f.rule.startsWith(prefix)).map((f) => `${f.rule}@${f.line}:${f.action}`).sort();
+const found = (verdict, prefix) =>
+  verdict.findings
+    .filter((f) => f.rule.startsWith(prefix))
+    .map((f) => `${f.rule}@${f.line}:${f.action}`)
+    .sort();
 
 test("CORR-DOTWALK-UNKNOWN: with knowledge, a dot-walk through a field that is not a reference blocks", () => {
   const script = [
@@ -64,7 +78,8 @@ test("CORR-UNDEFINED-VAR: with the knowledge's script includes, an unknown capit
 });
 
 test("PERF rules use the knowledge's table hierarchy: a child of task is a large table", () => {
-  const script = "var gr = new GlideRecord('incident');\ngr.addQuery('category', 'network');\ngr.orderBy('category');\ngr.setLimit(10);\ngr.query();\nreturn gr.getRowCount();";
+  const script =
+    "var gr = new GlideRecord('incident');\ngr.addQuery('category', 'network');\ngr.orderBy('category');\ngr.setLimit(10);\ngr.query();\nreturn gr.getRowCount();";
   assert.deepEqual(found(judge(script), "PERF-"), ["PERF-GETROWCOUNT@6:warn"]);
   const verdict = judge(script, {}, undefined, knowledge);
   assert.deepEqual(found(verdict, "PERF-"), ["PERF-GETROWCOUNT@6:warn", "PERF-HOT-TABLE-SCAN@5:warn"]);
@@ -75,7 +90,10 @@ test("PERF-GETROWCOUNT is only info on a table the row counts say is small", () 
   const source = createSource("var gr = new GlideRecord('u_small');\ngr.query();\nreturn gr.getRowCount();");
   const parsed = parseSource(source);
   const findings = walk(parsed.program, [perfRule({ rowCount: () => 40 })], { source }).findings;
-  assert.deepEqual(findings.map((f) => `${f.rule}:${f.action}`), ["PERF-GETROWCOUNT:info"]);
+  assert.deepEqual(
+    findings.map((f) => `${f.rule}:${f.action}`),
+    ["PERF-GETROWCOUNT:info"],
+  );
 });
 
 test("the negative corpus has no CORR/PERF block or warning with knowledge, normal or protected", () => {
@@ -83,7 +101,11 @@ test("the negative corpus has no CORR/PERF block or warning with knowledge, norm
     for (const isProtected of [false, true]) {
       const verdict = judge(text, isProtected ? { allowProtected: true, reason: "r" } : {}, { protected: isProtected }, knowledge);
       const hits = verdict.findings.filter((f) => /^(CORR|PERF)-/.test(f.rule) && f.action !== "info");
-      assert.deepEqual(hits.map((f) => `${f.rule}@${f.line}: ${f.message}`), [], `${name}, protected: ${isProtected}`);
+      assert.deepEqual(
+        hits.map((f) => `${f.rule}@${f.line}: ${f.message}`),
+        [],
+        `${name}, protected: ${isProtected}`,
+      );
     }
   }
 });
@@ -115,7 +137,8 @@ test("an unbounded sys_audit query is refused without --allow-heavy; --force and
 });
 
 test("escalations: PERF warnings block on a protected instance; runtime-failure CORR blocks a writing script", () => {
-  const unbounded = "var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.query();\nvar n = [];\nwhile (gr.next()) n.push(gr.getValue('number'));\nreturn n;";
+  const unbounded =
+    "var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.query();\nvar n = [];\nwhile (gr.next()) n.push(gr.getValue('number'));\nreturn n;";
   assert.equal(actionOf(judge(unbounded), "PERF-UNBOUNDED-QUERY"), "warn");
   assert.equal(actionOf(judge(unbounded, { allowProtected: true, reason: "r" }, { protected: true }), "PERF-UNBOUNDED-QUERY"), "block");
 

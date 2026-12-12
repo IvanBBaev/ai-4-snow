@@ -168,7 +168,13 @@ test("the source model agrees with acorn on every node, across all line terminat
 test("comments are collected for later passes", () => {
   const parsed = parseSource(createSource("// a\nvar x = 1; /* b */\nreturn x;"));
   assert.equal(parsed.ok, true);
-  assert.deepEqual(parsed.comments.map((c) => [c.type, c.value]), [["Line", " a"], ["Block", " b "]]);
+  assert.deepEqual(
+    parsed.comments.map((c) => [c.type, c.value]),
+    [
+      ["Line", " a"],
+      ["Block", " b "],
+    ],
+  );
 });
 
 test("a long line is windowed around the error column", () => {

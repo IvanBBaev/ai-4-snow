@@ -26,7 +26,6 @@ export interface InstanceProfile {
   file: string;
 }
 
-
 /** Environment variables; defaults to process.env so the CLI can inject its own. */
 export type Env = Record<string, string | undefined>;
 
@@ -70,7 +69,11 @@ export function instancesDir(env: Env = process.env): string {
  */
 export function parseProtected(raw: string | undefined, file: string): boolean {
   if (raw === undefined) return true;
-  const value = raw.replace(/\s+#.*$/, "").replace(/^#.*$/, "").trim().toLowerCase();
+  const value = raw
+    .replace(/\s+#.*$/, "")
+    .replace(/^#.*$/, "")
+    .trim()
+    .toLowerCase();
   if (value === "true") return true;
   if (value === "false") return false;
   throw new ConfigError(`${file}: SN_PROTECTED must be true or false, not "${raw}"`);
@@ -113,11 +116,7 @@ export function parseEnvFile(text: string): Record<string, string> {
 export function normalizeBaseUrl(instance: string, options: { customDomain?: boolean } = {}): string {
   const trimmed = instance.trim().replace(/\/+$/, "");
   if (!trimmed) throw new ConfigError("SN_INSTANCE is empty");
-  const withScheme = /^[a-z]+:\/\//i.test(trimmed)
-    ? trimmed
-    : trimmed.includes(".")
-      ? `https://${trimmed}`
-      : `https://${trimmed}.service-now.com`;
+  const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : trimmed.includes(".") ? `https://${trimmed}` : `https://${trimmed}.service-now.com`;
   let url: URL;
   try {
     url = new URL(withScheme);
@@ -203,9 +202,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   const file = path.join(instancesDir(env), `${name}.env`);
   if (!existsSync(file)) {
     const known = listInstanceNames(env);
-    throw new ConfigError(
-      `Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""),
-    );
+    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
   }
   const values = readInstanceFile(file);
   const isProtected = parseProtected(values.SN_PROTECTED, file);
@@ -274,9 +271,7 @@ export function addInstance(
   const baseUrl = normalizeBaseUrl(host, { customDomain });
   const file = path.join(instancesDir(env), `${name}.env`);
   const dir = instancesDir(env);
-  const clash = existsSync(dir)
-    ? readdirSync(dir).find((entry) => entry.toLowerCase() === `${name}.env`)
-    : undefined;
+  const clash = existsSync(dir) ? readdirSync(dir).find((entry) => entry.toLowerCase() === `${name}.env`) : undefined;
   if (clash && clash !== `${name}.env`) {
     throw new ConfigError(
       `Instance "${name}" differs only by case from the existing "${clash.slice(0, -".env".length)}" (${path.join(dir, clash)})`,
@@ -322,7 +317,8 @@ export function permissionWarnings(
   if (platform === "win32") {
     for (const { label, file } of [{ label: "the instances folder", file: dir }, ...files]) {
       try {
-        if (BROAD_PRINCIPALS.test(readAcl(file))) warnings.push(`${label} can be read by other users of this machine (ACL grants Everyone/Users); restrict it to your account`);
+        if (BROAD_PRINCIPALS.test(readAcl(file)))
+          warnings.push(`${label} can be read by other users of this machine (ACL grants Everyone/Users); restrict it to your account`);
       } catch {
         warnings.push(`the ACL of ${label} could not be checked`);
       }

@@ -9,7 +9,7 @@ import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch
 const SOURCE = "return 'Иван';";
 const utf16le = (text) => Buffer.from(text, "utf16le");
 const FIXTURES = {
-  "utf8": Buffer.from(SOURCE, "utf8"),
+  utf8: Buffer.from(SOURCE, "utf8"),
   "utf8-bom": Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(SOURCE, "utf8")]),
   "utf16le-bom": Buffer.concat([Buffer.from([0xff, 0xfe]), utf16le(SOURCE)]),
   "utf16le-nobom": utf16le(SOURCE),
@@ -31,7 +31,10 @@ test("UTF-8, UTF-8+BOM, UTF-16LE/BE+BOM and UTF-16LE without BOM decode to the s
 });
 
 test("a legacy code page input is refused with the re-save hint", async () => {
-  assert.throws(() => decodeScript(CP1251), (error) => error.failure === "input" && /re-save as UTF-8/.test(error.hint));
+  assert.throws(
+    () => decodeScript(CP1251),
+    (error) => error.failure === "input" && /re-save as UTF-8/.test(error.hint),
+  );
   const instance = fakeFetch({});
   const { exit, json } = await runCli(RUN, { env: devEnv(), fetchImpl: instance.fetchImpl, stdin: CP1251 });
   assert.equal(exit, 64);

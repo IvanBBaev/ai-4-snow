@@ -10,12 +10,9 @@ export const GOLDEN_NONCE = "00112233445566778899aabbccddeeff";
 const NEXT_CURSOR = "0123456789abcdef0123456789abcdef";
 
 /** A small ES5 body that exercises the wrapper: a query, a branch, a return. */
-export const SAMPLE_BODY = [
-  "var gr = new GlideRecord('incident');",
-  "gr.setLimit(1);",
-  "gr.query();",
-  "return gr.next() ? gr.getValue('number') : null;",
-].join("\n");
+export const SAMPLE_BODY = ["var gr = new GlideRecord('incident');", "gr.setLimit(1);", "gr.query();", "return gr.next() ? gr.getValue('number') : null;"].join(
+  "\n",
+);
 
 /** The bodies the wrapper must stay valid around: empty, a trailing line comment, no return. */
 const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "return 1; // done", "no return": "gs.print('x');" };

@@ -59,7 +59,9 @@ export function validateExchange(value, where = "exchange") {
  * replayed in file-name order; scenario.json holds the metadata.
  */
 export function loadScenario(dir) {
-  const files = readdirSync(dir).filter((f) => f.endsWith(".json") && f !== META_FILE).sort();
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith(".json") && f !== META_FILE)
+    .sort();
   if (files.length === 0) throw new Error(`${dir}: no exchange files`);
   const exchanges = files.map((file) => {
     const where = path.join(dir, file);
@@ -145,7 +147,9 @@ export function replayFetch(scenario, { volatile = VOLATILE_FIELDS } = {}) {
       return undefined;
     }
     cursor += 1;
-    const body = next.response.body.includes(NONCE_PLACEHOLDER) ? next.response.body.split(NONCE_PLACEHOLDER).join(nonceOf(call.body?.get("script"))) : next.response.body;
+    const body = next.response.body.includes(NONCE_PLACEHOLDER)
+      ? next.response.body.split(NONCE_PLACEHOLDER).join(nonceOf(call.body?.get("script")))
+      : next.response.body;
     return { status: next.response.status, headers: headerPairs(next.response.headers), body };
   };
   const answers = Object.fromEntries(exchanges.map((e) => [requestKey(e.request), answer]));

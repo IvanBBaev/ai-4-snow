@@ -48,14 +48,21 @@ test("rejects userinfo, paths, queries, fragments and non-443 ports in hosts", (
 
 test("a host outside the ServiceNow domains needs the custom-domain flag", () => {
   for (const host of ["sn.example.com", "service-now.com", "x.service-now.com.evil.example", "x.service-now.com."]) {
-    assert.throws(() => normalizeBaseUrl(host), (error) => error instanceof ConfigError && /--custom-domain/.test(error.hint), host);
+    assert.throws(
+      () => normalizeBaseUrl(host),
+      (error) => error instanceof ConfigError && /--custom-domain/.test(error.hint),
+      host,
+    );
   }
   assert.equal(normalizeBaseUrl("sn.example.com", { customDomain: true }), "https://sn.example.com");
   assert.throws(() => addInstance("corp", "sn.example.com", "admin", false), ConfigError);
   const file = addInstance("corp", "sn.example.com", "admin", false, process.env, { customDomain: true });
   assert.match(readFileSync(file, "utf8"), /^SN_CUSTOM_DOMAIN=true$/m);
   writeFileSync(file, "SN_INSTANCE=sn.example.com\nSN_USER=admin\nSN_PASSWORD=pw\n");
-  assert.throws(() => loadInstance("corp"), (error) => error instanceof ConfigError && /SN_CUSTOM_DOMAIN=true/.test(error.hint));
+  assert.throws(
+    () => loadInstance("corp"),
+    (error) => error instanceof ConfigError && /SN_CUSTOM_DOMAIN=true/.test(error.hint),
+  );
   writeFileSync(file, "SN_INSTANCE=sn.example.com\nSN_USER=admin\nSN_PASSWORD=pw\nSN_CUSTOM_DOMAIN=true\n");
   assert.equal(loadInstance("corp").baseUrl, "https://sn.example.com");
   assert.deepEqual(
@@ -65,7 +72,7 @@ test("a host outside the ServiceNow domains needs the custom-domain flag", () =>
 });
 
 test("parses env files with quotes, comments and export", () => {
-  assert.deepEqual(parseEnvFile('# c\nexport A=1\nB="two words"\nC=\'x=y\'\n'), { A: "1", B: "two words", C: "x=y" });
+  assert.deepEqual(parseEnvFile("# c\nexport A=1\nB=\"two words\"\nC='x=y'\n"), { A: "1", B: "two words", C: "x=y" });
 });
 
 test("keeps several instances apart and needs an explicit choice", () => {

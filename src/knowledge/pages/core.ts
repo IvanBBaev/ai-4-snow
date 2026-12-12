@@ -24,18 +24,7 @@ export const MANIFEST_FILE = "manifest.json";
 export const MANIFEST_FORMAT = 1;
 
 export type PageType =
-  | "index"
-  | "overview"
-  | "domain"
-  | "scope"
-  | "table"
-  | "table-part"
-  | "script-include"
-  | "flow"
-  | "integration"
-  | "process"
-  | "glossary"
-  | "diagram";
+  "index" | "overview" | "domain" | "scope" | "table" | "table-part" | "script-include" | "flow" | "integration" | "process" | "glossary" | "diagram";
 
 /** §3.2: soft target and hard cap in estimated tokens. Above the hard cap a render fails. */
 export const TOKEN_BUDGETS: Readonly<Record<PageType, { soft: number; hard: number }>> = {
@@ -316,7 +305,7 @@ export function parsePage(text: string): ParsedPage | undefined {
 }
 
 /** The front-matter fields that name the build a page belongs to (§6.3: re-stamped when a page is copied forward). */
-const STAMP_FIELDS = ["instance", "instance_host", "build_id", "generated_at", "release"] as const;
+type StampField = "instance" | "instance_host" | "build_id" | "generated_at" | "release";
 
 /**
  * A page of an earlier build, copied forward to the build of `context` (§6.3): the build
@@ -326,7 +315,7 @@ const STAMP_FIELDS = ["instance", "instance_host", "build_id", "generated_at", "
 export function restampPage(text: string, context: PageContext): string | undefined {
   const page = parsePage(text);
   if (!page || page.fields.content_hash !== page.contentHash) return undefined;
-  const values: Record<(typeof STAMP_FIELDS)[number], string> = {
+  const values: Record<StampField, string> = {
     instance: context.instance,
     instance_host: context.host,
     build_id: context.buildId,
@@ -424,7 +413,11 @@ export class PageWriter {
 /** Writes `manifest` (page ids put in code-point order) to the pages folder `dir` atomically and returns it. */
 export function storeManifest(dir: string, manifest: Manifest): Manifest {
   const ids = Object.keys(manifest.pages).sort(byCodePoint);
-  const sorted: Manifest = { format: manifest.format, build_id: manifest.build_id, pages: Object.fromEntries(ids.map((id) => [id, manifest.pages[id] as ManifestEntry])) };
+  const sorted: Manifest = {
+    format: manifest.format,
+    build_id: manifest.build_id,
+    pages: Object.fromEntries(ids.map((id) => [id, manifest.pages[id] as ManifestEntry])),
+  };
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileAtomic(path.join(dir, MANIFEST_FILE), `${JSON.stringify(sorted, null, 2)}\n`);
   return sorted;

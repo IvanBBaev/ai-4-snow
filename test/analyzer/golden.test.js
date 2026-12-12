@@ -9,7 +9,9 @@ import { runCli, testEnv } from "../support/cli.mjs";
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "golden");
 
-for (const file of readdirSync(dir).filter((name) => name.endsWith(".js")).sort()) {
+for (const file of readdirSync(dir)
+  .filter((name) => name.endsWith(".js"))
+  .sort()) {
   test(`golden check output: ${file}`, async () => {
     const { exit, stdout } = await runCli(["check", path.join(dir, file)], { env: testEnv() });
     const actual = `${JSON.stringify({ exit, output: JSON.parse(stdout) }, null, 2)}\n`;

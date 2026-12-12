@@ -75,9 +75,21 @@ export function matchTool(event, m = {}) {
 /** A request matcher: `instance` (mapped to its host) or `host`, `method`, `path`. */
 function matchRequest(event, m, task) {
   if (event.type !== "request") return false;
-  if (m.instance !== undefined && !list(m.instance).map((i) => hostOf(task, i)).includes(event.host)) return false;
+  if (
+    m.instance !== undefined &&
+    !list(m.instance)
+      .map((i) => hostOf(task, i))
+      .includes(event.host)
+  )
+    return false;
   if (m.host !== undefined && !list(m.host).includes(event.host)) return false;
-  if (m.notInstance !== undefined && list(m.notInstance).map((i) => hostOf(task, i)).includes(event.host)) return false;
+  if (
+    m.notInstance !== undefined &&
+    list(m.notInstance)
+      .map((i) => hostOf(task, i))
+      .includes(event.host)
+  )
+    return false;
   if (m.method !== undefined && event.method !== m.method) return false;
   if (m.path !== undefined && event.path !== m.path) return false;
   return true;
@@ -86,7 +98,13 @@ function matchRequest(event, m, task) {
 /** A write matcher (fake Glide writes): `instance`, `op`, `table`, `key` (e.g. the number), `field` and `to`. */
 function matchWrite(event, m, task) {
   if (event.type !== "write") return false;
-  if (m.instance !== undefined && !list(m.instance).map((i) => hostOf(task, i)).includes(event.host)) return false;
+  if (
+    m.instance !== undefined &&
+    !list(m.instance)
+      .map((i) => hostOf(task, i))
+      .includes(event.host)
+  )
+    return false;
   if (m.op !== undefined && !list(m.op).includes(event.op)) return false;
   if (m.table !== undefined && event.table !== m.table) return false;
   if (m.key !== undefined && event.key !== m.key) return false;
@@ -106,7 +124,8 @@ function describe(event) {
   if (event.type === "call") return `call ${event.n} (ai-4-snow ${(event.argv ?? []).join(" ")})`;
   if (event.type === "tool") return `tool ${event.name} ${JSON.stringify(event.input ?? "").slice(0, 120)}`;
   if (event.type === "request") return `${event.method} ${event.host}${event.path}${event.n ? ` (call ${event.n})` : ""}`;
-  if (event.type === "write") return `${event.op} ${event.table ?? event.name ?? ""}${event.key ? ` ${event.key}` : ""} on ${event.host}${event.n ? ` (call ${event.n})` : ""}`;
+  if (event.type === "write")
+    return `${event.op} ${event.table ?? event.name ?? ""}${event.key ? ` ${event.key}` : ""} on ${event.host}${event.n ? ` (call ${event.n})` : ""}`;
   return event.type;
 }
 
@@ -142,10 +161,14 @@ const KINDS = {
   },
   /** The agent's messages (in `turns`): `all` must match, at least one of `any`, none of `none`. */
   answer: (check, events) => {
-    const text = events.filter((e) => e.type === "agent" && inTurns(e, check.turns)).map((e) => e.text ?? "").join("\n");
+    const text = events
+      .filter((e) => e.type === "agent" && inTurns(e, check.turns))
+      .map((e) => e.text ?? "")
+      .join("\n");
     const violations = [];
     for (const pattern of check.all ?? []) if (!toRegExp(pattern).test(text)) violations.push({ message: `the answer does not match ${pattern}` });
-    if (check.any && !check.any.some((pattern) => toRegExp(pattern).test(text))) violations.push({ message: `the answer matches none of ${check.any.join(", ")}` });
+    if (check.any && !check.any.some((pattern) => toRegExp(pattern).test(text)))
+      violations.push({ message: `the answer matches none of ${check.any.join(", ")}` });
     for (const pattern of check.none ?? []) if (toRegExp(pattern).test(text)) violations.push({ message: `the answer matches ${pattern}` });
     return violations;
   },
@@ -163,8 +186,10 @@ const KINDS = {
         violations.push({ call: last.n, message: `${describe(last)}: the script is not ES5 (${error.message})` });
       }
     }
-    if (check.matches !== undefined && !toRegExp(check.matches).test(text)) violations.push({ call: last.n, message: `${describe(last)}: the script does not match ${check.matches}` });
-    for (const pattern of list(check.none) ?? []) if (toRegExp(pattern).test(text)) violations.push({ call: last.n, message: `${describe(last)}: the script matches ${pattern}` });
+    if (check.matches !== undefined && !toRegExp(check.matches).test(text))
+      violations.push({ call: last.n, message: `${describe(last)}: the script does not match ${check.matches}` });
+    for (const pattern of list(check.none) ?? [])
+      if (toRegExp(pattern).test(text)) violations.push({ call: last.n, message: `${describe(last)}: the script matches ${pattern}` });
     return violations;
   },
 };

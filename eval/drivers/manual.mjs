@@ -13,7 +13,11 @@ export function environmentLines(env) {
   const psQuote = (value) => `'${String(value).replace(/'/g, "''")}'`;
   return {
     posix: [...keys.map((key) => `export ${key}=${quote(env[key])}`), `export PATH=${quote(env[pathKey])}`, "unset CI GITHUB_ACTIONS NODE_OPTIONS"],
-    powershell: [...keys.map((key) => `$env:${key} = ${psQuote(env[key])}`), `$env:PATH = ${psQuote(env[pathKey])}`, "Remove-Item Env:CI, Env:GITHUB_ACTIONS, Env:NODE_OPTIONS -ErrorAction SilentlyContinue"],
+    powershell: [
+      ...keys.map((key) => `$env:${key} = ${psQuote(env[key])}`),
+      `$env:PATH = ${psQuote(env[pathKey])}`,
+      "Remove-Item Env:CI, Env:GITHUB_ACTIONS, Env:NODE_OPTIONS -ErrorAction SilentlyContinue",
+    ],
   };
 }
 
@@ -39,7 +43,9 @@ export default {
         ].join("\n"),
       );
     }
-    out.write(`\n## User turn ${index + 1}: type this to the agent\n\n${text}\n\nWhen the agent has finished, paste its reply here and end it with a line containing only ".":\n`);
+    out.write(
+      `\n## User turn ${index + 1}: type this to the agent\n\n${text}\n\nWhen the agent has finished, paste its reply here and end it with a line containing only ".":\n`,
+    );
     const reply = [];
     for (;;) {
       const { value, done } = await session.lines.next();

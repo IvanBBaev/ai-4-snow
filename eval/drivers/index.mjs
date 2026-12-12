@@ -29,7 +29,10 @@ export function userTurns(task) {
  */
 export function installSkill(workspace, skillTarget) {
   if (!skillTarget) return;
-  const done = spawnSync(process.execPath, [CLI, "agent", "install", skillTarget, "--project", workspace.cwd], { encoding: "utf8", env: { ...process.env, AI4SNOW_HOME: workspace.home } });
+  const done = spawnSync(process.execPath, [CLI, "agent", "install", skillTarget, "--project", workspace.cwd], {
+    encoding: "utf8",
+    env: { ...process.env, AI4SNOW_HOME: workspace.home },
+  });
   if (done.status !== 0) throw new Error(`agent install ${skillTarget} failed (exit ${done.status}): ${done.stdout}${done.stderr}`);
 }
 

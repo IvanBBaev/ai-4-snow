@@ -8,7 +8,15 @@ test(`every block rule keeps ≥ ${RECALL_TARGET * 100} % recall under mutation`
   const report = mutationRecall();
   for (const r of report.operators) assert.ok(r.expected > 0, `operator ${r.key} produced no mutant`);
   assert.deepEqual(report.operators.map((r) => r.key).sort(), [...Object.keys(TRANSFORMS), ...Object.keys(INJECTIONS).map((k) => `inject:${k}`)].sort());
-  assert.deepEqual([...BLOCK_RULES].filter((rule) => !report.rules.some((r) => r.key === rule)), [], "block rules without a mutant");
+  assert.deepEqual(
+    [...BLOCK_RULES].filter((rule) => !report.rules.some((r) => r.key === rule)),
+    [],
+    "block rules without a mutant",
+  );
   t.diagnostic(`${report.rules.length} block rules, ${report.misses.length} missed finding(s)`);
-  assert.deepEqual(belowTarget(report).map((r) => `${r.key} ${(r.recall * 100).toFixed(1)} %`), [], JSON.stringify(report.misses, null, 2));
+  assert.deepEqual(
+    belowTarget(report).map((r) => `${r.key} ${(r.recall * 100).toFixed(1)} %`),
+    [],
+    JSON.stringify(report.misses, null, 2),
+  );
 });

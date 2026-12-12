@@ -11,12 +11,18 @@ test("splits on ^, ^OR and ^NQ into groups of terms", () => {
   assert.deepEqual(r.errors, []);
   assert.equal(r.groups.length, 2);
   const [g1, g2] = r.groups;
-  assert.deepEqual(g1.terms.map((t) => [t.field.name, t.operator, t.value, t.or]), [
-    ["active", "=", "true", false],
-    ["priority", "<=", "2", false],
-    ["state", "=", "1", true],
-  ]);
-  assert.deepEqual(g2.terms.map((t) => [t.field.name, t.operator, t.value]), [["number", "STARTSWITH", "INC"]]);
+  assert.deepEqual(
+    g1.terms.map((t) => [t.field.name, t.operator, t.value, t.or]),
+    [
+      ["active", "=", "true", false],
+      ["priority", "<=", "2", false],
+      ["state", "=", "1", true],
+    ],
+  );
+  assert.deepEqual(
+    g2.terms.map((t) => [t.field.name, t.operator, t.value]),
+    [["number", "STARTSWITH", "INC"]],
+  );
   assert.equal(q.slice(g1.start, g1.end), "active=true^priority<=2^ORstate=1");
   assert.equal(q.slice(g2.start, g2.end), "numberSTARTSWITHINC");
 });
@@ -25,13 +31,16 @@ test("returns every field with its position inside the literal", () => {
   const q = "caller_id.name=Bob^ORDERBYDESCsys_created_on^opened_atSAMEASsys_updated_on^GROUPBYstate";
   const r = parseEncodedQuery(q);
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.fields.map((f) => [f.name, f.role, at(q, f)]), [
-    ["caller_id.name", "condition", "caller_id.name"],
-    ["sys_created_on", "orderBy", "sys_created_on"],
-    ["opened_at", "condition", "opened_at"],
-    ["sys_updated_on", "value", "sys_updated_on"],
-    ["state", "groupBy", "state"],
-  ]);
+  assert.deepEqual(
+    r.fields.map((f) => [f.name, f.role, at(q, f)]),
+    [
+      ["caller_id.name", "condition", "caller_id.name"],
+      ["sys_created_on", "orderBy", "sys_created_on"],
+      ["opened_at", "condition", "opened_at"],
+      ["sys_updated_on", "value", "sys_updated_on"],
+      ["state", "groupBy", "state"],
+    ],
+  );
   assert.deepEqual(r.fields[0].path, ["caller_id", "name"]);
   const term = r.groups[0].terms[0];
   assert.equal(q.slice(term.valueStart, term.valueEnd), "Bob");
@@ -41,7 +50,13 @@ test("ORDERBY and ORDERBYDESC are not mistaken for ^OR", () => {
   const r = parseEncodedQuery("active=true^ORDERBYnumber^ORDERBYDESCpriority");
   assert.deepEqual(r.errors, []);
   assert.equal(r.groups[0].terms.length, 1);
-  assert.deepEqual(r.orderBy.map((o) => [o.field.name, o.descending]), [["number", false], ["priority", true]]);
+  assert.deepEqual(
+    r.orderBy.map((o) => [o.field.name, o.descending]),
+    [
+      ["number", false],
+      ["priority", true],
+    ],
+  );
 });
 
 test("recognises every operator of the condition-builder table", () => {
@@ -59,16 +74,28 @@ test("recognises every operator of the condition-builder table", () => {
 test("longest operator wins and value-less operators parse", () => {
   const r = parseEncodedQuery("stateNOT IN6,7^short_descriptionNOT LIKEfoo^assigned_toISEMPTY^sys_class_nameINSTANCEOFtask^priority>=2^priority!=3");
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.groups[0].terms.map((t) => [t.operator, t.value]), [
-    ["NOT IN", "6,7"], ["NOT LIKE", "foo"], ["ISEMPTY", ""], ["INSTANCEOF", "task"], [">=", "2"], ["!=", "3"],
-  ]);
+  assert.deepEqual(
+    r.groups[0].terms.map((t) => [t.operator, t.value]),
+    [
+      ["NOT IN", "6,7"],
+      ["NOT LIKE", "foo"],
+      ["ISEMPTY", ""],
+      ["INSTANCEOF", "task"],
+      [">=", "2"],
+      ["!=", "3"],
+    ],
+  );
 });
 
 test("javascript: values are marked and not analyzed", () => {
-  const q = "assigned_to=javascript:gs.getUserID()^sys_created_onBETWEENjavascript:gs.daysAgoStart(7)@javascript:gs.daysAgoEnd(0)^short_description=javascript:a==b&&c";
+  const q =
+    "assigned_to=javascript:gs.getUserID()^sys_created_onBETWEENjavascript:gs.daysAgoStart(7)@javascript:gs.daysAgoEnd(0)^short_description=javascript:a==b&&c";
   const r = parseEncodedQuery(q);
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.groups[0].terms.map((t) => t.script), [true, true, true]);
+  assert.deepEqual(
+    r.groups[0].terms.map((t) => t.script),
+    [true, true, true],
+  );
   assert.equal(r.groups[0].terms[0].value, "javascript:gs.getUserID()");
 });
 
@@ -79,7 +106,10 @@ test("123TEXTQUERY321 is a text search, not a field", () => {
   assert.equal(text.kind, "text");
   assert.equal(text.field, undefined);
   assert.equal(text.value, "email");
-  assert.deepEqual(r.fields.map((f) => f.name), ["active"]);
+  assert.deepEqual(
+    r.fields.map((f) => f.name),
+    ["active"],
+  );
   assert.equal(cond.kind, "condition");
 });
 
@@ -96,8 +126,14 @@ test("^^ escapes a caret inside a value; positions stay raw", () => {
 test("^EQ terminator and RLQUERY blocks parse without field checks", () => {
   const r = parseEncodedQuery("active=true^RLQUERYsys_user_grmember.user,>=1^group=abc^ENDRLQUERY^state=2^EQ");
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.groups[0].terms.map((t) => t.kind), ["condition", "related", "condition"]);
-  assert.deepEqual(r.fields.map((f) => f.name), ["active", "state"]);
+  assert.deepEqual(
+    r.groups[0].terms.map((t) => t.kind),
+    ["condition", "related", "condition"],
+  );
+  assert.deepEqual(
+    r.fields.map((f) => f.name),
+    ["active", "state"],
+  );
 });
 
 test("empty query has no groups and no errors", () => {
@@ -115,7 +151,10 @@ test("flags && and || used as connectives", () => {
   const q = "active=true&&priority=1^state=1||state=2";
   const r = parseEncodedQuery(q);
   assert.deepEqual(codes(r), ["logical-operator", "logical-operator"]);
-  assert.deepEqual(r.errors.map((e) => at(q, e)), ["&&", "||"]);
+  assert.deepEqual(
+    r.errors.map((e) => at(q, e)),
+    ["&&", "||"],
+  );
 });
 
 test("flags an unknown operator", () => {

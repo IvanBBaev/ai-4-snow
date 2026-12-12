@@ -29,11 +29,55 @@ import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { runDoctor } from "./doctor.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
-import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KbRef, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
+import {
+  agentStderr,
+  preview,
+  render,
+  resultShape,
+  SPILL_HINT,
+  stripAnsi,
+  toAscii,
+  type AgentStderr,
+  type DiscoverOutput,
+  type IdentityOutput,
+  type KbCheck,
+  type KbRef,
+  type KnowledgeReport,
+  type Output,
+  type ProbeOutput,
+  type RunOutput,
+  type RunSummaryOutput,
+} from "./output.js";
 import { discover, type PagesResult, type RefreshResult } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
-import { assessStaleness, identityHint, instanceKey, kbMaxAgeDays, knowledgeAgeDays, liveRecord, readLive, recordLive, staleAdvice, staleMarkdown, type InstanceIdentity, type LiveRecord, type Staleness } from "./knowledge/identity.js";
-import { BUILD_ID, buildOwners, currentBuild, findBuild, knowledgeDir, metaHint, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
+import {
+  assessStaleness,
+  identityHint,
+  instanceKey,
+  kbMaxAgeDays,
+  knowledgeAgeDays,
+  liveRecord,
+  readLive,
+  recordLive,
+  staleAdvice,
+  staleMarkdown,
+  type InstanceIdentity,
+  type LiveRecord,
+  type Staleness,
+} from "./knowledge/identity.js";
+import {
+  BUILD_ID,
+  buildOwners,
+  currentBuild,
+  findBuild,
+  knowledgeDir,
+  metaHint,
+  readIdentity,
+  readMeta,
+  readTsv,
+  type KnowledgeMeta,
+  type Snapshot,
+} from "./knowledge/store.js";
 import { domainNames, domainRef, type DomainRef } from "./knowledge/domains.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
@@ -198,7 +242,9 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   quiet: ["--quiet", "No progress on stderr (shown on a terminal only)"],
   help: ["-h, --help", "Show this help"],
 };
-type Values = { [K in OptionName]?: (typeof OPTIONS)[K] extends { multiple: true } ? string[] : (typeof OPTIONS)[K]["type"] extends "string" ? string : boolean };
+type Values = {
+  [K in OptionName]?: (typeof OPTIONS)[K] extends { multiple: true } ? string[] : (typeof OPTIONS)[K]["type"] extends "string" ? string : boolean;
+};
 
 interface Context {
   /** Positional arguments after the command name. */
@@ -461,7 +507,13 @@ function sessionDomainField(ctx: Context, name: string, build: Snapshot, meta: K
  * B-611: on a domain-separated instance (by its knowledge), the session domain the run's results
  * are scoped to, from the run's meta marker; undefined otherwise or when the marker named none.
  */
-function runDomain(ctx: Context, name: string, kb: ReturnType<typeof checkKb> | undefined, meta: KnowledgeMeta | undefined, result: { ran: string; live?: LiveIdentity }): DomainRef | undefined {
+function runDomain(
+  ctx: Context,
+  name: string,
+  kb: ReturnType<typeof checkKb> | undefined,
+  meta: KnowledgeMeta | undefined,
+  result: { ran: string; live?: LiveIdentity },
+): DomainRef | undefined {
   const id = result.live?.sessionDomain;
   if (meta?.domainSeparated !== true || !id || result.ran === "no") return undefined;
   const build = kb ? findBuild(name, kb.check.checked, ctx.home) : currentBuild(name, ctx.home);
@@ -480,7 +532,10 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
   if (!build) {
     const owners = buildOwners(id, ctx.home).filter((owner) => owner !== name);
     const of = owners.length ? `; it is a build of ${owners.map((owner) => `"${owner}"`).join(", ")}` : "";
-    throw new KnowledgeError(`knowledge build ${id} is not a build of instance "${name}"${of}. Nothing was sent: look the schema up in the knowledge of the instance the script runs on`, hint);
+    throw new KnowledgeError(
+      `knowledge build ${id} is not a build of instance "${name}"${of}. Nothing was sent: look the schema up in the knowledge of the instance the script runs on`,
+      hint,
+    );
   }
   const host = new URL(profile.baseUrl).host;
   const identity = readIdentity(name, ctx.home, build);
@@ -542,7 +597,13 @@ function checkKnowledge(ctx: Context): SchemaKnowledge | undefined {
 }
 
 /** B-312: a build's staleness against the last live marker (live.json, or `live` just read) and its age. */
-function staleness(ctx: Context, name: string, build: Snapshot, meta: KnowledgeMeta, live: LiveRecord | undefined = readLive(knowledgeDir(name, ctx.home))): Staleness {
+function staleness(
+  ctx: Context,
+  name: string,
+  build: Snapshot,
+  meta: KnowledgeMeta,
+  live: LiveRecord | undefined = readLive(knowledgeDir(name, ctx.home)),
+): Staleness {
   return assessStaleness({ meta, identity: readIdentity(name, ctx.home, build), live, now: ctx.deps.now() });
 }
 
@@ -550,7 +611,13 @@ function staleness(ctx: Context, name: string, build: Snapshot, meta: KnowledgeM
  * After a run (B-312): judges the knowledge by the run's live marker, sets `kb` on the output,
  * warns on a suspected clone (ARCH-16), then writes live.json and STALE.md. Local only.
  */
-function markLive(ctx: Context, profile: InstanceProfile, kb: ReturnType<typeof checkKb> | undefined, result: { build?: string; live?: LiveIdentity }, output: RunOutput): void {
+function markLive(
+  ctx: Context,
+  profile: InstanceProfile,
+  kb: ReturnType<typeof checkKb> | undefined,
+  result: { build?: string; live?: LiveIdentity },
+  output: RunOutput,
+): void {
   const name = profile.name;
   const current = currentBuild(name, ctx.home);
   const meta = current && readMeta(name, ctx.home, current);
@@ -572,9 +639,15 @@ function markLive(ctx: Context, profile: InstanceProfile, kb: ReturnType<typeof 
 }
 
 /** Run warnings from the stored knowledge and the run's meta marker; no extra request. */
-function knowledgeWarnings(profile: InstanceProfile, kb: ReturnType<typeof checkKb> | undefined, meta: KnowledgeMeta | undefined, result: { ran: string; build?: string }): string[] {
+function knowledgeWarnings(
+  profile: InstanceProfile,
+  kb: ReturnType<typeof checkKb> | undefined,
+  meta: KnowledgeMeta | undefined,
+  result: { ran: string; build?: string },
+): string[] {
   const warnings: string[] = [];
-  if (kb && !kb.check.current) warnings.push(`knowledge build ${kb.check.checked} is no longer the current one of "${profile.name}"; re-read the knowledge before relying on it`);
+  if (kb && !kb.check.current)
+    warnings.push(`knowledge build ${kb.check.checked} is no longer the current one of "${profile.name}"; re-read the knowledge before relying on it`);
   if (kb && meta && result.build && meta.platformBuild && result.build !== meta.platformBuild) {
     warnings.push(`the instance build is ${result.build}, knowledge build ${kb.check.checked} was taken on ${meta.platformBuild}; verify critical fields live`);
   }
@@ -644,7 +717,15 @@ function ageField(discoveredAt: string, now: number): { ageDays?: number } {
 
 function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta, stale: Staleness): string {
   const key = readIdentity(name, ctx.home, build)?.key ?? name;
-  const tag = instanceTag({ instance: key, host, build: meta.buildId || build?.id || "unknown", release: meta.release || "unknown", stale: stale ? stale.reason : "no", profile: name, source: source === "default" ? "default" : undefined });
+  const tag = instanceTag({
+    instance: key,
+    host,
+    build: meta.buildId || build?.id || "unknown",
+    release: meta.release || "unknown",
+    stale: stale ? stale.reason : "no",
+    profile: name,
+    source: source === "default" ? "default" : undefined,
+  });
   const advice = stale ? `[ai4snow] ${staleAdvice(stale.reason, name).replace(/[^\x20-\x7e]/g, "_")}\n` : "";
   return `${tag}\n${advice}`;
 }
@@ -827,7 +908,14 @@ function guardAndRecord(ctx: Context, profile: InstanceProfile, command: History
   }
 }
 
-function startedLine(ctx: Context, profile: InstanceProfile, command: HistoryCommand, id: string, flags: Record<string, unknown>, script?: string): Parameters<typeof appendHistory>[1] {
+function startedLine(
+  ctx: Context,
+  profile: InstanceProfile,
+  command: HistoryCommand,
+  id: string,
+  flags: Record<string, unknown>,
+  script?: string,
+): Parameters<typeof appendHistory>[1] {
   return {
     v: 2,
     kind: "started",
@@ -857,7 +945,10 @@ function requireReason(ctx: Context): void {
 
 /** The policy flags from the command line (--write, --allow, --force, the protected confirmation, --reason). */
 function policyFlagsOf(ctx: Context): PolicyFlags {
-  const allow = (ctx.values.allow ?? "").split(",").map((rule) => rule.trim()).filter(Boolean);
+  const allow = (ctx.values.allow ?? "")
+    .split(",")
+    .map((rule) => rule.trim())
+    .filter(Boolean);
   return {
     write: Boolean(ctx.values.write),
     allow,
@@ -880,7 +971,13 @@ function analysisOutput(verdict: Verdict, target: Target): Record<string, unknow
     ...(verdict.refused.length ? { refused: verdict.refused } : {}),
     ...(verdict.suppressed.length ? { suppressed: verdict.suppressed } : {}),
     ...(verdict.knowledge ? { knowledge: verdict.knowledge } : {}),
-    ...(verdict.schemaAssertions ? { asserted: Object.entries(verdict.schemaAssertions).flatMap(([table, fields]) => (fields.length ? fields.map((field) => `${table}.${field}`) : [table])) } : {}),
+    ...(verdict.schemaAssertions
+      ? {
+          asserted: Object.entries(verdict.schemaAssertions).flatMap(([table, fields]) =>
+            fields.length ? fields.map((field) => `${table}.${field}`) : [table],
+          ),
+        }
+      : {}),
   };
 }
 
@@ -899,7 +996,12 @@ function judgeTarget(ctx: Context, name: string | undefined, host: string | unde
       if (schema && sameHost(schema.meta.host) === host.toLowerCase()) {
         const found = schema.scope(scope!);
         const stale = Boolean(staleness(ctx, name, build, schema.meta));
-        const suggestions = found ? [] : suggest(scope!, schema.scopes().map((s) => ({ name: s.scope, label: s.name })));
+        const suggestions = found
+          ? []
+          : suggest(
+              scope!,
+              schema.scopes().map((s) => ({ name: s.scope, label: s.name })),
+            );
         lookup = found ? { known: true, jsLevel: found.jsLevel } : { known: false, stale, suggestions, built: schema.describe() };
       }
     } catch {
@@ -909,7 +1011,12 @@ function judgeTarget(ctx: Context, name: string | undefined, host: string | unde
     }
   }
   const capability = name && host ? globalCapability(knowledgeDir(name, ctx.home), host) : undefined;
-  const resolved = resolveTarget({ ...(ctx.values.es !== undefined ? { es: ctx.values.es } : {}), ...(scope !== undefined ? { scope } : {}), lookup, ...(capability ? { capability } : {}) });
+  const resolved = resolveTarget({
+    ...(ctx.values.es !== undefined ? { es: ctx.values.es } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    lookup,
+    ...(capability ? { capability } : {}),
+  });
   if (!resolved.ok) throw new UsageError(resolved.message, resolved.hint?.replace("<name>", name ?? "<name>"));
   return resolved.target;
 }
@@ -975,7 +1082,13 @@ function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
 }
 
 /** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
-function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, target: Target, options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown>; hooks: WrapHooks }): RunOutput {
+function dryRunOutput(
+  profile: InstanceProfile,
+  script: string,
+  verdict: Verdict,
+  target: Target,
+  options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown>; hooks: WrapHooks },
+): RunOutput {
   return {
     v: 1,
     command: "run",
@@ -1007,12 +1120,24 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   guardAndRecord(ctx, profile, "probe", "the read-only capability probe may run on", flags);
   const id = newRunId();
   if (!ctx.values["no-history"]) historyWrite(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT));
-  const { exec, ...result } = await probe(profile, { script: ES_PROBE_SCRIPT, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+  const { exec, ...result } = await probe(profile, {
+    script: ES_PROBE_SCRIPT,
+    fetchImpl: ctx.deps.fetchImpl,
+    ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
+    ...authBackoff(ctx),
+  });
   const host = new URL(profile.baseUrl).host;
   const probed: ProbeOutput = { v: 1, command: "probe", ...result, host };
   if (exec && exec.failure && exec.failure !== "script") {
     // The POST itself failed (CSRF, signed out, no answer): the probe proved nothing.
-    Object.assign(probed, { ok: false, failure: exec.failure, ran: exec.ran, message: exec.message ?? "the capability probe got no answer", ...failureDetail(exec), ...(exec.cause ? { cause: exec.cause } : {}) });
+    Object.assign(probed, {
+      ok: false,
+      failure: exec.failure,
+      ran: exec.ran,
+      message: exec.message ?? "the capability probe got no answer",
+      ...failureDetail(exec),
+      ...(exec.cause ? { cause: exec.cause } : {}),
+    });
   } else if (exec) {
     const judged = judgeProbe(exec);
     const root = knowledgeDir(profile.name, ctx.home);
@@ -1022,7 +1147,12 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
     probed.capabilities = { globalEs: judged.globalEs, ...(build ? { build } : {}), recorded: false, detail: judged.detail };
     if (judged.globalEs !== "unknown") {
       afterRun(ctx, probed, "capabilities not recorded", () => {
-        recordCapabilities(root, { at: new Date(ctx.deps.now()).toISOString(), host: host.toLowerCase(), build, globalEs: judged.globalEs as "es5" | "es2021" });
+        recordCapabilities(root, {
+          at: new Date(ctx.deps.now()).toISOString(),
+          host: host.toLowerCase(),
+          build,
+          globalEs: judged.globalEs as "es5" | "es2021",
+        });
         probed.capabilities!.recorded = true;
       });
     }
@@ -1121,12 +1251,21 @@ const COMMANDS: readonly Command[] = [
       if (online) requireReason(ctx);
       const { env, platform, fetchImpl, signal } = ctx.deps;
       const report = await runDoctor({
-        env, platform, cwd: ctx.deps.cwd?.() ?? process.cwd(), nodeVersion: process.versions.node, now: ctx.deps.now, home: ctx.home,
+        env,
+        platform,
+        cwd: ctx.deps.cwd?.() ?? process.cwd(),
+        nodeVersion: process.versions.node,
+        now: ctx.deps.now,
+        home: ctx.home,
         ...(ctx.values.instance !== undefined ? { instance: ctx.values.instance } : {}),
-        ...(online ? { probe: (profile: InstanceProfile) => {
-          guardProtected(ctx, profile, "ai-4-snow may sign in to");
-          return probe(profile, { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) });
-        } } : {}),
+        ...(online
+          ? {
+              probe: (profile: InstanceProfile) => {
+                guardProtected(ctx, profile, "ai-4-snow may sign in to");
+                return probe(profile, { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) });
+              },
+            }
+          : {}),
       });
       print(ctx, report);
       const failed = report.checks.filter((check) => check.status === "fail").map((check) => check.check);
@@ -1142,7 +1281,11 @@ const COMMANDS: readonly Command[] = [
     options: [],
     handler: (ctx) => {
       const instances = describeInstances(ctx.deps.env);
-      const warnings = permissionWarnings(instances.map((i) => i.name), ctx.deps.env, ctx.deps.platform);
+      const warnings = permissionWarnings(
+        instances.map((i) => i.name),
+        ctx.deps.env,
+        ctx.deps.platform,
+      );
       print(ctx, { v: 1, command: "instances", ok: true, instances, ...(warnings.length ? { warnings } : {}) });
       return EXIT.ok;
     },
@@ -1165,7 +1308,8 @@ const COMMANDS: readonly Command[] = [
   {
     name: "agent",
     usage: `agent install|uninstall [${AGENT_TARGETS.join("|")} …] [--user | --project <dir>] [--dry-run]; agent recipe <${RECIPE_AGENTS.join("|")}>`,
-    summary: "Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that; recipe prints an agent's auto-approve settings snippet",
+    summary:
+      "Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that; recipe prints an agent's auto-approve settings snippet",
     maxArgs: 1 + AGENT_TARGETS.length,
     options: [],
     ownOptions: {
@@ -1180,10 +1324,26 @@ const COMMANDS: readonly Command[] = [
         print(ctx, recipeCommand(targets, own));
         return EXIT.ok;
       }
-      if (action !== "install" && action !== "uninstall") throw new UsageError("usage: agent install|uninstall [target …] [--user | --project <dir>] [--dry-run], or agent recipe <agent>", "ai-4-snow agent --help");
+      if (action !== "install" && action !== "uninstall")
+        throw new UsageError(
+          "usage: agent install|uninstall [target …] [--user | --project <dir>] [--dry-run], or agent recipe <agent>",
+          "ai-4-snow agent --help",
+        );
       const project = typeof own.project === "string" ? own.project : undefined;
       const { env, platform } = ctx.deps;
-      print(ctx, agentCommand({ action, targets, user: own.user === true, ...(project !== undefined ? { project } : {}), dryRun: own["dry-run"] === true, env, platform, cwd: ctx.deps.cwd?.() ?? process.cwd() }));
+      print(
+        ctx,
+        agentCommand({
+          action,
+          targets,
+          user: own.user === true,
+          ...(project !== undefined ? { project } : {}),
+          dryRun: own["dry-run"] === true,
+          env,
+          platform,
+          cwd: ctx.deps.cwd?.() ?? process.cwd(),
+        }),
+      );
       return EXIT.ok;
     },
   },
@@ -1200,7 +1360,14 @@ const COMMANDS: readonly Command[] = [
       if (ctx.values.protected && ctx.values.unprotected) throw new UsageError("--protected and --unprotected exclude each other");
       // Protected unless the user explicitly opts out (R-08).
       const file = addInstance(name, host, user, !ctx.values.unprotected, ctx.deps.env, { customDomain: Boolean(ctx.values["custom-domain"]) });
-      print(ctx, { v: 1, command: "add", ok: true, instance: name, file, next: `The user sets the password in their own terminal; never ask for it in chat. Then: ai-4-snow probe -i ${name}` });
+      print(ctx, {
+        v: 1,
+        command: "add",
+        ok: true,
+        instance: name,
+        file,
+        next: `The user sets the password in their own terminal; never ask for it in chat. Then: ai-4-snow probe -i ${name}`,
+      });
       return EXIT.ok;
     },
   },
@@ -1267,7 +1434,8 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
-    usage: "kb status | kb path | kb find \"<words>\" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]",
+    usage:
+      'kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]',
     summary: "Read the local knowledge base",
     maxArgs: 2,
     options: ["instance", "in", "max", "limit", "kind", "all", "part", "diagrams"],
@@ -1283,42 +1451,96 @@ const COMMANDS: readonly Command[] = [
       if (meta && sameHost(meta.host) !== host) {
         throw new ConfigError(`knowledge for ${name} belongs to host ${meta.host}, the profile now points to host ${host}`, `ai-4-snow discover -i ${name}`);
       }
-      const kbRef = (key: string, snapshot: Snapshot, known: KnowledgeMeta): KbRef => ({ instance: key, host, build_id: known.buildId || snapshot.id, release: known.release || "unknown", instanceSource: source, stale });
+      const kbRef = (key: string, snapshot: Snapshot, known: KnowledgeMeta): KbRef => ({
+        instance: key,
+        host,
+        build_id: known.buildId || snapshot.id,
+        release: known.release || "unknown",
+        instanceSource: source,
+        stale,
+      });
       const sourceWarnings = source === "default" ? [`no -i given: "${name}" is the default instance; pass -i to be sure which instance you read`] : [];
       const stale = meta && build ? staleness(ctx, name, build, meta) : false;
       if (sub === "status") {
         if (!(meta && build)) {
-          print(ctx, { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`], ...(sourceWarnings.length ? { warnings: sourceWarnings } : {}) });
+          print(ctx, {
+            v: 1,
+            command: "kb status",
+            ok: true,
+            instance: name,
+            status: "missing",
+            hints: [`ai-4-snow discover -i ${name}`],
+            ...(sourceWarnings.length ? { warnings: sourceWarnings } : {}),
+          });
           return EXIT.ok;
         }
         // Knowledge of an older version (meta v1, no instance.json) stays usable, with rebuild hints.
         const identity = readIdentity(name, ctx.home, build);
-        const hints = [...(stale ? [staleAdvice(stale.reason, name)] : []), ...(meta.format < 2 ? [metaHint(name)] : []), ...(identity ? [] : [identityHint(name)])];
+        const hints = [
+          ...(stale ? [staleAdvice(stale.reason, name)] : []),
+          ...(meta.format < 2 ? [metaHint(name)] : []),
+          ...(identity ? [] : [identityHint(name)]),
+        ];
         print(ctx, {
-          v: 1, command: "kb status", ok: true,
+          v: 1,
+          command: "kb status",
+          ok: true,
           kb: kbRef(identity?.key ?? name, build, meta),
-          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, ...ageField(meta.discoveredAt, ctx.deps.now()), build: meta.info.build, ...metaFields(meta), ...sessionDomainField(ctx, name, build, meta), counts: meta.counts,
-          ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(hints.length ? { hints } : {}),
+          instance: name,
+          status: "ready",
+          dir: build.dir,
+          discoveredAt: meta.discoveredAt,
+          ...ageField(meta.discoveredAt, ctx.deps.now()),
+          build: meta.info.build,
+          ...metaFields(meta),
+          ...sessionDomainField(ctx, name, build, meta),
+          counts: meta.counts,
+          ...(identity ? { identity: identityOutput(identity) } : {}),
+          warnings: [...sourceWarnings, ...meta.warnings],
+          ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;
       }
-      const usage = 'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]';
+      const usage =
+        'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]';
       const lookup = ["table", "page", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS].includes(sub ?? "") && arg;
       if (!(lookup || (sub === "path" && !arg) || (sub === "pages" && arg === "build"))) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
-      if (stale && stale.reason === "identity") throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
+      if (stale && stale.reason === "identity")
+        throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
       const identity = readIdentity(name, ctx.home, build);
       const pageSource: PageSource = { instance: name, home: ctx.home, build, context: pageContext(meta, identity) };
       const warned = sourceWarnings.length ? { warnings: sourceWarnings } : {};
       if (sub === "path") {
-        print(ctx, { v: 1, command: "kb path", ok: true, kb: kbRef(identity?.key ?? name, build, meta), instance: name, root: knowledgeDir(name, ctx.home), current: build.dir, pages: pagesDir(build.dir), ...warned });
+        print(ctx, {
+          v: 1,
+          command: "kb path",
+          ok: true,
+          kb: kbRef(identity?.key ?? name, build, meta),
+          instance: name,
+          root: knowledgeDir(name, ctx.home),
+          current: build.dir,
+          pages: pagesDir(build.dir),
+          ...warned,
+        });
         return EXIT.ok;
       }
       if (sub === "pages") {
-        if (build.id === "legacy") throw new KnowledgeError(`the knowledge of "${name}" is in the layout of an older version, which keeps no pages`, `ai-4-snow discover -i ${name}`);
+        if (build.id === "legacy")
+          throw new KnowledgeError(`the knowledge of "${name}" is in the layout of an older version, which keeps no pages`, `ai-4-snow discover -i ${name}`);
         const set = ctx.values.all ? "all" : "core";
         const built = buildCoreSet(pageSource, meta, set);
-        print(ctx, { v: 1, command: "kb pages build", ok: true, kb: kbRef(identity?.key ?? name, build, meta), instance: name, set, ...built, dir: pagesDir(build.dir), ...warned });
+        print(ctx, {
+          v: 1,
+          command: "kb pages build",
+          ok: true,
+          kb: kbRef(identity?.key ?? name, build, meta),
+          instance: name,
+          set,
+          ...built,
+          dir: pagesDir(build.dir),
+          ...warned,
+        });
         return EXIT.ok;
       }
       if (!arg) throw new UsageError(usage);
@@ -1331,7 +1553,10 @@ const COMMANDS: readonly Command[] = [
         }
         const max = ctx.values.max === undefined ? DEFAULT_MAX_HITS : Number(ctx.values.max);
         if (!Number.isInteger(max) || max < 1 || max > 1000) throw new UsageError("--max must be a whole number from 1 to 1000");
-        const only = ctx.values.in?.split(",").map((item) => item.trim().replace(/\.tsv$/, "")).filter(Boolean);
+        const only = ctx.values.in
+          ?.split(",")
+          .map((item) => item.trim().replace(/\.tsv$/, ""))
+          .filter(Boolean);
         let found: ReturnType<typeof grepKnowledge>;
         try {
           found = grepKnowledge(build, readIdentity(name, ctx.home, build)?.key ?? name, pattern, { max, ...(only ? { in: only } : {}) });
@@ -1364,16 +1589,22 @@ const COMMANDS: readonly Command[] = [
         const dot = arg.lastIndexOf(".");
         if (dot <= 0 || dot === arg.length - 1) throw new UsageError("usage: kb field <table>.<field>  [-i name]");
         const view = withKnowledge(name, ctx.home, build, (kb) => fieldView(kb, arg.slice(0, dot), arg.slice(dot + 1)));
-        if (!view) throw new KnowledgeError(`field "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb find "${arg.slice(dot + 1)}" --kind field -i ${name}`);
+        if (!view)
+          throw new KnowledgeError(
+            `field "${arg}" not found in the knowledge of "${name}"`,
+            `ai-4-snow kb find "${arg.slice(dot + 1)}" --kind field -i ${name}`,
+          );
         write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
       }
       const partGiven = (sub === "table" || sub === "page") && ctx.values.part !== undefined;
       const wanted = partGiven ? parsePartName(ctx.values.part ?? "") : undefined;
-      if (partGiven && !wanted) throw new UsageError(`--part takes ${TABLE_PARTS.join(", ")}, optionally with a part number (refs-in-2), not "${ctx.values.part}"`);
+      if (partGiven && !wanted)
+        throw new UsageError(`--part takes ${TABLE_PARTS.join(", ")}, optionally with a part number (refs-in-2), not "${ctx.values.part}"`);
       if (sub === "table") {
         if (wanted && ctx.values.all) throw new UsageError("use either --part or --all");
-        const notFound = (): KnowledgeError => new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
+        const notFound = (): KnowledgeError =>
+          new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
         let view: string | undefined;
         if (ctx.values.all) {
           view = withKnowledge(name, ctx.home, build, (kb) => tableView(kb, arg, { all: true }));
@@ -1383,7 +1614,9 @@ const COMMANDS: readonly Command[] = [
           if (!served.found && !served.table) throw notFound();
           if (!served.found) {
             const have = partLabels(served.pages);
-            const hint = have.length ? `ai-4-snow kb table ${arg} --part <part> -i ${name}, where <part> is one of: ${have.join(", ")}` : `the card holds everything: ai-4-snow kb table ${arg} -i ${name}`;
+            const hint = have.length
+              ? `ai-4-snow kb table ${arg} --part <part> -i ${name}, where <part> is one of: ${have.join(", ")}`
+              : `the card holds everything: ai-4-snow kb table ${arg} -i ${name}`;
             throw new KnowledgeError(`table "${arg}" has no part "${ctx.values.part}"`, hint);
           }
           view = served.body;
@@ -1410,15 +1643,26 @@ const COMMANDS: readonly Command[] = [
         if (object) {
           if (wanted) throw new UsageError(`page "${object.id}" has no parts`);
           const served = serveObjectPage(pageSource, object);
-          if (!served.found) throw new KnowledgeError(`page "${object.id}" not found in the knowledge of "${name}"`, `ai-4-snow kb grep "<name>" --in ${served.dataset} -i ${name}, then kb page with its sys_id`);
+          if (!served.found)
+            throw new KnowledgeError(
+              `page "${object.id}" not found in the knowledge of "${name}"`,
+              `ai-4-snow kb grep "<name>" --in ${served.dataset} -i ${name}, then kb page with its sys_id`,
+            );
           write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(served.body))}`);
           return EXIT.ok;
         }
         const given = parsePageId(arg);
-        if (!given) throw new UsageError(`"${arg}" is not a page id; page ids are ${ENTRY_PAGE_ID_FORMS}, ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`, `ai-4-snow kb page index -i ${name}`);
+        if (!given)
+          throw new UsageError(
+            `"${arg}" is not a page id; page ids are ${ENTRY_PAGE_ID_FORMS}, ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`,
+            `ai-4-snow kb page index -i ${name}`,
+          );
         if (wanted && given.part) throw new UsageError("name the part either in the page id or with --part, not both");
         const ref = wanted ? parsePageId(`${given.id}.${ctx.values.part}`) : given;
-        if (!ref) throw new UsageError(`"${arg}" with --part ${ctx.values.part} is not a page id; page ids are ${ENTRY_PAGE_ID_FORMS}, ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`);
+        if (!ref)
+          throw new UsageError(
+            `"${arg}" with --part ${ctx.values.part} is not a page id; page ids are ${ENTRY_PAGE_ID_FORMS}, ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`,
+          );
         const served = servePage(pageSource, ref);
         if (!served.found) {
           if (!served.table) throw new KnowledgeError(`page "${ref.id}" not found in the knowledge of "${name}"`, `ai-4-snow kb find "<words>" -i ${name}`);
@@ -1427,7 +1671,10 @@ const COMMANDS: readonly Command[] = [
         write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(served.body))}`);
         return EXIT.ok;
       }
-      write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)))}`);
+      write(
+        ctx.io.stdout,
+        `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)))}`,
+      );
       return EXIT.ok;
     },
   },
@@ -1477,7 +1724,31 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "file", "timeout", "write", "reason", "ticket", "allow", "allow-heavy", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout", "max-result", "es"],
+    options: [
+      "instance",
+      "scope",
+      "rollback",
+      "raw",
+      "file",
+      "timeout",
+      "write",
+      "reason",
+      "ticket",
+      "allow",
+      "allow-heavy",
+      "force",
+      "dry-run",
+      "no-rollback",
+      "allow-protected",
+      "retry-auth",
+      "no-history",
+      "no-discover",
+      "kb",
+      "out",
+      "max-stdout",
+      "max-result",
+      "es",
+    ],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
@@ -1535,13 +1806,25 @@ const COMMANDS: readonly Command[] = [
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       const hooks: WrapHooks = { maxResult: resultLimit, ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}) };
       if (values["dry-run"]) {
-        print(ctx, dryRunOutput(profile, script, verdict, target, { ...options, hooks, trailer: attributionTrailer(packageVersion(), "<run id>", values.reason, values.ticket) }));
+        print(
+          ctx,
+          dryRunOutput(profile, script, verdict, target, {
+            ...options,
+            hooks,
+            trailer: attributionTrailer(packageVersion(), "<run id>", values.reason, values.ticket),
+          }),
+        );
         return EXIT.ok;
       }
       if (verdict.decision === "block" || verdict.decision === "protected") {
         const attempt = blockedAttempt(ctx, profile, verdict);
         recordBlocked(ctx, profile, verdict, flags, attempt);
-        throw new BlockedError(blockedMessage(verdict), { instance: profile.name, next: attemptNext(verdict, attempt), analysis: analysisOutput(verdict, target), ...(attempt ? { attempt } : {}) });
+        throw new BlockedError(blockedMessage(verdict), {
+          instance: profile.name,
+          next: attemptNext(verdict, attempt),
+          analysis: analysisOutput(verdict, target),
+          ...(attempt ? { attempt } : {}),
+        });
       }
       try {
         resetAttempts(ctx.home, attemptKey(profile.name, ctx.args[0]), ctx.deps.now());
@@ -1553,9 +1836,18 @@ const COMMANDS: readonly Command[] = [
       // Write-ahead: the started line exists before anything is sent (SEC-R-05).
       const runId = newRunId();
       const historyWarnings: string[] = [];
-      const historyFile = values["no-history"] ? undefined : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
+      const historyFile = values["no-history"]
+        ? undefined
+        : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
       const trailer = attributionTrailer(packageVersion(), runId, values.reason, values.ticket);
-      const result = await runScript(profile, script, { ...options, hooks, trailer, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+      const result = await runScript(profile, script, {
+        ...options,
+        hooks,
+        trailer,
+        fetchImpl: ctx.deps.fetchImpl,
+        ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
+        ...authBackoff(ctx),
+      });
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
       const returned = result.result !== undefined;
@@ -1569,7 +1861,9 @@ const COMMANDS: readonly Command[] = [
         command: "run",
         ...answer,
         ...(capped ? { resultCapped: { ...capped, limit: resultLimit } } : {}),
-        ...(showSecrets ? {} : { ...(returned ? { result: redacted.result } : {}), logs: redacted.logs, ...(redacted.redactions ? { redactions: redacted.redactions } : {}) }),
+        ...(showSecrets
+          ? {}
+          : { ...(returned ? { result: redacted.result } : {}), logs: redacted.logs, ...(redacted.redactions ? { redactions: redacted.redactions } : {}) }),
         ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),
@@ -1624,7 +1918,9 @@ const COMMANDS: readonly Command[] = [
 
 function commandHelp(command: Command): string {
   const own = Object.values(command.ownOptions ?? {}).map(({ help }) => help);
-  const lines = [...own, ...[...command.options, ...COMMON_OPTIONS].flatMap((name) => (OPTION_HELP[name] ? [OPTION_HELP[name]] : []))].map((help) => `  ${help[0].padEnd(24)}${help[1]}`);
+  const lines = [...own, ...[...command.options, ...COMMON_OPTIONS].flatMap((name) => (OPTION_HELP[name] ? [OPTION_HELP[name]] : []))].map(
+    (help) => `  ${help[0].padEnd(24)}${help[1]}`,
+  );
   return `Usage: ai-4-snow ${command.usage}\n\n${command.summary}\n\nOptions:\n${lines.join("\n")}\n`;
 }
 
@@ -1639,7 +1935,12 @@ function ownOptions(command: Command): Record<string, { type: "string" | "boolea
 /** Strict parsing of the command's own options and positionals. */
 function parseCommand(command: Command, argv: string[]): { values: Values; args: string[] } {
   try {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: true, options: { ...pick([...command.options, ...COMMON_OPTIONS]), ...ownOptions(command) } });
+    const { values, positionals } = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: { ...pick([...command.options, ...COMMON_OPTIONS]), ...ownOptions(command) },
+    });
     if (!values.help && positionals.length > command.maxArgs) {
       throw new UsageError(`unexpected argument "${positionals[command.maxArgs]}"; usage: ai-4-snow ${command.usage}`, `ai-4-snow ${command.name} --help`);
     }
@@ -1677,8 +1978,13 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "path", "table", "page", "pages", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS], history: ["list", "show", "purge"], agent: ["install", "uninstall", "recipe"] };
-  if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = name === "kb" && args[0] === "pages" && args[1] === "build" ? "kb pages build" : `${name} ${args[0]}`;
+  const SUBCOMMANDS: Record<string, string[]> = {
+    kb: ["status", "path", "table", "page", "pages", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS],
+    history: ["list", "show", "purge"],
+    agent: ["install", "uninstall", "recipe"],
+  };
+  if (SUBCOMMANDS[name]?.includes(args[0] ?? ""))
+    called.command = name === "kb" && args[0] === "pages" && args[1] === "build" ? "kb pages build" : `${name} ${args[0]}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);
     if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");
@@ -1688,7 +1994,10 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
   if (command.name !== "migrate") {
     const legacy = legacyEntries({ deps });
     if (legacy.length) {
-      write(io.stderr, `ai-4-snow: warning: files of the old layout found (${legacy.map((e) => e.item).join(", ")}); they are not used until you run: ai-4-snow migrate\n`);
+      write(
+        io.stderr,
+        `ai-4-snow: warning: files of the old layout found (${legacy.map((e) => e.item).join(", ")}); they are not used until you run: ai-4-snow migrate\n`,
+      );
     }
   }
   const progress = values.quiet ? () => undefined : stderr.progress;

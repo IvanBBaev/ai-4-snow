@@ -10,8 +10,7 @@ const scopesOf = (script) => {
 };
 
 // Every binding as `kind name@scope: definition kinds`, for compact assertions.
-const table = (scopes) =>
-  scopes.bindings.map((b) => `${b.kind} ${b.name}@${b.scope.kind}: ${b.definitions.map((d) => d.kind).join(",")}`);
+const table = (scopes) => scopes.bindings.map((b) => `${b.kind} ${b.name}@${b.scope.kind}: ${b.definitions.map((d) => d.kind).join(",")}`);
 
 const bindingNamed = (scopes, name) => {
   const found = scopes.bindings.filter((b) => b.name === name);
@@ -66,7 +65,10 @@ test("binding table: catch parameters and named function expressions get their o
   const e = bindingNamed(scopes, "e");
   assert.equal(e.kind, "catch");
   assert.equal(e.scope.kind, "catch");
-  assert.deepEqual(e.definitions.map((d) => d.kind), ["catch"]);
+  assert.deepEqual(
+    e.definitions.map((d) => d.kind),
+    ["catch"],
+  );
   assert.equal(e.references.length, 2);
   const inner = bindingNamed(scopes, "inner");
   assert.equal(inner.scope.kind, "function");
@@ -98,7 +100,10 @@ test("binding table: property keys and labels are not references", () => {
     outer: for (;;) { break outer; }
   `);
   assert.equal(bindingNamed(scopes, "a").references.length, 2);
-  assert.deepEqual(scopes.unresolved.map((id) => id.name), []);
+  assert.deepEqual(
+    scopes.unresolved.map((id) => id.name),
+    [],
+  );
 });
 
 test("binding table: definitions record every kind of write", () => {
@@ -116,8 +121,14 @@ test("binding table: definitions record every kind of write", () => {
     bindingNamed(scopes, "s").definitions.map((d) => d.kind),
     ["init", "compound", "assign", "update", "pattern"],
   );
-  assert.deepEqual(bindingNamed(scopes, "k").definitions.map((d) => d.kind), ["iterate"]);
-  assert.deepEqual(bindingNamed(scopes, "q").definitions.map((d) => d.kind), ["pattern"]);
+  assert.deepEqual(
+    bindingNamed(scopes, "k").definitions.map((d) => d.kind),
+    ["iterate"],
+  );
+  assert.deepEqual(
+    bindingNamed(scopes, "q").definitions.map((d) => d.kind),
+    ["pattern"],
+  );
 });
 
 test("isConstant: one write by declaration or assignment", () => {

@@ -180,7 +180,10 @@ export function lineDiff(before: string, after: string, context = 2): string {
     const table = new Uint32Array((midA.length + 1) * width);
     for (let i = midA.length - 1; i >= 0; i--) {
       for (let j = midB.length - 1; j >= 0; j--) {
-        table[i * width + j] = midA[i] === midB[j] ? (table[(i + 1) * width + j + 1] as number) + 1 : Math.max(table[(i + 1) * width + j] as number, table[i * width + j + 1] as number);
+        table[i * width + j] =
+          midA[i] === midB[j]
+            ? (table[(i + 1) * width + j + 1] as number) + 1
+            : Math.max(table[(i + 1) * width + j] as number, table[i * width + j + 1] as number);
       }
     }
     let i = 0;
@@ -212,7 +215,10 @@ export function lineDiff(before: string, after: string, context = 2): string {
     const slice = ops.slice(from, to);
     const oldCount = slice.filter(([op]) => op !== "+").length;
     const newCount = slice.filter(([op]) => op !== "-").length;
-    hunks.push(`@@ -${oldCount ? oldStart + 1 : oldStart},${oldCount} +${newCount ? newStart + 1 : newStart},${newCount} @@`, ...slice.map(([op, line]) => op + line));
+    hunks.push(
+      `@@ -${oldCount ? oldStart + 1 : oldStart},${oldCount} +${newCount ? newStart + 1 : newStart},${newCount} @@`,
+      ...slice.map(([op, line]) => op + line),
+    );
     k = last + 1;
   }
   return hunks.length ? `${hunks.join("\n")}\n` : "";
@@ -259,7 +265,8 @@ export function defaultTargets(scope: InstallScope, root: string): AgentTarget[]
 function parseTargets(names: string[], scope: InstallScope): AgentTarget[] {
   const targets = names.flatMap((name) => name.split(",")).filter(Boolean);
   for (const name of targets) {
-    if (!(AGENT_TARGETS as readonly string[]).includes(name)) throw new UsageError(`unknown target "${name}" (known: ${AGENT_TARGETS.join(", ")})`, "ai-4-snow agent --help");
+    if (!(AGENT_TARGETS as readonly string[]).includes(name))
+      throw new UsageError(`unknown target "${name}" (known: ${AGENT_TARGETS.join(", ")})`, "ai-4-snow agent --help");
     if (name === "agents-md" && scope === "user") throw new UsageError("agents-md is a project target", "ai-4-snow agent install agents-md --project <dir>");
   }
   return [...new Set(targets as AgentTarget[])];
@@ -283,7 +290,14 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
       const file = path.join(root, "AGENTS.md");
       const before = readText(file);
       const next = withBlock(before ?? "", version);
-      planned.push({ target, path: file, action: before === undefined ? "create" : before === next.text ? "unchanged" : "update", ...(before !== undefined ? { before } : {}), after: next.text, sha256: next.sha256 });
+      planned.push({
+        target,
+        path: file,
+        action: before === undefined ? "create" : before === next.text ? "unchanged" : "update",
+        ...(before !== undefined ? { before } : {}),
+        after: next.text,
+        sha256: next.sha256,
+      });
       continue;
     }
     const dir = skillDir(scope, root, target);
@@ -293,7 +307,14 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
       if (before !== undefined && !inspectFile(before)) {
         throw new ConfigError(`${file} exists and was not written by ai-4-snow; nothing was changed`, "move it away, then run agent install again");
       }
-      planned.push({ target, path: file, action: before === undefined ? "create" : before === text ? "unchanged" : "update", ...(before !== undefined ? { before } : {}), after: text, sha256: hash });
+      planned.push({
+        target,
+        path: file,
+        action: before === undefined ? "create" : before === text ? "unchanged" : "update",
+        ...(before !== undefined ? { before } : {}),
+        after: text,
+        sha256: hash,
+      });
     }
     // Files of an older version that the package no longer has.
     for (const rel of markdownFiles(dir)) {
@@ -364,7 +385,8 @@ export function agentCommand(request: AgentRequest): AgentOutput {
   let root: string;
   if (scope === "project") {
     root = path.resolve(request.cwd, request.project as string);
-    if (!existsSync(root) || !statSync(root).isDirectory()) throw new InputError(`the project folder ${root} does not exist`, "pass an existing folder to --project");
+    if (!existsSync(root) || !statSync(root).isDirectory())
+      throw new InputError(`the project folder ${root} does not exist`, "pass an existing folder to --project");
   } else {
     root = userHome(request.env, request.platform);
   }

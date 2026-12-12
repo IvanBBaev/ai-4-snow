@@ -151,7 +151,8 @@ export function renderScriptsPage(result, script) {
     lines.push(`Script compilation error: ${result.compileError.message} (null.null.script; line ${result.compileError.line})`, ...script.split("\n"));
   } else {
     lines.push(...result.lines);
-    if (result.error) lines.push(`Evaluator: org.mozilla.javascript.EcmaError: ${result.error.message}${result.error.line ? ` (script; line ${result.error.line})` : ""}`);
+    if (result.error)
+      lines.push(`Evaluator: org.mozilla.javascript.EcmaError: ${result.error.message}${result.error.line ? ` (script; line ${result.error.line})` : ""}`);
     if (result.timedOut) lines.push("Evaluator: script execution stopped by the fake-glide time limit");
   }
   const pre = lines.map((line) => escapeHtml(line).replace(/\r?\n/g, "<BR/>")).join("<BR/>");

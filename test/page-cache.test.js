@@ -138,10 +138,16 @@ test("kb pages build renders the core tables' pages (--all: every table) and ski
   await kb(env, "table", "task");
   const built = await kb(env, "pages", "build");
   assert.equal(built.exit, 0);
-  assert.deepEqual({ set: built.json.set, tables: built.json.tables, rendered: built.json.rendered, cached: built.json.cached, oversized: built.json.oversized }, { set: "core", tables: core.length, rendered: core.length - 1, cached: 1, oversized: 0 });
+  assert.deepEqual(
+    { set: built.json.set, tables: built.json.tables, rendered: built.json.rendered, cached: built.json.cached, oversized: built.json.oversized },
+    { set: "core", tables: core.length, rendered: core.length - 1, cached: 1, oversized: 0 },
+  );
   assert.equal(built.json.dir, (await kb(env, "path")).json.pages);
   const all = await kb(env, "pages", "build", "--all");
-  assert.deepEqual({ tables: all.json.tables, rendered: all.json.rendered, cached: all.json.cached }, { tables: names.length, rendered: names.length - core.length, cached: core.length });
+  assert.deepEqual(
+    { tables: all.json.tables, rendered: all.json.rendered, cached: all.json.cached },
+    { tables: names.length, rendered: names.length - core.length, cached: core.length },
+  );
   assert.equal(all.json.pages + all.json.entryPages.pages, Object.keys(readManifest(all.json.dir).pages).length);
   assert.equal((await kb(env, "pages", "build", "--all")).json.rendered, 0);
 });
@@ -149,8 +155,26 @@ test("kb pages build renders the core tables' pages (--all: every table) and ski
 test("a card over its hard token cap is still shown, never cached, and counted by kb pages build", () => {
   const home = tempDir("ai4snow-cache-");
   const info = { instanceName: "big1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" };
-  const fields = Array.from({ length: 1200 }, (_, i) => ["u_wide", `u_field_${String(i).padStart(4, "0")}`, `Field ${i}`, "string", "", "40", "0", "0", "1", "0", "global"]);
-  writeKnowledge("big", "big1.service-now.com", plausible({ info, warnings: [], datasets: { tables: [["w", "u_wide", "Wide", "", "global", "0"]], fields } }), 1, home);
+  const fields = Array.from({ length: 1200 }, (_, i) => [
+    "u_wide",
+    `u_field_${String(i).padStart(4, "0")}`,
+    `Field ${i}`,
+    "string",
+    "",
+    "40",
+    "0",
+    "0",
+    "1",
+    "0",
+    "global",
+  ]);
+  writeKnowledge(
+    "big",
+    "big1.service-now.com",
+    plausible({ info, warnings: [], datasets: { tables: [["w", "u_wide", "Wide", "", "global", "0"]], fields } }),
+    1,
+    home,
+  );
   const build = currentBuild("big", home);
   const source = { instance: "big", home, build, context: pageContext(readMeta("big", home, build)) };
   for (let i = 0; i < 2; i++) {
@@ -167,7 +191,19 @@ test("a card over its hard token cap is still shown, never cached, and counted b
 // --- B-802 (KNW-13): a new build starts from the previous build's pages ---
 
 const CHAIN_INFO = { instanceName: "acme1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" };
-const field = (table, name, extra = {}) => [table, name, extra.label ?? name, extra.type ?? "string", extra.ref ?? "", "40", extra.mandatory ?? "0", "0", "1", "0", "global"];
+const field = (table, name, extra = {}) => [
+  table,
+  name,
+  extra.label ?? name,
+  extra.type ?? "string",
+  extra.ref ?? "",
+  "40",
+  extra.mandatory ?? "0",
+  "0",
+  "1",
+  "0",
+  "global",
+];
 const CHAIN = {
   scopes: [["s1", "x_acme", "Acme", "1.0", "Acme", "sys_app", "es_latest", "1"]],
   tables: [
@@ -188,7 +224,11 @@ const CHAIN = {
     field("x_acme_wo_order", "x_acme_site"),
     field("sys_user", "user_name"),
   ],
-  choices: [["task", "state", "1", "Open", "1"], ["task", "state", "3", "Closed", "3"], ["incident", "category", "network", "Network", "1"]],
+  choices: [
+    ["task", "state", "1", "Open", "1"],
+    ["task", "state", "3", "Closed", "3"],
+    ["incident", "category", "network", "Network", "1"],
+  ],
   business_rules: [
     ["b1", "incident", "Set caller", "before", "100", "1", "1", "1", "0", "0", "global", "0", "", "2026-01-01 00:00:00"],
     ["b2", "task", "Task audit", "after", "200", "1", "0", "1", "0", "0", "global", "0", "", "2026-01-01 00:00:00"],
@@ -267,5 +307,8 @@ test("carried pages equal fresh renders whatever changed; a script edit alone re
     assert.ok(carried.rendered.length > 0, name);
   }
   assert.deepEqual(carryChange((d) => d.business_rules.forEach((r) => (r[13] = "2026-03-01 00:00:00"))).carried.rendered, []);
-  assert.deepEqual(carryChange(changes.gone).carried.dropped.filter((id) => id.startsWith("tables/problem")), ["tables/problem", "tables/problem.fields"]);
+  assert.deepEqual(
+    carryChange(changes.gone).carried.dropped.filter((id) => id.startsWith("tables/problem")),
+    ["tables/problem", "tables/problem.fields"],
+  );
 });

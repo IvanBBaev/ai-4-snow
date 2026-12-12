@@ -4,7 +4,8 @@ import { causeCodes, probe, runScript } from "../build/runner.js";
 import { fakeFetch, nonceOf, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 
 const profile = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
-const FORM = '<form><textarea name="script"></textarea><input type="hidden" name="sysparm_ck" value="tok123"><input type="checkbox" name="record_for_rollback"></form>';
+const FORM =
+  '<form><textarea name="script"></textarea><input type="hidden" name="sysparm_ck" value="tok123"><input type="checkbox" name="record_for_rollback"></form>';
 
 /** A fake instance: records requests and answers by method + page. */
 function fakeInstance(answers) {
@@ -33,7 +34,10 @@ test("runs a script: login, form, post, parse, logout", async () => {
   assert.equal(result.ok, true);
   assert.deepEqual(result.result, { n: 3 });
   assert.deepEqual(result.logs, ["hi"]);
-  assert.deepEqual(calls.map((c) => `${c.method} ${c.page}`), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"]);
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.page}`),
+    ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"],
+  );
   assert.equal(calls[0].body.get("user_name"), "admin");
   assert.equal(calls[1].cookie, "JSESSIONID=abc");
   const post = calls[2].body;
@@ -91,7 +95,10 @@ test("the run returns the live identity of the meta marker next to the build (B-
   const { fetchImpl } = fakeInstance({
     "POST login.do": LOGIN_OK,
     "GET sys.scripts.do": { body: FORM },
-    "POST sys.scripts.do": scriptOutput((markers) => [`${markers.result}1`, `${markers.meta}${JSON.stringify({ build: "glide-b", instanceName: "acme_dev", instanceId: "abc", capture: {} })}`]),
+    "POST sys.scripts.do": scriptOutput((markers) => [
+      `${markers.result}1`,
+      `${markers.meta}${JSON.stringify({ build: "glide-b", instanceName: "acme_dev", instanceId: "abc", capture: {} })}`,
+    ]),
   });
   const result = await runScript(profile, "return 1;", { fetchImpl });
   assert.equal(result.build, "glide-b");
@@ -130,7 +137,11 @@ test("a CSRF rejection says the script did not run", async () => {
 });
 
 test("a network error is a transport failure", async () => {
-  const result = await runScript(profile, "return 1;", { fetchImpl: async () => { throw new Error("ECONNRESET"); } });
+  const result = await runScript(profile, "return 1;", {
+    fetchImpl: async () => {
+      throw new Error("ECONNRESET");
+    },
+  });
   assert.equal(result.failure, "transport");
   assert.equal(result.ran, "no");
   assert.equal(result.message, "ECONNRESET during login; the script did not run");
@@ -185,7 +196,7 @@ const PHASE_TABLE = [
 const PHASE_KEY = { login: "POST login.do", form: "GET sys.scripts.do", post: "POST sys.scripts.do" };
 
 for (const [phase, answer, failure, ran] of PHASE_TABLE) {
-  const label = typeof answer === "function" ? answer.toString().includes("abort") ? "hang" : "throw" : `HTTP ${answer.status}`;
+  const label = typeof answer === "function" ? (answer.toString().includes("abort") ? "hang" : "throw") : `HTTP ${answer.status}`;
   test(`phase ${phase} × ${label} → ${failure}, ran ${ran}`, async () => {
     const answers = scriptsBackground(scriptResult(1), { [PHASE_KEY[phase]]: answer });
     const result = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(answers).fetchImpl, timeoutMs: 50 });
@@ -253,15 +264,20 @@ test("a hung logout delays the result by at most the logout deadline", async () 
 });
 
 test("an external interrupt: failure interrupted, ran by phase, logout, no cancel", async () => {
-  for (const [key, ran] of [["POST sys.scripts.do", "unknown"], ["GET sys.scripts.do", "no"]]) {
+  for (const [key, ran] of [
+    ["POST sys.scripts.do", "unknown"],
+    ["GET sys.scripts.do", "no"],
+  ]) {
     const interrupt = new AbortController();
-    const instance = fakeFetch(scriptsBackground(scriptResult(1), {
-      [key]: (call) => {
-        setTimeout(() => interrupt.abort(), 10);
-        return hangUntilAbort(call);
-      },
-      "GET cancel_my_transaction.do": { body: "" },
-    }));
+    const instance = fakeFetch(
+      scriptsBackground(scriptResult(1), {
+        [key]: (call) => {
+          setTimeout(() => interrupt.abort(), 10);
+          return hangUntilAbort(call);
+        },
+        "GET cancel_my_transaction.do": { body: "" },
+      }),
+    );
     const result = await runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, signal: interrupt.signal });
     assert.deepEqual([result.failure, result.ran], ["interrupted", ran], key);
     assert.equal(instance.log().at(-1), "GET logout.do");

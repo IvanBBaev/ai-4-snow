@@ -105,7 +105,7 @@ export class FileWriter {
     this.pending = 0;
     this.digest.update(bytes);
     this.bytes += bytes.length;
-    for (let at = 0; at < bytes.length; ) at += writeSync(this.fd, bytes, at);
+    for (let at = 0; at < bytes.length;) at += writeSync(this.fd, bytes, at);
   }
 
   close(): void {

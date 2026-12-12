@@ -433,14 +433,26 @@ function tableModel(kb: Knowledge, name: string): TableModel | undefined {
   const descendants = tree.length ? countBelow(name, new Set([name])) : 0;
 
   const logic = logicVariants(kb, chain);
-  const joins = table.kind === "view" ? [...(kb.views.get(name) ?? [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0) || byCodePoint(a.prefix ?? "", b.prefix ?? "")) : [];
+  const joins =
+    table.kind === "view"
+      ? [...(kb.views.get(name) ?? [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0) || byCodePoint(a.prefix ?? "", b.prefix ?? ""))
+      : [];
 
   // Source sets (§6.3): what each page shows, in a canonical order.
-  const choiceSet = withChoices.map((f) => ({ field: f.signature.name, note: choiceNote(chain, name, f), values: (f.choices?.values ?? []).map((c) => [c.value ?? "", c.label ?? ""]) }));
+  const choiceSet = withChoices.map((f) => ({
+    field: f.signature.name,
+    note: choiceNote(chain, name, f),
+    values: (f.choices?.values ?? []).map((c) => [c.value ?? "", c.label ?? ""]),
+  }));
   const code = logicRows(kb, chain);
   const domainIds = [...new Set([...code.brs, ...code.cs, ...code.ua].map((r) => r.domain ?? "").filter(Boolean))].sort(byCodePoint);
   // A script edit only moves sys_updated_on, which no page shows.
-  const logicSet = { brs: code.brs.map(withoutUpdated), cs: code.cs.map(withoutUpdated), ua: code.ua.map(withoutUpdated), domains: domainIds.map((id) => [id, domainLabel(kb.domains, id)]) };
+  const logicSet = {
+    brs: code.brs.map(withoutUpdated),
+    cs: code.cs.map(withoutUpdated),
+    ua: code.ua.map(withoutUpdated),
+    domains: domainIds.map((id) => [id, domainLabel(kb.domains, id)]),
+  };
   const parts: TableSources["parts"] = {};
   if (own.length || overridden.length) {
     parts.fields = {
@@ -468,7 +480,24 @@ function tableModel(kb: Knowledge, name: string): TableModel | undefined {
     // A part's page count and file names show on the card.
     parts: Object.fromEntries(Object.entries(parts).map(([part, source]) => [part, sourceHash(source, TABLE_PART_TEMPLATE)])),
   };
-  return { table, chain, scope, fields, own, overridden, overridesByField, withChoices, splitChoices, incoming, kids, tree, descendants, logic, joins, sources: { card, parts } };
+  return {
+    table,
+    chain,
+    scope,
+    fields,
+    own,
+    overridden,
+    overridesByField,
+    withChoices,
+    splitChoices,
+    incoming,
+    kids,
+    tree,
+    descendants,
+    logic,
+    joins,
+    sources: { card, parts },
+  };
 }
 
 /** The source_hash of a table's card (§6.3) without rendering it; undefined when the table is not in the knowledge. */
@@ -484,13 +513,19 @@ export function cardSourceHash(kb: Knowledge, name: string): string | undefined 
 export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
   const model = tableModel(kb, name);
   if (!model) return undefined;
-  const { table, chain, scope, fields, own, overridden, overridesByField, withChoices, splitChoices, incoming, kids, tree, descendants, joins, sources } = model;
+  const { table, chain, scope, fields, own, overridden, overridesByField, withChoices, splitChoices, incoming, kids, tree, descendants, joins, sources } =
+    model;
   const base = fileBase(name);
   const file = (part?: Part): string => pageFileName(base, part);
   const fileOf = (t: string, part: Part): string => pageFileName(fileBase(t), part);
   const parts: TablePartPage[] = [];
   const addParts = (part: TablePart, title: string, sections: Section[], maxRows?: number): void => {
-    const bodies = paginate((n, total) => `# ${name} — ${title}${total > 1 ? ` (part ${n} of ${total})` : ""}\ncard: ${file()}`, sections, PART_BUDGET, maxRows);
+    const bodies = paginate(
+      (n, total) => `# ${name} — ${title}${total > 1 ? ` (part ${n} of ${total})` : ""}\ncard: ${file()}`,
+      sections,
+      PART_BUDGET,
+      maxRows,
+    );
     bodies.forEach((body, i) => parts.push({ part, n: i + 1, total: bodies.length, body }));
   };
 
@@ -499,9 +534,19 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     const sections: Section[] = [];
     if (own.length) {
       sections.push({
-        head: [`## Own fields (${own.length})`, "", "| field | label | type | reference | max | flags | scope | overridden on |", "|---|---|---|---|---|---|---|---|"],
+        head: [
+          `## Own fields (${own.length})`,
+          "",
+          "| field | label | type | reference | max | flags | scope | overridden on |",
+          "|---|---|---|---|---|---|---|---|",
+        ],
         lines: own.map(({ row }) => {
-          const flags = [isTrue(row.mandatory) ? "mandatory" : "", isTrue(row.read_only) ? "read-only" : "", isTrue(row.display) ? "display" : "", row.active === "false" ? "inactive" : ""].filter(Boolean);
+          const flags = [
+            isTrue(row.mandatory) ? "mandatory" : "",
+            isTrue(row.read_only) ? "read-only" : "",
+            isTrue(row.display) ? "display" : "",
+            row.active === "false" ? "inactive" : "",
+          ].filter(Boolean);
           const on = (overridesByField.get(row.field ?? "") ?? []).sort(byCodePoint);
           const below = on.length > 10 ? `${on.slice(0, 10).map(ident).join(", ")}, +${on.length - 10}` : on.map(ident).join(", ");
           return `| ${ident(row.field ?? "")} | ${sanitize(row.label ?? "", PART_TEXT_MAX)} | ${ident(row.type ?? "")} | ${row.reference ? ident(row.reference) : ""} | ${sanitize(row.max_length ?? "")} | ${flags.join(" ")} | ${sanitize(row.scope || "global")} | ${below} |`;
@@ -509,7 +554,10 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       });
     }
     if (overridden.length) {
-      sections.push({ head: [`## Overrides on inherited fields (${overridden.length})`, ""], lines: overridden.map((f) => `- ${ident(f.signature.name)} (from ${ident(f.owner)}): ${overrideText(f.overrides, PART_TEXT_MAX)}`) });
+      sections.push({
+        head: [`## Overrides on inherited fields (${overridden.length})`, ""],
+        lines: overridden.map((f) => `- ${ident(f.signature.name)} (from ${ident(f.owner)}): ${overrideText(f.overrides, PART_TEXT_MAX)}`),
+      });
     }
     addParts("fields", "fields", sections, FIELD_ROWS);
   }
@@ -575,12 +623,15 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     const active = brs.filter((r) => isTrue(r.active));
     const order = (r: Row): number => Number(r.order) || 0;
     const byOrder = (a: Row, b: Row): number => order(a) - order(b) || byCodePoint(a.name ?? "", b.name ?? "") || byCodePoint(a.sys_id ?? "", b.sys_id ?? "");
-    const brLine = (r: Row): string => `${sanitize(r.when ?? "").padEnd(7)} ${String(order(r)).padStart(5)}  ${sanitize(r.name ?? "", PART_TEXT_MAX)}${tableNote(r.table)} · ${sanitize(r.sys_id ?? "")}`;
+    const brLine = (r: Row): string =>
+      `${sanitize(r.when ?? "").padEnd(7)} ${String(order(r)).padStart(5)}  ${sanitize(r.name ?? "", PART_TEXT_MAX)}${tableNote(r.table)} · ${sanitize(r.sys_id ?? "")}`;
     const brLines = (r: Row): string[] => withOverrides(r, brLine);
     const sameOrder = (rows: Row[]): string[] => {
       const groups = new Map<number, Row[]>();
       for (const r of rows) groups.set(order(r), [...(groups.get(order(r)) ?? []), r]);
-      return [...groups].filter(([, g]) => g.length > 1).map(([o, g]) => `⚠ same order ${o}: ${g.map((r) => sanitize(r.name ?? "")).join(", ")} — execution sequence not guaranteed`);
+      return [...groups]
+        .filter(([, g]) => g.length > 1)
+        .map(([o, g]) => `⚠ same order ${o}: ${g.map((r) => sanitize(r.name ?? "")).join(", ")} — execution sequence not guaranteed`);
     };
     for (const op of ["insert", "update", "delete"] as const) {
       const rules = active.filter((r) => isTrue(r[op]));
@@ -612,12 +663,17 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     if (display.length) sections.push({ head: ["## display (active business rules by order)"], lines: display.flatMap(brLines) });
     const inactive = brs.filter((r) => !isTrue(r.active)).sort(byOrder);
     if (inactive.length) sections.push({ head: [`## Inactive business rules (${inactive.length})`], lines: inactive.flatMap(brLines) });
-    const sortedBy = (rows: Row[], key: (r: Row) => string): Row[] => [...rows].sort((a, b) => byCodePoint(key(a), key(b)) || byCodePoint(a.sys_id ?? "", b.sys_id ?? ""));
+    const sortedBy = (rows: Row[], key: (r: Row) => string): Row[] =>
+      [...rows].sort((a, b) => byCodePoint(key(a), key(b)) || byCodePoint(a.sys_id ?? "", b.sys_id ?? ""));
     if (cs.length) {
       sections.push({
         head: [`## Client scripts (${cs.length})`],
         lines: sortedBy(cs, (r) => `${r.type}\u0000${r.name}`).flatMap((r) =>
-          withOverrides(r, (x) => `- ${sanitize(x.type ?? "")}${x.field ? `(${ident(x.field)})` : ""} ${sanitize(x.name ?? "", PART_TEXT_MAX)}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`),
+          withOverrides(
+            r,
+            (x) =>
+              `- ${sanitize(x.type ?? "")}${x.field ? `(${ident(x.field)})` : ""} ${sanitize(x.name ?? "", PART_TEXT_MAX)}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`,
+          ),
         ),
       });
     }
@@ -625,7 +681,11 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       sections.push({
         head: [`## UI actions (${ua.length})`],
         lines: sortedBy(ua, (r) => r.name ?? "").flatMap((r) =>
-          withOverrides(r, (x) => `- ${sanitize(x.name ?? "", PART_TEXT_MAX)}${x.action_name ? ` [${sanitize(x.action_name, PART_TEXT_MAX)}]` : ""}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`),
+          withOverrides(
+            r,
+            (x) =>
+              `- ${sanitize(x.name ?? "", PART_TEXT_MAX)}${x.action_name ? ` [${sanitize(x.action_name, PART_TEXT_MAX)}]` : ""}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`,
+          ),
         ),
       });
     }
@@ -658,24 +718,36 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     ];
     lines.push(header.join(" · "));
     const custom = own.filter((f) => /^(u|x)_/.test(f.signature.name)).length;
-    const extra = [custom ? `custom fields here: ${custom} (u_*, x_*)` : "", overridden.length ? `overrides on inherited fields: ${overridden.length}` : ""].filter(Boolean);
+    const extra = [
+      custom ? `custom fields here: ${custom} (u_*, x_*)` : "",
+      overridden.length ? `overrides on inherited fields: ${overridden.length}` : "",
+    ].filter(Boolean);
     if (extra.length) lines.push(extra.join(" · "));
     lines.push(...kindLines);
     if (kids.length) {
       const shown = kids.slice(0, CHILDREN).map(ident);
-      lines.push(kids.length > CHILDREN ? `children (first ${CHILDREN} of ${kids.length}; tree: ${partFiles("children")}): ${shown.join(", ")}, +${kids.length - CHILDREN}` : `children: ${shown.join(", ")}`);
+      lines.push(
+        kids.length > CHILDREN
+          ? `children (first ${CHILDREN} of ${kids.length}; tree: ${partFiles("children")}): ${shown.join(", ")}, +${kids.length - CHILDREN}`
+          : `children: ${shown.join(", ")}`,
+      );
     }
 
     if (joins.length) {
       lines.push("", "## Joined tables", "| prefix | table | order | left join | where |", "|---|---|---|---|---|");
-      for (const j of joins) lines.push(`| ${sanitize(j.prefix ?? "")} | ${ident(j.table ?? "")} | ${sanitize(j.order ?? "")} | ${isTrue(j.left_join) ? "yes" : "no"} | ${sanitize(j.where_clause ?? "")} |`);
+      for (const j of joins)
+        lines.push(
+          `| ${sanitize(j.prefix ?? "")} | ${ident(j.table ?? "")} | ${sanitize(j.order ?? "")} | ${isTrue(j.left_join) ? "yes" : "no"} | ${sanitize(j.where_clause ?? "")} |`,
+        );
     }
 
     // T1: the dense signature of every field.
     const inherited = chain.slice(1).filter((t) => fields.some((f) => f.owner === t));
     const inheritedCount = fields.length - own.length;
     lines.push("", `## Fields (own ${own.length} · inherited ${inheritedCount}${inherited.length ? ` from ${inherited.map(ident).join(", ")}` : ""})`);
-    lines.push("Legend: `→t` reference to t · `:type` (string omitted) · `[n]` choice with n values · `*` mandatory · `!` read-only · `^` display · `~` inactive · `(o)` dictionary override applies on this table");
+    lines.push(
+      "Legend: `→t` reference to t · `:type` (string omitted) · `[n]` choice with n values · `*` mandatory · `!` read-only · `^` display · `~` inactive · `(o)` dictionary override applies on this table",
+    );
     for (const owner of chain) {
       const entries = fields.filter((f) => f.owner === owner);
       if (!entries.length) continue;
@@ -685,15 +757,26 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
         const more = entries.length - kept.length;
         lines.push(...wrapItems(prefix, [...kept.map((f) => formatSignature(f.signature)), ...(more ? [`+${more} more → ${fileOf(owner, "fields")}`] : [])]));
       } else {
-        lines.push(...wrapItems(prefix, entries.map((f) => formatSignature(f.signature))));
+        lines.push(
+          ...wrapItems(
+            prefix,
+            entries.map((f) => formatSignature(f.signature)),
+          ),
+        );
       }
     }
-    const detail = [own.length ? `field detail (labels, types, lengths): ${partFiles("fields")}` : "", inherited.length ? `inherited detail: ${inherited.map((t) => fileOf(t, "fields")).join(", ")}` : ""].filter(Boolean);
+    const detail = [
+      own.length ? `field detail (labels, types, lengths): ${partFiles("fields")}` : "",
+      inherited.length ? `inherited detail: ${inherited.map((t) => fileOf(t, "fields")).join(", ")}` : "",
+    ].filter(Boolean);
     if (detail.length) lines.push(detail.join(" · "));
 
     // B-311: the effective values that dictionary overrides set on inherited fields.
     if (overridden.length) {
-      lines.push("", `## Overrides${overridden.length > CARD_OVERRIDES ? ` (first ${CARD_OVERRIDES} of ${overridden.length}; all: ${partFiles("fields")})` : ""}`);
+      lines.push(
+        "",
+        `## Overrides${overridden.length > CARD_OVERRIDES ? ` (first ${CARD_OVERRIDES} of ${overridden.length}; all: ${partFiles("fields")})` : ""}`,
+      );
       for (const f of overridden.slice(0, CARD_OVERRIDES)) lines.push(`- ${ident(f.signature.name)}: ${overrideText(f.overrides, CARD_TEXT_MAX)}`);
     }
 
@@ -704,7 +787,9 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       for (const f of inline) {
         const values = f.choices?.values ?? [];
         const shown = choicePairs(values.slice(0, CHOICES_PER_FIELD), CARD_TEXT_MAX);
-        lines.push(`- ${ident(f.signature.name)}${choiceOn(f)}: ${shown.join(", ")}${values.length > CHOICES_PER_FIELD ? `, +${values.length - CHOICES_PER_FIELD} → ${file("choices")}` : ""}`);
+        lines.push(
+          `- ${ident(f.signature.name)}${choiceOn(f)}: ${shown.join(", ")}${values.length > CHOICES_PER_FIELD ? `, +${values.length - CHOICES_PER_FIELD} → ${file("choices")}` : ""}`,
+        );
       }
     }
 
@@ -714,7 +799,12 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       lines.push("", "## References");
       if (out.length) lines.push(`out (own): ${out.slice(0, REFS_OUT).join(", ")}${out.length > REFS_OUT ? `, +${out.length - REFS_OUT}` : ""}`);
       if (incoming.length > REFS_IN) {
-        lines.push(`in (top ${REFS_IN} of ${incoming.length}; all, by scope: ${partFiles("refs-in")}): ${ranked.slice(0, REFS_IN).map((r) => r.text).join(", ")}`);
+        lines.push(
+          `in (top ${REFS_IN} of ${incoming.length}; all, by scope: ${partFiles("refs-in")}): ${ranked
+            .slice(0, REFS_IN)
+            .map((r) => r.text)
+            .join(", ")}`,
+        );
       } else if (incoming.length) {
         lines.push(`in (${incoming.length}): ${ranked.map((r) => r.text).join(", ")}`);
       }
@@ -755,8 +845,21 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
           return `- BR ${sanitize(r.when ?? "")} ${sanitize(r.order ?? "")} ${sanitize(r.name ?? "")} [${ops}]${tableNote(r.table)}${isTrue(r.active) ? "" : " inactive"} · ${sanitize(r.sys_id ?? "")}`;
         };
         for (const r of brs) lines.push(...withOverrides(r, brLine));
-        for (const r of cs) lines.push(...withOverrides(r, (x) => `- client ${sanitize(x.type ?? "")}${x.field ? `(${ident(x.field)})` : ""} ${sanitize(x.name ?? "")}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`));
-        for (const r of ua) lines.push(...withOverrides(r, (x) => `- UI action ${sanitize(x.name ?? "")}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`));
+        for (const r of cs)
+          lines.push(
+            ...withOverrides(
+              r,
+              (x) =>
+                `- client ${sanitize(x.type ?? "")}${x.field ? `(${ident(x.field)})` : ""} ${sanitize(x.name ?? "")}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`,
+            ),
+          );
+        for (const r of ua)
+          lines.push(
+            ...withOverrides(
+              r,
+              (x) => `- UI action ${sanitize(x.name ?? "")}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`,
+            ),
+          );
       }
     }
 
@@ -784,10 +887,29 @@ export function renderTablePages(context: PageContext, kb: Knowledge, name: stri
   if (!card) return undefined;
   const base = fileBase(name);
   const names = TABLE_PARTS.filter((part) => card.parts.some((p) => p.part === part));
-  const pages = [renderPage(context, { type: "table", template: TABLE_TEMPLATE, id: `tables/${base}`, source: card.sources.card, body: card.body, scope: card.scope, parts: names })];
+  const pages = [
+    renderPage(context, {
+      type: "table",
+      template: TABLE_TEMPLATE,
+      id: `tables/${base}`,
+      source: card.sources.card,
+      body: card.body,
+      scope: card.scope,
+      parts: names,
+    }),
+  ];
   for (const p of card.parts) {
     const source = { part: p.part, n: p.n, source: card.sources.parts[p.part] };
-    pages.push(renderPage(context, { type: "table-part", template: TABLE_PART_TEMPLATE, id: `tables/${pageFileName(base, p.part, p.n).slice(0, -3)}`, source, body: p.body, scope: card.scope }));
+    pages.push(
+      renderPage(context, {
+        type: "table-part",
+        template: TABLE_PART_TEMPLATE,
+        id: `tables/${pageFileName(base, p.part, p.n).slice(0, -3)}`,
+        source,
+        body: p.body,
+        scope: card.scope,
+      }),
+    );
   }
   return pages;
 }

@@ -13,3 +13,6 @@ test/fixtures/.deny-list
 
 # Synthetic snapshots of `npm run bench` and scripts/gen-snapshot.mjs (generated, never committed)
 .bench/
+
+# Coverage report of npm run check (scripts/coverage.mjs)
+coverage/

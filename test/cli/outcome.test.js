@@ -57,7 +57,9 @@ test("--timeout accepts 1-3600 seconds and defaults to 110", async () => {
 test("a TLS failure exits 2 with a schema-valid cause; a plain network error has none", async () => {
   const tls = await run({
     "POST login.do": () => {
-      throw new TypeError("fetch failed", { cause: Object.assign(new Error("self-signed certificate in certificate chain"), { code: "SELF_SIGNED_CERT_IN_CHAIN" }) });
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("self-signed certificate in certificate chain"), { code: "SELF_SIGNED_CERT_IN_CHAIN" }),
+      });
     },
   });
   assert.equal(tls.exit, 2);

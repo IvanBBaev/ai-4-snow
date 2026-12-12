@@ -701,6 +701,42 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** OD-17; supersedes the B-606 storage rules (analysis/01 §4 rules 3 and 5) and the
   B-607 render rules for endpoints and conditions; B-216.
 
+### B-102 — Lint, format and coverage: tools and thresholds
+- **Status:** in effect
+- **Decision:**
+  - One tool set: ESLint 9 with typescript-eslint, type-aware on `src/**/*.ts` (project
+    service on `tsconfig.json`), and Prettier 3, as exact-pinned dev dependencies; no Biome.
+  - The rule set stays small: no unused variables (a leading `_` marks an intended one; caught
+    errors are exempt), no floating promises in `src/`, no `console` in `src/` outside
+    `output.ts`, and an unused `eslint-disable` comment is an error.
+  - Prettier's defaults with `printWidth: 160`, the closest to the existing long-line style,
+    over `**/*.{ts,js,mjs}` only. Markdown, JSON, golden files, fixtures, the analyzer corpus
+    and `kb-mini`, and `vendor/` are never formatted or linted.
+  - ESLint stays on 9.x while the Node floor is 22.12: ESLint 10 needs Node ^22.13, so
+    Dependabot ignores its major updates.
+  - Coverage is Node's built-in V8 coverage (`--experimental-test-coverage`, present on
+    22.12), not c8. `scripts/coverage.mjs` runs the suite once with an lcov reporter and fails
+    below 80 % lines over `src/`, below 90 % for `protocol.ts`, `page.ts`, `runner.ts` and
+    `config.ts`, or when no test loads a source file. It measures the compiled
+    `build/**/*.js`, one file per source: Node 22 does not apply its include filter to
+    source-mapped paths. Lines only; the branch targets of reviews/05 §2 are not gated yet.
+    Measured at the cut: 96.2 % (Node 22.12) to 97.9 % (22.22) overall, and 98–100 % for the
+    four modules.
+  - `npm run check` = typecheck, lint, format check, build and tests with coverage;
+    `npm test` stays the plain run.
+  - Wall-clock budgets in tests: under coverage (`NODE_V8_COVERAGE` set) an in-process budget
+    is multiplied by 3 (`test/support/timing.mjs`). The analyzer's cold runs spawn
+    uninstrumented children, so its 250 ms and 1 s budgets stay exact. `npm test` keeps every
+    budget exact.
+- **Reason:**
+  - "No floating promises" needs type information, which typescript-eslint has. ROADMAP 1.10
+    names ESLint and Prettier, and R-25 allows them as dev dependencies.
+  - Built-in coverage adds no dependency and runs on every CI leg. The CLI tests run in process
+    (`test/support/cli.mjs`), so c8's merge of child-process coverage is not needed.
+  - Coverage about doubles CPU-bound time: the B-309 core-set build takes 10.8 s plain and
+    22.7 s under coverage.
+- **Source:** B-102; QA-01, reviews/05 §2, ROADMAP 1.10, R-25.
+
 ---
 
 ## Owner decisions

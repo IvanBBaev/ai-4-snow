@@ -2,7 +2,25 @@
 // the command, the positionals, the options and the instance the call names.
 
 /** Options that take a value (src/cli.ts OPTIONS, plus planned ones). Any other option is a flag. */
-export const VALUE_OPTIONS = new Set(["instance", "scope", "timeout", "kb", "host", "user", "out", "max-stdout", "reason", "allow", "limit", "in", "kind", "max", "before", "ticket", "es"]);
+export const VALUE_OPTIONS = new Set([
+  "instance",
+  "scope",
+  "timeout",
+  "kb",
+  "host",
+  "user",
+  "out",
+  "max-stdout",
+  "reason",
+  "allow",
+  "limit",
+  "in",
+  "kind",
+  "max",
+  "before",
+  "ticket",
+  "es",
+]);
 const SHORT = { i: "instance", h: "help", v: "version" };
 
 /** Commands that sign in to an instance. */

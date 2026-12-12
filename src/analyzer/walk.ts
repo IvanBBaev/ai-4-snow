@@ -146,9 +146,7 @@ export function walk(program: Program, rules: readonly WalkRule[], options: Walk
   const scopeStack: Scope[] = [scopes.program];
   const loops: LoopFrame[] = [];
   const ancestors: AnyNode[] = [];
-  const fnStack: Array<{ node: FunctionNode | Program; scope: Scope; inReturn: boolean }> = [
-    { node: program, scope: scopes.program, inReturn: false },
-  ];
+  const fnStack: Array<{ node: FunctionNode | Program; scope: Scope; inReturn: boolean }> = [{ node: program, scope: scopes.program, inReturn: false }];
   let currentKey = "";
 
   const ctx: WalkContext = {

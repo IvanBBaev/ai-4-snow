@@ -183,7 +183,11 @@ export function preview(value: unknown, depth = 3): unknown {
   if (typeof value === "string") return value.length > PREVIEW_STRING ? `${value.slice(0, PREVIEW_STRING)}…` : value;
   if (value === null || typeof value !== "object" || depth === 0) return depth === 0 && value !== null && typeof value === "object" ? describe(value) : value;
   if (Array.isArray(value)) return value.slice(0, PREVIEW_ITEMS).map((item) => preview(item, depth - 1));
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, MAX_SHAPE_KEYS).map(([key, item]) => [key, preview(item, depth - 1)]));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .slice(0, MAX_SHAPE_KEYS)
+      .map(([key, item]) => [key, preview(item, depth - 1)]),
+  );
 }
 
 export interface ProbeOutput extends VerboseFields, FailureDetail {
@@ -387,12 +391,65 @@ export interface KbPagesBuildOutput {
   warnings?: string[];
 }
 
-export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | AgentOutput | RecipeOutput | KbPathOutput | KbPagesBuildOutput | DoctorOutput | ErrorEnvelope;
+export type Output =
+  | RunOutput
+  | CheckOutput
+  | RunSummaryOutput
+  | MigrateOutput
+  | HistoryListOutput
+  | HistoryShowOutput
+  | HistoryPurgeOutput
+  | ProbeOutput
+  | DiscoverOutput
+  | InstancesOutput
+  | AddOutput
+  | UseOutput
+  | KbStatusOutput
+  | AgentOutput
+  | RecipeOutput
+  | KbPathOutput
+  | KbPagesBuildOutput
+  | DoctorOutput
+  | ErrorEnvelope;
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "kb", "failure", "reason", "message", "next", "stopRetrying", "repeat", "attempt", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "redactions", "error", "analysis",
-  "platformError", "platformMessages", "logs", "untrusted", "warnings", "knowledge", "hints", "durationMs",
+  "v",
+  "command",
+  "ok",
+  "kb",
+  "failure",
+  "reason",
+  "message",
+  "next",
+  "stopRetrying",
+  "repeat",
+  "attempt",
+  "cause",
+  "hint",
+  "excerpt",
+  "instance",
+  "status",
+  "ran",
+  "cancel",
+  "returned",
+  "truncated",
+  "out",
+  "bytes",
+  "resultShape",
+  "preview",
+  "result",
+  "redactions",
+  "error",
+  "analysis",
+  "platformError",
+  "platformMessages",
+  "logs",
+  "untrusted",
+  "warnings",
+  "knowledge",
+  "hints",
+  "durationMs",
 ] as const;
 
 const VERBOSE_KEYS = ["host", "scope", "historyId", "historyFile"] as const;

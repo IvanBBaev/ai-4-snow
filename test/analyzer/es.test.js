@@ -31,7 +31,11 @@ function assertSafeRewrite(script, { remaining = [] } = {}) {
   assert.ok(edits.every((e) => e.safe));
   const fixed = applyEdits(script, edits);
   assert.deepEqual(run(fixed), run(script), fixed);
-  assert.deepEqual(summary(findings(fixed)).map((s) => s.split("@")[0]), remaining, fixed);
+  assert.deepEqual(
+    summary(findings(fixed)).map((s) => s.split("@")[0]),
+    remaining,
+    fixed,
+  );
   return fixed;
 }
 
@@ -40,7 +44,10 @@ for (const feature of ES_FEATURES.syntax) {
     const script = FIXTURES[feature.id];
     assert.equal(typeof script, "string", `no fixture for ${feature.id} in test/analyzer/es-fixtures.json`);
     const levels = ofRule(script, "ES-LEVEL");
-    assert.ok(levels.some((f) => f.message.includes(`(${feature.label})`)), `${feature.id}: ${levels.map((f) => f.message).join(" | ")}`);
+    assert.ok(
+      levels.some((f) => f.message.includes(`(${feature.label})`)),
+      `${feature.id}: ${levels.map((f) => f.message).join(" | ")}`,
+    );
     const at2021 = ofRule(script, "ES-LEVEL", { es: "es2021" }).filter((f) => f.message.includes(`(${feature.label})`));
     assert.equal(at2021.length > 0, rank(feature.since) > 2021, `${feature.id} at ES2021`);
   });
@@ -48,7 +55,10 @@ for (const feature of ES_FEATURES.syntax) {
 
 test("every fixture names a syntax feature", () => {
   const ids = new Set(ES_FEATURES.syntax.map((f) => f.id));
-  assert.deepEqual(Object.keys(FIXTURES).filter((id) => !ids.has(id)), []);
+  assert.deepEqual(
+    Object.keys(FIXTURES).filter((id) => !ids.has(id)),
+    [],
+  );
 });
 
 test("with no flags the target is ES5, and ES-LEVEL reports every construct in one pass", () => {
@@ -66,8 +76,16 @@ test("with no flags the target is ES5, and ES-LEVEL reports every construct in o
   assert.equal(analysis.parsed, true);
   assert.ok(analysis.findings.every((f) => f.rule === "ES-LEVEL" && f.action === "block" && f.resolve === "fix"));
   assert.deepEqual(summary(analysis.findings), [
-    "ES-LEVEL@1:1", "ES-LEVEL@2:1", "ES-LEVEL@3:9", "ES-LEVEL@3:16", "ES-LEVEL@4:1", "ES-LEVEL@4:6", "ES-LEVEL@5:11",
-    "ES-LEVEL@6:1", "ES-LEVEL@6:14", "ES-LEVEL@6:14",
+    "ES-LEVEL@1:1",
+    "ES-LEVEL@2:1",
+    "ES-LEVEL@3:9",
+    "ES-LEVEL@3:16",
+    "ES-LEVEL@4:1",
+    "ES-LEVEL@4:6",
+    "ES-LEVEL@5:11",
+    "ES-LEVEL@6:1",
+    "ES-LEVEL@6:14",
+    "ES-LEVEL@6:14",
   ]);
   assert.equal(analysis.findings[0].snippet, "const rows = [];");
 
@@ -113,9 +131,7 @@ test("ES-BUILTIN-API: ES2015+ library calls warn in an ES5 target", () => {
     "var keys = Object.keys(a);",
   ].join("\n");
   const api = ofRule(script, "ES-BUILTIN-API");
-  assert.deepEqual(summary(api), [
-    "ES-BUILTIN-API@1:9", "ES-BUILTIN-API@2:10", "ES-BUILTIN-API@2:32", "ES-BUILTIN-API@2:57", "ES-BUILTIN-API@3:13",
-  ]);
+  assert.deepEqual(summary(api), ["ES-BUILTIN-API@1:9", "ES-BUILTIN-API@2:10", "ES-BUILTIN-API@2:32", "ES-BUILTIN-API@2:57", "ES-BUILTIN-API@3:13"]);
   assert.ok(api.every((f) => f.action === "warn" && f.resolve === "fix" && f.fix));
   assert.match(api[0].message, /^Array\.from is not defined on an ES5 target/);
   assert.match(api[1].message, /^\.includes\(\)/);
@@ -154,7 +170,10 @@ test("ES-RHINO-EXT: Rhino-only syntax replaces the syntax error, and --force may
 
   // Text inside strings and comments, or a real error on another line, stays ES-SYNTAX.
   assert.deepEqual(summary(analyzeScript("// for each (x in y)\nvar s = 'for each (';\nvar = 1;").findings), ["ES-SYNTAX@3:5"]);
-  assert.deepEqual(summary(analyzeScript("var s = '<a/>';\nif (a < b > c) {").findings).map((s) => s.split("@")[0]), ["ES-SYNTAX"]);
+  assert.deepEqual(
+    summary(analyzeScript("var s = '<a/>';\nif (a < b > c) {").findings).map((s) => s.split("@")[0]),
+    ["ES-SYNTAX"],
+  );
 
   const rules = new Map(ES_RULE_DEFS.map((def) => [def.id, def]));
   const flags = { write: false, allow: [], force: true, allowProtected: false };
@@ -217,7 +236,9 @@ test("safe edits: let/const, shorthand, methods, trailing commas and nested cons
 
 test("no edit where the rewrite could change behaviour", () => {
   const editsOf = (script, label) =>
-    ofRule(script, "ES-LEVEL").filter((f) => f.message.includes(`(${label})`)).map((f) => f.edits ?? null);
+    ofRule(script, "ES-LEVEL")
+      .filter((f) => f.message.includes(`(${label})`))
+      .map((f) => f.edits ?? null);
   // let/const → var: a loop closure, an uninitialised let in a loop, a clash, an outer name, a reassigned const.
   assert.deepEqual(editsOf("var fs = [];\nfor (let i = 0; i < 3; i++) fs.push(function () { return i; });", "let/const"), [null]);
   assert.deepEqual(editsOf("var fs = [];\nfor (var i = 0; i < 3; i++) { const j = i; fs.push(() => j); }", "let/const"), [null]);
@@ -250,7 +271,14 @@ test("the target ES level resolves in order: --es, the scope's js_level, the glo
     const r = resolveTarget(input);
     return r.ok ? `${r.target.es}/${r.target.source}` : `refused${r.rule ? ` ${r.rule}` : ""}`;
   };
-  assert.deepEqual(["es_latest", "helsinki_es5", "traditional", "", "ES_LATEST", "es_next"].map(esForJsLevel), ["es2021", "es5", "es5", "es5", "es2021", "es5"]);
+  assert.deepEqual(["es_latest", "helsinki_es5", "traditional", "", "ES_LATEST", "es_next"].map(esForJsLevel), [
+    "es2021",
+    "es5",
+    "es5",
+    "es5",
+    "es2021",
+    "es5",
+  ]);
   assert.equal(es({}), "es5/default");
   assert.equal(es({ capability: probe }), "es2021/probe");
   assert.equal(es({ capability: { globalEs: "es5", build: "" } }), "es5/probe");
@@ -273,7 +301,15 @@ test("let/const stay reported in the global scope at es2021; the capability prob
   assert.deepEqual(summary(findings(script, { es: "es2021", scope: "global" })), ["ES-LEVEL@1:1"]);
   assert.match(findings(script, { es: "es2021", scope: "global" })[0].message, /legacy semantics/);
   assert.deepEqual(findings(script, { es: "es2021", scope: "x_acme_wo" }), []);
-  const verdict = judgeScript(ES_PROBE_SCRIPT, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false }, target: { es: "es2021", scope: "global" }, all: true });
+  const verdict = judgeScript(ES_PROBE_SCRIPT, {
+    flags: { write: false, allow: [], force: false, allowProtected: false },
+    context: { protected: false },
+    target: { es: "es2021", scope: "global" },
+    all: true,
+  });
   assert.equal(verdict.mode, "read");
-  assert.ok(verdict.findings.every((f) => RULE_CATALOG.get(f.rule)?.tier === "R"), JSON.stringify(verdict.findings));
+  assert.ok(
+    verdict.findings.every((f) => RULE_CATALOG.get(f.rule)?.tier === "R"),
+    JSON.stringify(verdict.findings),
+  );
 });

@@ -16,7 +16,13 @@ const TABLE = [
   ["darwin", { AI4SNOW_HOME: "/tmp/a4s" }, "/tmp/a4s", "/tmp/a4s/data", "/tmp/a4s"],
   ["linux", { AI4SNOW_HOME: "/tmp/a4s", AI4SNOW_DATA: "/big/data" }, "/tmp/a4s", "/big/data", "/tmp/a4s"],
   ["darwin", { AI4SNOW_CONFIG: "/c", AI4SNOW_DATA: "/d", AI4SNOW_HOME: "/ignored" }, "/c", "/d", "/ignored"],
-  ["win32", { LOCALAPPDATA: "C:\\Users\\ann\\AppData\\Local" }, "C:\\Users\\ann\\AppData\\Local\\ai-4-snow\\config", "C:\\Users\\ann\\AppData\\Local\\ai-4-snow\\data", "C:\\Users\\ann\\.config\\ai-4-snow"],
+  [
+    "win32",
+    { LOCALAPPDATA: "C:\\Users\\ann\\AppData\\Local" },
+    "C:\\Users\\ann\\AppData\\Local\\ai-4-snow\\config",
+    "C:\\Users\\ann\\AppData\\Local\\ai-4-snow\\data",
+    "C:\\Users\\ann\\.config\\ai-4-snow",
+  ],
   ["win32", {}, "C:\\Users\\ann\\AppData\\Local\\ai-4-snow\\config", "C:\\Users\\ann\\AppData\\Local\\ai-4-snow\\data", "C:\\Users\\ann\\.config\\ai-4-snow"],
   ["win32", { AI4SNOW_HOME: "D:\\a4s", APPDATA: "C:\\Roaming" }, "D:\\a4s", "D:\\a4s\\data", "D:\\a4s"],
   ["win32", { AI4SNOW_CONFIG: "E:\\c" }, "E:\\c", "C:\\Users\\ann\\AppData\\Local\\ai-4-snow\\data", "C:\\Users\\ann\\.config\\ai-4-snow"],
@@ -48,7 +54,10 @@ test("POSIX: a 0644 .env or a 0755 instances folder gives a warning without a pa
   chmodSync(file, 0o644);
   chmodSync(dir, 0o755);
   const warnings = permissionWarnings(["dev"], env, "darwin");
-  assert.deepEqual(warnings, ["the instances folder is accessible by other users (mode 755); chmod 700 it", "dev.env is readable by other users (mode 644); chmod 600 it"]);
+  assert.deepEqual(warnings, [
+    "the instances folder is accessible by other users (mode 755); chmod 700 it",
+    "dev.env is readable by other users (mode 644); chmod 600 it",
+  ]);
   assert.ok(!warnings.join(" ").includes(home), "no filesystem path");
 });
 
@@ -64,5 +73,8 @@ test("Windows: an ACL granting Users or Everyone gives a warning; a failed icacl
   const broken = () => {
     throw new Error("icacls missing");
   };
-  assert.deepEqual(permissionWarnings(["dev"], env, "win32", broken), ["the ACL of the instances folder could not be checked", "the ACL of dev.env could not be checked"]);
+  assert.deepEqual(permissionWarnings(["dev"], env, "win32", broken), [
+    "the ACL of the instances folder could not be checked",
+    "the ACL of dev.env could not be checked",
+  ]);
 });

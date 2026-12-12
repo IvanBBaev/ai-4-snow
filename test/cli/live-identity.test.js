@@ -14,8 +14,27 @@ import { tempDir } from "../support/tmp.mjs";
 
 const DAY = 86_400_000;
 const BUILD = "glide-xanadu-07-02-2024__patch1-09-25-2024";
-const info = { instanceName: "dev1", instanceId: "id-1", build: BUILD, war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", dictCount: 2, dictUpdated: "", domainSeparated: false, sessionDomain: "" };
-const knowledge = plausible({ info, warnings: [], datasets: { tables: [["t1", "incident", "Incident", "", "global", "0"]], fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]] } });
+const info = {
+  instanceName: "dev1",
+  instanceId: "id-1",
+  build: BUILD,
+  war: "",
+  timeZone: "UTC",
+  dateFormat: "",
+  timeFormat: "",
+  dictCount: 2,
+  dictUpdated: "",
+  domainSeparated: false,
+  sessionDomain: "",
+};
+const knowledge = plausible({
+  info,
+  warnings: [],
+  datasets: {
+    tables: [["t1", "incident", "Incident", "", "global", "0"]],
+    fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]],
+  },
+});
 
 function setup() {
   const env = testEnv();
@@ -41,7 +60,14 @@ test("a run whose marker matches the knowledge: kb.stale false, live.json writte
   assert.deepEqual(json.live, { instanceName: "dev1", instanceId: "id-1" });
   assert.equal(json.warnings, undefined);
   const live = JSON.parse(readFileSync(path.join(root, LIVE_FILE), "utf8"));
-  assert.deepEqual(live, { format: 1, at: new Date(FIXED_NOW).toISOString(), host: "dev1.service-now.com", build: BUILD, instanceName: "dev1", instanceId: "id-1" });
+  assert.deepEqual(live, {
+    format: 1,
+    at: new Date(FIXED_NOW).toISOString(),
+    host: "dev1.service-now.com",
+    build: BUILD,
+    instanceName: "dev1",
+    instanceId: "id-1",
+  });
   assert.equal(existsSync(path.join(root, STALE_FILE)), false);
 });
 
@@ -71,7 +97,9 @@ test("a simulated clone (instance_id changed): stale identity, a credentials war
   for (const out of [run, table, status, pinned]) assert.ok(!`${out.stdout}${out.stderr}`.includes("--allow-protected"));
 
   // A rebuild (discover) publishes a fresh build: STALE.md goes, kb works again.
-  writeKnowledge("dev", "dev1.service-now.com", plausible({ ...knowledge, info: { ...info, instanceId: "id-2" } }), 1, dataDir(env), { now: () => new Date(FIXED_NOW + 60_000) });
+  writeKnowledge("dev", "dev1.service-now.com", plausible({ ...knowledge, info: { ...info, instanceId: "id-2" } }), 1, dataDir(env), {
+    now: () => new Date(FIXED_NOW + 60_000),
+  });
   assert.equal(existsSync(path.join(root, STALE_FILE)), false);
   const after = await runCli(["kb", "table", "incident", "-i", "dev"], { env, now: () => FIXED_NOW + 120_000 });
   assert.equal(after.exit, 0);
@@ -101,7 +129,11 @@ test("a run without a marker (e.g. --raw) judges by the last live.json and leave
   const { env, script, root } = setup();
   await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance({ ...SAME, instanceId: "id-2" }).fetchImpl });
   const before = readFileSync(path.join(root, LIVE_FILE), "utf8");
-  const { exit, json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl, now: () => FIXED_NOW + 1000 });
+  const { exit, json } = await runCli(["run", script, "-i", "dev"], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl,
+    now: () => FIXED_NOW + 1000,
+  });
   assert.equal(exit, 0);
   assert.equal(json.kb.stale.reason, "identity");
   assert.equal(readFileSync(path.join(root, LIVE_FILE), "utf8"), before);

@@ -28,7 +28,10 @@ test("run goes through main: login, form, post, logout; result and history", asy
   assert.deepEqual(json.logs, ["hi"]);
   assert.equal(json.host, "dev1.service-now.com");
   assert.equal(json.historyFile, path.join(dataDir(env), "history", "dev.jsonl"));
-  const [started, finished, ...rest] = readFileSync(json.historyFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const [started, finished, ...rest] = readFileSync(json.historyFile, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
   assert.deepEqual(rest, []);
   assert.deepEqual([started.kind, finished.kind, finished.id], ["started", "finished", started.id]);
   assert.equal(started.at, "2026-01-02T03:04:05.000Z");
@@ -50,7 +53,10 @@ test("a script failure exits 1", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
   const post = scriptError({ message: "bad", line: 2 });
-  const { exit, json } = await runCli(["run", scriptFile("throw 1"), "-i", "dev", "--no-history"], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
+  const { exit, json } = await runCli(["run", scriptFile("throw 1"), "-i", "dev", "--no-history"], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl,
+  });
   assert.equal(exit, 1);
   assert.equal(json.failure, "script");
 });

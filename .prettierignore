@@ -1,0 +1,11 @@
+# Only the TypeScript/JavaScript sources are formatted (npm run format). Bytes that are compared
+# or sent as they are stay untouched: golden files, fixtures, the analyzer corpus, vendored code.
+build/
+coverage/
+vendor/
+test/golden/
+test/analyzer/golden/
+test/fixtures/
+test/analyzer/fixtures/
+test/analyzer/corpus/
+test/analyzer/kb-mini/

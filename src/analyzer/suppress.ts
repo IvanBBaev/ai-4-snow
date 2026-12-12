@@ -53,18 +53,43 @@ export function parseSuppressions(comments: readonly Comment[], source: Source, 
     const start = source.positionAt(comment.start);
     const end = source.positionAt(comment.end);
     const meta = (rule: string, action: Finding["action"], message: string, fix?: string): void => {
-      findings.push({ rule, action, resolve: "fix", line: start.line, column: start.column, snippet: source.snippet(start.line, start.column), message, ...(fix ? { fix } : {}) });
+      findings.push({
+        rule,
+        action,
+        resolve: "fix",
+        line: start.line,
+        column: start.column,
+        snippet: source.snippet(start.line, start.column),
+        message,
+        ...(fix ? { fix } : {}),
+      });
     };
     const body = (match[2] ?? "").replace(/\*\/\s*$/, "");
     const separator = body.indexOf(" -- ");
     const ids = (separator === -1 ? body : body.slice(0, separator)).split(/[\s,]+/).filter(Boolean);
-    const reason = separator === -1 ? "" : body.slice(separator + 4).replace(/\s+/g, " ").trim();
+    const reason =
+      separator === -1
+        ? ""
+        : body
+            .slice(separator + 4)
+            .replace(/\s+/g, " ")
+            .trim();
     if (!reason) {
-      meta("META-SUPPRESS-NO-REASON", "warn", "A suppression comment needs a reason after ' -- '; it was not applied.", `// ai4snow-disable-${kind} ${ids.join(", ") || "RULE"} -- <why this is safe>`);
+      meta(
+        "META-SUPPRESS-NO-REASON",
+        "warn",
+        "A suppression comment needs a reason after ' -- '; it was not applied.",
+        `// ai4snow-disable-${kind} ${ids.join(", ") || "RULE"} -- <why this is safe>`,
+      );
       continue;
     }
     if (kind === "file" && start.line > FILE_DIRECTIVE_LINES) {
-      meta("META-SUPPRESS-IGNORED", "warn", `ai4snow-disable-file works only in the first ${FILE_DIRECTIVE_LINES} lines; it was not applied.`, "Move it to the top of the script.");
+      meta(
+        "META-SUPPRESS-IGNORED",
+        "warn",
+        `ai4snow-disable-file works only in the first ${FILE_DIRECTIVE_LINES} lines; it was not applied.`,
+        "Move it to the top of the script.",
+      );
       continue;
     }
     for (const rule of ids) {

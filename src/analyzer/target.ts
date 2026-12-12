@@ -34,10 +34,7 @@ export interface GlobalCapability {
 }
 
 /** What the CLI knows about a scope from the knowledge build of the instance. */
-export type ScopeLookup =
-  | { known: true; jsLevel: string }
-  | { known: false; stale: boolean; suggestions?: string[]; built: string }
-  | undefined;
+export type ScopeLookup = { known: true; jsLevel: string } | { known: false; stale: boolean; suggestions?: string[]; built: string } | undefined;
 
 export interface TargetInput {
   /** `--es`. */
@@ -90,7 +87,12 @@ export function resolveTarget(input: TargetInput): TargetResolution {
     if (lookup?.known) return { ok: true, target: { scope, es: esForJsLevel(lookup.jsLevel), source: "scope" } };
     if (lookup && !lookup.stale) {
       const near = lookup.suggestions?.length ? `; did you mean ${lookup.suggestions.join(", ")}?` : "";
-      return { ok: false, rule: "KB-UNKNOWN-SCOPE", message: `KB-UNKNOWN-SCOPE: the scope ${scope} is not in the knowledge of this instance (${lookup.built})${near}`, hint: "pass a sys_id or namespace from scopes.tsv (ai-4-snow kb grep <name> --in scopes)" };
+      return {
+        ok: false,
+        rule: "KB-UNKNOWN-SCOPE",
+        message: `KB-UNKNOWN-SCOPE: the scope ${scope} is not in the knowledge of this instance (${lookup.built})${near}`,
+        hint: "pass a sys_id or namespace from scopes.tsv (ai-4-snow kb grep <name> --in scopes)",
+      };
     }
     return { ok: true, target: { scope, es: DEFAULT_ES_LEVEL, source: "default" } };
   }

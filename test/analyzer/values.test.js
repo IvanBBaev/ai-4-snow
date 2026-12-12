@@ -33,10 +33,10 @@ test("GR: a shadowed class name is not the platform class", () => {
 });
 
 test("union types: a binding written several times holds every value", () => {
-  assert.deepEqual(
-    valueOfLast("var gr = new GlideRecord('incident'); if (x) gr = new GlideAggregate('task'); gr"),
-    ["GR{GlideRecord,incident}", "GR{GlideAggregate,task}"],
-  );
+  assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); if (x) gr = new GlideAggregate('task'); gr"), [
+    "GR{GlideRecord,incident}",
+    "GR{GlideAggregate,task}",
+  ]);
   assert.deepEqual(valueOfLast("var t = c ? 'a' : 'b'; new GlideRecord(t)"), ["GR{GlideRecord,a}", "GR{GlideRecord,b}"]);
   assert.deepEqual(valueOfLast("var o = x || []; o"), ["?", "Plain"]);
   assert.deepEqual(valueOfLast("var never; never"), ["?"]);
@@ -49,24 +49,15 @@ test("union types: unions above MAX_UNION collapse to ?", () => {
 
 test("GQ: the chain of calls on a GlideQuery", () => {
   assert.deepEqual(valueOfLast("new GlideQuery('incident')"), ["GQ{incident}"]);
-  assert.deepEqual(
-    valueOfLast("new GlideQuery('incident').where('active', true).deleteMultiple()"),
-    ["GQ{incident.where.deleteMultiple}"],
-  );
+  assert.deepEqual(valueOfLast("new GlideQuery('incident').where('active', true).deleteMultiple()"), ["GQ{incident.where.deleteMultiple}"]);
   assert.deepEqual(valueOfLast("var q = new GlideQuery('task'); q.where('x', 1).select()"), ["GQ{task.where.select}"]);
 });
 
 test("Element: a field of a GR, followed through dot-walks", () => {
-  assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); gr.short_description"), [
-    "Element{incident,short_description}",
-  ]);
-  assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); gr.caller_id.manager.email"), [
-    "Element{incident,caller_id.manager.email}",
-  ]);
+  assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); gr.short_description"), ["Element{incident,short_description}"]);
+  assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); gr.caller_id.manager.email"), ["Element{incident,caller_id.manager.email}"]);
   assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); var f = 'state'; gr[f]"), ["Element{incident,state}"]);
-  assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); gr.getElement('caller_id.name')"), [
-    "Element{incident,caller_id.name}",
-  ]);
+  assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); gr.getElement('caller_id.name')"), ["Element{incident,caller_id.name}"]);
   assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); gr.caller_id.getRefRecord()"), ["GR{GlideRecord,?}"]);
   const el = valueOfLast("var gr = new GlideRecord('incident'); gr.caller_id.name");
   assert.deepEqual(el, ["Element{incident,caller_id.name}"]);

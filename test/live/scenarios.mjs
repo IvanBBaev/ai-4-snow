@@ -15,7 +15,10 @@ export const LARGE_RESULT_CHARS = 3 * 1024 * 1024;
 function largeResultLines() {
   const json = JSON.stringify("x".repeat(LARGE_RESULT_CHARS));
   const total = Math.ceil(json.length / CHUNK_SIZE);
-  return Array.from({ length: total }, (_, i) => `*** Script: @@A4S:{{NONCE}}:R#${i + 1}/${total}@@${json.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).replace(/"/g, "&quot;")}<BR/>`).join("");
+  return Array.from(
+    { length: total },
+    (_, i) => `*** Script: @@A4S:{{NONCE}}:R#${i + 1}/${total}@@${json.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).replace(/"/g, "&quot;")}<BR/>`,
+  ).join("");
 }
 
 export const SCENARIOS = [
@@ -79,7 +82,11 @@ export const SCENARIOS = [
     title: "a 3 MB result",
     replay: {
       expand: (exchanges) =>
-        exchanges.map((e) => (e.response.body.includes("{{LARGE_RESULT}}") ? { ...e, response: { ...e.response, body: e.response.body.replace("{{LARGE_RESULT}}", largeResultLines()) } } : e)),
+        exchanges.map((e) =>
+          e.response.body.includes("{{LARGE_RESULT}}")
+            ? { ...e, response: { ...e.response, body: e.response.body.replace("{{LARGE_RESULT}}", largeResultLines()) } }
+            : e,
+        ),
     },
     async body(session) {
       const { exit, json, stdout, stderr } = await session.cli(["run", "--no-history"], { stdin: `return new Array(${LARGE_RESULT_CHARS} + 1).join('x');` });

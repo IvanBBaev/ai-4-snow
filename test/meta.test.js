@@ -60,7 +60,15 @@ test("a provisional field the platform did not answer defaults; a wrong type is 
   const core = { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "" };
   assert.deepEqual(checkInfo(core), { ...core, instanceId: "", dictCount: -1, dictUpdated: "", domainSeparated: null, sessionDomain: "" });
   assert.equal(checkInfo({ ...core, domainSeparated: null }).domainSeparated, null);
-  for (const [key, value] of [["instanceId", 7], ["dictCount", "285000"], ["dictCount", 1.5], ["dictCount", -2], ["dictUpdated", null], ["domainSeparated", "true"], ["sessionDomain", false]]) {
+  for (const [key, value] of [
+    ["instanceId", 7],
+    ["dictCount", "285000"],
+    ["dictCount", 1.5],
+    ["dictCount", -2],
+    ["dictUpdated", null],
+    ["domainSeparated", "true"],
+    ["sessionDomain", false],
+  ]) {
     assert.equal(checkInfo({ ...core, [key]: value }), `${key} of the wrong type`, `${key}=${JSON.stringify(value)}`);
   }
 });
@@ -97,15 +105,30 @@ test("meta.json v2 records buildId, platformBuild, release, identity, domainSepa
   assert.ok(!("discoveredBy" in meta.info));
   assert.deepEqual(Object.keys(meta.datasetHashes).sort(), Object.keys(meta.counts).sort());
   for (const [file, hash] of Object.entries(meta.datasetHashes)) {
-    assert.equal(hash, createHash("sha256").update(readFileSync(path.join(build.dir, `${file}.tsv`))).digest("hex"), file);
+    assert.equal(
+      hash,
+      createHash("sha256")
+        .update(readFileSync(path.join(build.dir, `${file}.tsv`)))
+        .digest("hex"),
+      file,
+    );
   }
-  assert.match(readFileSync(path.join(build.dir, "INDEX.md"), "utf8"), new RegExp(`Build \`${meta.buildId}\`.*\\(xanadu-patch1-hotfix1\\)[\\s\\S]*domain separated: yes`));
+  assert.match(
+    readFileSync(path.join(build.dir, "INDEX.md"), "utf8"),
+    new RegExp(`Build \`${meta.buildId}\`.*\\(xanadu-patch1-hotfix1\\)[\\s\\S]*domain separated: yes`),
+  );
 });
 
 test("instance.json takes the instance id and the instance's own dictionary fingerprint", () => {
   writeKnowledge("dev", HOST, extracted, 10);
   const identity = JSON.parse(readFileSync(path.join(currentBuild("dev").dir, IDENTITY_FILE), "utf8"));
-  assert.deepEqual(identity.fingerprint, { instanceName: "acme_dev", instanceId: SYS_ID, build: INFO.build, dictionaryCount: 285000, dictionaryUpdated: INFO.dictUpdated });
+  assert.deepEqual(identity.fingerprint, {
+    instanceName: "acme_dev",
+    instanceId: SYS_ID,
+    build: INFO.build,
+    dictionaryCount: 285000,
+    dictionaryUpdated: INFO.dictUpdated,
+  });
 });
 
 test("domain separation that could not be detected is recorded as null", () => {
@@ -116,7 +139,16 @@ test("domain separation that could not be detected is recorded as null", () => {
 /** Rewrites the current build's meta.json as a v1 build wrote it (before B-305). */
 function downgradeToV1() {
   const file = path.join(currentBuild("dev").dir, "meta.json");
-  const { buildId: _b, platformBuild: _p, release: _r, identity: _i, domainSeparated: _d, datasetHashes: _h, info, ...rest } = JSON.parse(readFileSync(file, "utf8"));
+  const {
+    buildId: _b,
+    platformBuild: _p,
+    release: _r,
+    identity: _i,
+    domainSeparated: _d,
+    datasetHashes: _h,
+    info,
+    ...rest
+  } = JSON.parse(readFileSync(file, "utf8"));
   const { instanceId: _id, dictCount: _c, dictUpdated: _u, domainSeparated: _ds, sessionDomain: _s, ...v1Info } = info;
   writeFileSync(file, JSON.stringify({ ...rest, format: 1, info: { ...v1Info, discoveredBy: "admin" } }));
 }

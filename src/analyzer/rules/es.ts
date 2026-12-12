@@ -171,7 +171,8 @@ export function esRule(options: EsRuleOptions): WalkRule {
         rule: "ES-LEVEL",
         action: "block",
         resolve: "fix",
-        message: "let/const in the global scope compile with Rhino's legacy semantics (function-scoped, no temporal dead zone), not as in ES2015, even where ES2021 syntax is accepted.",
+        message:
+          "let/const in the global scope compile with Rhino's legacy semantics (function-scoped, no temporal dead zone), not as in ES2015, even where ES2021 syntax is accepted.",
         fix: FEATURE_FIX["let-const"] ?? "Use var.",
       },
       edits,
@@ -489,9 +490,7 @@ const SUPER = (node: AnyNode): boolean => node.type === "Super";
 /** Does the subtree contain a matching node? Nested non-arrow functions have their own context and are skipped. */
 function uses(node: AnyNode, match: (node: AnyNode) => boolean): boolean {
   if (match(node)) return true;
-  return childrenOf(node).some(({ node: child }) =>
-    child.type === "FunctionExpression" || child.type === "FunctionDeclaration" ? false : uses(child, match),
-  );
+  return childrenOf(node).some(({ node: child }) => (child.type === "FunctionExpression" || child.type === "FunctionDeclaration" ? false : uses(child, match)));
 }
 
 // `(a, b) => expr` → `function (a, b) { return expr; }`; `a => { … }` → `function (a) { … }`.
@@ -547,7 +546,9 @@ function concatNeedsParens(ctx: WalkContext): boolean {
 const PRIMARY = new Set(["Identifier", "Literal", "MemberExpression", "CallExpression", "ThisExpression", "ArrayExpression"]);
 
 function stringLiteral(value: string): string {
-  return JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  return JSON.stringify(value)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 // `a${b}c` → `"a" + b + "c"`. The result starts with a string, so `+` always concatenates.
@@ -603,8 +604,7 @@ function functionNodesUnder(scope: Scope): AnyNode[] {
 function letConstIsSafe(node: NodeOf<"VariableDeclaration">, ctx: WalkContext): boolean {
   const parent = ctx.parent;
   const inLoopHead =
-    (parent?.type === "ForStatement" && ctx.key === "init") ||
-    ((parent?.type === "ForInStatement" || parent?.type === "ForOfStatement") && ctx.key === "left");
+    (parent?.type === "ForStatement" && ctx.key === "init") || ((parent?.type === "ForInStatement" || parent?.type === "ForOfStatement") && ctx.key === "left");
   const fnNode = ctx.fn.node;
   const inLoop = inLoopHead || ctx.loops.some((loop) => loop.fn.node === fnNode);
   if (inLoop && !inLoopHead && node.declarations.some((d) => !d.init)) return false;

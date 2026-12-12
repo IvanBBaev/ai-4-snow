@@ -58,14 +58,60 @@ const GLOBAL_ONLY_GS = new Set(["print", "log", "sleep"]);
 /** Record methods that read the loaded row. */
 const ROW_READS = new Set(["next", "_next", "hasNext", "getValue", "getDisplayValue", "getUniqueValue", "getRowCount", "getAggregate"]);
 /** Record methods that neither load nor change the row. */
-const ROW_NEUTRAL = new Set(["isValid", "isValidField", "isValidRecord", "getTableName", "getLabel", "getRecordClassName", "getEncodedQuery", "canRead", "getElement"]);
+const ROW_NEUTRAL = new Set([
+  "isValid",
+  "isValidField",
+  "isValidRecord",
+  "getTableName",
+  "getLabel",
+  "getRecordClassName",
+  "getEncodedQuery",
+  "canRead",
+  "getElement",
+]);
 /** Record methods that change the query after query(). */
-const QUERY_CHANGES = new Set(["addQuery", "addEncodedQuery", "addNullQuery", "addNotNullQuery", "addActiveQuery", "addInactiveQuery", "orderBy", "orderByDesc", "setLimit", "chooseWindow", "addAggregate", "groupBy"]);
+const QUERY_CHANGES = new Set([
+  "addQuery",
+  "addEncodedQuery",
+  "addNullQuery",
+  "addNotNullQuery",
+  "addActiveQuery",
+  "addInactiveQuery",
+  "orderBy",
+  "orderByDesc",
+  "setLimit",
+  "chooseWindow",
+  "addAggregate",
+  "groupBy",
+]);
 /** GlideElement methods: a trailing one is not a dot-walk segment. */
 const ELEMENT_METHODS = new Set([
-  "getDisplayValue", "getValue", "toString", "nil", "changes", "changesFrom", "changesTo", "getRefRecord", "getED", "getLabel",
-  "getName", "getTableName", "setValue", "setDisplayValue", "getChoices", "getChoiceValue", "getGlideObject", "getBooleanValue",
-  "getHTMLValue", "getJournalEntry", "getDecryptedValue", "canRead", "canWrite", "hasValue", "length", "sys_id",
+  "getDisplayValue",
+  "getValue",
+  "toString",
+  "nil",
+  "changes",
+  "changesFrom",
+  "changesTo",
+  "getRefRecord",
+  "getED",
+  "getLabel",
+  "getName",
+  "getTableName",
+  "setValue",
+  "setDisplayValue",
+  "getChoices",
+  "getChoiceValue",
+  "getGlideObject",
+  "getBooleanValue",
+  "getHTMLValue",
+  "getJournalEntry",
+  "getDecryptedValue",
+  "canRead",
+  "canWrite",
+  "hasValue",
+  "length",
+  "sys_id",
 ]);
 
 /** Platform classes whose instances are Java objects (a script include's instance is plain JavaScript). */
@@ -159,7 +205,9 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
   /** The `next()` loops the walk is in, by their record binding. */
   const nextLoopDrivers = (ctx: WalkContext): Set<Binding> =>
-    new Set(ctx.loops.filter((l) => l.driverRole === "iterator" && (l.driverMethod === "next" || l.driverMethod === "_next") && l.driver).map((l) => l.driver!));
+    new Set(
+      ctx.loops.filter((l) => l.driverRole === "iterator" && (l.driverMethod === "next" || l.driverMethod === "_next") && l.driver).map((l) => l.driver!),
+    );
 
   /** An element of the record a surrounding next() loop advances: the object is reused for every row. */
   const reusedElement = (expr: AnyNode, ctx: WalkContext, drivers: Set<Binding>): AnyNode | undefined => {
@@ -169,16 +217,18 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       return root && drivers.has(root) ? e : undefined;
     }
     if (e.type === "ObjectExpression") {
-      for (const p of e.properties) if (p.type === "Property" && !p.computed) {
-        const found = reusedElement(p.value, ctx, drivers);
-        if (found) return found;
-      }
+      for (const p of e.properties)
+        if (p.type === "Property" && !p.computed) {
+          const found = reusedElement(p.value, ctx, drivers);
+          if (found) return found;
+        }
     }
     if (e.type === "ArrayExpression") {
-      for (const el of e.elements) if (el && el.type !== "SpreadElement") {
-        const found = reusedElement(el, ctx, drivers);
-        if (found) return found;
-      }
+      for (const el of e.elements)
+        if (el && el.type !== "SpreadElement") {
+          const found = reusedElement(el, ctx, drivers);
+          if (found) return found;
+        }
     }
     if (e.type === "Identifier") {
       const binding = ctx.binding(e);
@@ -231,7 +281,9 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
           : `${name} exists only in business rules and other record scripts; a background script has none.`,
         position,
         fix: browser
-          ? name === "console" ? "Use gs.info() to log, or return the value." : "Use the server-side API (GlideRecord, gs) instead."
+          ? name === "console"
+            ? "Use gs.info() to log, or return the value."
+            : "Use the server-side API (GlideRecord, gs) instead."
           : "Read the record with new GlideRecord(table) and get(sys_id) instead.",
       });
       return;
@@ -319,7 +371,8 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     for (const [element, other] of sides) {
       if (!isElement(ctx.valueOf(element))) continue;
       const o = unwrap(other);
-      const literal = (o.type === "Literal" && o.value !== null && o.regex === undefined) || o.type === "TemplateLiteral" || ctx.values.stringOf(o) !== undefined;
+      const literal =
+        (o.type === "Literal" && o.value !== null && o.regex === undefined) || o.type === "TemplateLiteral" || ctx.values.stringOf(o) !== undefined;
       if (!literal) continue;
       const name = sourceName(element) || "The field";
       report(ctx, {
@@ -356,21 +409,25 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
   const javaValue = (expr: AnyNode, ctx: WalkContext, depth: number): { node: AnyNode; kind: string } | undefined => {
     const e = unwrap(expr);
     if (e.type === "ObjectExpression" && depth < 3) {
-      for (const p of e.properties) if (p.type === "Property") {
-        const found = javaValue(p.value, ctx, depth + 1);
-        if (found) return found;
-      }
+      for (const p of e.properties)
+        if (p.type === "Property") {
+          const found = javaValue(p.value, ctx, depth + 1);
+          if (found) return found;
+        }
       return undefined;
     }
     if (e.type === "ArrayExpression" && depth < 3) {
-      for (const el of e.elements) if (el && el.type !== "SpreadElement") {
-        const found = javaValue(el, ctx, depth + 1);
-        if (found) return found;
-      }
+      for (const el of e.elements)
+        if (el && el.type !== "SpreadElement") {
+          const found = javaValue(el, ctx, depth + 1);
+          if (found) return found;
+        }
       return undefined;
     }
     const values = ctx.valueOf(e);
-    const java = values.length > 0 && values.every((v) => v.kind === "GR" || v.kind === "Element" || v.kind === "User" || v.kind === "Session" || (v.kind === "Class" && isJavaClass(v.name)));
+    const java =
+      values.length > 0 &&
+      values.every((v) => v.kind === "GR" || v.kind === "Element" || v.kind === "User" || v.kind === "Session" || (v.kind === "Class" && isJavaClass(v.name)));
     return java ? { node: e, kind: values[0]!.kind } : undefined;
   };
 
@@ -456,7 +513,9 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
     // CORR-NEXT-BEFORE-QUERY: only query building and row reads, and the record is never loaded.
     if (record.fresh && !record.escapes && queries.length === 0) {
-      const known = record.members.every((m) => (m.call ? m.name !== undefined && (QUERY_BUILDING.has(m.name) || ROW_READS.has(m.name) || ROW_NEUTRAL.has(m.name)) : !m.assigned));
+      const known = record.members.every((m) =>
+        m.call ? m.name !== undefined && (QUERY_BUILDING.has(m.name) || ROW_READS.has(m.name) || ROW_NEUTRAL.has(m.name)) : !m.assigned,
+      );
       const read = calls.find((m) => ROW_READS.has(m.name ?? ""));
       if (known && read) {
         const loop = read.name === "next" || read.name === "_next" || read.name === "hasNext";

@@ -7,7 +7,16 @@ import { createHash } from "node:crypto";
 import { FALLBACK_RULES } from "./fallback.js";
 import { groupFindings } from "./group.js";
 import { analyzeWithComments } from "./index.js";
-import { decidePrerun, type AppliedSuppression, type Decision, type PolicyContext, type PolicyFinding, type PolicyFlags, type RuleCatalog, type RuleDef } from "./policy/prerun.js";
+import {
+  decidePrerun,
+  type AppliedSuppression,
+  type Decision,
+  type PolicyContext,
+  type PolicyFinding,
+  type PolicyFlags,
+  type RuleCatalog,
+  type RuleDef,
+} from "./policy/prerun.js";
 import { CORRECTNESS_RULES } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES } from "./rules/data.js";
@@ -20,9 +29,17 @@ import type { EsLevel, Finding } from "./types.js";
 
 /** Every rule the run-time analyzer can report, with its tier. */
 export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
-  [...ES_RULE_DEFS, ...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES, ...KB_RULES, ...CORRECTNESS_RULES, ...PERF_RULES, ...FALLBACK_RULES, ...SUPPRESS_RULES].map(
-    (rule) => [rule.id, rule],
-  ),
+  [
+    ...ES_RULE_DEFS,
+    ...WRITE_TIER_RULES,
+    ...DANGEROUS_RULES,
+    ...DATA_RULES,
+    ...KB_RULES,
+    ...CORRECTNESS_RULES,
+    ...PERF_RULES,
+    ...FALLBACK_RULES,
+    ...SUPPRESS_RULES,
+  ].map((rule) => [rule.id, rule]),
 );
 
 export const MAX_SHOWN_FINDINGS = 10;
@@ -87,7 +104,10 @@ export function nextStep(findings: readonly Finding[], refused: readonly string[
   if (approve.length) {
     const flags = [...new Set(approve.flatMap((f) => (f.unlock ?? "").split(" --").map((part, i) => (i ? `--${part}` : part))))].filter(Boolean);
     // --allow takes one comma-separated list (a repeated --allow keeps only the last).
-    const allowed = flags.filter((flag) => flag.startsWith("--allow ")).map((flag) => flag.slice("--allow ".length)).sort();
+    const allowed = flags
+      .filter((flag) => flag.startsWith("--allow "))
+      .map((flag) => flag.slice("--allow ".length))
+      .sort();
     const others = flags.filter((flag) => !flag.startsWith("--allow ")).sort();
     const unlock = [...others, ...(allowed.length ? [`--allow ${allowed.join(",")}`] : [])];
     const reason = others.includes("--write") || allowed.length ? ' --reason "<why>"' : "";

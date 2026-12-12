@@ -20,7 +20,9 @@ const KIND: Record<DomainInfo["kind"], string> = {
 };
 
 export function domainIndexPages(model: EntryModel): PageInput[] {
-  const rows = model.domains.map((d) => `| ${d.id} | ${text(d.title)} | ${d.kind} | ${capped(d.core.length ? d.core : d.scopes, 4)} | ${d.tables.length} | ${d.pageId} |`);
+  const rows = model.domains.map(
+    (d) => `| ${d.id} | ${text(d.title)} | ${d.kind} | ${capped(d.core.length ? d.core : d.scopes, 4)} | ${d.tables.length} | ${d.pageId} |`,
+  );
   return listPages({
     id: "domains/index",
     type: "domain",
@@ -68,7 +70,11 @@ export function domainPages(model: EntryModel, d: DomainInfo): PageInput[] {
   };
   if (d.kind === "global-custom") {
     const customised = d.customised.map((c) => `${ident(c.table)} (${c.fields})`);
-    intro.push(...facts, `| u_* tables | ${d.tables.length} |`, `| Customised platform tables | ${d.customised.length} (tables outside x_/u_ with u_* fields) |`);
+    intro.push(
+      ...facts,
+      `| u_* tables | ${d.tables.length} |`,
+      `| Customised platform tables | ${d.customised.length} (tables outside x_/u_ with u_* fields) |`,
+    );
     return listPages({
       id: d.pageId,
       type: "domain",
@@ -78,7 +84,12 @@ export function domainPages(model: EntryModel, d: DomainInfo): PageInput[] {
       heading: "## u_* tables",
       head: ["| table | label | extends | scope | own fields |", "|---|---|---|---|---|"],
       rows: d.tables.map(tableRow),
-      outro: [`## Customised platform tables (u_* fields; ${Math.min(CUSTOMISED, customised.length)} of ${customised.length})`, `Tables: ${capped(customised, CUSTOMISED, " · ") || "none"}`, "", glossary],
+      outro: [
+        `## Customised platform tables (u_* fields; ${Math.min(CUSTOMISED, customised.length)} of ${customised.length})`,
+        `Tables: ${capped(customised, CUSTOMISED, " · ") || "none"}`,
+        "",
+        glossary,
+      ],
       pageRows: PAGE_TABLES,
       partTitle: "Domain global-custom — tables",
     });
@@ -102,7 +113,13 @@ export function domainPages(model: EntryModel, d: DomainInfo): PageInput[] {
     id: d.pageId,
     type: "domain",
     template: DOMAIN_TEMPLATE,
-    source: { id: d.id, title: d.title, core: coreRows, others: others.map((name) => [name, kb.tables.get(name), model.ownFieldCount(name)]), scopes: d.scopes },
+    source: {
+      id: d.id,
+      title: d.title,
+      core: coreRows,
+      others: others.map((name) => [name, kb.tables.get(name), model.ownFieldCount(name)]),
+      scopes: d.scopes,
+    },
     intro,
     heading: `## Other tables of the domain (${others.length})`,
     head: ["| table | label | extends | scope | own fields |", "|---|---|---|---|---|"],

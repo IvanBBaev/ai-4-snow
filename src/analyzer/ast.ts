@@ -75,8 +75,7 @@ const VISITOR_KEYS: Readonly<Record<string, readonly string[]>> = {
   ImportExpression: ["source", "options"],
 };
 
-const isNode = (value: unknown): value is AnyNode =>
-  typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
+const isNode = (value: unknown): value is AnyNode => typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
 
 /** The direct children of `node` in source order, with the key that holds each. */
 export function childrenOf(node: AnyNode): Array<{ key: string; node: AnyNode }> {

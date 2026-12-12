@@ -22,7 +22,25 @@ const ROWS = {
     count: FIELDS,
     row: (i) => {
       const [name, label] = FIELD_NAMES[i % FIELD_NAMES.length];
-      return [TABLE_NAMES[i % TABLES], name, label, i % 7 ? "string" : "reference", i % 7 ? "" : "sys_user", "40", "0", "0", "1", "0", "global", "", "simple", "", "", "", fakeSysId(i)];
+      return [
+        TABLE_NAMES[i % TABLES],
+        name,
+        label,
+        i % 7 ? "string" : "reference",
+        i % 7 ? "" : "sys_user",
+        "40",
+        "0",
+        "0",
+        "1",
+        "0",
+        "global",
+        "",
+        "simple",
+        "",
+        "",
+        "",
+        fakeSysId(i),
+      ];
     },
   },
 };

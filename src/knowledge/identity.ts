@@ -220,7 +220,8 @@ const sameInstanceHost = (a: string, b: string): boolean => {
   }
 };
 
-const differs = (live: string | undefined, known: string | undefined): boolean => Boolean(live && known && live.trim().toLowerCase() !== known.trim().toLowerCase());
+const differs = (live: string | undefined, known: string | undefined): boolean =>
+  Boolean(live && known && live.trim().toLowerCase() !== known.trim().toLowerCase());
 
 export interface StalenessInput {
   meta: Pick<KnowledgeMeta, "buildId" | "host" | "discoveredAt" | "platformBuild"> & { identity?: Partial<KnowledgeMeta["identity"]> };
@@ -241,9 +242,14 @@ export function assessStaleness({ meta, identity, live }: StalenessInput): Stale
   const id = identity?.fingerprint.instanceId || meta.identity?.instanceId || "";
   const build = meta.buildId || "the build";
   if (usable && (differs(usable.instanceName, name) || differs(usable.instanceId, id))) {
-    const seen = [usable.instanceName ? `instance_name "${usable.instanceName}"` : "", usable.instanceId ? `instance_id ${usable.instanceId}` : ""].filter(Boolean).join(", ");
+    const seen = [usable.instanceName ? `instance_name "${usable.instanceName}"` : "", usable.instanceId ? `instance_id ${usable.instanceId}` : ""]
+      .filter(Boolean)
+      .join(", ");
     const known = [name ? `instance_name "${name}"` : "", id ? `instance_id ${id}` : ""].filter(Boolean).join(", ");
-    return { reason: "identity", detail: `the instance reported ${seen} at ${usable.at}; knowledge ${build} was taken from ${known}: a clone or reset is suspected` };
+    return {
+      reason: "identity",
+      detail: `the instance reported ${seen} at ${usable.at}; knowledge ${build} was taken from ${known}: a clone or reset is suspected`,
+    };
   }
   if (usable && differs(usable.build, meta.platformBuild)) {
     return { reason: "build", detail: `the instance runs ${usable.build} since ${usable.at}; knowledge ${build} was taken on ${meta.platformBuild}` };
@@ -280,7 +286,14 @@ export function readLive(root: string): LiveRecord | undefined {
   } catch {
     return undefined;
   }
-  if (!isRecordValue(value) || value.format !== LIVE_FORMAT || typeof value.at !== "string" || Number.isNaN(Date.parse(value.at)) || typeof value.host !== "string") return undefined;
+  if (
+    !isRecordValue(value) ||
+    value.format !== LIVE_FORMAT ||
+    typeof value.at !== "string" ||
+    Number.isNaN(Date.parse(value.at)) ||
+    typeof value.host !== "string"
+  )
+    return undefined;
   for (const key of ["build", "instanceName", "instanceId"]) if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
   return value as unknown as LiveRecord;
 }

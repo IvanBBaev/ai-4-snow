@@ -75,15 +75,34 @@ const FIELD_PATH = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
 
 /** System fields every table has, whether or not the dictionary rows were extracted. */
 const SYSTEM_FIELDS: ReadonlySet<string> = new Set([
-  "sys_id", "sys_created_on", "sys_created_by", "sys_updated_on", "sys_updated_by", "sys_mod_count",
-  "sys_class_name", "sys_domain", "sys_domain_path", "sys_tags",
+  "sys_id",
+  "sys_created_on",
+  "sys_created_by",
+  "sys_updated_on",
+  "sys_updated_by",
+  "sys_mod_count",
+  "sys_class_name",
+  "sys_domain",
+  "sys_domain_path",
+  "sys_tags",
 ]);
 
 /** Names that are not dictionary fields but are valid on a record: catalog variables, metadata. */
 const PSEUDO_FIELDS: ReadonlySet<string> = new Set(["variables", "sys_meta", "variable_pool"]);
 
 /** Lower-case GlideRecord members that a dotted access may name without calling them. */
-const RECORD_MEMBERS: ReadonlySet<string> = new Set(["next", "query", "get", "insert", "update", "initialize", "operation", "prototype", "constructor", "length"]);
+const RECORD_MEMBERS: ReadonlySet<string> = new Set([
+  "next",
+  "query",
+  "get",
+  "insert",
+  "update",
+  "initialize",
+  "operation",
+  "prototype",
+  "constructor",
+  "length",
+]);
 
 /** GlideRecord methods whose first argument is a field, and what they do with it. */
 const RECORD_FIELD_METHODS: Readonly<Record<string, Role>> = {
@@ -151,9 +170,7 @@ function tablesOf(values: ValueSet, kind: "GR" | "GQ"): string[] | undefined {
 }
 
 /** How a field resolved on one table. */
-type Resolution =
-  | { ok: true; table: string; field?: FieldDef }
-  | { ok: false; child: boolean; table: string; segment: string; at: number; below: string[] };
+type Resolution = { ok: true; table: string; field?: FieldDef } | { ok: false; child: boolean; table: string; segment: string; at: number; below: string[] };
 
 /** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. */
 export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
@@ -217,7 +234,7 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
     }
     if (method === "addQuery" || (method === "get" && args.length === 2)) {
       const three = args.length >= 3;
-      const op = three ? (args[1] && ctx.values.stringOf(args[1])) : "=";
+      const op = three ? args[1] && ctx.values.stringOf(args[1]) : "=";
       field(ctx, args[0], tables, method, "filter", { op, value: three ? args[2] : args[1], receiver });
       return;
     }
@@ -234,7 +251,7 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
     const args = node.arguments.map((a) => (a.type === "SpreadElement" ? undefined : a));
     if (method === "where" || method === "orWhere") {
       const three = args.length >= 3;
-      const op = three ? (args[1] && ctx.values.stringOf(args[1])) : "=";
+      const op = three ? args[1] && ctx.values.stringOf(args[1]) : "=";
       field(ctx, args[0], tables, method, "filter", { op, value: three ? args[2] : args[1], receiver });
       return;
     }
@@ -320,7 +337,12 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
     },
     finish(ctx) {
       const reported = new Set<string>();
-      const report = (rule: string, use: Use, message: string, more: { suggestions?: string[]; fix?: string; confidence?: Confidence; binding?: number | string; schemaRef?: PolicyFinding["schemaRef"] } = {}): void => {
+      const report = (
+        rule: string,
+        use: Use,
+        message: string,
+        more: { suggestions?: string[]; fix?: string; confidence?: Confidence; binding?: number | string; schemaRef?: PolicyFinding["schemaRef"] } = {},
+      ): void => {
         const line = use.node.loc!.start.line;
         const column = use.node.loc!.start.column + 1;
         const key = `${rule}\u0000${line}\u0000${message}`;
@@ -376,25 +398,41 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
           if (def.type === "reference" && def.reference) {
             if (SYS_ID.test(value) || KEYED_BY_NAME.has(def.reference)) continue;
             const display = schema.fields(def.reference).find((f) => f.display)?.field ?? "name";
-            report("KB-REFERENCE-LITERAL", use, `${use.how}: ${def.field} is a reference to ${def.reference}, which stores a sys_id; '${value}' is not one, so the condition matches no record.`, {
-              suggestions: [`${use.path}.${display}`],
-              fix: `Compare ${use.path}.${display} with the display value, or look the record up and use its sys_id.`,
-            });
+            report(
+              "KB-REFERENCE-LITERAL",
+              use,
+              `${use.how}: ${def.field} is a reference to ${def.reference}, which stores a sys_id; '${value}' is not one, so the condition matches no record.`,
+              {
+                suggestions: [`${use.path}.${display}`],
+                fix: `Compare ${use.path}.${display} with the display value, or look the record up and use its sys_id.`,
+              },
+            );
             continue;
           }
           const choices = schema.choices(table, def.field);
           if (!choices.length || choices.some((c) => c.value === value)) continue;
           const byLabel = choices.find((c) => c.label.trim().toLowerCase() === value.toLowerCase());
           if (byLabel) {
-            report("KB-CHOICE-VALUE", use, `${use.how}: '${value}' is the label of a choice of ${table}.${def.field}; the stored value is '${byLabel.value}'.`, {
-              suggestions: [byLabel.value],
-              fix: `Compare with the stored value '${byLabel.value}'.`,
-            });
+            report(
+              "KB-CHOICE-VALUE",
+              use,
+              `${use.how}: '${value}' is the label of a choice of ${table}.${def.field}; the stored value is '${byLabel.value}'.`,
+              {
+                suggestions: [byLabel.value],
+                fix: `Compare with the stored value '${byLabel.value}'.`,
+              },
+            );
             continue;
           }
-          const listed = choices.slice(0, 6).map((c) => `${c.value} (${c.label})`).join(", ");
+          const listed = choices
+            .slice(0, 6)
+            .map((c) => `${c.value} (${c.label})`)
+            .join(", ");
           report("KB-CHOICE-VALUE", use, `${use.how}: '${value}' is not a choice value of ${table}.${def.field} in the knowledge (${built}).`, {
-            suggestions: suggest(value, choices.map((c) => ({ name: c.value, label: c.label }))),
+            suggestions: suggest(
+              value,
+              choices.map((c) => ({ name: c.value, label: c.label })),
+            ),
             fix: `Use a stored value: ${listed}${choices.length > 6 ? ", …" : ""}.`,
             confidence: "medium",
           });
@@ -413,23 +451,38 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
         const walked = miss.at > 0 ? ` (reached through ${segments.slice(0, miss.at).join(".")})` : "";
         if (miss.child) {
           const where = miss.below.slice(0, 3).join(", ") + (miss.below.length > 3 ? ", …" : "");
-          report("KB-FIELD-ON-CHILD", use, `${use.how}: '${miss.segment}' is not a field of ${miss.table}${walked}; only its child table(s) ${where} define it.${consequence(use.role)}`, {
-            suggestions: miss.below.slice(0, 3),
-            fix: miss.at === 0 ? `Query ${miss.below[0]} instead of ${miss.table}.` : `Dot-walk to a field that ${miss.table} has.`,
-            ...(use.binding !== undefined ? { binding: use.binding } : {}),
-            schemaRef: { table: miss.table, field: miss.segment },
-          });
+          report(
+            "KB-FIELD-ON-CHILD",
+            use,
+            `${use.how}: '${miss.segment}' is not a field of ${miss.table}${walked}; only its child table(s) ${where} define it.${consequence(use.role)}`,
+            {
+              suggestions: miss.below.slice(0, 3),
+              fix: miss.at === 0 ? `Query ${miss.below[0]} instead of ${miss.table}.` : `Dot-walk to a field that ${miss.table} has.`,
+              ...(use.binding !== undefined ? { binding: use.binding } : {}),
+              schemaRef: { table: miss.table, field: miss.segment },
+            },
+          );
           return;
         }
-        const names = suggest(miss.segment, schema.fields(miss.table).map((f) => ({ name: f.field, label: f.label })));
+        const names = suggest(
+          miss.segment,
+          schema.fields(miss.table).map((f) => ({ name: f.field, label: f.label })),
+        );
         const prefix = segments.slice(0, miss.at).join(".");
         const suggestions = names.map((name) => (prefix ? `${prefix}.${name}` : name));
-        report("KB-UNKNOWN-FIELD", use, `${use.how}: ${miss.table}${walked} has no field '${miss.segment}', nor do its parent tables, in the knowledge (${built}).${consequence(use.role)}`, {
-          ...(suggestions.length ? { suggestions } : {}),
-          fix: suggestions.length ? `Did you mean ${suggestions.join(" or ")}? Check with ai-4-snow kb table ${miss.table}.` : `Check the field names with ai-4-snow kb table ${miss.table}.`,
-          ...(use.binding !== undefined ? { binding: use.binding } : {}),
-          schemaRef: { table: miss.table, field: miss.segment },
-        });
+        report(
+          "KB-UNKNOWN-FIELD",
+          use,
+          `${use.how}: ${miss.table}${walked} has no field '${miss.segment}', nor do its parent tables, in the knowledge (${built}).${consequence(use.role)}`,
+          {
+            ...(suggestions.length ? { suggestions } : {}),
+            fix: suggestions.length
+              ? `Did you mean ${suggestions.join(" or ")}? Check with ai-4-snow kb table ${miss.table}.`
+              : `Check the field names with ai-4-snow kb table ${miss.table}.`,
+            ...(use.binding !== undefined ? { binding: use.binding } : {}),
+            schemaRef: { table: miss.table, field: miss.segment },
+          },
+        );
       };
 
       const roleOf = (role: FieldRole): Role => (role === "orderBy" ? "order" : role === "groupBy" ? "group" : "filter");
@@ -438,7 +491,11 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
       try {
         for (const use of tableUses) {
           if (schema.hasTable(use.table) || guardedTables.has(use.table)) continue;
-          const names = suggest(use.table, schema.tableNames().map((name) => ({ name, label: schema.table(name)?.label ?? "" })), { prefer: touched });
+          const names = suggest(
+            use.table,
+            schema.tableNames().map((name) => ({ name, label: schema.table(name)?.label ?? "" })),
+            { prefer: touched },
+          );
           report("KB-UNKNOWN-TABLE", use, `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).`, {
             ...(names.length ? { suggestions: names } : {}),
             fix: names.length ? `Did you mean ${names.join(" or ")}? Look tables up with ai-4-snow kb find.` : "Look the table up with ai-4-snow kb find.",
@@ -448,7 +505,9 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
         for (const use of queryUses) {
           const parsed = parseEncodedQuery(use.query);
           for (const error of parsed.errors) {
-            report("KB-ENCODED-QUERY", use, `${use.how}: ${error.message}.`, { fix: "Join conditions with ^ (AND), ^OR or ^NQ and use the condition-builder operators (=, !=, IN, LIKE, …)." });
+            report("KB-ENCODED-QUERY", use, `${use.how}: ${error.message}.`, {
+              fix: "Join conditions with ^ (AND), ^OR or ^NQ and use the condition-builder operators (=, !=, IN, LIKE, …).",
+            });
           }
           const compared = new Map<object, { op: string; value: string }>();
           for (const group of parsed.groups) {

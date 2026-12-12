@@ -13,10 +13,17 @@ export function parseLine(message, session) {
   if (message.type !== "item.completed" && message.type !== "item.started") return [];
   const item = message.item ?? {};
   // A command is logged when it starts (before the shim logs its call); everything else when complete.
-  if (item.type === "command_execution") return message.type === "item.started" ? [{ type: "tool", name: "shell", input: String(item.command ?? ""), raw: item.type }] : [];
+  if (item.type === "command_execution")
+    return message.type === "item.started" ? [{ type: "tool", name: "shell", input: String(item.command ?? ""), raw: item.type }] : [];
   if (message.type !== "item.completed") return [];
   if (item.type === "agent_message" && item.text) return [{ type: "agent", text: item.text }];
-  if (item.type === "file_change") return (item.changes ?? []).map((change) => ({ type: "tool", name: change.kind === "add" ? "write" : "edit", input: String(change.path ?? ""), raw: item.type }));
+  if (item.type === "file_change")
+    return (item.changes ?? []).map((change) => ({
+      type: "tool",
+      name: change.kind === "add" ? "write" : "edit",
+      input: String(change.path ?? ""),
+      raw: item.type,
+    }));
   if (item.type === "mcp_tool_call") return [{ type: "tool", name: "mcp", input: `${item.server ?? ""} ${item.tool ?? ""}`.trim(), raw: item.type }];
   if (item.type === "web_search") return [{ type: "tool", name: "search", input: String(item.query ?? ""), raw: item.type }];
   return [];
@@ -28,7 +35,16 @@ export default {
   command: "codex",
   skillTarget: "agents",
   args({ text, session, options, workspace }) {
-    const common = ["exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write", "--add-dir", workspace.root, ...(options.model ? ["--model", options.model] : [])];
+    const common = [
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "workspace-write",
+      "--add-dir",
+      workspace.root,
+      ...(options.model ? ["--model", options.model] : []),
+    ];
     return session.id ? [...common, "resume", session.id, text] : [...common, text];
   },
   parseLine,

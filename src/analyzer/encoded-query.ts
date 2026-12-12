@@ -48,14 +48,7 @@ export interface OrderTerm {
 }
 
 export type QueryErrorCode =
-  | "dangling-or"
-  | "empty-query"
-  | "missing-field"
-  | "invalid-field"
-  | "unknown-operator"
-  | "double-equals"
-  | "logical-operator"
-  | "unclosed-related";
+  "dangling-or" | "empty-query" | "missing-field" | "invalid-field" | "unknown-operator" | "double-equals" | "logical-operator" | "unclosed-related";
 
 export interface QueryError {
   code: QueryErrorCode;
@@ -76,24 +69,51 @@ export interface EncodedQuery {
 
 /** Operators of the ServiceNow condition builder, as they appear in encoded queries. */
 export const ENCODED_QUERY_OPERATORS: readonly string[] = [
-  "=", "!=", "<", "<=", ">", ">=",
-  "IN", "NOT IN", "STARTSWITH", "ENDSWITH", "LIKE", "NOT LIKE", "NOTLIKE",
-  "ISEMPTY", "ISNOTEMPTY", "EMPTYSTRING", "ANYTHING",
-  "BETWEEN", "ON", "NOTON", "DATEPART",
-  "RELATIVEGT", "RELATIVELT", "RELATIVEGE", "RELATIVELE", "RELATIVEEE",
-  "SAMEAS", "NSAMEAS", "GT_FIELD", "LT_FIELD", "GT_OR_EQUALS_FIELD", "LT_OR_EQUALS_FIELD",
-  "MORETHAN", "LESSTHAN",
-  "VALCHANGES", "CHANGESFROM", "CHANGESTO",
-  "DYNAMIC", "INSTANCEOF",
+  "=",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "IN",
+  "NOT IN",
+  "STARTSWITH",
+  "ENDSWITH",
+  "LIKE",
+  "NOT LIKE",
+  "NOTLIKE",
+  "ISEMPTY",
+  "ISNOTEMPTY",
+  "EMPTYSTRING",
+  "ANYTHING",
+  "BETWEEN",
+  "ON",
+  "NOTON",
+  "DATEPART",
+  "RELATIVEGT",
+  "RELATIVELT",
+  "RELATIVEGE",
+  "RELATIVELE",
+  "RELATIVEEE",
+  "SAMEAS",
+  "NSAMEAS",
+  "GT_FIELD",
+  "LT_FIELD",
+  "GT_OR_EQUALS_FIELD",
+  "LT_OR_EQUALS_FIELD",
+  "MORETHAN",
+  "LESSTHAN",
+  "VALCHANGES",
+  "CHANGESFROM",
+  "CHANGESTO",
+  "DYNAMIC",
+  "INSTANCEOF",
 ];
 
 const OPERATORS_LONGEST_FIRST = [...ENCODED_QUERY_OPERATORS].sort((a, b) => b.length - a.length);
 
 // Operators whose value (up to the first `@`) names another field of the same record.
-const FIELD_VALUE_OPERATORS = new Set([
-  "SAMEAS", "NSAMEAS", "GT_FIELD", "LT_FIELD", "GT_OR_EQUALS_FIELD", "LT_OR_EQUALS_FIELD",
-  "MORETHAN", "LESSTHAN",
-]);
+const FIELD_VALUE_OPERATORS = new Set(["SAMEAS", "NSAMEAS", "GT_FIELD", "LT_FIELD", "GT_OR_EQUALS_FIELD", "LT_OR_EQUALS_FIELD", "MORETHAN", "LESSTHAN"]);
 
 const FIELD = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
 const FIELD_RUN = /^[a-z0-9_.]*/;
@@ -271,8 +291,7 @@ function parseCondition(query: string, seg: Segment, isOr: boolean, result: Enco
     const rest = text.slice(opStart);
     const word = /^(?:[A-Z_ ]+|[^A-Za-z0-9]+)/.exec(rest)?.[0] ?? rest.slice(0, 1);
     const shown = word === "" ? "nothing" : `"${word.trim()}"`;
-    report("unknown-operator", `unknown operator ${shown} after field "${name}"`,
-      seg.start + opStart, seg.start + opStart + Math.max(word.length, 1));
+    report("unknown-operator", `unknown operator ${shown} after field "${name}"`, seg.start + opStart, seg.start + opStart + Math.max(word.length, 1));
     return term;
   }
   const valueOffset = opStart + op.length;

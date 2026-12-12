@@ -81,50 +81,135 @@ test("catalogue coverage: the check reports an entry without a fixture (test of 
 
 test("catalogue coverage: every fixture names a catalogue entry", () => {
   const ids = new Set(catalogueEntries().map((entry) => entry.id));
-  assert.deepEqual(Object.keys(FIXTURES).filter((id) => !ids.has(id)), []);
+  assert.deepEqual(
+    Object.keys(FIXTURES).filter((id) => !ids.has(id)),
+    [],
+  );
 });
 
 // ---------------------------------------------------------------------------------------
 // Every reviews/07 §4.2 API is present with an effect.
 
 const SECTION_4_2 = [
-  ["WRITE-DML", ["GlideRecord", "insert"], ["GlideRecord", "update"], ["GlideRecord", "deleteRecord"],
-    ["GlideRecord", "insertWithReferences"], ["GlideRecord", "updateWithReferences"],
-    ["GlideRecordSecure", "insert"], ["GlideRecordSecure", "update"], ["GlideRecordSecure", "deleteRecord"],
-    ["GlideQuery", "insert"], ["GlideQuery", "update"], ["GlideQuery", "insertOrUpdate"]],
-  ["WRITE-BULK", ["GlideRecord", "updateMultiple"], ["GlideRecord", "deleteMultiple"], ["GlideQuery", "updateMultiple"],
-    ["GlideQuery", "deleteMultiple"], ["GlideMultipleUpdate"], ["GlideMultipleDelete"]],
+  [
+    "WRITE-DML",
+    ["GlideRecord", "insert"],
+    ["GlideRecord", "update"],
+    ["GlideRecord", "deleteRecord"],
+    ["GlideRecord", "insertWithReferences"],
+    ["GlideRecord", "updateWithReferences"],
+    ["GlideRecordSecure", "insert"],
+    ["GlideRecordSecure", "update"],
+    ["GlideRecordSecure", "deleteRecord"],
+    ["GlideQuery", "insert"],
+    ["GlideQuery", "update"],
+    ["GlideQuery", "insertOrUpdate"],
+  ],
+  [
+    "WRITE-BULK",
+    ["GlideRecord", "updateMultiple"],
+    ["GlideRecord", "deleteMultiple"],
+    ["GlideQuery", "updateMultiple"],
+    ["GlideQuery", "deleteMultiple"],
+    ["GlideMultipleUpdate"],
+    ["GlideMultipleDelete"],
+  ],
   ["WRITE-NO-WORKFLOW", ["GlideRecord", "setWorkflow"], ["GlideRecord", "setUseEngines"]],
   ["WRITE-AUTOSYSFIELDS", ["GlideRecord", "autoSysFields"], ["GlideRecord", "setForceUpdate"]],
   ["WRITE-PROPERTY", ["gs", "setProperty"], ["table", "sys_properties"]],
-  ["WRITE-SCHEMA", ["GlideTableCreator"], ["GlideDBUtil"], ["GlideTableDescriptor"], ["GlideDBObjectManager"],
-    ["GlidePluginManager", "activatePlugin"], ["table", "sys_db_object"], ["table", "sys_dictionary"]],
-  ["WRITE-UPDATESET", ["GlideUpdateSet", "set"], ["GlideUpdateSet", "create"], ["GlideUpdateManager2", "saveRecord"],
-    ["table", "sys_update_set"], ["table", "sys_update_xml"]],
+  [
+    "WRITE-SCHEMA",
+    ["GlideTableCreator"],
+    ["GlideDBUtil"],
+    ["GlideTableDescriptor"],
+    ["GlideDBObjectManager"],
+    ["GlidePluginManager", "activatePlugin"],
+    ["table", "sys_db_object"],
+    ["table", "sys_dictionary"],
+  ],
+  [
+    "WRITE-UPDATESET",
+    ["GlideUpdateSet", "set"],
+    ["GlideUpdateSet", "create"],
+    ["GlideUpdateManager2", "saveRecord"],
+    ["table", "sys_update_set"],
+    ["table", "sys_update_xml"],
+  ],
   ["WRITE-PREFERENCE", ["GlideUser", "savePreference"], ["GlideUser", "setPreference"]],
-  ["WRITE-SECURITY-TABLE", ...["sys_user_has_role", "sys_user_grmember", "sys_user_role", "sys_user_role_contains",
-    "sys_security_acl", "sys_security_acl_role", "sys_user", "sys_properties", "sys_script", "sys_script_include",
-    "sys_db_object", "sys_dictionary", "sys_scope", "sys_plugins", "sys_auth_profile_basic", "oauth_entity",
-    "sys_certificate", "sys_ui_action"].map((table) => ["table", table])],
+  [
+    "WRITE-SECURITY-TABLE",
+    ...[
+      "sys_user_has_role",
+      "sys_user_grmember",
+      "sys_user_role",
+      "sys_user_role_contains",
+      "sys_security_acl",
+      "sys_security_acl_role",
+      "sys_user",
+      "sys_properties",
+      "sys_script",
+      "sys_script_include",
+      "sys_db_object",
+      "sys_dictionary",
+      "sys_scope",
+      "sys_plugins",
+      "sys_auth_profile_basic",
+      "oauth_entity",
+      "sys_certificate",
+      "sys_ui_action",
+    ].map((table) => ["table", table]),
+  ],
   ["SIDE-EVENT", ["gs", "eventQueue"], ["gs", "eventQueueScheduled"]],
-  ["SIDE-FLOW", ...["startFlow", "executeFlow", "startSubflow", "executeSubflow", "startAction", "executeAction", "getRunner"]
-    .map((method) => ["sn_fd.FlowAPI", method]), ["Workflow", "startFlow"], ["workflow.scratchpad"]],
-  ["SIDE-ATTACHMENT", ...["write", "writeBase64", "writeContentStream", "deleteAttachment", "copy", "deleteAll"]
-    .map((method) => ["GlideSysAttachment", method])],
-  ["SIDE-OUTBOUND", ["sn_ws.RESTMessageV2"], ["sn_ws.SOAPMessageV2"], ["GlideHTTPRequest"], ["GlideHTTPClient"],
-    ["sn_ws.RESTMessageV2", "execute"], ["sn_ws.RESTMessageV2", "executeAsync"], ["sn_ws.SOAPMessageV2", "execute"],
-    ["sn_ws.SOAPMessageV2", "executeAsync"]],
+  [
+    "SIDE-FLOW",
+    ...["startFlow", "executeFlow", "startSubflow", "executeSubflow", "startAction", "executeAction", "getRunner"].map((method) => ["sn_fd.FlowAPI", method]),
+    ["Workflow", "startFlow"],
+    ["workflow.scratchpad"],
+  ],
+  [
+    "SIDE-ATTACHMENT",
+    ...["write", "writeBase64", "writeContentStream", "deleteAttachment", "copy", "deleteAll"].map((method) => ["GlideSysAttachment", method]),
+  ],
+  [
+    "SIDE-OUTBOUND",
+    ["sn_ws.RESTMessageV2"],
+    ["sn_ws.SOAPMessageV2"],
+    ["GlideHTTPRequest"],
+    ["GlideHTTPClient"],
+    ["sn_ws.RESTMessageV2", "execute"],
+    ["sn_ws.RESTMessageV2", "executeAsync"],
+    ["sn_ws.SOAPMessageV2", "execute"],
+    ["sn_ws.SOAPMessageV2", "executeAsync"],
+  ],
   ["SIDE-EMAIL", ["GlideEmailOutbound"], ["table", "sys_email"]],
   ["EXEC-DYNAMIC", ["eval"], ["Function"], ["GlideEvaluator"], ["GlideScopedEvaluator"], ["gs", "include"], ["setTimeout"]],
   ["EXEC-JAVA", ["Packages.java.lang.System"], ["java.lang.System"], ["JavaImporter"], ["java.lang.Class", "forName"]],
-  ["EXEC-ASYNC-JOB", ["gs", "executeNow"], ["SncTriggerSynchronizer", "executeNow"], ["GlideRunScriptJob"], ["ScheduleOnce"],
-    ["table", "sysauto_script"], ["table", "sys_trigger"]],
-  ["SEC-DECRYPT", ["GlideEncrypter", "decrypt"], ["GlideEncrypter", "encrypt"], ["GlideElement", "getDecryptedValue"],
-    ["GlideCertificateEncryption"], ["sn_kmf_ns.KMFCryptoOperation"]],
-  ["SEC-IMPERSONATE", ["GlideSession", "impersonate"], ["GlideImpersonate"], ["GlideImpersonate", "onlineImpersonate"],
-    ["GlideSession", "loadUserByName"], ["GlideSession", "loadUserByID"]],
-  ["SEC-SESSION-MUTATION", ...["putProperty", "putClientData", "setStrictQuery", "setLanguage", "clearClientData"]
-    .map((method) => ["GlideSession", method])],
+  [
+    "EXEC-ASYNC-JOB",
+    ["gs", "executeNow"],
+    ["SncTriggerSynchronizer", "executeNow"],
+    ["GlideRunScriptJob"],
+    ["ScheduleOnce"],
+    ["table", "sysauto_script"],
+    ["table", "sys_trigger"],
+  ],
+  [
+    "SEC-DECRYPT",
+    ["GlideEncrypter", "decrypt"],
+    ["GlideEncrypter", "encrypt"],
+    ["GlideElement", "getDecryptedValue"],
+    ["GlideCertificateEncryption"],
+    ["sn_kmf_ns.KMFCryptoOperation"],
+  ],
+  [
+    "SEC-IMPERSONATE",
+    ["GlideSession", "impersonate"],
+    ["GlideImpersonate"],
+    ["GlideImpersonate", "onlineImpersonate"],
+    ["GlideSession", "loadUserByName"],
+    ["GlideSession", "loadUserByID"],
+  ],
+  ["SEC-SESSION-MUTATION", ...["putProperty", "putClientData", "setStrictQuery", "setLanguage", "clearClientData"].map((method) => ["GlideSession", method])],
   ["SEC-CACHE-FLUSH", ["gs", "cacheFlush"], ["GlideCacheManager", "flush"], ["GlideCacheManager", "flushTable"]],
 ];
 
@@ -146,7 +231,10 @@ for (const [rule, ...apis] of SECTION_4_2) {
 
 test("§4.2: reads named in the table are catalogued without a rule", () => {
   for (const method of ["getContent", "getContentBase64", "getContentStream"]) {
-    assert.deepEqual(lookupMethod("GlideSysAttachment", method).map((e) => e.rule), [null]);
+    assert.deepEqual(
+      lookupMethod("GlideSysAttachment", method).map((e) => e.rule),
+      [null],
+    );
   }
 });
 
@@ -154,28 +242,54 @@ test("§4.2: reads named in the table are catalogued without a rule", () => {
 // Lookups
 
 test("lookup by class and method follows extends and prefix methods", () => {
-  assert.deepEqual(lookupMethod("GlideRecordSecure", "deleteRecord").map((e) => e.id), ["GlideRecord.deleteRecord"]);
-  assert.deepEqual(lookupMethod("global.GlideAggregate", "updateMultiple").map((e) => e.id), ["GlideRecord.updateMultiple"]);
-  assert.deepEqual(lookupMethod("GlideCacheManager", "flushTable").map((e) => e.id), ["GlideCacheManager.flush*"]);
+  assert.deepEqual(
+    lookupMethod("GlideRecordSecure", "deleteRecord").map((e) => e.id),
+    ["GlideRecord.deleteRecord"],
+  );
+  assert.deepEqual(
+    lookupMethod("global.GlideAggregate", "updateMultiple").map((e) => e.id),
+    ["GlideRecord.updateMultiple"],
+  );
+  assert.deepEqual(
+    lookupMethod("GlideCacheManager", "flushTable").map((e) => e.id),
+    ["GlideCacheManager.flush*"],
+  );
   assert.deepEqual(lookupMethod("GlideRecord", "query"), []);
   assert.deepEqual(lookupMethod("GlideQuery", "deleteRecord"), []);
   assert.deepEqual(lookupMethod("NoSuchClass", "insert"), []);
 });
 
 test("lookup by bare method name returns the entries of every class", () => {
-  assert.deepEqual(lookupBareMethod("deleteRecord").map((e) => e.id), ["GlideRecord.deleteRecord"]);
-  assert.deepEqual(lookupBareMethod("insert").map((e) => e.id), ["GlideRecord.insert", "GlideQuery.insert"]);
   assert.deepEqual(
-    lookupBareMethod("startFlow").map((e) => e.id).sort(),
+    lookupBareMethod("deleteRecord").map((e) => e.id),
+    ["GlideRecord.deleteRecord"],
+  );
+  assert.deepEqual(
+    lookupBareMethod("insert").map((e) => e.id),
+    ["GlideRecord.insert", "GlideQuery.insert"],
+  );
+  assert.deepEqual(
+    lookupBareMethod("startFlow")
+      .map((e) => e.id)
+      .sort(),
     ["Workflow.startFlow", "sn_fd.FlowAPI.startFlow"],
   );
-  assert.deepEqual(lookupBareMethod("loadUserByEmail").map((e) => e.id), ["GlideSession.loadUserBy*"]);
+  assert.deepEqual(
+    lookupBareMethod("loadUserByEmail").map((e) => e.id),
+    ["GlideSession.loadUserBy*"],
+  );
   assert.deepEqual(lookupBareMethod("getValue"), []);
 });
 
 test("lookup of globals: exact names, prefixes and the global scope prefix", () => {
-  assert.deepEqual(lookupGlobal("Packages.java.io.File").map((e) => e.id), ["Packages.*"]);
-  assert.deepEqual(lookupGlobal("global.GlideEvaluator").map((e) => e.id), ["GlideEvaluator"]);
+  assert.deepEqual(
+    lookupGlobal("Packages.java.io.File").map((e) => e.id),
+    ["Packages.*"],
+  );
+  assert.deepEqual(
+    lookupGlobal("global.GlideEvaluator").map((e) => e.id),
+    ["GlideEvaluator"],
+  );
   assert.deepEqual(lookupGlobal("GlideEvaluatorX"), []);
   assert.deepEqual(lookupGlobal("sn_ws.RESTMessageV2Builder"), []);
   assert.equal(knownClass("global.GlideRecord")?.name, "GlideRecord");
@@ -208,7 +322,10 @@ test("receivers: catalogued classes by class, others by bare name, plain values 
 });
 
 test("receivers: an uncatalogued class with a catalogued method is matched by class only", () => {
-  assert.deepEqual(effectsOf("new Workflow().startFlow(id, gr, 'insert');").map((m) => m.entry.id), ["Workflow.startFlow"]);
+  assert.deepEqual(
+    effectsOf("new Workflow().startFlow(id, gr, 'insert');").map((m) => m.entry.id),
+    ["Workflow.startFlow"],
+  );
 });
 
 test("receivers: a string-literal computed key is the dotted method; a runtime key is not resolved", () => {
@@ -287,7 +404,10 @@ test("every entry of every data file has a verified flag; unverified entries exi
 
 test("catalogue integrity: unique ids, known rules, known parent classes", () => {
   const ids = catalogueEntries().map((e) => e.id);
-  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+  assert.deepEqual(
+    ids.filter((id, i) => ids.indexOf(id) !== i),
+    [],
+  );
   for (const entry of catalogueEntries()) {
     for (const rule of entry.rules ?? [entry.rule]) {
       assert.ok(rule === null || EFFECT_RULES.includes(rule), `${entry.id}: unknown rule ${rule}`);
@@ -297,7 +417,10 @@ test("catalogue integrity: unique ids, known rules, known parent classes", () =>
   }
   for (const cls of CATALOGUE.classes) if (cls.extends) assert.ok(knownClass(cls.extends), cls.name);
   const named = new Set(catalogueEntries().flatMap((e) => e.rules ?? [e.rule]));
-  assert.deepEqual(EFFECT_RULES.filter((rule) => !named.has(rule)), []);
+  assert.deepEqual(
+    EFFECT_RULES.filter((rule) => !named.has(rule)),
+    [],
+  );
 });
 
 test("the build carries the same data as src/", () => {
@@ -332,7 +455,11 @@ test("server globals: available names, context names with their rule, scope name
   assert.equal(scopeNamespace("sn_ws")?.prefix, "sn_");
   assert.equal(scopeNamespace("xml"), undefined);
   const names = SERVER_GLOBALS.groups.flatMap((g) => g.names);
-  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], "a name belongs to one group");
+  assert.deepEqual(
+    names.filter((n, i) => names.indexOf(n) !== i),
+    [],
+    "a name belongs to one group",
+  );
 });
 
 test("every global the catalogue names is a known server global or in a scope namespace", () => {
@@ -364,8 +491,20 @@ test("es features: syntax groups, reserved words, missing and unsupported APIs k
   assert.equal(isReservedPropertyWord("class", "es2021"), false);
   assert.equal(isReservedPropertyWord("name", "es5"), false);
   const es5 = missingBuiltins("es5").map((a) => a.name);
-  for (const name of ["Array.from", "Object.assign", "includes", "startsWith", "padStart", "Object.entries", "Object.values",
-    "Promise", "Map", "Set", "Symbol", "Number.isInteger"]) {
+  for (const name of [
+    "Array.from",
+    "Object.assign",
+    "includes",
+    "startsWith",
+    "padStart",
+    "Object.entries",
+    "Object.values",
+    "Promise",
+    "Map",
+    "Set",
+    "Symbol",
+    "Number.isInteger",
+  ]) {
     assert.ok(es5.includes(name), name);
   }
   assert.deepEqual(missingBuiltins("es2021"), []);
@@ -374,7 +513,20 @@ test("es features: syntax groups, reserved words, missing and unsupported APIs k
 });
 
 test("secret patterns: names, types, credential tables, credential-like values, PII", () => {
-  for (const name of ["user_password", "password", "client_secret", "api_key", "apikey", "token", "private_key", "clientSecret", "accessToken", "glide.email.password", "password2", "token_value"]) {
+  for (const name of [
+    "user_password",
+    "password",
+    "client_secret",
+    "api_key",
+    "apikey",
+    "token",
+    "private_key",
+    "clientSecret",
+    "accessToken",
+    "glide.email.password",
+    "password2",
+    "token_value",
+  ]) {
     assert.equal(isSecretFieldName(name), true, name);
   }
   for (const name of ["short_description", "password_needs_reset", "token_type", "passed", "bypass", "keys", "secretary"]) {

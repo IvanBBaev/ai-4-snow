@@ -17,7 +17,16 @@ import { fileBase } from "./table.js";
 export const ERD_TEMPLATE = "diagram@1";
 
 /** P1: drawn once, as a stub without attributes. */
-export const HUB_TABLES: ReadonlySet<string> = new Set(["cmdb_ci", "cmn_department", "cmn_location", "core_company", "sys_domain", "sys_user", "sys_user_group", "task"]);
+export const HUB_TABLES: ReadonlySet<string> = new Set([
+  "cmdb_ci",
+  "cmn_department",
+  "cmn_location",
+  "core_company",
+  "sys_domain",
+  "sys_user",
+  "sys_user_group",
+  "task",
+]);
 
 /** P2: a scope with more tables than this is split into clusters. */
 const SCOPE_SINGLE = 20;
@@ -220,7 +229,11 @@ function droppedLines(dropped: ErdEdge[], detail: boolean): string[] {
   for (const from of detail ? froms : froms.slice(0, DROPPED_TABLES)) {
     const list = byFrom.get(from) ?? [];
     if (detail) {
-      const items = list.flatMap((e) => (e.kind === "m2m" ? [`${nameText(e.to)} via ${e.fields.map(nameText).join(", ")} (m2m)`] : e.fields.map((f) => `${nameText(f)}→${nameText(e.to)}${e.kind === "glide_list" ? " (list)" : ""}`)));
+      const items = list.flatMap((e) =>
+        e.kind === "m2m"
+          ? [`${nameText(e.to)} via ${e.fields.map(nameText).join(", ")} (m2m)`]
+          : e.fields.map((f) => `${nameText(f)}→${nameText(e.to)}${e.kind === "glide_list" ? " (list)" : ""}`),
+      );
       lines.push(`- ${nameText(from)}: ${items.sort(byCodePoint).join(", ")}`);
     } else {
       lines.push(`- ${nameText(from)}: ${list.reduce((sum, e) => sum + e.fields.length, 0)}`);
@@ -230,7 +243,8 @@ function droppedLines(dropped: ErdEdge[], detail: boolean): string[] {
   return lines;
 }
 
-const LEGEND = "Legend: `}o--o|` optional reference · `}o--||` mandatory reference · `}o--o{` list (glide_list) or many-to-many. Hub tables (sys_user, sys_user_group, task, cmdb_ci, core_company, cmn_location, cmn_department, sys_domain) are stubs without attributes. Fields named sys_* are not drawn: every table references sys_user through its audit fields.";
+const LEGEND =
+  "Legend: `}o--o|` optional reference · `}o--||` mandatory reference · `}o--o{` list (glide_list) or many-to-many. Hub tables (sys_user, sys_user_group, task, cmdb_ci, core_company, cmn_location, cmn_department, sys_domain) are stubs without attributes. Fields named sys_* are not drawn: every table references sys_user through its audit fields.";
 
 /** Lines naming the hashed node ids of a diagram. */
 function hashedLines(tables: Iterable<string>): string[] {
@@ -251,7 +265,11 @@ function diagramSection(erd: Erd, collected: Collected, detail: boolean): string
 /** A body within the diagram page budget: the full dropped list, else counts, else tighter caps. */
 function fitBody(render: (detail: boolean, caps: Caps) => string, caps: Caps): string {
   const tighter: Caps = { nodes: Math.min(caps.nodes, 12), edges: Math.min(caps.edges, 15), bytes: Math.min(caps.bytes, 3_000) };
-  for (const [detail, c] of [[true, caps], [false, caps], [false, tighter]] as const) {
+  for (const [detail, c] of [
+    [true, caps],
+    [false, caps],
+    [false, tighter],
+  ] as const) {
     const body = render(detail, c);
     if (estimateTokens(body) <= PAGE_BUDGET) return body;
   }
@@ -293,7 +311,12 @@ export function tableErdPage(kb: Knowledge, table: string, caps: Caps = CAPS.erd
       ...diagramSection(erd, collected, detail),
     ].join("\n");
   }, caps);
-  return { id: `diagrams/${fileBase(table)}.table-erd`, body: `${body}\n`, scope: row.scope || "global", source: { kind: "table-erd", table, edges: collected.edges, anyTable: collected.anyTable } };
+  return {
+    id: `diagrams/${fileBase(table)}.table-erd`,
+    body: `${body}\n`,
+    scope: row.scope || "global",
+    source: { kind: "table-erd", table, edges: collected.edges, anyTable: collected.anyTable },
+  };
 }
 
 /** P2: the clusters of a scope's tables, each sorted, in a stable order. */
@@ -347,7 +370,8 @@ export function scopeClusters(kb: Knowledge, scope: string, tables: readonly str
 }
 
 const clusterId = (i: number): string => `cluster_${String(i + 1).padStart(2, "0")}`;
-const clusterName = (list: string[]): string => (list.length > 1 ? `${nameText(list[0] ?? "")} … ${nameText(list[list.length - 1] ?? "")}` : nameText(list[0] ?? ""));
+const clusterName = (list: string[]): string =>
+  list.length > 1 ? `${nameText(list[0] ?? "")} … ${nameText(list[list.length - 1] ?? "")}` : nameText(list[0] ?? "");
 
 /** The overview of a clustered scope: one entity per cluster, edges with reference counts. */
 function overviewSource(kb: Knowledge, clusters: string[][], caps: Caps): { source?: string; dropped: number } {
@@ -368,7 +392,10 @@ function overviewSource(kb: Knowledge, clusters: string[][], caps: Caps): { sour
   const kept = ranked.slice(0, caps.edges);
   const lines = kept.map(({ a, b, n }) => `  ${a} }o--o| ${b} : "${n} ref${n === 1 ? "" : "s"}"`).sort(byCodePoint);
   const linked = new Set(kept.flatMap(({ a, b }) => [a, b]));
-  const lone = clusters.map((_, i) => clusterId(i)).filter((id) => !linked.has(id)).map((id) => `  ${id}`);
+  const lone = clusters
+    .map((_, i) => clusterId(i))
+    .filter((id) => !linked.has(id))
+    .map((id) => `  ${id}`);
   return { source: ["erDiagram", ...lines, ...lone].join("\n"), dropped: ranked.length - kept.length };
 }
 
@@ -377,7 +404,10 @@ const drawable = (tables: string[], collected: Collected): string[] => tables.fi
 
 /** The tables of a scope, sorted. */
 export function scopeTables(kb: Knowledge, scope: string): string[] {
-  return [...kb.tables.values()].filter((t) => (t.scope || "global") === scope && t.name).map((t) => t.name ?? "").sort(byCodePoint);
+  return [...kb.tables.values()]
+    .filter((t) => (t.scope || "global") === scope && t.name)
+    .map((t) => t.name ?? "")
+    .sort(byCodePoint);
 }
 
 /**
@@ -391,7 +421,9 @@ export function scopeErdPages(kb: Knowledge, scope: string, caps: Caps = CAPS.er
   const base = `diagrams/${fileBase(scope)}.erd`;
   const inherits = (list: string[]): string[] => {
     const set = new Set(list);
-    return list.filter((t) => kb.tables.get(t)?.parent && !set.has(kb.tables.get(t)?.parent ?? "")).map((t) => `${nameText(t)} extends ${nameText(kb.tables.get(t)?.parent ?? "")}`);
+    return list
+      .filter((t) => kb.tables.get(t)?.parent && !set.has(kb.tables.get(t)?.parent ?? ""))
+      .map((t) => `${nameText(t)} extends ${nameText(kb.tables.get(t)?.parent ?? "")}`);
   };
   const inheritLine = (list: string[]): string[] => {
     const items = inherits(list);
@@ -401,13 +433,20 @@ export function scopeErdPages(kb: Knowledge, scope: string, caps: Caps = CAPS.er
     const collected = collectEdges(kb, new Set(tables));
     const body = fitBody(
       (detail, c) =>
-        [`# ${nameText(scope)} — data model (ERD, ${tables.length} tables)`, "", LEGEND, ...inheritLine(tables), ...diagramSection(layoutErd(kb, drawable(tables, collected), collected.edges, c), collected, detail)].join("\n"),
+        [
+          `# ${nameText(scope)} — data model (ERD, ${tables.length} tables)`,
+          "",
+          LEGEND,
+          ...inheritLine(tables),
+          ...diagramSection(layoutErd(kb, drawable(tables, collected), collected.edges, c), collected, detail),
+        ].join("\n"),
       caps,
     );
     return [{ id: base, body: `${body}\n`, scope, source: { kind: "scope-erd", scope, tables, edges: collected.edges } }];
   }
   const clusters = scopeClusters(kb, scope, tables);
-  if (clusters.length > MAX_CLUSTERS) throw new RangeError(`scope ${scope} has ${tables.length} tables, too many for diagrams; draw one table at a time with kb erd <table>`);
+  if (clusters.length > MAX_CLUSTERS)
+    throw new RangeError(`scope ${scope} has ${tables.length} tables, too many for diagrams; draw one table at a time with kb erd <table>`);
   const overview = overviewSource(kb, clusters, caps);
   const outside = new Map<string, number>();
   const members = new Set(tables);
@@ -421,7 +460,9 @@ export function scopeErdPages(kb: Knowledge, scope: string, caps: Caps = CAPS.er
     ...(overview.dropped ? [`Cluster pairs not drawn (over the edge cap): ${overview.dropped}`] : []),
     "## Clusters",
     ...clusters.map((list, i) => `- ${clusterId(i)} (${list.length} tables: ${clusterName(list)}): kb erd ${nameText(scope)} --part ${i + 1}`),
-    ...(topOutside.length ? ["", `References out of the scope (top ${topOutside.length}): ${topOutside.map(([t, n]) => `${nameText(t)} ${n}`).join(" · ")}`] : []),
+    ...(topOutside.length
+      ? ["", `References out of the scope (top ${topOutside.length}): ${topOutside.map(([t, n]) => `${nameText(t)} ${n}`).join(" · ")}`]
+      : []),
   ].join("\n");
   const pages: DiagramPage[] = [{ id: base, body: `${overviewBody}\n`, scope, source: { kind: "scope-erd-overview", scope, clusters } }];
   clusters.forEach((list, i) => {

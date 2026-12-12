@@ -151,7 +151,12 @@ export function activeAuthFailure(home: string, instance: string, now: () => num
   // A clock that went backwards keeps the window, but never for longer than one window.
   const elapsed = Math.abs(now() - at);
   if (elapsed >= AUTH_BACKOFF_MS) return undefined;
-  return { v: 1, at: record.at as string, reason: typeof record.reason === "string" && /^[a-z_]{1,32}$/.test(record.reason) ? record.reason : "unknown", remainingMs: AUTH_BACKOFF_MS - elapsed };
+  return {
+    v: 1,
+    at: record.at as string,
+    reason: typeof record.reason === "string" && /^[a-z_]{1,32}$/.test(record.reason) ? record.reason : "unknown",
+    remainingMs: AUTH_BACKOFF_MS - elapsed,
+  };
 }
 
 /** Records a failed sign-in. Best effort: a failure to write never changes the run's outcome. */

@@ -24,15 +24,24 @@ const folders = fixtureFolders();
 test("every write-tier and dangerous rule has a fixture folder, and every folder names a known rule", () => {
   const missing = [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES].map((r) => r.id).filter((id) => !folders.includes(id));
   assert.deepEqual(missing, []);
-  assert.deepEqual(folders.filter((name) => !RULE_CATALOG.has(name)), []);
+  assert.deepEqual(
+    folders.filter((name) => !RULE_CATALOG.has(name)),
+    [],
+  );
 });
 
 for (const rule of folders) {
   const files = fixtureFiles(rule);
 
   test(`${rule}: has positive and negative fixtures`, () => {
-    assert.ok(files.some((f) => f.startsWith("pos-") || f === "pos.js"), `no pos fixture for ${rule}`);
-    assert.ok(files.some((f) => f.startsWith("neg-") || f === "neg.js"), `no neg fixture for ${rule}`);
+    assert.ok(
+      files.some((f) => f.startsWith("pos-") || f === "pos.js"),
+      `no pos fixture for ${rule}`,
+    );
+    assert.ok(
+      files.some((f) => f.startsWith("neg-") || f === "neg.js"),
+      `no neg fixture for ${rule}`,
+    );
   });
 
   for (const file of files) {

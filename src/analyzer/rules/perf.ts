@@ -37,7 +37,6 @@ import {
   type Condition,
   type Filter,
   type KnowledgeHooks,
-  type RecordUse,
 } from "./records.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
@@ -113,8 +112,10 @@ function sourceName(node: AnyNode): string {
   return "";
 }
 
-const conditionOn = (keys: readonly string[]) => (c: Condition): boolean =>
-  c.field !== undefined && keys.includes(c.field) && isSelectiveOperator(c.operator);
+const conditionOn =
+  (keys: readonly string[]) =>
+  (c: Condition): boolean =>
+    c.field !== undefined && keys.includes(c.field) && isSelectiveOperator(c.operator);
 
 const isIdEquality = (c: Condition): boolean => c.field === "sys_id" && (c.operator === "=" || c.operator.toUpperCase() === "IN");
 
@@ -479,7 +480,14 @@ function glideQuerySite(node: CallExpression, method: string, ctx: WalkContext):
   for (const { name, call } of links) {
     const field = call.arguments[0] && call.arguments[0].type !== "SpreadElement" ? ctx.values.stringOf(call.arguments[0]) : undefined;
     if (name === "where" || name === "whereNull" || name === "whereNotNull") {
-      const operator = name === "whereNull" ? "ISEMPTY" : name === "whereNotNull" ? "ISNOTEMPTY" : call.arguments.length > 2 ? ctx.values.stringOf(call.arguments[1] as AnyNode) ?? "?" : "=";
+      const operator =
+        name === "whereNull"
+          ? "ISEMPTY"
+          : name === "whereNotNull"
+            ? "ISNOTEMPTY"
+            : call.arguments.length > 2
+              ? (ctx.values.stringOf(call.arguments[1] as AnyNode) ?? "?")
+              : "=";
       if (field === undefined) {
         filter.unknown = true;
         if (call.arguments[0]) filter.fragments.push(...stringFragments(call.arguments[0]));
@@ -523,11 +531,24 @@ function hasExit(body: AnyNode, label: string | undefined): boolean {
         return exits;
       }
     }
-    const nested = node.type === "ForStatement" || node.type === "ForInStatement" || node.type === "ForOfStatement" || node.type === "WhileStatement" || node.type === "DoWhileStatement" || node.type === "SwitchStatement";
+    const nested =
+      node.type === "ForStatement" ||
+      node.type === "ForInStatement" ||
+      node.type === "ForOfStatement" ||
+      node.type === "WhileStatement" ||
+      node.type === "DoWhileStatement" ||
+      node.type === "SwitchStatement";
     for (const value of Object.values(node)) {
       const children = Array.isArray(value) ? value : [value];
       for (const child of children) {
-        if (child && typeof child === "object" && typeof (child as AnyNode).type === "string" && (child as AnyNode) !== node && visit(child as AnyNode, nested ? depth + 1 : depth)) return true;
+        if (
+          child &&
+          typeof child === "object" &&
+          typeof (child as AnyNode).type === "string" &&
+          (child as AnyNode) !== node &&
+          visit(child as AnyNode, nested ? depth + 1 : depth)
+        )
+          return true;
       }
     }
     return false;
@@ -539,5 +560,11 @@ function isCounterStep(statement: Statement): boolean {
   if (statement.type !== "ExpressionStatement") return false;
   const e = statement.expression;
   if (e.type === "UpdateExpression") return e.argument.type === "Identifier";
-  return e.type === "AssignmentExpression" && (e.operator === "+=" || e.operator === "-=") && e.left.type === "Identifier" && e.right.type === "Literal" && typeof e.right.value === "number";
+  return (
+    e.type === "AssignmentExpression" &&
+    (e.operator === "+=" || e.operator === "-=") &&
+    e.left.type === "Identifier" &&
+    e.right.type === "Literal" &&
+    typeof e.right.value === "number"
+  );
 }

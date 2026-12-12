@@ -18,7 +18,20 @@ function setup(extra = {}) {
   return { env, script };
 }
 
-const started = (id, at) => ({ v: 2, kind: "started", id, at, command: "run", instance: "dev", host: "dev1.service-now.com", user: "admin", cliVersion: "0", flags: {}, reason: null, ticket: null });
+const started = (id, at) => ({
+  v: 2,
+  kind: "started",
+  id,
+  at,
+  command: "run",
+  instance: "dev",
+  host: "dev1.service-now.com",
+  user: "admin",
+  cliVersion: "0",
+  flags: {},
+  reason: null,
+  ticket: null,
+});
 
 test("a run that started and never finished reads back as ran unknown", async () => {
   const { env } = setup();
@@ -32,7 +45,10 @@ test("a run that started and never finished reads back as ran unknown", async ()
 
 test("by default history keeps the result's shape and hash, never its values", async () => {
   const { env, script } = setup();
-  const { json } = await runCli(["run", script, "-i", "dev", "--verbose"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult({ secret: CANARY }))).fetchImpl });
+  const { json } = await runCli(["run", script, "-i", "dev", "--verbose"], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptResult({ secret: CANARY }))).fetchImpl,
+  });
   const text = readFileSync(json.historyFile, "utf8");
   assert.ok(!text.includes(CANARY));
   const finished = JSON.parse(text.trim().split("\n").at(-1));
@@ -59,7 +75,10 @@ test("the history keeps every entry: nothing expires by age or size (OD-15)", ()
   const now = Date.parse("2026-06-01T00:00:00Z");
   appendHistory("dev", started("old", "2024-01-01T00:00:00.000Z"), home, Date.parse("2024-01-01T00:00:00Z"));
   for (let i = 0; i < 5; i++) appendHistory("dev", { ...started(`n${i}`, "2026-05-31T00:00:00.000Z"), script: "x".repeat(200_000) }, home, now);
-  assert.deepEqual(readHistory("dev", home).map((r) => r.id), ["old", "n0", "n1", "n2", "n3", "n4"]);
+  assert.deepEqual(
+    readHistory("dev", home).map((r) => r.id),
+    ["old", "n0", "n1", "n2", "n3", "n4"],
+  );
   assert.ok(statSync(historyFile("dev", home)).size > 1_000_000);
 });
 
@@ -86,7 +105,10 @@ test("a refused run on a protected instance is recorded as blocked", async () =>
 test("discover writes a history entry", async () => {
   const { env } = setup();
   const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
-  await runCli(["discover", "-i", "dev"], { env, fetchImpl: fakeFetch({ "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": { body: "" } }).fetchImpl });
+  await runCli(["discover", "-i", "dev"], {
+    env,
+    fetchImpl: fakeFetch({ "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": { body: "" } }).fetchImpl,
+  });
   const [record] = readHistory("dev", dataDir(env));
   assert.deepEqual([record.command, record.status, record.ok], ["discover", "finished", false]);
 });

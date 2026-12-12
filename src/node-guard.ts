@@ -13,7 +13,11 @@ export interface VersionFailure {
 }
 
 function parts(version: string): number[] {
-  return version.replace(/^v/, "").split(/[.-]/).slice(0, 3).map((n) => Number.parseInt(n, 10) || 0);
+  return version
+    .replace(/^v/, "")
+    .split(/[.-]/)
+    .slice(0, 3)
+    .map((n) => Number.parseInt(n, 10) || 0);
 }
 
 /** Returns the exit-64 envelope when `version` is below MIN_NODE, else undefined. */

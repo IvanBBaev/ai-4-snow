@@ -45,7 +45,8 @@ test("kb find, table and field render the same bytes from index.db as from the T
   for (const name of names) {
     assert.equal(JSON.stringify(tableCard(db, name)), JSON.stringify(tableCard(tsv, name)), `card ${name}`);
     assert.equal(tableView(db, name, { all: true }), tableView(tsv, name, { all: true }), `view ${name}`);
-    for (const row of tsv.fieldsByTable.get(name)?.slice(0, 3) ?? []) assert.equal(fieldView(db, name, row.field), fieldView(tsv, name, row.field), `field ${name}.${row.field}`);
+    for (const row of tsv.fieldsByTable.get(name)?.slice(0, 3) ?? [])
+      assert.equal(fieldView(db, name, row.field), fieldView(tsv, name, row.field), `field ${name}.${row.field}`);
   }
   assert.equal(tableCard(db, "no_such_table"), tableCard(tsv, "no_such_table"));
 
@@ -62,7 +63,13 @@ test("kb find, table and field render the same bytes from index.db as from the T
 
 test("the CLI answers kb find and kb table from index.db, the same as without it, and releases the file", needsSqlite, async () => {
   const { env, build } = snapshot(0.01);
-  const commands = [["kb", "find", "work orders"], ["kb", "find", "status", "--kind", "field"], ["kb", "table", "incident"], ["kb", "table", "task", "--part", "refs-in"], ["kb", "field", "incident.state"]];
+  const commands = [
+    ["kb", "find", "work orders"],
+    ["kb", "find", "status", "--kind", "field"],
+    ["kb", "table", "incident"],
+    ["kb", "table", "task", "--part", "refs-in"],
+    ["kb", "field", "incident.state"],
+  ];
   const answers = [];
   for (const argv of commands) {
     const { exit, stdout } = await runCli([...argv, "-i", "synthetic"], { env });
@@ -83,7 +90,11 @@ test("without node:sqlite the build has no index.db, says why, and kb reads the 
   const env = testEnv();
   writeInstance(env, "dev", { host: "dev1.service-now.com" });
   const notices = [];
-  const extracted = plausible({ info: { instanceName: "dev1", build: "glide-x", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" }, warnings: [], datasets: {} });
+  const extracted = plausible({
+    info: { instanceName: "dev1", build: "glide-x", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" },
+    warnings: [],
+    datasets: {},
+  });
   writeKnowledge("dev", "dev1.service-now.com", extracted, 1, dataDir(env), { notice: (message) => notices.push(message) });
   const build = currentBuild("dev", dataDir(env));
   assert.equal(existsSync(path.join(build.dir, INDEX_DB_FILE)), false);

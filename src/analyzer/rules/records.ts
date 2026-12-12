@@ -160,7 +160,8 @@ export function recordTracker(): RecordTracker {
         if (parent.type === "MemberExpression" && key === "property" && !parent.computed) return;
         if (parent.type === "VariableDeclarator" && key === "id") return;
         if (parent.type === "AssignmentExpression" && key === "left") return;
-        if ((parent.type === "Property" && key === "key" && !parent.computed) || parent.type === "FunctionDeclaration" || parent.type === "FunctionExpression") return;
+        if ((parent.type === "Property" && key === "key" && !parent.computed) || parent.type === "FunctionDeclaration" || parent.type === "FunctionExpression")
+          return;
         escapes.add(binding);
       },
     },
@@ -278,7 +279,7 @@ function encodedGroups(query: string): Condition[][][] | undefined {
 /** A condition from `addQuery(field, value)` / `addQuery(field, op, value)` style arguments. */
 function fieldCondition(call: CallExpression, ctx: ArgReader): Condition {
   const field = argString(call, 0, ctx);
-  const operator = call.arguments.length > 2 ? argString(call, 1, ctx) ?? "?" : "=";
+  const operator = call.arguments.length > 2 ? (argString(call, 1, ctx) ?? "?") : "=";
   return { field, operator };
 }
 
@@ -417,9 +418,7 @@ export function composeRules(name: string, parts: readonly WalkRule[]): WalkRule
 // Knowledge
 
 /** A dot-walk resolved against the knowledge (src/knowledge/schema.ts `Schema.walk`). */
-export type DotWalk =
-  | { ok: true }
-  | { ok: false; at: number; segment: string; table: string; reason: "unknown-table" | "unknown-field" | "not-reference" };
+export type DotWalk = { ok: true } | { ok: false; at: number; segment: string; table: string; reason: "unknown-table" | "unknown-field" | "not-reference" };
 
 /** What the correctness and performance rules ask of a knowledge build. */
 export interface KnowledgeHooks {

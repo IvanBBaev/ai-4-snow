@@ -10,8 +10,29 @@ import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "../sup
 import { knowledgeFixture, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
-const info = (extra = {}) => ({ instanceName: "x", instanceId: "", build: "glide-xanadu-07-02-2024__patch1-09-25-2024", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", dictCount: -1, dictUpdated: "", domainSeparated: false, sessionDomain: "", ...extra });
-const knowledge = (extra) => plausible({ info: info(extra), warnings: [], datasets: { tables: [["t1", "incident", "Incident", "", "global", "0"]], fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]] } });
+const info = (extra = {}) => ({
+  instanceName: "x",
+  instanceId: "",
+  build: "glide-xanadu-07-02-2024__patch1-09-25-2024",
+  war: "",
+  timeZone: "UTC",
+  dateFormat: "",
+  timeFormat: "",
+  dictCount: -1,
+  dictUpdated: "",
+  domainSeparated: false,
+  sessionDomain: "",
+  ...extra,
+});
+const knowledge = (extra) =>
+  plausible({
+    info: info(extra),
+    warnings: [],
+    datasets: {
+      tables: [["t1", "incident", "Incident", "", "global", "0"]],
+      fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]],
+    },
+  });
 
 function setup() {
   const env = testEnv();
@@ -38,7 +59,11 @@ test("a build id of instance A run with -i B exits 64 before any request and nam
 
 test("an id that is no build at all, or not a build id, exits 64 before any request", async () => {
   const { env, script } = setup();
-  for (const [id, failure] of [["20200101T000000Z-abcdef", "knowledge"], ["latest", "usage"], ["../a", "usage"]]) {
+  for (const [id, failure] of [
+    ["20200101T000000Z-abcdef", "knowledge"],
+    ["latest", "usage"],
+    ["../a", "usage"],
+  ]) {
     const instance = fakeFetch(scriptsBackground(scriptResult(1)));
     const { exit, json } = await runCli(["run", script, "-i", "b", "--kb", id], { env, fetchImpl: instance.fetchImpl });
     assert.equal(exit, 64, id);
@@ -79,7 +104,14 @@ test("a build taken from another host than the profile now points at exits 64", 
 
 test("the run's build marker differing from the checked build adds a warning, with no extra request", async () => {
   const { env, script, b } = setup();
-  const instance = fakeFetch(scriptsBackground(scriptOutput((markers) => [`${markers.result}1`, `${markers.meta}${JSON.stringify({ build: "glide-yokohama-12-18-2024__patch0-01-08-2025", capture: {} })}`])));
+  const instance = fakeFetch(
+    scriptsBackground(
+      scriptOutput((markers) => [
+        `${markers.result}1`,
+        `${markers.meta}${JSON.stringify({ build: "glide-yokohama-12-18-2024__patch0-01-08-2025", capture: {} })}`,
+      ]),
+    ),
+  );
   const { exit, json } = await runCli(["run", script, "-i", "b", "--kb", b], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 0);
   assert.equal(instance.calls.length, 4);
@@ -89,7 +121,10 @@ test("the run's build marker differing from the checked build adds a warning, wi
 test("kb.checked survives the spill summary", async () => {
   const { env, script, b } = setup();
   const out = path.join(tempDir("ai4snow-kb-out-"), "run.json");
-  const { json } = await runCli(["run", script, "-i", "b", "--kb", b, "--out", out], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
+  const { json } = await runCli(["run", script, "-i", "b", "--kb", b, "--out", out], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl,
+  });
   assert.equal(json.truncated, true);
   assert.deepEqual(json.kb, { checked: b, current: true, stale: false });
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).kb, { checked: b, current: true, stale: false });
@@ -107,7 +142,8 @@ test("a domain-separated instance's run warns that results depend on the session
 });
 
 /** A fake instance whose meta marker names the session domain `domain`. */
-const inDomain = (domain) => fakeFetch(scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify({ capture: {}, sessionDomain: domain })}`])));
+const inDomain = (domain) =>
+  fakeFetch(scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify({ capture: {}, sessionDomain: domain })}`])));
 
 test("an instance that is not domain separated, or not known to be, gets no domain warning and no domain", async () => {
   for (const domainSeparated of [false, null]) {

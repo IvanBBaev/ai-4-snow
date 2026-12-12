@@ -27,9 +27,7 @@ export interface SyntaxProblem {
   column: number;
 }
 
-export type ParseResult =
-  | { ok: true; program: Program; comments: Comment[] }
-  | { ok: false; error: SyntaxProblem };
+export type ParseResult = { ok: true; program: Program; comments: Comment[] } | { ok: false; error: SyntaxProblem };
 
 export function parseSource(source: Source, options: ParseOptions = {}): ParseResult {
   const comments: Comment[] = [];

@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { syntheticScript } from "../support/analyzer-synthetic.mjs";
+import { uninstrumentedEnv } from "../support/timing.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const VERDICT = new URL("../../build/analyzer/verdict.js", import.meta.url).href;
@@ -28,7 +29,7 @@ process.stdout.write(JSON.stringify({ load: t1 - t0, judge: t2 - t1, total: t2 -
 `;
 
 function coldRun(file) {
-  return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", CHILD, file], { encoding: "utf8" }));
+  return JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", CHILD, file], { encoding: "utf8", env: uninstrumentedEnv() }));
 }
 
 const dir = tempDir("ai4snow-perf-");

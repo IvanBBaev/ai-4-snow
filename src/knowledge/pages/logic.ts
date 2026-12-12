@@ -47,7 +47,8 @@ export interface BrOrder {
 }
 
 const order = (r: Row): number => Number(r.order) || 0;
-const byOrder = (a: OrderedRule, b: OrderedRule): number => a.order - b.order || byCodePoint(a.row.name ?? "", b.row.name ?? "") || byCodePoint(a.row.sys_id ?? "", b.row.sys_id ?? "");
+const byOrder = (a: OrderedRule, b: OrderedRule): number =>
+  a.order - b.order || byCodePoint(a.row.name ?? "", b.row.name ?? "") || byCodePoint(a.row.sys_id ?? "", b.row.sys_id ?? "");
 
 function sameOrder(phase: Phase, rules: OrderedRule[]): OperationChain["same"] {
   const groups = new Map<number, OrderedRule[]>();
@@ -182,7 +183,10 @@ export function logicView(kb: Knowledge, model: BrOrder, diagrams: boolean): str
     "",
     `Effective chain: active business rules on ${model.on.map(nameText).join(" + ")}, by order within each phase. The before / engines / before ≥ 1000 split follows the documented platform behaviour; verify it on the instance's family.`,
   ];
-  const extra = [model.inactive ? `inactive rules not listed: ${model.inactive}` : "", model.overrides ? `domain overrides: ${model.overrides} (listed under the record they override)` : ""].filter(Boolean);
+  const extra = [
+    model.inactive ? `inactive rules not listed: ${model.inactive}` : "",
+    model.overrides ? `domain overrides: ${model.overrides} (listed under the record they override)` : "",
+  ].filter(Boolean);
   if (extra.length) lines.push(extra.join(" · "));
   for (const chain of model.ops) {
     const total = PHASES.reduce((n, p) => n + chain.phases[p].length, 0);

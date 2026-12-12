@@ -33,7 +33,13 @@ export function scopeIndexPages(model: EntryModel): PageInput[] {
     type: "scope",
     template: SCOPE_INDEX_TEMPLATE,
     id: "scopes/index",
-    source: { custom: custom.length, servicenow: servicenow.length, globalApps, tables: [sum(custom), sum(servicenow), global?.tables.length ?? 0], unscoped: model.unscoped },
+    source: {
+      custom: custom.length,
+      servicenow: servicenow.length,
+      globalApps,
+      tables: [sum(custom), sum(servicenow), global?.tables.length ?? 0],
+      unscoped: model.unscoped,
+    },
     body: [
       `# Applications (scopes) — ${model.scopes.length}`,
       "",
@@ -132,13 +138,29 @@ function appPages(model: EntryModel, s: ScopeInfo): PageInput[] {
     edges.length ? `Edges inside the application: ${capped(edges, EDGES, " · ")}` : "No references between the application's own tables.",
     "",
     "## Entry points",
-    `REST: ${apis.length ? capped(apis.map((a) => `${text(a.base_uri, 80)}${a.active === "false" ? " (inactive)" : ""}`), ENTRY_POINTS) : "none"}`,
-    `Client-callable script includes: ${callable.length ? capped(callable.map((si) => text(si.api_name, 80)), ENTRY_POINTS) : "none"}`,
+    `REST: ${
+      apis.length
+        ? capped(
+            apis.map((a) => `${text(a.base_uri, 80)}${a.active === "false" ? " (inactive)" : ""}`),
+            ENTRY_POINTS,
+          )
+        : "none"
+    }`,
+    `Client-callable script includes: ${
+      callable.length
+        ? capped(
+            callable.map((si) => text(si.api_name, 80)),
+            ENTRY_POINTS,
+          )
+        : "none"
+    }`,
     `Flows: ${flowCount}`,
     "",
     `## Script includes (api_name · client_callable · access) — ${Math.min(SCRIPT_INCLUDES, sis.length)} of ${sis.length}`,
     ...(sis.length
-      ? sis.slice(0, SCRIPT_INCLUDES).map((si) => `- ${text(si.api_name, 80)} · ${yesNo(si.client_callable)} · ${text(si.access, 20)}${si.active === "false" ? " · inactive" : ""}`)
+      ? sis
+          .slice(0, SCRIPT_INCLUDES)
+          .map((si) => `- ${text(si.api_name, 80)} · ${yesNo(si.client_callable)} · ${text(si.access, 20)}${si.active === "false" ? " · inactive" : ""}`)
       : ["none"]),
     ...(sis.length > SCRIPT_INCLUDES ? [`All of them: \`ai-4-snow kb grep "${ident(s.scope)}" --in script_includes -i ${p}\``] : []),
   ];
@@ -186,7 +208,10 @@ function globalPages(model: EntryModel, s: ScopeInfo): PageInput[] {
   const sections = apps
     .map((row) => [key(row), row] as const)
     .sort((a, b) => byCodePoint(a[0], b[0]))
-    .map(([k, row]) => `### ${k}\nName ${text(row.name, 80)} · version ${text(row.version, 20) || "?"} · vendor ${text(row.vendor) || "?"} · ${text(row.class, 30) || "?"} · js_level ${text(row.js_level, 20) || "?"} · active ${yesNo(row.active)}`);
+    .map(
+      ([k, row]) =>
+        `### ${k}\nName ${text(row.name, 80)} · version ${text(row.version, 20) || "?"} · vendor ${text(row.vendor) || "?"} · ${text(row.class, 30) || "?"} · js_level ${text(row.js_level, 20) || "?"} · active ${yesNo(row.active)}`,
+    );
   const intro = [
     "# global — the global namespace",
     "",

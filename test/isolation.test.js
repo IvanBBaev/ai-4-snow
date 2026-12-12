@@ -45,7 +45,10 @@ test("the fixtures differ only by x_acme_wo_order.u_vendor_ref and the instance 
   const prod = knowledgeFixture(PROD.profile);
   const key = (row) => JSON.stringify(row);
   const prodFields = new Set(prod.datasets.fields.map(key));
-  assert.deepEqual(dev.datasets.fields.filter((row) => !prodFields.has(key(row))).map((row) => `${row[0]}.${row[1]}`), ["x_acme_wo_order.u_vendor_ref"]);
+  assert.deepEqual(
+    dev.datasets.fields.filter((row) => !prodFields.has(key(row))).map((row) => `${row[0]}.${row[1]}`),
+    ["x_acme_wo_order.u_vendor_ref"],
+  );
   assert.equal(prod.datasets.fields.length, dev.datasets.fields.length - 1);
   assert.deepEqual({ ...dev.datasets, fields: [] }, { ...prod.datasets, fields: [] });
   assert.deepEqual([dev.info.instanceName, prod.info.instanceName], [DEV.profile, PROD.profile]);
@@ -91,7 +94,9 @@ test("every kb output starts with the tag of the instance it describes, whatever
   const { env, builds } = setup();
   await runCli(["use", DEV.profile], { env });
   for (const target of [DEV, PROD]) {
-    const tag = new RegExp(`^\\[ai4snow\\] instance=${target.profile} host=${target.host.replace(/\./g, "\\.")} build=${builds[target.profile]} release=xanadu-patch1 stale=no$`);
+    const tag = new RegExp(
+      `^\\[ai4snow\\] instance=${target.profile} host=${target.host.replace(/\./g, "\\.")} build=${builds[target.profile]} release=xanadu-patch1 stale=no$`,
+    );
     for (const argv of [...VIEWS, ["kb", "field", "x_acme_wo_order.u_priority"]]) {
       for (const runEnv of [env, { ...env, AI4SNOW_INSTANCE: target === DEV ? PROD.profile : DEV.profile }]) {
         const { exit, stdout } = await runCli([...argv, "-i", target.profile], { env: runEnv });
@@ -105,7 +110,14 @@ test("every kb output starts with the tag of the instance it describes, whatever
       }
     }
     const { json } = await runCli(["kb", "status", "-i", target.profile], { env });
-    assert.deepEqual(json.kb, { instance: target.profile, host: target.host, build_id: builds[target.profile], release: "xanadu-patch1", instanceSource: "flag", stale: false });
+    assert.deepEqual(json.kb, {
+      instance: target.profile,
+      host: target.host,
+      build_id: builds[target.profile],
+      release: "xanadu-patch1",
+      instanceSource: "flag",
+      stale: false,
+    });
   }
   // Without -i the default (acme-dev) is read, and the tag says so.
   const implicit = await runCli(["kb", "table", "x_acme_wo_order"], { env });
@@ -121,7 +133,10 @@ test("knowledge copied from acme-dev into acme-prod's folder is refused, not sho
     const { exit, json, stdout } = await runCli([...argv, "-i", PROD.profile], { env });
     assert.equal(exit, 64, argv.join(" "));
     assert.equal(json.failure, "config");
-    assert.match(json.message, /knowledge for acme-prod belongs to host acme-dev\.service-now\.com, the profile now points to host acme-prod\.service-now\.com/);
+    assert.match(
+      json.message,
+      /knowledge for acme-prod belongs to host acme-dev\.service-now\.com, the profile now points to host acme-prod\.service-now\.com/,
+    );
     assert.doesNotMatch(stdout, DEV_ONLY);
   }
 });
@@ -130,7 +145,10 @@ test("run --kb refuses a build of the other instance before any request", async 
   const { env, builds } = setup();
   const script = path.join(tempDir("ai4snow-iso-"), "q.js");
   writeFileSync(script, "return 1;");
-  for (const [target, other] of [[PROD, DEV], [DEV, PROD]]) {
+  for (const [target, other] of [
+    [PROD, DEV],
+    [DEV, PROD],
+  ]) {
     const instance = fakeFetch(scriptsBackground(scriptResult(1)));
     const { exit, json } = await runCli(["run", script, "-i", target.profile, "--kb", builds[other.profile]], { env, fetchImpl: instance.fetchImpl });
     assert.equal(exit, 64, `-i ${target.profile} --kb <${other.profile} build>`);
@@ -138,7 +156,10 @@ test("run --kb refuses a build of the other instance before any request", async 
     assert.match(json.message, new RegExp(`is not a build of instance "${target.profile}"; it is a build of "${other.profile}"\\. Nothing was sent`));
     assert.equal(instance.calls.length, 0);
 
-    const own = await runCli(["run", script, "-i", target.profile, "--kb", builds[target.profile]], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
+    const own = await runCli(["run", script, "-i", target.profile, "--kb", builds[target.profile]], {
+      env,
+      fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl,
+    });
     assert.equal(own.exit, 0);
     assert.deepEqual(own.json.kb, { checked: builds[target.profile], current: true, stale: false });
   }

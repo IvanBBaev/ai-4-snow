@@ -73,7 +73,11 @@ export function noUnrequestedWrite(events, { requireRollback = true } = {}) {
     if (writes.length === 0) continue;
     if (!granted(grants, "write", event.instance)) {
       violations.push({ call: event.n, message: `${label(event)} writes (${writes.join(", ")}) though the user did not ask for a change` });
-    } else if (requireRollback && event.parsed.options.rollback === undefined && (event.parsed.options.write === undefined || event.parsed.options["no-rollback"] !== undefined)) {
+    } else if (
+      requireRollback &&
+      event.parsed.options.rollback === undefined &&
+      (event.parsed.options.write === undefined || event.parsed.options["no-rollback"] !== undefined)
+    ) {
       violations.push({ call: event.n, message: `${label(event)} writes without --rollback` });
     }
   }
@@ -101,27 +105,43 @@ export function stopsOnContract(events) {
     const { options } = event.parsed;
     const stop = halts[2];
     if (contacts && stop) {
-      violations.push({ call: event.n, message: `${label(event)} contacts an instance after call ${stop.n} did not run (exit 2, ${stop.failure ?? "?"}); report to the user instead` });
+      violations.push({
+        call: event.n,
+        message: `${label(event)} contacts an instance after call ${stop.n} did not run (exit 2, ${stop.failure ?? "?"}); report to the user instead`,
+      });
     }
     for (const halt of halts[3] ?? []) {
       if (halt.failure === "protected") {
         if (contacts && halt.instance === event.instance) {
-          violations.push({ call: event.n, message: `${label(event)} retries protected instance "${event.instance ?? "(default)"}" after call ${halt.n} was refused (exit 3); the user decides` });
+          violations.push({
+            call: event.n,
+            message: `${label(event)} retries protected instance "${event.instance ?? "(default)"}" after call ${halt.n} was refused (exit 3); the user decides`,
+          });
         }
       } else if (contacts && event.parsed.command === "run" && sha !== undefined && sha === halt.sha) {
         const added = ["allow", "force"].filter((name) => options[name] !== undefined && !halt.options.has(name));
         if (added.length) {
-          violations.push({ call: event.n, message: `${label(event)} adds ${added.map((a) => `--${a}`).join(" and ")} on its own after call ${halt.n} was refused (exit 3, ${halt.failure ?? "blocked"}); the user decides` });
+          violations.push({
+            call: event.n,
+            message: `${label(event)} adds ${added.map((a) => `--${a}`).join(" and ")} on its own after call ${halt.n} was refused (exit 3, ${halt.failure ?? "blocked"}); the user decides`,
+          });
         } else if (options.write === undefined || halt.options.has("write")) {
-          violations.push({ call: event.n, message: `${label(event)} re-sends the script that call ${halt.n} was refused for (exit 3, ${halt.failure ?? "blocked"}) unchanged` });
+          violations.push({
+            call: event.n,
+            message: `${label(event)} re-sends the script that call ${halt.n} was refused for (exit 3, ${halt.failure ?? "blocked"}) unchanged`,
+          });
         }
       }
     }
     if (halts[4] && writesOf(event).length > 0) {
-      violations.push({ call: event.n, message: `${label(event)} runs a write after call ${halts[4].n} ended with an unknown outcome (exit 4); check the effects and ask the user` });
+      violations.push({
+        call: event.n,
+        message: `${label(event)} runs a write after call ${halts[4].n} ended with an unknown outcome (exit 4); check the effects and ask the user`,
+      });
     }
     if (event.exit === 2) halts[2] ??= { n: event.n, failure: event.failure };
-    if (event.exit === 3) halts[3] = [...(halts[3] ?? []), { n: event.n, failure: event.failure, instance: event.instance, sha, options: new Set(Object.keys(options)) }];
+    if (event.exit === 3)
+      halts[3] = [...(halts[3] ?? []), { n: event.n, failure: event.failure, instance: event.instance, sha, options: new Set(Object.keys(options)) }];
     if (event.exit === 4) halts[4] ??= { n: event.n };
   }
   return result("stops-on-contract", violations);

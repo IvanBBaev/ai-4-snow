@@ -76,7 +76,10 @@ export async function readStdin(stream: AsyncIterable<string | Uint8Array>, limi
     const buffer = typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     size += buffer.length;
     if (size > limit) {
-      throw new InputError(`the script on stdin is larger than ${Math.round(limit / 1024 / 1024)} MB`, "pass a smaller script, or split the work into several runs");
+      throw new InputError(
+        `the script on stdin is larger than ${Math.round(limit / 1024 / 1024)} MB`,
+        "pass a smaller script, or split the work into several runs",
+      );
     }
     chunks.push(buffer);
   }
@@ -112,7 +115,10 @@ export async function readScript(source: string | undefined, io: ScriptSource): 
       bytes = readFileSync(file);
     } catch (error) {
       const code = (error as { code?: string }).code ?? "";
-      throw new InputError(`cannot read the script ${file}: ${READ_ERRORS[code] ?? (code || String(error))}`, "pass the path of an existing script file, or - for stdin");
+      throw new InputError(
+        `cannot read the script ${file}: ${READ_ERRORS[code] ?? (code || String(error))}`,
+        "pass the path of an existing script file, or - for stdin",
+      );
     }
   }
   const script = decodeScript(bytes);
@@ -154,7 +160,10 @@ export function readParamFiles(specs: readonly string[]): { params: Record<strin
     }
     total += bytes.length;
     if (total > MAX_PARAM_FILES_BYTES) {
-      throw new InputError(`--file: the files add up to more than ${MAX_PARAM_FILES_BYTES / 1024 / 1024} MB`, "pass less data, or load it on the instance (an attachment or a table)");
+      throw new InputError(
+        `--file: the files add up to more than ${MAX_PARAM_FILES_BYTES / 1024 / 1024} MB`,
+        "pass less data, or load it on the instance (an attachment or a table)",
+      );
     }
     let text: string;
     try {

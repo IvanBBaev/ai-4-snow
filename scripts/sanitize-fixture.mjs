@@ -130,10 +130,7 @@ class Summary {
 }
 
 /** Replacer for (head)(value) or (head)(value)(tail) patterns; a placeholder value stays. */
-const keepOr =
-  (placeholder) =>
-  (match, head, value, tail) =>
-    value === placeholder ? match : `${head}${placeholder}${typeof tail === "string" ? tail : ""}`;
+const keepOr = (placeholder) => (match, head, value, tail) => (value === placeholder ? match : `${head}${placeholder}${typeof tail === "string" ? tail : ""}`);
 
 /** Ordered [category, pattern, replacer] rules applied to every string. */
 function makeRules(identities, salt) {
@@ -157,7 +154,7 @@ function makeRules(identities, salt) {
     ["csrf token", /(\bg_ck\s*=\s*['"])([^'"]+)/g, keepOr(PLACEHOLDER.csrfToken)],
     ["csrf token", /(\bsysparm_ck(?:["']\s*:\s*["']|=))([^&\s"']+)/g, keepOr(PLACEHOLDER.csrfToken)],
     ["password", /(\buser_password=)([^&\s"']+)/g, keepOr(PLACEHOLDER.password)],
-    ["ip address", IPV4, (m) => PLACEHOLDER.ip],
+    ["ip address", IPV4, () => PLACEHOLDER.ip],
     ["user/session sys_id", ids.length > 0 ? new RegExp(`\\b(?:${ids.join("|")})\\b`, "gi") : null, (m) => hashSysId(m.toLowerCase(), salt)],
   ];
   return rules.filter(([, pattern]) => pattern);
@@ -247,7 +244,9 @@ function sanitizeExchange(exchange, rules, summary, where) {
   const cleanResponse = {};
   for (const [key, value] of Object.entries(response)) {
     cleanResponse[key] =
-      key === "headers" ? sanitizeHeaders(value, rules, summary, `${where}.response.headers`) : sanitizeValue(value, rules, summary, `${where}.response.${key}`);
+      key === "headers"
+        ? sanitizeHeaders(value, rules, summary, `${where}.response.headers`)
+        : sanitizeValue(value, rules, summary, `${where}.response.${key}`);
   }
   return { ...sanitizeValue(rest, rules, summary, where), request: cleanRequest, response: cleanResponse };
 }
@@ -258,7 +257,10 @@ function sanitizeExchange(exchange, rules, summary, where) {
  * POST) are removed from all of them, and from `meta` (scenario.json) if given.
  */
 export function sanitizeScenario(entries, options = {}) {
-  const identities = collectIdentities(entries.map((e) => e.exchange), options);
+  const identities = collectIdentities(
+    entries.map((e) => e.exchange),
+    options,
+  );
   const rules = makeRules(identities, options.salt ?? DEFAULT_SALT);
   const summary = new Summary();
   const sanitized = entries.map(({ name, exchange }) => ({ name, exchange: sanitizeExchange(exchange, rules, summary, name) }));
@@ -323,7 +325,9 @@ export function main(argv, io = { stdout: process.stdout, stderr: process.stderr
   const options = { hosts: values.host ?? [], users: values.user ?? [], sysIds: values["sys-id"] ?? [], salt: values.salt };
   const output = values["in-place"] ? input : values.out;
   if (statSync(input).isDirectory()) {
-    const files = readdirSync(input).filter((f) => f.endsWith(".json") && f !== "scenario.json").sort();
+    const files = readdirSync(input)
+      .filter((f) => f.endsWith(".json") && f !== "scenario.json")
+      .sort();
     const entries = files.map((name) => ({ name, exchange: readJson(path.join(input, name)) }));
     const metaFile = path.join(input, "scenario.json");
     const meta = existsSync(metaFile) ? readJson(metaFile) : undefined;

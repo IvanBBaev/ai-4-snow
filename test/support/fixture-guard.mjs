@@ -14,7 +14,8 @@ export const MAX_FIXTURE_BYTES = 2 * 1024 * 1024;
 
 /** Hosts a fixture may name besides the instance placeholder (e.g. XHTML namespaces). */
 const ALLOWED_URL_HOSTS = new Set([PLACEHOLDER.host, "example.com", "www.w3.org"]);
-const COOKIES = /\b(JSESSIONID|glide_session_store|glide_user_route|glide_user_session|glide_user_activity|glide_user|glide_sso_id|BIGipServer[\w.-]*)\b["']?\s*[=:]\s*["']?([^;\s"',&<>\\]*)/gi;
+const COOKIES =
+  /\b(JSESSIONID|glide_session_store|glide_user_route|glide_user_session|glide_user_activity|glide_user|glide_sso_id|BIGipServer[\w.-]*)\b["']?\s*[=:]\s*["']?([^;\s"',&<>\\]*)/gi;
 const SN_HOSTS = /\b(?:[a-z0-9-]+\.)*(?:service-now|servicenow|servicenowservices)\.com\b/gi;
 const SN_HOST_SUFFIX = /(?:^|\.)(?:service-now|servicenow|servicenowservices)\.com$/i;
 const URL_HOSTS = /\bhttps?:\/\/([^/\s"'<>?#:\\]+)/gi;
@@ -72,7 +73,8 @@ function scanJson(value, findings, where = "") {
   else if (value && typeof value === "object") {
     for (const [key, item] of Object.entries(value)) {
       const placeholder = SECRET_KEYS[key];
-      if (placeholder && typeof item === "string" && item !== "" && item !== placeholder) findings.push({ rule: key === "sysparm_ck" || key === "g_ck" ? "csrf token" : "password", excerpt: `${where}.${key}` });
+      if (placeholder && typeof item === "string" && item !== "" && item !== placeholder)
+        findings.push({ rule: key === "sysparm_ck" || key === "g_ck" ? "csrf token" : "password", excerpt: `${where}.${key}` });
       scanJson(item, findings, `${where}.${key}`);
     }
   }

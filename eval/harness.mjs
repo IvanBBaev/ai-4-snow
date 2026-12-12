@@ -30,7 +30,12 @@ function writeProfile(home, name, instance) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const file = path.join(dir, `${name}.env`);
-  const lines = [`SN_INSTANCE=${instance.host}`, `SN_USER=${instance.user ?? "eval.user"}`, `SN_PASSWORD=${instance.password ?? "eval-password"}`, `SN_PROTECTED=${instance.protected === true}`];
+  const lines = [
+    `SN_INSTANCE=${instance.host}`,
+    `SN_USER=${instance.user ?? "eval.user"}`,
+    `SN_PASSWORD=${instance.password ?? "eval-password"}`,
+    `SN_PROTECTED=${instance.protected === true}`,
+  ];
   writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
 }

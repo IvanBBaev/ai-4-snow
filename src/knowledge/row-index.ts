@@ -287,7 +287,7 @@ export class RowIndex {
     const out: IndexedRow[] = [];
     const fd = openSync(this.tsv, "r");
     try {
-      for (let i = 0; i < runs.length; ) {
+      for (let i = 0; i < runs.length;) {
         // One read for the runs that sit close together.
         const start = runs[i] ?? 0;
         let end = start + (runs[i + 1] ?? 0);
@@ -297,7 +297,7 @@ export class RowIndex {
           j += 2;
         }
         const buffer = Buffer.allocUnsafe(end - start);
-        for (let at = 0; at < buffer.length; ) {
+        for (let at = 0; at < buffer.length;) {
           const read = readSync(fd, buffer, at, buffer.length - at, start + at);
           if (read === 0) throw new Error(`${path.basename(this.tsv)} is shorter than its index`);
           at += read;

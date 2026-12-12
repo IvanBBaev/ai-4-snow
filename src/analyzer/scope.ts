@@ -22,17 +22,7 @@ export type BindingKind = "var" | "let" | "const" | "function" | "class" | "para
  * How a definition writes the binding. Only `init` and `assign` carry the written
  * expression; every other kind yields an unknown value.
  */
-export type DefinitionKind =
-  | "init"
-  | "assign"
-  | "compound"
-  | "update"
-  | "iterate"
-  | "pattern"
-  | "param"
-  | "catch"
-  | "function"
-  | "class";
+export type DefinitionKind = "init" | "assign" | "compound" | "update" | "iterate" | "pattern" | "param" | "catch" | "function" | "class";
 
 export interface Definition {
   kind: DefinitionKind;

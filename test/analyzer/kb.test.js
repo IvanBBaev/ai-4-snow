@@ -14,6 +14,7 @@ import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, fixtureFiles, fixtureFolders, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
 import { syntheticScript } from "../support/analyzer-synthetic.mjs";
 import { plausible } from "../support/knowledge.mjs";
+import { budgetMs } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 let knowledge;
@@ -27,13 +28,22 @@ before(() => {
 
 const flags = (extra = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...extra });
 const judge = (script, { stale, ...options } = {}) =>
-  judgeScript(script, { flags: flags(options.flags), context: { protected: false, ...options.context }, includeInfo: true, all: true, knowledge: { ...knowledge, ...(stale ? { stale } : {}) } });
+  judgeScript(script, {
+    flags: flags(options.flags),
+    context: { protected: false, ...options.context },
+    includeInfo: true,
+    all: true,
+    knowledge: { ...knowledge, ...(stale ? { stale } : {}) },
+  });
 const kbFindings = (findings) => findings.filter((f) => f.rule.startsWith("KB-"));
 
 const folders = fixtureFolders(KB_FIXTURES);
 
 test("every KB rule but KB-STALE has a kb-mini fixture folder", () => {
-  assert.deepEqual(KB_RULES.map((r) => r.id).filter((id) => id !== "KB-STALE" && !folders.includes(id)), []);
+  assert.deepEqual(
+    KB_RULES.map((r) => r.id).filter((id) => id !== "KB-STALE" && !folders.includes(id)),
+    [],
+  );
 });
 
 for (const rule of folders) {
@@ -72,7 +82,13 @@ test("incident.u_missing gives KB-UNKNOWN-FIELD with a did-you-mean, a warning b
 test("did-you-mean ranks near names, prefix variants, label words and the tables the script uses", () => {
   assert.equal(editDistance("incdient", "incident", 2), 1, "a transposition is one edit");
   assert.equal(editDistance("abc", "xyzabc", 2), 3, "past the cutoff");
-  const tables = [{ name: "incident" }, { name: "incident_task" }, { name: "u_vendor", label: "Vendor" }, { name: "x_acme_wo_order", label: "Work Order" }, { name: "sys_user" }];
+  const tables = [
+    { name: "incident" },
+    { name: "incident_task" },
+    { name: "u_vendor", label: "Vendor" },
+    { name: "x_acme_wo_order", label: "Work Order" },
+    { name: "sys_user" },
+  ];
   assert.deepEqual(suggest("incidnt", tables), ["incident"]);
   assert.deepEqual(suggest("vendor", tables), ["u_vendor"]);
   assert.deepEqual(suggest("wo_order", tables), ["x_acme_wo_order"]);
@@ -84,7 +100,9 @@ test("did-you-mean ranks near names, prefix variants, label words and the tables
 });
 
 test("a table or field the script would use only on a child table names the child, and the dot-walk path is kept", () => {
-  const verdict = judge("var t = new GlideRecord('task');\nt.addQuery('caller_id', '681ccaf9c0a8016400b98a06818d57c7');\nvar i = new GlideRecord('incident');\ni.addQuery('caller_id.u_nick', 'x');");
+  const verdict = judge(
+    "var t = new GlideRecord('task');\nt.addQuery('caller_id', '681ccaf9c0a8016400b98a06818d57c7');\nvar i = new GlideRecord('incident');\ni.addQuery('caller_id.u_nick', 'x');",
+  );
   const [child, walk] = kbFindings(verdict.findings);
   assert.equal(child.rule, "KB-FIELD-ON-CHILD");
   assert.deepEqual(child.suggestions, ["incident"]);
@@ -104,7 +122,10 @@ test("an unknown filter field on a bulk write's binding adds WRITE-UNVERIFIED-FI
   for (const filter of ["gr.addQuery('u_typo', 1);", "gr.addEncodedQuery('category=software');"]) {
     const table = filter.includes("category") ? "task" : "incident";
     const verdict = judge(`var gr = new GlideRecord('${table}');\n${filter}\ngr.deleteMultiple();`, { flags: { write: true, reason: "r" } });
-    assert.ok(verdict.findings.some((f) => f.rule === "WRITE-UNVERIFIED-FILTER" && f.line === 3), filter);
+    assert.ok(
+      verdict.findings.some((f) => f.rule === "WRITE-UNVERIFIED-FILTER" && f.line === 3),
+      filter,
+    );
   }
 });
 
@@ -112,12 +133,19 @@ test("stale knowledge lowers the KB findings to info and says so, except on a pr
   // setLimit: a limited read is no PERF-HOT-TABLE-SCAN, which blocks on a protected instance.
   const script = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(1);\ngr.query();";
   const stale = judge(script, { stale: "the knowledge is 45 days old", flags: { write: true, reason: "r" } });
-  assert.deepEqual(kbFindings(stale.findings).map((f) => `${f.rule}:${f.action}`), ["KB-STALE:info", "KB-UNKNOWN-FIELD:info"]);
+  assert.deepEqual(
+    kbFindings(stale.findings).map((f) => `${f.rule}:${f.action}`),
+    ["KB-STALE:info", "KB-UNKNOWN-FIELD:info"],
+  );
   assert.match(stale.findings.find((f) => f.rule === "KB-STALE").message, /stale \(the knowledge is 45 days old\)/);
   assert.deepEqual(stale.knowledge, { build: knowledge.build, stale: true });
   assert.notEqual(stale.decision, "block");
 
-  const prot = judge(script, { stale: "the knowledge is 45 days old", flags: { write: true, reason: "r", allowProtected: true }, context: { protected: true } });
+  const prot = judge(script, {
+    stale: "the knowledge is 45 days old",
+    flags: { write: true, reason: "r", allowProtected: true },
+    context: { protected: true },
+  });
   assert.equal(kbFindings(prot.findings).find((f) => f.rule === "KB-UNKNOWN-FIELD").action, "block");
   assert.equal(judge(script, { stale: "old", flags: { allowProtected: true, reason: "r" }, context: { protected: true } }).decision, "warn");
 });
@@ -128,7 +156,15 @@ test("without knowledge no KB rule runs", () => {
 });
 
 test("a knowledge lookup that throws skips the KB checks instead of failing the analysis", () => {
-  const broken = { ...knowledge.schema, hasTable: () => true, table: () => ({ kind: "table" }), fields: () => { throw new Error("EIO"); }, describe: () => "" };
+  const broken = {
+    ...knowledge.schema,
+    hasTable: () => true,
+    table: () => ({ kind: "table" }),
+    fields: () => {
+      throw new Error("EIO");
+    },
+    describe: () => "",
+  };
   const analysis = analyzeScript("var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 1);", { knowledge: { schema: broken, build: "b" } });
   assert.equal(analysis.parsed, true);
   assert.deepEqual(kbFindings(analysis.findings), []);
@@ -138,7 +174,11 @@ const corpus = negativeCorpus();
 
 test("the typical agent queries of the negative corpus get no KB finding against kb-mini", () => {
   for (const { name, text } of corpus.filter((s) => s.name.startsWith("agent/"))) {
-    assert.deepEqual(kbFindings(judge(text).findings).map((f) => `${f.rule}@${f.line}: ${f.message}`), [], name);
+    assert.deepEqual(
+      kbFindings(judge(text).findings).map((f) => `${f.rule}@${f.line}: ${f.message}`),
+      [],
+      name,
+    );
   }
 });
 
@@ -146,7 +186,11 @@ test("the negative corpus stays free of blocks with knowledge, normal or protect
   for (const { name, text } of corpus) {
     for (const isProtected of [false, true]) {
       const verdict = judge(text, { flags: { allowProtected: isProtected, reason: "r" }, context: { protected: isProtected } });
-      assert.deepEqual(verdict.findings.filter((f) => f.action === "block").map((f) => `${f.rule}@${f.line}`), [], `${name}, protected: ${isProtected}`);
+      assert.deepEqual(
+        verdict.findings.filter((f) => f.action === "block").map((f) => `${f.rule}@${f.line}`),
+        [],
+        `${name}, protected: ${isProtected}`,
+      );
     }
   }
 });
@@ -165,5 +209,5 @@ test("the KB rules add at most 20 ms to a 500-line script (KNW-19)", (t) => {
   const without = best({});
   const withKb = best({ knowledge });
   t.diagnostic(`500 lines: ${without.toFixed(1)} ms without knowledge, ${withKb.toFixed(1)} ms with`);
-  assert.ok(withKb - without < 20, `${(withKb - without).toFixed(1)} ms`);
+  assert.ok(withKb - without < budgetMs(20), `${(withKb - without).toFixed(1)} ms`);
 });

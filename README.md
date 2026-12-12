@@ -749,7 +749,7 @@ supported agents is still open.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the gate, test tiers and fixture rules.
 
 ```sh
-npm run check          # typecheck + build + tests
+npm run check          # typecheck + lint + format check + tests with coverage
 npm run golden:update  # rewrite test/golden/ (and the analyzer's golden outputs) after an intended change
 npm run analyzer:mutate # the analyzer's mutation recall per block rule (also gated in check)
 npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell

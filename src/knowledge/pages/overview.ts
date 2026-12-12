@@ -48,7 +48,13 @@ export function indexPage(model: EntryModel): PageInput {
     `Read this instance only through \`ai-4-snow kb … -i ${p}\`. Never search outside this folder`,
     `and never across instance folders; \`ai-4-snow kb path -i ${p}\` names them.`,
   ];
-  return { type: "index", template: INDEX_TEMPLATE, id: "index", source: { profile, counts, domains: model.domains.length, scopes: model.scopes.length, custom, shards: model.shards.length }, body: body.join("\n") };
+  return {
+    type: "index",
+    template: INDEX_TEMPLATE,
+    id: "index",
+    source: { profile, counts, domains: model.domains.length, scopes: model.scopes.length, custom, shards: model.shards.length },
+    body: body.join("\n"),
+  };
 }
 
 export function overviewPage(model: EntryModel): PageInput {
@@ -56,7 +62,12 @@ export function overviewPage(model: EntryModel): PageInput {
   const p = ident(profile);
   const c = (key: string): number => meta.counts[key] ?? 0;
   const ds = meta.domainSeparated === null ? "unknown" : meta.domainSeparated ? "yes" : "no";
-  const domains = model.domains.slice(0, DOMAIN_ROWS).map((d) => `| ${d.id} | ${text(d.title)} | ${capped(d.core.length ? d.core : d.kind === "vendor" ? d.scopes : d.tables, 5)} | ${d.tables.length} | ${d.pageId} |`);
+  const domains = model.domains
+    .slice(0, DOMAIN_ROWS)
+    .map(
+      (d) =>
+        `| ${d.id} | ${text(d.title)} | ${capped(d.core.length ? d.core : d.kind === "vendor" ? d.scopes : d.tables, 5)} | ${d.tables.length} | ${d.pageId} |`,
+    );
   const apps = model.scopes
     .filter((s) => s.custom)
     .sort((a, b) => b.tables.length - a.tables.length || byCodePoint(a.scope, b.scope))

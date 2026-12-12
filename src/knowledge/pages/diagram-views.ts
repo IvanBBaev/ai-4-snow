@@ -8,7 +8,7 @@ import { ancestry, byCodePoint, loadKnowledge, type Knowledge } from "../view.js
 import { cardKnowledge, serveRendered, type PageSource } from "./cache.js";
 import { brOrder, logicView } from "./logic.js";
 import { diagramInput, inheritancePage, scopeErdPages, tableErdPage } from "./mermaid-erd.js";
-import { processBody, processInput, processPageId, stateFields, stateModel } from "./process.js";
+import { processInput, processPageId, stateFields, stateModel } from "./process.js";
 import { fileBase } from "./table.js";
 
 /** The sub-commands of `kb` served here. */
@@ -48,7 +48,8 @@ function tableDiagram(source: PageSource, table: string, kind: "inheritance" | "
     const erd = tableErdPage(kb, table);
     return tree && erd ? [diagramInput(tree), diagramInput(erd)] : undefined;
   };
-  const missing = (): KnowledgeError => new KnowledgeError(`table "${table}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb search ${table} -i ${source.instance}`);
+  const missing = (): KnowledgeError =>
+    new KnowledgeError(`table "${table}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb search ${table} -i ${source.instance}`);
   return served(source, `diagrams/${fileBase(table)}.${kind}`, render, missing);
 }
 
@@ -70,10 +71,14 @@ function scopeErd(source: PageSource, scope: string, part: number | undefined, a
     }
   };
   const page = serveRendered(source, id, render);
-  if (!page) throw new KnowledgeError(`scope "${scope}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb find "${scope}" -i ${source.instance}`);
+  if (!page)
+    throw new KnowledgeError(`scope "${scope}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb find "${scope}" -i ${source.instance}`);
   if (!page.found) {
     const clusters = page.pages.length - 1;
-    const hint = clusters > 0 ? `the clusters are 1 to ${clusters}: ai-4-snow kb erd ${arg} --part <n> -i ${source.instance}` : `the scope fits one diagram: ai-4-snow kb erd ${arg} -i ${source.instance}`;
+    const hint =
+      clusters > 0
+        ? `the clusters are 1 to ${clusters}: ai-4-snow kb erd ${arg} --part <n> -i ${source.instance}`
+        : `the scope fits one diagram: ai-4-snow kb erd ${arg} -i ${source.instance}`;
     throw new KnowledgeError(`the ERD of scope "${scope}" has no cluster ${part}`, hint);
   }
   return page.body;
@@ -96,7 +101,10 @@ export function erdView(source: PageSource, arg: string, options: DiagramViewOpt
     return tableErd(source, name);
   }
   if (!scopeExists(tables, name)) {
-    throw new KnowledgeError(`"${name}" is neither a table nor a scope in the knowledge of "${source.instance}"`, `ai-4-snow kb find "${name}" -i ${source.instance}`);
+    throw new KnowledgeError(
+      `"${name}" is neither a table nor a scope in the knowledge of "${source.instance}"`,
+      `ai-4-snow kb find "${name}" -i ${source.instance}`,
+    );
   }
   return scopeErd(source, name, part, arg);
 }
@@ -104,17 +112,27 @@ export function erdView(source: PageSource, arg: string, options: DiagramViewOpt
 /** The knowledge a table's state model and rule order need (its ancestry's fields and choices). */
 function tableKnowledge(source: PageSource, table: string): Knowledge {
   const loaded = cardKnowledge(source, fileBase(table), table);
-  if (!loaded) throw new KnowledgeError(`table "${table}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb search ${table} -i ${source.instance}`);
+  if (!loaded)
+    throw new KnowledgeError(`table "${table}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb search ${table} -i ${source.instance}`);
   return loaded.kb;
 }
 
 /** The process page of `table.field`, through the cache. */
 function processPage(source: PageSource, kb: Knowledge, table: string, field: string): string {
-  if (!stateModel(kb, table, field)) throw new KnowledgeError(`field "${table}.${field}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb table ${table} -i ${source.instance}`);
-  return served(source, processPageId(table, field), () => {
-    const input = processInput(kb, table, field);
-    return input ? [input] : undefined;
-  }, () => new KnowledgeError(`field "${table}.${field}" not found in the knowledge of "${source.instance}"`));
+  if (!stateModel(kb, table, field))
+    throw new KnowledgeError(
+      `field "${table}.${field}" not found in the knowledge of "${source.instance}"`,
+      `ai-4-snow kb table ${table} -i ${source.instance}`,
+    );
+  return served(
+    source,
+    processPageId(table, field),
+    () => {
+      const input = processInput(kb, table, field);
+      return input ? [input] : undefined;
+    },
+    () => new KnowledgeError(`field "${table}.${field}" not found in the knowledge of "${source.instance}"`),
+  );
 }
 
 /** `kb process <table>[.<field>]`: the state model page; without a field, the first lifecycle field. */
@@ -125,7 +143,10 @@ export function processView(source: PageSource, arg: string): string {
   const candidates = stateFields(kb, table);
   const field = dot > 0 ? arg.slice(dot + 1) : candidates[0];
   if (!field) {
-    throw new KnowledgeError(`table "${table}" has no lifecycle field (a choice field named state, status, stage, substate or approval)`, `name the field: ai-4-snow kb process ${table}.<field> -i ${source.instance}`);
+    throw new KnowledgeError(
+      `table "${table}" has no lifecycle field (a choice field named state, status, stage, substate or approval)`,
+      `name the field: ai-4-snow kb process ${table}.<field> -i ${source.instance}`,
+    );
   }
   const others = candidates.filter((f) => f !== field).sort(byCodePoint);
   return `${processPage(source, kb, table, field)}${others.length ? `\nOther lifecycle fields: ${others.map((f) => `kb process ${table}.${f}`).join(" · ")}\n` : ""}`;
@@ -158,7 +179,8 @@ export function isDiagramPageId(id: string): boolean {
 export function diagramPage(source: PageSource, id: string): string {
   const text = id.replace(/\.md$/, "");
   const tables = tablesOf(source);
-  const tableOf = (base: string): string | undefined => (tables.has(base) && fileBase(base) === base ? base : [...tables.keys()].find((t) => fileBase(t) === base));
+  const tableOf = (base: string): string | undefined =>
+    tables.has(base) && fileBase(base) === base ? base : [...tables.keys()].find((t) => fileBase(t) === base);
   const missing = new KnowledgeError(`page "${text}" not found in the knowledge of "${source.instance}"`, `ai-4-snow kb find "<words>" -i ${source.instance}`);
   const table = TABLE_DIAGRAM_ID.exec(text);
   if (table) {

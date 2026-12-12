@@ -18,7 +18,17 @@ import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshM
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
 import { hasCheckpoint, Staging, type ResumePoint } from "./staging.js";
-import { currentBuild, knowledgeDir, lockFile, readIdentity, readMeta, writeKnowledgeFrom, type KnowledgeMeta, type Snapshot, type WriteHooks } from "./store.js";
+import {
+  currentBuild,
+  knowledgeDir,
+  lockFile,
+  readIdentity,
+  readMeta,
+  writeKnowledgeFrom,
+  type KnowledgeMeta,
+  type Snapshot,
+  type WriteHooks,
+} from "./store.js";
 
 /** How the rows of a new build were read. */
 export interface RefreshResult {
@@ -51,7 +61,7 @@ export type DiscoverResult =
       pages?: PagesResult;
       warnings?: string[];
     }
-  | {
+  | ({
       ok: false;
       failure: FailureKind | "extract" | "busy";
       message: string;
@@ -61,7 +71,7 @@ export type DiscoverResult =
       /** The pages stored so far are kept: `discover --resume` continues from the last one. */
       resumable?: boolean;
       warnings?: string[];
-    } & FailureDetail;
+    } & FailureDetail);
 
 const DISCOVER_TIMEOUT_MS = 30 * 60_000;
 
@@ -143,7 +153,15 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       let refresh: RefreshResult = { mode: "full" };
       let plan: IncrementalPlan | undefined;
       if (incremental) {
-        const planned = planIncremental({ base: previous, meta: previousMeta, host, info, specs, now: (now ?? Date.now)(), maxAgeDays: options.maxAgeDays ?? DEFAULT_KB_MAX_AGE_DAYS });
+        const planned = planIncremental({
+          base: previous,
+          meta: previousMeta,
+          host,
+          info,
+          specs,
+          now: (now ?? Date.now)(),
+          maxAgeDays: options.maxAgeDays ?? DEFAULT_KB_MAX_AGE_DAYS,
+        });
         if ("reason" in planned) {
           refresh = { mode: "full", reason: planned.reason };
           progress(`reading everything: ${planned.reason}`);
@@ -177,9 +195,20 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const withNotes = (result: DiscoverResult): DiscoverResult => (notes.length ? { ...result, warnings: [...notes, ...(result.warnings ?? [])] } : result);
   const failed = (result: Extract<DiscoverResult, { ok: false }>): DiscoverResult => {
     if (!hasCheckpoint(root)) return withNotes(result);
-    return withNotes({ ...result, resumable: true, ...(result.hint ? {} : { hint: `ai-4-snow discover -i ${profile.name} --resume${incremental ? " --incremental" : ""}` }) });
+    return withNotes({
+      ...result,
+      resumable: true,
+      ...(result.hint ? {} : { hint: `ai-4-snow discover -i ${profile.name} --resume${incremental ? " --incremental" : ""}` }),
+    });
   };
-  if (!outcome.ok) return failed({ ok: false, failure: outcome.failure, message: outcome.message, ...failureDetail(outcome), ...(outcome.cause ? { cause: outcome.cause } : {}) });
+  if (!outcome.ok)
+    return failed({
+      ok: false,
+      failure: outcome.failure,
+      message: outcome.message,
+      ...failureDetail(outcome),
+      ...(outcome.cause ? { cause: outcome.cause } : {}),
+    });
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
   const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;
   let meta: KnowledgeMeta;
@@ -201,12 +230,27 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   }
   const build = currentBuild(profile.name, home);
   const identity = readIdentity(profile.name, home, build);
-  const carried = build && previous && previousMeta ? carryForward(profile.name, home, { build: previous, meta: previousMeta }, { build, meta }, notes) : undefined;
-  return withNotes({ ok: true, dir: build?.dir ?? knowledgeDir(profile.name, home), meta, ...(identity ? { identity } : {}), ...(resumedAt ? { resumedAt } : {}), refresh, ...(carried ? { pages: carried } : {}) });
+  const carried =
+    build && previous && previousMeta ? carryForward(profile.name, home, { build: previous, meta: previousMeta }, { build, meta }, notes) : undefined;
+  return withNotes({
+    ok: true,
+    dir: build?.dir ?? knowledgeDir(profile.name, home),
+    meta,
+    ...(identity ? { identity } : {}),
+    ...(resumedAt ? { resumedAt } : {}),
+    refresh,
+    ...(carried ? { pages: carried } : {}),
+  });
 }
 
 /** Carries the previous build's cached pages into the new build; best effort: a failure is a note, never a failed discover. */
-function carryForward(instance: string, home: string | undefined, previous: { build: Snapshot; meta: KnowledgeMeta }, next: { build: Snapshot; meta: KnowledgeMeta }, notes: string[]): PagesResult | undefined {
+function carryForward(
+  instance: string,
+  home: string | undefined,
+  previous: { build: Snapshot; meta: KnowledgeMeta },
+  next: { build: Snapshot; meta: KnowledgeMeta },
+  notes: string[],
+): PagesResult | undefined {
   try {
     const source = (build: Snapshot, meta: KnowledgeMeta) => ({ instance, home, build, context: pageContext(meta, readIdentity(instance, home, build)) });
     const carried = carryPages(source(previous.build, previous.meta), source(next.build, next.meta));

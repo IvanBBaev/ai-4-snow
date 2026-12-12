@@ -39,7 +39,17 @@ const data = dataHome(env);
 // with index.db and on the TSV path, and read back from it (reviews/08 §7.2, KNW-09); in
 // process, without the CLI's start-up.
 // coreSetMs / coreSetTsvMs: `kb pages build`, the core set, with index.db and on the TSV path (KNW-10).
-const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1, lazyRenderMs: 100, lazyRenderTsvMs: 1000, cachedPageMs: 20, coreSetMs: 15_000, coreSetTsvMs: 30_000 };
+const BUDGETS = {
+  kbTableMs: 100,
+  kbSearchMs: 300,
+  peakRssMb: 300,
+  schemaLookupMs: 1,
+  lazyRenderMs: 100,
+  lazyRenderTsvMs: 1000,
+  cachedPageMs: 20,
+  coreSetMs: 15_000,
+  coreSetTsvMs: 30_000,
+};
 const TABLES = ["incident", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const SCHEMA_TABLES = ["task", "incident", "problem", "change_request", "sys_user", "cmdb_ci", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const TERMS = ["status", "acme"];
@@ -50,7 +60,10 @@ function op(...args) {
 }
 
 function opRuns(n, ...args) {
-  const child = spawnSync(process.execPath, [path.join(root, "test", "bench", "op.mjs"), data, instance, String(n), ...args.map(String)], { encoding: "utf8", maxBuffer: 1 << 24 });
+  const child = spawnSync(process.execPath, [path.join(root, "test", "bench", "op.mjs"), data, instance, String(n), ...args.map(String)], {
+    encoding: "utf8",
+    maxBuffer: 1 << 24,
+  });
   if (child.status !== 0) throw new Error(`bench op ${args.join(" ")} failed:\n${child.stderr}`);
   return JSON.parse(child.stdout);
 }
@@ -59,7 +72,11 @@ function cli(...args) {
   const times = [];
   for (let i = 0; i < runs; i++) {
     const started = performance.now();
-    const child = spawnSync(process.execPath, [path.join(root, "build", "bin.js"), ...args, "-i", instance], { encoding: "utf8", maxBuffer: 1 << 24, env: { ...process.env, ...env } });
+    const child = spawnSync(process.execPath, [path.join(root, "build", "bin.js"), ...args, "-i", instance], {
+      encoding: "utf8",
+      maxBuffer: 1 << 24,
+      env: { ...process.env, ...env },
+    });
     times.push(performance.now() - started);
     if (child.status !== 0) throw new Error(`ai-4-snow ${args.join(" ")} exited ${child.status}:\n${child.stdout}${child.stderr}`);
   }
@@ -87,7 +104,9 @@ function writeProfile() {
   const dir = instancesDir(env);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // Never signed in to: kb reads local files only; the host is a reserved .invalid name.
-  writeFileSync(path.join(dir, `${instance}.env`), `SN_INSTANCE=${HOST}\nSN_USER=bench\nSN_PASSWORD=unused\nSN_PROTECTED=false\nSN_CUSTOM_DOMAIN=true\n`, { mode: 0o600 });
+  writeFileSync(path.join(dir, `${instance}.env`), `SN_INSTANCE=${HOST}\nSN_USER=bench\nSN_PASSWORD=unused\nSN_PROTECTED=false\nSN_CUSTOM_DOMAIN=true\n`, {
+    mode: 0o600,
+  });
 }
 
 mkdirSync(home, { recursive: true });
@@ -112,7 +131,11 @@ try {
     try {
       for (const table of TABLES) {
         const inProcess = op("table", table);
-        add(`kb table ${table}`, backend, stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb }));
+        add(
+          `kb table ${table}`,
+          backend,
+          stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb }),
+        );
         // The first run renders the card into the page cache, the others read it (B-604).
         rmSync(pagesDir(build), { recursive: true, force: true });
         const command = stats(cli("kb", "table", table));
@@ -125,7 +148,11 @@ try {
       }
       for (const words of FINDS) {
         const inProcess = op("find", words);
-        add(`kb find ${words}`, backend, stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb }));
+        add(
+          `kb find ${words}`,
+          backend,
+          stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb }),
+        );
         add(`cli kb find ${words}`, backend, stats(cli("kb", "find", words)));
       }
       const schema = op("schema", SCHEMA_TABLES.join(","));
@@ -137,8 +164,18 @@ try {
         // One run each: the core set (entry pages and the domain packs' core cards, reviews/08 §7.2:
         // ≤ 15 s with index.db, ≤ 30 s on the TSV path); --all also renders every table (≤ 90 s).
         const built = opRuns(1, "pages", set);
-        const timing = stats(built.buildMs, { tables: built.tables, pages: built.pages, entryPages: built.entryPages?.pages, oversized: built.oversized, maxRssMb: built.maxRssMb });
-        add(`kb pages build ${set}`, backend, set === "core" ? { ...timing, ...budget(timing.medianMs, backend === "sqlite" ? BUDGETS.coreSetMs : BUDGETS.coreSetTsvMs) } : timing);
+        const timing = stats(built.buildMs, {
+          tables: built.tables,
+          pages: built.pages,
+          entryPages: built.entryPages?.pages,
+          oversized: built.oversized,
+          maxRssMb: built.maxRssMb,
+        });
+        add(
+          `kb pages build ${set}`,
+          backend,
+          set === "core" ? { ...timing, ...budget(timing.medianMs, backend === "sqlite" ? BUDGETS.coreSetMs : BUDGETS.coreSetTsvMs) } : timing,
+        );
       }
     } finally {
       if (backend === "tsv" && backends.length > 1) renameSync(`${indexDb}.aside`, indexDb);
@@ -151,7 +188,11 @@ try {
   // kb search matches substrings: it reads the TSV files on both.
   for (const term of TERMS) {
     const inProcess = op("search", term);
-    results[`kb search ${term}`] = stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb });
+    results[`kb search ${term}`] = stats(inProcess.totalMs, {
+      viewMedianMs: stats(inProcess.viewMs).medianMs,
+      chars: inProcess.chars,
+      maxRssMb: inProcess.maxRssMb,
+    });
     const command = stats(cli("kb", "search", term));
     results[`cli kb search ${term}`] = { ...command, ...budget(command.medianMs, BUDGETS.kbSearchMs) };
   }
@@ -164,7 +205,13 @@ try {
       {
         v: 1,
         command: "bench",
-        snapshot: { seed, scale, counts: written.counts, bytes: dirBytes(path.join(data, "knowledge", instance)), indexDbBytes: existsSync(indexDb) ? statSync(indexDb).size : 0 },
+        snapshot: {
+          seed,
+          scale,
+          counts: written.counts,
+          bytes: dirBytes(path.join(data, "knowledge", instance)),
+          indexDbBytes: existsSync(indexDb) ? statSync(indexDb).size : 0,
+        },
         backends,
         env: { node: process.version, platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model ?? "", cpus: os.cpus().length },
         budgets: { ...BUDGETS, enforced: false, source: "docs/analysis/06-operations-and-quality.md §6 (with index.db; kb search reads the TSV files)" },

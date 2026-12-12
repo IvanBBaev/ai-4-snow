@@ -108,11 +108,19 @@ test("retryFs retries Windows handle errors with exponential backoff, then succe
 
 test("retryFs gives up after about 10 s, and never retries other errors or other platforms", () => {
   const slept = [];
-  const always = { fn: () => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); } };
+  const always = {
+    fn: () => {
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    },
+  };
   assert.throws(() => retryFs(always.fn, { platform: "win32", sleep: (ms) => slept.push(ms) }), /busy/);
   assert.ok(slept.reduce((a, b) => a + b, 0) <= 10_000);
   assert.ok(slept.length >= 7);
-  for (const [platform, code] of [["win32", "ENOENT"], ["linux", "EBUSY"], ["darwin", "EPERM"]]) {
+  for (const [platform, code] of [
+    ["win32", "ENOENT"],
+    ["linux", "EBUSY"],
+    ["darwin", "EPERM"],
+  ]) {
     const op = failing([code]);
     assert.throws(() => retryFs(op.fn, { platform, sleep: () => assert.fail("no sleep") }), new RegExp(code));
     assert.equal(op.calls(), 1);

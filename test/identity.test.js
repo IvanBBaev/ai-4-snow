@@ -8,7 +8,21 @@ import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { ConfigError } from "../build/errors.js";
 import { DATASETS } from "../build/knowledge/extract.js";
-import { IDENTITY_FILE, LIVE_FILE, STALE_FILE, assessStaleness, buildIdentity, identityHint, instanceKey, kbMaxAgeDays, liveRecord, parseIdentity, readLive, recordLive, staleMarkdown } from "../build/knowledge/identity.js";
+import {
+  IDENTITY_FILE,
+  LIVE_FILE,
+  STALE_FILE,
+  assessStaleness,
+  buildIdentity,
+  identityHint,
+  instanceKey,
+  kbMaxAgeDays,
+  liveRecord,
+  parseIdentity,
+  readLive,
+  recordLive,
+  staleMarkdown,
+} from "../build/knowledge/identity.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, knowledgeDir, readIdentity, readMeta, writeKnowledge } from "../build/knowledge/store.js";
 
 beforeEach(() => {
@@ -151,7 +165,13 @@ test("a missing, corrupt or unknown-format instance.json reads as no identity", 
   writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
   const file = path.join(currentBuild("dev").dir, IDENTITY_FILE);
   const good = readFileSync(file, "utf8");
-  for (const body of ["{", "[]", JSON.stringify({ ...JSON.parse(good), format: 2 }), JSON.stringify({ ...JSON.parse(good), profiles: "dev" }), JSON.stringify({ ...JSON.parse(good), fingerprint: { build: "x" } })]) {
+  for (const body of [
+    "{",
+    "[]",
+    JSON.stringify({ ...JSON.parse(good), format: 2 }),
+    JSON.stringify({ ...JSON.parse(good), profiles: "dev" }),
+    JSON.stringify({ ...JSON.parse(good), fingerprint: { build: "x" } }),
+  ]) {
     writeFileSync(file, body);
     assert.equal(readIdentity("dev"), undefined, body);
     assert.equal(parseIdentity(body), undefined, body);
@@ -225,8 +245,21 @@ test("discover writes instance.json at discover time and reports the identity", 
 });
 
 test("buildIdentity is pure: profiles are de-duplicated in code-point order", () => {
-  const previous = buildIdentity({ profile: "b", host: "acme-dev.service-now.com", info: extracted.info, counts: { fields: 3 }, now: "2026-01-01T00:00:00.000Z" });
-  const next = buildIdentity({ profile: "B", host: "ACME-DEV.service-now.com", info: extracted.info, counts: { fields: 4 }, now: "2026-02-01T00:00:00.000Z", previous: { ...previous, profiles: ["b", "a"] } });
+  const previous = buildIdentity({
+    profile: "b",
+    host: "acme-dev.service-now.com",
+    info: extracted.info,
+    counts: { fields: 3 },
+    now: "2026-01-01T00:00:00.000Z",
+  });
+  const next = buildIdentity({
+    profile: "B",
+    host: "ACME-DEV.service-now.com",
+    info: extracted.info,
+    counts: { fields: 4 },
+    now: "2026-02-01T00:00:00.000Z",
+    previous: { ...previous, profiles: ["b", "a"] },
+  });
   assert.deepEqual(next.profiles, ["B", "a", "b"]);
   assert.equal(next.created, "2026-01-01T00:00:00.000Z");
   assert.equal(next.host, "acme-dev.service-now.com");
@@ -236,8 +269,22 @@ test("buildIdentity is pure: profiles are de-duplicated in code-point order", ()
 // B-312: staleness of a build against the last live identity marker and its age.
 const DAY = 86_400_000;
 const TAKEN = Date.parse("2026-01-01T00:00:00.000Z");
-const snapshot = { buildId: "20260101T000000Z-abcdef", host: "acme1.service-now.com", discoveredAt: new Date(TAKEN).toISOString(), platformBuild: "glide-a", identity: { instanceName: "acme_dev", instanceId: "id1" } };
-const seen = (extra = {}, at = TAKEN + 1000) => ({ format: 1, at: new Date(at).toISOString(), host: "acme1.service-now.com", build: "glide-a", instanceName: "acme_dev", instanceId: "id1", ...extra });
+const snapshot = {
+  buildId: "20260101T000000Z-abcdef",
+  host: "acme1.service-now.com",
+  discoveredAt: new Date(TAKEN).toISOString(),
+  platformBuild: "glide-a",
+  identity: { instanceName: "acme_dev", instanceId: "id1" },
+};
+const seen = (extra = {}, at = TAKEN + 1000) => ({
+  format: 1,
+  at: new Date(at).toISOString(),
+  host: "acme1.service-now.com",
+  build: "glide-a",
+  instanceName: "acme_dev",
+  instanceId: "id1",
+  ...extra,
+});
 const judge = (live, { now = TAKEN + DAY, meta = snapshot } = {}) => assessStaleness({ meta, live, now });
 
 test("staleness: identity before build; a matching or absent marker is fresh", () => {

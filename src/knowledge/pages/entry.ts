@@ -12,7 +12,22 @@ import { readTsv, type KnowledgeMeta, type Snapshot } from "../store.js";
 import { closeKnowledge, openKnowledge } from "../index-db.js";
 import type { Knowledge } from "../view.js";
 import { buildPages, type PageSource, type PagesBuild } from "./cache.js";
-import { estimateTokens, MANIFEST_FORMAT, PageBudgetError, PageWriter, pagesDir, parsePage, readManifest, renderPage, storeManifest, TOKEN_BUDGETS, type ManifestEntry, type PageContext, type PageInput, type RenderedPage } from "./core.js";
+import {
+  estimateTokens,
+  MANIFEST_FORMAT,
+  PageBudgetError,
+  PageWriter,
+  pagesDir,
+  parsePage,
+  readManifest,
+  renderPage,
+  storeManifest,
+  TOKEN_BUDGETS,
+  type ManifestEntry,
+  type PageContext,
+  type PageInput,
+  type RenderedPage,
+} from "./core.js";
 import { domainPages, domainIndexPages } from "./domain.js";
 import { buildModel, domainCoreTables, FRAME_TOKENS, type EntryData, type EntryModel } from "./entry-model.js";
 import { glossaryIndexPages, shardPages } from "./glossary.js";
@@ -214,7 +229,13 @@ function writeEntryPages(source: PageSource, model: EntryModel): EntryBuild & { 
   let cached = 0;
   for (const page of pages) {
     const entry = Object.hasOwn(manifest, page.id) ? manifest[page.id] : undefined;
-    if (entry && entry.source_hash === page.sourceHash && entry.content_hash === page.contentHash && entry.template === page.template && cachedBody(dir, entry, context, page.id) !== undefined) {
+    if (
+      entry &&
+      entry.source_hash === page.sourceHash &&
+      entry.content_hash === page.contentHash &&
+      entry.template === page.template &&
+      cachedBody(dir, entry, context, page.id) !== undefined
+    ) {
       fresh[page.id] = entry;
       cached++;
       continue;

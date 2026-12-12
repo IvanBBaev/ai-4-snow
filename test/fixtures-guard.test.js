@@ -29,18 +29,39 @@ test("the guard fails on planted bad fixtures (test of the test)", () => {
   const root = tempDir("ai4snow-guard-");
   writeFileSync(path.join(root, DENY_LIST_FILE), "# local only\nAcme Widgets Corp\n");
   const get = (pathname, response) => ({ request: { method: "GET", path: pathname }, response });
-  writeJson(path.join(root, "bad/host.json"), get("/welcome.do", { status: 302, headers: { location: "https://dev00000.service-now.com/welcome.do" }, body: "" }));
+  writeJson(
+    path.join(root, "bad/host.json"),
+    get("/welcome.do", { status: 302, headers: { location: "https://dev00000.service-now.com/welcome.do" }, body: "" }),
+  );
   writeJson(path.join(root, "bad/url-host.json"), get("/x.do", ok('<a href="https://intranet.acme.org/wiki">wiki</a>')));
-  writeJson(path.join(root, "bad/jsessionid.json"), get("/x.do", { status: 302, headers: { "set-cookie": ["JSESSIONID=8F3A1C0D9E7B6A5F4E3D2C1B0A998877; Path=/"] }, body: "" }));
-  writeJson(path.join(root, "bad/glide-session-store.json"), get("/x.do", ok("", { "set-cookie": "glide_session_store=0A1B2C3D4E5F60718293A4B5C6D7E8F9; Path=/" })));
-  writeJson(path.join(root, "bad/sysparm-ck-html.json"), get("/sys.scripts.do", ok('<input type="hidden" name="sysparm_ck" value="c3f1e2d4a5b6978812ab34cd56ef7890">')));
-  writeJson(path.join(root, "bad/sysparm-ck-form.json"), { request: { method: "POST", path: "/sys.scripts.do", form: { sysparm_ck: "c3f1e2d4a5b6" } }, response: ok("") });
+  writeJson(
+    path.join(root, "bad/jsessionid.json"),
+    get("/x.do", { status: 302, headers: { "set-cookie": ["JSESSIONID=8F3A1C0D9E7B6A5F4E3D2C1B0A998877; Path=/"] }, body: "" }),
+  );
+  writeJson(
+    path.join(root, "bad/glide-session-store.json"),
+    get("/x.do", ok("", { "set-cookie": "glide_session_store=0A1B2C3D4E5F60718293A4B5C6D7E8F9; Path=/" })),
+  );
+  writeJson(
+    path.join(root, "bad/sysparm-ck-html.json"),
+    get("/sys.scripts.do", ok('<input type="hidden" name="sysparm_ck" value="c3f1e2d4a5b6978812ab34cd56ef7890">')),
+  );
+  writeJson(path.join(root, "bad/sysparm-ck-form.json"), {
+    request: { method: "POST", path: "/sys.scripts.do", form: { sysparm_ck: "c3f1e2d4a5b6" } },
+    response: ok(""),
+  });
   writeJson(path.join(root, "bad/g-ck.json"), get("/sys.scripts.do", ok("<script>var g_ck = 'c3f1e2d4a5b6';</script>")));
   writeJson(path.join(root, "bad/email.json"), get("/x.do", ok("Contact jane.doe@acme.org")));
-  writeJson(path.join(root, "bad/password.json"), { request: { method: "POST", path: "/login.do", form: { user_name: "fixture.user", user_password: "hunter2" } }, response: ok("") });
+  writeJson(path.join(root, "bad/password.json"), {
+    request: { method: "POST", path: "/login.do", form: { user_name: "fixture.user", user_password: "hunter2" } },
+    response: ok(""),
+  });
   writeJson(path.join(root, "bad/deny-list.json"), get("/x.do", ok("Welcome to ACME WIDGETS CORP")));
   writeFileSync(path.join(root, "bad/notes.md"), "Recorded from dev00000.service-now.com\n");
-  writeJson(path.join(root, "good/clean.json"), get("/sys.scripts.do", ok(`<input name="sysparm_ck" value="${PLACEHOLDER.csrfToken}"> ${PLACEHOLDER.email} https://${PLACEHOLDER.host}/`)));
+  writeJson(
+    path.join(root, "good/clean.json"),
+    get("/sys.scripts.do", ok(`<input name="sysparm_ck" value="${PLACEHOLDER.csrfToken}"> ${PLACEHOLDER.email} https://${PLACEHOLDER.host}/`)),
+  );
 
   const byFile = rulesByFile(scanFixtureTree(root));
   const expected = {
@@ -56,7 +77,8 @@ test("the guard fails on planted bad fixtures (test of the test)", () => {
     "bad/deny-list.json": "deny-list",
     "bad/notes.md": "instance host",
   };
-  for (const [file, rule] of Object.entries(expected)) assert.ok(byFile[file]?.has(rule), `${file} trips "${rule}" (got ${[...(byFile[file] ?? [])].join(", ") || "nothing"})`);
+  for (const [file, rule] of Object.entries(expected))
+    assert.ok(byFile[file]?.has(rule), `${file} trips "${rule}" (got ${[...(byFile[file] ?? [])].join(", ") || "nothing"})`);
   assert.equal(byFile["good/clean.json"], undefined, "placeholders pass");
   assert.equal(byFile[DENY_LIST_FILE], undefined, "the deny-list itself is not scanned");
   assert.deepEqual(readDenyList(path.join(root, DENY_LIST_FILE)), ["Acme Widgets Corp"]);
@@ -66,7 +88,10 @@ test("the guard fails on planted bad fixtures (test of the test)", () => {
 test("the guard fails on an oversized fixture", () => {
   const root = tempDir("ai4snow-guard-");
   writeFileSync(path.join(root, "big.json"), JSON.stringify({ body: "x".repeat(2 * 1024 * 1024) }));
-  assert.deepEqual(scanFixtureTree(root).map((f) => f.rule), ["size"]);
+  assert.deepEqual(
+    scanFixtureTree(root).map((f) => f.rule),
+    ["size"],
+  );
 });
 
 // A synthetic "raw" recording: what a capture of a real session would hold before sanitizing.
@@ -74,7 +99,11 @@ const RAW_HOST = "dev00000.service-now.com";
 const RAW_USER_SYS_ID = "6816f79cc0a8016401c5a33be04be441";
 const RAW = {
   "01-login.json": {
-    request: { method: "POST", path: "/login.do", form: { user_name: "jane.doe", user_password: "S3cret!pass", sys_action: "sysverb_login", sysparm_login_url: "welcome.do" } },
+    request: {
+      method: "POST",
+      path: "/login.do",
+      form: { user_name: "jane.doe", user_password: "S3cret!pass", sys_action: "sysverb_login", sysparm_login_url: "welcome.do" },
+    },
     response: {
       status: 302,
       headers: {
@@ -111,14 +140,36 @@ const RAW = {
     },
     response: ok(`Script completed in scope global: script<PRE>*** Script: @@A4S:5f0c1e2d3b4a69788796a5b4c3d2e1f0:R@@&quot;jane.doe&quot;<BR/></PRE>`),
   },
-  "04-logout.json": { request: { method: "GET", path: "/logout.do" }, response: { status: 302, headers: { location: `https://${RAW_HOST}/navpage.do` }, body: "" } },
+  "04-logout.json": {
+    request: { method: "GET", path: "/logout.do" },
+    response: { status: 302, headers: { location: `https://${RAW_HOST}/navpage.do` }, body: "" },
+  },
 };
-const RAW_SECRETS = [RAW_HOST, "dev00000", "jane.doe", "Jane Doe", "S3cret!pass", RAW_USER_SYS_ID, "8F3A1C0D9E7B6A5F4E3D2C1B0A998877", "0A1B2C3D4E5F60718293A4B5C6D7E8F9", "glide.9f8e7d6c5b4a", "2172915466", "c3f1e2d4a5b6978812ab34cd56ef7890a1b2c3d4e5f6", "10.12.34.56", "a1b2c3d4e5f6"];
+const RAW_SECRETS = [
+  RAW_HOST,
+  "dev00000",
+  "jane.doe",
+  "Jane Doe",
+  "S3cret!pass",
+  RAW_USER_SYS_ID,
+  "8F3A1C0D9E7B6A5F4E3D2C1B0A998877",
+  "0A1B2C3D4E5F60718293A4B5C6D7E8F9",
+  "glide.9f8e7d6c5b4a",
+  "2172915466",
+  "c3f1e2d4a5b6978812ab34cd56ef7890a1b2c3d4e5f6",
+  "10.12.34.56",
+  "a1b2c3d4e5f6",
+];
 
 test("sanitizing a synthetic raw recording removes every secret pattern", async () => {
   const rawDir = tempDir("ai4snow-raw-");
   for (const [name, exchange] of Object.entries(RAW)) writeJson(path.join(rawDir, name), exchange);
-  writeJson(path.join(rawDir, "scenario.json"), { synthetic: true, description: `raw capture of ${RAW_HOST}`, run: { argv: ["run", "--no-history"], stdin: "return gs.getUserName();" }, expect: { exit: 0, json: { result: "jane.doe" } } });
+  writeJson(path.join(rawDir, "scenario.json"), {
+    synthetic: true,
+    description: `raw capture of ${RAW_HOST}`,
+    run: { argv: ["run", "--no-history"], stdin: "return gs.getUserName();" },
+    expect: { exit: 0, json: { result: "jane.doe" } },
+  });
   assert.ok(scanFixtureTree(rawDir).length > 0, "the raw recording trips the guard");
 
   const outDir = path.join(tempDir("ai4snow-sanitized-"), "scenario");
@@ -127,12 +178,26 @@ test("sanitizing a synthetic raw recording removes every secret pattern", async 
   assert.equal(exit, 0);
 
   assert.deepEqual(scanFixtureTree(outDir), []);
-  const written = readdirSync(outDir).map((f) => readFileSync(path.join(outDir, f), "utf8")).join("\n");
+  const written = readdirSync(outDir)
+    .map((f) => readFileSync(path.join(outDir, f), "utf8"))
+    .join("\n");
   for (const secret of RAW_SECRETS) assert.ok(!written.includes(secret), `"${secret}" was removed`);
   assert.match(written, /glide-zurich-07-01-2025__patch2/, "the build tag is kept");
   assert.ok(!/"server"|x-transaction-id/.test(written), "headers outside the allow-list are dropped");
   for (const secret of RAW_SECRETS) assert.ok(!stdout.includes(secret), `the summary does not print "${secret}"`);
-  for (const category of ["host", "instance name", "user name", "display name", "email", "cookie", "csrf token", "password", "user/session sys_id", "ip address", "header dropped"]) {
+  for (const category of [
+    "host",
+    "instance name",
+    "user name",
+    "display name",
+    "email",
+    "cookie",
+    "csrf token",
+    "password",
+    "user/session sys_id",
+    "ip address",
+    "header dropped",
+  ]) {
     assert.match(stdout, new RegExp(`^  ${category.replace(/[/]/g, "\\/")}\\s+\\d+  `, "m"), `the summary lists ${category}`);
   }
   assert.equal(JSON.parse(readFileSync(path.join(outDir, "scenario.json"), "utf8")).sanitizerVersion, 1);
@@ -141,7 +206,11 @@ test("sanitizing a synthetic raw recording removes every secret pattern", async 
   const env = testEnv();
   writeInstance(env, "fixture", { host: PLACEHOLDER.host, user: PLACEHOLDER.user, password: PLACEHOLDER.password });
   const replay = replayFetch(loadScenario(outDir));
-  const { exit: runExit, json } = await runCli(["run", "--no-history", "-i", "fixture"], { env, fetchImpl: replay.fetchImpl, stdin: "return gs.getUserName();" });
+  const { exit: runExit, json } = await runCli(["run", "--no-history", "-i", "fixture"], {
+    env,
+    fetchImpl: replay.fetchImpl,
+    stdin: "return gs.getUserName();",
+  });
   replay.assertComplete();
   assert.equal(runExit, 0);
   assert.equal(json.result, PLACEHOLDER.user);

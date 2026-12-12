@@ -81,7 +81,8 @@ export function resolveLiveTier({ env = process.env, enabled = liveTierEnabled()
   }
   if (profile.protected) return refuse(`profile "${name}" is protected (SN_PROTECTED is not false); the live tier runs only on an unprotected PDI`);
   const host = new URL(profile.baseUrl).host.toLowerCase();
-  if (!PDI_HOST.test(host)) return refuse(`profile "${name}" is not a personal developer instance (dev<digits>.service-now.com); fixtures and live runs come from a PDI only (R-27)`);
+  if (!PDI_HOST.test(host))
+    return refuse(`profile "${name}" is not a personal developer instance (dev<digits>.service-now.com); fixtures and live runs come from a PDI only (R-27)`);
   const allowList = allowListFile(env);
   if (isInside(allowList, repoRoot)) return refuse(`the allow-list ${allowList} is inside the repository; keep it outside (AI4SNOW_LIVE_ALLOWLIST)`);
   if (!existsSync(allowList)) return refuse(`no allow-list at ${allowList}; add the PDI host there (one host per line) or point AI4SNOW_LIVE_ALLOWLIST at it`);
@@ -90,7 +91,8 @@ export function resolveLiveTier({ env = process.env, enabled = liveTierEnabled()
   const record = env.AI4SNOW_RECORD_DIR?.trim();
   if (record) {
     const recordDir = path.resolve(record);
-    if (isInside(recordDir, repoRoot)) return refuse(`AI4SNOW_RECORD_DIR ${recordDir} is inside the repository; record outside it, review, then copy the sanitized files`);
+    if (isInside(recordDir, repoRoot))
+      return refuse(`AI4SNOW_RECORD_DIR ${recordDir} is inside the repository; record outside it, review, then copy the sanitized files`);
     ready.recordDir = recordDir;
   }
   return ready;
@@ -120,7 +122,15 @@ export function recordingFetch(fetchImpl, exchanges = []) {
 function exchangeName(exchange, index) {
   const { method, path: page } = exchange.request;
   const name =
-    page === "/login.do" ? "login" : page === "/logout.do" ? "logout" : page === "/sys.scripts.do" ? (method === "GET" ? "form" : "script") : page.slice(1).replace(/[^a-z0-9]+/gi, "-");
+    page === "/login.do"
+      ? "login"
+      : page === "/logout.do"
+        ? "logout"
+        : page === "/sys.scripts.do"
+          ? method === "GET"
+            ? "form"
+            : "script"
+          : page.slice(1).replace(/[^a-z0-9]+/gi, "-");
   return `${String(index + 1).padStart(2, "0")}-${name}.json`;
 }
 
@@ -133,7 +143,10 @@ function exchangeName(exchange, index) {
 export function writeRecording({ dir, id, exchanges, meta, host, user, password, denyList = readDenyList(path.join(FIXTURES_ROOT, DENY_LIST_FILE)) }) {
   const entries = exchanges.map((exchange, i) => ({ name: exchangeName(exchange, i), exchange }));
   const result = sanitizeScenario(entries, { hosts: [host], users: [user], meta });
-  const files = [...result.entries.map(({ name, exchange }) => [name, exchange]), ["scenario.json", result.meta]].map(([name, value]) => [name, `${JSON.stringify(value, null, 2)}\n`]);
+  const files = [...result.entries.map(({ name, exchange }) => [name, exchange]), ["scenario.json", result.meta]].map(([name, value]) => [
+    name,
+    `${JSON.stringify(value, null, 2)}\n`,
+  ]);
   const problems = [];
   for (const [name, text] of files) {
     if (password && text.includes(password)) problems.push(`${name}: the password`);
@@ -166,7 +179,10 @@ function assertReadOnly(argv, stdin) {
  * by default) with a throw-away config folder holding a copy of the profile. In record
  * mode each scenario's exchanges are sanitized and written to `recordDir`.
  */
-export function liveTier(config, { fetchImpl = (...args) => globalThis.fetch(...args), pace = PACE_MS, maxScripts = MAX_LIVE_SCRIPTS, now = () => new Date() } = {}) {
+export function liveTier(
+  config,
+  { fetchImpl = (...args) => globalThis.fetch(...args), pace = PACE_MS, maxScripts = MAX_LIVE_SCRIPTS, now = () => new Date() } = {},
+) {
   const { profile, host, recordDir } = config;
   const env = testEnv();
   chmodSync(writeInstance(env, profile.name, { host, user: profile.user, password: profile.password, protected: false }), 0o600);

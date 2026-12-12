@@ -73,10 +73,7 @@ export function inheritanceTree(kb: Knowledge, focus: string, caps: Caps = CAPS.
     const below = i > 0 ? path[i - 1] : undefined;
     const kids = [...new Set(kb.children.get(table) ?? [])].filter((c) => c !== below && !path.includes(c));
     kids.sort(
-      (a, b) =>
-        Number(isCustomTable(kb, b)) - Number(isCustomTable(kb, a)) ||
-        descendantCount(kb, b, memo) - descendantCount(kb, a, memo) ||
-        byCodePoint(a, b),
+      (a, b) => Number(isCustomTable(kb, b)) - Number(isCustomTable(kb, a)) || descendantCount(kb, b, memo) - descendantCount(kb, a, memo) || byCodePoint(a, b),
     );
     ranked.set(table, kids);
   });

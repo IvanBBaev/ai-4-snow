@@ -51,7 +51,15 @@ export function fakeFetch(answers) {
     const method = init.method ?? "GET";
     const page = new URL(url).pathname.slice(1);
     const key = `${method} ${page}`;
-    const call = { key, method, page, cookie: init.headers?.Cookie, userAgent: init.headers?.["User-Agent"], body: init.body ? new URLSearchParams(init.body) : undefined, signal: init.signal };
+    const call = {
+      key,
+      method,
+      page,
+      cookie: init.headers?.Cookie,
+      userAgent: init.headers?.["User-Agent"],
+      body: init.body ? new URLSearchParams(init.body) : undefined,
+      signal: init.signal,
+    };
     calls.push(call);
     let answer = answers[key];
     if (Array.isArray(answer)) answer = answer.shift();

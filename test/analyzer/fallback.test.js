@@ -1,16 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  ANALYZER_INTERNAL,
-  FALLBACK_RULES,
-  analyzeFailClosed,
-  analyzeScript,
-  createSource,
-  fallbackFindings,
-  maskSource,
-} from "../../build/analyzer/index.js";
+import { ANALYZER_INTERNAL, FALLBACK_RULES, analyzeFailClosed, analyzeScript, createSource, fallbackFindings, maskSource } from "../../build/analyzer/index.js";
 import { CATALOGUE } from "../../build/analyzer/api.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { budgetMs } from "../support/timing.mjs";
 
 // Every script below ends in an unclosed `if (`, so acorn rejects it.
 const BROKEN = "\nif (";
@@ -20,7 +13,7 @@ const rulesAt = (script) => scan(script).map((f) => `${f.rule}@${f.line}:${f.col
 test("masking blanks comments and literal contents with equal-length spaces and keeps code and line breaks", () => {
   const text = [
     "// gr.deleteRecord()",
-    "var a = 'gr.update()', b = \"x\\\"y\"; /* eval(",
+    'var a = \'gr.update()\', b = "x\\"y"; /* eval(',
     "   still a comment */ var c = `t ${ gr.insert() } \\` u",
     "v`; var re = /gr.update()[/]/g, q = n / 2 / k;",
     "x = '\u00e9\ud83d\ude00';",
@@ -102,18 +95,12 @@ test("every catalogue method and global with a rule is found in an unparseable s
 });
 
 test("typed receivers, tables, argument conditions and plain built-ins", () => {
-  assert.deepEqual(rulesAt("var gr = new GlideRecord('sys_user_has_role');\ngr.insert();"), [
-    "WRITE-DML@2:4",
-    "WRITE-SECURITY-TABLE@2:4",
-  ]);
+  assert.deepEqual(rulesAt("var gr = new GlideRecord('sys_user_has_role');\ngr.insert();"), ["WRITE-DML@2:4", "WRITE-SECURITY-TABLE@2:4"]);
   // A catalogued class has no effect for a method the catalogue does not list.
   assert.deepEqual(rulesAt("var gr = new GlideRecord('incident');\ngr.set(1); gs.info('x');"), []);
   assert.deepEqual(rulesAt("x.set(1);"), ["WRITE-UPDATESET@1:3"]);
   assert.deepEqual(rulesAt("Object.create(null); JSON.parse(s).update;"), []);
-  assert.deepEqual(rulesAt("gr.setWorkflow(true); gr.setWorkflow(false); gr.setWorkflow(flag);"), [
-    "WRITE-NO-WORKFLOW@1:26",
-    "WRITE-NO-WORKFLOW@1:49",
-  ]);
+  assert.deepEqual(rulesAt("gr.setWorkflow(true); gr.setWorkflow(false); gr.setWorkflow(flag);"), ["WRITE-NO-WORKFLOW@1:26", "WRITE-NO-WORKFLOW@1:49"]);
   assert.deepEqual(rulesAt("gs.include('Fixed'); gs.include(name);"), ["EXEC-DYNAMIC@1:25"]);
   assert.deepEqual(rulesAt("gr.deleteRecord.call(gr); gr?.update(); gr.update"), ["WRITE-DML@1:4", "WRITE-DML@1:31"]);
 });
@@ -136,7 +123,7 @@ test("the scan is linear on adversarial input", () => {
     const started = performance.now();
     fallbackFindings(createSource(text));
     const elapsed = performance.now() - started;
-    assert.ok(elapsed < 3000, `${JSON.stringify(unit)}: ${Math.round(elapsed)} ms`);
+    assert.ok(elapsed < budgetMs(3000), `${JSON.stringify(unit)}: ${Math.round(elapsed)} ms`);
   }
 });
 

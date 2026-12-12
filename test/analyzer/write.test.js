@@ -24,10 +24,7 @@ const concrete = (pattern) => (pattern.endsWith("*") ? `${pattern.slice(0, -1)}x
 for (const entry of UPDATE_CAPTURE.tracked) {
   test(`WRITE-UPDATESET: a write to tracked ${entry.table} is reported`, () => {
     const table = concrete(entry.table);
-    for (const script of [
-      `var gr = new GlideRecord('${table}'); gr.insert();`,
-      `new GlideQuery('${table}').where('sys_id', id).update({ name: 'x' });`,
-    ]) {
+    for (const script of [`var gr = new GlideRecord('${table}'); gr.insert();`, `new GlideQuery('${table}').where('sys_id', id).update({ name: 'x' });`]) {
       const finding = analyze(script).find((f) => f.rule === "WRITE-UPDATESET");
       assert.ok(finding, script);
       assert.match(finding.message, /may be captured in the current update set or application/);

@@ -85,7 +85,11 @@ export function stateFields(kb: Knowledge, table: string): string[] {
   const conditions = (kb.code.business_rules ?? []).filter((r) => targets.has(r.table ?? "") && r.filter_condition).map((r) => r.filter_condition ?? "");
   const tested = [...names]
     .filter((n) => !STATE_NAMES.includes(n) && (choicesOf(kb, chain, n)?.values.length ?? 0) >= 3)
-    .filter((n) => conditions.some((c) => new RegExp(`(^|\\^|\\^OR|\\^NQ)${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(=|!=|IN|NOT|CHANGES|VALCHANGES|<|>|ISEMPTY|ISNOTEMPTY)`).test(c)))
+    .filter((n) =>
+      conditions.some((c) =>
+        new RegExp(`(^|\\^|\\^OR|\\^NQ)${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(=|!=|IN|NOT|CHANGES|VALCHANGES|<|>|ISEMPTY|ISNOTEMPTY)`).test(c),
+      ),
+    )
     .sort(byCodePoint);
   return [...named, ...tested];
 }
@@ -100,7 +104,12 @@ export function detectTransitions(_kb: Knowledge, _table: string, _field: string
 }
 
 /** The state model of `table.field`, or undefined when the table or the field is unknown. */
-export function stateModel(kb: Knowledge, table: string, field: string, transitions: Transition[] = detectTransitions(kb, table, field)): StateModel | undefined {
+export function stateModel(
+  kb: Knowledge,
+  table: string,
+  field: string,
+  transitions: Transition[] = detectTransitions(kb, table, field),
+): StateModel | undefined {
   if (!kb.tables.has(table)) return undefined;
   const chain = ancestry(kb, table);
   const row = fieldOwner(kb, chain, field);
@@ -109,7 +118,8 @@ export function stateModel(kb: Knowledge, table: string, field: string, transiti
   const choices = choicesOf(kb, chain, field);
   const seen = new Set<string>();
   const states: State[] = [];
-  const order = (c: Row): number => (c.sequence !== undefined && c.sequence !== "" && Number.isFinite(Number(c.sequence)) ? Number(c.sequence) : Number.MAX_SAFE_INTEGER);
+  const order = (c: Row): number =>
+    c.sequence !== undefined && c.sequence !== "" && Number.isFinite(Number(c.sequence)) ? Number(c.sequence) : Number.MAX_SAFE_INTEGER;
   for (const c of [...(choices?.values ?? [])].sort((a, b) => order(a) - order(b) || byCodePoint(a.value ?? "", b.value ?? ""))) {
     const value = c.value ?? "";
     if (seen.has(value)) continue;
@@ -186,12 +196,16 @@ export function processBody(model: StateModel): string {
       `None detected. Transitions come from code: the UI actions, business rules and flows that set the field. This knowledge holds no script bodies (code/ is not exported), so the diagram shows the states without arrows. Do not assume an order of the states; the logic on the table: kb logic ${nameText(model.table)}`,
     );
   }
-  if (model.unknown.length) lines.push(`Transitions naming a value that is not a state (not drawn): ${model.unknown.map((t) => `${sanitize(t.from)}→${sanitize(t.to)}`).join(", ")}`);
+  if (model.unknown.length)
+    lines.push(`Transitions naming a value that is not a state (not drawn): ${model.unknown.map((t) => `${sanitize(t.from)}→${sanitize(t.to)}`).join(", ")}`);
   const diagram = stateDiagram(model);
   if (diagram) {
     lines.push("", "## Diagram", "", mermaidFence(diagram));
   } else if (model.states.length) {
-    lines.push("", `No diagram: over the caps of a state diagram (${CAPS.state.nodes} states, ${CAPS.state.edges} transitions); the tables above are complete.`);
+    lines.push(
+      "",
+      `No diagram: over the caps of a state diagram (${CAPS.state.nodes} states, ${CAPS.state.edges} transitions); the tables above are complete.`,
+    );
   }
   return `${lines.join("\n")}\n`;
 }
@@ -205,7 +219,14 @@ export function processPageId(table: string, field: string): string {
 export function processInput(kb: Knowledge, table: string, field: string): PageInput | undefined {
   const model = stateModel(kb, table, field);
   if (!model) return undefined;
-  return { type: "process", template: PROCESS_TEMPLATE, id: processPageId(table, field), source: model, body: processBody(model), scope: kb.tables.get(table)?.scope || "global" };
+  return {
+    type: "process",
+    template: PROCESS_TEMPLATE,
+    id: processPageId(table, field),
+    source: model,
+    body: processBody(model),
+    scope: kb.tables.get(table)?.scope || "global",
+  };
 }
 
 /** The process page of `table.field`, rendered through the page core; undefined when unknown. */

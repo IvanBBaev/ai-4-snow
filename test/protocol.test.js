@@ -133,7 +133,7 @@ test("the meta marker carries the build tag, capture context and platform messag
   const names = { [`${"1".repeat(32)}`]: "AI work", global: "Global" };
   function GlideRecord(table) {
     let found;
-    this.get = (id) => ((found = table === "sys_update_set" || table === "sys_scope" ? names[id] : undefined) !== undefined);
+    this.get = (id) => (found = table === "sys_update_set" || table === "sys_scope" ? names[id] : undefined) !== undefined;
     this.getValue = () => found;
   }
   function GlideUpdateSet() {
@@ -162,7 +162,10 @@ test("the meta marker carries the live identity: instance_name, instance_id, ses
   const parsed = parseOutput(runWrapped("return 1;", { gs }).join("\n"), NONCE);
   assert.equal(parsed.build, "glide-zurich-07-01-2025__patch1");
   assert.deepEqual(parsed.live, { instanceName: "acme_dev", instanceId: "a".repeat(32), sessionDomain: "d".repeat(32) });
-  const bare = parseOutput(runWrapped("return 1;", { gs: { getProperty: () => null, getSession: () => ({ getCurrentDomainID: () => null }) } }).join("\n"), NONCE);
+  const bare = parseOutput(
+    runWrapped("return 1;", { gs: { getProperty: () => null, getSession: () => ({ getCurrentDomainID: () => null }) } }).join("\n"),
+    NONCE,
+  );
   assert.equal(bare.live, undefined);
 });
 
@@ -218,7 +221,15 @@ test("the script's own A4S cannot break the epilogue", () => {
 });
 
 test("parameters reach the script as one JSON literal, hostile values intact", () => {
-  const params = { quote: "it's \"x\"", close: "'); gs.print('pwned'); ('", comment: "*/ //", tag: "</script>", lines: "a\u2028b\u2029c\nd", slash: "\\", wrapper: "})(); evil(); (function () {" };
+  const params = {
+    quote: 'it\'s "x"',
+    close: "'); gs.print('pwned'); ('",
+    comment: "*/ //",
+    tag: "</script>",
+    lines: "a\u2028b\u2029c\nd",
+    slash: "\\",
+    wrapper: "})(); evil(); (function () {",
+  };
   const wrapped = wrapScript("return A4S.params;", NONCE, params);
   assert.doesNotThrow(() => parseEs5(wrapped));
   assert.ok(!wrapped.includes("\u2028") && !wrapped.includes("\u2029"));
@@ -235,7 +246,9 @@ function runHelpers(body) {
 }
 
 test("A4S.mustInsert throws on a null insert, with the platform's messages", () => {
-  const out = runHelpers("gs.addErrorMessage('Data policy: Caller is mandatory');\nvar gr = { insert: function () { return null; }, getTableName: function () { return 'incident'; } };\nreturn A4S.mustInsert(gr);");
+  const out = runHelpers(
+    "gs.addErrorMessage('Data policy: Caller is mandatory');\nvar gr = { insert: function () { return null; }, getTableName: function () { return 'incident'; } };\nreturn A4S.mustInsert(gr);",
+  );
   assert.equal(out.result, undefined);
   assert.equal(out.error.message, "insert into incident failed: Data policy: Caller is mandatory");
   const update = runHelpers("var gr = { update: function () { return null; }, getTableName: function () { return 'incident'; } };\nA4S.mustUpdate(gr);");
@@ -243,7 +256,9 @@ test("A4S.mustInsert throws on a null insert, with the platform's messages", () 
 });
 
 test("A4S.mustInsert returns the new sys_id; A4S.table and A4S.count read the instance", () => {
-  const out = runHelpers("var gr = A4S.table('incident');\ngr.initialize();\ngr.setValue('short_description', 'x');\nvar id = A4S.mustInsert(gr);\nreturn { id: typeof id, n: A4S.count('incident', 'short_description=x') };");
+  const out = runHelpers(
+    "var gr = A4S.table('incident');\ngr.initialize();\ngr.setValue('short_description', 'x');\nvar id = A4S.mustInsert(gr);\nreturn { id: typeof id, n: A4S.count('incident', 'short_description=x') };",
+  );
   assert.deepEqual(out.result, { id: "string", n: 1 });
   assert.equal(runHelpers("A4S.table('no_such_table');").error.message, "unknown table: no_such_table");
 });
@@ -275,7 +290,11 @@ test("a capped marker is only accepted in its own shape", () => {
 
 function runWrappedHooks(script, hooks, globals = {}) {
   const printed = [];
-  vm.runInNewContext(wrapScript(script, NONCE, {}, undefined, hooks), { ...globals, gs: { print: (text) => printed.push(`*** Script: ${text}`) } }, { filename: "script" });
+  vm.runInNewContext(
+    wrapScript(script, NONCE, {}, undefined, hooks),
+    { ...globals, gs: { print: (text) => printed.push(`*** Script: ${text}`) } },
+    { filename: "script" },
+  );
   return printed;
 }
 
@@ -287,12 +306,18 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   const before = helperRuntime.writes.length;
   const out = helperRuntime.run(wrapped);
   const parsed = parseOutput(out.output, NONCE);
-  assert.equal(parsed.error.message, "A4S_SCHEMA: incident.u_missing, no_such_table do not exist on this instance (checked before the script, so none of it ran; the knowledge is stale)");
+  assert.equal(
+    parsed.error.message,
+    "A4S_SCHEMA: incident.u_missing, no_such_table do not exist on this instance (checked before the script, so none of it ran; the knowledge is stale)",
+  );
   assert.equal(parsed.error.line, undefined);
   assert.deepEqual(parsed.logs, []);
   assert.equal(helperRuntime.writes.length, before);
   // Every name exists: the script runs, and its own error keeps its own line.
-  const ok = parseOutput(helperRuntime.run(wrapScript("var a = 1;\nthrow new Error('line two');", NONCE, {}, undefined, { schema: { incident: ["short_description"] } })).output, NONCE);
+  const ok = parseOutput(
+    helperRuntime.run(wrapScript("var a = 1;\nthrow new Error('line two');", NONCE, {}, undefined, { schema: { incident: ["short_description"] } })).output,
+    NONCE,
+  );
   assert.deepEqual([ok.error.message, ok.error.line], ["line two", 2]);
   assert.equal(runHelpers("A4S.assertSchema({ incident: ['u_nope'] });").error.message, "A4S_SCHEMA: incident.u_nope does not exist on this instance");
 });

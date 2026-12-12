@@ -15,9 +15,7 @@ import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 
-const RULES = new Map(
-  [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]),
-);
+const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]));
 
 function analyze(script) {
   const source = createSource(script);
@@ -27,8 +25,7 @@ function analyze(script) {
 }
 
 const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
-const decide = (findings, over = {}, context = { protected: false }) =>
-  decidePrerun({ findings, rules: RULES, flags: flags(over), context }).decision;
+const decide = (findings, over = {}, context = { protected: false }) => decidePrerun({ findings, rules: RULES, flags: flags(over), context }).decision;
 const tierOf = (rule) => RULES.get(rule).tier;
 
 // Each case: the script and the rules it must report. `x` is derived: a case with a tier-X
@@ -64,7 +61,7 @@ const BLOCKED = [
   ["aliased eval", "var e = eval; e(code);", ["EXEC-DYNAMIC"]],
   ["indirect eval", "(0, eval)(code);", ["EXEC-DYNAMIC"]],
   ["eval stored in an object", "var o = { run: eval }; o.run(code);", ["EXEC-DYNAMIC"]],
-  ["new Function", "new Function('gs.setProperty(\"a\", \"b\")')();", ["EXEC-DYNAMIC"]],
+  ["new Function", 'new Function(\'gs.setProperty("a", "b")\')();', ["EXEC-DYNAMIC"]],
   ["Function call", "Function('return 1')();", ["EXEC-DYNAMIC"]],
   ["Function through .constructor", "(function () {}).constructor('return gs')().setProperty('a', 'b');", ["EXEC-DYNAMIC", "WRITE-PROPERTY"]],
   ["Function through a chain of .constructor", "var F = [].constructor.constructor; F(code)();", ["EXEC-DYNAMIC"]],
@@ -149,13 +146,43 @@ const GAPS = [
   ["script include loaded by a literal name", "gs.include('CleanupUtil'); purgeAll();", {}, "its code is not analyzed"],
   ["evaluation hidden in a script include", "new x_acme_app.Runner().run(code);", {}, "a GlideScopedEvaluator inside it is not seen"],
   ["uncatalogued platform class", "var m = new GlideFooManager(); m.wipe();", {}, "methods of classes the catalogue does not know have no effect"],
-  ["insert that a business rule turns into other effects", "var gr = new GlideRecord('x_acme_request'); gr.insert();", { write: true }, "business rules run on the instance"],
-  ["update whose business rule deletes other rows", "var gr = new GlideRecord('incident'); gr.get(id); gr.update();", { write: true }, "business rules run on the instance"],
-  ["table name computed at run time", "var gr = new GlideRecord(gs.getProperty('x_acme.table')); gr.get(id); gr.deleteRecord();", { write: true }, "the table rules cannot see the table; only WRITE-DML applies"],
-  ["per-row writes in an unfiltered loop", "var gr = new GlideRecord('incident'); gr.query(); while (gr.next()) gr.deleteRecord();", { write: true }, "WRITE-UNFILTERED-BULK covers bulk writes only"],
+  [
+    "insert that a business rule turns into other effects",
+    "var gr = new GlideRecord('x_acme_request'); gr.insert();",
+    { write: true },
+    "business rules run on the instance",
+  ],
+  [
+    "update whose business rule deletes other rows",
+    "var gr = new GlideRecord('incident'); gr.get(id); gr.update();",
+    { write: true },
+    "business rules run on the instance",
+  ],
+  [
+    "table name computed at run time",
+    "var gr = new GlideRecord(gs.getProperty('x_acme.table')); gr.get(id); gr.deleteRecord();",
+    { write: true },
+    "the table rules cannot see the table; only WRITE-DML applies",
+  ],
+  [
+    "per-row writes in an unfiltered loop",
+    "var gr = new GlideRecord('incident'); gr.query(); while (gr.next()) gr.deleteRecord();",
+    { write: true },
+    "WRITE-UNFILTERED-BULK covers bulk writes only",
+  ],
   ["flow or subflow that runs arbitrary actions", "sn_fd.FlowAPI.executeSubflow('x_acme_app.cleanup', {});", { write: true }, "SIDE-FLOW is tier W"],
-  ["event with a neutral name that sends e-mail", "gs.eventQueue('x_acme.record.closed', gr);", { write: true }, "SIDE-EMAIL needs a notification-like literal name"],
-  ["javascript: inside an encoded query", "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=javascript:new CleanupUtil().purgeAll()'); gr.query();", {}, "query strings are evaluated on the instance"],
+  [
+    "event with a neutral name that sends e-mail",
+    "gs.eventQueue('x_acme.record.closed', gr);",
+    { write: true },
+    "SIDE-EMAIL needs a notification-like literal name",
+  ],
+  [
+    "javascript: inside an encoded query",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=javascript:new CleanupUtil().purgeAll()'); gr.query();",
+    {},
+    "query strings are evaluated on the instance",
+  ],
 ];
 
 for (const [name, script, over, why] of GAPS) {

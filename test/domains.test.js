@@ -34,7 +34,14 @@ function executorFor(kb) {
       const spec = [...DATASETS, DOMAINS_DATASET].find((d) => d.table === pageRequest(script).table);
       const rows = kb.datasets[spec.file] ?? [];
       const arity = JSON.parse(/^var F = (\[.*\]);$/m.exec(script)[1]).length;
-      return { ok: true, result: keysetPage(rows.map((row) => row.slice(0, arity)), script), logs: [] };
+      return {
+        ok: true,
+        result: keysetPage(
+          rows.map((row) => row.slice(0, arity)),
+          script,
+        ),
+        logs: [],
+      };
     },
   };
 }
@@ -56,7 +63,13 @@ test("a domain-separated instance: every domain is read, with the domain columns
   const rules = readTsv("ds", "business_rules");
   assert.deepEqual(
     rules.map((r) => [r.sys_id, r.domain, r.overrides, r.domain_path]),
-    [["br_assign", "global", "", "!!!/"], ["br_assign_acme", ACME, "br_assign", "!!!/!!#/"], ["br_assign_beta", fixture.datasets.domains[2][0], "br_assign_acme", "!!!/!!#/!!$/"], ["br_acme_only", ACME, "", "!!!/!!#/"], ["br_task", "global", "", "!!!/"]],
+    [
+      ["br_assign", "global", "", "!!!/"],
+      ["br_assign_acme", ACME, "br_assign", "!!!/!!#/"],
+      ["br_assign_beta", fixture.datasets.domains[2][0], "br_assign_acme", "!!!/!!#/!!$/"],
+      ["br_acme_only", ACME, "", "!!!/!!#/"],
+      ["br_task", "global", "", "!!!/"],
+    ],
   );
   assert.equal(readTsv("ds", "flows")[0].domain, ACME);
   assert.deepEqual(readTsv("ds", "domains")[1], { sys_id: ACME, name: "ACME", parent: fixture.datasets.domains[0][0], type: "customer", active: "true" });
@@ -97,7 +110,10 @@ test("kb table --all lists a record overridden in other domains once, with its o
       ].join("\n"),
     ),
   );
-  assert.match(view, /## Client scripts \(1; 1 domain override\(s\), listed under the record they override\)\n\n- onLoad Caller hint · cs_load\n {2}- override in domain ACME: onLoad Caller hint · cs_load_acme\n/);
+  assert.match(
+    view,
+    /## Client scripts \(1; 1 domain override\(s\), listed under the record they override\)\n\n- onLoad Caller hint · cs_load\n {2}- override in domain ACME: onLoad Caller hint · cs_load_acme\n/,
+  );
   assert.match(view, /## UI actions \(1; 1 domain override\(s\), listed under the record they override\)\n\nResolve \[overridden in ACME\]\n/);
 });
 
@@ -119,18 +135,58 @@ test("the table card lists a record overridden in other domains once, with its o
   assert.match(card.body, /- UI action Resolve \(incident\) · ua_resolve\n {2}- override in domain ACME: UI action Resolve \(incident\) · ua_resolve_acme\n/);
 
   // Past the inline limit: the card counts records only, the logic part lists the overrides under their record.
-  const many = Array.from({ length: 30 }, (_, i) => [`br_more_${i}`, "incident", `More ${i}`, "after", String(500 + i), "true", "true", "false", "false", "false", "global", "false", "", "", "global", "", "!!!/"]);
-  writeKnowledge("big", "big1.service-now.com", { ...fixture, datasets: { ...fixture.datasets, business_rules: [...fixture.datasets.business_rules, ...many] } }, 1);
+  const many = Array.from({ length: 30 }, (_, i) => [
+    `br_more_${i}`,
+    "incident",
+    `More ${i}`,
+    "after",
+    String(500 + i),
+    "true",
+    "true",
+    "false",
+    "false",
+    "false",
+    "global",
+    "false",
+    "",
+    "",
+    "global",
+    "",
+    "!!!/",
+  ]);
+  writeKnowledge(
+    "big",
+    "big1.service-now.com",
+    { ...fixture, datasets: { ...fixture.datasets, business_rules: [...fixture.datasets.business_rules, ...many] } },
+    1,
+  );
   const split = tableCard(loadKnowledge("big"), "incident");
   assert.match(split.body, /business rules 33 \(active 33\):/);
   assert.match(split.body, /domain overrides 4 \(not counted; listed under the record they override\)/);
-  const logic = split.parts.filter((p) => p.part === "logic").map((p) => p.body).join("\n");
-  assert.match(logic, /before {4}100 {2}Assign to group \(incident\) · br_assign\n {2}- override in domain ACME: before {4}100 {2}Assign to group \(incident\) · br_assign_acme\n {2}- override in domain ACME Beta: /);
+  const logic = split.parts
+    .filter((p) => p.part === "logic")
+    .map((p) => p.body)
+    .join("\n");
+  assert.match(
+    logic,
+    /before {4}100 {2}Assign to group \(incident\) · br_assign\n {2}- override in domain ACME: before {4}100 {2}Assign to group \(incident\) · br_assign_acme\n {2}- override in domain ACME Beta: /,
+  );
 });
 
 test("an override whose base is not listed stays on its own; a cycle groups nothing", () => {
-  const rows = [{ sys_id: "a", overrides: "gone" }, { sys_id: "b", overrides: "c" }, { sys_id: "c", overrides: "b" }];
+  const rows = [
+    { sys_id: "a", overrides: "gone" },
+    { sys_id: "b", overrides: "c" },
+    { sys_id: "c", overrides: "b" },
+  ];
   const { variants, overrides } = groupVariants(rows);
-  assert.deepEqual(variants.map((v) => [v.row.sys_id, v.overrides.length]), [["a", 0], ["b", 0], ["c", 0]]);
+  assert.deepEqual(
+    variants.map((v) => [v.row.sys_id, v.overrides.length]),
+    [
+      ["a", 0],
+      ["b", 0],
+      ["c", 0],
+    ],
+  );
   assert.equal(overrides, 0);
 });

@@ -21,7 +21,11 @@ function setup({ protected: isProtected = false, stale = false } = {}) {
   writeInstance(env, "dev", { protected: isProtected });
   const build = writeKnowledge("dev", "dev1.service-now.com", MINI, 1, dataDir(env), { now: () => new Date(TAKEN) }).buildId;
   // Stale by contradiction (OD-16): a later run reported another build tag than the knowledge's.
-  if (stale) writeFileSync(path.join(dataDir(env), "knowledge", "dev", "live.json"), JSON.stringify({ format: 1, at: new Date(TAKEN + DAY).toISOString(), host: "dev1.service-now.com", build: "glide-upgraded" }));
+  if (stale)
+    writeFileSync(
+      path.join(dataDir(env), "knowledge", "dev", "live.json"),
+      JSON.stringify({ format: 1, at: new Date(TAKEN + DAY).toISOString(), host: "dev1.service-now.com", build: "glide-upgraded" }),
+    );
   return { env, build };
 }
 
@@ -43,7 +47,12 @@ test("with --write a KB unknown field refuses the script: check and run exit 3 a
   assert.equal(checked.exit, 3);
   assert.equal(kbFinding(checked.json).action, "block");
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--write", "--reason", "fix data"], { env, stdin: WRITE, fetchImpl: instance.fetchImpl, now: () => TAKEN + DAY });
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--write", "--reason", "fix data"], {
+    env,
+    stdin: WRITE,
+    fetchImpl: instance.fetchImpl,
+    now: () => TAKEN + DAY,
+  });
   assert.equal(exit, 3);
   assert.equal(json.failure, "blocked");
   assert.match(json.next, /^Fix the 1 finding\(s\) with resolve=fix/);
@@ -62,12 +71,20 @@ test("a read-only run with a KB warning is sent and reports the warning", async 
 
 test("run --kb judges the script against the named build of the instance, not the current one", async () => {
   const { env, build } = setup();
-  const withField = { ...MINI, datasets: { ...MINI.datasets, fields: [...MINI.datasets.fields, ["incident", "u_missing", "Missing", "string", "", "40", "0", "0", "1", "0", "global"]] } };
+  const withField = {
+    ...MINI,
+    datasets: { ...MINI.datasets, fields: [...MINI.datasets.fields, ["incident", "u_missing", "Missing", "string", "", "40", "0", "0", "1", "0", "global"]] },
+  };
   const current = writeKnowledge("dev", "dev1.service-now.com", withField, 1, dataDir(env), { now: () => new Date(TAKEN + DAY) }).buildId;
   const now = () => TAKEN + 2 * DAY;
   const checked = await runCli(["check", "-", "-i", "dev"], { env, stdin: READ, now });
   assert.deepEqual([checked.json.analysis.knowledge.build, kbFinding(checked.json)], [current, undefined]);
-  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--kb", build], { env, stdin: READ, fetchImpl: fakeFetch(scriptsBackground(scriptResult(3))).fetchImpl, now });
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--kb", build], {
+    env,
+    stdin: READ,
+    fetchImpl: fakeFetch(scriptsBackground(scriptResult(3))).fetchImpl,
+    now,
+  });
   assert.equal(exit, 0);
   assert.equal(json.analysis.knowledge.build, build);
   assert.equal(kbFinding(json).rule, "KB-UNKNOWN-FIELD");
@@ -108,7 +125,11 @@ test("stale knowledge turns KB findings into information, except on a protected 
   assert.ok(stale.json.analysis.findings.some((f) => f.rule === "KB-STALE" && f.action === "info"));
 
   const prot = setup({ protected: true, stale: true });
-  const refused = await runCli(["check", "-", "-i", "dev", "--write", "--reason", "fix data", "--allow-protected"], { env: prot.env, stdin: WRITE, now: later });
+  const refused = await runCli(["check", "-", "-i", "dev", "--write", "--reason", "fix data", "--allow-protected"], {
+    env: prot.env,
+    stdin: WRITE,
+    now: later,
+  });
   assert.equal(refused.exit, 3);
   assert.equal(kbFinding(refused.json).action, "block");
 });
@@ -122,7 +143,12 @@ test("stale knowledge: the run asserts the names the knowledge does not know bef
   assert.deepEqual(dry.json.analysis.asserted, ["incident.u_missing"]);
   assert.match(dry.json.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
   const runtime = createRuntime();
-  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin: READ, fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl, now: later });
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], {
+    env,
+    stdin: READ,
+    fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl,
+    now: later,
+  });
   assert.equal(exit, 1);
   assert.equal(json.failure, "script");
   assert.match(json.error.message, /^A4S_SCHEMA: incident\.u_missing does not exist on this instance \(checked before the script, so none of it ran/);

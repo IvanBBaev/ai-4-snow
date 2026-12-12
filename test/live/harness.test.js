@@ -90,7 +90,11 @@ function runLiveFile(env, { enable }) {
   // --import takes a URL: a bare Windows path (D:\…) is read as a URL scheme.
   const preload = (file) => ["--import", pathToFileURL(file).href];
   const args = [...preload(path.join(REPO_ROOT, "test", "support", "no-network.mjs")), ...(enable ? preload(path.join(here, "enable.mjs")) : [])];
-  const child = spawnSync(process.execPath, [...args, "--test", "--test-reporter=tap", path.join(here, "live.test.js")], { cwd: REPO_ROOT, env: { ...clean, ...env }, encoding: "utf8" });
+  const child = spawnSync(process.execPath, [...args, "--test", "--test-reporter=tap", path.join(here, "live.test.js")], {
+    cwd: REPO_ROOT,
+    env: { ...clean, ...env },
+    encoding: "utf8",
+  });
   const count = (name) => Number(child.stdout.match(new RegExp(`^# ${name} (\\d+)$`, "m"))?.[1]);
   return { status: child.status, out: child.stdout, pass: count("pass"), fail: count("fail"), skipped: count("skipped") };
 }
@@ -118,11 +122,16 @@ test("pointed at a protected profile, the tier refuses to start", () => {
 function fakePdi() {
   const location = { location: `https://${PDI}/welcome.do` };
   return fakeFetch({
-    "POST login.do": { status: 302, headers: { ...location, "set-cookie": "JSESSIONID=8F3A1C0D9E7B6A5F4E3D2C1B0A998877; Path=/; HttpOnly", "x-request-id": "abc" } },
+    "POST login.do": {
+      status: 302,
+      headers: { ...location, "set-cookie": "JSESSIONID=8F3A1C0D9E7B6A5F4E3D2C1B0A998877; Path=/; HttpOnly", "x-request-id": "abc" },
+    },
     "GET sys.scripts.do": {
       body: `<html><script>var g_ck = 'c3f1e2d4a5b6978812ab34cd56ef7890'; var userName = 'jane.doe';</script><form><textarea name="script"></textarea><input type="hidden" name="sysparm_ck" value="c3f1e2d4a5b6978812ab34cd56ef7890"></form> jane.doe@acme.org</html>`,
     },
-    "POST sys.scripts.do": (call) => ({ body: `Script completed in scope global: script<PRE>*** Script: @@A4S:${nonceOf(call.body.get("script"))}:R@@1<BR/></PRE><a href="https://${PDI}/x.do">x</a>` }),
+    "POST sys.scripts.do": (call) => ({
+      body: `Script completed in scope global: script<PRE>*** Script: @@A4S:${nonceOf(call.body.get("script"))}:R@@1<BR/></PRE><a href="https://${PDI}/x.do">x</a>`,
+    }),
     "GET logout.do": { status: 302, headers: location },
   });
 }
@@ -140,8 +149,11 @@ test("record mode writes only sanitized exchanges, and they replay through the s
   assert.match(recorded.summary, /cookie|csrf token|host/);
 
   assert.deepEqual(scanFixtureTree(recordDir), []);
-  const written = readdirSync(recorded.dir).map((f) => readFileSync(path.join(recorded.dir, f), "utf8")).join("\n");
-  for (const secret of [CANARY, PDI, "dev00000", "jane.doe", "8F3A1C0D9E7B6A5F4E3D2C1B0A998877", "c3f1e2d4a5b6978812ab34cd56ef7890", "x-request-id"]) assert.ok(!written.includes(secret), secret);
+  const written = readdirSync(recorded.dir)
+    .map((f) => readFileSync(path.join(recorded.dir, f), "utf8"))
+    .join("\n");
+  for (const secret of [CANARY, PDI, "dev00000", "jane.doe", "8F3A1C0D9E7B6A5F4E3D2C1B0A998877", "c3f1e2d4a5b6978812ab34cd56ef7890", "x-request-id"])
+    assert.ok(!written.includes(secret), secret);
   assert.ok(existsSync(path.join(recordDir, "return-1.summary.txt")));
 
   const scenario = loadScenario(recorded.dir);

@@ -29,18 +29,22 @@ test("a history path that is a file: exit 0, result kept, a warning", async () =
   assert.match(stderr, /warning: history not written/);
 });
 
-test("a read-only AI4SNOW_HOME: exit 0, result kept, a warning", { skip: process.platform === "win32" ? "POSIX permissions" : process.getuid?.() === 0 ? "root ignores permissions" : false }, async () => {
-  const { env, script } = setup();
-  chmodSync(env.AI4SNOW_HOME, 0o500);
-  try {
-    const { exit, json } = await run(env, script, scriptResult(2));
-    assert.equal(exit, 0);
-    assert.equal(json.result, 2);
-    assert.match(json.warnings[0], /^history not written: EACCES/);
-  } finally {
-    chmodSync(env.AI4SNOW_HOME, 0o700);
-  }
-});
+test(
+  "a read-only AI4SNOW_HOME: exit 0, result kept, a warning",
+  { skip: process.platform === "win32" ? "POSIX permissions" : process.getuid?.() === 0 ? "root ignores permissions" : false },
+  async () => {
+    const { env, script } = setup();
+    chmodSync(env.AI4SNOW_HOME, 0o500);
+    try {
+      const { exit, json } = await run(env, script, scriptResult(2));
+      assert.equal(exit, 0);
+      assert.equal(json.result, 2);
+      assert.match(json.warnings[0], /^history not written: EACCES/);
+    } finally {
+      chmodSync(env.AI4SNOW_HOME, 0o700);
+    }
+  },
+);
 
 test("--no-history creates no history folder", async () => {
   const { env, script } = setup();

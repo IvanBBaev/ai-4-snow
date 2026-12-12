@@ -14,8 +14,28 @@ function setup() {
   writeInstance(env, "prod", { host: "acme-prod.service-now.com" });
   const tables = [["t1", "x_acme_wo_order", "Work Order", "", "global", "0"]];
   const shared = Array.from({ length: 60 }, (_, i) => field("x_acme_wo_order", `u_vendor_${i}`, `Vendor ${i}`));
-  writeKnowledge("dev", "acme-dev.service-now.com", plausible({ info: info("acme-dev"), warnings: [], datasets: { tables, fields: [...shared, field("x_acme_wo_order", "u_vendor_ref", "Vendor reference")], choices: [["x_acme_wo_order", "state", "1", "Vendor open", "1"]] } }), 1, dataDir(env));
-  writeKnowledge("prod", "acme-prod.service-now.com", plausible({ info: info("acme-prod"), warnings: [], datasets: { tables, fields: shared } }), 1, dataDir(env));
+  writeKnowledge(
+    "dev",
+    "acme-dev.service-now.com",
+    plausible({
+      info: info("acme-dev"),
+      warnings: [],
+      datasets: {
+        tables,
+        fields: [...shared, field("x_acme_wo_order", "u_vendor_ref", "Vendor reference")],
+        choices: [["x_acme_wo_order", "state", "1", "Vendor open", "1"]],
+      },
+    }),
+    1,
+    dataDir(env),
+  );
+  writeKnowledge(
+    "prod",
+    "acme-prod.service-now.com",
+    plausible({ info: info("acme-prod"), warnings: [], datasets: { tables, fields: shared } }),
+    1,
+    dataDir(env),
+  );
   return env;
 }
 
@@ -37,7 +57,10 @@ test("every hit is prefixed with the instance key and the file; the cap is 50 wi
 test("--in limits the datasets and --max the hits; unknown datasets and bad patterns exit 64", async () => {
   const env = setup();
   const choices = await runCli(["kb", "grep", "vendor", "-i", "dev", "--in", "choices"], { env });
-  assert.deepEqual(hits(choices.stdout).map((line) => line.split(":")[0]), ["[acme-dev] choices.tsv"]);
+  assert.deepEqual(
+    hits(choices.stdout).map((line) => line.split(":")[0]),
+    ["[acme-dev] choices.tsv"],
+  );
   assert.equal(hits((await runCli(["kb", "grep", "vendor", "-i", "dev", "--max", "3"], { env })).stdout).length, 3);
   const unknown = await runCli(["kb", "grep", "x", "-i", "dev", "--in", "secrets"], { env });
   assert.equal(unknown.exit, 64);

@@ -131,6 +131,8 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
 - `getValue` on date/time fields is UTC (`yyyy-MM-dd HH:mm:ss`); `getDisplayValue` is in the
   user's time zone and format.
 - Bound every query (`setLimit`, at most ~200 rows) or aggregate.
+- Before an unfamiliar Glide API, encoded query or date filter, run `ai-4-snow guide glide`
+  ([glide-reference.md](glide-reference.md)): GlideRecord, GlideAggregate, GlideDateTime, ES5 traps.
 - `A4S` is the wrapper's object; never define it. `A4S.count(table, encodedQuery)` counts;
   `A4S.table(name)` is a GlideRecord that throws on an unknown table; for approved writes use
   `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)`, which throw with the platform's messages
@@ -193,7 +195,7 @@ ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]
 ai-4-snow kb table <table> -i <name> [--part <part>[-<n>] | --all]
 ai-4-snow kb field <table>.<field> -i <name>
 ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices] [--max 50]
-ai-4-snow guide                  # print this guide
+ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 ```
 
 - `--timeout` defaults to 110 s: use 90 and keep it below your own command timeout.

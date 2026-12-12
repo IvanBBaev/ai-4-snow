@@ -3,6 +3,7 @@
 NOTICE
 README.md
 agent/SKILL.md
+agent/glide-reference.md
 build/analyzer/api.js
 build/analyzer/ast.js
 build/analyzer/attempts.js

@@ -55,6 +55,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   and `logs` on stdout, spill files and history, reported as `redactions: n`; only
   `--allow DATA-SECRET-FIELD` turns it off for one run, never on a protected instance or in
   history (B-216).
+- `agent/glide-reference.md`, a compact ES5 Glide reference (GlideRecord, GlideAggregate,
+  encoded queries, GlideDateTime, getValue vs getDisplayValue, ES5 traps) that SKILL.md links
+  to and `ai-4-snow guide glide` prints (B-402).
 
 ### Changed
 

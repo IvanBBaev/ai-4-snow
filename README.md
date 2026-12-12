@@ -165,7 +165,7 @@ legacy code page (ANSI, cp1251) or an empty script exits 64 with `failure: "inpu
 
 Options follow the command, and each command accepts only its own: `ai-4-snow <command> --help`
 lists them, and an unknown option or an extra argument exits 64. `ai-4-snow --version` prints
-the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
+the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 
 | Option | |
 |---|---|
@@ -501,7 +501,10 @@ covers the workflow (knowledge lookups with `kb find` / `kb table` / `kb field` 
 `check`, `run --kb`), the analyzer gate (exit 3 `blocked`: follow `next`, stop on
 `stopRetrying`), approved writes (`--write --reason`, rollback and what it does not undo) and
 the exit table. Agents write their scripts to a self-ignoring `.ai4snow/` scratch folder in the
-workspace and pass the file path to `run`.
+workspace and pass the file path to `run`. The Glide reference
+[`agent/glide-reference.md`](agent/glide-reference.md) (GlideRecord, GlideAggregate, encoded
+queries, GlideDateTime, ES5 traps) is loaded on demand with `ai-4-snow guide glide`; copy it
+next to `SKILL.md` when you install the skill.
 
 - **GitHub Copilot**: copy `agent/SKILL.md` to `~/.copilot/skills/ai-4-snow/SKILL.md`
   (all projects) or `.github/skills/ai-4-snow/SKILL.md` (one repository). Alternatively add

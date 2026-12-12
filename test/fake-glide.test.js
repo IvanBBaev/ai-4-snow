@@ -42,11 +42,12 @@ function instance(runtime, script = "return 1;") {
   return { env, file, fake, cli: (argv) => runCli(argv, { env, fetchImpl: fake.fetchImpl }) };
 }
 
-const skillExamples = () => [...readFileSync(path.join(root, "agent", "SKILL.md"), "utf8").matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+const examplesOf = (file) => [...readFileSync(path.join(root, "agent", file), "utf8").matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+const skillExamples = () => examplesOf("SKILL.md");
 
-test("every SKILL.md script example runs through the CLI against the fake runtime", async () => {
-  const examples = skillExamples();
-  assert.ok(examples.length > 0);
+test("every SKILL.md and Glide reference script example runs through the CLI against the fake runtime", async () => {
+  const examples = [...skillExamples(), ...examplesOf("glide-reference.md")];
+  assert.ok(examples.length > 4);
   for (const example of examples) {
     const { cli, file } = instance(createRuntime(), example);
     const { exit, json } = await cli(["run", file, "-i", "dev"]);

@@ -4,10 +4,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT } from "../build/errors.js";
+import { packageVersion } from "../build/version.js";
 import { runCli } from "./support/cli.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const skill = readFileSync(path.join(root, "agent", "SKILL.md"), "utf8");
+const glide = readFileSync(path.join(root, "agent", "glide-reference.md"), "utf8");
+const jsExamples = (text) => [...text.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
 
 test("the hard rules are in the first 40 lines of SKILL.md", () => {
   const head = skill.split("\n").slice(0, 40).join("\n");
@@ -55,10 +58,10 @@ test("SKILL.md stays within the size limits and has the Agent Skills front matte
   assert.ok(fields.description.length > 0 && fields.description.length <= 1024, `${fields.description.length} characters`);
 });
 
-test("every SKILL.md js example passes check as a read-only script", async () => {
-  const examples = [...skill.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
-  assert.ok(examples.length >= 2);
-  for (const example of examples) {
+test("every SKILL.md and Glide reference js example passes check as a read-only script", async () => {
+  assert.ok(jsExamples(skill).length >= 2);
+  assert.ok(jsExamples(glide).length >= 4);
+  for (const example of [...jsExamples(skill), ...jsExamples(glide)]) {
     const { exit, json } = await runCli(["check", "-"], { stdin: example });
     assert.equal(exit, EXIT.ok, JSON.stringify(json));
     assert.equal(json.decision, "pass", JSON.stringify(json.analysis.findings));
@@ -74,4 +77,22 @@ test("SKILL.md names the protected flag only in the hard rule that forbids addin
   while (end < lines.length && /^ {3}\S/.test(lines[end])) end++;
   const outside = lines.filter((line, i) => (i < start || i >= end) && line.includes("--allow-protected"));
   assert.deepEqual(outside, []);
+});
+
+test("the Glide reference stays within 150 lines and SKILL.md points to it", () => {
+  assert.ok(glide.split("\n").length <= 150, `${glide.split("\n").length} lines`);
+  for (const topic of ["GlideRecord", "GlideAggregate", "Encoded queries", "GlideDateTime", "getValue", "ES5 traps"]) {
+    assert.match(glide, new RegExp(`^## .*${topic}`, "m"), topic);
+  }
+  assert.ok(skill.includes("`ai-4-snow guide glide`"));
+  assert.ok(skill.includes("](glide-reference.md)"));
+});
+
+test("guide glide prints the Glide reference with the version line; an unknown topic is a usage error", async () => {
+  const { exit, stdout } = await runCli(["guide", "glide"]);
+  assert.equal(exit, EXIT.ok);
+  assert.equal(stdout, `<!-- ai-4-snow v${packageVersion()} -->\n${glide}`);
+  const unknown = await runCli(["guide", "gliderecord"]);
+  assert.equal(unknown.exit, EXIT.usage);
+  assert.equal(unknown.json.failure, "usage");
 });

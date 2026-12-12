@@ -209,7 +209,8 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow use <name>               Make <name> the default instance
   ai-4-snow migrate                  Move files of the old single-folder layout
   ai-4-snow history list [-i name]   The local audit trail (also: show <id>, purge)
-  ai-4-snow guide                    Print the guide for AI agents (Copilot, Claude, …)
+  ai-4-snow guide [glide]            Print the guide for AI agents (Copilot, Claude, …);
+                                     glide: the Glide and ES5 reference
 
 Instance knowledge (metadata; built only by "discover", after the user agrees):
   ai-4-snow discover [-i name] [--resume]
@@ -906,12 +907,15 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "guide",
-    usage: "guide",
-    summary: "Print the guide for AI agents (Copilot, Claude, …)",
-    maxArgs: 0,
+    usage: "guide [glide]",
+    summary: "Print the guide for AI agents (Copilot, Claude, …); glide: the Glide reference",
+    maxArgs: 1,
     options: [],
     handler: (ctx) => {
-      const guide = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "agent", "SKILL.md");
+      const topic = ctx.args[0];
+      if (topic !== undefined && topic !== "glide") throw new UsageError(`unknown guide topic "${topic}"`, "ai-4-snow guide [glide]");
+      const file = topic === "glide" ? "glide-reference.md" : "SKILL.md";
+      const guide = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "agent", file);
       write(ctx.io.stdout, `<!-- ai-4-snow v${packageVersion()} -->\n${readFileSync(guide, "utf8")}`);
       return EXIT.ok;
     },

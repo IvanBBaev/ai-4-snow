@@ -120,7 +120,10 @@ ai-4-snow kb search <term> -i <name>
 | 0 | — | Script ran; `result` / `logs` hold the answer |
 | 1 | `script` | Script ran and threw (`error`) or did not compile (`platformError`) — fix and retry |
 | 2 | `auth` / `csrf` / `transport` / `timeout` | The script did not run (or the answer was lost on `timeout`) — report, do not retry blindly |
-| 64 | — | Usage or configuration problem (message on stderr) |
+| 3 | `blocked` / `protected` | Not sent (reserved; not returned yet) — the script or the user must change something |
+| 4 | `unknown` / `timeout` | Outcome unknown (reserved; not returned yet) — check effects before re-running |
+| 64 | `usage` / `input` / `config` / `knowledge` | Usage, input or configuration problem — fix the command, `message`/`hint` say how |
+| 70 | `internal` | A bug in ai-4-snow — report it, do not retry |
 
 `timeout` means the instance may still be running the script: never re-run a write
 after a timeout without checking its effect first.

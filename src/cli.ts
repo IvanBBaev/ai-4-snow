@@ -1,5 +1,6 @@
 // ai-4-snow command line: parses the arguments, dispatches to one command and
-// prints the result. Exit codes: 0 ok, 1 script failed, 2 channel failed, 64 usage.
+// prints the result. Exit codes are defined in errors.ts (EXIT); every failing
+// exit prints one JSON document on stdout and one line on stderr.
 // The executable entry is bin.ts; importing this module has no side effects.
 
 import { readFileSync } from "node:fs";
@@ -8,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   addInstance,
-  ConfigError,
   configHome,
   describeInstances,
   instancesDir,
@@ -18,6 +18,7 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
+import { EXIT, InputError, isBrokenPipe, KnowledgeError, toEnvelope, UsageError } from "./errors.js";
 import { recordRun } from "./history.js";
 import { discover } from "./knowledge/discover.js";
 import { knowledgeDir, readMeta } from "./knowledge/store.js";
@@ -46,7 +47,7 @@ export interface CliDeps {
   platform: NodeJS.Platform;
 }
 
-export const EXIT = { ok: 0, script: 1, channel: 2, usage: 64 } as const;
+export { EXIT };
 
 const OPTIONS = {
   instance: { type: "string", short: "i" },
@@ -119,13 +120,24 @@ back as "result". Thrown errors come back as "error" with the line number.
 Instances live in ${instancesDir(env)}/<name>.env`;
 }
 
-function print(ctx: Context, value: unknown): void {
-  ctx.io.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+/** Writes to a sink; a closed pipe is ignored so it never changes the exit code. */
+function write(sink: TextSink, text: string): void {
+  try {
+    sink.write(text);
+  } catch (error) {
+    if (!isBrokenPipe(error)) throw error;
+  }
 }
 
-function fail(io: CliIo, message: string): number {
-  io.stderr.write(`ai-4-snow: ${message}\n`);
-  return EXIT.usage;
+function print(ctx: Context, value: unknown): void {
+  write(ctx.io.stdout, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+/** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
+function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?: string }): number {
+  if (result.ok) return EXIT.ok;
+  write(ctx.io.stderr, `ai-4-snow: ${result.failure ?? "failed"}: ${result.message ?? ""}\n`);
+  return result.failure === "script" ? EXIT.script : EXIT.notRun;
 }
 
 async function readAll(stream: AsyncIterable<string | Uint8Array>): Promise<string> {
@@ -134,9 +146,22 @@ async function readAll(stream: AsyncIterable<string | Uint8Array>): Promise<stri
   return Buffer.concat(chunks).toString("utf8");
 }
 
+const READ_ERRORS: Record<string, string> = {
+  ENOENT: "no such file",
+  EISDIR: "is a directory, not a script file",
+  EACCES: "permission denied",
+  EPERM: "permission denied",
+};
+
 async function readScript(ctx: Context, source: string | undefined): Promise<string> {
   if (!source || source === "-") return readAll(ctx.io.stdin);
-  return readFileSync(path.resolve(source), "utf8");
+  const file = path.resolve(source);
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    const code = (error as { code?: string }).code ?? "";
+    throw new InputError(`cannot read the script ${file}: ${READ_ERRORS[code] ?? (code || String(error))}`, "pass the path of an existing script file, or - for stdin");
+  }
 }
 
 function selectInstance(ctx: Context): InstanceProfile {
@@ -182,7 +207,7 @@ const COMMANDS: readonly Command[] = [
     options: [],
     handler: (ctx) => {
       const guide = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "agent", "SKILL.md");
-      ctx.io.stdout.write(readFileSync(guide, "utf8"));
+      write(ctx.io.stdout, readFileSync(guide, "utf8"));
       return EXIT.ok;
     },
   },
@@ -192,7 +217,7 @@ const COMMANDS: readonly Command[] = [
     handler: (ctx) => {
       const name = ctx.args[0];
       const { host, user } = ctx.values;
-      if (!name || !host || !user) return fail(ctx.io, "usage: add <name> --host <host> --user <user> [--protected]");
+      if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--protected]");
       const file = addInstance(name, host, user, Boolean(ctx.values.protected), ctx.deps.env);
       print(ctx, { created: file, next: `Fill in SN_PASSWORD in ${file}, then: ai-4-snow probe -i ${name}` });
       return EXIT.ok;
@@ -203,7 +228,7 @@ const COMMANDS: readonly Command[] = [
     options: [],
     handler: (ctx) => {
       const name = ctx.args[0];
-      if (!name) return fail(ctx.io, "usage: use <name>");
+      if (!name) throw new UsageError("usage: use <name>");
       setDefaultInstance(name, ctx.deps.env);
       print(ctx, { default: name });
       return EXIT.ok;
@@ -217,7 +242,7 @@ const COMMANDS: readonly Command[] = [
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl });
       const knowledge = result.ok ? await ensureKnowledge(ctx, profile) : undefined;
       print(ctx, { host: new URL(profile.baseUrl).host, ...result, ...(knowledge ? { knowledge } : {}) });
-      return result.ok ? EXIT.ok : EXIT.channel;
+      return outcome(ctx, result);
     },
   },
   {
@@ -226,11 +251,11 @@ const COMMANDS: readonly Command[] = [
     handler: async (ctx) => {
       const profile = selectInstance(ctx);
       if (profile.protected && !ctx.values["allow-protected"]) {
-        return fail(ctx.io, `instance "${profile.name}" is protected; pass --allow-protected to scan it`);
+        throw new UsageError(`instance "${profile.name}" is protected; pass --allow-protected to scan it`);
       }
       const result = await buildKnowledge(ctx, profile);
       print(ctx, { instance: profile.name, host: new URL(profile.baseUrl).host, ...result });
-      return result.ok ? EXIT.ok : EXIT.channel;
+      return outcome(ctx, result as { ok: boolean; failure?: string; message?: string });
     },
   },
   {
@@ -244,18 +269,17 @@ const COMMANDS: readonly Command[] = [
         print(ctx, meta ? { instance: name, dir: knowledgeDir(name, ctx.home), discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts, warnings: meta.warnings } : { instance: name, status: "missing", hint: `ai-4-snow discover -i ${name}` });
         return EXIT.ok;
       }
-      if (!meta) return fail(ctx.io, `no knowledge for "${name}" yet; run: ai-4-snow discover -i ${name}`);
-      if (sub === "table" && arg) {
+      const usage = "usage: kb status | kb table <table> | kb search <term>  [-i name]";
+      if (!((sub === "table" || sub === "search") && arg)) throw new UsageError(usage);
+      if (!meta) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
+      if (sub === "table") {
         const view = tableView(loadKnowledge(name, ctx.home), arg);
-        if (!view) return fail(ctx.io, `table "${arg}" not found in the knowledge of "${name}" (try: ai-4-snow kb search ${arg})`);
-        ctx.io.stdout.write(view);
+        if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
+        write(ctx.io.stdout, view);
         return EXIT.ok;
       }
-      if (sub === "search" && arg) {
-        ctx.io.stdout.write(search(loadKnowledge(name, ctx.home), arg));
-        return EXIT.ok;
-      }
-      return fail(ctx.io, "usage: kb status | kb table <table> | kb search <term>  [-i name]");
+      write(ctx.io.stdout, search(loadKnowledge(name, ctx.home), arg));
+      return EXIT.ok;
     },
   },
   {
@@ -265,15 +289,15 @@ const COMMANDS: readonly Command[] = [
       const { values } = ctx;
       const profile = selectInstance(ctx);
       if (profile.protected && !values["allow-protected"]) {
-        return fail(ctx.io, `instance "${profile.name}" is protected; pass --allow-protected to run on it`);
+        throw new UsageError(`instance "${profile.name}" is protected; pass --allow-protected to run on it`);
       }
       if (values.scope && values.scope !== "global" && !/^[0-9a-f]{32}$/.test(values.scope)) {
-        return fail(ctx.io, "--scope must be \"global\" or a 32-character scope sys_id");
+        throw new UsageError("--scope must be \"global\" or a 32-character scope sys_id");
       }
       const timeoutSec = values.timeout ? Number(values.timeout) : 300;
-      if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) return fail(ctx.io, "--timeout must be a positive number of seconds");
+      if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) throw new UsageError("--timeout must be a positive number of seconds");
       const script = await readScript(ctx, ctx.args[0]);
-      if (!script.trim()) return fail(ctx.io, "the script is empty");
+      if (!script.trim()) throw new InputError("the script is empty");
       const options = {
         ...(values.scope ? { scope: values.scope } : {}),
         rollback: Boolean(values.rollback),
@@ -285,33 +309,47 @@ const COMMANDS: readonly Command[] = [
       const output: Record<string, unknown> = { host: new URL(profile.baseUrl).host, ...result, ...(knowledge ? { knowledge } : {}) };
       if (!values["no-history"]) output.historyFile = recordRun(script, options, result, ctx.home, new Date(ctx.deps.now()));
       print(ctx, output);
-      if (result.ok) return EXIT.ok;
-      return result.failure === "script" ? EXIT.script : EXIT.channel;
+      return outcome(ctx, result);
     },
   },
 ];
 
-async function dispatch(argv: string[], io: CliIo, deps: CliDeps): Promise<number> {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
+function parse(argv: string[]): ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof OPTIONS }>> {
+  try {
+    return parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
+  } catch (error) {
+    if ((error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS")) throw new UsageError((error as Error).message, "ai-4-snow --help");
+    throw error;
+  }
+}
+
+async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { command: string }): Promise<number> {
+  called.command = argv.find((arg) => !arg.startsWith("-")) ?? "cli";
+  const { values, positionals } = parse(argv);
   const [name, ...args] = positionals;
   if (values.help || !name || name === "help") {
-    io.stdout.write(`${helpText(deps.env)}\n`);
+    write(io.stdout, `${helpText(deps.env)}\n`);
     return EXIT.ok;
   }
+  called.command = name;
   const command = COMMANDS.find((c) => c.name === name);
-  if (!command) return fail(io, `unknown command "${name}" (see ai-4-snow --help)`);
+  if (!command) throw new UsageError(`unknown command "${name}"`, "ai-4-snow --help");
   return command.handler({ args, values, io, deps, home: configHome(deps.env) });
 }
 
 /** Runs one CLI invocation and resolves to its exit code; never rejects. */
 export async function main(argv: string[], io: CliIo, deps: CliDeps): Promise<number> {
+  const called = { command: "cli" };
   try {
-    return await dispatch(argv, io, deps);
+    return await dispatch(argv, io, deps, called);
   } catch (error) {
-    if (error instanceof ConfigError || (error as { code?: string })?.code?.startsWith("ERR_PARSE_ARGS")) {
-      return fail(io, (error as Error).message);
+    const { exit, envelope } = toEnvelope(called.command, error);
+    try {
+      write(io.stdout, `${JSON.stringify(envelope)}\n`);
+      write(io.stderr, `ai-4-snow: ${envelope.message}${envelope.hint ? ` (${envelope.hint})` : ""}\n`);
+    } catch {
+      /* the streams are gone; the exit code still tells */
     }
-    io.stderr.write(`ai-4-snow: ${error instanceof Error ? error.message : String(error)}\n`);
-    return EXIT.channel;
+    return exit;
   }
 }

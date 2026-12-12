@@ -5,6 +5,24 @@
 import { isatty } from "node:tty";
 import { checkNodeVersion } from "./node-guard.js";
 
+// Anything that escapes main() is a bug: report it with the internal envelope (70).
+function internal(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  try {
+    process.stdout.write(`${JSON.stringify({ v: 1, command: "cli", ok: false, failure: "internal", message: message })}\n`);
+    process.stderr.write(`ai-4-snow: internal error: ${message}\n`);
+  } catch (ignored) {
+    /* the streams are gone; the exit code still tells */
+  }
+  process.exit(70);
+}
+process.on("uncaughtException", internal);
+process.on("unhandledRejection", internal);
+// A reader that closes the pipe early (e.g. `ai-4-snow guide | head`) is not an error.
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") internal(error);
+});
+
 const tooOld = checkNodeVersion(process.versions.node);
 if (tooOld) {
   process.stdout.write(`${JSON.stringify(tooOld)}\n`);

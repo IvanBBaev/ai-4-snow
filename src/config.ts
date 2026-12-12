@@ -7,6 +7,9 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { ConfigError } from "./errors.js";
+
+export { ConfigError };
 
 export interface InstanceProfile {
   name: string;
@@ -19,7 +22,6 @@ export interface InstanceProfile {
   file: string;
 }
 
-export class ConfigError extends Error {}
 
 /** Environment variables; defaults to process.env so the CLI can inject its own. */
 export type Env = Record<string, string | undefined>;
@@ -68,7 +70,12 @@ export function normalizeBaseUrl(instance: string): string {
     : trimmed.includes(".")
       ? `https://${trimmed}`
       : `https://${trimmed}.service-now.com`;
-  const url = new URL(withScheme);
+  let url: URL;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    throw new ConfigError(`SN_INSTANCE is not a valid host or URL: ${instance}`);
+  }
   if (url.protocol !== "https:") throw new ConfigError(`Only https instances are allowed: ${instance}`);
   return `${url.protocol}//${url.host}`;
 }

@@ -90,8 +90,19 @@ with its line number.
 | `--no-history` | Skip the local history file |
 | `--no-discover` | Do not build the instance knowledge on first use |
 
-Exit codes: `0` ok · `1` the script failed · `2` the script did not run (auth, CSRF,
-network, timeout) · `64` usage or configuration.
+| Exit | Meaning |
+|---|---|
+| 0 | ok |
+| 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1 |
+| 2 | the script did not run (auth, CSRF, network, timeout) |
+| 3 | not sent: the script or the user must change something (reserved; not returned yet) |
+| 4 | outcome unknown: sent, no result came back (reserved; not returned yet) |
+| 64 | usage, configuration or input error (bad flag, missing script file, unknown instance) |
+| 70 | internal error (a bug in ai-4-snow) |
+
+Every failing exit prints one JSON document on stdout,
+`{"v":1,"command":…,"ok":false,"failure":…,"message":…,"hint":…}` (or the run result
+for exits 1 and 2), and one line on stderr.
 
 Every run is appended to `~/.config/ai-4-snow/history/<instance>.jsonl` (script, options,
 result; never credentials). The instance also records each run in

@@ -22,11 +22,18 @@ export function writeInstance(env, name, { host = `${name}1.service-now.com`, us
   return file;
 }
 
-export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform } = {}) {
+/** A stdout whose reader went away: every write throws EPIPE. */
+export const CLOSED_STDOUT = {
+  write() {
+    throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+  },
+};
+
+export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform, stdoutSink } = {}) {
   let stdout = "";
   let stderr = "";
   const io = {
-    stdout: { write: (chunk) => ((stdout += chunk), true) },
+    stdout: stdoutSink ?? { write: (chunk) => ((stdout += chunk), true) },
     stderr: { write: (chunk) => ((stderr += chunk), true) },
     stdin: Readable.from(stdin === "" ? [] : [Buffer.from(stdin)]),
     stdinIsTTY,

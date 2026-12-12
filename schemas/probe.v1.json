@@ -20,7 +20,8 @@
         "transport",
         "timeout",
         "script",
-        "extract"
+        "extract",
+        "unknown"
       ]
     },
     "message": {
@@ -28,6 +29,9 @@
     },
     "instance": {
       "type": "string"
+    },
+    "ran": {
+      "const": "no"
     },
     "formFields": {
       "type": "array",
@@ -51,6 +55,7 @@
     "command",
     "ok",
     "instance",
+    "ran",
     "durationMs"
   ],
   "additionalProperties": false,

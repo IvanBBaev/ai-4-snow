@@ -7,6 +7,7 @@
 import type { InstanceSummary } from "./config.js";
 import type { ErrorEnvelope } from "./errors.js";
 import type { ScriptError } from "./protocol.js";
+import type { Ran } from "./runner.js";
 
 export const OUTPUT_VERSION = 1;
 
@@ -30,6 +31,8 @@ export interface RunOutput extends VerboseFields {
   failure?: string;
   message?: string;
   instance: string;
+  /** "no": proven not to have run; "yes": it ran; "unknown": sent, no result came back. */
+  ran: Ran;
   /** True when the script returned a value (`result` is then present, possibly null). */
   returned: boolean;
   result?: unknown;
@@ -48,6 +51,8 @@ export interface ProbeOutput extends VerboseFields {
   failure?: string;
   message?: string;
   instance: string;
+  /** Always "no": probe never posts a script. */
+  ran: "no";
   formFields?: string[];
   knowledge?: KnowledgeReport;
   durationMs: number;

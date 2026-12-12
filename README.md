@@ -78,7 +78,7 @@ anomalies such as extra markers come back in `warnings`.
 | `--scope <sys_id>` | Application scope (default `global`) |
 | `--rollback` | Record data changes for rollback |
 | `--raw` | Post the script as written (no wrapper) |
-| `--timeout <seconds>` | Default 300 |
+| `--timeout <seconds>` | Default 110; accepted range 1–290 |
 | `--allow-protected` | Required for protected instances |
 | `--no-history` | Skip the local history file |
 | `--no-discover` | Do not build the instance knowledge on first use |
@@ -89,9 +89,9 @@ anomalies such as extra markers come back in `warnings`.
 |---|---|
 | 0 | ok |
 | 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1 |
-| 2 | the script did not run (auth, CSRF, network, timeout) |
+| 2 | the script did not run, proven before execution (auth, CSRF, network or timeout before the POST); `ran: "no"` |
 | 3 | not sent: the script or the user must change something (reserved; not returned yet) |
-| 4 | outcome unknown: sent, no result came back (reserved; not returned yet) |
+| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
 | 64 | usage, configuration or input error (bad flag, missing script file, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 

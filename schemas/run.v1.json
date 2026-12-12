@@ -20,7 +20,8 @@
         "transport",
         "timeout",
         "script",
-        "extract"
+        "extract",
+        "unknown"
       ]
     },
     "message": {
@@ -28,6 +29,14 @@
     },
     "instance": {
       "type": "string"
+    },
+    "ran": {
+      "enum": [
+        "no",
+        "yes",
+        "unknown"
+      ],
+      "description": "no: proven not to have run; yes: it ran; unknown: the POST was sent and no result came back."
     },
     "returned": {
       "type": "boolean",
@@ -94,6 +103,7 @@
     "command",
     "ok",
     "instance",
+    "ran",
     "returned",
     "logs",
     "durationMs"

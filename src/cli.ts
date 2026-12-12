@@ -24,7 +24,7 @@ import { render, type KnowledgeReport, type Output, type RunOutput } from "./out
 import { discover } from "./knowledge/discover.js";
 import { knowledgeDir, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
-import { probe, runScript } from "./runner.js";
+import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
 import type { FetchLike } from "./session.js";
 
 export interface TextSink {
@@ -49,6 +49,10 @@ export interface CliDeps {
 }
 
 export { EXIT };
+
+/** `--timeout` bounds (R-13); the HTTP client gives up at 300 s whatever we ask (B-105 lifts this). */
+const MIN_TIMEOUT_SEC = 1;
+const MAX_TIMEOUT_SEC = 290;
 
 const OPTIONS = {
   instance: { type: "string", short: "i" },
@@ -112,7 +116,7 @@ Run options:
   --scope <sys_id>        Application scope sys_id (default: global)
   --rollback              Record data changes for rollback
   --raw                   Post the script as written (no return-value wrapper)
-  --timeout <seconds>     Give up waiting after this long (default 300)
+  --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --no-history            Do not append the run to the local history
   --no-discover           Do not build the knowledge base on first use
@@ -141,10 +145,11 @@ function print(ctx: Context, output: Output): void {
 }
 
 /** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
-function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?: string }): number {
+function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?: string; ran?: string }): number {
   if (result.ok) return EXIT.ok;
   write(ctx.io.stderr, `ai-4-snow: ${result.failure ?? "failed"}: ${result.message ?? ""}\n`);
-  return result.failure === "script" ? EXIT.script : EXIT.notRun;
+  if (result.failure === "script") return EXIT.script;
+  return result.ran === "unknown" ? EXIT.unknown : EXIT.notRun;
 }
 
 async function readAll(stream: AsyncIterable<string | Uint8Array>): Promise<string> {
@@ -318,8 +323,10 @@ const COMMANDS: readonly Command[] = [
       if (values.scope && values.scope !== "global" && !/^[0-9a-f]{32}$/.test(values.scope)) {
         throw new UsageError("--scope must be \"global\" or a 32-character scope sys_id");
       }
-      const timeoutSec = values.timeout ? Number(values.timeout) : 300;
-      if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) throw new UsageError("--timeout must be a positive number of seconds");
+      const timeoutSec = values.timeout ? Number(values.timeout) : DEFAULT_TIMEOUT_MS / 1000;
+      if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
+        throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
+      }
       const script = await readScript(ctx, ctx.args[0]);
       if (!script.trim()) throw new InputError("the script is empty");
       const options = {

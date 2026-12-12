@@ -8,8 +8,20 @@ import { extractCsrfToken, isLoginPage, listFormFields, parseScriptResponse, SCR
 import { newNonce, parseOutput, wrapScript, type ScriptError } from "./protocol.js";
 import { UiSession, type FetchLike } from "./session.js";
 
-/** Why a run did not produce a script result. "script" means it ran and failed. */
-export type FailureKind = "auth" | "csrf" | "transport" | "timeout" | "script";
+/**
+ * Why a run did not produce a script result. "script" means it ran and failed;
+ * "unknown" means the POST was sent and no parseable answer came back.
+ */
+export type FailureKind = "auth" | "csrf" | "transport" | "timeout" | "script" | "unknown";
+
+/** Whether the script ran: proven not, proven yes, or not knowable (POST sent, no result). */
+export type Ran = "no" | "yes" | "unknown";
+
+/** The request a session was in when it stopped. Only "post" can leave a partial run behind. */
+export type Phase = "login" | "form" | "post" | "logout";
+
+export const NOT_RUN = "the script did not run";
+export const MAY_HAVE_RUN = "the script may have run (partially); check its effects before re-running a write";
 
 export interface ExecOptions {
   /** "global" or the sys_id of an application scope. */
@@ -31,6 +43,7 @@ export type RunOptions = ExecOptions & SessionOptions;
 export interface ExecResult {
   ok: boolean;
   failure?: FailureKind;
+  ran: Ran;
   message?: string;
   scope?: string;
   result?: unknown;
@@ -51,6 +64,8 @@ export interface ProbeResult {
   ok: boolean;
   instance: string;
   failure?: FailureKind;
+  /** Always "no": probe never posts a script. */
+  ran: "no";
   message?: string;
   formFields?: string[];
   durationMs: number;
@@ -64,17 +79,25 @@ export interface ScriptExecutor {
 
 export type SessionOutcome<T> =
   | { ok: true; value: T }
-  | { ok: false; failure: FailureKind; message: string };
+  | { ok: false; failure: FailureKind; message: string; ran: Ran; phase: Phase };
 
-const DEFAULT_TIMEOUT_MS = 300_000;
+/** Default `--timeout` (R-13): below the 300 s undici header/body limits. */
+export const DEFAULT_TIMEOUT_MS = 110_000;
+
+/** The phase of a session, updated before each request. */
+interface Tracker {
+  phase: Phase;
+}
 
 type FormOrFailure = { csrfToken: string; fields: string[] } | { failure: FailureKind; message: string };
 
-async function openForm(session: UiSession, profile: InstanceProfile): Promise<FormOrFailure> {
+async function openForm(session: UiSession, profile: InstanceProfile, tracker: Tracker): Promise<FormOrFailure> {
+  tracker.phase = "login";
   const login = await session.login(profile.user, profile.password);
   if (login.status >= 400) {
-    return { failure: "auth", message: `login.do answered HTTP ${login.status}` };
+    return { failure: "auth", message: `login.do answered HTTP ${login.status}; ${NOT_RUN}` };
   }
+  tracker.phase = "form";
   const page = await session.send("GET", SCRIPTS_PAGE);
   const csrfToken = page.status < 300 ? extractCsrfToken(page.text) : null;
   if (csrfToken) return { csrfToken, fields: listFormFields(page.text) };
@@ -83,13 +106,14 @@ async function openForm(session: UiSession, profile: InstanceProfile): Promise<F
   return {
     failure: "auth",
     message:
-      `${SCRIPTS_PAGE}: HTTP ${page.status}${where}, ${why}. ` +
+      `${SCRIPTS_PAGE}: HTTP ${page.status}${where}, ${why}; ${NOT_RUN}. ` +
       "Needs a local (non-SSO, non-MFA) login of a user with the admin role.",
   };
 }
 
 async function postScript(
   session: UiSession,
+  tracker: Tracker,
   csrfToken: string,
   script: string,
   options: ExecOptions,
@@ -103,16 +127,22 @@ async function postScript(
     quota_managed_transaction: "on",
   };
   if (options.rollback) fields.record_for_rollback = "on";
+  tracker.phase = "post";
   const posted = await session.send("POST", SCRIPTS_PAGE, fields);
   const page = parseScriptResponse(posted.text);
   if (!page) {
-    const csrf = posted.text.trim() === "not authorized";
+    // Only two answers prove the processor never ran: the CSRF rejection and the login page.
+    if (posted.text.trim() === "not authorized") {
+      return { ok: false, failure: "csrf", ran: "no", message: `The instance rejected the CSRF token; ${NOT_RUN}`, logs: [] };
+    }
+    if (isLoginPage(posted.text)) {
+      return { ok: false, failure: "auth", ran: "no", message: `The session was signed out before the POST was accepted; ${NOT_RUN}`, logs: [] };
+    }
     return {
       ok: false,
-      failure: csrf ? "csrf" : isLoginPage(posted.text) ? "auth" : "transport",
-      message: csrf
-        ? "The instance rejected the CSRF token; the script did not run"
-        : `${SCRIPTS_PAGE} answered HTTP ${posted.status} without a script result; the script did not run`,
+      failure: "unknown",
+      ran: "unknown",
+      message: `${SCRIPTS_PAGE} answered HTTP ${posted.status} without a script result; ${MAY_HAVE_RUN}`,
       logs: [],
     };
   }
@@ -121,6 +151,7 @@ async function postScript(
   return {
     ok: !failed,
     ...(failed ? { failure: "script" as const } : {}),
+    ran: "yes",
     scope: page.scope,
     ...(parsed.result !== undefined ? { result: parsed.result } : {}),
     ...(parsed.error ? { error: parsed.error } : {}),
@@ -145,26 +176,55 @@ export async function withExecutor<T>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const session = new UiSession(profile.baseUrl, controller.signal, options.fetchImpl);
+  const tracker: Tracker = { phase: "login" };
   try {
-    const form = await openForm(session, profile);
-    if ("failure" in form) return { ok: false, failure: form.failure, message: form.message };
+    const form = await openForm(session, profile, tracker);
+    if ("failure" in form) return { ok: false, failure: form.failure, message: form.message, ran: "no", phase: tracker.phase };
     const executor: ScriptExecutor = {
-      exec: (script, execOptions = {}) => postScript(session, form.csrfToken, script, execOptions),
+      exec: (script, execOptions = {}) => postScript(session, tracker, form.csrfToken, script, execOptions),
       formFields: form.fields.filter((name) => name !== "sysparm_ck"),
     };
     return { ok: true, value: await work(executor) };
   } catch (error) {
-    return controller.signal.aborted
-      ? {
-          ok: false,
-          failure: "timeout",
-          message: `No answer within ${Math.round(timeoutMs / 1000)}s; the script may still be running on the instance`,
-        }
-      : { ok: false, failure: "transport", message: error instanceof Error ? error.message : String(error) };
+    return { ok: false, ...describeFailure(error, tracker.phase, controller.signal.aborted, timeoutMs) };
   } finally {
     clearTimeout(timer);
     if (!controller.signal.aborted) await session.logout();
   }
+}
+
+const TIMEOUT_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+
+/** Error codes along the `cause` chain (at most 5 levels), outermost first. */
+export function causeCodes(error: unknown): string[] {
+  const codes: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string") codes.push(code);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return codes;
+}
+
+/** Classifies a thrown session error by the phase it happened in. */
+export function describeFailure(
+  error: unknown,
+  phase: Phase,
+  aborted: boolean,
+  timeoutMs: number,
+): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
+  const timedOut = aborted || causeCodes(error).some((code) => TIMEOUT_CODES.has(code));
+  const sent = phase === "post";
+  const consequence = sent ? MAY_HAVE_RUN : NOT_RUN;
+  if (timedOut) {
+    const limit = aborted ? `within ${Math.round(timeoutMs / 1000)}s` : "before the HTTP client's own timeout";
+    return { failure: "timeout", ran: sent ? "unknown" : "no", phase, message: `No answer ${limit} during ${phase}; ${consequence}` };
+  }
+  const detail = error instanceof Error ? error.message : String(error);
+  return sent
+    ? { failure: "unknown", ran: "unknown", phase, message: `${detail} during ${phase}; ${consequence}` }
+    : { failure: "transport", ran: "no", phase, message: `${detail} during ${phase}; ${consequence}` };
 }
 
 export async function runScript(profile: InstanceProfile, script: string, options: RunOptions = {}): Promise<RunResult> {
@@ -172,7 +232,7 @@ export async function runScript(profile: InstanceProfile, script: string, option
   const outcome = await withExecutor(profile, options, (executor) => executor.exec(script, options));
   const body: ExecResult = outcome.ok
     ? outcome.value
-    : { ok: false, failure: outcome.failure, message: outcome.message, logs: [] };
+    : { ok: false, failure: outcome.failure, ran: outcome.ran, message: outcome.message, logs: [] };
   return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 
@@ -183,5 +243,5 @@ export async function probe(profile: InstanceProfile, options: SessionOptions = 
   const body = outcome.ok
     ? { ok: true, formFields: outcome.value }
     : { ok: false, failure: outcome.failure, message: outcome.message };
-  return { ...body, instance: profile.name, durationMs: Date.now() - started };
+  return { ...body, ran: "no", instance: profile.name, durationMs: Date.now() - started };
 }

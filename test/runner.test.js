@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { probe, runScript } from "../build/runner.js";
-import { nonceOf, scriptError, scriptOutput, scriptResult } from "./support/fake-fetch.mjs";
+import { causeCodes, probe, runScript } from "../build/runner.js";
+import { fakeFetch, nonceOf, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 
 const profile = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
 const FORM = '<form><textarea name="script"></textarea><input type="hidden" name="sysparm_ck" value="tok123"><input type="checkbox" name="record_for_rollback"></form>';
@@ -121,7 +121,8 @@ test("a CSRF rejection says the script did not run", async () => {
 test("a network error is a transport failure", async () => {
   const result = await runScript(profile, "return 1;", { fetchImpl: async () => { throw new Error("ECONNRESET"); } });
   assert.equal(result.failure, "transport");
-  assert.equal(result.message, "ECONNRESET");
+  assert.equal(result.ran, "no");
+  assert.equal(result.message, "ECONNRESET during login; the script did not run");
 });
 
 test("a hung instance is a timeout failure", async () => {
@@ -136,4 +137,72 @@ test("probe lists the form fields and posts no script", async () => {
   assert.equal(result.ok, true);
   assert.deepEqual(result.formFields, ["script", "record_for_rollback"]);
   assert.ok(!calls.some((c) => c.method === "POST" && c.page === "sys.scripts.do"));
+});
+
+// QA-04: phase × answer. Before the POST nothing ran; after it, only the CSRF rejection
+// and the login page prove the script did not run.
+const hang = () => (call) => new Promise((_resolve, reject) => call.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+const reset = () => () => {
+  throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+};
+const undiciTimeout = () => () => {
+  throw new TypeError("fetch failed", { cause: { code: "UND_ERR_HEADERS_TIMEOUT" } });
+};
+const LOGIN_FORM = { body: '<form action="login.do"><input name="user_password"></form>' };
+const PHASE_TABLE = [
+  // [phase, answer, failure, ran]
+  ["login", reset(), "transport", "no"],
+  ["login", hang(), "timeout", "no"],
+  ["login", { status: 401, body: "" }, "auth", "no"],
+  ["login", { status: 503, body: "<html>maintenance</html>" }, "auth", "no"],
+  ["form", reset(), "transport", "no"],
+  ["form", hang(), "timeout", "no"],
+  ["form", undiciTimeout(), "timeout", "no"],
+  ["form", { status: 403, body: "" }, "auth", "no"],
+  ["form", { status: 502, body: "<html>Bad gateway</html>" }, "auth", "no"],
+  ["form", LOGIN_FORM, "auth", "no"],
+  ["post", reset(), "unknown", "unknown"],
+  ["post", hang(), "timeout", "unknown"],
+  ["post", undiciTimeout(), "timeout", "unknown"],
+  ["post", { status: 502, body: "<html>Bad gateway</html>" }, "unknown", "unknown"],
+  ["post", { status: 500, body: "<html>Internal error</html>" }, "unknown", "unknown"],
+  ["post", { status: 200, body: "<html>some other page</html>" }, "unknown", "unknown"],
+  ["post", { status: 200, body: "<html><body>Script completed in sc" }, "unknown", "unknown"],
+  ["post", { status: 403, body: "not authorized" }, "csrf", "no"],
+  ["post", LOGIN_FORM, "auth", "no"],
+];
+const PHASE_KEY = { login: "POST login.do", form: "GET sys.scripts.do", post: "POST sys.scripts.do" };
+
+for (const [phase, answer, failure, ran] of PHASE_TABLE) {
+  const label = typeof answer === "function" ? answer.toString().includes("abort") ? "hang" : "throw" : `HTTP ${answer.status}`;
+  test(`phase ${phase} × ${label} → ${failure}, ran ${ran}`, async () => {
+    const answers = scriptsBackground(scriptResult(1), { [PHASE_KEY[phase]]: answer });
+    const result = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(answers).fetchImpl, timeoutMs: 50 });
+    assert.equal(result.ok, false);
+    assert.equal(result.failure, failure, result.message);
+    assert.equal(result.ran, ran);
+    if (ran === "no") {
+      assert.match(result.message, /did not run/);
+      assert.doesNotMatch(result.message, /may have run|may still be running/);
+    } else {
+      assert.match(result.message, /may have run \(partially\); check its effects before re-running a write/);
+      assert.doesNotMatch(result.message, /did not run/);
+    }
+  });
+}
+
+test("a successful or failing script ran; probe never runs one", async () => {
+  const ok = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
+  assert.equal(ok.ran, "yes");
+  const failed = await runScript(profile, "throw 1;", { fetchImpl: fakeFetch(scriptsBackground(scriptError({ message: "x" }))).fetchImpl });
+  assert.equal(failed.ran, "yes");
+  const probed = await probe(profile, { fetchImpl: fakeFetch(scriptsBackground(undefined)).fetchImpl });
+  assert.equal(probed.ran, "no");
+});
+
+test("causeCodes walks at most five levels of cause", () => {
+  let error = { code: "L6" };
+  for (let i = 5; i >= 1; i--) error = { code: `L${i}`, cause: error };
+  assert.deepEqual(causeCodes(error), ["L1", "L2", "L3", "L4", "L5"]);
+  assert.deepEqual(causeCodes(new Error("plain")), []);
 });

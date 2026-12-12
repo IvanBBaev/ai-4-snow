@@ -20,7 +20,8 @@
         "transport",
         "timeout",
         "script",
-        "extract"
+        "extract",
+        "unknown"
       ]
     },
     "message": {

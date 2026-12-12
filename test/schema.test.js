@@ -131,12 +131,11 @@ test("the fields index is written with the build and rebuilt when missing, unrea
   assert.ok(statSync(idx).mtimeMs >= statSync(tsv).mtimeMs, "the rebuilt index was stored");
 });
 
-test("the access layer reports the build's staleness by age and by the last live marker", () => {
+test("the access layer reports staleness from the last live marker, never from age alone", () => {
   write();
   const schema = openSchema("dev");
   assert.equal(schema.staleness({ now: TAKEN + DAY }), false);
-  assert.equal(schema.staleness({ now: TAKEN + 31 * DAY }).reason, "age");
-  assert.equal(schema.staleness({ now: TAKEN + 3 * DAY, maxAgeDays: 2 }).reason, "age");
+  assert.equal(schema.staleness({ now: TAKEN + 365 * DAY }), false);
   const root = path.dirname(path.dirname(schema.build.dir));
   writeFileSync(path.join(root, "live.json"), JSON.stringify({ format: 1, at: new Date(TAKEN + DAY).toISOString(), host: "dev1.service-now.com", build: "glide-other" }));
   assert.equal(schema.staleness({ now: TAKEN + 2 * DAY }).reason, "build");

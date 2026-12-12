@@ -337,6 +337,8 @@ export interface KbStatusOutput {
   status: "ready" | "missing";
   dir?: string;
   discoveredAt?: string;
+  /** Days since `discoveredAt`: information only, never a reason to call the knowledge stale (OD-16). */
+  ageDays?: number;
   build?: string;
   /** The knowledge build's id; `run --kb` takes it. */
   buildId?: string;

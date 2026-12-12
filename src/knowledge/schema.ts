@@ -6,7 +6,7 @@
 // built on first use. When the build has a usable SQLite index (index.db, B-602) the same
 // lookups are answered from it instead, and `backend` is "sqlite"; close() releases the file.
 
-import { DEFAULT_KB_MAX_AGE_DAYS, assessStaleness, readLive, type Staleness } from "./identity.js";
+import { assessStaleness, readLive, type Staleness } from "./identity.js";
 import { IndexDb } from "./index-db.js";
 import { RowIndex, type IndexedRow } from "./row-index.js";
 import { currentBuild, knowledgeDir, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Row, type Snapshot } from "./store.js";
@@ -85,7 +85,6 @@ export type Walk =
 
 export interface StalenessOptions {
   now?: number;
-  maxAgeDays?: number;
 }
 
 const flag = (value: string | undefined): boolean => value === "true";
@@ -305,9 +304,9 @@ export class Schema {
   }
 
   /** The build's staleness against the last live marker (live.json) and its age (B-312). */
-  staleness({ now = Date.now(), maxAgeDays = DEFAULT_KB_MAX_AGE_DAYS }: StalenessOptions = {}): Staleness {
+  staleness({ now = Date.now() }: StalenessOptions = {}): Staleness {
     const root = this.build.id === "legacy" ? this.build.dir : knowledgeDir(this.instance, this.home);
-    return assessStaleness({ meta: this.meta, identity: readIdentity(this.instance, this.home, this.build), live: readLive(root), now, maxAgeDays });
+    return assessStaleness({ meta: this.meta, identity: readIdentity(this.instance, this.home, this.build), live: readLive(root), now });
   }
 
   /** "knowledge built <date>, build <tag>": what a finding based on this build says about it. */

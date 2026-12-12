@@ -71,7 +71,7 @@ Every `kb` output starts with a tag line:
 - It must name the instance of your `-i`. `source=default` means you forgot `-i`: stop and ask
   the user which one. After switching instance, look up again; never reuse another's field lists.
 - Pass `build=` to `run --kb`. A build of another instance exits 64 and nothing is sent.
-- `stale=build`, `schema` or `age` (`kb.stale: {reason, detail}` in `run` and `kb status`):
+- `stale=build` or `schema` (`kb.stale: {reason, detail}` in `run` and `kb status`; age alone never):
   names may be outdated. Confirm critical fields live (`gr.isValidField('<f>')`) and tell the
   user a rebuild may help.
 - `stale=identity`: the instance is no longer the one the knowledge describes (a clone or

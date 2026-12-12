@@ -659,6 +659,18 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   pages on first use.
 - **Source:** B-605; KNW-10, reviews/08 §3.3, §3.5, §3.9, §3.10, §7.2, §7.3; B-308, B-602, B-604, B-802.
 
+### OD-16 follow-up — Age is information, never staleness
+- **Status:** in effect
+- **Decision:** the `age` stale reason is removed: `kb.stale` and the tag's `stale=` report only
+  `identity`, `build` and `schema`, so knowledge stays in use until it contradicts the instance.
+  `kb status` reports `ageDays` (days since `discoveredAt`) as information. The schemas drop
+  `age` from the reason enum. `AI4SNOW_KB_MAX_AGE_DAYS` (default 30) now only sets when
+  `discover --incremental` re-reads everything (B-802), a safety net for changes that
+  `sys_updated_on` misses until the B-802 follow-up OD-16 names. The occasional freshness check
+  OD-16 allows is left to the iteration-1 decision panel.
+- **Reason:** OD-16: stale data leads to wrong code, but age alone does not mean it is wrong.
+- **Source:** OD-16; supersedes the `age` reason of B-312 and KB-STALE at 30 days in R-23.
+
 ---
 
 ## Owner decisions

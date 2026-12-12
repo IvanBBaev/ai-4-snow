@@ -285,7 +285,7 @@ test("auth: a recent failed sign-in warns while the backoff lasts", async () => 
   assert.equal(one((await doctor(ctx, ["-i", "dev"], {}, { now: () => FIXED_NOW + 15 * 60_000 })).json, "auth", "dev").status, "ok");
 });
 
-test("knowledge: a fresh build passes; an old one warns with the staleness advice", async () => {
+test("knowledge: a fresh or merely old build passes; a contradicted one warns with the staleness advice", async () => {
   const ctx = setup();
   const info = { instanceName: "dev1", instanceId: "id-1", build: "glide-x", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", dictCount: 2, dictUpdated: "", domainSeparated: false, sessionDomain: "" };
   const knowledge = plausible({ info, warnings: [], datasets: { tables: [["t1", "incident", "Incident", "", "global", "0"]], fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]] } });
@@ -293,10 +293,13 @@ test("knowledge: a fresh build passes; an old one warns with the staleness advic
   const fresh = one((await doctor(ctx, ["-i", "dev"])).json, "knowledge", "dev");
   assert.equal(fresh.status, "ok");
   assert.match(fresh.detail, new RegExp(`^build ${buildId}, discovered `));
-  const old = one((await doctor(ctx, ["-i", "dev"], {}, { now: () => FIXED_NOW + 40 * 86_400_000 })).json, "knowledge", "dev");
-  assert.equal(old.status, "warn");
-  assert.match(old.detail, /stale \(age\)/);
-  assert.match(old.hint, /ai-4-snow discover -i dev/);
+  const old = one((await doctor(ctx, ["-i", "dev"], {}, { now: () => FIXED_NOW + 400 * 86_400_000 })).json, "knowledge", "dev");
+  assert.equal(old.status, "ok", "age alone is never stale (OD-16)");
+  writeFileSync(path.join(dataDir(ctx.env), "knowledge", "dev", "live.json"), JSON.stringify({ format: 1, at: new Date(FIXED_NOW + 86_400_000).toISOString(), host: "dev1.service-now.com", build: "glide-upgraded" }));
+  const moved = one((await doctor(ctx, ["-i", "dev"], {}, { now: () => FIXED_NOW + 2 * 86_400_000 })).json, "knowledge", "dev");
+  assert.equal(moved.status, "warn");
+  assert.match(moved.detail, /stale \(build\)/);
+  assert.match(moved.hint, /ai-4-snow discover -i dev/);
 });
 
 test("probe: --online -i signs in and runs nothing; a rejected sign-in fails; --online needs -i", async () => {

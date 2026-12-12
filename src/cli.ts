@@ -32,7 +32,7 @@ import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha25
 import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KbRef, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover, type PagesResult, type RefreshResult } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
-import { assessStaleness, identityHint, instanceKey, kbMaxAgeDays, liveRecord, readLive, recordLive, staleAdvice, staleMarkdown, type InstanceIdentity, type LiveRecord, type Staleness } from "./knowledge/identity.js";
+import { assessStaleness, identityHint, instanceKey, kbMaxAgeDays, knowledgeAgeDays, liveRecord, readLive, recordLive, staleAdvice, staleMarkdown, type InstanceIdentity, type LiveRecord, type Staleness } from "./knowledge/identity.js";
 import { BUILD_ID, buildOwners, currentBuild, findBuild, knowledgeDir, metaHint, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
 import { domainNames, domainRef, type DomainRef } from "./knowledge/domains.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
@@ -543,7 +543,7 @@ function checkKnowledge(ctx: Context): SchemaKnowledge | undefined {
 
 /** B-312: a build's staleness against the last live marker (live.json, or `live` just read) and its age. */
 function staleness(ctx: Context, name: string, build: Snapshot, meta: KnowledgeMeta, live: LiveRecord | undefined = readLive(knowledgeDir(name, ctx.home))): Staleness {
-  return assessStaleness({ meta, identity: readIdentity(name, ctx.home, build), live, now: ctx.deps.now(), maxAgeDays: kbMaxAgeDays(ctx.deps.env) });
+  return assessStaleness({ meta, identity: readIdentity(name, ctx.home, build), live, now: ctx.deps.now() });
 }
 
 /**
@@ -636,6 +636,12 @@ function instanceSource(ctx: Context): "flag" | "env" | "default" {
  * sees which instance and which build it is reading, and whether it is stale (B-312). Stale
  * knowledge gets a second line saying what to do.
  */
+/** `ageDays`: how old the knowledge is, as information only; age never makes it stale (OD-16). */
+function ageField(discoveredAt: string, now: number): { ageDays?: number } {
+  const days = knowledgeAgeDays(discoveredAt, now);
+  return days === undefined ? {} : { ageDays: days };
+}
+
 function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta, stale: Staleness): string {
   const key = readIdentity(name, ctx.home, build)?.key ?? name;
   const tag = instanceTag({ instance: key, host, build: meta.buildId || build?.id || "unknown", release: meta.release || "unknown", stale: stale ? stale.reason : "no", profile: name, source: source === "default" ? "default" : undefined });
@@ -1291,7 +1297,7 @@ const COMMANDS: readonly Command[] = [
         print(ctx, {
           v: 1, command: "kb status", ok: true,
           kb: kbRef(identity?.key ?? name, build, meta),
-          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), ...sessionDomainField(ctx, name, build, meta), counts: meta.counts,
+          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, ...ageField(meta.discoveredAt, ctx.deps.now()), build: meta.info.build, ...metaFields(meta), ...sessionDomainField(ctx, name, build, meta), counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;

@@ -49,8 +49,7 @@
                   "enum": [
                     "identity",
                     "build",
-                    "schema",
-                    "age"
+                    "schema"
                   ]
                 },
                 "detail": {

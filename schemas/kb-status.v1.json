@@ -49,8 +49,7 @@
                   "enum": [
                     "identity",
                     "build",
-                    "schema",
-                    "age"
+                    "schema"
                   ]
                 },
                 "detail": {
@@ -91,6 +90,11 @@
     },
     "discoveredAt": {
       "type": "string"
+    },
+    "ageDays": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Days since discoveredAt: information only; age never makes knowledge stale (OD-16)."
     },
     "build": {
       "type": "string"

@@ -472,7 +472,9 @@ reason, and the tag shows `stale=<reason>` plus a second line saying what to do:
 | `identity` | `instance_name` or `instance_id` changed (clone, zBoot, reset) | a run warns to re-check the profile's credentials and data class; `kb` reads and `run --kb` exit 64 until `discover` |
 | `build` | `glide.buildtag` changed (upgrade, patch) | `kb` works; verify critical fields live |
 | `schema` | reserved: the dictionary fingerprint is read once per `discover`, never per run | — |
-| `age` | the build is older than `AI4SNOW_KB_MAX_AGE_DAYS` (default 30) | `kb` works; verify critical fields live |
+
+Age alone never makes knowledge stale: it stays in use until it contradicts the instance
+(OD-16). `kb status` reports `ageDays` as information.
 
 While the knowledge is stale, `STALE.md` sits next to `current.txt` (so readers that bypass the
 CLI see it too); the next run that finds it current again, or a `discover`, removes it.

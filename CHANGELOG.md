@@ -193,6 +193,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   size, front matter, exit table and read-only examples in check (B-401).
 - The agent guide moved to `skills/ai-4-snow/SKILL.md`, the Agent Skills layout whose folder
   matches the skill name; the package ships `skills/ai-4-snow/` instead of `agent/` (B-403).
+- Age alone no longer makes knowledge stale: the `age` stale reason is gone, knowledge stays in
+  use until it contradicts the instance, and `kb status` reports `ageDays` as information
+  (OD-16). `AI4SNOW_KB_MAX_AGE_DAYS` now only sets when `discover --incremental` re-reads
+  everything.
 - The history keeps every entry until a person changes or purges it: the automatic 90-day /
   50 MB pruning is gone (OD-15).
 

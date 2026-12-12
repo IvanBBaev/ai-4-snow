@@ -3,7 +3,8 @@
 // (exit 3), and are only information while the knowledge is stale, except on a protected instance.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
@@ -15,10 +16,12 @@ const DAY = 86_400_000;
 const READ = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(5);\ngr.query();\nreturn gr.getRowCount();\n";
 const WRITE = "var gr = new GlideRecord('incident');\ngr.get('number', 'INC0010001');\ngr.u_missing = 'x';\ngr.update();\n";
 
-function setup({ protected: isProtected = false } = {}) {
+function setup({ protected: isProtected = false, stale = false } = {}) {
   const env = testEnv();
   writeInstance(env, "dev", { protected: isProtected });
   const build = writeKnowledge("dev", "dev1.service-now.com", MINI, 1, dataDir(env), { now: () => new Date(TAKEN) }).buildId;
+  // Stale by contradiction (OD-16): a later run reported another build tag than the knowledge's.
+  if (stale) writeFileSync(path.join(dataDir(env), "knowledge", "dev", "live.json"), JSON.stringify({ format: 1, at: new Date(TAKEN + DAY).toISOString(), host: "dev1.service-now.com", build: "glide-upgraded" }));
   return { env, build };
 }
 
@@ -96,15 +99,15 @@ test("knowledge of another host than the profile now points to is not used, and 
 });
 
 test("stale knowledge turns KB findings into information, except on a protected instance", async () => {
-  const later = () => TAKEN + 45 * DAY;
-  const open = setup();
+  const later = () => TAKEN + 2 * DAY;
+  const open = setup({ stale: true });
   const stale = await runCli(["check", "-", "-i", "dev", "--write", "--reason", "fix data"], { env: open.env, stdin: WRITE, now: later });
   assert.equal(stale.exit, 0);
   assert.deepEqual(stale.json.analysis.knowledge, { build: open.build, stale: true });
   assert.equal(kbFinding(stale.json).action, "info");
   assert.ok(stale.json.analysis.findings.some((f) => f.rule === "KB-STALE" && f.action === "info"));
 
-  const prot = setup({ protected: true });
+  const prot = setup({ protected: true, stale: true });
   const refused = await runCli(["check", "-", "-i", "dev", "--write", "--reason", "fix data", "--allow-protected"], { env: prot.env, stdin: WRITE, now: later });
   assert.equal(refused.exit, 3);
   assert.equal(kbFinding(refused.json).action, "block");
@@ -113,8 +116,8 @@ test("stale knowledge turns KB findings into information, except on a protected 
 // B-613 (SAN-20): stale knowledge no longer blocks, so the wrapper asserts the unconfirmed names first.
 test("stale knowledge: the run asserts the names the knowledge does not know before the script's first line", async () => {
   const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
-  const { env } = setup();
-  const later = () => TAKEN + 45 * DAY;
+  const { env } = setup({ stale: true });
+  const later = () => TAKEN + 2 * DAY;
   const dry = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: READ, now: later });
   assert.deepEqual(dry.json.analysis.asserted, ["incident.u_missing"]);
   assert.match(dry.json.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
@@ -124,8 +127,8 @@ test("stale knowledge: the run asserts the names the knowledge does not know bef
   assert.equal(json.failure, "script");
   assert.match(json.error.message, /^A4S_SCHEMA: incident\.u_missing does not exist on this instance \(checked before the script, so none of it ran/);
   assert.equal(json.error.line, undefined);
-  // Current knowledge: the finding is a warning and nothing is asserted.
-  const current = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: READ, now: () => TAKEN + DAY });
+  // Current knowledge (old, but not contradicted: OD-16): the finding is a warning and nothing is asserted.
+  const current = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env: setup().env, stdin: READ, now: () => TAKEN + 400 * DAY });
   assert.equal(current.json.analysis.asserted, undefined);
   assert.doesNotMatch(current.json.wrapped, /"schema":/);
 });

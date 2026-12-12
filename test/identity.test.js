@@ -238,9 +238,9 @@ const DAY = 86_400_000;
 const TAKEN = Date.parse("2026-01-01T00:00:00.000Z");
 const snapshot = { buildId: "20260101T000000Z-abcdef", host: "acme1.service-now.com", discoveredAt: new Date(TAKEN).toISOString(), platformBuild: "glide-a", identity: { instanceName: "acme_dev", instanceId: "id1" } };
 const seen = (extra = {}, at = TAKEN + 1000) => ({ format: 1, at: new Date(at).toISOString(), host: "acme1.service-now.com", build: "glide-a", instanceName: "acme_dev", instanceId: "id1", ...extra });
-const judge = (live, { now = TAKEN + DAY, maxAgeDays = 30, meta = snapshot } = {}) => assessStaleness({ meta, live, now, maxAgeDays });
+const judge = (live, { now = TAKEN + DAY, meta = snapshot } = {}) => assessStaleness({ meta, live, now });
 
-test("staleness: identity before build before age; a matching or absent marker is fresh", () => {
+test("staleness: identity before build; a matching or absent marker is fresh", () => {
   assert.equal(judge(undefined), false);
   assert.equal(judge(seen()), false);
   assert.equal(judge(seen({ instanceName: "ACME_DEV" })), false, "instance_name compares case-insensitively");
@@ -249,8 +249,7 @@ test("staleness: identity before build before age; a matching or absent marker i
   assert.equal(judge(seen({ build: "glide-b" })).reason, "build");
   assert.equal(judge(seen({ build: "glide-b", instanceId: "id2" })).reason, "identity");
   assert.equal(judge(seen({ build: "glide-b" }), { now: TAKEN + 90 * DAY }).reason, "build");
-  assert.equal(judge(seen(), { now: TAKEN + 31 * DAY }).reason, "age");
-  assert.equal(judge(seen(), { now: TAKEN + 31 * DAY, maxAgeDays: 60 }), false);
+  assert.equal(judge(seen(), { now: TAKEN + 365 * DAY }), false, "age alone is never stale (OD-16)");
 });
 
 test("staleness ignores a marker older than the build, from another host, or a value the build does not know", () => {

@@ -155,7 +155,10 @@ export function identityHint(profile: string): string {
 export const LIVE_FILE = "live.json";
 export const STALE_FILE = "STALE.md";
 export const LIVE_FORMAT = 1;
-/** Knowledge older than this is stale (reason `age`); AI4SNOW_KB_MAX_AGE_DAYS overrides it (R-23). */
+/**
+ * After this many days since the last full discover, `discover --incremental` reads everything
+ * again (AI4SNOW_KB_MAX_AGE_DAYS overrides it). Age never makes knowledge stale (OD-16).
+ */
 export const DEFAULT_KB_MAX_AGE_DAYS = 30;
 const DAY_MS = 86_400_000;
 
@@ -175,10 +178,11 @@ export interface LiveRecord {
  * Why the knowledge no longer matches the instance, most severe first (reviews/08 §6.2):
  * `identity` (instance_name or instance_id changed: clone, zBoot or reset; the backlog's
  * `clone-or-reset`), `build` (glide.buildtag changed; `build-changed`), `schema` (dictionary
- * fingerprint moved; not detected per run, R-11), `age` (older than the age limit).
+ * fingerprint moved; not detected per run, R-11). Age alone is never a reason: knowledge stays
+ * valid until it contradicts the instance (OD-16); its age is reported as information.
  */
-export type StaleReason = "identity" | "build" | "schema" | "age";
-export const STALE_REASONS: readonly StaleReason[] = ["identity", "build", "schema", "age"];
+export type StaleReason = "identity" | "build" | "schema";
+export const STALE_REASONS: readonly StaleReason[] = ["identity", "build", "schema"];
 
 export interface Stale {
   reason: StaleReason;
@@ -186,7 +190,7 @@ export interface Stale {
   detail: string;
 }
 
-/** `false` while the knowledge matches the last live marker and is young enough. */
+/** `false` while the knowledge does not contradict the last live marker. */
 export type Staleness = false | Stale;
 
 /** The live record of a run's meta marker; undefined when the marker carried no identity (e.g. --raw). */
@@ -202,7 +206,7 @@ export function liveRecord(host: string, at: number, build: string | undefined, 
   };
 }
 
-/** The age limit in days: AI4SNOW_KB_MAX_AGE_DAYS when it is a positive number, else 30. */
+/** The full re-read interval of `discover --incremental` in days: AI4SNOW_KB_MAX_AGE_DAYS when positive, else 30. */
 export function kbMaxAgeDays(env: Record<string, string | undefined>): number {
   const days = Number(env.AI4SNOW_KB_MAX_AGE_DAYS);
   return env.AI4SNOW_KB_MAX_AGE_DAYS?.trim() && Number.isFinite(days) && days > 0 ? days : DEFAULT_KB_MAX_AGE_DAYS;
@@ -223,15 +227,14 @@ export interface StalenessInput {
   identity?: InstanceIdentity | undefined;
   live?: LiveRecord | undefined;
   now: number;
-  maxAgeDays: number;
 }
 
 /**
- * Compares a knowledge build with the last live marker and its age. A marker from before the
+ * Compares a knowledge build with the last live marker. A marker from before the
  * build, or from another host (a re-pointed profile is refused by the host binding), says
  * nothing about it and is ignored.
  */
-export function assessStaleness({ meta, identity, live, now, maxAgeDays }: StalenessInput): Staleness {
+export function assessStaleness({ meta, identity, live }: StalenessInput): Staleness {
   const taken = Date.parse(meta.discoveredAt);
   const usable = live && sameInstanceHost(live.host, meta.host) && Date.parse(live.at) >= (Number.isNaN(taken) ? Infinity : taken) ? live : undefined;
   const name = identity?.fingerprint.instanceName || meta.identity?.instanceName || "";
@@ -245,10 +248,13 @@ export function assessStaleness({ meta, identity, live, now, maxAgeDays }: Stale
   if (usable && differs(usable.build, meta.platformBuild)) {
     return { reason: "build", detail: `the instance runs ${usable.build} since ${usable.at}; knowledge ${build} was taken on ${meta.platformBuild}` };
   }
-  if (!Number.isNaN(taken) && now - taken > maxAgeDays * DAY_MS) {
-    return { reason: "age", detail: `knowledge ${build} was taken ${Math.floor((now - taken) / DAY_MS)} days ago (limit ${maxAgeDays}, AI4SNOW_KB_MAX_AGE_DAYS)` };
-  }
   return false;
+}
+
+/** Whole days since the knowledge was taken: information only, never staleness (OD-16). */
+export function knowledgeAgeDays(discoveredAt: string, now: number): number | undefined {
+  const taken = Date.parse(discoveredAt);
+  return Number.isNaN(taken) ? undefined : Math.max(0, Math.floor((now - taken) / DAY_MS));
 }
 
 /** What the agent does about stale knowledge; names only the local profile, never instance data. */
@@ -261,8 +267,6 @@ export function staleAdvice(reason: StaleReason, profile: string): string {
       return `the instance build changed since the knowledge was built: verify critical fields live, or ask the user whether to rebuild it: ${rebuild}`;
     case "schema":
       return `the instance's dictionary changed since the knowledge was built: ask the user whether to rebuild it: ${rebuild}`;
-    case "age":
-      return `the knowledge is old: verify critical fields live, or ask the user whether to rebuild it: ${rebuild}`;
   }
 }
 

@@ -107,15 +107,13 @@ test("a run without a marker (e.g. --raw) judges by the last live.json and leave
   assert.equal(readFileSync(path.join(root, LIVE_FILE), "utf8"), before);
 });
 
-test("knowledge older than the age limit is stale age; AI4SNOW_KB_MAX_AGE_DAYS moves the limit", async () => {
+test("age alone never makes knowledge stale; kb status reports it as ageDays (OD-16)", async () => {
   const { env } = setup();
-  const later = () => FIXED_NOW + 40 * DAY;
+  const later = () => FIXED_NOW + 400 * DAY;
   const status = await runCli(["kb", "status", "-i", "dev"], { env, now: later });
-  assert.equal(status.json.kb.stale.reason, "age");
-  assert.match(status.json.kb.stale.detail, /taken 41 days ago \(limit 30/);
-  assert.match((await runCli(["kb", "search", "incident", "-i", "dev"], { env, now: later })).stdout.split("\n")[0], / stale=age profile=dev$/);
-  const relaxed = await runCli(["kb", "status", "-i", "dev"], { env: { ...env, AI4SNOW_KB_MAX_AGE_DAYS: "60" }, now: later });
-  assert.equal(relaxed.json.kb.stale, false);
+  assert.equal(status.json.kb.stale, false);
+  assert.ok(status.json.ageDays >= 400);
+  assert.match((await runCli(["kb", "search", "incident", "-i", "dev"], { env, now: later })).stdout.split("\n")[0], / stale=no profile=dev$/);
 });
 
 test("a knowledge marker that cannot be written is a warning, never the outcome", async () => {

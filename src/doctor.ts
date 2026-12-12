@@ -36,7 +36,7 @@ import {
 } from "./config.js";
 import { CliError } from "./errors.js";
 import { insecureTlsProblem } from "./http.js";
-import { assessStaleness, kbMaxAgeDays, readLive, staleAdvice } from "./knowledge/identity.js";
+import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
 import { BUILDS_DIR, currentBuild, knowledgeDir, readIdentity, readMeta } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
@@ -400,7 +400,7 @@ function knowledgeCheck(name: string, host: string | undefined, env: Env, home: 
       /* keep the stored value */
     }
     if (host && stored !== host) return warn("knowledge", `the knowledge describes ${meta.host}, the profile points at ${host}`, `ask the user whether to rebuild it: ai-4-snow discover -i ${name}`, at);
-    const stale = assessStaleness({ meta, identity: readIdentity(name, home, build), live: readLive(root), now: now(), maxAgeDays: kbMaxAgeDays(env) });
+    const stale = assessStaleness({ meta, identity: readIdentity(name, home, build), live: readLive(root), now: now() });
     const id = meta.buildId || build.id;
     if (stale) return warn("knowledge", `build ${id} is stale (${stale.reason}): ${stale.detail}`, staleAdvice(stale.reason, name), at);
     return ok("knowledge", `build ${id}, discovered ${meta.discoveredAt}`, at);

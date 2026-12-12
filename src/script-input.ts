@@ -4,6 +4,7 @@
 // instead of being sent as mojibake. Stdin is read asynchronously, never with a
 // synchronous fd-0 read, and never from a TTY (that would wait for typing).
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { InputError, UsageError } from "./errors.js";
@@ -117,4 +118,53 @@ export async function readScript(source: string | undefined, io: ScriptSource): 
   const script = decodeScript(bytes);
   if (!script.trim()) throw new InputError("the script is empty");
   return script;
+}
+
+/** All `--file` contents together; they travel in the posted form's first line. */
+export const MAX_PARAM_FILES_BYTES = 1024 * 1024;
+
+const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+export interface ParamFile {
+  name: string;
+  bytes: number;
+  sha256: string;
+}
+
+/**
+ * `--file name=path`: each file's text, decoded like a script (B-008), reaches the script as
+ * `A4S.params.<name>` (B-614).
+ */
+export function readParamFiles(specs: readonly string[]): { params: Record<string, string>; files: ParamFile[] } {
+  const params: Record<string, string> = {};
+  const files: ParamFile[] = [];
+  let total = 0;
+  for (const spec of specs) {
+    const eq = spec.indexOf("=");
+    const name = eq === -1 ? "" : spec.slice(0, eq);
+    const source = eq === -1 ? "" : spec.slice(eq + 1);
+    if (!PARAM_NAME.test(name) || !source) throw new UsageError(`--file ${spec}: expected name=path, with a name of letters, digits and _`);
+    if (Object.hasOwn(params, name)) throw new UsageError(`--file ${name}: the name is given twice`);
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(path.resolve(source));
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "";
+      throw new InputError(`--file ${name}: cannot read ${path.resolve(source)}: ${READ_ERRORS[code] ?? (code || String(error))}`);
+    }
+    total += bytes.length;
+    if (total > MAX_PARAM_FILES_BYTES) {
+      throw new InputError(`--file: the files add up to more than ${MAX_PARAM_FILES_BYTES / 1024 / 1024} MB`, "pass less data, or load it on the instance (an attachment or a table)");
+    }
+    let text: string;
+    try {
+      text = decodeScript(bytes);
+    } catch (error) {
+      if (error instanceof InputError) throw new InputError(`--file ${name}: ${error.message.replace(/^the script/, "the file")}`, error.hint);
+      throw error;
+    }
+    params[name] = text;
+    files.push({ name, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+  }
+  return { params, files };
 }

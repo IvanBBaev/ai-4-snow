@@ -147,6 +147,17 @@ writes were captured) and
 `platformMessages: {error, info}` (session messages such as a business rule aborting a
 write). Each of these is best effort: a platform call that fails only drops its field.
 
+The script can call four helpers on `A4S` (ES5, part of the wrapper):
+
+| Helper | |
+|---|---|
+| `A4S.table(name)` | `new GlideRecord(name)`, or throws `unknown table: <name>` |
+| `A4S.count(table, encodedQuery)` | The number of matching records (a `GlideAggregate` COUNT) |
+| `A4S.mustInsert(gr)` | `gr.insert()`, returning the sys_id; throws when the insert returns nothing, with the record's and the session's error messages (business rule abort, data policy, ACL) |
+| `A4S.mustUpdate(gr)` | The same for `gr.update()` |
+
+The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table.
+
 The script comes from a file, or from stdin when the file is omitted or is `-` (piped, at most
 5 MB; with no file and a terminal on stdin, `run` exits 64 instead of waiting for input). UTF-8,
 UTF-8 with a BOM and UTF-16 (as PowerShell 5.1 writes it) are accepted and CRLF becomes LF; a
@@ -168,6 +179,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors) |
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
+| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`) |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added) |
 | `--timeout <seconds>` | Default 110; accepted range 1–3600 |
 | `--allow-protected` | Required for protected instances, with `--reason` |

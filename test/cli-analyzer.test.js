@@ -158,3 +158,34 @@ test("blocked history entries carry the attempt and the applied suppressions", a
   assert.equal(JSON.stringify(entry).includes('"attempt":1'), true);
   assert.equal(JSON.stringify(entry).includes('"suppressions":[{"rule":"ES-LEVEL"'), true);
 });
+
+test("the A4S write helpers count as writes on their record; A4S.count is a read", async () => {
+  const insert = await run("var gr = A4S.table('incident');\ngr.initialize();\nreturn A4S.mustInsert(gr);");
+  assert.equal(insert.exit, 3);
+  const dml = insert.json.analysis.findings.find((f) => f.rule === "WRITE-DML");
+  assert.deepEqual([dml.line, dml.unlock], [3, "--write"]);
+  const role = await run("var gr = A4S.table('sys_user_has_role');\ngr.get('x');\nA4S.mustUpdate(gr);\nreturn 1;");
+  assert.ok(role.json.analysis.findings.some((f) => f.rule === "WRITE-SECURITY-TABLE"));
+  const count = await run("return A4S.count('incident', 'active=true');");
+  assert.equal(count.exit, 0, JSON.stringify(count.json));
+});
+
+test("--file passes a local file as A4S.params.<name>, intact, keeping line 1", async () => {
+  const { env, file } = setup("var d = A4S.params.data;\nreturn d;");
+  const data = path.join(path.dirname(file), "data.csv");
+  const content = "name,note\n\"a\",'x' */ \u2028 \u0436\u00e9\n";
+  writeFileSync(data, `\ufeff${content.replace(/\n/g, "\r\n")}`);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, json } = await runCli(["run", file, "-i", "dev", "--file", `data=${data}`], { env, fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 0, JSON.stringify(json));
+  const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
+  const [line1] = posted.split("\n");
+  assert.ok(line1.endsWith("var d = A4S.params.data;"));
+  const literal = /__a4s = \(function \(P\).*?\}\)\((\{.*?\})\); var A4S/.exec(line1);
+  assert.equal(JSON.parse(literal[1]).params.data, content);
+  const [started] = readHistory("dev", dataDir(env));
+  assert.deepEqual(started.started.flags.files.map((f) => f.name), ["data"]);
+  for (const bad of [["--file", "data"], ["--file", `1x=${data}`], ["--file", `data=${data}`, "--file", `data=${data}`], ["--file", `data=${data}`, "--raw"]]) {
+    assert.equal((await runCli(["run", file, "-i", "dev", ...bad], { env, fetchImpl: instance.fetchImpl })).exit, 64, bad.join(" "));
+  }
+});

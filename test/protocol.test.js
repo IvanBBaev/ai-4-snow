@@ -226,3 +226,28 @@ test("parameters reach the script as one JSON literal, hostile values intact", (
   assert.deepEqual(parseOutput(printed.join("\n"), NONCE), { logs: [], result: params });
   assert.equal(scriptLiteral("\u2028"), '"\\u2028"');
 });
+
+// B-614: the A4S helpers, run against the fake Glide runtime exactly as posted.
+const helperRuntime = (await import("../eval/fake-glide/index.mjs")).createRuntime();
+function runHelpers(body) {
+  const nonce = newNonce();
+  return parseOutput(helperRuntime.run(wrapScript(body, nonce)).output, nonce);
+}
+
+test("A4S.mustInsert throws on a null insert, with the platform's messages", () => {
+  const out = runHelpers("gs.addErrorMessage('Data policy: Caller is mandatory');\nvar gr = { insert: function () { return null; }, getTableName: function () { return 'incident'; } };\nreturn A4S.mustInsert(gr);");
+  assert.equal(out.result, undefined);
+  assert.equal(out.error.message, "insert into incident failed: Data policy: Caller is mandatory");
+  const update = runHelpers("var gr = { update: function () { return null; }, getTableName: function () { return 'incident'; } };\nA4S.mustUpdate(gr);");
+  assert.match(update.error.message, /^update of incident failed \(no platform message; a business rule, data policy or ACL may have stopped it\)$/);
+});
+
+test("A4S.mustInsert returns the new sys_id; A4S.table and A4S.count read the instance", () => {
+  const out = runHelpers("var gr = A4S.table('incident');\ngr.initialize();\ngr.setValue('short_description', 'x');\nvar id = A4S.mustInsert(gr);\nreturn { id: typeof id, n: A4S.count('incident', 'short_description=x') };");
+  assert.deepEqual(out.result, { id: "string", n: 1 });
+  assert.equal(runHelpers("A4S.table('no_such_table');").error.message, "unknown table: no_such_table");
+});
+
+test("the helpers are ES5 like the rest of the prelude", () => {
+  assert.doesNotThrow(() => parseEs5(wrapScript("return A4S.count('incident');", newNonce())));
+});

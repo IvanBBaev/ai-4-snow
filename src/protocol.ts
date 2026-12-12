@@ -104,7 +104,9 @@ export function scriptLiteral(value: unknown): string {
 
 // The prelude, one line in the posted script (so the user's line 1 stays line 1).
 // ES5 only; no line comments, every statement ends in ";". Every platform call is
-// feature-checked and inside try/catch. Global scope only: gs.print is the printer,
+// feature-checked and inside try/catch, except in the helpers the script calls itself
+// (A4S.mustInsert, mustUpdate, table, count: B-614), which throw on purpose so a failed
+// write or an unknown table is an error, never ok:true. Global scope only: gs.print is the printer,
 // since scoped runs are refused until B-220 (R-03). The replacer uses no Java
 // reflection (R-03): host objects are told apart by their [[Class]] tag and by
 // duck typing. verify with B-219: Rhino's [[Class]] of Java/Glide objects
@@ -184,7 +186,24 @@ const PRELUDE = [
   "if (converted) { m.converted = converted; }",
   "return m;",
   "}",
-  "return { emit: emit, err: err, meta: meta, api: { version: 2, params: P.params } };",
+"function tableOf(gr) { try { return str(gr.getTableName()); } catch (e) { return 'the record'; } }",
+  "function failed(gr, what) {",
+  "var m = [], last;",
+  "try { if (has(gr, 'getLastErrorMessage')) { last = gr.getLastErrorMessage(); if (last) { m.push(str(last)); } } } catch (e) {}",
+  "m = m.concat(messages('getErrorMessages'));",
+  "return new Error(what + ' ' + tableOf(gr) + ' failed' + (m.length ? ': ' + m.join('; ') : ' (no platform message; a business rule, data policy or ACL may have stopped it)'));",
+  "}",
+  "function mustInsert(gr) { var id = gr.insert(); if (!id) { throw failed(gr, 'insert into'); } return str(id); }",
+  "function mustUpdate(gr) { var id = gr.update(); if (!id) { throw failed(gr, 'update of'); } return str(id); }",
+  "function table(name) { var gr = new GlideRecord(name); if (!gr.isValid()) { throw new Error('unknown table: ' + name); } return gr; }",
+  "function count(name, query) {",
+  "var ga = new GlideAggregate(name);",
+  "if (!ga.isValid()) { throw new Error('unknown table: ' + name); }",
+  "if (query) { ga.addEncodedQuery(query); }",
+  "ga.addAggregate('COUNT'); ga.query();",
+  "return ga.next() ? Number(ga.getAggregate('COUNT')) : 0;",
+  "}",
+  "return { emit: emit, err: err, meta: meta, api: { version: 2, params: P.params, mustInsert: mustInsert, mustUpdate: mustUpdate, table: table, count: count } };",
   "})",
 ].join(" ");
 

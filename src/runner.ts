@@ -93,6 +93,8 @@ export interface ExecOptions {
   raw?: boolean;
   /** The attribution comment appended after the script (B-215). */
   trailer?: string;
+  /** Reach the script as `A4S.params` (`--file name=path`, B-614). */
+  params?: Record<string, unknown>;
 }
 
 export interface SessionOptions {
@@ -249,7 +251,7 @@ async function postScript(
 ): Promise<ExecResult> {
   const nonce = newNonce();
   const fields: Record<string, string> = {
-    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, {}, options.trailer),
+    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer),
     runscript: "Run script",
     sysparm_ck: csrfToken,
     sys_scope: options.scope ?? "global",

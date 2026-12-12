@@ -321,9 +321,18 @@ function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
   return receivers;
 }
 
+/** The wrapper's write helpers: `A4S.mustInsert(gr)` writes like `gr.insert()` (B-614). */
+const A4S_WRITE_HELPERS: Readonly<Record<string, string>> = { mustInsert: "insert", mustUpdate: "update" };
+
 function methodEffects(node: CallExpression, ctx: EffectContext): EffectMatch[] {
   const callee = node.callee.type === "ParenthesizedExpression" ? node.callee.expression : node.callee;
   if (callee.type !== "MemberExpression") return [];
+  const helper = staticPropertyName(callee);
+  if (helper !== undefined && Object.hasOwn(A4S_WRITE_HELPERS, helper) && globalName(callee.object, ctx.scopes) === "A4S") {
+    const record = node.arguments[0];
+    const receivers: Receiver[] = !record || record.type === "SpreadElement" ? [{ table: null }] : receiversOf(record, ctx);
+    return effectsOn(receivers.length ? receivers : [{ table: null }], A4S_WRITE_HELPERS[helper]!, undefined, ctx);
+  }
   return memberEffects(callee, node, ctx);
 }
 
@@ -339,8 +348,12 @@ export function memberEffects(
 ): EffectMatch[] {
   const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
   if (method === undefined) return [];
+  return effectsOn(receiversOf(callee.object, ctx), method, call, ctx);
+}
+
+function effectsOn(receivers: readonly Receiver[], method: string, call: CallExpression | NewExpression | undefined, ctx: EffectContext): EffectMatch[] {
   const matches = new Map<string, { entry: MethodEntry; via: "class" | "bare"; receiver?: string; tables: Array<string | null> }>();
-  for (const receiver of receiversOf(callee.object, ctx)) {
+  for (const receiver of receivers) {
     let entries = receiver.name ? lookupMethod(receiver.name, method) : [];
     let via: "class" | "bare" = "class";
     if (entries.length === 0 && !(receiver.name && knownClass(receiver.name))) {

@@ -45,7 +45,7 @@ import { attributionTrailer, newNonce, sanitiseReason, withTrailer, wrapScript }
 import { markdownBlock, markUntrusted } from "./untrusted.js";
 import type { LiveIdentity } from "./protocol.js";
 import { packageVersion } from "./version.js";
-import { readScript } from "./script-input.js";
+import { readParamFiles, readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
 
 export interface TextSink {
@@ -84,6 +84,7 @@ const OPTIONS = {
   scope: { type: "string" },
   rollback: { type: "boolean" },
   raw: { type: "boolean" },
+  file: { type: "string", multiple: true },
   timeout: { type: "string" },
   "allow-protected": { type: "boolean" },
   "retry-auth": { type: "boolean" },
@@ -130,6 +131,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   scope: ["--scope <sys_id>", "Application scope sys_id (default: global)"],
   rollback: ["--rollback", "Record data changes for rollback"],
   raw: ["--raw", "Post the script as written (no return-value wrapper)"],
+  file: ["--file <name>=<path>", "Pass a local text file to the script as A4S.params.<name> (repeatable; 1 MB in total)"],
   timeout: ["--timeout <seconds>", "Give up waiting after this long (default 110, 1-3600)"],
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
@@ -162,7 +164,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   quiet: ["--quiet", "No progress on stderr (shown on a terminal only)"],
   help: ["-h, --help", "Show this help"],
 };
-type Values = { [K in OptionName]?: (typeof OPTIONS)[K]["type"] extends "string" ? string : boolean };
+type Values = { [K in OptionName]?: (typeof OPTIONS)[K] extends { multiple: true } ? string[] : (typeof OPTIONS)[K]["type"] extends "string" ? string : boolean };
 
 interface Context {
   /** Positional arguments after the command name. */
@@ -786,7 +788,7 @@ function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
 }
 
 /** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
-function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, options: { rollback: boolean; raw: boolean; trailer: string }): RunOutput {
+function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown> }): RunOutput {
   return {
     v: 1,
     command: "run",
@@ -799,7 +801,7 @@ function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict
     mode: verdict.mode,
     target: { host: new URL(profile.baseUrl).host, scope: "global", es: verdict.target.es, protected: profile.protected, rollback: options.rollback },
     scriptHash: verdict.scriptHash,
-    wrapped: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, newNonce(), {}, options.trailer),
+    wrapped: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, newNonce(), options.params ?? {}, options.trailer),
     analysis: analysisOutput(verdict),
     ...(verdict.next ? { next: verdict.next } : {}),
     logs: [],
@@ -1099,7 +1101,7 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "timeout", "write", "reason", "ticket", "allow", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
+    options: ["instance", "scope", "rollback", "raw", "file", "timeout", "write", "reason", "ticket", "allow", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
@@ -1129,11 +1131,15 @@ const COMMANDS: readonly Command[] = [
       const kb = values.kb === undefined ? undefined : checkKb(ctx, profile, values.kb);
       const stdoutLimit = maxStdout(ctx);
       const script = await readScript(ctx.args[0], ctx.io);
+      if (values.file?.length && values.raw) throw new UsageError("--file needs the wrapper (A4S.params); drop --raw");
+      const fileParams = values.file?.length ? readParamFiles(values.file) : undefined;
+      if (fileParams) Object.assign(flags, { files: fileParams.files });
       const options = {
         ...(values.scope ? { scope: values.scope } : {}),
         rollback,
         raw: Boolean(values.raw),
         timeoutMs: timeoutSec * 1000,
+        ...(fileParams ? { params: fileParams.params } : {}),
       };
       const verdict = judgeScript(script, {
         raw: Boolean(values.raw),

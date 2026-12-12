@@ -87,7 +87,11 @@ Rules for the script:
 - Convert every field to a primitive: `String(gr.field)`, `gr.getValue('field')`,
   `gr.getDisplayValue('field')`. Never return a GlideRecord or GlideElement (the wrapper
   turns them into `{table, sys_id}` / strings and adds a warning).
-- `A4S` is a reserved name (the wrapper's object); do not define it.
+- `A4S` is a reserved name (the wrapper's object); do not define it. It offers
+  `A4S.count(table, encodedQuery)`, `A4S.table(name)` (throws on an unknown table), and for
+  approved writes `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)`, which throw with the platform's
+  messages instead of failing silently. `--file name=path` passes a local text file as
+  `A4S.params.name`.
 - Always bound queries: `setLimit(...)`, or use `GlideAggregate` for counts.
   Keep the returned JSON small (hundreds of rows, not thousands).
 - Do not write (`insert`, `update`, `deleteRecord`, `updateMultiple`,
@@ -128,7 +132,8 @@ Every `kb` output starts with a tag line ending in `stale=no` or `stale=<reason>
 ```
 ai-4-snow run [file|-] -i <name> [--kb <buildId>] [--raw] [--timeout <seconds>]
               [--write --reason "<why>" [--no-rollback]] [--allow RULE[,RULE]]
-              [--ticket <id>] [--dry-run] [--allow-protected --reason "<why>"]
+              [--file <name>=<path>] [--ticket <id>] [--dry-run]
+              [--allow-protected --reason "<why>"]
 ai-4-snow check [file|-]         # analyse a script offline; no instance, no credentials
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # configured instances (no secrets)

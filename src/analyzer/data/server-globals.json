@@ -38,6 +38,12 @@
       ]
     },
     {
+      "id": "wrapper",
+      "available": true,
+      "verified": true,
+      "names": ["A4S"]
+    },
+    {
       "id": "platform-internal",
       "available": true,
       "verified": false,

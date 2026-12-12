@@ -192,6 +192,10 @@ export function createValues(scopes: ScopeAnalysis): Values {
     const method = memberName(callee);
     if (method === undefined) return [UNKNOWN];
     const receiver = globalName(callee.object, scopes);
+    // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614).
+    if (receiver === "A4S" && method === "table") {
+      return union(tablesOf(node.arguments).map((table) => ({ kind: "GR", class: "GlideRecord", table })));
+    }
     if (receiver === "gs") {
       if (method === "getUser") return [{ kind: "User" }];
       if (method === "getSession") return [{ kind: "Session" }];

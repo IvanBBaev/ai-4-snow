@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wrapScript } from "../build/protocol.js";
 import { DATASETS } from "../build/knowledge/extract.js";
-import { GOLDEN_NONCE, discoveryScripts, parseEs5, walk } from "./support/server-scripts.mjs";
+import { GOLDEN_NONCE, discoveryScripts, parseEs5, walkOwn as walk } from "./support/server-scripts.mjs";
 
 // Discovery reads metadata only, never business records (DESIGN-REVIEW S6). A new
 // table here needs a review that it holds no record data.
@@ -59,6 +59,8 @@ function unlisted(scripts) {
 
 test("discovery scripts query only allow-listed metadata tables", () => {
   assert.deepEqual(unlisted(discoveryScripts()), []);
+  // The A4S table helpers are skipped above: discovery never calls them.
+  for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(script, /A4S\.(table|count)\(/, name);
 });
 
 test("the extraction sees each dataset's table in its page scripts", () => {

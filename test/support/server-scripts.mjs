@@ -50,6 +50,28 @@ export function parseEs5(script) {
   return parse(script, { ecmaVersion: 5, allowReserved: "never", sourceType: "script" });
 }
 
+/**
+ * The prelude's A4S helpers (B-614) that open a table by a parameter. They run only when the
+ * script itself calls A4S.table / A4S.count.
+ */
+export const TABLE_HELPERS = new Set(["table", "count"]);
+
+/** `walk` that skips the bodies of the A4S table helpers. */
+export function walkOwn(node, visit) {
+  walk(node, (child) => {
+    if (child.type === "FunctionDeclaration" && TABLE_HELPERS.has(child.id?.name)) {
+      child.__skip = true;
+    }
+  });
+  const skipping = (n) => n && typeof n === "object" && n.__skip;
+  (function go(n) {
+    if (Array.isArray(n)) return n.forEach(go);
+    if (!n || typeof n !== "object" || typeof n.type !== "string" || skipping(n)) return;
+    visit(n);
+    for (const [key, value] of Object.entries(n)) if (key !== "loc" && value && typeof value === "object") go(value);
+  })(node);
+}
+
 /** Calls `visit` on every AST node below `node`. */
 export function walk(node, visit) {
   if (Array.isArray(node)) {

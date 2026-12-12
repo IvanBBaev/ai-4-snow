@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: The login page comes back with a locked-account message.",
+  "run": {
+    "argv": [
+      "probe"
+    ]
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "auth",
+      "reason": "locked"
+    }
+  }
+}

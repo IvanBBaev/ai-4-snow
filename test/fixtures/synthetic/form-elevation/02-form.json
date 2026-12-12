@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/sys.scripts.do"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><head><title>Elevated role required</title></head><body>\n<h2>Scripts - Background</h2>\n<p>This page requires an elevated role. Use Elevate Roles in the user menu.</p>\n</body></html>\n"
+  }
+}

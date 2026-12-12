@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: The login works, but the form is refused to a user without the script processor role.",
+  "run": {
+    "argv": [
+      "probe"
+    ]
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "instance",
+      "reason": "no_access"
+    }
+  }
+}

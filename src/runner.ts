@@ -5,15 +5,70 @@
 
 import type { InstanceProfile } from "./config.js";
 import { causeCodes, describeNetworkError, networkErrorMessage, stripQuery, type NetworkCause } from "./net-errors.js";
-import { compileError, extractCsrfToken, isLoginPage, listFormFields, parseScriptResponse, SCRIPTS_PAGE, sourceAround } from "./page.js";
+import {
+  classifyFormAnswer,
+  classifyLoginAnswer,
+  compileError,
+  extractCsrfToken,
+  isLoginPage,
+  listFormFields,
+  pageExcerpt,
+  parseScriptResponse,
+  SCRIPTS_PAGE,
+  sourceAround,
+  type AuthReason,
+  type InstanceReason,
+  type PageAnswer,
+  type PageVerdict,
+} from "./page.js";
 import { newNonce, parseOutput, wrapScript, type ScriptError } from "./protocol.js";
-import { UiSession, type FetchLike } from "./session.js";
+import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike } from "./session.js";
 
 /**
  * Why a run did not produce a script result. "script" means it ran and failed;
  * "unknown" means the POST was sent and no parseable answer came back.
  */
-export type FailureKind = "auth" | "csrf" | "transport" | "timeout" | "script" | "unknown" | "interrupted";
+export type FailureKind = "auth" | "instance" | "csrf" | "transport" | "timeout" | "script" | "unknown" | "interrupted";
+
+/**
+ * What lies behind an `auth` or `instance` failure. "backoff": refused locally after a recent
+ * failed sign-in; "session_expired": the session ended between the form and the POST.
+ */
+export type FailureReason = AuthReason | InstanceReason | "backoff" | "session_expired";
+
+const REASON_TEXT: Readonly<Record<FailureReason, string>> = {
+  credentials: "the login was not accepted (user name or password)",
+  mfa: "the instance asks this user for multi-factor authentication",
+  sso: "the instance sends this login to single sign-on",
+  locked: "the user account is locked",
+  password_change: "the instance requires a new password for this user",
+  hibernating: "the developer instance is hibernating",
+  maintenance: "the instance is unavailable (maintenance, upgrade or restart)",
+  no_access: "the user may not open Scripts - Background",
+  elevation: "Scripts - Background needs an elevated role for this user",
+  unknown: "the instance answered with a page ai-4-snow does not recognise",
+  backoff: "a recent sign-in failed",
+  session_expired: "the session was signed out before the POST was accepted",
+};
+
+/** A plain next step for each reason. */
+export const REASON_HINT: Readonly<Record<FailureReason, string>> = {
+  credentials:
+    "Check SN_USER and SN_PASSWORD in the instance file; the user edits it, never paste a password into chat. Repeated failed logins can lock the account",
+  mfa: "MFA is enforced for this user; see README → Authentication",
+  sso: "This instance signs users in through single sign-on; ai-4-snow needs a local login. See README → Authentication",
+  locked: "The account is locked; ask an instance administrator to unlock it before trying again",
+  password_change: "The password must be changed; sign in once in a browser, set a new password, then update SN_PASSWORD",
+  hibernating: "The developer instance is asleep; wake it on the developer portal, then try again",
+  maintenance: "The instance is down or being upgraded; try again later",
+  no_access:
+    "The user needs the role named by the system property glide.script_processor.admin (default background_script_admin); see README → Authentication",
+  elevation: "Scripts - Background needs an elevated role, which ai-4-snow cannot elevate to; see README → Authentication",
+  unknown: "Open the instance in a browser as this user to see what it shows; the excerpt is the start of the page",
+  backoff:
+    "Report the earlier sign-in failure to the user and stop; do not retry. Signing in again sooner is the user's decision; see README → Authentication",
+  session_expired: "The session ended early; running the same command again starts a new session",
+};
 
 /** Outcome of asking the instance to cancel a transaction that outlived --timeout. */
 export type CancelState = "requested" | "failed";
@@ -47,6 +102,20 @@ export interface SessionOptions {
   logoutTimeoutMs?: number;
   /** Deadline of the cancel request after a POST timeout (default 15 s). */
   cancelTimeoutMs?: number;
+  /** Config/data folder that keeps the auth backoff; without it there is no backoff. */
+  home?: string;
+  /** Sign in even within the backoff window of a failed sign-in. */
+  retryAuth?: boolean;
+  /** Clock of the auth backoff (default Date.now). */
+  now?: () => number;
+}
+
+/** Why an `auth` or `instance` failure happened, with a next step; `excerpt` only for reason "unknown". */
+export interface FailureDetail {
+  reason?: FailureReason;
+  hint?: string;
+  /** At most 200 characters of the unrecognised page, with tokens and cookies redacted. */
+  excerpt?: string;
 }
 
 const LOGOUT_TIMEOUT_MS = 10_000;
@@ -56,7 +125,7 @@ const CANCEL_TIMEOUT_MS = 15_000;
 export type RunOptions = ExecOptions & SessionOptions;
 
 /** The answer to one posted script. */
-export interface ExecResult {
+export interface ExecResult extends FailureDetail {
   ok: boolean;
   failure?: FailureKind;
   ran: Ran;
@@ -80,7 +149,7 @@ export interface RunResult extends ExecResult {
   durationMs: number;
 }
 
-export interface ProbeResult {
+export interface ProbeResult extends FailureDetail {
   ok: boolean;
   instance: string;
   failure?: FailureKind;
@@ -100,7 +169,7 @@ export interface ScriptExecutor {
 
 export type SessionOutcome<T> =
   | { ok: true; value: T }
-  | { ok: false; failure: FailureKind; message: string; ran: Ran; phase: Phase; cause?: NetworkCause; cancel?: CancelState };
+  | ({ ok: false; failure: FailureKind; message: string; ran: Ran; phase: Phase; cause?: NetworkCause; cancel?: CancelState } & FailureDetail);
 
 /** Default `--timeout` (R-13): below the 300 s undici header/body limits. */
 export const DEFAULT_TIMEOUT_MS = 110_000;
@@ -110,25 +179,52 @@ interface Tracker {
   phase: Phase;
 }
 
-type FormOrFailure = { csrfToken: string; fields: string[] } | { failure: FailureKind; message: string };
+type FormFailure = { failure: "auth" | "instance"; message: string; reason: FailureReason; hint: string; excerpt?: string };
+type FormOrFailure = { csrfToken: string; fields: string[] } | FormFailure;
+
+/** The classified refusal of `page`, with an excerpt only when the page is not recognised. */
+function refusal(page: string, answer: PageAnswer, verdict: PageVerdict, profile: InstanceProfile): FormFailure {
+  const where = answer.location ? ` (redirected to ${stripQuery(answer.location)})` : "";
+  const excerpt = verdict.reason === "unknown" ? pageExcerpt(answer.text) : undefined;
+  return {
+    failure: verdict.failure,
+    reason: verdict.reason,
+    message: `${page}: HTTP ${answer.status}${where}, ${REASON_TEXT[verdict.reason]}; ${NOT_RUN}`,
+    hint: REASON_HINT[verdict.reason],
+    ...(excerpt !== undefined ? { excerpt: profile.password ? excerpt.split(profile.password).join("[redacted]") : excerpt } : {}),
+  };
+}
 
 async function openForm(session: UiSession, profile: InstanceProfile, tracker: Tracker): Promise<FormOrFailure> {
+  const host = new URL(profile.baseUrl).host;
   tracker.phase = "login";
   const login = await session.login(profile.user, profile.password);
-  if (login.status >= 400) {
-    return { failure: "auth", message: `login.do answered HTTP ${login.status}; ${NOT_RUN}` };
-  }
+  const early = classifyLoginAnswer(login, host);
+  if (early) return refusal("login.do", login, early, profile);
   tracker.phase = "form";
   const page = await session.send("GET", SCRIPTS_PAGE);
   const csrfToken = page.status < 300 ? extractCsrfToken(page.text) : null;
   if (csrfToken) return { csrfToken, fields: listFormFields(page.text) };
-  const where = page.location ? ` (redirected to ${stripQuery(page.location)})` : "";
-  const why = isLoginPage(page.text) ? "the login was not accepted" : "the form did not render";
+  return refusal(SCRIPTS_PAGE, page, classifyFormAnswer(page, host, login), profile);
+}
+
+/** Refuses a sign-in within the backoff window of a failed one (SEC-R-25); sends nothing. */
+function backoff(profile: InstanceProfile, options: SessionOptions): SessionOutcome<never> | undefined {
+  if (!options.home || options.retryAuth) return undefined;
+  const active = activeAuthFailure(options.home, profile.name, options.now ?? Date.now);
+  if (!active) return undefined;
+  const minutes = (ms: number): number => Math.max(1, Math.ceil(ms / 60_000));
+  const ago = minutes(AUTH_BACKOFF_MS - active.remainingMs);
   return {
+    ok: false,
     failure: "auth",
+    reason: "backoff",
+    ran: "no",
+    phase: "login",
     message:
-      `${SCRIPTS_PAGE}: HTTP ${page.status}${where}, ${why}; ${NOT_RUN}. ` +
-      "Needs a local (non-SSO, non-MFA) login of a user with the admin role.",
+      `A sign-in to ${profile.name} failed about ${ago} min ago (reason ${active.reason}); ai-4-snow does not sign in again ` +
+      `for another ${minutes(active.remainingMs)} min, so that retries cannot lock the account; ${NOT_RUN}`,
+    hint: REASON_HINT.backoff,
   };
 }
 
@@ -157,7 +253,15 @@ async function postScript(
       return { ok: false, failure: "csrf", ran: "no", message: `The instance rejected the CSRF token; ${NOT_RUN}`, logs: [] };
     }
     if (isLoginPage(posted.text)) {
-      return { ok: false, failure: "auth", ran: "no", message: `The session was signed out before the POST was accepted; ${NOT_RUN}`, logs: [] };
+      return {
+        ok: false,
+        failure: "auth",
+        reason: "session_expired",
+        ran: "no",
+        message: `The session was signed out before the POST was accepted; ${NOT_RUN}`,
+        hint: REASON_HINT.session_expired,
+        logs: [],
+      };
     }
     return {
       ok: false,
@@ -203,6 +307,8 @@ export async function withExecutor<T>(
   options: SessionOptions,
   work: (executor: ScriptExecutor) => Promise<T>,
 ): Promise<SessionOutcome<T>> {
+  const refused = backoff(profile, options);
+  if (refused) return refused;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -218,7 +324,11 @@ export async function withExecutor<T>(
   try {
     if (interrupted) throw new Error("interrupted before the session started");
     const form = await openForm(session, profile, tracker);
-    if ("failure" in form) return { ok: false, failure: form.failure, message: form.message, ran: "no", phase: tracker.phase };
+    if ("failure" in form) {
+      if (form.failure === "auth" && options.home) recordAuthFailure(options.home, profile.name, form.reason, options.now ?? Date.now);
+      return { ok: false, ...form, ran: "no", phase: tracker.phase };
+    }
+    if (options.home) clearAuthFailure(options.home, profile.name);
     const executor: ScriptExecutor = {
       exec: (script, execOptions = {}) => postScript(session, tracker, form.csrfToken, script, execOptions),
       formFields: form.fields.filter((name) => name !== "sysparm_ck"),
@@ -280,6 +390,7 @@ export async function runScript(profile: InstanceProfile, script: string, option
         failure: outcome.failure,
         ran: outcome.ran,
         message: outcome.message,
+        ...failureDetail(outcome),
         ...(outcome.cancel ? { cancel: outcome.cancel } : {}),
         ...(outcome.cause ? { cause: outcome.cause } : {}),
         logs: [],
@@ -293,6 +404,15 @@ export async function probe(profile: InstanceProfile, options: SessionOptions = 
   const outcome = await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => executor.formFields);
   const body = outcome.ok
     ? { ok: true, formFields: outcome.value }
-    : { ok: false, failure: outcome.failure, message: outcome.message, ...(outcome.cause ? { cause: outcome.cause } : {}) };
+    : { ok: false, failure: outcome.failure, message: outcome.message, ...failureDetail(outcome), ...(outcome.cause ? { cause: outcome.cause } : {}) };
   return { ...body, ran: "no", instance: profile.name, durationMs: Date.now() - started };
+}
+
+/** The reason, hint and excerpt of a failure, without undefined keys. */
+export function failureDetail(detail: FailureDetail): FailureDetail {
+  return {
+    ...(detail.reason ? { reason: detail.reason } : {}),
+    ...(detail.hint ? { hint: detail.hint } : {}),
+    ...(detail.excerpt !== undefined ? { excerpt: detail.excerpt } : {}),
+  };
 }

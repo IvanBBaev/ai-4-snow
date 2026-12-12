@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/sys.scripts.do"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><head><title>Hello</title><script>document.cookie = \"JSESSIONID=FIXTURE_COOKIE\";</script><style>h1{color:red}</style></head><body>\n<!-- node FIXTURE -->\n<h1>Welcome &amp; good   morning</h1>\n<input type=\"hidden\" name=\"sysparm_ck_other\" value=\"FIXTURE_CSRF_TOKEN\">\n<p>An unexpected page.</p>\n</body></html>\n"
+  }
+}

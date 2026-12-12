@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: The login is redirected to an external identity provider (SSO enforced).",
+  "run": {
+    "argv": [
+      "probe"
+    ]
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "auth",
+      "reason": "sso"
+    }
+  }
+}

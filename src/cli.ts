@@ -28,7 +28,7 @@ import type { NetworkCause } from "./net-errors.js";
 import { identityHint, type InstanceIdentity } from "./knowledge/identity.js";
 import { currentBuild, readIdentity, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
-import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
+import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
@@ -72,6 +72,7 @@ const OPTIONS = {
   raw: { type: "boolean" },
   timeout: { type: "string" },
   "allow-protected": { type: "boolean" },
+  "retry-auth": { type: "boolean" },
   "no-history": { type: "boolean" },
   "no-discover": { type: "boolean" },
   host: { type: "string" },
@@ -100,6 +101,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   raw: ["--raw", "Post the script as written (no return-value wrapper)"],
   timeout: ["--timeout <seconds>", "Give up waiting after this long (default 110, 1-290)"],
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
+  "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
@@ -166,6 +168,7 @@ Run options:
   --raw                   Post the script as written (no return-value wrapper)
   --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
   --no-history            Do not append the run to the local history
 
 Output options (every JSON command):
@@ -240,11 +243,16 @@ function guardProtected(ctx: Context, profile: InstanceProfile, action: string):
   }
 }
 
+/** The auth backoff's state folder, clock and bypass (B-108). */
+function authBackoff(ctx: Context): { home: string; now: () => number; retryAuth: boolean } {
+  return { home: ctx.home, now: ctx.deps.now, retryAuth: Boolean(ctx.values["retry-auth"]) };
+}
+
 function selectInstance(ctx: Context): InstanceProfile {
   return loadInstance(resolveInstanceName(ctx.values.instance, ctx.deps.env), ctx.deps.env);
 }
 
-interface KnowledgeBuild {
+interface KnowledgeBuild extends FailureDetail {
   ok: boolean;
   failure?: string;
   message?: string;
@@ -268,7 +276,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     progress: (line) => stderr.write(`  ${line}\r`),
     fetchImpl: ctx.deps.fetchImpl,
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
-    home: ctx.home,
+    ...authBackoff(ctx),
   });
   stderr.write("\n");
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
@@ -277,6 +285,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
       ok: false,
       failure: result.failure,
       message: result.message,
+      ...failureDetail(result),
       ...(result.cause ? { cause: result.cause } : {}),
       ...(result.startedAt ? { startedAt: result.startedAt } : {}),
       ...(result.warnings?.length ? { warnings: result.warnings } : {}),
@@ -517,12 +526,12 @@ const COMMANDS: readonly Command[] = [
     usage: "probe [-i name]",
     summary: "Sign in and open Scripts - Background; runs nothing",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "no-discover"],
+    options: ["instance", "allow-protected", "retry-auth", "no-discover"],
     handler: async (ctx) => {
       warnNoDiscover(ctx);
       const profile = selectInstance(ctx);
       guardProtected(ctx, profile, "ai-4-snow may sign in to");
-      const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}) });
+      const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
       print(ctx, { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host });
       return outcome(ctx, result);
@@ -533,7 +542,7 @@ const COMMANDS: readonly Command[] = [
     usage: "discover [-i name]",
     summary: "(Re)build the knowledge base of the instance (read-only metadata)",
     maxArgs: 0,
-    options: ["instance", "allow-protected"],
+    options: ["instance", "allow-protected", "retry-auth"],
     handler: async (ctx) => {
       const profile = selectInstance(ctx);
       guardProtected(ctx, profile, "the read-only metadata scan may run on");
@@ -585,7 +594,7 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "no-history", "no-discover", "out", "max-stdout"],
+    options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "retry-auth", "no-history", "no-discover", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
@@ -607,7 +616,7 @@ const COMMANDS: readonly Command[] = [
       };
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);
-      const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}) });
+      const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
       const output: RunOutput = {
         v: 1,
         command: "run",

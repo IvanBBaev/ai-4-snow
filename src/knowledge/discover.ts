@@ -4,7 +4,7 @@
 import type { InstanceProfile } from "../config.js";
 import { acquireLock, LockBusyError, type Lock, type LockOptions } from "../lock.js";
 import type { NetworkCause } from "../net-errors.js";
-import { withExecutor, type FailureKind } from "../runner.js";
+import { failureDetail, withExecutor, type FailureDetail, type FailureKind } from "../runner.js";
 import type { FetchLike } from "../session.js";
 import { DATASETS, extract, ExtractError, type DatasetSpec } from "./extract.js";
 import type { InstanceIdentity } from "./identity.js";
@@ -20,7 +20,7 @@ export type DiscoverResult =
       /** busy: when the discover holding the lock started. */
       startedAt?: string;
       warnings?: string[];
-    };
+    } & FailureDetail;
 
 const DISCOVER_TIMEOUT_MS = 30 * 60_000;
 
@@ -36,6 +36,10 @@ export interface DiscoverOptions {
   /** Lock clock and liveness check; tests inject them. */
   lock?: LockOptions;
   hooks?: WriteHooks;
+  /** Sign in even within the auth backoff window. */
+  retryAuth?: boolean;
+  /** Clock of the auth backoff (default Date.now). */
+  now?: () => number;
 }
 
 export async function discover(profile: InstanceProfile, options: DiscoverOptions = {}): Promise<DiscoverResult> {
@@ -65,9 +69,17 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
 }
 
 async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions): Promise<DiscoverResult> {
-  const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal } = options;
+  const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now } = options;
   const started = Date.now();
-  const outcome = await withExecutor(profile, { timeoutMs: DISCOVER_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}), ...(signal ? { signal } : {}) }, async (executor) => {
+  const session = {
+    timeoutMs: DISCOVER_TIMEOUT_MS,
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(signal ? { signal } : {}),
+    ...(home ? { home } : {}),
+    ...(retryAuth ? { retryAuth } : {}),
+    ...(now ? { now } : {}),
+  };
+  const outcome = await withExecutor(profile, session, async (executor) => {
     try {
       return { extracted: await extract(executor, progress, datasets) };
     } catch (error) {
@@ -75,7 +87,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       throw error;
     }
   });
-  if (!outcome.ok) return { ok: false, failure: outcome.failure, message: outcome.message, ...(outcome.cause ? { cause: outcome.cause } : {}) };
+  if (!outcome.ok) return { ok: false, failure: outcome.failure, message: outcome.message, ...failureDetail(outcome), ...(outcome.cause ? { cause: outcome.cause } : {}) };
   if ("error" in outcome.value) return { ok: false, failure: "extract", message: outcome.value.error ?? "" };
   const host = new URL(profile.baseUrl).host;
   try {

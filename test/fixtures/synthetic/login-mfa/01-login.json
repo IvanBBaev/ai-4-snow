@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/login.do",
+    "form": {
+      "user_name": "fixture.user",
+      "user_password": "FIXTURE_PASSWORD",
+      "sys_action": "sysverb_login",
+      "sysparm_login_url": "welcome.do"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><head><title>Multi-factor authentication</title></head><body>\n<form action=\"validate_multifactor_auth_code.do\" method=\"post\">\n<label for=\"txtResponse\">Enter the passcode from your authenticator app</label>\n<input type=\"text\" name=\"txtResponse\" id=\"txtResponse\">\n<input type=\"submit\" value=\"Verify\">\n</form>\n</body></html>\n"
+  }
+}

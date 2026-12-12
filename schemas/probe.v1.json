@@ -16,6 +16,7 @@
     "failure": {
       "enum": [
         "auth",
+        "instance",
         "csrf",
         "transport",
         "timeout",
@@ -25,11 +26,37 @@
         "interrupted"
       ]
     },
+    "reason": {
+      "enum": [
+        "credentials",
+        "mfa",
+        "sso",
+        "locked",
+        "password_change",
+        "hibernating",
+        "maintenance",
+        "no_access",
+        "elevation",
+        "unknown",
+        "backoff",
+        "session_expired"
+      ],
+      "description": "Why an auth or instance failure happened. auth: credentials, mfa, sso, locked, password_change, backoff (refused locally within 15 minutes of a failed sign-in), session_expired, unknown. instance: hibernating, maintenance, no_access, elevation, unknown."
+    },
     "message": {
       "type": "string"
     },
     "cause": {
       "$ref": "#/$defs/cause"
+    },
+    "hint": {
+      "type": "string",
+      "description": "A plain next step for the reason."
+    },
+    "excerpt": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "Only with reason unknown: the start of the unrecognised page as plain text, tokens and cookies redacted."
     },
     "instance": {
       "type": "string"

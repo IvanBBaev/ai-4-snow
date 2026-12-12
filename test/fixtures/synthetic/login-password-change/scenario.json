@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: The login redirects to the forced password change page.",
+  "run": {
+    "argv": [
+      "probe"
+    ]
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "auth",
+      "reason": "password_change"
+    }
+  }
+}

@@ -114,3 +114,155 @@ export function parseScriptResponse(html: string): PageOutput | null {
   if (failure) result.platformError = failure;
   return result;
 }
+
+// ---------------------------------------------------------------------------
+// Login and form classification (C3, ARCH-01, ARCH-02, QA-06). The instance answers a
+// failed sign-in or a refused form with a page, not an error code; these readers name it.
+// Every marker is provisional until B-219 checks it against a live instance.
+
+/** Why the sign-in failed: the user, the password or the login method must change. */
+export type AuthReason = "credentials" | "mfa" | "sso" | "locked" | "password_change" | "unknown";
+/** Why the instance did not serve the form although the sign-in may have worked. */
+export type InstanceReason = "hibernating" | "maintenance" | "no_access" | "elevation" | "unknown";
+
+export type PageVerdict = { failure: "auth"; reason: AuthReason } | { failure: "instance"; reason: InstanceReason };
+
+/** One answer of the instance, as the session reads it. */
+export interface PageAnswer {
+  status: number;
+  location: string;
+  text: string;
+}
+
+/** The developer portal a hibernating PDI redirects to. */
+// provisional: verify in B-219
+export const HIBERNATING_HOST = /(^|\.)developer\.servicenow\.com$/i;
+// provisional: verify in B-219
+export const HIBERNATING_MARKER = /\b(instance|it) (is|has been) hibernat|\bhibernating\b|\bwake (up )?(your|the) instance\b/i;
+// provisional: verify in B-219
+export const MAINTENANCE_MARKER = /\b(undergoing|under|scheduled|for) maintenance\b|\btemporarily unavailable\b|\binstance is (currently )?unavailable\b/i;
+/** The MFA challenge and enrolment pages. */
+// provisional: verify in B-219
+export const MFA_PAGE = /\b(validate_multifactor_auth_code|multifactor_auth_setup|mfa_enrol\w*|mfa_setup)\.do\b/i;
+/** A redirect into single sign-on, or an auto-posted SAML request. */
+// provisional: verify in B-219
+export const SSO_LOCATION = /\b(login_with_sso|external_login_page|saml_redirector)\.do\b|\/saml2?\b|\/sso\b|\/oauth2?\/authorize\b/i;
+// provisional: verify in B-219
+export const SSO_MARKER = /\bname\s*=\s*["']SAMLRequest["']/i;
+// provisional: verify in B-219
+export const LOCKED_MARKER = /\b(user|account) (is |has been )?locked( out)?\b|\blocked out\b/i;
+// provisional: verify in B-219
+export const PASSWORD_CHANGE_MARKER = /\b(change_password|password_change|sys_user_change_password)\.do\b|\bpassword (has )?expired\b|\bmust change (your )?password\b/i;
+/** Scripts - Background behind an elevated role (e.g. security_admin) that is not active at login. */
+// provisional: verify in B-219
+export const ELEVATION_MARKER = /\belevat(e|ed|ion) (of )?(roles?|privileges?)\b|\brequires? (an )?elevated role\b/i;
+/** The form refused to a signed-in user without the role glide.script_processor.admin names. */
+// provisional: verify in B-219
+export const NO_ACCESS_MARKER = /\bsecurity restricted\b|\bsecurity constraints prevent access\b|\bnot authori[sz]ed to (view|access)\b|\byou do not have (the )?(permission|access|rights?)\b|\binsufficient (rights|privileges)\b/i;
+// provisional: verify in B-219
+export const LOGIN_LOCATION = /(^|\/)login\.do\b/i;
+
+/** Longest excerpt of an unrecognised page that the output carries. */
+export const EXCERPT_LENGTH = 200;
+
+function locationHost(location: string, instanceHost: string): string {
+  try {
+    return new URL(location, `https://${instanceHost}/`).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/** A verdict from where the answer redirects to, or null when the location says nothing. */
+function classifyLocation(location: string, instanceHost: string): PageVerdict | null {
+  if (!location) return null;
+  const host = locationHost(location, instanceHost);
+  if (HIBERNATING_HOST.test(host)) return { failure: "instance", reason: "hibernating" };
+  if (LOGIN_LOCATION.test(location) && host === instanceHost.toLowerCase()) return { failure: "auth", reason: "credentials" };
+  if (MFA_PAGE.test(location)) return { failure: "auth", reason: "mfa" };
+  if (PASSWORD_CHANGE_MARKER.test(location)) return { failure: "auth", reason: "password_change" };
+  if (SSO_LOCATION.test(location) || (host && host !== instanceHost.toLowerCase())) return { failure: "auth", reason: "sso" };
+  return null;
+}
+
+/** Body markers that name a sign-in problem, checked on the login answer and on the form answer. */
+function classifyAuthBody(text: string): PageVerdict | null {
+  if (MFA_PAGE.test(text)) return { failure: "auth", reason: "mfa" };
+  if (SSO_MARKER.test(text)) return { failure: "auth", reason: "sso" };
+  if (PASSWORD_CHANGE_MARKER.test(text)) return { failure: "auth", reason: "password_change" };
+  if (LOCKED_MARKER.test(text)) return { failure: "auth", reason: "locked" };
+  return null;
+}
+
+/** A server error, named by its page: hibernating, maintenance, or unknown. */
+function classifyServerError(answer: PageAnswer): PageVerdict | null {
+  if (answer.status < 500) return null;
+  if (HIBERNATING_MARKER.test(answer.text)) return { failure: "instance", reason: "hibernating" };
+  if (answer.status === 503 || MAINTENANCE_MARKER.test(answer.text)) return { failure: "instance", reason: "maintenance" };
+  return { failure: "instance", reason: "unknown" };
+}
+
+/**
+ * Reads the answer to the login POST. Null means "go on and open the form": a redirect
+ * into the UI, or a page the form request settles (the login page again is decided there).
+ * Body markers count only on a failed status or on a sign-in page, because a signed-in
+ * UI page may mention MFA, locks or maintenance in its menus and banners.
+ */
+export function classifyLoginAnswer(answer: PageAnswer, instanceHost: string): PageVerdict | null {
+  const serverError = classifyServerError(answer);
+  if (serverError) return serverError;
+  const redirected = classifyLocation(answer.location, instanceHost);
+  if (redirected && redirected.reason !== "credentials") return redirected;
+  if (answer.status === 401 || answer.status === 403) return classifyAuthBody(answer.text) ?? { failure: "auth", reason: "credentials" };
+  if (answer.status >= 400) return classifyAuthBody(answer.text) ?? { failure: "auth", reason: "unknown" };
+  if (isLoginPage(answer.text) || SSO_MARKER.test(answer.text) || MFA_PAGE.test(answer.text)) return classifyAuthBody(answer.text);
+  return null;
+}
+
+/**
+ * Names why sys.scripts.do did not render the form (no CSRF token). `login` is the answer
+ * to the login POST: when the form request lands on the login page, its markers
+ * (lock, MFA, password change) tell the reason apart from a wrong password.
+ */
+export function classifyFormAnswer(answer: PageAnswer, instanceHost: string, login?: PageAnswer): PageVerdict {
+  const serverError = classifyServerError(answer);
+  if (serverError) return serverError;
+  const fromLogin = login ? classifyAuthBody(login.text) : null;
+  const redirected = classifyLocation(answer.location, instanceHost);
+  if (redirected) return redirected.reason === "credentials" ? (fromLogin ?? redirected) : redirected;
+  const fromBody = classifyAuthBody(answer.text);
+  if (fromBody) return fromBody;
+  if (isLoginPage(answer.text)) return fromLogin ?? { failure: "auth", reason: "credentials" };
+  if (ELEVATION_MARKER.test(answer.text)) return { failure: "instance", reason: "elevation" };
+  if (answer.status === 401) return { failure: "auth", reason: "credentials" };
+  if (answer.status === 403 || NO_ACCESS_MARKER.test(answer.text)) return { failure: "instance", reason: "no_access" };
+  if (HIBERNATING_MARKER.test(answer.text)) return { failure: "instance", reason: "hibernating" };
+  if (MAINTENANCE_MARKER.test(answer.text)) return { failure: "instance", reason: "maintenance" };
+  // A signed-in user sent elsewhere inside the instance: the form is not theirs to open.
+  if (answer.status >= 300 && answer.status < 400 && answer.location) return { failure: "instance", reason: "no_access" };
+  return { failure: "auth", reason: "unknown" };
+}
+
+const SECRET_PAIR = /\b(JSESSIONID|glide_[a-z_]+|BIGipServer[\w.-]*|sysparm_ck|g_ck|[\w-]*(token|session|password|passwd|secret|cookie)[\w-]*)(\s*[=:]\s*)(["']?)[^\s"';&<>,]+/gi;
+const LONG_TOKEN = /[A-Za-z0-9+/_.-]{20,}={0,2}/g;
+
+/**
+ * A plain-text excerpt of an unrecognised page, at most EXCERPT_LENGTH characters:
+ * scripts, styles, tags and attribute values (hidden inputs, cookies in markup) are
+ * dropped, and anything shaped like a token or a cookie value is redacted.
+ */
+export function pageExcerpt(html: string, max = EXCERPT_LENGTH): string {
+  const text = decodeHtmlEntities(
+    html
+      .slice(0, 65_536)
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<(script|style|noscript|template)\b[\s\S]*?(<\/\1\s*>|$)/gi, " ")
+      .replace(/<[^>]*>?/g, " "),
+  )
+    .replace(SECRET_PAIR, "$1$3$4[redacted]")
+    .replace(LONG_TOKEN, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+}

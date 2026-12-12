@@ -62,7 +62,7 @@ SN_PROTECTED=false
 
 ### Where files live
 
-| | Config (profiles, default) | Data (knowledge, history, spill files) |
+| | Config (profiles, default) | Data (knowledge, history, spill files, auth backoff) |
 |---|---|---|
 | macOS, Linux | `$XDG_CONFIG_HOME/ai-4-snow` or `~/.config/ai-4-snow` | `$XDG_DATA_HOME/ai-4-snow` or `~/.local/share/ai-4-snow` |
 | Windows | `%LOCALAPPDATA%\ai-4-snow\config` | `%LOCALAPPDATA%\ai-4-snow\data` |
@@ -75,8 +75,41 @@ to the new folders. It never overwrites and can be run again. `instances` and `r
 profile is readable by other users (POSIX: folder 0700, files 0600; Windows: no Everyone/Users
 read in the ACL, checked with `icacls`).
 
-Requirements on the instance side: a **local login** (not SSO-only, no MFA) of a user
-with the **admin** role — the same as using Scripts - Background in the browser.
+Requirements on the instance side: see [Authentication](#authentication).
+
+## Authentication
+
+ai-4-snow signs in through `login.do` like a browser, so it needs a **local login** (user name
+and password; not SSO-only, no MFA prompt) of a user holding the role that the system property
+`glide.script_processor.admin` names (default `background_script_admin`; older instances use
+`admin`). It is the same access as using Scripts - Background in the browser.
+
+When the sign-in or the form fails, `run`, `probe` and `discover` exit 2 with `ran: "no"`, a
+`reason` and a `hint` with the next step:
+
+| `failure` | `reason` | What the instance showed |
+|---|---|---|
+| `auth` | `credentials` | the login page again: wrong user name or password |
+| `auth` | `mfa` | an MFA challenge or enrolment page: MFA is enforced for this user (use an account in the platform's MFA exemption group, a decision for the instance's security owner) |
+| `auth` | `sso` | a redirect to single sign-on: the instance needs a local login for this user |
+| `auth` | `locked` | the account is locked |
+| `auth` | `password_change` | the password expired and must be changed in the browser first |
+| `auth` | `unknown` | a page ai-4-snow does not recognise; `excerpt` holds its first 200 characters as plain text, with tokens and cookies redacted |
+| `auth` | `session_expired` | the session ended between opening the form and posting the script |
+| `auth` | `backoff` | nothing was sent: a sign-in to this instance failed less than 15 minutes ago |
+| `instance` | `hibernating` | the developer instance is asleep; wake it on the developer portal |
+| `instance` | `maintenance` | the instance is down, restarting or being upgraded (HTTP 503) |
+| `instance` | `no_access` | the user is signed in but may not open Scripts - Background (role from `glide.script_processor.admin`) |
+| `instance` | `elevation` | Scripts - Background needs an elevated role, which ai-4-snow cannot elevate to |
+| `instance` | `unknown` | an unrecognised server error page (with `excerpt`) |
+
+The page markers are provisional until they are checked against live instances (B-219).
+
+**Auth backoff.** After an `auth` failure ai-4-snow writes
+`<data folder>/state/<instance>/auth-fail.json` (time and reason, never credentials). For 15
+minutes, every `run`, `probe` and `discover` on that instance is refused locally with
+`reason: "backoff"` and sends nothing, so an agent that retries cannot lock the account. Fix the
+cause, then pass `--retry-auth` to sign in at once; a successful sign-in clears the record.
 
 ## Run
 
@@ -118,6 +151,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | `--raw` | Post the script as written (no wrapper) |
 | `--timeout <seconds>` | Default 110; accepted range 1–290 |
 | `--allow-protected` | Required for protected instances |
+| `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
@@ -127,7 +161,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 |---|---|
 | 0 | ok |
 | 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1 |
-| 2 | the script did not run, proven before execution (auth, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
+| 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
 | 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, unknown instance) |
@@ -167,8 +201,8 @@ the Markdown views `kb table` / `kb search`. Each document starts with `"v": 1` 
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
 `kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
-failure, reason, message, cause, instance, ran, returned, result, error, logs, warnings,
-knowledge, hints, durationMs`. In `run`, `returned` tells "returned nothing"
+failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, error, logs,
+warnings, knowledge, hints, durationMs`. In `run`, `returned` tells "returned nothing"
 (`false`, no `result`) from "returned null" (`true`, `"result": null`).
 When a network error is behind a failure, `run`, `probe` and `discover` add
 `cause: {code, hint}`, e.g. `SELF_SIGNED_CERT_IN_CHAIN` with a hint to set

@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/login.do",
+    "form": {
+      "user_name": "fixture.user",
+      "user_password": "FIXTURE_PASSWORD",
+      "sys_action": "sysverb_login",
+      "sysparm_login_url": "welcome.do"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><head><title>Instance hibernating</title></head><body>\n<h1>Your instance is hibernating</h1>\n<p>Sign in to the developer portal to wake up your instance.</p>\n</body></html>\n"
+  }
+}

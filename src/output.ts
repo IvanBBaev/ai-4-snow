@@ -9,7 +9,7 @@ import type { ErrorEnvelope } from "./errors.js";
 import type { InstanceIdentity } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
 import type { ScriptError } from "./protocol.js";
-import type { Ran } from "./runner.js";
+import type { FailureDetail, Ran } from "./runner.js";
 
 export const OUTPUT_VERSION = 1;
 
@@ -27,7 +27,7 @@ export interface VerboseFields {
   historyFile?: string;
 }
 
-export interface RunOutput extends VerboseFields {
+export interface RunOutput extends VerboseFields, FailureDetail {
   v: 1;
   command: "run";
   ok: boolean;
@@ -123,7 +123,7 @@ export function preview(value: unknown, depth = 3): unknown {
   return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, MAX_SHAPE_KEYS).map(([key, item]) => [key, preview(item, depth - 1)]));
 }
 
-export interface ProbeOutput extends VerboseFields {
+export interface ProbeOutput extends VerboseFields, FailureDetail {
   v: 1;
   command: "probe";
   ok: boolean;
@@ -139,7 +139,7 @@ export interface ProbeOutput extends VerboseFields {
   durationMs: number;
 }
 
-export interface DiscoverOutput extends VerboseFields {
+export interface DiscoverOutput extends VerboseFields, FailureDetail {
   v: 1;
   command: "discover";
   ok: boolean;
@@ -215,7 +215,7 @@ export type Output = RunOutput | RunSummaryOutput | MigrateOutput | ProbeOutput 
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error",
+  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error",
   "platformError", "logs", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

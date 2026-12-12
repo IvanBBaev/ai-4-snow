@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: The login works, but the form needs an elevated role that is not active.",
+  "run": {
+    "argv": [
+      "discover"
+    ]
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "instance",
+      "reason": "elevation"
+    }
+  }
+}

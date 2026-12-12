@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: The login answers 503 with a maintenance page.",
+  "run": {
+    "argv": [
+      "run",
+      "--no-history"
+    ],
+    "stdin": "return 1;"
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "instance",
+      "reason": "maintenance"
+    }
+  }
+}

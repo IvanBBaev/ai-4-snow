@@ -1,0 +1,20 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: A hibernating developer instance answers every page with the wake-up page.",
+  "run": {
+    "argv": [
+      "probe"
+    ]
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "instance",
+      "reason": "hibernating"
+    }
+  }
+}

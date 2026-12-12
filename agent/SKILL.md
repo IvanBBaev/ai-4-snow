@@ -135,7 +135,7 @@ A run whose JSON exceeds 16 KB prints only a summary (`truncated: true`, `out`, 
 |---|---|---|---|
 | 0 | — | `yes` | Use `result` / `logs` |
 | 1 | `script` | `yes` | Threw (`error`) or did not compile (`error.kind: "compile"`): fix the script; max 3 runs in total |
-| 2 | `auth` / `csrf` / `transport` / `timeout` / `interrupted` / `extract` | `no` | Did not run: report `message`, do not loop; on `auth` tell the user |
+| 2 | `auth` / `instance` / `csrf` / `transport` / `timeout` / `interrupted` / `extract` | `no` | Did not run: report `message`, do not loop; on `auth` / `instance` tell the user `reason` and `hint` |
 | 3 | `protected` | `no` | Not sent: hard rule 2 |
 | 4 | `unknown` / `timeout` / `interrupted` | `unknown` | Sent, no result; it may have run partially: never re-run a write, check its effects first |
 | 64 | `usage` / `input` / `config` / `knowledge` | `no` | Fix the command; `message` / `hint` say how |
@@ -143,6 +143,12 @@ A run whose JSON exceeds 16 KB prints only a summary (`truncated: true`, `out`, 
 
 A network failure carries `cause: {code, hint}` (TLS certificate, DNS, refused connection,
 proxy). Report the `hint` to the user; retrying does not fix it.
+
+`auth` and `instance` failures carry a `reason` (`credentials`, `mfa`, `sso`, `locked`,
+`password_change`, `hibernating`, `maintenance`, `no_access`, `elevation`, `unknown`, …) and a
+`hint`. Report both to the user and stop: never retry a failed sign-in, because repeated
+failures can lock the account. `reason: "backoff"` means a sign-in failed less than 15 minutes
+ago and nothing was sent; only the user decides when to sign in again.
 
 Every `run` output says whether the script ran: `ran` is `"yes"`, `"no"` or `"unknown"`.
 **On `ran: "unknown"` never re-run a write; check its effects first** (query the records it

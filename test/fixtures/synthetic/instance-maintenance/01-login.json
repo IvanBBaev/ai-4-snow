@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/login.do",
+    "form": {
+      "user_name": "fixture.user",
+      "user_password": "FIXTURE_PASSWORD",
+      "sys_action": "sysverb_login",
+      "sysparm_login_url": "welcome.do"
+    }
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><head><title>Unavailable</title></head><body>\n<h1>This instance is undergoing maintenance</h1>\n<p>Please try again later.</p>\n</body></html>\n"
+  }
+}

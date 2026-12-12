@@ -15,7 +15,8 @@
     "exit": 2,
     "json": {
       "ok": false,
-      "failure": "auth"
+      "failure": "auth",
+      "reason": "credentials"
     }
   }
 }

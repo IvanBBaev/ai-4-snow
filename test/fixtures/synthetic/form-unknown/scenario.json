@@ -1,0 +1,21 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: The form request answers a page ai-4-snow does not recognise; the output carries a sanitised excerpt.",
+  "run": {
+    "argv": [
+      "probe"
+    ]
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "auth",
+      "reason": "unknown",
+      "excerpt": "Hello Welcome & good morning An unexpected page."
+    }
+  }
+}

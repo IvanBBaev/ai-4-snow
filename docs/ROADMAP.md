@@ -127,7 +127,7 @@ How the table works:
 | B-302 | Host binding, instance tag line, code-point ordering | W3 | B-301, B-214 | done e268cf4 | [spec](BACKLOG.md#b-302--host-binding-instance-tag-line-code-point-ordering) |
 | B-303 | Re-key knowledge by instance key, with migration | W3 | OD-08, B-302 | todo | [spec](BACKLOG.md#b-303--re-key-knowledge-by-instance-key-with-migration) |
 | B-304 | Default-instance policy | W3 | OD-09, B-302 | todo | [spec](BACKLOG.md#b-304--default-instance-policy) |
-| B-305 | Meta v2: identity, domain separation detection, build_id, `run --kb` | W3 | B-301, B-015, B-107 | todo | [spec](BACKLOG.md#b-305--meta-v2-identity-domain-separation-detection-build_id-run---kb) |
+| B-305 | Meta v2: identity, domain separation detection, build_id, `run --kb` | W3 | B-301, B-015, B-107 | done 88203e2 | [spec](BACKLOG.md#b-305--meta-v2-identity-domain-separation-detection-build_id-run---kb) |
 | B-306 | `kb grep` | W3 | B-302 | done eb0810b | [spec](BACKLOG.md#b-306--kb-grep) |
 | B-307 | Two-instance isolation fixtures and tests | W3 | B-302, B-305, B-306 | todo | [spec](BACKLOG.md#b-307--two-instance-isolation-fixtures-and-tests) |
 | B-308 | Streaming discovery, keyset paging, resumable | W3 | B-107 | todo | [spec](BACKLOG.md#b-308--streaming-discovery-keyset-paging-resumable) |

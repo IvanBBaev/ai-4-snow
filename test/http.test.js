@@ -41,9 +41,9 @@ test("headers slower than the built-in 300 s cap would allow still arrive within
   const { key, cert } = tlsMaterial();
   const port = await listen(https.createServer({ key, cert }, (_req, res) => setTimeout(() => res.end("late but fine"), 400)));
   const transport = createTransport({ env: {}, ca: cert });
-  const ok = await transport(`https://localhost:${port}/x`, { [REQUEST_TIMEOUT]: 2000 });
+  const ok = await transport(`https://127.0.0.1:${port}/x`, { [REQUEST_TIMEOUT]: 2000 });
   assert.equal(await ok.text(), "late but fine");
-  await assert.rejects(transport(`https://localhost:${port}/x`, { [REQUEST_TIMEOUT]: 100 }), (error) => error.cause?.code === "UND_ERR_HEADERS_TIMEOUT");
+  await assert.rejects(transport(`https://127.0.0.1:${port}/x`, { [REQUEST_TIMEOUT]: 100 }), (error) => error.cause?.code === "UND_ERR_HEADERS_TIMEOUT");
 });
 
 test("a body that stalls fails with the body timeout code", { skip }, async () => {
@@ -51,7 +51,7 @@ test("a body that stalls fails with the body timeout code", { skip }, async () =
   const port = await listen(https.createServer({ key, cert }, (_req, res) => {
     res.write("start");
   }));
-  await assert.rejects(createTransport({ env: {}, ca: cert })(`https://localhost:${port}/`, { [REQUEST_TIMEOUT]: 150 }), (error) => error.cause?.code === "UND_ERR_BODY_TIMEOUT");
+  await assert.rejects(createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { [REQUEST_TIMEOUT]: 150 }), (error) => error.cause?.code === "UND_ERR_BODY_TIMEOUT");
 });
 
 test("a whole run works over the transport: cookies, form, POST, logout", { skip }, async () => {
@@ -76,7 +76,7 @@ test("a whole run works over the transport: cookies, form, POST, logout", { skip
     });
   }));
   nonceAnswer = scriptResult({ n: 7 });
-  const profile = { name: "dev", baseUrl: `https://localhost:${port}`, user: "admin", password: "pw", protected: false, file: "" };
+  const profile = { name: "dev", baseUrl: `https://127.0.0.1:${port}`, user: "admin", password: "pw", protected: false, file: "" };
   const result = await runScript(profile, "return {n: 7};", { fetchImpl: createTransport({ env: {}, ca: cert }) });
   assert.equal(result.ok, true, result.message);
   assert.deepEqual(result.result, { n: 7 });
@@ -87,7 +87,7 @@ test("a whole run works over the transport: cookies, form, POST, logout", { skip
 test("an untrusted certificate is a transport failure with the cause code", { skip }, async () => {
   const { key, cert } = tlsMaterial();
   const port = await listen(https.createServer({ key, cert }, (_req, res) => res.end("x")));
-  await assert.rejects(createTransport({ env: {} })(`https://localhost:${port}/`), (error) => /SELF_SIGNED|UNABLE_TO_VERIFY|CERT/.test(error.cause?.code ?? ""));
+  await assert.rejects(createTransport({ env: {} })(`https://127.0.0.1:${port}/`), (error) => /SELF_SIGNED|UNABLE_TO_VERIFY|CERT/.test(error.cause?.code ?? ""));
 });
 
 test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", { skip }, async () => {
@@ -107,10 +107,10 @@ test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", { skip }, asyn
   });
   const proxyPort = await listen(proxy);
   const env = { HTTPS_PROXY: `http://user:s%40cret@127.0.0.1:${proxyPort}` };
-  const viaProxy = await createTransport({ env, ca: cert })(`https://localhost:${target}/`);
+  const viaProxy = await createTransport({ env, ca: cert })(`https://127.0.0.1:${target}/`);
   assert.equal(await viaProxy.text(), "through");
-  assert.deepEqual(tunnels, [{ target: `localhost:${target}`, auth: `Basic ${Buffer.from("user:s@cret").toString("base64")}` }]);
-  const direct = await createTransport({ env: { ...env, NO_PROXY: "localhost" }, ca: cert })(`https://localhost:${target}/`);
+  assert.deepEqual(tunnels, [{ target: `127.0.0.1:${target}`, auth: `Basic ${Buffer.from("user:s@cret").toString("base64")}` }]);
+  const direct = await createTransport({ env: { ...env, NO_PROXY: "127.0.0.1" }, ca: cert })(`https://127.0.0.1:${target}/`);
   assert.equal(await direct.text(), "through");
   assert.equal(tunnels.length, 1, "NO_PROXY went direct");
 });

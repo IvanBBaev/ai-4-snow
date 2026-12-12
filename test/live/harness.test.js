@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { scanFixtureTree } from "../support/fixture-guard.mjs";
 import { fakeFetch, nonceOf } from "../support/fake-fetch.mjs";
 import { loadScenario } from "../support/replay.mjs";
@@ -87,7 +87,9 @@ test("an unknown or broken profile, pull-request runs and a record dir inside th
 /** Runs test/live/live.test.js in a child `node --test` (no network either way). */
 function runLiveFile(env, { enable }) {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AI4SNOW_") && key !== "NODE_TEST_CONTEXT"));
-  const args = ["--import", path.join(REPO_ROOT, "test", "support", "no-network.mjs"), ...(enable ? ["--import", path.join(here, "enable.mjs")] : [])];
+  // --import takes a URL: a bare Windows path (D:\…) is read as a URL scheme.
+  const preload = (file) => ["--import", pathToFileURL(file).href];
+  const args = [...preload(path.join(REPO_ROOT, "test", "support", "no-network.mjs")), ...(enable ? preload(path.join(here, "enable.mjs")) : [])];
   const child = spawnSync(process.execPath, [...args, "--test", "--test-reporter=tap", path.join(here, "live.test.js")], { cwd: REPO_ROOT, env: { ...clean, ...env }, encoding: "utf8" });
   const count = (name) => Number(child.stdout.match(new RegExp(`^# ${name} (\\d+)$`, "m"))?.[1]);
   return { status: child.status, out: child.stdout, pass: count("pass"), fail: count("fail"), skipped: count("skipped") };

@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { goldenFiles } from "../support/server-scripts.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -17,7 +17,7 @@ if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   console.log(`${Object.keys(files).length} golden files written to ${path.relative(process.cwd(), dir) || "."}`);
   const analyzer = spawnSync(
     process.execPath,
-    ["--import", path.join(dir, "../support/no-network.mjs"), "--test", "--test-reporter=dot", path.join(dir, "../analyzer/golden.test.js")],
+    ["--import", pathToFileURL(path.join(dir, "../support/no-network.mjs")).href, "--test", "--test-reporter=dot", path.join(dir, "../analyzer/golden.test.js")],
     { env: { ...process.env, UPDATE_GOLDEN: "1" }, stdio: "inherit" },
   );
   if (analyzer.status !== 0) process.exit(analyzer.status ?? 1);

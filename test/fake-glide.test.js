@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DATASETS } from "../build/knowledge/extract.js";
+import { discover } from "../build/knowledge/discover.js";
+import { readTsv } from "../build/knowledge/store.js";
 import { parseOutput, wrapScript } from "../build/protocol.js";
 import { createRuntime, DEFAULT_SEED_FILE, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -267,6 +270,23 @@ test("discover builds the knowledge from the fake instance, and kb answers from 
   for (const field of ["customer", "requested_by", "approved_by"]) assert.match(table.stdout, new RegExp(`${field}\\b[^\\n]*sys_user`));
   const search = await cli(["kb", "search", "Work Order", "-i", "dev"]);
   assert.match(search.stdout, /x_acme_fsm_job/);
+});
+
+test("keyset paging over the fake Glide runtime reads every row once, in small pages as in one", async () => {
+  const runtime = createRuntime();
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+  const profile = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
+  const counts = async (pageSize) => {
+    const home = tempDir("ai4snow-fake-glide-kb-");
+    const result = await discover(profile, { fetchImpl: fake.fetchImpl, home, datasets: DATASETS.map((spec) => ({ ...spec, pageSize })) });
+    assert.equal(result.ok, true, result.message);
+    const fields = readTsv("dev", "fields", home).map((f) => `${f.table}.${f.field}`);
+    assert.equal(new Set(fields).size, fields.length, "no field twice");
+    return result.meta.counts;
+  };
+  const whole = await counts(10_000);
+  assert.ok(whole.fields > 50, JSON.stringify(whole));
+  assert.deepEqual(await counts(7), whole);
 });
 
 test("the seed carries the injection record as the newest incident and passes the fixture guard", () => {

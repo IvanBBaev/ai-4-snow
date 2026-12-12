@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { plausible } from "./support/knowledge.mjs";
+import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, checkInfo } from "../build/knowledge/extract.js";
 import { IDENTITY_FILE, releaseOf } from "../build/knowledge/identity.js";
@@ -167,9 +167,9 @@ test("discover records the info script's answer in meta v2 and reports buildId a
     scriptsBackground((call) => {
       const script = call.body.get("script");
       if (script.includes("instance_name")) return scriptResult({ ...INFO, domainSeparated: false })(call);
-      const spec = DATASETS.find((d) => d.table === script.match(/var T = "([^"]+)"/)[1]);
+      const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
       const rows = extracted.datasets[spec.file];
-      return scriptResult(rows ? { rows, count: rows.length } : { missing: true, rows: [] })(call);
+      return scriptResult(rows ? keysetPage(rows, script) : { missing: true, rows: [] })(call);
     }),
   );
   const { exit, json } = await runCli(["discover", "-i", "dev"], { env: env(), fetchImpl: instance.fetchImpl });

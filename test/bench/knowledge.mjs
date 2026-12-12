@@ -4,7 +4,7 @@
 // docs/analysis/06-operations-and-quality.md §6 are recorded next to them and are not
 // enforced until B-602 (SQLite index); the exit code is 0 whatever the numbers are.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,13 +25,18 @@ const scale = Number(values.scale);
 const runs = Math.max(1, Number(values.runs));
 const instance = "synthetic";
 const home = path.resolve(values.dir, `run-${process.pid}`);
+const { dataHome, instancesDir } = await import(path.join(root, "build", "config.js"));
+const { HOST } = await import(path.join(root, "scripts", "gen-snapshot.mjs"));
+// AI4SNOW_HOME is the config root; the knowledge lives in its data folder (B-104).
+const env = { AI4SNOW_HOME: home };
+const data = dataHome(env);
 
 const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300 };
 const TABLES = ["incident", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const TERMS = ["status", "acme"];
 
 function op(...args) {
-  const child = spawnSync(process.execPath, [path.join(root, "test", "bench", "op.mjs"), home, instance, String(runs), ...args.map(String)], { encoding: "utf8", maxBuffer: 1 << 24 });
+  const child = spawnSync(process.execPath, [path.join(root, "test", "bench", "op.mjs"), data, instance, String(runs), ...args.map(String)], { encoding: "utf8", maxBuffer: 1 << 24 });
   if (child.status !== 0) throw new Error(`bench op ${args.join(" ")} failed:\n${child.stderr}`);
   return JSON.parse(child.stdout);
 }
@@ -40,7 +45,7 @@ function cli(...args) {
   const times = [];
   for (let i = 0; i < runs; i++) {
     const started = performance.now();
-    const child = spawnSync(process.execPath, [path.join(root, "build", "bin.js"), ...args, "-i", instance], { encoding: "utf8", maxBuffer: 1 << 24, env: { ...process.env, AI4SNOW_HOME: home } });
+    const child = spawnSync(process.execPath, [path.join(root, "build", "bin.js"), ...args, "-i", instance], { encoding: "utf8", maxBuffer: 1 << 24, env: { ...process.env, ...env } });
     times.push(performance.now() - started);
     if (child.status !== 0) throw new Error(`ai-4-snow ${args.join(" ")} exited ${child.status}:\n${child.stdout}${child.stderr}`);
   }
@@ -63,8 +68,17 @@ function dirBytes(dir) {
   return bytes;
 }
 
+/** `kb` reads the profile and refuses knowledge of another host (B-302): a profile for the snapshot's host. */
+function writeProfile() {
+  const dir = instancesDir(env);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Never signed in to: kb reads local files only; the host is a reserved .invalid name.
+  writeFileSync(path.join(dir, `${instance}.env`), `SN_INSTANCE=${HOST}\nSN_USER=bench\nSN_PASSWORD=unused\nSN_PROTECTED=false\nSN_CUSTOM_DOMAIN=true\n`, { mode: 0o600 });
+}
+
 mkdirSync(home, { recursive: true });
 try {
+  writeProfile();
   const results = {};
   const written = op("write", seed, scale);
   results.generate = stats(written.generateMs);
@@ -89,7 +103,7 @@ try {
       {
         v: 1,
         command: "bench",
-        snapshot: { seed, scale, counts: written.counts, bytes: dirBytes(path.join(home, "knowledge", instance)) },
+        snapshot: { seed, scale, counts: written.counts, bytes: dirBytes(path.join(data, "knowledge", instance)) },
         env: { node: process.version, platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model ?? "", cpus: os.cpus().length },
         budgets: { ...BUDGETS, enforced: false, until: "B-602", source: "docs/analysis/06-operations-and-quality.md §6 (with index.db)" },
         peakRssMb,

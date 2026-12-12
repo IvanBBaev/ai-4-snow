@@ -10,7 +10,7 @@ import { DATASETS } from "../../build/knowledge/extract.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
-import { plausible } from "../support/knowledge.mjs";
+import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "build", "bin.js");
@@ -38,10 +38,8 @@ function discoverable() {
     scriptsBackground((call) => {
       const script = call.body.get("script");
       if (script.includes("instance_name")) return scriptResult(KNOWLEDGE.info)(call);
-      const spec = DATASETS.find((d) => d.table === script.match(/var T = "([^"]+)"/)[1]);
-      const [from, to] = script.match(/chooseWindow\((\d+), (\d+)\)/).slice(1).map(Number);
-      const rows = KNOWLEDGE.datasets[spec.file] ?? [];
-      return scriptResult({ rows: rows.slice(from, to), ...(from === 0 ? { count: rows.length } : {}) })(call);
+      const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
+      return scriptResult(keysetPage(KNOWLEDGE.datasets[spec.file] ?? [], script))(call);
     }),
   );
 }

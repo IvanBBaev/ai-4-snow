@@ -101,7 +101,7 @@ How the table works:
 | B-204 | Effect catalogue, globals and data files | W2 | B-203 | done 0fc6074 | [spec](BACKLOG.md#b-204--effect-catalogue-globals-and-data-files) |
 | B-205 | Policy engine: tiers, flags, decision | W2 | B-202 | done 2a33437 | [spec](BACKLOG.md#b-205--policy-engine-tiers-flags-decision) |
 | B-206 | ES rules | W2 | B-203, B-204 | todo | [spec](BACKLOG.md#b-206--es-rules) |
-| B-207 | Safety rules, tier W | W2 | B-204, B-205 | todo | [spec](BACKLOG.md#b-207--safety-rules-tier-w) |
+| B-207 | Safety rules, tier W | W2 | B-204, B-205 | done 918d7aa | [spec](BACKLOG.md#b-207--safety-rules-tier-w) |
 | B-208 | Dangerous tier X, dynamic access, bypass suite | W2 | B-207 | todo | [spec](BACKLOG.md#b-208--dangerous-tier-x-dynamic-access-bypass-suite) |
 | B-209 | Fallback masked scanner | W2 | B-204 | todo | [spec](BACKLOG.md#b-209--fallback-masked-scanner) |
 | B-210 | Analyzer in the CLI: run gate, `check`, `--dry-run`, `--write` with rollback default | W2 | B-205, B-206, B-207, B-208, B-209, B-011, B-014 | todo | [spec](BACKLOG.md#b-210--analyzer-in-the-cli-run-gate-check---dry-run---write-with-rollback-default) |

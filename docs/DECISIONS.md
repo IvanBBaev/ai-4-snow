@@ -1,0 +1,316 @@
+# ai-4-snow — decisions log
+
+Committed record of the decisions that bind the design and the backlog. It replaces the
+local-only notes where decisions used to live (PRD-12). Design documents, the ROADMAP phase
+lists and the review reports are background; where they disagree with an entry here, this file
+wins.
+
+## How to use this log
+
+- **Stable IDs.** An entry keeps its ID for good. IDs are never reused or renumbered:
+  - `R-01`…`R-27` — lead resolutions from the 2026-12-12 senior review
+    ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
+  - `D1`…`D6` — the original owner decisions of
+    [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
+  - `OD-01`…`OD-14` — owner decisions; they get an entry only when Ivan decides them (until
+    then they are listed under [Open owner decisions](#open-owner-decisions)).
+  - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
+- **Status values:**
+  - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
+  - `pending OD-xx` — the lead proposal stands until the named owner decision is taken.
+  - `open` — not decided.
+  - `in effect` / `done` — already true in the repo.
+  - `superseded by <ID>` — kept for history; the newer entry applies.
+- **Appending.** Later items add their outcome here in the same commit as the change: B-105
+  (transport), B-112 (credential-store spike), B-221 (read-only matrix outcome) and every OD
+  answer. To change an entry, add a new entry and set the old one to `superseded by <ID>`.
+- **Entry shape:** title, status, decision, reason, source.
+
+---
+
+## Lead resolutions (senior review, 2026-12-12)
+
+### R-01 — Exit-code contract keyed to the agent's next action
+- **Status:** accepted (lead)
+- **Decision:** 0 ok · 1 the script ran and failed (fix, retry) · 2 did not run, proven before
+  execution (report; never "may have run") · 3 not sent: the script must change or the user
+  must decide (`blocked`, `protected`) · 4 outcome unknown: the POST was sent and no parseable
+  result came back (`unknown`, or `timeout` after the POST); never re-run a write · 64 usage,
+  config or input · 70 internal. Every exit prints one JSON document on stdout. Full table:
+  [BACKLOG → Shared contract](BACKLOG.md#shared-contract-from-r-01-implemented-by-b-002b-003b-005b-011b-210).
+- **Reason:** proposals used 3 and 64 for different things; an agent needs one code per next
+  action, and "unknown outcome" must never be reported as "did not run".
+- **Source:** SAN §2.1, CORE §2, ARCH-03, QA Q5, AGT-01.
+
+### R-02 — Human setup commands may prompt; agent-facing commands never do
+- **Status:** accepted (lead)
+- **Decision:** `login`, `logout --forget-password`, `approve` and `purge` are human setup
+  commands. On a non-TTY stdin they exit 64 with JSON, and they never appear in SKILL.md.
+- **Reason:** "no interactive prompts" is a rule for agent-facing commands. A TTY check is a
+  convention, not a security boundary (the Copilot terminal is a pty).
+- **Source:** CORE §3, SEC-R-03.
+
+### R-03 — Scoped runs refused until the scoped-wrapper design is proven
+- **Status:** accepted (lead); the B-219 spike needs OD-06
+- **Decision:** until B-220, `--scope` is refused for non-global scopes (B-016). B-219 spikes
+  "global wrapper, scoped body" via `GlideScopedEvaluator`. Fallback: `gs.info`, capped at
+  64 KB, reported as `persistedToSyslog:true`, never chunked into syslog. The replacer uses no
+  Java reflection.
+- **Reason:** `gs.print` is not available in scoped apps (C1), but `gs.info` persists results
+  into syslog (ARCH-07).
+- **Source:** C1, ARCH-07.
+
+### R-04 — Sandbox semantics and when `run` is auto-approvable
+- **Status:** accepted (lead) for the test plan and defaults; the enforcement mechanism is
+  pending OD-07 (after B-221)
+- **Decision:** the CORE §2 layer-2 test plan is replaced by the ARCH-06 two-sided matrix plus
+  the SEC-R-04 `snc_read_only` cases ("effect absent afterwards"). The sandbox is never the
+  default until the matrix passes. The analyzer stays an accident guard. `run` is
+  auto-approvable only when `readOnly:"server"`.
+- **Reason:** writes may be silently ignored rather than refused (ARCH-06), so "expect refusal"
+  tests prove nothing; a static analyzer cannot make `run` safe to auto-approve.
+- **Source:** ARCH-06, CORE §2, SAN §4.2, SEC-R-04.
+
+### R-05 — Discovery is opt-in
+- **Status:** accepted (lead)
+- **Decision:** `run` and `probe` never discover. Knowledge is built only by an explicit
+  `discover`. Their output says `knowledge.status:"missing"` with a hint that asks the user.
+- **Reason:** six reviews objected to the v0.1 discover-on-first-use behaviour (a long,
+  unasked-for load on the instance).
+- **Source:** v0.1 feature, ROADMAP checklist item 5, six role reviews.
+
+### R-06 — No session reuse in 1.0
+- **Status:** accepted (lead)
+- **Decision:** not in 1.0. Later, opt-in, never on protected profiles (B-801). The only
+  exception is the human MFA session of B-228, if OD-11 picks it.
+- **Reason:** a stored session is a bearer credential with admin rights until it expires.
+- **Source:** CORE §4, P1, S4, PRD-15, SEC-R-16, ENG-28.
+
+### R-07 — Storage locations per OS
+- **Status:** accepted (lead)
+- **Decision:** Windows: everything under `%LOCALAPPDATA%\ai-4-snow` (profiles hold credentials
+  until B-225; nothing should roam). Linux: XDG config, data and state. macOS:
+  `~/.config/ai-4-snow` for config, `~/.local/share/ai-4-snow` for data (settles KNW Q3). The
+  knowledge root never shares a parent with `instances/`. Legacy dirs are migrated by a human.
+- **Reason:** `%APPDATA%` roams, and credentials must not roam; the knowledge root must not
+  give readers of knowledge a path into the credential folder.
+- **Source:** ROADMAP 1.1, CORE §8, SEC-R-14, ENG-13, KNW Q3.
+
+### R-08 — Profiles are protected by default
+- **Status:** accepted (lead)
+- **Decision:** `add` creates protected profiles by default; `--unprotected` opts out; parsing
+  is fail-closed.
+- **Reason:** the safe state must not depend on remembering a flag.
+- **Source:** SEC-R-02, PRD-18, ARCH-10.
+
+### R-09 — Auto-approve recipe
+- **Status:** accepted (lead); the `run` row depends on OD-07
+- **Decision:** auto-approve only `kb`, `instances`, `guide`, `check` and `doctor --offline`.
+  `run`, `probe` and `discover` ask. Deny `add`, `use` and reads of `instances/`/`history/`.
+  `run` is auto-approved only for `readOnly:"server"` (after OD-07). `--force`, `--allow` and
+  `--write` count as write flags.
+- **Reason:** the ROADMAP 3.3 recipe auto-approved `probe` and `run` without `--write`, which
+  relies on an advisory read-only check.
+- **Source:** ROADMAP 3.3, T6.
+
+### R-10 — AST analyzer replaces the regex guard; vendored acorn accepted
+- **Status:** accepted (lead); the owner may veto before B-201
+- **Decision:** the analyzer supersedes the regex guard. Vendored acorn (MIT, committed under
+  `vendor/`, hash-pinned) keeps `dependencies` empty and is accepted.
+- **Reason:** a regex guard is easy to bypass and noisy; vendoring keeps the zero-runtime-deps
+  promise.
+- **Source:** CORE §2, ROADMAP 2.1, reviews/07.
+
+### R-11 — Per-run meta marker stays cheap
+- **Status:** accepted (lead)
+- **Decision:** per run, only cheap property reads (build tag, instance name/id, scope). The
+  dictionary fingerprint is computed once per `discover`.
+- **Reason:** a `MAX` over `sys_dictionary` on every run adds load for little gain.
+- **Source:** CORE §1, P7, KNW L2, ARCH-20.
+
+### R-12 — History stores metadata, not results, by default
+- **Status:** accepted (lead)
+- **Decision:** default: script + metadata + `resultSha256`/`resultShape`. Values only with
+  `AI4SNOW_HISTORY_RESULTS=on`, secret-redacted, never on protected profiles. Retention 30 days;
+  a write-ahead intent line.
+- **Reason:** full results on disk are an unbounded copy of instance data.
+- **Source:** ROADMAP/CORE (full results), S3, SEC-R-17, PRD OD-9, SAN §7.4.
+
+### R-13 — Default timeout 110 s
+- **Status:** accepted (lead)
+- **Decision:** default 110 s, accepted range 1–290 s until B-105 owns the transport. The SKILL
+  tells agents to use `--timeout 90`.
+- **Reason:** 300 s in the code collides with the undici 300 s cap and with agent tool limits.
+- **Source:** code (300 s), C4, CORE §7, SEC-R-05, AGT SKILL.
+
+### R-14 — No `--update-set` before 1.0
+- **Status:** pending OD-01
+- **Decision:** not before 1.0. Capture reporting (ARCH-05 item 1) ships in B-217, and the guard
+  in B-207. CLI-side switching is reconsidered only if OD-01 picks (b).
+- **Reason:** the reviews disagree (PRD "never", ARCH-05 redesign); the answer depends on the
+  product positioning.
+- **Source:** CORE §6, ROADMAP 4.2, PRD, ARCH-05.
+
+### R-15 — Output v2 ships as `"v": 1`
+- **Status:** accepted (lead)
+- **Decision:** ship the v2 output shape as `"v": 1` before the first publish.
+- **Reason:** nothing external depends on 0.1, so the break costs nothing now.
+- **Source:** CORE §5, ENG-11.
+
+### R-16 — One schema preflight: the analyzer's KB rules
+- **Status:** accepted (lead)
+- **Decision:** one implementation (B-315). The preflight is the analyzer's KB rules.
+  `schemaWarnings` are analyzer findings.
+- **Reason:** two overlapping checkers would drift.
+- **Source:** KNW-19, SAN-17.
+
+### R-17 — Default instance for agents
+- **Status:** open — pending OD-09 (the owner decides)
+- **Decision:** none yet.
+- **Reason:** it is a product trade-off between safety and convenience.
+- **Source:** KNW §5.4, AGT-10.
+
+### R-18 — Own transport and Node floor
+- **Status:** accepted (lead)
+- **Decision:** own `node:https` transport with a CONNECT tunnel (option b, B-105). The floor
+  stays 22.12. CI covers 22.12, 22.x, 24.x and 26.x. NTLM/Kerberos go through px/cntlm.
+- **Reason:** corporate proxies must work without raising the Node floor.
+- **Source:** ENG-06 a/b, ENG Q5.
+
+### R-19 — Two result caps in two layers
+- **Status:** accepted (lead)
+- **Decision:** the instance-side cap (`--max-result`, B-613) stops the transfer; the stdout cap
+  (B-014) spills to a file.
+- **Reason:** they solve different problems (load on the instance vs the agent's context).
+- **Source:** SAN (1 MB on-instance), AGT (16 KB stdout).
+
+### R-20 — One analysis engine
+- **Status:** pending OD-13
+- **Decision:** one engine (W7). ROADMAP 4.4 analysis packs are dropped.
+- **Reason:** 4.4 packs duplicated the Phase 6 check engine.
+- **Source:** ROADMAP 4.4, Phase 6, PRD-12.
+
+### R-21 — Never reuse a browser session cookie
+- **Status:** accepted (lead)
+- **Decision:** never.
+- **Reason:** importing browser cookies would make the tool look and behave like
+  session-hijacking tooling (SEC-R-09).
+- **Source:** ROADMAP risks, SEC-R-09, PRD.
+
+### R-22 — ES5 until a capability probe proves otherwise
+- **Status:** accepted (lead)
+- **Decision:** ES5 everywhere until a capability probe on that instance proves otherwise.
+  `--es es2021` in global without a probe result is refused.
+- **Reason:** the SKILL's ES2021 claim with `--scope` is not proven per instance.
+- **Source:** ARCH-21, SAN §3.3.
+
+### R-23 — Analyzer open questions
+- **Status:** accepted (lead), except the protected-profile parts, which are pending OD-11
+- **Decision:** X tier on protected profiles: refused until OD-11. PII redaction default:
+  OD-11. `--force` exists, limited per SAN §7.3. Inline suppression is allowed for non-safety
+  rules, with a mandatory reason. KB-STALE at 30 days.
+- **Reason:** settles the SAN questions that block the analyzer without deciding the
+  production stance.
+- **Source:** SAN Q3, Q4, Q6, Q7, Q12.
+
+### R-24 — Cloud and autonomous agents
+- **Status:** accepted (lead)
+- **Decision:** supported for PDI/dev profiles only. `--allow-protected` is refused when `CI` or
+  `GITHUB_ACTIONS` is set. The Copilot cloud agent is documented as unsupported.
+- **Reason:** no human can confirm a protected run in an unattended environment.
+- **Source:** SEC-R-22, AGT §2.
+
+### R-25 — Dev dependencies allowed; no telemetry
+- **Status:** accepted (lead)
+- **Decision:** dev-only acorn, c8, fast-check, ajv, eslint/prettier and Stryker (later a
+  Mermaid parser) are fine. No telemetry.
+- **Reason:** dev dependencies do not ship; telemetry would contradict the data-egress stance.
+- **Source:** QA Q6, PRD OD-10.
+
+### R-26 — `--reason` with writes and protected runs
+- **Status:** accepted (lead)
+- **Decision:** `--reason` is required with `--write` and with `--allow-protected`; optional
+  otherwise. `--ticket` is optional.
+- **Reason:** an audit trail where it matters, without taxing read-only work.
+- **Source:** PRD-07.
+
+### R-27 — Committed fixtures come from a PDI only
+- **Status:** accepted (lead); the PDI itself is OD-06
+- **Decision:** committed fixtures come from a PDI only. The validation instance is never
+  recorded.
+- **Reason:** recordings from a customer or employer instance must not enter the repo.
+- **Source:** ROADMAP 1.8, PRD-03, QA §5.3.
+
+---
+
+## Original owner decisions (ROADMAP Phase 0)
+
+The Phase 0 table keeps the original options and recommendations; this section holds their
+status. D1–D4 continue as owner decisions in the review's OD list.
+
+### D1 — Distribution
+- **Status:** open — continued as OD-03
+- **Decision:** none yet. Interim practice from the ROADMAP: develop and test from the
+  `npm pack` tarball; decide public or private before 1.0.
+- **Reason:** depends on IP clearance (OD-02) and the license (OD-03).
+- **Source:** ROADMAP Phase 0 D1; ENG Q1/Q2, PRD-17/19.
+
+### D2 — Ownership / IP
+- **Status:** open — continued as OD-02
+- **Decision:** none yet (personal project vs employer work product). Clear before any public
+  release.
+- **Reason:** the tool was exercised on an employer instance.
+- **Source:** ROADMAP Phase 0 D2; PRD-04.
+
+### D3 — License
+- **Status:** open — continued as OD-03
+- **Decision:** none yet.
+- **Reason:** depends on D1/D2.
+- **Source:** ROADMAP Phase 0 D3; PRD-17.
+
+### D4 — Trademark and name
+- **Status:** open — continued as OD-03 (name)
+- **Decision:** none yet. ROADMAP recommendation: keep the name, no ServiceNow logo, add a
+  "not affiliated with ServiceNow" disclaimer.
+- **Reason:** "snow" in the name invites a trademark question.
+- **Source:** ROADMAP Phase 0 D4; PRD-19.
+
+### D5 — Node support
+- **Status:** in effect — `engines: >=22.12` in `package.json`; confirmed by R-18
+- **Decision:** Node floor 22.12. CI covers 22.12, 22.x, 24.x and 26.x (R-18).
+- **Reason:** the ROADMAP recommendation; R-18 keeps the floor because the own transport
+  (B-105) does not need the later 22.x proxy flags (ENG-06, ENG-21).
+- **Source:** ROADMAP Phase 0 D5; R-18.
+
+### D6 — GitHub repository
+- **Status:** done — the private GitHub repo exists and is `origin`
+- **Decision:** create the private repo (ROADMAP recommendation: yes, needed for the CI matrix
+  with Windows runners).
+- **Reason:** CI on Windows runners.
+- **Source:** ROADMAP Phase 0 D6; PRD-12 (D6 was still listed as open).
+
+---
+
+## Open owner decisions
+
+Not decided. Only Ivan decides these; options and recommendations are in
+[00-SUMMARY §5](reviews/00-SUMMARY.md#5-owner-decisions), and their status is tracked in the
+[ROADMAP work items](ROADMAP.md#work-items-claimable). When one is decided, add an entry with
+its ID above this section.
+
+| OD | Decision | Status |
+|---|---|---|
+| OD-01 | Positioning vs `now-sdk exec` and portfolio | open |
+| OD-02 | IP / employer clearance (was D2) | open |
+| OD-03 | License, distribution, name (was D1, D3, D4) | open |
+| OD-04 | Employer identifiers in committed docs and git history | open |
+| OD-05 | Auth strategy against MFA (after B-223) | open |
+| OD-06 | A PDI for live tests and fixtures; supported families | open |
+| OD-07 | Read-only enforcement (after B-221) | open |
+| OD-08 | Knowledge key | open |
+| OD-09 | Default-instance refusal (R-17) | open |
+| OD-10 | Export of customer-instance knowledge | open |
+| OD-11 | Production / protected stance for 1.0 | open |
+| OD-12 | Credential store mechanism (after B-112) | open |
+| OD-13 | Phase 6 (instance analysis) scope (R-20) | open |
+| OD-14 | Supported agents for 1.0 and the eval budget | open |

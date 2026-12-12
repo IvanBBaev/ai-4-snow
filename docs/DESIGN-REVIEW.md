@@ -1,5 +1,8 @@
 # ai-4-snow — design review (v0.1.0, 85f0e6f)
 
+> **Superseded in part** by the [senior review](reviews/00-SUMMARY.md): C1 → R-03, C4 → R-13, P1 and S4 → R-06 (no session reuse in 1.0), P7 → R-11, S1 → R-04/OD-07, S3 → R-12.\
+> **Read with** [DECISIONS.md](DECISIONS.md) (binding decisions) and [BACKLOG.md](BACKLOG.md) (the items that now carry every finding).
+
 Date: 2026-12-12 · Scope: the code on `main` plus what the live runs on ven03019 showed.
 Each finding: **what**, **why it matters**, **proposal**, **priority** (P1 = before any
 publish, P2 = before 1.0, P3 = later). Items marked *unverified* need a live check first.

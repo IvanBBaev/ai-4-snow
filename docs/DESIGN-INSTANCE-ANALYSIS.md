@@ -1,5 +1,8 @@
 # ai-4-snow — design: instance analysis and documentation
 
+> **Superseded in part** by the [senior review](reviews/00-SUMMARY.md) (applies to `analysis/01…07` too): the whole scope is open until OD-13 (R-20: one engine, ROADMAP 4.4 packs dropped); §8 and §11 Q4, live checks on protected profiles, wait for OD-11 (R-23), and `--allow-protected` also needs `--reason` (R-26).\
+> **Read with** [DECISIONS.md](DECISIONS.md) (binding decisions) and [BACKLOG.md](BACKLOG.md) W7 (the items that implement it).
+
 Date: 2026-12-12 · Status: design only (no code) · Builds on the existing instance knowledge
 (`discover` / `kb`, see [DESIGN-REVIEW.md](DESIGN-REVIEW.md)).
 

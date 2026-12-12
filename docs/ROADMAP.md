@@ -1,6 +1,6 @@
 # ai-4-snow — productization roadmap (npm package, Windows, every AI coding agent)
 
-Status: draft 2026-12-12 · owner decisions in Phase 0 are open.
+Status: draft 2026-12-12 · decisions and their status: [DECISIONS.md](DECISIONS.md).
 Baseline: v0.1.0 on `main` (85f0e6f) — CLI `run`/`probe`/`instances`/`add`/`use`/`guide`,
 multi-instance profiles, instance knowledge (`discover`, `kb`), 36 tests, macOS only so far.
 
@@ -20,6 +20,8 @@ Design documents (`docs/`):
   output v2, `--file`/`--update-set`, login classification, `agent install`, `doctor`).
 - [DESIGN-INSTANCE-ANALYSIS.md](DESIGN-INSTANCE-ANALYSIS.md) + `analysis/01…06` — instance
   analysis and documentation (Phase 6).
+- [DECISIONS.md](DECISIONS.md) — committed decisions log (R-01…R-27, D1–D6, OD answers); wins
+  over the design documents where they disagree.
 
 **Status after the 2026-12-12 senior review.** Eight senior roles reviewed v0.1.0 and these
 plans. [reviews/00-SUMMARY.md](reviews/00-SUMMARY.md) holds:
@@ -42,7 +44,7 @@ How the table works:
 - `blocked-owner` rows wait for Ivan: either an owner decision, or an item that needs him or a
   live instance he names.
 - When Ivan decides an OD, its row becomes `done <date>`, and the decision goes into
-  docs/DECISIONS.md (B-113).
+  [DECISIONS.md](DECISIONS.md) (B-113).
 - Finished items become `done <sha>`.
 - Workflow rules: [BACKLOG.md → How to work this backlog](BACKLOG.md#how-to-work-this-backlog).
 
@@ -178,6 +180,8 @@ How the table works:
 ---
 
 ## Phase 0 — Owner decisions (blocking publish, not development)
+
+Status of D1–D6: [DECISIONS.md → Original owner decisions](DECISIONS.md#original-owner-decisions-roadmap-phase-0).
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|

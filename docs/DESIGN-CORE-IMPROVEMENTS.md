@@ -1,5 +1,8 @@
 # ai-4-snow — design: core improvements
 
+> **Superseded in part** by the [senior review](reviews/00-SUMMARY.md): §1 scoped printer → R-03, §1 meta marker → R-11, §2 exit 64 → R-01 (exit 3), §2 regex guard → R-10, §2 sandbox test plan → R-04, §3 TTY rule → R-02, §3 keyring → OD-12, §4 session reuse → R-06, §5 v2 → R-15 (`"v": 1`), §6 `--update-set` → R-14, §7 300 s → R-13, §8 `%APPDATA%` → R-07.\
+> **Read with** [DECISIONS.md](DECISIONS.md) (binding decisions) and [BACKLOG.md](BACKLOG.md) (the items that implement the rest).
+
 Date: 2026-12-12 · Design only. Detailed designs for the accepted items of
 [DESIGN-REVIEW.md](DESIGN-REVIEW.md) and phases 1–4 of [ROADMAP.md](ROADMAP.md).
 Each section: problem → design → interfaces → edge cases → tests.

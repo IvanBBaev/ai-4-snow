@@ -75,7 +75,7 @@ How the table works:
 | B-009 | `--version`, per-command options and help | W0 | B-001 | todo | [spec](BACKLOG.md#b-009----version-per-command-options-and-help) |
 | B-010 | No implicit discovery in `run` and `probe` | W0 | B-003 | done 8b8cb7c | [spec](BACKLOG.md#b-010--no-implicit-discovery-in-run-and-probe) |
 | B-011 | Protected gating: fail-closed, protected by default, steer to the human | W0 | B-003 | todo | [spec](BACKLOG.md#b-011--protected-gating-fail-closed-protected-by-default-steer-to-the-human) |
-| B-012 | Input validation: hosts and instance names | W0 | — | todo | [spec](BACKLOG.md#b-012--input-validation-hosts-and-instance-names) |
+| B-012 | Input validation: hosts and instance names | W0 | — | done cf945e9 | [spec](BACKLOG.md#b-012--input-validation-hosts-and-instance-names) |
 | B-013 | Result parsing integrity: nonce markers, single result, nbsp | W0 | — | done a1ee9b5 | [spec](BACKLOG.md#b-013--result-parsing-integrity-nonce-markers-single-result-nbsp) |
 | B-014 | Token economy: stdout cap with spill, `--out`, compile-error trim | W0 | B-003, B-004 | todo | [spec](BACKLOG.md#b-014--token-economy-stdout-cap-with-spill---out-compile-error-trim) |
 | B-015 | Discovery integrity: shape validation, invariants, pager guard | W0 | B-003 | done 094cf6c | [spec](BACKLOG.md#b-015--discovery-integrity-shape-validation-invariants-pager-guard) |

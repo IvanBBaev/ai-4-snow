@@ -322,6 +322,19 @@ function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
 function methodEffects(node: CallExpression, ctx: EffectContext): EffectMatch[] {
   const callee = node.callee.type === "ParenthesizedExpression" ? node.callee.expression : node.callee;
   if (callee.type !== "MemberExpression") return [];
+  return memberEffects(callee, node, ctx);
+}
+
+/**
+ * The method entries a member would trigger when called: `gr.deleteRecord` in
+ * `gr.deleteRecord()`, or the same member read without a call (`var f = gr.deleteRecord`),
+ * where `call` is undefined and every argument condition holds (fail closed).
+ */
+export function memberEffects(
+  callee: Extract<AnyNode, { type: "MemberExpression" }>,
+  call: CallExpression | NewExpression | undefined,
+  ctx: EffectContext,
+): EffectMatch[] {
   const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
   if (method === undefined) return [];
   const matches = new Map<string, { entry: MethodEntry; via: "class" | "bare"; receiver?: string; tables: Array<string | null> }>();
@@ -333,7 +346,7 @@ function methodEffects(node: CallExpression, ctx: EffectContext): EffectMatch[] 
       via = "bare";
     }
     for (const entry of entries) {
-      if (entry.when && !conditionHolds(entry.when, node, ctx)) continue;
+      if (entry.when && call && !conditionHolds(entry.when, call, ctx)) continue;
       const key = `${entry.id}|${via}|${receiver.name ?? ""}`;
       const match = matches.get(key) ?? { entry, via, ...(receiver.name ? { receiver: receiver.name } : {}), tables: [] };
       if (entry.dml && !match.tables.includes(receiver.table)) match.tables.push(receiver.table);

@@ -1,0 +1,24 @@
+{
+  "$comment": [
+    "Data of the tier-X rules (reviews/07 §4.2), read by src/analyzer/rules/dangerous.ts.",
+    "recordFilters: GlideRecord and GlideMultipleUpdate/Delete calls that filter the rows a bulk write acts on (WRITE-UNFILTERED-BULK). kind `always`: any call filters; `query`: the first argument is an encoded query, which filters only when it is a known string with at least one condition; `field`: the first argument is a field, which filters only when it is a known non-empty string; `query-or-field`: `query` with one argument, `field` with more, no filter with none.",
+    "glideQueryFilters: GlideQuery methods that filter the rows of the chain they are called on.",
+    "notificationEvents: event names that look like notifications; gs.eventQueue with such a literal name gives SIDE-EMAIL.",
+    "globalObjects: identifiers that name the global object, like `this` at the top of the script; a computed member on them is EXEC-DYNAMIC-MEMBER.",
+    "verified: false marks behaviour not taken from the product documentation. B-219 confirms it on a PDI."
+  ],
+  "recordFilters": [
+    { "method": "addQuery", "kind": "query-or-field", "verified": true },
+    { "method": "addEncodedQuery", "kind": "query", "verified": true },
+    { "method": "addNullQuery", "kind": "field", "verified": true },
+    { "method": "addNotNullQuery", "kind": "field", "verified": true },
+    { "method": "addActiveQuery", "kind": "always", "verified": true },
+    { "method": "addInactiveQuery", "kind": "always", "verified": true },
+    { "method": "addJoinQuery", "kind": "always", "verified": true },
+    { "method": "get", "kind": "always", "verified": true },
+    { "method": "query", "kind": "query-or-field", "verified": true }
+  ],
+  "glideQueryFilters": ["where", "orWhere", "whereNull", "orWhereNull", "whereNotNull", "orWhereNotNull"],
+  "notificationEvents": { "pattern": "notif|mail", "flags": "i", "verified": false },
+  "globalObjects": ["global", "globalThis"]
+}

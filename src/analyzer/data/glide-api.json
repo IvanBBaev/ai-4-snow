@@ -111,6 +111,7 @@
     { "name": "Function", "rule": "EXEC-DYNAMIC", "effect": "runs code built from a string", "verified": true },
     { "name": "GlideEvaluator", "rule": "EXEC-DYNAMIC", "effect": "runs code built from a string", "verified": false },
     { "name": "GlideScopedEvaluator", "rule": "EXEC-DYNAMIC", "effect": "runs a script stored in a record", "verified": true },
+    { "name": "GlideController", "rule": "EXEC-DYNAMIC", "effect": "can run code built from a string (evaluateString)", "verified": false },
     { "name": "setTimeout", "rule": "EXEC-DYNAMIC", "effect": "may run a string as code later", "verified": false },
     { "name": "setInterval", "rule": "EXEC-DYNAMIC", "effect": "may run a string as code later", "verified": false },
     { "name": "Packages", "prefix": true, "rule": "EXEC-JAVA", "effect": "calls Java classes directly", "verified": true },

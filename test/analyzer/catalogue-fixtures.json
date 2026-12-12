@@ -87,6 +87,7 @@
   "eval": "eval(code);",
   "Function": "var f = new Function('return 1');",
   "GlideEvaluator": "GlideEvaluator.evaluateString(code);",
+  "GlideController": "var out = GlideController.evaluateString(code);",
   "GlideScopedEvaluator": "var e = new GlideScopedEvaluator(); e.evaluateScript(gr, 'script');",
   "setTimeout": "setTimeout('run()', 10);",
   "setInterval": "setInterval('run()', 10);",

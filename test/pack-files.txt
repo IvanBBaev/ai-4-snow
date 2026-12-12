@@ -5,6 +5,7 @@ README.md
 agent/SKILL.md
 build/analyzer/api.js
 build/analyzer/ast.js
+build/analyzer/data/dangerous.json
 build/analyzer/data/es-features.json
 build/analyzer/data/glide-api.json
 build/analyzer/data/hot-tables.json
@@ -18,6 +19,7 @@ build/analyzer/index.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
 build/analyzer/rules/es.js
+build/analyzer/rules/dangerous.js
 build/analyzer/rules/write.js
 build/analyzer/scope.js
 build/analyzer/source.js

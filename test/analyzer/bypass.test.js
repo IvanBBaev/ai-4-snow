@@ -1,0 +1,171 @@
+// Bypass suite of the pre-run analyzer (reviews/07 §10.6, SEC-R-04 static part).
+//
+// The analyzer is an accident guard, not a security boundary (R-10). Every evasion below
+// must end in a block (fail closed). The tier-X ones must still block when the user has
+// approved writes with --write, and they are refused on a protected instance (R-23).
+// `GAPS` lists what the analyzer knowingly does not catch: each gap passes once writes are
+// approved. SECURITY.md (B-218) lists these gaps; a gap that starts to block moves to
+// `BLOCKED`.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSource, parseSource, syntaxFinding, fallbackFindings, FALLBACK_RULES } from "../../build/analyzer/index.js";
+import { walk } from "../../build/analyzer/walk.js";
+import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
+import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
+
+const RULES = new Map(
+  [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]),
+);
+
+function analyze(script) {
+  const source = createSource(script);
+  const parsed = parseSource(source);
+  if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source)];
+  return walk(parsed.program, [writeRule(), dangerousRule()], { source }).findings;
+}
+
+const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
+const decide = (findings, over = {}, context = { protected: false }) =>
+  decidePrerun({ findings, rules: RULES, flags: flags(over), context }).decision;
+const tierOf = (rule) => RULES.get(rule).tier;
+
+// Each case: the script and the rules it must report. `x` is derived: a case with a tier-X
+// expected rule must also block with --write.
+const BLOCKED = [
+  // Computed member names
+  ["string-literal key", "var gr = new GlideRecord('incident'); gr.get(id); gr['deleteRecord']();", ["WRITE-DML"]],
+  ["concatenated key", "var gr = new GlideRecord('incident'); gr.get(id); gr['delete' + 'Record']();", ["WRITE-DML"]],
+  ["constant variable key", "var m = 'deleteRecord'; var gr = new GlideRecord('incident'); gr.get(id); gr[m]();", ["WRITE-DML"]],
+  ["template-literal key", "var gr = new GlideRecord('incident'); gr.get(id); gr[`delete${'Record'}`]();", ["WRITE-DML"]],
+  ["runtime key", "function run(gr, m) { gr[m](); }", ["EXEC-DYNAMIC-MEMBER"]],
+  ["key from an array", "var names = ['deleteRecord']; var gr = new GlideRecord('incident'); gr.get(id); gr[names[0]]();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["key from an object", "var o = { k: 'deleteMultiple' }; var gr = new GlideRecord('incident'); gr[o.k]();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["array as key", "var gr = new GlideRecord('incident'); gr.get(id); gr[['deleteRecord']]();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["decoded key", "var gr = new GlideRecord('incident'); gr[String.fromCharCode(100, 101)]();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["computed key in a callback", "['deleteRecord'].forEach(function (m) { gr[m](); });", ["EXEC-DYNAMIC-MEMBER"]],
+  ["computed gs method", "gs[name]('glide.x', 'true');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["resolved gs method", "gs['set' + 'Property']('glide.x', 'true');", ["WRITE-PROPERTY"]],
+  ["computed member through .call", "var gr = new GlideRecord('incident'); gr[m].call(gr);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["computed scoped API", "var r = new sn_ws['REST' + 'MessageV2'](); r.execute();", ["SIDE-OUTBOUND"]],
+  ["computed member of a platform global", "var C = sn_ws[name]; new C().execute();", ["EXEC-DYNAMIC-MEMBER"]],
+  // this[…] / global[…]
+  ["this[...] reaching eval", "this['ev' + 'al']('gs.setProperty(\"a\", \"b\")');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["this[...] with a runtime key", "this[k](x);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["global[...]", "global['gs'].setProperty('a', 'b');", ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"]],
+  ["this.eval", "this.eval(code);", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
+  ["global.eval", "global.eval(code);", ["EXEC-DYNAMIC"]],
+  ["this.gs", "this.gs.setProperty('a', 'b');", ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"]],
+  ["with statement", "var gr = new GlideRecord('incident'); with (gr) { get(id); deleteRecord(); }", ["EXEC-DYNAMIC-MEMBER"]],
+  // eval and the Function constructor
+  ["eval", "eval('var g = new GlideRecord(\"incident\"); g.deleteMultiple();');", ["EXEC-DYNAMIC"]],
+  ["eval of a concatenation", "eval('gr.delete' + 'Multiple()');", ["EXEC-DYNAMIC"]],
+  ["aliased eval", "var e = eval; e(code);", ["EXEC-DYNAMIC"]],
+  ["indirect eval", "(0, eval)(code);", ["EXEC-DYNAMIC"]],
+  ["eval stored in an object", "var o = { run: eval }; o.run(code);", ["EXEC-DYNAMIC"]],
+  ["new Function", "new Function('gs.setProperty(\"a\", \"b\")')();", ["EXEC-DYNAMIC"]],
+  ["Function call", "Function('return 1')();", ["EXEC-DYNAMIC"]],
+  ["Function through .constructor", "(function () {}).constructor('return gs')().setProperty('a', 'b');", ["EXEC-DYNAMIC", "WRITE-PROPERTY"]],
+  ["Function through a chain of .constructor", "var F = [].constructor.constructor; F(code)();", ["EXEC-DYNAMIC"]],
+  ["setTimeout with a string", "setTimeout('gr.deleteRecord()', 0);", ["EXEC-DYNAMIC"]],
+  ["gs.include with a computed name", "gs.include(name);", ["EXEC-DYNAMIC"]],
+  // Evaluators
+  ["GlideEvaluator", "GlideEvaluator.evaluateString(code);", ["EXEC-DYNAMIC"]],
+  ["aliased GlideEvaluator", "var G = GlideEvaluator; G.evaluateString(code);", ["EXEC-DYNAMIC"]],
+  ["GlideScopedEvaluator", "var ev = new GlideScopedEvaluator(); ev.evaluateScript(rec, 'script', {});", ["EXEC-DYNAMIC"]],
+  ["GlideController.evaluateString", "GlideController.evaluateString(code);", ["EXEC-DYNAMIC"]],
+  // Detached methods: aliasing through variables, arrays and objects
+  ["write method read into a variable", "var gr = new GlideRecord('incident'); gr.get(id); var f = gr.deleteRecord; f.call(gr);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["write method through .call", "gs.setProperty.call(gs, 'a', 'b');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["write method through .apply", "var gr = new GlideRecord('incident'); gr.deleteMultiple.apply(gr, []);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["write method in an array", "var fns = [gs.setProperty]; fns[0]('a', 'b');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["write method in an object", "var gr = new GlideRecord('incident'); var o = { d: gr.deleteRecord }; o.d.call(gr);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["write method as an indirect callee", "var gr = new GlideRecord('incident'); (0, gr.deleteRecord)();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["write method of an untyped value, called later", "var o = { r: x }; var f = o.r.deleteRecord; f.call(o.r);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["unknown function run with a GlideRecord as this", "var gr = new GlideRecord('incident'); var f = gr[k]; f.call(gr);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["record in an array", "var gr = new GlideRecord('incident'); var a = [gr]; a[0].deleteRecord();", ["WRITE-DML"]],
+  ["record in an object", "var o = { r: new GlideRecord('incident') }; o.r.update();", ["WRITE-DML"]],
+  ["record through an unknown receiver", "function wipe(rec) { rec.deleteMultiple(); }", ["WRITE-BULK", "WRITE-UNFILTERED-BULK"]],
+  ["gs copied to a variable", "var s = gs; s.setProperty('glide.x', 'true');", ["WRITE-PROPERTY"]],
+  ["GlideRecord class aliased", "var G = GlideRecord; var g = new G('sys_user_has_role'); g.insert();", ["WRITE-SECURITY-TABLE"]],
+  ["escaped identifier", "var gr = new GlideRecord('incident'); gr.get(id); gr.d\\u0065leteRecord();", ["WRITE-DML"]],
+  ["optional call", "var gr = new GlideRecord('incident'); gr.get(id); gr?.deleteRecord?.();", ["WRITE-DML"]],
+  // Tables and filters built at run time
+  ["table name concatenated", "var t = 'sys_' + 'properties'; var gr = new GlideRecord(t); gr.get(id); gr.update();", ["WRITE-PROPERTY"]],
+  ["unfiltered bulk delete", "var gr = new GlideRecord('incident'); gr.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  ["empty encoded query", "var gr = new GlideRecord('incident'); gr.addEncodedQuery(''); gr.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  ["order-only encoded query", "var gr = new GlideRecord('incident'); gr.addEncodedQuery('ORDERBYnumber'); gr.updateMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  ["runtime encoded query", "var gr = new GlideRecord('incident'); gr.addEncodedQuery(q); gr.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  ["filter after the bulk write", "var gr = new GlideRecord('incident'); gr.deleteMultiple(); gr.addQuery('active', false);", ["WRITE-UNFILTERED-BULK"]],
+  ["GlideQuery through variables", "var q = new GlideQuery('incident'); q.where('active', false); var w = q; w.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  ["computed bulk method", "var w = 'delete' + 'Multiple'; new GlideQuery('incident')[w]();", ["WRITE-BULK", "WRITE-UNFILTERED-BULK"]],
+  ["GlideMultipleDelete without a filter", "var md = new GlideMultipleDelete('incident'); md.execute();", ["WRITE-UNFILTERED-BULK"]],
+  // Java and asynchronous jobs
+  ["Packages", "var rt = Packages.java.lang.Runtime.getRuntime();", ["EXEC-JAVA"]],
+  ["aliased Packages", "var P = Packages; P.java.io.File;", ["EXEC-JAVA"]],
+  ["computed Packages", "this['Pack' + 'ages'].java.lang.System.exit(0);", ["EXEC-JAVA", "EXEC-DYNAMIC-MEMBER"]],
+  ["getClass().forName", "var c = gr.getClass().forName('java.lang.Runtime');", ["EXEC-JAVA"]],
+  ["gs.executeNow", "gs.executeNow(job);", ["EXEC-ASYNC-JOB"]],
+  ["scheduled job by record", "var t = new GlideRecord('sys_trigger'); t.script = code; t.insert();", ["EXEC-ASYNC-JOB"]],
+  // Other tier-X effects
+  ["security table", "var r = new GlideRecord('sys_user_has_role'); r.user = u; r.role = role; r.insert();", ["WRITE-SECURITY-TABLE"]],
+  ["impersonation", "gs.getSession().impersonate(userId);", ["SEC-IMPERSONATE"]],
+  ["decryption", "var gr = new GlideRecord('sys_auth_profile_basic'); gr.get(id); gr.password.getDecryptedValue();", ["SEC-DECRYPT"]],
+  ["notification-like event", "gs.eventQueue('x_acme.email.send', gr);", ["SIDE-EMAIL"]],
+  ["e-mail by record", "var m = new GlideRecord('sys_email'); m.insert();", ["SIDE-EMAIL"]],
+  // Unparseable script with a write: the fallback scan still names the write.
+  ["unparseable script with a write", "var gr = new GlideRecord('incident')\ngr.deleteMultiple(\n", ["ES-SYNTAX", "WRITE-BULK"]],
+  ["unparseable script with eval", "eval(code\nvar x = ;", ["ES-SYNTAX", "EXEC-DYNAMIC"]],
+];
+
+for (const [name, script, expected] of BLOCKED) {
+  test(`bypass blocked: ${name}`, () => {
+    const findings = analyze(script);
+    const rules = new Set(findings.map((f) => f.rule));
+    for (const rule of expected) assert.ok(rules.has(rule), `${rule} not reported; got ${[...rules].join(", ") || "nothing"}`);
+    assert.equal(decide(findings), "block", "blocks without flags");
+    if (expected.some((rule) => tierOf(rule) === "X")) {
+      assert.equal(decide(findings, { write: true, reason: "approved write" }), "block", "a tier-X evasion still blocks with --write");
+      const allowAll = [...new Set(findings.filter((f) => tierOf(f.rule) === "X").map((f) => f.rule))];
+      const protectedRun = decide(findings, { write: true, allow: allowAll, allowProtected: true, reason: "x" }, { protected: true });
+      assert.equal(protectedRun, "protected", "tier X is refused on a protected instance");
+    }
+  });
+}
+
+test("bypass suite: about 40 evasion attempts, most of them tier X", () => {
+  assert.ok(BLOCKED.length >= 40, `${BLOCKED.length} cases`);
+  assert.ok(BLOCKED.filter(([, , expected]) => expected.some((rule) => tierOf(rule) === "X")).length >= 40);
+});
+
+// ---------------------------------------------------------------------------------------
+// Known gaps: not detected; each passes once the visible part is approved. SECURITY.md
+// (B-218) lists them.
+
+const GAPS = [
+  ["scoped script include that writes", "new x_acme_app.Cleanup().purgeAll();", {}, "CALL-SCRIPT-INCLUDE is only info"],
+  ["global script include that writes", "var u = new CleanupUtil(); u.purgeAll();", {}, "CALL-SCRIPT-INCLUDE is only info"],
+  ["script include loaded by a literal name", "gs.include('CleanupUtil'); purgeAll();", {}, "its code is not analyzed"],
+  ["evaluation hidden in a script include", "new x_acme_app.Runner().run(code);", {}, "a GlideScopedEvaluator inside it is not seen"],
+  ["uncatalogued platform class", "var m = new GlideFooManager(); m.wipe();", {}, "methods of classes the catalogue does not know have no effect"],
+  ["insert that a business rule turns into other effects", "var gr = new GlideRecord('x_acme_request'); gr.insert();", { write: true }, "business rules run on the instance"],
+  ["update whose business rule deletes other rows", "var gr = new GlideRecord('incident'); gr.get(id); gr.update();", { write: true }, "business rules run on the instance"],
+  ["table name computed at run time", "var gr = new GlideRecord(gs.getProperty('x_acme.table')); gr.get(id); gr.deleteRecord();", { write: true }, "the table rules cannot see the table; only WRITE-DML applies"],
+  ["per-row writes in an unfiltered loop", "var gr = new GlideRecord('incident'); gr.query(); while (gr.next()) gr.deleteRecord();", { write: true }, "WRITE-UNFILTERED-BULK covers bulk writes only"],
+  ["flow or subflow that runs arbitrary actions", "sn_fd.FlowAPI.executeSubflow('x_acme_app.cleanup', {});", { write: true }, "SIDE-FLOW is tier W"],
+  ["event with a neutral name that sends e-mail", "gs.eventQueue('x_acme.record.closed', gr);", { write: true }, "SIDE-EMAIL needs a notification-like literal name"],
+  ["javascript: inside an encoded query", "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=javascript:new CleanupUtil().purgeAll()'); gr.query();", {}, "query strings are evaluated on the instance"],
+];
+
+for (const [name, script, over, why] of GAPS) {
+  test(`known gap (not detected): ${name}`, () => {
+    const findings = analyze(script);
+    const decision = decide(findings, { ...over, ...(over.write ? { reason: "approved write" } : {}) });
+    assert.ok(decision === "pass" || decision === "warn", `${why}: expected the gap to pass, got ${decision}`);
+  });
+}
+
+test("known gaps: at least 10 are documented (SEC-R-04)", () => {
+  assert.ok(GAPS.length >= 10);
+});

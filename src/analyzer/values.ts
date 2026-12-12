@@ -84,6 +84,24 @@ export function globalName(expr: AnyNode, scopes: ScopeAnalysis): string | undef
   return undefined;
 }
 
+/**
+ * The global a local variable aliases when every write to it is that global
+ * (`var G = GlideRecord;` makes `new G('incident')` a GlideRecord).
+ */
+export function aliasedGlobalName(expr: AnyNode, scopes: ScopeAnalysis): string | undefined {
+  if (expr.type !== "Identifier") return undefined;
+  const binding = scopes.resolve(expr);
+  if (!binding || binding.definitions.length === 0) return undefined;
+  let name: string | undefined;
+  for (const definition of binding.definitions) {
+    if ((definition.kind !== "init" && definition.kind !== "assign") || !definition.value) return undefined;
+    const written = globalName(definition.value, scopes);
+    if (written === undefined || (name !== undefined && name !== written)) return undefined;
+    name = written;
+  }
+  return name;
+}
+
 export interface Values {
   /** The abstract value of an expression. */
   valueOf(expr: AnyNode): ValueSet;
@@ -150,7 +168,7 @@ export function createValues(scopes: ScopeAnalysis): Values {
   };
 
   const evaluateNew = (node: NewExpression): ValueSet => {
-    const name = globalName(node.callee, scopes);
+    const name = globalName(node.callee, scopes) ?? aliasedGlobalName(node.callee, scopes);
     if (name === undefined) return [UNKNOWN];
     const bare = name.startsWith("global.") ? name.slice("global.".length) : name;
     if (GLIDE_RECORD_CLASSES.has(bare)) {

@@ -4,12 +4,13 @@
 // B-613, B-253: the names they flag are checked on the instance before the script's first line.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { knowledgeFixture, plausible } from "../support/knowledge.mjs";
+import { tempDir } from "../support/tmp.mjs";
 
 const MINI = plausible(JSON.parse(readFileSync(new URL("../analyzer/kb-mini/extracted.json", import.meta.url), "utf8")));
 // kb-mini as the knowledge of the fake Glide runtime: its live marker then agrees with the build.
@@ -35,14 +36,78 @@ function setup({ protected: isProtected = false, stale = false, extracted = MINI
 
 const kbFinding = (json) => json.analysis.findings.find((f) => f.rule.startsWith("KB-") && f.rule !== "KB-STALE");
 
+/** The script as an agent passes it: a file in the working folder's .ai4snow/, whose findings keep their suggestions (OD-37). */
+function scratch(text) {
+  const work = tempDir("ai4snow-work-");
+  mkdirSync(path.join(work, ".ai4snow"));
+  writeFileSync(path.join(work, ".ai4snow", "q.js"), text);
+  return { file: ".ai4snow/q.js", cwd: () => work };
+}
+
 test("check -i: incident.u_missing is a KB-UNKNOWN-FIELD warning with a did-you-mean, judged against the instance's build", async () => {
   const { env, build } = setup();
-  const { exit, json } = await runCli(["check", "-", "-i", "dev"], { env, stdin: READ, now: () => TAKEN + DAY });
+  const { file, cwd } = scratch(READ);
+  const { exit, json } = await runCli(["check", file, "-i", "dev"], { env, cwd, now: () => TAKEN + DAY });
   assert.equal(exit, 0);
   assert.equal(json.decision, "warn");
   const f = kbFinding(json);
   assert.deepEqual([f.rule, f.action, f.line, f.suggestions], ["KB-UNKNOWN-FIELD", "warn", 2, ["u_missing_ci"]]);
   assert.deepEqual(json.analysis.knowledge, { build, stale: false });
+});
+
+test("a KB finding on a secret-named field keeps its explanation; only secret values are masked (B-251)", async () => {
+  const { env } = setup();
+  const stdin = "var gr = new GlideRecord('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.u_api_token.nil() : null;\n";
+  const { json } = await runCli(["check", "-", "-i", "dev"], { env, stdin, now: () => TAKEN + DAY });
+  const f = kbFinding(json);
+  assert.equal(f.rule, "KB-UNKNOWN-FIELD");
+  assert.match(f.message, /^gr\.u_api_token: incident has no field 'u_api_token'/);
+  assert.doesNotMatch(f.message, /REDACTED/);
+});
+
+/** Every entry under `dirs` but .ai4snow/, with each file's size and modification time. */
+function tree(...dirs) {
+  const out = {};
+  for (const dir of dirs) {
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath ?? entry.path, entry.name);
+      if (path.relative(dir, file).split(path.sep)[0] === ".ai4snow") continue;
+      const stat = statSync(file);
+      out[file] = entry.isDirectory() ? "folder" : `${stat.size} bytes, ${stat.mtimeMs}`;
+    }
+  }
+  return out;
+}
+
+test("check of an .ai4snow/ script, which may be auto-approved, makes no request and writes nothing outside .ai4snow/, not even a knowledge cache (R-09, OD-37)", async () => {
+  for (const layout of ["build", "flat"]) {
+    const { env } = setup();
+    const knowledge = path.join(dataDir(env), "knowledge", "dev");
+    const [id] = readdirSync(path.join(knowledge, "builds"));
+    const build = path.join(knowledge, "builds", id);
+    // Without index.db and the row indexes, other readers write the row indexes into the build.
+    for (const name of readdirSync(build)) if (/^index\.db$|\.idx\.json$/.test(name)) rmSync(path.join(build, name));
+    if (layout === "flat") {
+      // The layout of an older version, which other readers move into a build on the first read.
+      for (const name of readdirSync(build)) renameSync(path.join(build, name), path.join(knowledge, name));
+      rmSync(path.join(knowledge, "builds"), { recursive: true });
+      rmSync(path.join(knowledge, "current.txt"));
+    }
+    const work = tempDir("ai4snow-work-");
+    mkdirSync(path.join(work, ".ai4snow"));
+    writeFileSync(path.join(work, ".ai4snow", "q.js"), READ);
+    const before = tree(env.AI4SNOW_HOME, work);
+    const requests = [];
+    const fetchImpl = (...request) => {
+      requests.push(request);
+      throw new Error("check made a request");
+    };
+    const { exit, json } = await runCli(["check", ".ai4snow/q.js", "-i", "dev"], { env, cwd: () => work, fetchImpl, now: () => TAKEN + DAY });
+    assert.equal(exit, 0, layout);
+    assert.equal(kbFinding(json).rule, "KB-UNKNOWN-FIELD", `${layout}: the knowledge is read`);
+    assert.deepEqual(requests, [], layout);
+    assert.deepEqual(tree(env.AI4SNOW_HOME, work), before, `${layout}: nothing is written outside .ai4snow/`);
+  }
 });
 
 test("with --write a KB unknown field refuses the script: check and run exit 3 and nothing is sent", async () => {
@@ -179,7 +244,10 @@ test("current knowledge: a typo in a read query stops the run before its first l
   const { runtime, fetchImpl } = await fakeInstance();
   const count = (query) =>
     `gs.print('started');\nvar ga = new GlideAggregate('incident');\nga.addEncodedQuery('${query}');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n`;
-  const run = (stdin) => runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
+  const run = (text) => {
+    const { file, cwd } = scratch(text);
+    return runCli(["run", file, "-i", "dev", "--no-history"], { env, cwd, fetchImpl, now: () => TAKEN + DAY });
+  };
   // The platform drops a condition on an unknown field: unchecked, this returns every P1 (4), not the active ones (3).
   const typo = await run(count("activ=true^priority=1"));
   assert.equal(typo.exit, 1);
@@ -284,8 +352,8 @@ test("a name no table the record may be on has is checked on every one; a variab
 
 test("A4S.count is checked as the GlideAggregate it runs: its table and the fields of its query", async () => {
   const { env } = setup({ extracted: FAKE_KB });
-  const script = "return [A4S.count('incidnet', 'active=true'), A4S.count('incident', 'activ=true^priority=1')];\n";
-  const checked = await runCli(["check", "-", "-i", "dev"], { env, stdin: script });
+  const { file, cwd } = scratch("return [A4S.count('incidnet', 'active=true'), A4S.count('incident', 'activ=true^priority=1')];\n");
+  const checked = await runCli(["check", file, "-i", "dev"], { env, cwd });
   assert.deepEqual(
     checked.json.analysis.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => [f.rule, f.suggestions]),
     [
@@ -295,7 +363,7 @@ test("A4S.count is checked as the GlideAggregate it runs: its table and the fiel
   );
   assert.deepEqual(checked.json.analysis.asserted, ["incident.activ", "incidnet"]);
   const { runtime, fetchImpl } = await fakeInstance();
-  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin: script, fetchImpl, now: () => TAKEN + DAY });
+  const { exit, json } = await runCli(["run", file, "-i", "dev", "--no-history"], { env, cwd, fetchImpl, now: () => TAKEN + DAY });
   assert.equal(exit, 1);
   assert.equal(
     json.error.message,

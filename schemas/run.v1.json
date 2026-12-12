@@ -665,10 +665,12 @@
                 }
               },
               "snippet": {
-                "type": "string"
+                "type": "string",
+                "description": "The finding's line, trimmed and cut to about 120 characters around the column; secrets in it read [REDACTED:secret], masked before the cut (B-251). Only for a script file inside the working folder's .ai4snow/ folder; absent for any other file and for stdin (OD-37)."
               },
               "message": {
-                "type": "string"
+                "type": "string",
+                "description": "What the rule found, in the rule's own words. Here and in fix and suggestions, credential forms, quoted secret values of the script and the words of a secret value the finding sits in read [REDACTED:secret] (B-251)."
               },
               "fix": {
                 "type": "string"
@@ -677,7 +679,8 @@
                 "type": "array",
                 "items": {
                   "type": "object"
-                }
+                },
+                "description": "Mechanical fixes, made from the script's text. Absent, like snippet, for a script outside .ai4snow/ (OD-37), and when one of them would copy or rewrite a secret value (B-251)."
               },
               "unlock": {
                 "type": "string"
@@ -686,7 +689,8 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Names the finding proposes, from the knowledge or the script. Absent, like snippet, for a script outside .ai4snow/ (OD-37)."
               },
               "confidence": {
                 "enum": [
@@ -702,7 +706,6 @@
               "resolve",
               "line",
               "column",
-              "snippet",
               "message"
             ],
             "additionalProperties": false
@@ -726,7 +729,7 @@
         },
         "suppressed": {
           "type": "array",
-          "description": "Findings lowered by an inline ai4snow-disable comment (never tier W/X or DATA-SECRET).",
+          "description": "Findings lowered by an inline ai4snow-disable comment (never tier W/X or DATA-SECRET); reason is masked like a snippet (B-251) and, like a snippet, only shown for a script inside .ai4snow/ (OD-37).",
           "items": {
             "type": "object",
             "properties": {
@@ -743,8 +746,7 @@
             },
             "required": [
               "rule",
-              "line",
-              "reason"
+              "line"
             ],
             "additionalProperties": false
           }

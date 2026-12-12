@@ -3,11 +3,12 @@
 // page; all but the last decode to the same string, and the last is refused
 // instead of being sent as mojibake. Stdin is read asynchronously, never with a
 // synchronous fd-0 read, and never from a TTY (that would wait for typing).
+// A script file and every --file pass the local-file guard (local-file.ts, B-251).
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { InputError, UsageError } from "./errors.js";
+import { readLocalFile, RefusedFileError, type FileGuardOptions } from "./local-file.js";
 
 /** Largest script accepted on stdin. */
 export const MAX_STDIN_BYTES = 5 * 1024 * 1024;
@@ -93,27 +94,41 @@ const READ_ERRORS: Record<string, string> = {
   EPERM: "permission denied",
 };
 
+/** For a file the guard refuses: what is never read, and that a copy is no way around it. */
+const REFUSED_FILE_HINT =
+  "ai-4-snow never reads its own folders, ~/.ssh, ~/.aws or secret files (.env, keys, .netrc, .npmrc) as a script or --file; " +
+  "pass a file you wrote yourself, and never copy or link a secret file to get around this";
+
 export interface ScriptSource {
   stdin: AsyncIterable<string | Uint8Array>;
   stdinIsTTY: boolean;
 }
 
+export interface Script {
+  text: string;
+  /** A file in the working folder's `.ai4snow` folder (OD-37): findings may quote its lines. Never stdin. */
+  scratch: boolean;
+}
+
 /**
  * The script named by `source`: a file path, or stdin when it is omitted or "-".
  * With no file and a TTY stdin it fails at once instead of waiting for typing.
+ * `guard` carries the CLI's environment and working folder for the local-file guard.
  */
-export async function readScript(source: string | undefined, io: ScriptSource): Promise<string> {
+export async function readScript(source: string | undefined, io: ScriptSource, guard: FileGuardOptions): Promise<Script> {
   let bytes: Uint8Array;
+  let scratch = false;
   if (!source && io.stdinIsTTY) {
     throw new UsageError("no script: pass a script file or pipe one", "ai-4-snow run <file> -i <name>");
   }
   if (!source || source === "-") {
     bytes = await readStdin(io.stdin);
   } else {
-    const file = path.resolve(source);
+    const file = path.resolve(guard.cwd ?? process.cwd(), source);
     try {
-      bytes = readFileSync(file);
+      ({ bytes, scratch } = readLocalFile(source, guard));
     } catch (error) {
+      if (error instanceof RefusedFileError) throw new InputError(`refusing to read the script ${source}: ${error.reason}`, error.hint ?? REFUSED_FILE_HINT);
       const code = (error as { code?: string }).code ?? "";
       throw new InputError(
         `cannot read the script ${file}: ${READ_ERRORS[code] ?? (code || String(error))}`,
@@ -121,9 +136,9 @@ export async function readScript(source: string | undefined, io: ScriptSource): 
       );
     }
   }
-  const script = decodeScript(bytes);
-  if (!script.trim()) throw new InputError("the script is empty");
-  return script;
+  const text = decodeScript(bytes);
+  if (!text.trim()) throw new InputError("the script is empty");
+  return { text, scratch };
 }
 
 /** All `--file` contents together; they travel in the posted form's first line. */
@@ -139,9 +154,9 @@ export interface ParamFile {
 
 /**
  * `--file name=path`: each file's text, decoded like a script (B-008), reaches the script as
- * `A4S.params.<name>` (B-614).
+ * `A4S.params.<name>` (B-614). Each file passes the local-file guard first (B-251).
  */
-export function readParamFiles(specs: readonly string[]): { params: Record<string, string>; files: ParamFile[] } {
+export function readParamFiles(specs: readonly string[], guard: FileGuardOptions): { params: Record<string, string>; files: ParamFile[] } {
   const params: Record<string, string> = {};
   const files: ParamFile[] = [];
   let total = 0;
@@ -153,10 +168,12 @@ export function readParamFiles(specs: readonly string[]): { params: Record<strin
     if (Object.hasOwn(params, name)) throw new UsageError(`--file ${name}: the name is given twice`);
     let bytes: Buffer;
     try {
-      bytes = readFileSync(path.resolve(source));
+      bytes = readLocalFile(source, guard).bytes;
     } catch (error) {
+      if (error instanceof RefusedFileError)
+        throw new InputError(`--file ${name}: refusing to read ${source}: ${error.reason}`, error.hint ?? REFUSED_FILE_HINT);
       const code = (error as { code?: string }).code ?? "";
-      throw new InputError(`--file ${name}: cannot read ${path.resolve(source)}: ${READ_ERRORS[code] ?? (code || String(error))}`);
+      throw new InputError(`--file ${name}: cannot read ${path.resolve(guard.cwd ?? process.cwd(), source)}: ${READ_ERRORS[code] ?? (code || String(error))}`);
     }
     total += bytes.length;
     if (total > MAX_PARAM_FILES_BYTES) {

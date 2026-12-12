@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { EXIT } from "../build/errors.js";
 import { runCli, testEnv, writeInstance, dataDir } from "./support/cli.mjs";
@@ -140,6 +140,21 @@ const CASES = [
     setup: (env) => writeFileSync((mkdirSync(dataDir(env), { recursive: true }), path.join(dataDir(env), "knowledge")), "a file"),
     exit: EXIT.internal,
   },
+  // B-251: an agent may run check without a prompt; it must never read a profile back.
+  { name: "check: the profile file", argv: ["check", "PROFILE"], answers: {}, exit: EXIT.usage },
+  { name: "check: the profile with -i", argv: ["check", "PROFILE", "-i", "dev"], answers: {}, exit: EXIT.usage },
+  { name: "run: the profile as --file", argv: run("--file", "data=PROFILE"), answers: {}, exit: EXIT.usage },
+  { name: "run --dry-run: the profile as the script", argv: ["run", "PROFILE", "-i", "dev", "--dry-run"], answers: {}, exit: EXIT.usage },
+  // A copy under a plain name passes the guard; the password line is a syntax error. Outside
+  // .ai4snow/ its finding comes without the line (OD-37); inside, the line is shown masked.
+  { name: "check: a copy of the profile", argv: ["check", "COPY"], profile: { password: `${CANARY} !` }, answers: {}, exit: EXIT.notSent },
+  {
+    name: "check: a copy of the profile in .ai4snow/",
+    argv: ["check", ".ai4snow/notes.txt"],
+    profile: { password: `${CANARY} !` },
+    answers: {},
+    exit: EXIT.notSent,
+  },
 ];
 
 /** Every file under `dir`, except the instance files. */
@@ -168,10 +183,15 @@ async function check({ argv, answers, exit, profile = {}, env: extraEnv = {}, se
   setup?.(env);
   const script = path.join(tempDir("ai4snow-canary-"), "q.js");
   writeFileSync(script, "return 1;");
+  const work = path.dirname(script);
+  const files = { SCRIPT: script, PROFILE: path.join(env.AI4SNOW_HOME, "instances", "dev.env"), COPY: path.join(work, "notes.txt") };
+  copyFileSync(files.PROFILE, files.COPY);
+  mkdirSync(path.join(work, ".ai4snow"));
+  copyFileSync(files.PROFILE, path.join(work, ".ai4snow", "notes.txt"));
   const instance = fakeFetch(answers);
   const result = await runCli(
-    argv.map((arg) => (arg === "SCRIPT" ? script : arg)),
-    { env, fetchImpl: instance.fetchImpl },
+    argv.map((arg) => arg.replace(/\b(SCRIPT|PROFILE|COPY)\b/, (name) => files[name])),
+    { env, fetchImpl: instance.fetchImpl, cwd: () => work },
   );
   assert.equal(result.exit, exit, `exit ${result.exit}: ${result.stdout}`);
   assertNoCanary("stdout", result.stdout);

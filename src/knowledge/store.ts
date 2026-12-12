@@ -172,10 +172,11 @@ function listBuilds(root: string): string[] {
 
 /**
  * The current build: the one current.txt names, else the newest complete build, else the
- * old flat layout (moved into a build on this first read). Readers call this once and pass
- * the snapshot on, so one command never mixes two builds.
+ * old flat layout (moved into a build on this first read; read where it is when `migrate` is
+ * false, by a command that writes nothing). Readers call this once and pass the snapshot on,
+ * so one command never mixes two builds.
  */
-export function currentBuild(instance: string, home?: string): Snapshot | undefined {
+export function currentBuild(instance: string, home?: string, { migrate = true }: { migrate?: boolean } = {}): Snapshot | undefined {
   const root = knowledgeDir(instance, home);
   const id = readPointer(root);
   if (id && complete(path.join(root, BUILDS_DIR, id))) return { id, dir: path.join(root, BUILDS_DIR, id) };
@@ -183,7 +184,7 @@ export function currentBuild(instance: string, home?: string): Snapshot | undefi
     .reverse()
     .find((name) => complete(path.join(root, BUILDS_DIR, name)));
   if (newest) return { id: newest, dir: path.join(root, BUILDS_DIR, newest) };
-  if (complete(root)) return migrateFlat(root);
+  if (complete(root)) return migrate ? migrateFlat(root) : { id: "legacy", dir: root };
   return undefined;
 }
 

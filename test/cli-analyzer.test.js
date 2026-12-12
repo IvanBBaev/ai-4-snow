@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readHistory } from "../build/history.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -144,6 +144,110 @@ test("check needs no instance profiles: pass is exit 0, block is exit 3, usage i
   assert.equal(piped.exit, 3);
 });
 
+/** A script in the working folder's .ai4snow/ folder, the only scripts whose lines findings show (OD-37). */
+function scratch(text, name = "s.js") {
+  const work = tempDir("ai4snow-work-");
+  mkdirSync(path.join(work, ".ai4snow"));
+  writeFileSync(path.join(work, ".ai4snow", name), text);
+  return { cwd: () => work, file: `.ai4snow/${name}`, write: (next) => writeFileSync(path.join(work, ".ai4snow", name), next) };
+}
+
+test("check shows findings with secrets masked: a SN_PASSWORD=… line, a suppression's reason (B-251)", async () => {
+  const env = testEnv();
+  const secret = "Pw-4711 with spaces;and,punctuation!";
+  const { cwd, file, write } = scratch(`var n = 1;\nSN_PASSWORD=${secret}\n`);
+  const out = await runCli(["check", file], { env, cwd });
+  assert.equal(out.exit, 3, out.stdout);
+  const syntax = out.json.analysis.findings.find((f) => f.rule === "ES-SYNTAX");
+  assert.deepEqual([syntax.line, syntax.snippet], [2, "SN_PASSWORD=[REDACTED:secret]"]);
+  assert.ok(!out.stdout.includes("Pw-4711") && !out.stdout.includes("punctuation"), out.stdout);
+  write(`var n = 1;\n// ai4snow-disable-next-line ES-LEVEL -- token=${secret}\nlet m = 2;\nreturn m;\n`);
+  const suppressed = await runCli(["check", file], { env, cwd });
+  assert.deepEqual(suppressed.json.analysis.suppressed, [{ rule: "ES-LEVEL", line: 3, reason: "token=[REDACTED:secret]" }]);
+  // A password that parses as a name: its undeclared-name finding names the marker, not the password.
+  const named = await runCli(["check", "-"], { env, stdin: "var n = 1;\nSN_PASSWORD=hunter2x;\nreturn n;\n" });
+  const undeclared = named.json.analysis.findings.find((f) => f.rule === "CORR-UNDEFINED-VAR");
+  assert.match(undeclared.message, /^\[REDACTED:secret\] is not declared/);
+  assert.ok(!named.stdout.includes("hunter2x"), named.stdout);
+  // An edit that would copy a secret value (ES-LEVEL rewrites a template literal) is dropped, in
+  // check, the dry run and a blocked run alike; the finding stays.
+  write("var password = `Hunter2-zz`;\nreturn password;\n");
+  writeInstance(env, "dev");
+  for (const argv of [
+    ["check", file],
+    ["run", file, "-i", "dev", "--dry-run"],
+    ["run", file, "-i", "dev"],
+  ]) {
+    const instance = fakeFetch({});
+    const out = await runCli(argv, { env, cwd, fetchImpl: instance.fetchImpl });
+    const level = out.json.analysis.findings.find((f) => f.rule === "ES-LEVEL");
+    assert.ok(level && level.snippet && level.edits === undefined, `${argv.join(" ")}: ${out.stdout}`);
+    // (The dry run's `wrapped` is the script itself, shown for approval.)
+    assert.ok(!JSON.stringify(out.json.analysis).includes("Hunter2"), out.stdout);
+    assert.deepEqual(instance.calls, []);
+  }
+  // An edit over several lines (a REST body as a template literal), with the value on its key's
+  // line or on the next one.
+  for (const body of ['{\n  "client_id": "abc",\n  "client_secret": "S3cr3t-xyz"\n}', '{"client_secret":\n  "S3cr3t-xyz"}']) {
+    write(`var body = \`${body}\`;\nreturn body;\n`);
+    const out = await runCli(["check", file], { env, cwd });
+    const level = out.json.analysis.findings.find((f) => f.rule === "ES-LEVEL");
+    assert.ok(level && level.edits === undefined, out.stdout);
+    assert.ok(!out.stdout.includes("S3cr3t"), out.stdout);
+  }
+  for (const text of ["var n = `x`;\nreturn n;\n", "var n = `a\n  b`;\nreturn n;\n"]) {
+    write(text);
+    const plain = await runCli(["check", file], { env, cwd });
+    assert.ok(plain.json.analysis.findings.find((f) => f.rule === "ES-LEVEL").edits.length > 0, `other edits stay: ${text}`);
+  }
+  // A call after a secret-named variable is script code: the message keeps its names.
+  write("var token = gs.getProperty('x_acme.api.token');\nreturn token;\n");
+  const code = await runCli(["check", file], { env, cwd });
+  const property = code.json.analysis.findings.find((f) => f.rule === "DATA-SECRET-PROPERTY");
+  assert.deepEqual([property.snippet, property.message.slice(0, 34)], ["var token = [REDACTED:secret]", "gs.getProperty('x_acme.api.token')"]);
+});
+
+test("findings quote a script only for a file in the working folder's .ai4snow/: any other file and stdin get them without its text (OD-37)", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const text = "var n = `x`;\n// ai4snow-disable-next-line ES-LEVEL -- engine is ES2021 here\nlet m = 2;\nreturn n + mm;\n";
+  const { cwd, file } = scratch(text);
+  const elsewhere = path.join(cwd(), "q.js");
+  writeFileSync(elsewhere, text);
+  const other = scratch(text);
+  const level = (json) => json.analysis.findings.find((f) => f.rule === "ES-LEVEL" && f.line === 1);
+  const typo = (json) => json.analysis.findings.find((f) => f.rule === "CORR-UNDEFINED-VAR");
+  for (const argv of [
+    ["check", file],
+    ["check", path.join(cwd(), file)],
+    ["run", file, "-i", "dev", "--dry-run"],
+    ["run", file, "-i", "dev", "--no-history"],
+  ]) {
+    const { json } = await runCli(argv, { env, cwd, fetchImpl: fakeFetch({}).fetchImpl });
+    assert.deepEqual([level(json).snippet, level(json).edits.length > 0, typo(json).suggestions], ["var n = `x`;", true, ["m"]], argv.join(" "));
+    assert.deepEqual(json.analysis.suppressed, [{ rule: "ES-LEVEL", line: 3, reason: "engine is ES2021 here" }], argv.join(" "));
+  }
+  for (const [argv, stdin] of [
+    [["check", elsewhere]],
+    [["check", "q.js"]],
+    [["check", path.join(other.cwd(), other.file)]],
+    [["check", "-"], text],
+    [["run", elsewhere, "-i", "dev", "--dry-run"]],
+    [["run", "-", "-i", "dev", "--no-history"], text],
+  ]) {
+    const out = await runCli(argv, { env, cwd, fetchImpl: fakeFetch({}).fetchImpl, ...(stdin ? { stdin } : {}) });
+    const finding = level(out.json);
+    assert.deepEqual(
+      [finding.rule, finding.line, finding.column, typeof finding.message, typeof finding.fix, finding.snippet, finding.edits],
+      ["ES-LEVEL", 1, 9, "string", "string", undefined, undefined],
+      `${argv.join(" ")}: ${out.stdout}`,
+    );
+    assert.deepEqual([typo(out.json).line, typo(out.json).suggestions], [4, undefined], argv.join(" "));
+    assert.deepEqual(out.json.analysis.suppressed, [{ rule: "ES-LEVEL", line: 3 }], argv.join(" "));
+    assert.ok(!/`x`|ES2021 here/.test(JSON.stringify(out.json.analysis)), `${argv.join(" ")}: ${out.stdout}`);
+  }
+});
+
 test("a full scan of a huge table is refused (exit 3) until --allow-heavy; --force does not send it", async () => {
   const AUDIT = "var gr = new GlideRecord('sys_audit');\ngr.addQuery('fieldname', 'state');\ngr.setLimit(10);\ngr.query();\nreturn gr.next();";
   for (const extra of [[], ["--force"]]) {
@@ -191,7 +295,8 @@ test("blocked history entries carry the attempt and the applied suppressions", a
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
   const { exit, json } = await runCli(["run", file, "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 3);
-  assert.deepEqual(json.analysis.suppressed, [{ rule: "ES-LEVEL", line: 2, reason: "ES2021 engine" }]);
+  // The file is outside .ai4snow/: the output names the suppression without its reason (OD-37).
+  assert.deepEqual(json.analysis.suppressed, [{ rule: "ES-LEVEL", line: 2 }]);
   const [blocked] = readHistory("dev", dataDir(env));
   const entry = blocked.blocked ?? blocked;
   assert.equal(JSON.stringify(entry).includes('"attempt":1'), true);

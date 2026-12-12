@@ -1303,6 +1303,75 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-504; OD-04, OD-27 (Q21), OD-28, OD-39 (C17); PRD-03, SEC-R-21; I2-DEL §3.1,
   I2-GRC-09, I2-SEC, I2-QA.
 
+### B-251 — One local-file guard; masked finding text; `check` approved only in `.ai4snow/`
+- **Status:** in effect. The `check` row of R-09 is narrowed as the item specifies and as
+  OD-37 (C19) decides: the staged approval of `check .ai4snow/…`, the CLI's `..` and
+  `.ai4snow/` rules and R-09's new rule. `DATA-SECRET-FILE`, the dry run's name, size and hash
+  view (OD-22 Q7) and the `.ai4snow/` folder the CLI creates (OD-37) are not part of it.
+- **Decision:**
+  - One guard (`src/local-file.ts`) for every local file a command line names: the script of
+    `run` and `check` and each `run --file`. It refuses (exit 64, `failure: "input"`, nothing of
+    the file printed or sent) ai-4-snow's config, data and old folders, both as the environment
+    resolves them and at their defaults for the environment's and the account's home, the files
+    the profiles link to, every absolute path in an `AI4SNOW_*` variable, `~/.ssh` and `~/.aws`;
+    secret files by name anywhere (`.env*`, `*.env`, `*.pem`, `*.key`, `.netrc`/`_netrc`,
+    `.git-credentials`, `.npmrc`); anything but a regular file (`/dev`, `/proc`, pipes); and any
+    file with other hard links (a link count above 1), whose hint says to pass a plain copy
+    (lead decision in the independent review: one of its names may be a secret file anywhere,
+    which no search of a few folders can rule out). A path with a `..` segment is refused as
+    given, before it is resolved (OD-37), wherever it points; on Windows also `..` followed by
+    dots or spaces.
+  - Every path, the protected folders' too, is resolved by one native resolver
+    (`realpathSync.native`: `realpath(3)`, on Windows `GetFinalPathNameByHandle`, which lengthens
+    8.3 short names) and compared NFC-normalised and case-insensitively on every platform, and
+    every folder above the file by device and inode. The file is opened without following a
+    link in its last name and without waiting on a pipe (`O_NOFOLLOW`, `O_NONBLOCK` where the
+    platform has them); its descriptor must be a regular file with one name (its link count read
+    at the open, at the path's re-check and before the read), the path must still name it with
+    no link in it (its own stat, which follows no link in its last name, and a second descriptor
+    opened on it are that file), the checks are about that file, and the first descriptor is what
+    is read. Devices are compared by their low 32 bits (the volume serial's width on Windows). On
+    Windows before libuv 1.51 (Node 22.13 has 1.49) a stat by path has no usable device: that
+    libuv declares `FILE_STAT_BASIC_INFORMATION` with the volume serial and the 128-bit file id
+    swapped, so it reports the id's upper half (0 on NTFS). There the path's own stat is matched
+    to the opened file by inode only (`process.versions.uv` decides). A process that swaps a
+    folder above the file between the checks can still race them, since a stat follows links in
+    the folders above, and on such a Windows one that swaps the file for a link to a file with the
+    same id on another volume (SECURITY.md, Limits).
+  - A path with a `.ai4snow` segment must stay inside that folder after links, and the folder
+    may not be a link. Recipes rely on it: Claude Code, VS Code and Gemini CLI auto-approve
+    `check` only for `.ai4snow/<path>` (Claude Code also asks on `..`); the prefix-only
+    harnesses keep asking (OD-37).
+  - Findings quote the script (`snippet`, `edits`, a suppression's `reason`) only when it is a
+    file whose resolved path is inside the working folder's `.ai4snow/` folder, itself no link,
+    as the guard's resolver resolves both (another spelling it keeps, such as a firmlink, shows
+    no text). Any other file and stdin, which has no path, get their findings without the
+    script's text and without `suggestions`, which can name its identifiers: rule, line, column,
+    message (masked) and fix stay (OD-37). All edits go, not only those that quote the script:
+    an edit's text is made from the source it replaces.
+  - R-09's new rule (OD-37): an auto-approved command makes no requests, prints no content of
+    files outside `.ai4snow/` and writes nothing outside it. `check` keeps to it for an
+    `.ai4snow/` script: it never fetches, and it reads the knowledge without writing (a missing
+    row index stays in memory, an old flat layout is read where it is, not moved); the knowledge
+    `discover` kept counts as approved for export (OD-37), so `KB-*` findings may name it.
+  - Finding text is masked always (`--allow DATA-SECRET-FIELD` does not turn it off), by
+    `src/redact.ts`. Script text (the snippet, on its whole line before the 120-character
+    window; a suppression's reason): the whole value after a secret-named key (B-216's name
+    rule, or a name ending in a secret word such as `dbpassword`; bracket keys such as
+    `cfg["password"]` too) and `=`, `:`, `==`, `===`, `!=`, `!==` or, after a quoted name, a
+    comma, up to its closing quote or the end of the line; a URL's password; PEM, bearer, basic
+    and JWT. The rule's own text (message, fix, suggestions) is prose, so the KEY=value rule does
+    not apply to it: only credential forms, a quoted literal that is a secret value of the
+    script, and the words of the secret value the finding sits in (unless that value is an
+    unquoted call, which is script code). A finding whose edits would copy or rewrite a secret
+    value is printed without its edits.
+- **Reason:** I2-SEC-01: `check` was auto-approved and printed lines of any file it was given,
+  so `check <profile>.env` showed the password to the model with no prompt. An agent can set
+  environment variables, so the default folders stay protected; a window cut before masking
+  could separate a value from its name; a password that parses as a name comes back in an
+  undeclared-name message; a checked path and a later open by path can name different files.
+- **Source:** B-251; I2-SEC-01, OD-22 Q7 (the path part), OD-37 (C19), R-09, B-216, the independent review of B-251.
+
 ---
 
 ## Owner decisions

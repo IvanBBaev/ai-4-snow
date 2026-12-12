@@ -95,8 +95,10 @@ import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, proxyProblem } from "./http.js";
 import { judgeScript, type Verdict } from "./analyzer/verdict.js";
 import type { AnalyzerKnowledge } from "./analyzer/rules/kb.js";
+import { createSource } from "./analyzer/source.js";
+import type { Edit, Finding } from "./analyzer/types.js";
 import { openSchema, type Schema } from "./knowledge/schema.js";
-import { redactRun, secretsAllowed } from "./redact.js";
+import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsAllowed, type SecretSpans } from "./redact.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, sanitiseReason, withTrailer, wrapScript, type Attribution, type WrapHooks } from "./protocol.js";
@@ -106,7 +108,8 @@ import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/ca
 import { markdownBlock, markUntrusted } from "./untrusted.js";
 import type { LiveIdentity, SchemaMiss, ScriptError } from "./protocol.js";
 import { packageVersion } from "./version.js";
-import { readParamFiles, readScript } from "./script-input.js";
+import { readParamFiles, readScript, type Script } from "./script-input.js";
+import type { FileGuardOptions } from "./local-file.js";
 import type { FetchLike } from "./session.js";
 
 export interface TextSink {
@@ -560,11 +563,11 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
  * points to (B-302), so a rule never reads another instance's schema. A build the instance no
  * longer matches (clone or reset) or that cannot be read is not used: the KB rules are skipped.
  */
-function analyzerKnowledge(ctx: Context, name: string, host: string, build: Snapshot | undefined): SchemaKnowledge | undefined {
+function analyzerKnowledge(ctx: Context, name: string, host: string, build: Snapshot | undefined, access: KnowledgeAccess = {}): SchemaKnowledge | undefined {
   if (!build) return undefined;
   let schema: Schema | undefined;
   try {
-    schema = openSchema(name, ctx.home, build);
+    schema = openSchema(name, ctx.home, build, access);
     if (!schema) return undefined;
     const identity = readIdentity(name, ctx.home, build);
     const stale = staleness(ctx, name, build, schema.meta);
@@ -590,12 +593,10 @@ function judgeWith(knowledge: SchemaKnowledge | undefined, judge: (knowledge: An
   }
 }
 
-/** `check -i <name>` (or the default instance): that instance's current knowledge, if any. */
-function checkKnowledge(ctx: Context): SchemaKnowledge | undefined {
-  const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
-  if (!name) return undefined;
-  return analyzerKnowledge(ctx, name, profileHost(name, ctx.deps.env), currentBuild(name, ctx.home));
-}
+/** `persist: false`: a command that writes nothing keeps a rebuilt row index in memory. */
+type KnowledgeAccess = { persist?: boolean };
+
+const READ_ONLY: KnowledgeAccess = { persist: false };
 
 /** B-312: a build's staleness against the last live marker (live.json, or `live` just read) and its age. */
 function staleness(
@@ -992,6 +993,11 @@ function requireReason(ctx: Context): void {
   }
 }
 
+/** The environment the local-file guard resolves ai-4-snow's folders from, and the working folder (B-251). */
+function fileGuard(ctx: Context): FileGuardOptions {
+  return { env: ctx.deps.env, platform: ctx.deps.platform, cwd: ctx.deps.cwd?.() ?? process.cwd() };
+}
+
 /** The policy flags from the command line (--write, --allow, --force, the protected confirmation, --reason). */
 function policyFlagsOf(ctx: Context): PolicyFlags {
   const allow = (ctx.values.allow ?? "")
@@ -1008,17 +1014,92 @@ function policyFlagsOf(ctx: Context): PolicyFlags {
   };
 }
 
-/** The `analysis` object of the output: decision, the shown findings, counts (reviews/07 §2.2). */
-function analysisOutput(verdict: Verdict, target: Target): Record<string, unknown> {
+/** A finding as printed: without its snippet when the script's text may not be shown. */
+type ShownFinding = Omit<Finding, "snippet"> & { snippet?: string };
+
+/**
+ * Masks findings about `script` before they are printed (B-251). The snippet is script text
+ * (the analyzer masks it before it cuts the window, and it is masked again here); the message,
+ * fix and suggestions are the rule's own text, where only credential forms, quoted secret values
+ * of the script and the words of the secret value the finding sits in are masked. An edit that
+ * would copy or rewrite a secret value is dropped with the finding's other edits: masking its
+ * text would leave a broken fix that still says it is safe. Unless `quoted` (a script in the
+ * working folder's `.ai4snow` folder, OD-37), the finding comes without the script's text: no
+ * snippet, no edits (made from it) and no suggestions (which can name its identifiers).
+ */
+function findingMasker(script: string, quoted: boolean): (finding: Finding) => ShownFinding {
+  const source = createSource(script);
+  const lines = new Map<number, { spans: SecretSpans; words: Map<number, ReadonlySet<string>> }>();
+  const lineOf = (line: number): { spans: SecretSpans; words: Map<number, ReadonlySet<string>> } => {
+    let known = lines.get(line);
+    if (!known) lines.set(line, (known = { spans: secretSpans(source.lineText(line)), words: new Map() }));
+    return known;
+  };
+  let values: Set<string> | undefined;
+  const secretValues = (): ReadonlySet<string> => {
+    if (!values) {
+      values = new Set();
+      for (let line = 1; line <= source.lineCount; line++) {
+        const text = source.lineText(line);
+        for (const [from, to] of lineOf(line).spans) values.add(text.slice(from, to));
+      }
+    }
+    return values;
+  };
+  // The source an edit replaces, on every line it covers and as a whole (a value on the line
+  // after its key); an edit's text is made from that source.
+  const touchesSecret = (edit: Edit): boolean => {
+    const start = source.offsetAt({ line: edit.line, column: edit.column });
+    const end = start + edit.length;
+    const last = edit.length === 0 ? edit.line : source.positionAt(end).line;
+    for (let line = edit.line; line <= last; line++) {
+      const lineStart = source.offsetAt({ line, column: 1 });
+      const from = start - lineStart;
+      const to = end - lineStart;
+      if (lineOf(line).spans.some(([s, e]) => (edit.length === 0 ? s < from && from < e : s < to && from < e))) return true;
+    }
+    return edit.length > 0 && secretSpans(source.text.slice(start, end)).length > 0;
+  };
+  return (finding) => {
+    const line = lineOf(finding.line);
+    const words = secretWordsAt(source.lineText(finding.line), finding.column, line.spans, line.words);
+    const mask = (text: string): string => maskRuleText(text, /["'`]/.test(text) ? secretValues() : NO_VALUES, words);
+    const shown: ShownFinding = {
+      ...finding,
+      message: mask(finding.message),
+      ...(finding.fix !== undefined ? { fix: mask(finding.fix) } : {}),
+      ...(finding.suggestions ? { suggestions: finding.suggestions.map(mask) } : {}),
+    };
+    if (quoted) {
+      shown.snippet = maskLine(finding.snippet);
+    } else {
+      delete shown.snippet;
+      delete shown.suggestions;
+    }
+    if (!quoted || finding.edits?.some(touchesSecret)) delete shown.edits;
+    return shown;
+  };
+}
+
+const NO_VALUES: ReadonlySet<string> = new Set();
+
+/**
+ * The `analysis` object of the output: decision, the shown findings, counts (reviews/07 §2.2).
+ * The script's own text (snippets, edits, suppression reasons) only for a script in the working
+ * folder's `.ai4snow` folder (OD-37).
+ */
+function analysisOutput(verdict: Verdict, target: Target, script: Script): Record<string, unknown> {
   return {
     decision: verdict.decision === "protected" ? "block" : verdict.decision,
     engine: verdict.engine,
     target: { scope: target.scope, ...verdict.target, ...(target.source !== "default" ? { source: target.source } : {}) },
-    findings: verdict.findings,
+    findings: verdict.findings.map(findingMasker(script.text, script.scratch)),
     omitted: verdict.omitted,
     ...(verdict.forced.length ? { forced: verdict.forced } : {}),
     ...(verdict.refused.length ? { refused: verdict.refused } : {}),
-    ...(verdict.suppressed.length ? { suppressed: verdict.suppressed } : {}),
+    ...(verdict.suppressed.length
+      ? { suppressed: verdict.suppressed.map(({ reason, ...s }) => ({ ...s, ...(script.scratch ? { reason: maskLine(reason) } : {}) })) }
+      : {}),
     ...(verdict.knowledge ? { knowledge: verdict.knowledge } : {}),
     ...(verdict.schemaAssertions
       ? {
@@ -1059,13 +1140,13 @@ function explainSchemaError(error: ScriptError, verdict: Verdict): ScriptError {
  * answers a scope's js_level, its capability record the global ES level; both only for the
  * host the profile points to. Refusals are usage errors (exit 64).
  */
-function judgeTarget(ctx: Context, name: string | undefined, host: string | undefined, build: Snapshot | undefined): Target {
+function judgeTarget(ctx: Context, name: string | undefined, host: string | undefined, build: Snapshot | undefined, access: KnowledgeAccess = {}): Target {
   const scope = ctx.values.scope;
   let lookup: ScopeLookup;
   if (!isGlobalScope(scope) && name && host && build) {
     let schema: Schema | undefined;
     try {
-      schema = openSchema(name, ctx.home, build);
+      schema = openSchema(name, ctx.home, build, access);
       if (schema && sameHost(schema.meta.host) === host.toLowerCase()) {
         const found = schema.scope(scope!);
         const stale = Boolean(staleness(ctx, name, build, schema.meta));
@@ -1157,7 +1238,7 @@ function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
 /** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
 function dryRunOutput(
   profile: InstanceProfile,
-  script: string,
+  script: Script,
   verdict: Verdict,
   target: Target,
   options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown>; hooks: WrapHooks },
@@ -1174,8 +1255,10 @@ function dryRunOutput(
     mode: verdict.mode,
     target: { host: new URL(profile.baseUrl).host, scope: target.scope, es: verdict.target.es, protected: profile.protected, rollback: options.rollback },
     scriptHash: verdict.scriptHash,
-    wrapped: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, newNonce(), options.params ?? {}, options.trailer, options.hooks),
-    analysis: analysisOutput(verdict, target),
+    wrapped: options.raw
+      ? withTrailer(script.text, options.trailer)
+      : wrapScript(script.text, newNonce(), options.params ?? {}, options.trailer, options.hooks),
+    analysis: analysisOutput(verdict, target, script),
     ...(verdict.next ? { next: verdict.next } : {}),
     logs: [],
     durationMs: 0,
@@ -1276,12 +1359,17 @@ const COMMANDS: readonly Command[] = [
     maxArgs: 1,
     options: ["instance", "raw", "write", "allow", "allow-heavy", "force", "reason", "allow-protected", "all", "scope", "es"],
     handler: async (ctx) => {
-      const script = await readScript(ctx.args[0], ctx.io);
+      const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
+      const script = input.text;
       const isProtected = checkTargetProtected(ctx);
       const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
       const host = name ? profileHost(name, ctx.deps.env) : undefined;
-      const target = judgeTarget(ctx, name, host, name ? currentBuild(name, ctx.home) : undefined);
-      const verdict = judgeWith(checkKnowledge(ctx), (knowledge) =>
+      // `check -i <name>` (or the default instance): that instance's current knowledge, if any.
+      // R-09 (OD-37): check may be auto-approved, so it writes nothing outside `.ai4snow/`: an old
+      // layout is read where it is, not moved into a build, and no row index is written.
+      const build = name ? currentBuild(name, ctx.home, { migrate: false }) : undefined;
+      const target = judgeTarget(ctx, name, host, build, READ_ONLY);
+      const verdict = judgeWith(name && host ? analyzerKnowledge(ctx, name, host, build, READ_ONLY) : undefined, (knowledge) =>
         judgeScript(script, {
           target,
           raw: Boolean(ctx.values.raw),
@@ -1303,7 +1391,7 @@ const COMMANDS: readonly Command[] = [
         mode: verdict.mode,
         scriptHash: verdict.scriptHash,
         ...(verdict.next ? { next: verdict.next } : {}),
-        analysis: analysisOutput(verdict, target),
+        analysis: analysisOutput(verdict, target, input),
       });
       return sendable ? EXIT.ok : EXIT.notSent;
     },
@@ -1878,9 +1966,10 @@ const COMMANDS: readonly Command[] = [
       const kb = values.kb === undefined ? undefined : checkKb(ctx, profile, values.kb);
       const stdoutLimit = maxStdout(ctx);
       const resultLimit = maxResult(ctx);
-      const script = await readScript(ctx.args[0], ctx.io);
+      const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
+      const script = input.text;
       if (values.file?.length && values.raw) throw new UsageError("--file needs the wrapper (A4S.params); drop --raw");
-      const fileParams = values.file?.length ? readParamFiles(values.file) : undefined;
+      const fileParams = values.file?.length ? readParamFiles(values.file, fileGuard(ctx)) : undefined;
       if (fileParams) Object.assign(flags, { files: fileParams.files });
       const options = {
         ...(values.scope ? { scope: values.scope } : {}),
@@ -1907,7 +1996,7 @@ const COMMANDS: readonly Command[] = [
       if (values["dry-run"]) {
         print(
           ctx,
-          dryRunOutput(profile, script, verdict, target, {
+          dryRunOutput(profile, input, verdict, target, {
             ...options,
             hooks,
             trailer: attributionTrailer(attributionOf(ctx, "run", "<run id>")),
@@ -1921,7 +2010,7 @@ const COMMANDS: readonly Command[] = [
         throw new BlockedError(blockedMessage(verdict), {
           instance: profile.name,
           next: attemptNext(verdict, attempt),
-          analysis: analysisOutput(verdict, target),
+          analysis: analysisOutput(verdict, target, input),
           ...(attempt ? { attempt } : {}),
         });
       }
@@ -1981,7 +2070,7 @@ const COMMANDS: readonly Command[] = [
         returned,
         ...(knowledge ? { knowledge } : {}),
         ...(kb ? { kb: kb.check } : {}),
-        ...(verdict.findings.length || verdict.schemaAssertions ? { analysis: analysisOutput(verdict, target) } : {}),
+        ...(verdict.findings.length || verdict.schemaAssertions ? { analysis: analysisOutput(verdict, target, input) } : {}),
         host: new URL(profile.baseUrl).host,
       };
       if (capped) {

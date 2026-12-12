@@ -129,13 +129,16 @@ export class Schema {
   private scopeRows: ScopeDef[] | undefined;
   private scriptIncludeSet: ReadonlySet<string> | null | undefined;
   private db: IndexDb | undefined;
+  /** A rebuilt row index is written back to the build (false: kept in memory only). */
+  private readonly persist: boolean;
 
-  constructor(instance: string, build: Snapshot, meta: KnowledgeMeta, home?: string, db?: IndexDb) {
+  constructor(instance: string, build: Snapshot, meta: KnowledgeMeta, home?: string, db?: IndexDb, persist = true) {
     this.instance = instance;
     this.build = build;
     this.meta = meta;
     this.home = home;
     this.db = db;
+    this.persist = persist;
     this.backend = db ? "sqlite" : "tsv";
     this.tableRows = new Map(
       (db ? db.all("tables") : readTsv(instance, "tables", home, build)).map((row: Row) => [
@@ -340,15 +343,24 @@ export class Schema {
   private index(dataset: string): RowIndex | undefined {
     if (!this.indexes.has(dataset)) {
       // A legacy flat layout is read where it is; its folder is not a build to add files to.
-      this.indexes.set(dataset, RowIndex.open(this.build.dir, dataset, this.build.id !== "legacy") ?? null);
+      this.indexes.set(dataset, RowIndex.open(this.build.dir, dataset, this.persist && this.build.id !== "legacy") ?? null);
     }
     return this.indexes.get(dataset) ?? undefined;
   }
 }
 
-/** The current build of `instance` (or `build`, resolved earlier in the same command); undefined without usable knowledge. */
-export function openSchema(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): Schema | undefined {
+/**
+ * The current build of `instance` (or `build`, resolved earlier in the same command); undefined
+ * without usable knowledge. `persist: false` for a command that writes nothing: a missing row
+ * index is rebuilt in memory only.
+ */
+export function openSchema(
+  instance: string,
+  home?: string,
+  build: Snapshot | undefined = currentBuild(instance, home),
+  { persist = true }: { persist?: boolean } = {},
+): Schema | undefined {
   if (!build) return undefined;
   const meta = readMeta(instance, home, build);
-  return meta ? new Schema(instance, build, meta, home, IndexDb.open(build.dir)) : undefined;
+  return meta ? new Schema(instance, build, meta, home, IndexDb.open(build.dir), persist) : undefined;
 }

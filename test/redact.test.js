@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { historyFile } from "../build/history.js";
-import { REDACTED, redactLogs, redactRun, redactValue, secretsAllowed } from "../build/redact.js";
+import { createSource } from "../build/analyzer/source.js";
+import { maskLine, REDACTED, redactLogs, redactRun, redactValue, secretsAllowed } from "../build/redact.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { tempDir } from "./support/tmp.mjs";
@@ -78,6 +79,38 @@ test("redactRun keeps a missing result missing; secrets are allowed only off pro
   assert.equal(secretsAllowed(["DATA-SECRET-FIELD"], false), true);
   assert.equal(secretsAllowed(["DATA-SECRET-FIELD"], true), false);
   assert.equal(secretsAllowed(["SIDE-OUTBOUND"], false), false);
+});
+
+test("text from a local file: a secret-named value is masked whole, quoted or not, wherever it stands (B-251)", () => {
+  const cases = [
+    ["SN_PASSWORD=p@ss w0rd;x,y", `SN_PASSWORD=${REDACTED}`],
+    ["export DB_PASS='a b'", `export DB_PASS='${REDACTED}'`],
+    ['{"client_secret": "a \\" b", "user": "bob"}', `{"client_secret": "${REDACTED}", "user": "bob"}`],
+    ["aws_secret_access_key = wJalr/XUtn", `aws_secret_access_key = ${REDACTED}`],
+    ['cfg["client_secret"] = "S3cr3t-xyz";', `cfg["client_secret"] = "${REDACTED}";`],
+    ["cfg[ 'password' ] = 'hunter2';", `cfg[ 'password' ] = '${REDACTED}';`],
+    ["if (gr.api_key != 'k-1') gs.info(1);", `if (gr.api_key != '${REDACTED}') gs.info(1);`],
+    ["gr.setValue('user_password', 'Pa ss;w,rd');", `gr.setValue('user_password', '${REDACTED}');`],
+    ["mypassword: x y", `mypassword: ${REDACTED}`],
+    ["DB_URL=postgres://admin:S3cr@t@db:5432/app", `DB_URL=postgres://admin:${REDACTED}@db:5432/app`],
+    [`Authorization: Bearer ${JWT}`, `Authorization: ${REDACTED}`],
+    [`pwd: "unterminated ${PASSWORD}`, `pwd: "${REDACTED}`],
+  ];
+  for (const [text, masked] of cases) assert.equal(maskLine(text), masked, text);
+  // Not secrets: names that only contain a secret word, empty values, reads without a value.
+  for (const text of ["password_needs_reset=true; token_type=bearer", 'if (token == "") return;', "if (gr.password.nil()) return;", "SN_PASSWORD="]) {
+    assert.equal(maskLine(text), text);
+  }
+});
+
+test("a finding's snippet is masked before it is cut to its window, so a cut never frees a secret from its name", () => {
+  const line = `  var cfg = { password: "${PASSWORD} ${"x".repeat(150)}", n: ${"1 + ".repeat(40)}1 };`;
+  const source = createSource(`var a = 1;\n${line}`);
+  for (const column of [3, 40, 120, line.length - 3]) {
+    const snippet = source.snippet(2, column);
+    assert.ok(!snippet.includes(PASSWORD) && !snippet.includes("xxxx"), `column ${column}: ${snippet}`);
+  }
+  assert.equal(source.snippet(1), "var a = 1;");
 });
 
 // ---------------------------------------------------------------------------------------

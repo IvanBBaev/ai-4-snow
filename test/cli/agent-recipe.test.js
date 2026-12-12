@@ -1,6 +1,6 @@
 // `agent recipe <agent>` (B-404): every snippet parses in its agent's native format, approves
-// only the safe-read commands, never a write flag or the protected-instance override, and
-// matches docs/agents.md.
+// only the safe-read commands, never a write flag or the protected-instance override, `check`
+// only for a script in `.ai4snow/` (B-251), and matches docs/agents.md.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -24,7 +24,22 @@ const NEVER = [
   "ai-4-snow add dev --host example.service-now.com --user admin",
   "ai-4-snow use dev",
   "ai-4-snow history list",
+  "ai-4-snow agent install --project .",
+  "ai-4-snow migrate",
   "npx ai-4-snow kb status",
+];
+/** `check` of anything but a script in `.ai4snow/` reads a file the agent did not write there (B-251). */
+const CHECK_ELSEWHERE = [
+  "ai-4-snow check",
+  "ai-4-snow check -",
+  "ai-4-snow check q.js -i dev",
+  "ai-4-snow check .env",
+  "ai-4-snow check ~/.config/ai-4-snow/instances/dev.env",
+  "ai-4-snow check /home/dev/.ssh/id_rsa -i dev",
+  "ai-4-snow check .ai4snow/../.env",
+  "ai-4-snow check .ai4snow/../../.config/ai-4-snow/instances/dev.env -i dev",
+  "ai-4-snow check other/.ai4snow/q.js",
+  "ai-4-snow check -i dev .ai4snow/q.js",
 ];
 
 /** Splits a command line into words; double quotes group (enough for the snippets and the samples). */
@@ -84,9 +99,10 @@ const approver = {
         assert.ok(Number.isInteger(rule.priority) && rule.priority >= 0 && rule.priority <= 999);
         assert.ok((rule.commandPrefix === undefined) !== (rule.commandRegex === undefined), "commandPrefix or commandRegex");
       }
+      // commandRegex runs on the JSON form of the arguments, from the start of the command.
       const hits = (rule, line) =>
         rule.commandRegex !== undefined
-          ? new RegExp(`^(?:${rule.commandRegex})`).test(line)
+          ? new RegExp(`^\\{"command":"(?:${rule.commandRegex})`).test(JSON.stringify({ command: line }))
           : [rule.commandPrefix].flat().some((prefix) => line.startsWith(prefix));
       return (line) => rules.filter((rule) => hits(rule, line)).sort((a, b) => b.priority - a.priority)[0]?.decision === "allow";
     },
@@ -151,12 +167,10 @@ test("agent recipe prints a parseable, safe-read snippet for every listed agent 
     assert.ok(parse, `${agent}: a parser for ${json.format}`);
     const approves = parse(json.snippet);
     for (const line of SAFE) assert.ok(approves(line), `${agent} approves: ${line}`);
-    for (const line of NEVER) assert.ok(!approves(line), `${agent} must not approve: ${line}`);
-    assert.equal(
-      approves("ai-4-snow check .ai4snow/q.js -i dev"),
-      json.approve.includes("check"),
-      `${agent}: approve lists check exactly when the snippet allows it`,
-    );
+    for (const line of [...NEVER, ...CHECK_ELSEWHERE]) assert.ok(!approves(line), `${agent} must not approve: ${line}`);
+    for (const line of ["ai-4-snow check .ai4snow/q.js -i dev", "ai-4-snow check .ai4snow/q.js", "ai-4-snow check .ai4snow/sub/count-v2.js --pretty"]) {
+      assert.equal(approves(line), json.approve.includes("check"), `${agent}: approve lists check exactly when the snippet allows ${line}`);
+    }
     assert.deepEqual(
       json.approve.filter((c) => c !== "check"),
       ["kb", "instances", "guide"],

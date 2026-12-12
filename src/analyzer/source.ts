@@ -6,6 +6,7 @@
 // Line breaks are the ones acorn counts (LF, lone CR, U+2028, U+2029), so a position
 // computed here always agrees with an acorn `loc`.
 
+import { maskSlice, secretSpans, type SecretSpans } from "../redact.js";
 import type { Position } from "./types.js";
 
 export interface Source {
@@ -18,7 +19,7 @@ export interface Source {
   offsetAt(position: Position): number;
   /** The text of a 1-based line, without its line break. */
   lineText(line: number): string;
-  /** A one-line excerpt of `line` for a finding: trimmed, and windowed around `column` when long. */
+  /** A one-line excerpt of `line` for a finding: secrets masked (B-251), trimmed, and windowed around `column` when long. */
   snippet(line: number, column?: number): string;
 }
 
@@ -56,6 +57,15 @@ export function createSource(input: string): Source {
     return i >= 0 && i < starts.length ? text.slice(starts[i], ends[i]) : "";
   };
 
+  // Each line's credentials, found once over the whole line (B-251): a snippet's window could
+  // otherwise cut a value off from the name that marks it as a secret.
+  const secrets = new Map<number, SecretSpans>();
+  const secretsOf = (line: number): SecretSpans => {
+    let spans = secrets.get(line);
+    if (!spans) secrets.set(line, (spans = secretSpans(lineText(line))));
+    return spans;
+  };
+
   return {
     text,
     lineCount: starts.length,
@@ -71,12 +81,14 @@ export function createSource(input: string): Source {
     lineText,
     snippet(line, column = 1) {
       const full = lineText(line);
+      const spans = secretsOf(line);
       const indent = full.length - full.trimStart().length;
       const trimmed = full.trim();
-      if (trimmed.length <= SNIPPET_MAX) return trimmed;
+      if (trimmed.length <= SNIPPET_MAX) return maskSlice(full, spans, indent, indent + trimmed.length);
       const at = Math.max(0, column - 1 - indent);
       const from = Math.min(Math.max(0, at - SNIPPET_MAX / 2), trimmed.length - SNIPPET_MAX);
-      return (from > 0 ? "…" : "") + trimmed.slice(from, from + SNIPPET_MAX) + (from + SNIPPET_MAX < trimmed.length ? "…" : "");
+      const shown = maskSlice(full, spans, indent + from, indent + from + SNIPPET_MAX);
+      return (from > 0 ? "…" : "") + shown + (from + SNIPPET_MAX < trimmed.length ? "…" : "");
     },
   };
 }

@@ -41,12 +41,17 @@ ai-4-snow's data folder, so instance commands fail inside it with exit 2 (see Co
 ## The recipe: safe-read
 
 Every recipe implements one tier (R-09): what never reaches an instance runs without a prompt;
-everything that reaches an instance, changes local setup or carries a write flag asks.
+everything that reaches an instance, changes local setup or carries a write flag asks. An
+auto-approved command makes no requests, prints no content of files outside `.ai4snow/` and
+writes nothing outside `.ai4snow/` (R-09 as OD-37 amends it; the knowledge `discover` kept
+counts as approved for export). `check` of a script in `.ai4snow/` keeps to it: it contacts
+nothing, reads the knowledge without writing a cache, and quotes only that script.
 
 | Command | Decision | Why |
 |---|---|---|
 | `kb …`, `instances`, `guide` | auto-approve | Local knowledge, the instance list and the guide; no instance is contacted, no write flag is accepted. |
-| `check` | auto-approve where the harness can exclude write flags (Claude Code, VS Code, Gemini CLI); else ask | Offline analysis, but it accepts write flags. |
+| `check .ai4snow/<script>` | auto-approve where the harness can match the path and exclude write flags (Claude Code, VS Code, Gemini CLI); else ask | Offline analysis of a script the agent wrote into its scratch folder, but it accepts write flags. |
+| `check` of any other path, or of stdin | ask | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
 | `history`, `migrate`, `agent` | ask | They read the audit trail or change local files. |
 | `add`, `use` | deny | Instance profiles are set up by a person in their own terminal. |
@@ -66,6 +71,15 @@ approve only `kb`, `instances` and `guide`. Never broaden a recipe to `ai-4-snow
 and never turn on an approve-everything mode (VS Code `chat.tools.global.autoApprove`, Copilot
 CLI `--allow-all`, Cursor "Run Everything", Gemini CLI `yolo`) in a session that has instance
 profiles.
+
+Whatever the recipe, `check` and `run` refuse to read ai-4-snow's own folders, `~/.ssh`,
+`~/.aws` and secret files (`.env`, keys, `.netrc`, `.npmrc`, `.git-credentials`) as a script or
+`--file`, also through links, any file with other hard links, a path with a `..` segment, and a
+`.ai4snow/` path that leaves that folder through a link (exit 64; see
+[SECURITY.md](../SECURITY.md#local-files-the-cli-reads)). Findings quote a script's lines
+(`snippet`, `edits`, a suppression's `reason`) only for a file in the working folder's
+`.ai4snow/`, never for another file or stdin (whose findings come without `suggestions` too),
+and show secrets masked.
 
 The deny rules for the folders use the default locations (`~/.config/ai-4-snow` and
 `~/.local/share/ai-4-snow` on macOS and Linux, `%LOCALAPPDATA%\ai-4-snow` on Windows; see
@@ -90,18 +104,19 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(ai-4-snow instances *)",
       "Bash(ai-4-snow guide)",
       "Bash(ai-4-snow guide *)",
-      "Bash(ai-4-snow check *)",
+      "Bash(ai-4-snow check .ai4snow/*)",
       "PowerShell(ai-4-snow kb *)",
       "PowerShell(ai-4-snow instances)",
       "PowerShell(ai-4-snow instances *)",
       "PowerShell(ai-4-snow guide)",
       "PowerShell(ai-4-snow guide *)",
-      "PowerShell(ai-4-snow check *)"
+      "PowerShell(ai-4-snow check .ai4snow/*)"
     ],
     "ask": [
       "Bash(ai-4-snow * --write*)",
       "Bash(ai-4-snow * --force*)",
       "Bash(ai-4-snow * --allow*)",
+      "Bash(ai-4-snow check *..*)",
       "Bash(ai-4-snow run*)",
       "Bash(ai-4-snow probe*)",
       "Bash(ai-4-snow discover*)",
@@ -112,6 +127,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(ai-4-snow * --write*)",
       "PowerShell(ai-4-snow * --force*)",
       "PowerShell(ai-4-snow * --allow*)",
+      "PowerShell(ai-4-snow check *..*)",
       "PowerShell(ai-4-snow run*)",
       "PowerShell(ai-4-snow probe*)",
       "PowerShell(ai-4-snow discover*)",
@@ -139,7 +155,10 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
 ```
 
 - **Limits:**
-  - Rules are evaluated deny > ask > allow, so `check` with a write flag asks.
+  - Rules are evaluated deny > ask > allow, so `check` with a write flag or a `..` in its path
+    asks.
+  - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder; any
+    other path asks.
   - `Bash(…)` and `PowerShell(…)` rules are separate; the recipe has both.
   - The Bash tool stops a command after 120 s by default: keep `--timeout` below it (the guide
     says 90).
@@ -159,7 +178,8 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
 ```json
 {
   "chat.tools.terminal.autoApprove": {
-    "/^ai-4-snow(\\.cmd)? (kb|instances|guide|check)\\b/": true,
+    "/^ai-4-snow(\\.cmd)? (kb|instances|guide)\\b/": true,
+    "/^ai-4-snow(\\.cmd)? check \\.ai4snow(\\/[\\w-][\\w.-]*)+(\\s|$)/": true,
     "/^(npx )?ai-4-snow(\\.cmd)? (run|probe|discover|history|migrate|agent|add|use)\\b/": false,
     "/ --(write|force|allow)\\b/": {
       "approve": false,
@@ -172,6 +192,8 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
 - **Limits:**
   - Rules apply to each sub-command of a command line; the write-flag rule has
     `matchCommandLine`, so it checks the whole line and `check` with a write flag asks.
+  - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder, written
+    with forward slashes; any other path asks.
   - VS Code cannot deny the agent reads of single folders: the guide forbids reading the
     profiles, the history and the history key, and nothing enforces it.
   - The terminal is a pty: always pass a script file to `run`, never stdin.
@@ -282,7 +304,13 @@ prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", jus
 # ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.
 [[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow check "]
+commandPrefix = ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide"]
+decision = "allow"
+priority = 100
+
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = "ai-4-snow check \\.ai4snow(/[\\w-][\\w.-]*)+(\\s|\"|$)"
 decision = "allow"
 priority = 100
 
@@ -308,6 +336,8 @@ denyMessage = "A person sets up instance profiles in their own terminal."
 
 - **Limits:**
   - The rule with the highest priority wins, so `check` with a write flag asks.
+  - `check` runs without a prompt only for a script in the `.ai4snow/` scratch folder; any
+    other path asks.
   - In non-interactive (headless) mode `ask_user` means deny: instance commands do not run
     there.
 

@@ -1,8 +1,11 @@
 // `agent recipe <agent>` (B-404): prints the auto-approve snippet for one agent harness, in that
 // harness's own format, for a person to paste into its settings. ai-4-snow never edits agent
 // settings itself. Tier "safe-read" (R-09): only commands that never reach an instance or change
-// local setup run without a prompt (`kb`, `instances`, `guide`, and `check` where the harness can
-// exclude the write flags); `run`, `probe` and `discover` ask, `add` and `use` are denied.
+// local setup run without a prompt (`kb`, `instances`, `guide`, and `check` of a script in the
+// `.ai4snow/` scratch folder where the harness can match that path and exclude the write flags,
+// B-251, OD-37); `run`, `probe` and `discover` ask, `add` and `use` are denied. `check` elsewhere
+// asks: it reads the file it is given. An auto-approved command makes no request, prints no
+// content of files outside `.ai4snow/` and writes nothing outside it (R-09 as OD-37 amends it).
 // `run` is never auto-approved until read-only is enforced by the server (OD-07, B-222).
 // No agent has passed the eval matrix yet (B-409), and which agents 1.0 supports is open
 // (OD-14), so every recipe is "untested". docs/agents.md carries the same snippets.
@@ -41,6 +44,13 @@ const DENY = ["add", "use"];
  * protected-instance flag, which no agent-facing text spells out.
  */
 const WRITE_FLAGS = ["write", "force", "allow"];
+/**
+ * A script in the scratch folder, as a regular expression: `.ai4snow/` then path segments that do
+ * not start with a dot (so no `..`), of letters, digits, `_`, `-` and `.`. `slash` is `/` or, in a
+ * `/regex/` literal, `\/`. The CLI also refuses a `.ai4snow/` path that leaves the folder (B-251).
+ */
+const scratchPath = (slash: string): string => `\\.ai4snow(${slash}[\\w-][\\w.-]*)+`;
+const CHECK_LIMIT = "check runs without a prompt only for a script in the .ai4snow/ scratch folder; any other path asks, since check reads that file.";
 
 /** Default folders of the profiles, the history key and the history (paths.ts) as home-relative paths. */
 const SECRET_DIRS = {
@@ -66,8 +76,13 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   const rules = (patterns: string[]): string[] => tools.flatMap((tool) => patterns.map((pattern) => `${tool}(${pattern})`));
   const settings = {
     permissions: {
-      allow: rules(["ai-4-snow kb *", "ai-4-snow instances", "ai-4-snow instances *", "ai-4-snow guide", "ai-4-snow guide *", "ai-4-snow check *"]),
-      ask: rules([...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`), ...ASK.map((command) => `ai-4-snow ${command}*`), "npx ai-4-snow *"]),
+      allow: rules(["ai-4-snow kb *", "ai-4-snow instances", "ai-4-snow instances *", "ai-4-snow guide", "ai-4-snow guide *", "ai-4-snow check .ai4snow/*"]),
+      ask: rules([
+        ...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`),
+        "ai-4-snow check *..*",
+        ...ASK.map((command) => `ai-4-snow ${command}*`),
+        "npx ai-4-snow *",
+      ]),
       deny: [
         ...rules(DENY.map((command) => `ai-4-snow ${command}*`)),
         `Read(${SECRET_DIRS.posixConfig}/instances/**)`,
@@ -90,7 +105,8 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     snippet: json(settings),
     limits: [
       ...COMMON_LIMITS,
-      "Rules are evaluated deny > ask > allow, so check with a write flag asks. Bash and PowerShell rules are separate; the snippet has both.",
+      "Rules are evaluated deny > ask > allow, so check with a write flag or a .. in its path asks. Bash and PowerShell rules are separate; the snippet has both.",
+      CHECK_LIMIT,
       "The Read and Edit denials cover the default folders; adjust them when AI4SNOW_HOME, AI4SNOW_CONFIG, AI4SNOW_DATA or XDG_* move the folders.",
       "The Bash tool stops a command after 120 s by default; keep --timeout below it (the guide says 90).",
     ],
@@ -100,7 +116,8 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
 function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   const settings = {
     "chat.tools.terminal.autoApprove": {
-      [`/^ai-4-snow(\\.cmd)? (${[...READ, "check"].join("|")})\\b/`]: true,
+      [`/^ai-4-snow(\\.cmd)? (${READ.join("|")})\\b/`]: true,
+      [`/^ai-4-snow(\\.cmd)? check ${scratchPath("\\/")}(\\s|$)/`]: true,
       [`/^(npx )?ai-4-snow(\\.cmd)? (${[...ASK, ...DENY].join("|")})\\b/`]: false,
       [`/ --(${WRITE_FLAGS.join("|")})\\b/`]: { approve: false, matchCommandLine: true },
     },
@@ -115,6 +132,7 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     limits: [
       ...COMMON_LIMITS,
       "Rules apply to each sub-command of a command line; the write-flag rule checks the whole line, so check with a write flag asks.",
+      CHECK_LIMIT,
       "VS Code cannot deny reads of single folders to the agent: the guide forbids reading the profiles, the history and the history key, and nothing enforces it.",
       "The terminal is a pty: always pass a script file to run, never stdin.",
       "Never turn on chat.tools.global.autoApprove: it approves run as well.",
@@ -213,7 +231,13 @@ function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   const snippet = [
     "# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.",
     rule([
-      ["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow check "]],
+      ["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide"]],
+      ["decision", "allow"],
+      ["priority", 100],
+    ]),
+    "",
+    rule([
+      ["commandRegex", `ai-4-snow check ${scratchPath("/")}(\\s|"|$)`],
       ["decision", "allow"],
       ["priority", 100],
     ]),
@@ -248,6 +272,7 @@ function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     limits: [
       ...COMMON_LIMITS,
       "The highest priority wins, so check with a write flag asks. In non-interactive mode ask_user means deny.",
+      CHECK_LIMIT,
       "Gemini CLI asks before it activates a skill; ai-4-snow guide prints the same guide.",
     ],
   };

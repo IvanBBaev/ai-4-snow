@@ -314,6 +314,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `history show` never prints an old value. History files are streamed in chunks and rewritten
   through a flushed temporary file, and `history purge` without `--before` deletes a file of any
   size (B-252).
+- `check`, `run` and `run --file` refuse to read local secrets (exit 64, nothing of the file
+  printed): ai-4-snow's own folders (also at their defaults while `AI4SNOW_HOME`,
+  `AI4SNOW_CONFIG`, `AI4SNOW_DATA`, `XDG_*` or `LOCALAPPDATA` move them), the files profiles
+  link to, absolute paths in `AI4SNOW_*` variables, `~/.ssh`, `~/.aws`, secret files by name
+  (`.env*`, `*.env`, `*.pem`, `*.key`, `.netrc`, `.git-credentials`, `.npmrc`), devices and
+  pipes, any file with other hard links, any path with a `..` segment, and a `.ai4snow/` path
+  that leaves that folder through a link. Analyzer findings quote the script (`snippet`, `edits`,
+  a suppression's `reason`) only when it is a file in the working folder's `.ai4snow/`; for any
+  other file and for stdin they come without its text and without suggestions. Their snippet,
+  message, fix, suggestions and suppression reasons show secrets masked (in snippets a
+  secret-named `KEY=value` value whole), and edits that would copy a secret are dropped. `check`
+  makes no request and writes nothing, not even a knowledge cache, and agent recipes
+  auto-approve it only for a script in `.ai4snow/`, as OD-37 decides (B-251).
 
 ## [0.1.0] - 2026-12-12
 

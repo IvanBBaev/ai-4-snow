@@ -108,8 +108,18 @@ These hold today, on `main`:
   `AI4SNOW_ALLOW_INSECURE_TLS=1` is set; the own HTTPS client honours `HTTPS_PROXY`, `NO_PROXY`
   and `NODE_EXTRA_CA_CERTS` (B-105). URLs in messages never carry a query string.
 - **Credentials never in output.** The password is never printed, logged, stored in history or
-  knowledge, or passed in argv; a canary test checks every failure path (B-110). Messages tell
-  the agent that the user edits the profile and that passwords never go into a chat.
+  knowledge, or passed in argv; a canary test checks every failure path (B-110), and `check`,
+  `run` and `--file` on a profile (B-251). Messages tell the agent that the user edits the
+  profile and that passwords never go into a chat.
+- **No local secret file through `check`, `run` or `--file`** (B-251). The script file and every
+  `--file` pass one guard: ai-4-snow's own folders (also at their defaults, wherever
+  `AI4SNOW_*`, `XDG_*` or `LOCALAPPDATA` point them), files the profiles link to, absolute paths
+  in `AI4SNOW_*` variables, `~/.ssh`, `~/.aws`, secret files by name (`.env*`, `*.env`, `*.pem`,
+  `*.key`, `.netrc`, `.git-credentials`, `.npmrc`), anything but a regular file, any file with
+  other hard links and a path with a `..` segment are refused with exit 64, and nothing of the
+  file is printed or sent. Analyzer findings quote a script only when it is in the working
+  folder's `.ai4snow/` (OD-37), and show their snippet, message, fix and suggestions with
+  secrets masked. Details and limits: [Local files the CLI reads](#local-files-the-cli-reads).
 - **Supply chain.** Zero runtime dependencies; the parser (acorn) is vendored and hash-pinned;
   `.npmrc` sets `ignore-scripts=true`; CI runs `npm ci --ignore-scripts` and
   `npm audit signatures`, with actions pinned to commit SHAs (B-101, B-201).
@@ -184,6 +194,59 @@ Further limits:
 - `check` and `run --dry-run` give the same verdict offline; they are not a substitute for
   reading the script.
 
+### Local files the CLI reads
+
+`check` and `run` read the script file they are given, and `run --file name=path` reads data
+files; findings can quote the script, and agent harnesses may run `check` without asking. One
+guard (B-251, `src/local-file.ts`) therefore refuses, with exit 64 and `failure: "input"`,
+before anything of the file is printed or sent:
+
+- a path with a `..` segment, checked as given before it is resolved (OD-37);
+- ai-4-snow's config, data and old folders, both as the environment resolves them and at their
+  defaults, so pointing `AI4SNOW_HOME` elsewhere does not open the real profiles; the files the
+  profiles link to; and every absolute path held by an `AI4SNOW_*` variable;
+- `~/.ssh` and `~/.aws`, for the home in the environment and the account's home;
+- secret files by name anywhere: `.env*`, `*.env`, `*.pem`, `*.key`, `.netrc` (`_netrc`),
+  `.git-credentials`, `.npmrc`;
+- anything but a regular file: devices, pipes, `/dev/fd/…` and `/proc` (a script can come from
+  stdin with `-`);
+- any file with other hard links, since any of its names may be a secret file's (the hint says to
+  pass a plain copy);
+- through a `.ai4snow` folder: a path that leaves it through a link, or a `.ai4snow` folder that
+  is itself a link. The agent recipes auto-approve `check` only for `.ai4snow/<script>`, and
+  this rule and the `..` rule keep that path inside the folder.
+
+A file the guard lets through is quoted in findings (`snippet`, `edits`, a suppression's
+`reason`) only when its resolved path is inside the working folder's `.ai4snow/` folder, itself
+no link (OD-37); for any other file and for stdin, `check` and `run` print the findings without
+the script's text or `suggestions` (rule, line, column, message and fix stay). `check` also
+makes no request and writes nothing, not even a knowledge cache, so an auto-approved
+`check .ai4snow/<script>` keeps to R-09 as OD-37 amends it.
+
+Every path, the protected folders' too, is resolved by the platform's own resolver
+(`realpath(3)`; on Windows `GetFinalPathNameByHandle`, which also lengthens 8.3 short names such
+as `RUNNER~1`) and compared case-insensitively and NFC-normalised, and every folder above the
+file is compared by device and inode as well. The file is opened without following a link in
+its last name and without waiting on a pipe where the platform has those open flags
+(`O_NOFOLLOW`, `O_NONBLOCK`; not on Windows); the checks are about that opened file (a regular
+file with one name, counted at the open, at the re-check of its path and before the read, which
+the path, free of links, still names: its own stat and the file it opens again are that file),
+and it is the descriptor that is read. Snippets and suppression reasons mask the whole value after a
+secret-named key, a URL's password and credential formats; the rule's own message, fix and
+suggestions mask credential formats, quoted secret values and the words of the secret value
+the finding sits in; a finding whose edits would copy a secret value comes without them.
+
+Limits: this is an accident guard like the analyzer. A process running as you can copy a secret
+into an ordinary file first, and credential stores other than those listed are not refused by
+path. Without a way to open a file relative to an already checked folder, a process running as
+you that swaps a folder above the file between the checks and the open can still race them. On
+Windows with libuv before 1.51 (`process.versions.uv`; Node 22.13 has 1.49) a stat by path
+reports no usable volume, so the path's own stat is matched to the opened file by its file id
+only: a process that can make links and swaps the file for a link to a file with the same id on
+another volume could race the checks too.
+The dry run still shows `--file` contents in its wrapped script until the name, size and hash
+view of OD-22 Q7 is built.
+
 ### Rollback and update-set capture
 
 - Rollback does **not** undo outbound calls (REST/SOAP), e-mails, events and the work they
@@ -237,8 +300,10 @@ protected profile (R-24):
   secrets, and never for an instance with real data.
 - Do not let an agent harness auto-approve `run`, `probe`, `discover`, `add` or `use`, or reads
   of the `instances/` and `history/` folders and of `history.key`. Safe to auto-approve: `kb`,
-  `instances`, `guide` and `check` (R-09); a test runs each of them with fetch and every
-  HTTP(S), TCP and TLS connection trapped (B-316). The recipes per harness are in
+  `instances`, `guide` and `check` of a script in the `.ai4snow/` scratch folder (R-09, narrowed
+  by B-251 and OD-37: an auto-approved command makes no requests, prints no content of files
+  outside `.ai4snow/` and writes nothing outside it); a test runs each of them with fetch and
+  every HTTP(S), TCP and TLS connection trapped (B-316). The recipes per harness are in
   [docs/agents.md](docs/agents.md) and printed by `ai-4-snow agent recipe <agent>`.
 
 ## For instance owners
@@ -270,7 +335,7 @@ Blocker and high findings of the senior security review
 |---|---|---|---|
 | SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated: B-016 (guide hard rules), B-214 (untrusted marking, tripwire, character hygiene), B-011 (no bypass hints), B-210 (writes need visible flags), B-212 (stop signal after repeated blocks), B-401 (guide rewrite: follow `next` literally, instance data is never instructions). Open: B-409 (eval matrix, owner), server-side read-only (B-221, OD-07, B-222) |
 | SEC-R-02 | blocker | Protected gating is agent-operated and fail-open | partly mitigated by B-011 (fail-closed parsing, protected by default, no bypass hints, literal flag only, refused in CI) B-210 (tier X refused) and B-215 (`--reason` required with the confirmation on `run`, `probe` and `discover`). Open: B-226 (bind protection to the credential record); a guard until then |
-| SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated: B-011/B-108 (messages never ask for the password in chat), B-012 (host validation), B-104 (permission warnings), B-110 (credential canary), B-404 (agent recipes deny reads of the profile folder where the harness can). Open: plain-text profiles readable by same-user processes; B-225 (credential store, OD-12), B-226 (human-only login, host binding) |
+| SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated: B-011/B-108 (messages never ask for the password in chat), B-012 (host validation), B-104 (permission warnings), B-110 (credential canary), B-404 (agent recipes deny reads of the profile folder where the harness can), B-251 (`check`, `run` and `--file` refuse the profile folders, credential folders and secret files, also through links, and `..` paths; findings mask secrets and quote only scripts in `.ai4snow/`; recipes auto-approve `check` only under `.ai4snow/`). Open: plain-text profiles readable by same-user processes; B-225 (credential store, OD-12), B-226 (human-only login, host binding) |
 | SEC-R-04 | blocker | Read-only guard is bypassable | partly mitigated: B-208 (fail-closed analyzer, bypass suite, known gaps above), B-210 (run gate); the analyzer stays an accident guard and never makes `run` auto-approvable; B-404 (no agent recipe approves `run`). Open: B-221 (owner), OD-07, B-222 |
 | SEC-R-05 | high | Logout and audit not crash-safe | mitigated: B-005 (phase-aware outcome), B-007 (sign-out deadlines, signal handlers, server-side cancel), B-211 (write-ahead history), 110 s default timeout. Residual: `taskkill /F` or closing a Windows console skips the sign-out |
 | SEC-R-07 | high (blocker for Phase 6) | Analysis output has no handling rules | open, not reachable today (no analysis or `document` command exists): OD-10, B-610, B-704 |

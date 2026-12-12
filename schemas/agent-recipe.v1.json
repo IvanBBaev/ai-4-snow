@@ -39,7 +39,7 @@
       "items": {
         "type": "string"
       },
-      "description": "The ai-4-snow commands the snippet runs without a prompt"
+      "description": "The ai-4-snow commands the snippet runs without a prompt; check only for a script in the .ai4snow/ scratch folder (B-251)"
     },
     "format": {
       "enum": [

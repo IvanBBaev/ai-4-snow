@@ -81,6 +81,7 @@ build/knowledge/schema.js
 build/knowledge/staging.js
 build/knowledge/store.js
 build/knowledge/view.js
+build/local-file.js
 build/lock.js
 build/net-errors.js
 build/node-guard.js

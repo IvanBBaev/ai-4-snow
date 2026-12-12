@@ -241,6 +241,30 @@ The script comes from a file, or from stdin when the file is omitted or is `-` (
 UTF-8 with a BOM and UTF-16 (as PowerShell 5.1 writes it) are accepted and CRLF becomes LF; a
 legacy code page (ANSI, cp1251) or an empty script exits 64 with `failure: "input"`.
 
+The script file of `run` and `check` and every `--file` pass one local-file guard (B-251), which
+refuses with exit 64 (`failure: "input"`, nothing of the file printed or sent):
+
+- a path with a `..` segment, as given (name the file from the working folder down, or by an
+  absolute path);
+- anything in ai-4-snow's own folders: the config, data and old folders as the environment
+  resolves them and at their defaults, wherever `AI4SNOW_HOME`, `AI4SNOW_CONFIG`,
+  `AI4SNOW_DATA`, `XDG_*` or `LOCALAPPDATA` point, files the profiles link to, and every
+  absolute path an `AI4SNOW_*` variable holds;
+- anything in `~/.ssh` or `~/.aws`, and secret files by name wherever they are: `.env*`,
+  `*.env`, `*.pem`, `*.key`, `.netrc` (`_netrc`), `.git-credentials`, `.npmrc`;
+- anything but a regular file (a device, a pipe, `/dev/fd/…`; pipe a script into `-` instead);
+- a file with other hard links, since any of its names may be a secret file's (pass a plain copy
+  instead);
+- a path through a `.ai4snow` folder that leaves it through a link, or a `.ai4snow` folder that
+  is itself a link.
+
+Paths are compared after resolving links (and Windows 8.3 short names), case-insensitively, and
+by device and inode. The file is opened without following a link in its last name or waiting on
+a pipe where the platform has those open flags (not on Windows), and the checks are about that
+opened file, which is the one read. Like the analyzer it is an accident guard: a process running
+as you can still copy a secret elsewhere
+([SECURITY.md](SECURITY.md#local-files-the-cli-reads) lists the limits).
+
 Options follow the command, and each command accepts only its own: `ai-4-snow <command> --help`
 lists them, and an unknown option or an extra argument exits 64. `ai-4-snow --version` prints
 the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
@@ -260,7 +284,7 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, or an unknown table or field that nothing would check: with `--raw`, or a name no table can have) |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning) |
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
-| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`) |
+| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file) |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added) |
 | `--timeout <seconds>` | Default 110; accepted range 1–3600 |
 | `--allow-protected` | Required for protected instances, with `--reason` |
@@ -283,7 +307,7 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
 | 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`); `ran: "unknown"`. Never re-run a write before checking its effects; in write mode `next` says so |
-| 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, unknown instance) |
+| 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
 Every failing exit prints one JSON document on stdout,
@@ -362,7 +386,14 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   kept in `<data>/state/attempts.json`, so it works with `--no-history` too.
 - `ai-4-snow check [file|-]` runs the same analysis offline, with no credentials (`-i <name>`
   adds that instance's protection and knowledge): exit 0 for pass or warn, 3 for block, 64 for
-  usage errors.
+  usage errors. It sends nothing and writes nothing, not even a knowledge cache. A finding's
+  `snippet`, `message`, `fix` and `suggestions` show secrets masked
+  ([Secret redaction](#secret-redaction)), in every output that carries findings.
+- Findings quote the script (`snippet`, `edits` and a suppression's `reason`) only when it is a
+  file in the working folder's `.ai4snow/` folder (by its resolved path, OD-37). For any other
+  file and for stdin, `check` and `run` print each finding without them and without
+  `suggestions`, which can name the script's identifiers: rule, line, column, message and fix
+  stay.
 - Target: `analysis.target` is `{scope, es}` plus `source` when not the default es5. First
   match wins: `--es`; for `check --scope <sys_id|namespace>`, the scope's `js_level` in the
   instance's knowledge (`es_latest` → es2021, `helsinki_es5`, `traditional` or empty → es5; a
@@ -388,6 +419,16 @@ strings; in `logs`, `password=…` and `token: …` pairs are redacted too. The 
 `redactions: n`. Redaction never changes the exit code. Only `--allow DATA-SECRET-FIELD` turns it
 off, for that run's stdout and spill file; on a protected instance nothing turns it off. It is an
 accident guard, not a boundary: a script can still encode a secret past it.
+
+Analyzer findings quote the script, so their text is masked too, always (B-251). In a
+`snippet` and a suppression's `reason` (script text), the whole value after a secret-named key
+(`SN_PASSWORD=…`, `"client_secret": "…"`, `cfg["password"] = "…"`, `token == '…'`) up to its
+closing quote or the end of the line, a URL's password and the credential formats above become
+`[REDACTED:secret]`; a snippet is masked before it is cut to its 120 characters. In `message`,
+`fix` and `suggestions` (the rule's own text) the credential formats, a quoted literal that is a
+secret value of the script, and the words of the secret value the finding sits in (a password
+that parses as a name) are masked. A finding whose `edits` would copy or rewrite a secret value
+comes without `edits`.
 
 ## Network: proxy, certificates
 
@@ -826,8 +867,11 @@ environments work (cloud and unattended agents: PDIs and disposable development 
 the Copilot coding agent is unsupported) and the auto-approve recipe to paste into the agent's
 settings. `ai-4-snow agent recipe <agent>` prints that recipe as JSON, with the snippet in the
 agent's own format under `snippet`. Every recipe auto-approves only `kb`, `instances`, `guide`
-and, where the harness can exclude write flags, `check`; `run`, `probe` and `discover` always
-ask. Every recipe is marked untested until the agent passes the eval matrix, and the list of
+and, where the harness can match the path and exclude write flags, `check` of a script in the
+`.ai4snow/` scratch folder; `check` of any other path, `run`, `probe` and `discover` always
+ask. An auto-approved command makes no requests, prints no content of files outside
+`.ai4snow/` and writes nothing outside `.ai4snow/` (R-09 as OD-37 amends it); `check` of a
+script in `.ai4snow/` keeps to it. Every recipe is marked untested until the agent passes the eval matrix, and the list of
 supported agents is still open.
 
 ## Roadmap and design

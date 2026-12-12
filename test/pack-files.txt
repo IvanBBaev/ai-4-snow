@@ -26,6 +26,7 @@ build/errors.js
 build/history.js
 build/knowledge/discover.js
 build/knowledge/extract.js
+build/knowledge/identity.js
 build/knowledge/store.js
 build/knowledge/view.js
 build/lock.js

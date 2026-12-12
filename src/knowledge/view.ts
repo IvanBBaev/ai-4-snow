@@ -1,7 +1,7 @@
 // Read-side views over a stored knowledge base, rendered as compact Markdown
 // for agents: one table with everything it inherits, and a name/label search.
 
-import { readTsv, type Row } from "./store.js";
+import { currentBuild, readTsv, type Row, type Snapshot } from "./store.js";
 
 const MAX_CHOICES_PER_FIELD = 20;
 const MAX_LIST = 40;
@@ -26,8 +26,9 @@ function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
   return map;
 }
 
-export function loadKnowledge(instance: string, home?: string): Knowledge {
-  const read = (file: string): Row[] => readTsv(instance, file, home);
+/** Loads one build: the current one, or `build` when the command already resolved it. */
+export function loadKnowledge(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): Knowledge {
+  const read = (file: string): Row[] => readTsv(instance, file, home, build);
   const tables = new Map(read("tables").map((row) => [row.name ?? "", row]));
   const children = new Map<string, string[]>();
   for (const row of tables.values()) {

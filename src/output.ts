@@ -144,6 +144,8 @@ export interface DiscoverOutput extends VerboseFields {
   /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
   cause?: NetworkCause;
   instance: string;
+  /** busy: when the discover holding the instance lock started. */
+  startedAt?: string;
   dir?: string;
   discoveredAt?: string;
   build?: string;

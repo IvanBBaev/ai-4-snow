@@ -120,7 +120,7 @@ A run whose JSON exceeds 16 KB prints only a summary (`truncated: true`, `out`, 
 |---|---|---|
 | 0 | — | Script ran; `result` / `logs` hold the answer |
 | 1 | `script` | Script ran and threw (`error`) or did not compile (`platformError`) — fix and retry |
-| 2 | `auth` / `csrf` / `transport` / `timeout` / `interrupted` | `ran: "no"` — the script did not run (failed before execution) — report, do not retry blindly |
+| 2 | `auth` / `csrf` / `transport` / `timeout` / `interrupted` / `busy` | `ran: "no"` — the script did not run (failed before execution) — report, do not retry blindly. `busy` (`discover` only): another discover of that instance has been running since `startedAt`; wait for it, then check `kb status` |
 | 3 | `protected` | Not sent — ask the user in chat (`needsUserConfirmation: true`); never add flags on your own |
 | 4 | `unknown` / `timeout` / `interrupted` | `ran: "unknown"` — the script was sent and no result came back; it may have run partially |
 | 64 | `usage` / `input` / `config` / `knowledge` | Usage, input or configuration problem — fix the command, `message`/`hint` say how |

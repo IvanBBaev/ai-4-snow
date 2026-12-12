@@ -22,7 +22,8 @@
         "script",
         "extract",
         "unknown",
-        "interrupted"
+        "interrupted",
+        "busy"
       ]
     },
     "message": {
@@ -33,6 +34,10 @@
     },
     "instance": {
       "type": "string"
+    },
+    "startedAt": {
+      "type": "string",
+      "description": "failure busy: when the discover holding the instance lock started (ISO 8601)."
     },
     "dir": {
       "type": "string"

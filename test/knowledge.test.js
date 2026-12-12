@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
@@ -8,7 +8,7 @@ import { plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
-import { escapeTsv, knowledgeDir, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
+import { BUILDS_DIR, CURRENT_FILE, currentBuild, escapeTsv, knowledgeDir, lockFile, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
 import { ancestry, loadKnowledge, search, tableView } from "../build/knowledge/view.js";
 
 beforeEach(() => {
@@ -243,6 +243,8 @@ test("a required dataset failing after 3 pages keeps the previous knowledge and 
   assert.match(result.message, /fields: page 4 is malformed/);
   assert.equal(readMeta("dev").discoveredAt, previous.discoveredAt);
   assert.deepEqual(readdirSync(kbParent()), ["dev"]);
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE], "no staging, no lock");
+  assert.equal(readdirSync(path.join(knowledgeDir("dev"), BUILDS_DIR)).length, 1);
 });
 
 test("discover against an instance that ignores chooseWindow ends with extract within the guard", async () => {
@@ -269,7 +271,7 @@ test("CLI discover of implausible knowledge exits 2 with failure extract and kee
 test("kb status reports a knowledge base of another format, or an implausible one, as missing with a rebuild hint", async () => {
   const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
   writeKnowledge("dev", "dev1", extracted, 10);
-  const file = path.join(knowledgeDir("dev"), "meta.json");
+  const file = path.join(currentBuild("dev").dir, "meta.json");
   const meta = JSON.parse(readFileSync(file, "utf8"));
   const stale = [
     { ...meta, format: meta.format + 1 },
@@ -282,4 +284,188 @@ test("kb status reports a knowledge base of another format, or an implausible on
     assert.equal(json.status, "missing");
     assert.deepEqual(json.hints, ["ai-4-snow discover -i dev"]);
   }
+});
+
+// --- B-107: generations, atomic pointer, per-instance lock ---
+
+const pointer = (instance = "dev") => readFileSync(path.join(knowledgeDir(instance), CURRENT_FILE), "utf8").trim();
+const builds = (instance = "dev") => readdirSync(path.join(knowledgeDir(instance), BUILDS_DIR)).sort();
+const next = { ...extracted, info: { ...extracted.info, build: "glide-next" } };
+
+test("a build lands in builds/<utc compact>-<hash6>/ and current.txt names it", () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  assert.match(pointer(), /^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
+  assert.deepEqual(builds(), [pointer()]);
+  assert.deepEqual(currentBuild("dev"), { id: pointer(), dir: path.join(knowledgeDir("dev"), BUILDS_DIR, pointer()) });
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE]);
+});
+
+test("a reader during an in-progress build sees the previous build", () => {
+  const previous = writeKnowledge("dev", "dev1", extracted, 10);
+  const before = pointer();
+  let seen;
+  const meta = writeKnowledge("dev", "dev1", next, 10, undefined, {
+    beforePublish: (id) => {
+      assert.ok(builds().includes(id), "the new build is complete in builds/");
+      seen = { meta: readMeta("dev"), build: currentBuild("dev"), table: tableView(loadKnowledge("dev"), "incident") };
+    },
+  });
+  assert.equal(seen.meta.discoveredAt, previous.discoveredAt);
+  assert.equal(seen.meta.info.build, "glide-test");
+  assert.equal(seen.build.id, before);
+  assert.match(seen.table, /caller_id/);
+  assert.equal(readMeta("dev").discoveredAt, meta.discoveredAt);
+  assert.equal(readMeta("dev").info.build, "glide-next");
+});
+
+test("a crash in the middle of a build leaves current.txt unchanged and no leftovers", () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const before = pointer();
+  assert.throws(
+    () =>
+      writeKnowledge("dev", "dev1", next, 10, undefined, {
+        beforePublish: () => {
+          throw new Error("simulated crash");
+        },
+      }),
+    /simulated crash/,
+  );
+  assert.equal(pointer(), before);
+  assert.deepEqual(builds(), [before]);
+  assert.equal(readMeta("dev").info.build, "glide-test");
+});
+
+test("old builds beyond 2 are pruned: the current one and the one before it stay", () => {
+  const published = [];
+  for (let i = 0; i < 4; i++) {
+    writeKnowledge("dev", "dev1", { ...extracted, info: { ...extracted.info, build: `glide-${i}` } }, 10);
+    published.push(pointer());
+  }
+  assert.equal(new Set(published).size, 4, "every build has its own id");
+  assert.deepEqual(builds(), published.slice(-2).sort());
+  assert.equal(readMeta("dev").info.build, "glide-3");
+
+  // Leftovers of crashed writers go once they are an hour old.
+  const root = knowledgeDir("dev");
+  const old = new Date(Date.now() - 2 * 60 * 60_000);
+  const leftovers = [path.join(root, BUILDS_DIR, "x.staging-4242"), `${root}.staging-4242`, path.join(root, BUILDS_DIR, "y.staging-4243")];
+  for (const dir of leftovers) mkdirSync(dir);
+  for (const dir of leftovers.slice(0, 2)) utimesSync(dir, old, old);
+  writeKnowledge("dev", "dev1", extracted, 10);
+  assert.deepEqual(leftovers.map((dir) => existsSync(dir)), [false, false, true]);
+});
+
+test("an open handle on the current build's files does not stop the next builds", () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const first = pointer();
+  const fd = openSync(path.join(currentBuild("dev").dir, "fields.tsv"), "r");
+  try {
+    writeKnowledge("dev", "dev1", next, 10);
+    writeKnowledge("dev", "dev1", next, 10);
+    assert.notEqual(pointer(), first);
+    assert.equal(readMeta("dev").info.build, "glide-next");
+  } finally {
+    closeSync(fd);
+  }
+});
+
+test("the old flat layout moves into a build on first read", async () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const root = knowledgeDir("dev");
+  const build = currentBuild("dev").dir;
+  const files = readdirSync(build);
+  for (const name of files) copyFileSync(path.join(build, name), path.join(root, name));
+  rmSync(path.join(root, BUILDS_DIR), { recursive: true });
+  rmSync(path.join(root, CURRENT_FILE));
+
+  const meta = readMeta("dev");
+  assert.equal(meta.info.build, "glide-test");
+  assert.match(pointer(), /^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
+  assert.deepEqual(readdirSync(currentBuild("dev").dir).sort(), files.sort());
+  assert.deepEqual(readdirSync(root).sort(), [BUILDS_DIR, CURRENT_FILE], "the flat files are gone");
+  const { exit, stdout } = await runCli(["kb", "table", "incident", "-i", "dev"], { env: { AI4SNOW_HOME: process.env.AI4SNOW_HOME } });
+  assert.equal(exit, 0);
+  assert.match(stdout, /caller_id/);
+});
+
+test("readers never see missing knowledge while another process swaps builds", async () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const input = path.join(tempDir("ai4snow-swap-"), "extracted.json");
+  writeFileSync(input, JSON.stringify(next));
+  const store = new URL("../build/knowledge/store.js", import.meta.url).href;
+  const code = `const { writeKnowledge } = await import(${JSON.stringify(store)});
+const x = JSON.parse(require("node:fs").readFileSync(${JSON.stringify(input)}, "utf8"));
+for (let i = 0; i < 30; i++) writeKnowledge("dev", "dev1", x, i);`;
+  const { spawn } = await import("node:child_process");
+  const child = spawn(process.execPath, ["--input-type=commonjs", "-e", `(async () => { ${code} })().catch((e) => { console.error(e); process.exit(1); })`], {
+    env: { ...process.env },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => child.on("exit", resolve));
+  let done = false;
+  exited.then(() => (done = true));
+  let reads = 0;
+  while (!done) {
+    assert.ok(readMeta("dev"), `missing after ${reads} reads`);
+    reads++;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(await exited, 0, stderr);
+  assert.equal(readMeta("dev").info.build, "glide-next");
+  assert.equal(builds().length, 2);
+});
+
+test("kb status points at the current build's folder", async () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const { json } = await runCli(["kb", "status", "-i", "dev"], { env: { AI4SNOW_HOME: process.env.AI4SNOW_HOME } });
+  assert.equal(json.dir, currentBuild("dev").dir);
+  assert.ok(existsSync(path.join(json.dir, "fields.tsv")));
+});
+
+/** A fake fetch that holds every request until `open()` is called. */
+function gated(inner) {
+  let open;
+  const gate = new Promise((resolve) => (open = resolve));
+  return { fetchImpl: async (...args) => (await gate, inner(...args)), open };
+}
+
+test("a second discover while the first holds the lock exits 2 busy and sends nothing", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const previous = writeKnowledge("dev", "dev1", extracted, 10);
+  const first = gated(fakeInstance(next).fetchImpl);
+  const running = discover(PROFILE, { fetchImpl: first.fetchImpl, datasets: small(25) });
+  const holder = JSON.parse(readFileSync(lockFile("dev"), "utf8"));
+
+  const second = fakeFetch({});
+  const { exit, json, stderr } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: second.fetchImpl });
+  assert.equal(exit, 2);
+  assert.equal(json.failure, "busy");
+  assert.equal(json.ok, false);
+  assert.equal(json.startedAt, holder.startedAt);
+  assert.match(json.message, /another discover of "dev" has been running since/);
+  assert.match(stderr, /busy/);
+  assert.deepEqual(second.calls, [], "nothing was sent");
+  assert.equal(readMeta("dev").discoveredAt, previous.discoveredAt);
+
+  first.open();
+  const result = await running;
+  assert.equal(result.ok, true, result.message);
+  assert.equal(readMeta("dev").info.build, "glide-next");
+  assert.equal(existsSync(lockFile("dev")), false, "the lock is released");
+});
+
+test("a stale lock left by a dead discover is taken over with a warning", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  mkdirSync(knowledgeDir("dev"), { recursive: true });
+  const startedAt = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+  writeFileSync(lockFile("dev"), JSON.stringify({ pid: process.pid, host: "elsewhere", startedAt }));
+  const { exit, json, stderr } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: fakeInstance(extracted).fetchImpl });
+  assert.equal(exit, 0, json.message);
+  assert.match(json.warnings[0], new RegExp(`took over a stale lock of a discover started ${startedAt}`));
+  assert.match(stderr, /warning: took over a stale lock/);
+  assert.equal(existsSync(lockFile("dev")), false);
 });

@@ -172,7 +172,7 @@ result; never credentials). The instance also records each run in
 ## Instance knowledge
 
 `ai-4-snow discover -i <name>` documents an instance into
-`~/.config/ai-4-snow/knowledge/<instance>/`: all tables with their hierarchy, every
+`~/.config/ai-4-snow/knowledge/<instance>/builds/<build_id>/`: all tables with their hierarchy, every
 dictionary field (type, reference target, flags), choice values, reference relations,
 application scopes (with their JavaScript level), active plugins, and an index of the
 code — script includes, business rules, client scripts, UI actions, scripted REST APIs,
@@ -189,8 +189,18 @@ ai-4-snow kb search "work order" -i dev
 ```
 
 The files are TSV with a header row (`INDEX.md` describes them), so agents can also
-`grep` them directly. A large instance (11k tables, 285k fields) takes about two
-minutes and ~40 MB.
+`grep` them directly; `kb status` prints the folder of the current build (`dir`). A large
+instance (11k tables, 285k fields) takes about two minutes and ~40 MB.
+
+Each `discover` writes a new build and publishes it only when it is complete, by replacing
+`current.txt` (the `build_id` of the current build). Until then, and after a failed or
+interrupted discover, every command keeps reading the previous build. The current build and
+the one before it are kept; older ones are removed. A discover holds the instance's `lock`
+file: a second `discover` of the same instance exits 2 with `failure: "busy"` and the
+`startedAt` of the running one, and sends nothing. A lock left behind by a discover that
+died (its process is gone, or it is older than 2 hours) is taken over with a warning. A
+knowledge folder of an older version (files directly in `<instance>/`) moves into a build on
+first use.
 
 ## Using it from an AI agent
 

@@ -23,7 +23,7 @@ import { recordRun } from "./history.js";
 import { preview, render, resultShape, SPILL_HINT, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
-import { knowledgeDir, readMeta } from "./knowledge/store.js";
+import { currentBuild, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
 import { packageVersion } from "./version.js";
@@ -244,6 +244,7 @@ interface KnowledgeBuild {
   failure?: string;
   message?: string;
   cause?: NetworkCause;
+  startedAt?: string;
   dir?: string;
   discoveredAt?: string;
   build?: string;
@@ -262,8 +263,18 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     home: ctx.home,
   });
   stderr.write("\n");
-  if (!result.ok) return { ok: false, failure: result.failure, message: result.message, ...(result.cause ? { cause: result.cause } : {}) };
-  return { ok: true, dir: result.dir, discoveredAt: result.meta.discoveredAt, build: result.meta.info.build, durationMs: result.meta.durationMs, counts: result.meta.counts, warnings: result.meta.warnings };
+  for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
+  if (!result.ok) {
+    return {
+      ok: false,
+      failure: result.failure,
+      message: result.message,
+      ...(result.cause ? { cause: result.cause } : {}),
+      ...(result.startedAt ? { startedAt: result.startedAt } : {}),
+      ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+    };
+  }
+  return { ok: true, dir: result.dir, discoveredAt: result.meta.discoveredAt, build: result.meta.info.build, durationMs: result.meta.durationMs, counts: result.meta.counts, warnings: [...(result.warnings ?? []), ...result.meta.warnings] };
 }
 
 /** Knowledge is built only by an explicit `discover` (R-05); run and probe just report it missing. */
@@ -472,12 +483,14 @@ const COMMANDS: readonly Command[] = [
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
-      const meta = readMeta(name, ctx.home);
+      // Resolved once, so a discover finishing meanwhile cannot mix two builds in one answer.
+      const build = currentBuild(name, ctx.home);
+      const meta = readMeta(name, ctx.home, build);
       if (sub === "status") {
         print(
           ctx,
-          meta
-            ? { v: 1, command: "kb status", ok: true, instance: name, status: "ready", dir: knowledgeDir(name, ctx.home), discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts, warnings: meta.warnings }
+          meta && build
+            ? { v: 1, command: "kb status", ok: true, instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts, warnings: meta.warnings }
             : { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`] },
         );
         return EXIT.ok;
@@ -486,12 +499,12 @@ const COMMANDS: readonly Command[] = [
       if (!((sub === "table" || sub === "search") && arg)) throw new UsageError(usage);
       if (!meta) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
       if (sub === "table") {
-        const view = tableView(loadKnowledge(name, ctx.home), arg);
+        const view = tableView(loadKnowledge(name, ctx.home, build), arg);
         if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
         write(ctx.io.stdout, view);
         return EXIT.ok;
       }
-      write(ctx.io.stdout, search(loadKnowledge(name, ctx.home), arg));
+      write(ctx.io.stdout, search(loadKnowledge(name, ctx.home, build), arg));
       return EXIT.ok;
     },
   },

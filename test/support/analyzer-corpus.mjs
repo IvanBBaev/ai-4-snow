@@ -50,8 +50,9 @@ export function readFixture(rule, file, root = FIXTURES) {
     const target = /^\s*\/\/ target: (\S+)(?: (\S+))?\s*$/.exec(line);
     if (target) {
       assert.ok(target[1] === "es5" || target[1] === "es2021", `${at}: unknown target ${target[1]}`);
-      assert.ok(target[2] === undefined || target[2] === "global", `${at}: only the global scope is supported`);
+      assert.ok(target[2] === undefined || target[2] === "global" || target[2] === "scoped", `${at}: the scope is global or scoped`);
       options.es = target[1];
+      if (target[2] === "scoped") options.scoped = true;
     }
     const opts = /^\s*\/\/ options: (.+)$/.exec(line);
     if (opts) {

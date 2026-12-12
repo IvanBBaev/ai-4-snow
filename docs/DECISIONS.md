@@ -454,6 +454,36 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Reason:** a silent `insert()` returning null reported `ok: true` with nothing written
   (ARCH-14); parameters travel in the one JSON literal, never spliced into the source.
 - **Source:** B-614; X1, ARCH-14, SEC-R-20.
+### B-612 — Correctness and performance rules, huge-table guard
+- **Status:** in effect; `--allow-heavy` on a protected instance is pending OD-11
+- **Decision:**
+  - The huge-table guard is its own rule, `PERF-HUGE-TABLE` (tier R, `resolve: fix`, not
+    suppressible, not forceable): a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or
+    `ecc_queue` needs a `sys_created_on` condition, a `sys_id` equality or `get()`; on
+    `sys_audit` a filter on both `tablename` and `documentkey` also does. The list is
+    `huge` in `src/analyzer/data/hot-tables.json`. Only `--allow-heavy` (on `run` and `check`)
+    lowers it, to a warning; an unused one gives `META-UNUSED-ALLOW`. A filter the analyzer
+    cannot read still blocks (confidence medium) unless a string in it names the window field.
+  - Pending OD-11: whether `--allow-heavy` may lift the guard on a protected instance. Until the
+    owner decides, it works there as elsewhere (the run already needs the protected
+    confirmation and `--reason`).
+  - Knowledge (B-315's build of the selected instance) feeds `CORR-UNDEFINED-VAR` (script
+    includes from `script_includes.tsv`; a build without any counts as no knowledge),
+    `CORR-DOTWALK-UNKNOWN` (only a hop through a field that is not a reference; a missing field
+    stays `KB-UNKNOWN-FIELD`'s) and the PERF table size (the hierarchy: a child of `task` is
+    hot). Stale knowledge gives only the hierarchy. Without knowledge, an undeclared
+    capitalised name is reported only as a typo of a declared one (it may be a script include).
+  - `PERF-HOT-TABLE-SCAN` skips a read with a literal limit and no order (it stops at its first
+    rows); `task`'s selective keys add `active`, `assigned_to`, `assignment_group`, `parent` and
+    `sys_updated_on` (unverified).
+  - `CORR-RETURN-JAVA` is info, since wrapper v2's replacer serialises records and elements.
+    `PERF-GR-IN-LOOP` is info also when the loop has at most 50 literal iterations.
+  - `PERF-NONINDEXED-FILTER` and row counts wait for the snapshot v2 `indexes` and
+    `row_counts` datasets; the PERF rules take a `rowCount` hook for them.
+- **Reason:** the negative corpus must stay at zero blocks and warnings with and without
+  knowledge, and every finding must be one the agent can act on; consent to a full scan is a
+  flag the user sees, as for the other unlocks (§7.2). Protected-instance policy is OD-11's.
+- **Source:** B-612; SAN-13, SAN-14, ARCH-19, reviews/07 §4.3, §4.4, §5.3, R-23.
 
 ---
 

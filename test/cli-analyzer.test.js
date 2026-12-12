@@ -123,6 +123,21 @@ test("check needs no instance profiles: pass is exit 0, block is exit 3, usage i
   assert.equal(piped.exit, 3);
 });
 
+test("a full scan of a huge table is refused (exit 3) until --allow-heavy; --force does not send it", async () => {
+  const AUDIT = "var gr = new GlideRecord('sys_audit');\ngr.addQuery('fieldname', 'state');\ngr.setLimit(10);\ngr.query();\nreturn gr.next();";
+  for (const extra of [[], ["--force"]]) {
+    const { exit, json, instance } = await run(AUDIT, extra);
+    assert.equal(exit, 3);
+    assert.deepEqual([json.failure, json.ran], ["blocked", "no"]);
+    assert.deepEqual(instance.calls, []);
+    const huge = json.analysis.findings.find((f) => f.rule === "PERF-HUGE-TABLE");
+    assert.deepEqual([huge.action, huge.resolve, huge.unlock], ["block", "fix", "--allow-heavy"]);
+  }
+  const allowed = await run(AUDIT, ["--allow-heavy"]);
+  assert.equal(allowed.exit, 0);
+  assert.equal(allowed.json.analysis.findings.find((f) => f.rule === "PERF-HUGE-TABLE").action, "warn");
+});
+
 test("attempt guard: attempt counts per file, repeat on an identical script, STOP after 3, reset by a pass", async () => {
   const { env, file } = setup(WRITE);
   const go = async () => {

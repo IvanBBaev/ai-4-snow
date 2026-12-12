@@ -34,6 +34,8 @@ export interface PolicyFlags {
   allow: readonly string[];
   force: boolean;
   allowProtected: boolean;
+  /** `--allow-heavy`: the user accepts a full scan of a huge table ({@link HEAVY_RULE}). */
+  allowHeavy?: boolean;
   /** `--reason`; required with `--write` and with a confirmed protected run (R-26). */
   reason?: string;
 }
@@ -123,6 +125,12 @@ export const POLICY_RULES: readonly RuleDef[] = [
 
 const BULK_WRITE_RULES: ReadonlySet<string> = new Set(["WRITE-BULK", "WRITE-UNFILTERED-BULK"]);
 
+/**
+ * A query on a rotated or huge table without a time window (ARCH-19). It blocks with
+ * `resolve: fix`; only `--allow-heavy` lowers it (to a warning), never `--force` or a comment.
+ */
+export const HEAVY_RULE = "PERF-HUGE-TABLE";
+
 /** `--allow` of this rule also turns off the CLI's secret redaction for the run (reviews/07 §4.5). */
 export const SECRET_REDACTION_RULE = "DATA-SECRET-FIELD";
 
@@ -188,6 +196,9 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     f.action = unlocked ? "info" : "block";
   }
 
+  // The full scan the user accepted with --allow-heavy runs, with a warning.
+  if (flags.allowHeavy) for (const f of findings) if (f.rule === HEAVY_RULE && f.action === "block") f.action = "warn";
+
   // 6. --force: blocks the agent could fix become warnings, within the limits of §7.3.
   const forced = new Set<string>();
   if (flags.force) {
@@ -234,7 +245,7 @@ function isSuppressible(def: RuleDef | undefined): boolean {
 
 function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContext): boolean {
   if (f.rule === "ANALYZER-INTERNAL") return flags.write;
-  if (f.resolve !== "fix" || f.rule === "ES-SYNTAX") return false;
+  if (f.resolve !== "fix" || f.rule === "ES-SYNTAX" || f.rule === HEAVY_RULE) return false;
   return !(context.protected && f.rule.startsWith("KB-UNKNOWN-"));
 }
 
@@ -282,6 +293,9 @@ function unusedFlagFindings(
   const out: PolicyFinding[] = [];
   if (flags.write && !findings.some((f) => tierOf(f.rule) !== "R")) {
     out.push(notice("META-UNUSED-WRITE", "--write unlocked nothing: the script has no W or X finding. Drop --write."));
+  }
+  if (flags.allowHeavy && !findings.some((f) => f.rule === HEAVY_RULE)) {
+    out.push(notice("META-UNUSED-ALLOW", "--allow-heavy unlocked nothing: the script reads no huge table without a time window. Drop it."));
   }
   for (const id of new Set(flags.allow)) {
     if (!rules.has(id) || findings.some((f) => f.rule === id)) continue;

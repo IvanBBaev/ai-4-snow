@@ -82,7 +82,7 @@ test("with no flags the target is ES5, and ES-LEVEL reports every construct in o
 });
 
 test("the same feature on one line twice is still grouped", () => {
-  const grouped = groupFindings(findings("var a = `x`, b = `y`;"));
+  const grouped = groupFindings(findings("var a = `x`, b = `y`;\nreturn a + b;"));
   assert.equal(grouped.length, 1);
   assert.deepEqual(grouped[0].lines, [1]);
   assert.equal(grouped[0].edits.length, 2);

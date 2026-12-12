@@ -3,11 +3,12 @@
     "Built-in large tables (reviews/07 §4.3), used when the knowledge has no row_counts. Read by src/analyzer/api.ts.",
     "A table ending in `*` matches by prefix; `descendants: true` also covers every child table (from tables.tsv `parent`).",
     "selectiveKeys: fields whose filter makes a query on the table selective. rangeKeys apply to every hot table.",
-    "verified: false marks keys taken from experience, not measured."
+    "verified: false marks keys taken from experience, not measured.",
+    "huge: rotated or huge tables (reviews/01 ARCH-19) where a query needs a rangeKeys window (PERF-HUGE-TABLE, unless --allow-heavy). keySets: other filters that make the query selective, every key of one set together; an equality on sys_id always does."
   ],
   "rangeKeys": ["sys_created_on"],
   "tables": [
-    { "table": "task", "descendants": true, "selectiveKeys": ["sys_id", "number"], "verified": true },
+    { "table": "task", "descendants": true, "selectiveKeys": ["sys_id", "number", "active", "assigned_to", "assignment_group", "parent", "sys_updated_on"], "verified": false },
     { "table": "cmdb_ci*", "selectiveKeys": ["sys_id", "name", "serial_number"], "verified": false },
     { "table": "cmdb_rel_ci", "selectiveKeys": ["sys_id", "parent", "child"], "verified": false },
     { "table": "sys_audit", "selectiveKeys": ["documentkey"], "verified": true },
@@ -27,5 +28,12 @@
     { "table": "sys_physical_table_stats", "selectiveKeys": ["sys_id", "table_name"], "verified": true },
     { "table": "wf_history", "selectiveKeys": ["context"], "verified": false },
     { "table": "sys_flow_context", "selectiveKeys": ["sys_id", "source_record"], "verified": false }
+  ],
+  "huge": [
+    { "table": "syslog*", "verified": false },
+    { "table": "sys_audit", "keySets": [["tablename", "documentkey"]], "verified": false },
+    { "table": "sysevent", "verified": false },
+    { "table": "sys_email", "verified": false },
+    { "table": "ecc_queue", "verified": false }
   ]
 }

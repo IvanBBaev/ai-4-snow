@@ -119,6 +119,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   zero-block negative corpus, performance and mutation recall; B-213), the agent-eval harness
   (B-406) with tasks T1–T20 and Claude Code, Codex and Copilot CLI drivers (B-408), the
   credential-store spike report (B-112), and contributor and release docs (B-503).
+- Correctness and performance rules in the analyzer gate (read tier). `CORR-*`: undeclared
+  names (a typo of a declared one blocks), `current`/`g_form`/`console` in a background script,
+  wrapper names, `next()` before `query()`, `getAggregate` without its `addAggregate`, a reused
+  GlideElement pushed in a `next()` loop, `===` on a GlideElement, query changes after
+  `query()`, an empty `catch`, an unchecked `get()`, no output, returned Java objects, and, with
+  knowledge, a dot-walk through a field that is not a reference. `PERF-*`: unbounded queries,
+  hot-table scans, queries in (nested) loops, `getRowCount()`, count-only loops, dot-walks in
+  loops, large `setLimit`, endless or very long loops, `gs.sleep`. With knowledge they also use
+  the instance's script includes and table hierarchy (B-612).
+- Huge-table guard `PERF-HUGE-TABLE`: a query on `syslog*`, `sys_audit`, `sysevent`,
+  `sys_email` or `ecc_queue` without a `sys_created_on` window (on `sys_audit`: or `tablename`
+  and `documentkey`) is refused (exit 3, `resolve: "fix"`); only the new `--allow-heavy` flag of
+  `run` and `check` sends it, as a warning — never `--force` or a suppression comment (B-612).
 
 ### Changed
 

@@ -197,7 +197,8 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--no-rollback` | With `--write`: do not record the run for rollback |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
-| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors) |
+| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors or `PERF-HUGE-TABLE`) |
+| `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning) |
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`) |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added) |
@@ -253,6 +254,22 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   table or field refuses the script (exit 3). While the knowledge is stale they are only
   information (`KB-STALE`), except on a protected instance. `analysis.knowledge` names the build
   they were checked against; without knowledge the KB rules are skipped.
+- Correctness and performance (`CORR-*`, `PERF-*`, read tier): mistakes that fail at run time
+  block with `resolve: "fix"` (an undeclared name that is a typo of a declared one,
+  `current`/`g_form` in a background script, `next()` without `query()`, `getAggregate` without
+  its `addAggregate`, a GlideElement pushed in a `next()` loop, a loop with no way out); likely
+  mistakes warn (an undeclared name, an empty `catch`, `===` on a GlideElement, a query in a
+  loop or without `setLimit`, a scan of a large table, `getRowCount()`, `gs.sleep`). On a
+  protected instance `PERF-UNBOUNDED-QUERY`, `PERF-HOT-TABLE-SCAN`, `PERF-NESTED-QUERY` and
+  `PERF-GETROWCOUNT` block; in a script that writes, the CORR rules that predict a runtime error
+  block too. With knowledge they also use its script includes (an unknown capitalised name is
+  then reported too), its table hierarchy (a child of `task` is a large table) and its field
+  types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);
+  while it is stale, only the hierarchy.
+- Huge tables: a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or `ecc_queue`
+  without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and
+  `documentkey`) is blocked (`PERF-HUGE-TABLE`). Add the window; only `--allow-heavy` sends the
+  full scan (as a warning). `--force` and suppression comments do not.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
   given; the output carries `rollbackContext` when the page exposes it. Rollback does **not**
   undo outbound calls (REST/SOAP, e-mails sent), events and the work they trigger, flows and

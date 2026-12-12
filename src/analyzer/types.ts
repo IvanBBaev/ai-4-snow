@@ -72,6 +72,8 @@ export interface AnalyzeOptions {
   rollback?: boolean;
   /** The knowledge build of the target instance: the KB-* rules run only with it (B-315). */
   knowledge?: AnalyzerKnowledge;
+  /** The target is a scoped application (CORR-GS-PRINT-SCOPED); the CLI runs in global only. */
+  scoped?: boolean;
 }
 
 export interface Analysis {

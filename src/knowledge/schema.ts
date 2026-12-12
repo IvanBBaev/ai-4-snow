@@ -126,6 +126,7 @@ export class Schema {
   private readonly ownCache = new Map<string, FieldDef[]>();
   private readonly choiceCache = new Map<string, ChoiceDef[]>();
   private scopeRows: ScopeDef[] | undefined;
+  private scriptIncludeSet: ReadonlySet<string> | null | undefined;
 
   constructor(instance: string, build: Snapshot, meta: KnowledgeMeta, home?: string) {
     this.instance = instance;
@@ -278,6 +279,19 @@ export class Schema {
       active: flag(row.active),
     }));
     return this.scopeRows;
+  }
+
+  /**
+   * The names a script include is called by: its api_name (`global.ArrayUtil`,
+   * `x_acme_app.Helper`) and its name. Undefined when the build has no script includes
+   * (a build without script_includes.tsv, or an empty one): the caller cannot tell.
+   */
+  scriptIncludeNames(): ReadonlySet<string> | undefined {
+    if (this.scriptIncludeSet === undefined) {
+      const names = readTsv(this.instance, "script_includes", this.home, this.build).flatMap((row) => [row.api_name ?? "", row.name ?? ""].filter(Boolean));
+      this.scriptIncludeSet = names.length ? new Set(names) : null;
+    }
+    return this.scriptIncludeSet ?? undefined;
   }
 
   /** A scope by its sys_id or its namespace (x_acme_app, global). */

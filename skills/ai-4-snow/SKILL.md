@@ -152,8 +152,8 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   sent the same script again unchanged. `stopRetrying: true` (3 blocks in 15 minutes): stop,
   report the findings to the user and ask how to proceed.
 - `KB-*` findings check names and choice values against the knowledge: use `suggestions`.
-- `--force` turns fixable findings into warnings (never a write or call-out). Use it only when
-  the user says the analyzer is wrong (for example a field added after `discover`).
+- `--force` turns fixable findings into warnings (never a write, a call-out or `PERF-HUGE-TABLE`). Use it only when
+  the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a `sys_created_on` window; `--allow-heavy` only if the user asks.
 - `run --dry-run` contacts nothing and prints the target, `mode` (`read` / `write`), the
   verdict, the exact `wrapped` script and `scriptHash` (SHA-256 of your script). Show it to the
   user before a write.
@@ -186,7 +186,7 @@ explicit "yes" in a new user turn, then
 ```
 ai-4-snow run [file|-] -i <name> [--kb <build>] [--timeout <s>] [--dry-run]
               [--write --reason "<why>" [--ticket <id>] [--no-rollback]]
-              [--allow RULE[,RULE]] [--force] [--file <name>=<path>] [--raw]
+              [--allow RULE[,RULE]] [--allow-heavy] [--force] [--file <name>=<path>] [--raw]
 ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # offline
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # name, host, protected, ready, default

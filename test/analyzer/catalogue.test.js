@@ -262,7 +262,7 @@ function entriesOf(file, data) {
     case "server-globals":
       return [...data.groups, ...data.namespaces];
     case "hot-tables":
-      return data.tables;
+      return [...data.tables, ...data.huge];
     case "es-features":
       return [...data.syntax, ...data.reservedWords, ...Object.values(data.targets).flatMap((t) => [...t.missing, ...t.unsupported])];
     case "secret-patterns":

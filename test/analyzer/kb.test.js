@@ -108,7 +108,8 @@ test("an unknown filter field on a bulk write's binding adds WRITE-UNVERIFIED-FI
 });
 
 test("stale knowledge lowers the KB findings to info and says so, except on a protected instance", () => {
-  const script = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.query();";
+  // setLimit: a limited read is no PERF-HOT-TABLE-SCAN, which blocks on a protected instance.
+  const script = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(1);\ngr.query();";
   const stale = judge(script, { stale: "the knowledge is 45 days old", flags: { write: true, reason: "r" } });
   assert.deepEqual(kbFindings(stale.findings).map((f) => `${f.rule}:${f.action}`), ["KB-STALE:info", "KB-UNKNOWN-FIELD:info"]);
   assert.match(stale.findings.find((f) => f.rule === "KB-STALE").message, /stale \(the knowledge is 45 days old\)/);

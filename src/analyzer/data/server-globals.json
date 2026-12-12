@@ -51,7 +51,7 @@
         "GlideMultipleUpdate", "GlideMultipleDelete", "GlideTableCreator", "GlideDBUtil", "GlideTableDescriptor",
         "GlideDBObjectManager", "GlideEvaluator", "GlideImpersonate", "GlideCacheManager", "GlideHTTPRequest",
         "GlideHTTPClient", "GlideRunScriptJob", "GlideUpdateSet", "GlideUpdateManager2", "GlideProperties",
-        "GlideController", "GlideSysUserUtil", "SncTriggerSynchronizer", "ScheduleOnce"
+        "GlideController", "GlideSysUserUtil", "SncTriggerSynchronizer", "ScheduleOnce", "SNC", "pm", "j2js"
       ]
     },
     {

@@ -9,6 +9,7 @@ const RULES = new Map(
     ["ANALYZER-INTERNAL", "R", false],
     ["PERF-UNBOUNDED-QUERY", "R", true],
     ["PERF-GR-IN-LOOP", "R", true],
+    ["PERF-HUGE-TABLE", "R", false],
     ["CORR-UNDEFINED-VAR", "R", true],
     ["CORR-EMPTY-CATCH", "R", true],
     ["KB-UNKNOWN-FIELD", "R", true],
@@ -28,6 +29,7 @@ const DEFAULTS = {
   "ANALYZER-INTERNAL": ["block", "approve"],
   "PERF-UNBOUNDED-QUERY": ["warn", "fix"],
   "PERF-GR-IN-LOOP": ["warn", "fix"],
+  "PERF-HUGE-TABLE": ["block", "fix"],
   "CORR-UNDEFINED-VAR": ["warn", "fix"],
   "CORR-EMPTY-CATCH": ["warn", "fix"],
   "KB-UNKNOWN-FIELD": ["block", "fix"],
@@ -293,6 +295,18 @@ test("WRITE-NO-ROLLBACK blocks on a protected instance and --force does not lift
   assert.equal(r.decision, "block");
   const open = decide({ findings: [finding("WRITE-DML"), finding("WRITE-NO-ROLLBACK")], flags: { write: true, reason: "r" } });
   assert.equal(open.decision, "warn");
+});
+
+test("PERF-HUGE-TABLE: only --allow-heavy lowers it to a warning, not --force or a suppression", () => {
+  const huge = finding("PERF-HUGE-TABLE");
+  const refused = decide({ findings: [huge], flags: { force: true }, suppressions: [{ rule: "PERF-HUGE-TABLE", reason: "small here" }] });
+  assert.deepEqual([refused.decision, byRule(refused, "PERF-HUGE-TABLE").action, refused.forced, refused.suppressed], ["block", "block", [], []]);
+  const allowed = decide({ findings: [huge], flags: { allowHeavy: true } });
+  assert.deepEqual([allowed.decision, byRule(allowed, "PERF-HUGE-TABLE").action], ["warn", "warn"]);
+  const prot = decide({ findings: [huge], flags: { allowHeavy: true, allowProtected: true, reason: "r" }, context: { protected: true } });
+  assert.equal(prot.decision, "warn");
+  const unused = decide({ findings: [finding("PERF-GR-IN-LOOP")], flags: { allowHeavy: true } });
+  assert.match(byRule(unused, "META-UNUSED-ALLOW").message, /^--allow-heavy unlocked nothing/);
 });
 
 // --- Downgrades -------------------------------------------------------------------------

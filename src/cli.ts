@@ -96,6 +96,7 @@ const OPTIONS = {
   file: { type: "string", multiple: true },
   timeout: { type: "string" },
   "allow-protected": { type: "boolean" },
+  "allow-heavy": { type: "boolean" },
   "retry-auth": { type: "boolean" },
   "no-history": { type: "boolean" },
   "no-discover": { type: "boolean" },
@@ -160,6 +161,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   ticket: ["--ticket <id>", "The change or incident the run belongs to; kept in history and the script trailer"],
   allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them)"],
   force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes)"],
+  "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
   "no-rollback": ["--no-rollback", "With --write: do not record data changes for rollback"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
@@ -792,6 +794,7 @@ function policyFlagsOf(ctx: Context): PolicyFlags {
     allow,
     force: Boolean(ctx.values.force),
     allowProtected: Boolean(ctx.values["allow-protected"]),
+    ...(ctx.values["allow-heavy"] ? { allowHeavy: true } : {}),
     ...(ctx.values.reason !== undefined ? { reason: ctx.values.reason } : {}),
   };
 }
@@ -887,10 +890,10 @@ function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict
 const COMMANDS: readonly Command[] = [
   {
     name: "check",
-    usage: "check [file|-] [-i name] [--write] [--allow RULE,…] [--force] [--reason <text>] [--raw]",
+    usage: "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw]",
     summary: "Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked",
     maxArgs: 1,
-    options: ["instance", "raw", "write", "allow", "force", "reason", "allow-protected", "all"],
+    options: ["instance", "raw", "write", "allow", "allow-heavy", "force", "reason", "allow-protected", "all"],
     handler: async (ctx) => {
       const script = await readScript(ctx.args[0], ctx.io);
       const isProtected = checkTargetProtected(ctx);
@@ -1286,7 +1289,7 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "file", "timeout", "write", "reason", "ticket", "allow", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
+    options: ["instance", "scope", "rollback", "raw", "file", "timeout", "write", "reason", "ticket", "allow", "allow-heavy", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
@@ -1305,6 +1308,7 @@ const COMMANDS: readonly Command[] = [
         write: policyFlags.write,
         allow: policyFlags.allow,
         force: policyFlags.force,
+        ...(policyFlags.allowHeavy ? { allowHeavy: true } : {}),
         ...(values.timeout ? { timeout: values.timeout } : {}),
       };
       // A dry run sends nothing, so it needs no confirmation (B-227 approves by its scriptHash).

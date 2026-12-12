@@ -9,7 +9,7 @@
 // flag, never a comment.
 
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
-import type { AppliedSuppression, RuleCatalog, RuleDef, Suppression } from "./policy/prerun.js";
+import { HEAVY_RULE, type AppliedSuppression, type RuleCatalog, type RuleDef, type Suppression } from "./policy/prerun.js";
 import type { Source } from "./source.js";
 import type { Finding } from "./types.js";
 
@@ -74,7 +74,7 @@ export function parseSuppressions(comments: readonly Comment[], source: Source, 
         continue;
       }
       if (!commentSuppressible(def)) {
-        const flag = def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : "";
+        const flag = def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : rule === HEAVY_RULE ? "--allow-heavy" : "";
         meta(
           "META-SUPPRESS-IGNORED",
           "warn",

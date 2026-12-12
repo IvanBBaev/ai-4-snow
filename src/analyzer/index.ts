@@ -5,10 +5,13 @@
 
 import { analyzeFailClosed, fallbackFindings } from "./fallback.js";
 import { parseSource } from "./parse.js";
+import { correctnessRule } from "./rules/correctness.js";
 import { dangerousRule } from "./rules/dangerous.js";
 import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
 import { kbRule } from "./rules/kb.js";
+import { perfRule } from "./rules/perf.js";
+import { knowledgeHooks } from "./rules/records.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
@@ -35,12 +38,25 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const parsed = parseSource(source, { raw: options.raw });
     if (parsed.ok) comments = parsed.comments;
     const es = options.es ?? DEFAULT_ES_LEVEL;
+    const hooks = options.knowledge ? knowledgeHooks(options.knowledge) : {};
     return {
       engine: ENGINE_VERSION,
       target: { es },
       parsed: parsed.ok,
       findings: parsed.ok
-        ? walk(parsed.program, [esRule({ es, source }), writeRule({ rollback: options.rollback }), dangerousRule(), dataRule(), ...(options.knowledge ? [kbRule(options.knowledge)] : [])], { source }).findings
+        ? walk(
+            parsed.program,
+            [
+              esRule({ es, source }),
+              writeRule({ rollback: options.rollback }),
+              dangerousRule(),
+              dataRule(),
+              ...(options.knowledge ? [kbRule(options.knowledge)] : []),
+              correctnessRule({ raw: options.raw, scoped: options.scoped, ...hooks }),
+              perfRule(hooks),
+            ],
+            { source },
+          ).findings
         : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
     };
   });

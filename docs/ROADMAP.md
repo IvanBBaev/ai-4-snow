@@ -74,7 +74,7 @@ How the table works:
 | B-010 | No implicit discovery in `run` and `probe` | W0 | B-003 | todo | [spec](BACKLOG.md#b-010--no-implicit-discovery-in-run-and-probe) |
 | B-011 | Protected gating: fail-closed, protected by default, steer to the human | W0 | B-003 | todo | [spec](BACKLOG.md#b-011--protected-gating-fail-closed-protected-by-default-steer-to-the-human) |
 | B-012 | Input validation: hosts and instance names | W0 | — | todo | [spec](BACKLOG.md#b-012--input-validation-hosts-and-instance-names) |
-| B-013 | Result parsing integrity: nonce markers, single result, nbsp | W0 | — | todo | [spec](BACKLOG.md#b-013--result-parsing-integrity-nonce-markers-single-result-nbsp) |
+| B-013 | Result parsing integrity: nonce markers, single result, nbsp | W0 | — | done 6b01398 | [spec](BACKLOG.md#b-013--result-parsing-integrity-nonce-markers-single-result-nbsp) |
 | B-014 | Token economy: stdout cap with spill, `--out`, compile-error trim | W0 | B-003, B-004 | todo | [spec](BACKLOG.md#b-014--token-economy-stdout-cap-with-spill---out-compile-error-trim) |
 | B-015 | Discovery integrity: shape validation, invariants, pager guard | W0 | B-003 | todo | [spec](BACKLOG.md#b-015--discovery-integrity-shape-validation-invariants-pager-guard) |
 | B-016 | Interim honesty: global-only scope, ES5, SKILL hard rules | W0 | B-002, B-005, B-011 | todo | [spec](BACKLOG.md#b-016--interim-honesty-global-only-scope-es5-skill-hard-rules) |

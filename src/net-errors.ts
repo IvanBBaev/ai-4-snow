@@ -15,13 +15,13 @@ export interface NetworkErrorDetail extends NetworkCause {
 
 const MAX_DEPTH = 5;
 
-const NO_PROXY_YET = "ai-4-snow does not use HTTPS_PROXY yet";
+const PROXY_SETUP = "behind a proxy set HTTPS_PROXY, and NO_PROXY for hosts reached directly";
 
 const TLS_HINT =
   "TLS: the certificate chain is not trusted, often because of corporate TLS inspection; " +
   "set NODE_EXTRA_CA_CERTS=<path to the root CA .pem>, or run Node with --use-system-ca (Node 22.15+)";
-const DNS_HINT = `DNS or proxy: the instance host name did not resolve; check the host, VPN and DNS (${NO_PROXY_YET})`;
-const NETWORK_HINT = `Network or proxy: the instance could not be reached or dropped the connection; check VPN, firewall and proxy (${NO_PROXY_YET})`;
+const DNS_HINT = `DNS or proxy: the instance host name did not resolve; check the host, VPN and DNS (${PROXY_SETUP})`;
+const NETWORK_HINT = `Network or proxy: the instance could not be reached or dropped the connection; check VPN, firewall and proxy (${PROXY_SETUP})`;
 const SLOW_HINT = "The instance accepted the request but did not answer before the HTTP client's own timeout";
 const OTHER_HINT = "Network error: check the connection to the instance";
 
@@ -43,6 +43,7 @@ const HINTS: Readonly<Record<string, string>> = {
   UND_ERR_SOCKET: NETWORK_HINT,
   UND_ERR_HEADERS_TIMEOUT: SLOW_HINT,
   UND_ERR_BODY_TIMEOUT: SLOW_HINT,
+  EPROXY: "Proxy: the HTTPS_PROXY proxy refused or failed the tunnel; check the proxy address, its credentials and NO_PROXY",
 };
 
 /** The error and its causes, outermost first, at most MAX_DEPTH links. */

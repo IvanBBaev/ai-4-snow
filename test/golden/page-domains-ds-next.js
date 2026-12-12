@@ -1,0 +1,20 @@
+var T = "sys_domain", Q = "", A = "0123456789abcdef0123456789abcdef", N = 10000;
+var F = ["sys_id","name","parent","type","active"];
+var gr = new GlideRecord(T);
+if (!gr.isValid()) return { missing: true, rows: [] };
+var V = [];
+for (var k = 0; k < F.length; k++) V.push(gr.isValidField(F[k]));
+if (Q) gr.addEncodedQuery(Q);
+if (A) gr.addQuery('sys_id', '>', A);
+gr.orderBy('sys_id');
+gr.setLimit(N);
+if (typeof gr.queryNoDomain === 'function') gr.queryNoDomain(); else gr.query();
+var rows = [], first = '', last = '';
+while (gr.next()) {
+  var r = [];
+  for (var j = 0; j < F.length; j++) { var v = V[j] ? gr.getValue(F[j]) : null; r.push(v === null ? '' : String(v)); }
+  rows.push(r);
+  last = String(gr.getUniqueValue());
+  if (!first) first = last;
+}
+return { rows: rows, first: first, last: last };

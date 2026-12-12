@@ -3,6 +3,7 @@
 // move long lists into part files (<t>.fields.md, .choices.md, .refs-in.md, .children.md,
 // .logic.md). Reads the loaded knowledge only; instance strings go through sanitize().
 
+import { domainLabel, GLOBAL_DOMAIN, groupVariants } from "../domains.js";
 import type { Row } from "../store.js";
 import { identifierName, pageFileName, slug, type Part } from "../paths.js";
 import { ancestry, byCodePoint, overridesOf, type FieldOverrides, type Knowledge, type Overridden } from "../view.js";
@@ -203,6 +204,23 @@ function logicRows(kb: Knowledge, chain: string[]): { brs: Row[]; cs: Row[]; ua:
   const targets = new Set([...chain, "global"]);
   const on = (rows: Row[] | undefined): Row[] => (rows ?? []).filter((r) => r.table !== undefined && r.table !== "" && targets.has(r.table));
   return { brs: on(kb.code.business_rules), cs: on(kb.code.client_scripts), ua: on(kb.code.ui_actions) };
+}
+
+/**
+ * The logic rows grouped by domain (B-611): each record once, the records that override it in
+ * other domains under it (`under`). Without domain separation every row is its own record.
+ */
+function logicVariants(kb: Knowledge, chain: string[]): { brs: Row[]; cs: Row[]; ua: Row[]; under: Map<Row, Row[]>; overrides: number } {
+  const { brs, cs, ua } = logicRows(kb, chain);
+  const under = new Map<Row, Row[]>();
+  let overrides = 0;
+  const bases = (rows: Row[]): Row[] => {
+    const grouped = groupVariants(rows);
+    overrides += grouped.overrides;
+    for (const v of grouped.variants) if (v.overrides.length) under.set(v.row, v.overrides);
+    return grouped.variants.map((v) => v.row);
+  };
+  return { brs: bases(brs), cs: bases(cs), ua: bases(ua), under, overrides };
 }
 
 const yesNo = (value: string): string => (value === "true" ? "yes" : "no");
@@ -439,17 +457,25 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     addParts("children", "children", [{ head: [`## Descendants (${countBelow(name, new Set([name]))}; depth ≤ ${TREE_DEPTH}, then +N)`, ""], lines }]);
   }
 
-  // T6: logic.
-  const { brs, cs, ua } = logicRows(kb, chain);
+  // T6: logic. Counts are of records; domain overrides (B-611) are listed under the record they override.
+  const { brs, cs, ua, under, overrides: overrideTotal } = logicVariants(kb, chain);
   const onText = [...chain, "global"].map(ident).join(" + ");
   const tableNote = (t: string | undefined): string => ` (${ident(t ?? "")})`;
+  const domainNote = (r: Row): string => (r.domain && r.domain !== GLOBAL_DOMAIN ? ` · domain ${sanitize(domainLabel(kb.domains, r.domain))}` : "");
+  /** `line` of a record, then its overrides in other domains, indented. */
+  const withOverrides = (r: Row, line: (r: Row) => string, indent = "  "): string[] => [
+    `${line(r)}${domainNote(r)}`,
+    ...(under.get(r) ?? []).map((o) => `${indent}- override in domain ${sanitize(domainLabel(kb.domains, o.domain ?? ""))}: ${line(o).replace(/^- /, "")}`),
+  ];
+  const overrideNote = overrideTotal ? `; ${overrideTotal} domain override(s), listed under the record they override` : "";
   const logicTotal = brs.length + cs.length + ua.length;
-  if (logicTotal > LOGIC_ROWS) {
+  if (logicTotal + overrideTotal > LOGIC_ROWS) {
     const sections: Section[] = [];
     const active = brs.filter((r) => isTrue(r.active));
     const order = (r: Row): number => Number(r.order) || 0;
     const byOrder = (a: Row, b: Row): number => order(a) - order(b) || byCodePoint(a.name ?? "", b.name ?? "") || byCodePoint(a.sys_id ?? "", b.sys_id ?? "");
     const brLine = (r: Row): string => `${sanitize(r.when ?? "").padEnd(7)} ${String(order(r)).padStart(5)}  ${sanitize(r.name ?? "", PART_TEXT_MAX)}${tableNote(r.table)} · ${sanitize(r.sys_id ?? "")}`;
+    const brLines = (r: Row): string[] => withOverrides(r, brLine);
     const sameOrder = (rows: Row[]): string[] => {
       const groups = new Map<number, Row[]>();
       for (const r of rows) groups.set(order(r), [...(groups.get(order(r)) ?? []), r]);
@@ -466,36 +492,40 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       sections.push({
         head: [`## ${op} (active business rules by order)`],
         lines: [
-          ...early.map(brLine),
+          ...early.flatMap(brLines),
           ...sameOrder(early),
           "engines  1000  (platform: assignment, data lookup, approvals)",
-          ...late.map(brLine),
+          ...late.flatMap(brLines),
           ...sameOrder(late),
           "DB write",
-          ...after.map(brLine),
+          ...after.flatMap(brLines),
           ...sameOrder(after),
-          ...async.map(brLine),
+          ...async.flatMap(brLines),
           ...sameOrder(async),
         ],
       });
     }
     const query = active.filter((r) => isTrue(r.query)).sort(byOrder);
-    if (query.length) sections.push({ head: ["## query (active business rules by order)"], lines: [...query.map(brLine), ...sameOrder(query)] });
+    if (query.length) sections.push({ head: ["## query (active business rules by order)"], lines: [...query.flatMap(brLines), ...sameOrder(query)] });
     const display = active.filter((r) => r.when === "display").sort(byOrder);
-    if (display.length) sections.push({ head: ["## display (active business rules by order)"], lines: display.map(brLine) });
+    if (display.length) sections.push({ head: ["## display (active business rules by order)"], lines: display.flatMap(brLines) });
     const inactive = brs.filter((r) => !isTrue(r.active)).sort(byOrder);
-    if (inactive.length) sections.push({ head: [`## Inactive business rules (${inactive.length})`], lines: inactive.map(brLine) });
+    if (inactive.length) sections.push({ head: [`## Inactive business rules (${inactive.length})`], lines: inactive.flatMap(brLines) });
     const sortedBy = (rows: Row[], key: (r: Row) => string): Row[] => [...rows].sort((a, b) => byCodePoint(key(a), key(b)) || byCodePoint(a.sys_id ?? "", b.sys_id ?? ""));
     if (cs.length) {
       sections.push({
         head: [`## Client scripts (${cs.length})`],
-        lines: sortedBy(cs, (r) => `${r.type}\u0000${r.name}`).map((r) => `- ${sanitize(r.type ?? "")}${r.field ? `(${ident(r.field)})` : ""} ${sanitize(r.name ?? "", PART_TEXT_MAX)}${tableNote(r.table)}${isTrue(r.active) ? "" : " inactive"} · ${sanitize(r.sys_id ?? "")}`),
+        lines: sortedBy(cs, (r) => `${r.type}\u0000${r.name}`).flatMap((r) =>
+          withOverrides(r, (x) => `- ${sanitize(x.type ?? "")}${x.field ? `(${ident(x.field)})` : ""} ${sanitize(x.name ?? "", PART_TEXT_MAX)}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`),
+        ),
       });
     }
     if (ua.length) {
       sections.push({
         head: [`## UI actions (${ua.length})`],
-        lines: sortedBy(ua, (r) => r.name ?? "").map((r) => `- ${sanitize(r.name ?? "", PART_TEXT_MAX)}${r.action_name ? ` [${sanitize(r.action_name, PART_TEXT_MAX)}]` : ""}${tableNote(r.table)}${isTrue(r.active) ? "" : " inactive"} · ${sanitize(r.sys_id ?? "")}`),
+        lines: sortedBy(ua, (r) => r.name ?? "").flatMap((r) =>
+          withOverrides(r, (x) => `- ${sanitize(x.name ?? "", PART_TEXT_MAX)}${x.action_name ? ` [${sanitize(x.action_name, PART_TEXT_MAX)}]` : ""}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`),
+        ),
       });
     }
     addParts("logic", `logic (on ${onText})`, sections);
@@ -592,7 +622,7 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
 
     // T6.
     if (logicTotal) {
-      if (logicTotal > LOGIC_ROWS) {
+      if (logicTotal + overrideTotal > LOGIC_ROWS) {
         const active = brs.filter((r) => isTrue(r.active));
         const count = (test: (r: Row) => boolean): string => String(active.filter(test).length || "—");
         lines.push("", `## Logic (on ${onText}; ordered listing: ${partFiles("logic")})`);
@@ -608,15 +638,25 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
         const types = new Map<string, number>();
         for (const r of cs) types.set(r.type ?? "", (types.get(r.type ?? "") ?? 0) + 1);
         const typeList = [...types].sort(([a], [b]) => byCodePoint(a, b)).map(([t, n]) => `${sanitize(t || "(none)")} ${n}`);
-        lines.push([displayCount ? `display rules ${displayCount}` : "", `client scripts ${cs.length}${typeList.length ? ` (${typeList.join(", ")})` : ""}`, `UI actions ${ua.length}`].filter(Boolean).join(" · "));
+        lines.push(
+          [
+            displayCount ? `display rules ${displayCount}` : "",
+            `client scripts ${cs.length}${typeList.length ? ` (${typeList.join(", ")})` : ""}`,
+            `UI actions ${ua.length}`,
+            overrideTotal ? `domain overrides ${overrideTotal} (not counted; listed under the record they override)` : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
       } else {
-        lines.push("", `## Logic (on ${onText})`);
-        for (const r of brs) {
+        lines.push("", `## Logic (on ${onText}${overrideNote})`);
+        const brLine = (r: Row): string => {
           const ops = ["insert", "update", "delete", "query"].filter((op) => isTrue(r[op])).join("/");
-          lines.push(`- BR ${sanitize(r.when ?? "")} ${sanitize(r.order ?? "")} ${sanitize(r.name ?? "")} [${ops}]${tableNote(r.table)}${isTrue(r.active) ? "" : " inactive"} · ${sanitize(r.sys_id ?? "")}`);
-        }
-        for (const r of cs) lines.push(`- client ${sanitize(r.type ?? "")}${r.field ? `(${ident(r.field)})` : ""} ${sanitize(r.name ?? "")}${tableNote(r.table)}${isTrue(r.active) ? "" : " inactive"} · ${sanitize(r.sys_id ?? "")}`);
-        for (const r of ua) lines.push(`- UI action ${sanitize(r.name ?? "")}${tableNote(r.table)}${isTrue(r.active) ? "" : " inactive"} · ${sanitize(r.sys_id ?? "")}`);
+          return `- BR ${sanitize(r.when ?? "")} ${sanitize(r.order ?? "")} ${sanitize(r.name ?? "")} [${ops}]${tableNote(r.table)}${isTrue(r.active) ? "" : " inactive"} · ${sanitize(r.sys_id ?? "")}`;
+        };
+        for (const r of brs) lines.push(...withOverrides(r, brLine));
+        for (const r of cs) lines.push(...withOverrides(r, (x) => `- client ${sanitize(x.type ?? "")}${x.field ? `(${ident(x.field)})` : ""} ${sanitize(x.name ?? "")}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`));
+        for (const r of ua) lines.push(...withOverrides(r, (x) => `- UI action ${sanitize(x.name ?? "")}${tableNote(x.table)}${isTrue(x.active) ? "" : " inactive"} · ${sanitize(x.sys_id ?? "")}`));
       }
     }
 

@@ -29,6 +29,8 @@ const ALLOWED_TABLES = new Set([
   "sys_db_view",
   "sys_db_view_table",
   "sys_script_vtable",
+  // B-611: the domains of a domain-separated instance (names and hierarchy; configuration only).
+  "sys_domain",
   // The wrapper's capture context (B-217): one row of each by sys_id, names only.
   "sys_update_set",
 ]);

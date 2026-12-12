@@ -30,7 +30,8 @@ import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAsc
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { assessStaleness, identityHint, instanceKey, kbMaxAgeDays, liveRecord, readLive, recordLive, staleAdvice, staleMarkdown, type InstanceIdentity, type LiveRecord, type Staleness } from "./knowledge/identity.js";
-import { BUILD_ID, buildOwners, currentBuild, findBuild, knowledgeDir, metaHint, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
+import { BUILD_ID, buildOwners, currentBuild, findBuild, knowledgeDir, metaHint, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
+import { domainNames, domainRef, type DomainRef } from "./knowledge/domains.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
 import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
@@ -334,6 +335,7 @@ interface KnowledgeBuild extends FailureDetail {
   buildId?: string;
   release?: string;
   domainSeparated?: boolean;
+  sessionDomain?: DomainRef;
   durationMs?: number;
   counts?: Record<string, number>;
   identity?: IdentityOutput;
@@ -372,6 +374,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     discoveredAt: meta.discoveredAt,
     build: meta.info.build,
     ...metaFields(meta),
+    ...sessionDomainField(ctx, profile.name, { id: meta.buildId, dir: result.dir }, meta),
     durationMs: meta.durationMs,
     counts: meta.counts,
     ...(identity ? { identity: identityOutput(identity) } : {}),
@@ -387,6 +390,23 @@ function metaFields(meta: KnowledgeMeta): { buildId?: string; release?: string; 
     ...(meta.release ? { release: meta.release } : {}),
     ...(typeof meta.domainSeparated === "boolean" ? { domainSeparated: meta.domainSeparated } : {}),
   };
+}
+
+/** B-611: the domain a domain-separated build was discovered in, named from its domains.tsv. */
+function sessionDomainField(ctx: Context, name: string, build: Snapshot, meta: KnowledgeMeta): { sessionDomain?: DomainRef } {
+  if (meta.domainSeparated !== true || !meta.info.sessionDomain) return {};
+  return { sessionDomain: domainRef(domainNames(readTsv(name, "domains", ctx.home, build)), meta.info.sessionDomain) };
+}
+
+/**
+ * B-611: on a domain-separated instance (by its knowledge), the session domain the run's results
+ * are scoped to, from the run's meta marker; undefined otherwise or when the marker named none.
+ */
+function runDomain(ctx: Context, name: string, kb: ReturnType<typeof checkKb> | undefined, meta: KnowledgeMeta | undefined, result: { ran: string; live?: LiveIdentity }): DomainRef | undefined {
+  const id = result.live?.sessionDomain;
+  if (meta?.domainSeparated !== true || !id || result.ran === "no") return undefined;
+  const build = kb ? findBuild(name, kb.check.checked, ctx.home) : currentBuild(name, ctx.home);
+  return domainRef(domainNames(build ? readTsv(name, "domains", ctx.home, build) : []), id);
 }
 
 /**
@@ -512,7 +532,7 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
 }
 
 /** Run fields whose text comes from the instance (B-214). */
-const RUN_UNTRUSTED = ["result", "error", "platformError", "platformMessages", "logs"] as const;
+const RUN_UNTRUSTED = ["result", "error", "platformError", "platformMessages", "logs", "domain"] as const;
 
 const DEFAULT_MAX_STDOUT = 16_384;
 const MIN_MAX_STDOUT = 1_024;
@@ -604,6 +624,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.warnings || warnings.length ? { warnings: [...(output.warnings ?? []), ...warnings] } : {}),
     ...(output.build ? { build: output.build } : {}),
     ...(output.live ? { live: output.live } : {}),
+    ...(output.domain ? { domain: output.domain } : {}),
     ...(output.capture ? { capture: output.capture } : {}),
     ...(output.kb ? { kb: output.kb } : {}),
     durationMs: output.durationMs,
@@ -614,7 +635,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     // The preview must not undo the budget: drop it when it alone takes half.
     if (Buffer.byteLength(JSON.stringify(shown)) <= limit / 2) summary.preview = shown;
   }
-  print(ctx, markUntrusted(summary, ["preview", "error"]));
+  print(ctx, markUntrusted(summary, ["preview", "error", "domain"]));
 }
 
 interface Moved {
@@ -1003,7 +1024,7 @@ const COMMANDS: readonly Command[] = [
         print(ctx, {
           v: 1, command: "kb status", ok: true,
           kb: { instance: identity?.key ?? name, host, build_id: meta.buildId || build.id, release: meta.release || "unknown", instanceSource: source, stale },
-          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), counts: meta.counts,
+          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), ...sessionDomainField(ctx, name, build, meta), counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;
@@ -1203,18 +1224,21 @@ const COMMANDS: readonly Command[] = [
       const returned = result.result !== undefined;
       const redacted = redactRun({ returned, result: result.result, logs: result.logs });
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
+      const runMeta = kb ? kb.meta : readMeta(profile.name, ctx.home);
+      const domain = runDomain(ctx, profile.name, kb, runMeta, result);
       const output: RunOutput = {
         v: 1,
         command: "run",
         ...result,
         ...(showSecrets ? {} : { ...(returned ? { result: redacted.result } : {}), logs: redacted.logs, ...(redacted.redactions ? { redactions: redacted.redactions } : {}) }),
+        ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),
         ...(kb ? { kb: kb.check } : {}),
         ...(verdict.findings.length ? { analysis: analysisOutput(verdict) } : {}),
         host: new URL(profile.baseUrl).host,
       };
-      const fromKnowledge = knowledgeWarnings(profile, kb, kb ? kb.meta : readMeta(profile.name, ctx.home), result);
+      const fromKnowledge = knowledgeWarnings(profile, kb, runMeta, result);
       if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];
       const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
       if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];

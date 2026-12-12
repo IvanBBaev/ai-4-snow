@@ -84,7 +84,8 @@ business records; 1–3 minutes of read-only load), and only then run
 `ai-4-snow discover -i <name>` with a command timeout of at least 5 minutes. A failed
 discover that says `resumable: true` continues with `--resume` (ask again first). A field
 missing from the knowledge may exist live: check before saying it does not. On a
-domain-separated instance (`domainSeparated: true`) results depend on the session's domain.
+domain-separated instance (`domainSeparated: true`) results depend on the session's domain
+(`domain` in the run output): say so; `kb table` lists cross-domain overrides under their record.
 
 ## The script
 

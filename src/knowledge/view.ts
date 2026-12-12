@@ -1,6 +1,7 @@
 // Read-side views over a stored knowledge base, rendered as compact Markdown
 // for agents: one table with everything it inherits, and a name/label search.
 
+import { domainLabel, domainNames, GLOBAL_DOMAIN, groupVariants, type Variant } from "./domains.js";
 import { currentBuild, readTsv, type Row, type Snapshot } from "./store.js";
 
 const MAX_CHOICES_PER_FIELD = 20;
@@ -29,6 +30,8 @@ export interface Knowledge {
   relations: Row[];
   children: Map<string, string[]>;
   code: Record<string, Row[]>;
+  /** Domain names by sys_id (domains.tsv); only the global domain unless domain separated (B-611). */
+  domains: Map<string, string>;
 }
 
 function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
@@ -66,6 +69,7 @@ export function loadKnowledge(instance: string, home?: string, build: Snapshot |
       client_scripts: read("client_scripts"),
       ui_actions: read("ui_actions"),
     },
+    domains: domainNames(read("domains")),
   };
 }
 
@@ -232,27 +236,50 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
   if (incoming.length) lines.push("", `## Referenced by (${incoming.length})`, "", capped(incoming.sort(byCodePoint), all ? MAX_LIST : DEFAULT_REFS));
 
   const onTable = (rows: Row[] | undefined): Row[] => (rows ?? []).filter((r) => targets.has(r.table ?? ""));
-  const brs = onTable(kb.code.business_rules);
-  if (brs.length) {
-    lines.push("", `## Business rules (${brs.length}, incl. parents)`, "");
-    for (const r of brs.slice(0, all ? MAX_LIST : DEFAULT_CODE)) {
+  const max = all ? MAX_LIST : DEFAULT_CODE;
+  // Domain separation (B-611): a record overridden in other domains is listed once, its overrides under it.
+  const brs = groupVariants(onTable(kb.code.business_rules));
+  if (brs.variants.length) {
+    lines.push("", `## Business rules (${brs.variants.length}, incl. parents${overrideCount(brs.overrides)})`, "");
+    const line = (r: Row): string => {
       const ops = ["insert", "update", "delete", "query"].filter((op) => r[op] === "true").join("/");
-      lines.push(`- ${r.when} ${r.order} ${r.name} [${ops}]${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.scope} · ${r.sys_id}`);
-    }
-    if (brs.length > (all ? MAX_LIST : DEFAULT_CODE)) lines.push(`- … (+${brs.length - (all ? MAX_LIST : DEFAULT_CODE)})`);
+      return `${r.when} ${r.order} ${r.name} [${ops}]${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.scope} · ${r.sys_id}`;
+    };
+    lines.push(...variantLines(kb, brs.variants.slice(0, max), line));
+    if (brs.variants.length > max) lines.push(`- … (+${brs.variants.length - max})`);
   }
-  const cs = onTable(kb.code.client_scripts);
-  if (cs.length) {
-    lines.push("", `## Client scripts (${cs.length})`, "");
-    for (const r of cs.slice(0, all ? MAX_LIST : DEFAULT_CODE)) lines.push(`- ${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`);
-    if (cs.length > (all ? MAX_LIST : DEFAULT_CODE)) lines.push(`- … (+${cs.length - (all ? MAX_LIST : DEFAULT_CODE)})`);
+  const cs = groupVariants(onTable(kb.code.client_scripts));
+  if (cs.variants.length) {
+    lines.push("", `## Client scripts (${cs.variants.length}${overrideCount(cs.overrides)})`, "");
+    const line = (r: Row): string => `${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`;
+    lines.push(...variantLines(kb, cs.variants.slice(0, max), line));
+    if (cs.variants.length > max) lines.push(`- … (+${cs.variants.length - max})`);
   }
-  const ua = onTable(kb.code.ui_actions);
-  if (ua.length) {
-    lines.push("", `## UI actions (${ua.length})`, "");
-    lines.push(capped(ua.map((r) => `${r.name}${r.active === "true" ? "" : " (inactive)"}`), all ? MAX_LIST : DEFAULT_CODE));
+  const ua = groupVariants(onTable(kb.code.ui_actions));
+  if (ua.variants.length) {
+    lines.push("", `## UI actions (${ua.variants.length}${overrideCount(ua.overrides)})`, "");
+    const label = ({ row: r, overrides }: Variant): string => {
+      const domains = overrides.map((o) => domainLabel(kb.domains, o.domain ?? ""));
+      return `${r.name}${r.active === "true" ? "" : " (inactive)"}${domainOf(kb, r)}${domains.length ? ` [overridden in ${[...new Set(domains)].join(", ")}]` : ""}`;
+    };
+    lines.push(capped(ua.variants.map(label), max));
   }
   return `${lines.join("\n")}\n`;
+}
+
+const overrideCount = (count: number): string => (count ? `; ${count} domain override(s), listed under the record they override` : "");
+
+/** ` · domain <name>` for a record outside the global domain; "" without domain separation. */
+const domainOf = (kb: Knowledge, r: Row): string => (r.domain && r.domain !== GLOBAL_DOMAIN ? ` · domain ${domainLabel(kb.domains, r.domain)}` : "");
+
+/** Each record, then the records that override it in other domains, indented. */
+function variantLines(kb: Knowledge, variants: Variant[], line: (r: Row) => string): string[] {
+  const lines: string[] = [];
+  for (const { row, overrides } of variants) {
+    lines.push(`- ${line(row)}${domainOf(kb, row)}`);
+    for (const o of overrides) lines.push(`  - override in domain ${domainLabel(kb.domains, o.domain ?? "")}: ${line(o)}`);
+  }
+  return lines;
 }
 
 /** The marker and joins of a database view or a remote table (ARCH-23); nothing for a plain table. */

@@ -8,7 +8,7 @@ import { acquireLock, LockBusyError, type Lock, type LockOptions } from "../lock
 import type { NetworkCause } from "../net-errors.js";
 import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type ScriptExecutor, type SessionOutcome } from "../runner.js";
 import type { FetchLike } from "../session.js";
-import { DATASETS, extractInto, ExtractError, instanceInfo, type DatasetSpec } from "./extract.js";
+import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec } from "./extract.js";
 import type { InstanceIdentity } from "./identity.js";
 import { hasCheckpoint, Staging, type ResumePoint } from "./staging.js";
 import { currentBuild, knowledgeDir, lockFile, readIdentity, writeKnowledgeFrom, type KnowledgeMeta, type WriteHooks } from "./store.js";
@@ -103,10 +103,12 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const outcome = await open(async (executor) => {
     try {
       const info = await instanceInfo(executor);
-      const opened = Staging.open(root, { host, info, datasets, resume: Boolean(resume) });
+      // A domain-separated instance reads every domain and the domain columns (B-611).
+      const specs = datasetsFor(info, datasets);
+      const opened = Staging.open(root, { host, info, datasets: specs, resume: Boolean(resume) });
       if (opened.notice) notes.push(opened.notice);
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
-      const warnings = await extractInto(executor, opened.staging, progress, datasets);
+      const warnings = await extractInto(executor, opened.staging, progress, specs);
       return { info, staging: opened.staging, resumedAt: opened.resumed, warnings };
     } catch (error) {
       if (error instanceof ExtractError) return { error: error.message };

@@ -10,6 +10,7 @@
 //       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
 //       relationships.tsv, plugins.tsv, flow_triggers.tsv, rest_resources.tsv,
 //       rest_messages.tsv, rest_functions.tsv, db_views.tsv, db_view_tables.tsv, remote_tables.tsv,
+//       domains.tsv on a domain-separated instance (B-611),
 //       fields.idx.json, choices.idx.json (byte offsets per table: src/knowledge/row-index.ts)
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
@@ -39,7 +40,7 @@ import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
-import { ExtractError, truncate, type Extracted, type InstanceInfo } from "./extract.js";
+import { DOMAIN_SCOPED, ExtractError, truncate, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
@@ -365,6 +366,11 @@ export const OVERRIDE_COLUMNS = [
   "read_only_override", "read_only", "ref_qual_override", "reference_qual",
 ];
 
+/** Columns the DOMAIN_SCOPED files gain on a domain-separated instance (sys_domain, sys_overrides, sys_domain_path). */
+export const DOMAIN_COLUMNS = ["domain", "overrides", "domain_path"];
+/** domains.tsv (sys_domain); parent is the parent domain's sys_id. */
+export const DOMAINS_COLUMNS = ["sys_id", "name", "parent", "type", "active"];
+
 const bool = (value: string | undefined): string => (value === "1" || value === "true" ? "true" : "false");
 
 /** Longest stored flow trigger condition (analysis/01 §4 rule 5). */
@@ -577,11 +583,16 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
     ["rest_functions", ["sys_id", "rest_message", "name", "http_method", "endpoint_host"], []],
     ["db_views", ["sys_id", "name", "label", "scope"], []],
   ];
-  for (const [file, header, boolColumns] of code) {
+  // A domain-separated instance's process records carry their domain columns (B-611).
+  const separated = source.info.domainSeparated === true;
+  for (const [file, columns, boolColumns] of code) {
     const rows = source.rows(file);
     if (!rows) continue;
+    const header = separated && DOMAIN_SCOPED.includes(file) ? [...columns, ...DOMAIN_COLUMNS] : columns;
     write(file, header, rows, (r) => header.map((name, i) => (name === "scope" ? scopeOf(r[i]) : boolColumns.includes(name) ? bool(r[i]) : (r[i] ?? ""))));
   }
+  const domains = separated ? source.rows("domains") : undefined;
+  if (domains) write("domains", DOMAINS_COLUMNS, domains, (r) => [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", bool(r[4])]);
   const plugins = source.rows("plugins");
   if (plugins) write("plugins", ["id", "name", "version"], plugins);
   const triggers = source.rows("flow_triggers");
@@ -599,6 +610,17 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   }
   if (source.rows("remote_tables")) write("remote_tables", ["sys_id", "table", "active", "scope"], remote, (r) => [r[0] ?? "", tableOf(r[1]), bool(r[2]), scopeOf(r[3])]);
   return { counts, hashes, tableNames: names };
+}
+
+/** INDEX.md lines of a domain-separated build: domains.tsv and the domain columns (B-611). */
+function domainIndex(c: Record<string, number>): string {
+  return `| domains.tsv | ${c.domains ?? 0} | ${DOMAINS_COLUMNS.join(", ")} (domains; parent is a sys_id) |
+
+Domain separated: ${DOMAIN_SCOPED.map((file) => `${file}.tsv`).join(", ")} list the records of every domain and
+end with ${DOMAIN_COLUMNS.join(", ")}: the record's domain (a domains.tsv sys_id; "global" for the
+global domain) and the record it overrides in a parent domain. The record that applies in a session
+is the one of the session's domain or its closest parent.
+`;
 }
 
 function indexMarkdown(meta: KnowledgeMeta): string {
@@ -636,7 +658,7 @@ longer matches the live instance: read it first.
 | db_views.tsv | ${c.db_views ?? 0} | sys_id, name, label, scope (database views) |
 | db_view_tables.tsv | ${c.db_view_tables ?? 0} | view, table, prefix, order, where_clause, left_join |
 | remote_tables.tsv | ${c.remote_tables ?? 0} | sys_id, table, active, scope (remote table definitions) |
-
+${meta.domainSeparated === true ? domainIndex(c) : ""}
 No script bodies are stored. Conditions, qualifiers and join clauses are cut at 500 characters
 (ending in …), and URLs keep their scheme and host only.
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.

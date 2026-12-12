@@ -190,6 +190,10 @@
       },
       "additionalProperties": false
     },
+    "domain": {
+      "$ref": "#/$defs/domainRef",
+      "description": "B-611: present when the knowledge says the instance is domain separated and the run's meta marker named the session domain. Results, counts and which domain overrides apply are scoped to this domain; say so when reporting them."
+    },
     "capture": {
       "type": "object",
       "description": "Where metadata writes of the run were captured: the current update set and application, read after the script ran.",
@@ -653,6 +657,25 @@
         "target",
         "findings",
         "omitted"
+      ],
+      "additionalProperties": false
+    },
+    "domainRef": {
+      "type": "object",
+      "description": "B-611: a domain of a domain-separated instance. Provisional until B-219 verifies the session domain read on a domain-separated instance.",
+      "properties": {
+        "sysId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The domain's sys_id (\"global\" for the global domain)."
+        },
+        "name": {
+          "type": "string",
+          "description": "The domain's name from the knowledge (domains.tsv); absent when the knowledge does not list it."
+        }
+      },
+      "required": [
+        "sysId"
       ],
       "additionalProperties": false
     }

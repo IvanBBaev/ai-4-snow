@@ -480,6 +480,18 @@ another instance (or of the host the profile pointed at before) exits 64 with
 warning when a newer build exists or when the run's build tag differs from the build's. On a
 domain-separated instance every run warns that results depend on the session's domain.
 
+On a domain-separated instance `discover` reads the business rules, client scripts, UI actions
+and flows of every domain (`queryNoDomain()`), with their `domain`, `overrides` (the record
+they override in a parent domain) and `domain_path` columns, plus the domains themselves
+(`domains.tsv`). `discover` and `kb status` report the discovering session's domain as
+`sessionDomain: {sysId, name}`; a run reports the session domain its results are scoped to
+as `domain: {sysId, name}` (the name comes from the knowledge, so `domain` is listed in
+`untrusted`). `kb table` lists a record overridden in other domains once, with its overrides
+under it and their domains, and counts only the records they override. The domain columns and
+`queryNoDomain()` are provisional until they are verified on a domain-separated instance.
+Knowledge of an instance that is not domain separated has neither the columns nor
+`domains.tsv`, and its runs carry no `domain`.
+
 ## Using it from an AI agent
 
 The agent guide is [`agent/SKILL.md`](agent/SKILL.md) (Agent Skills format). Any agent can

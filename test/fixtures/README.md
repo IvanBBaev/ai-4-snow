@@ -27,6 +27,11 @@ which exists on acme-dev alone; a test checks this. They hold no host: the tests
 the profiles `acme-dev` / `acme-prod`. `knowledgeFixture(name)` in `test/support/knowledge.mjs`
 loads one and tops it up with filler tables so that `writeKnowledge()` accepts it.
 
+`kb-acme-ds/` is a synthetic domain-separated instance (B-611, `test/domains.test.js`): domains
+TOP → ACME → ACME Beta, a business rule overridden in two sub-domains, one that exists in ACME
+only, and an overridden client script and UI action. Its process rows end with the domain columns
+(`sys_domain`, `sys_overrides`, `sys_domain_path`) as a domain-separated discover reads them.
+
 ## Format
 
 A scenario is a folder holding an ordered list of exchanges plus `scenario.json`.

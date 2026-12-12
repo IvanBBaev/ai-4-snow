@@ -3,7 +3,7 @@
 // allow-list guards.
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { wrapScript } from "../../build/protocol.js";
-import { DATASETS, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
+import { DATASETS, datasetsFor, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
 
 export const GOLDEN_NONCE = "00112233445566778899aabbccddeeff";
 /** The keyset cursor of the golden next-page scripts: the sys_id of the previous page's last row. */
@@ -20,12 +20,20 @@ export const SAMPLE_BODY = [
 /** The bodies the wrapper must stay valid around: empty, a trailing line comment, no return. */
 const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "return 1; // done", "no return": "gs.print('x');" };
 
-/** Unwrapped discovery scripts by name: the instance info and each dataset's first and next page. */
+/**
+ * Unwrapped discovery scripts by name: the instance info and each dataset's first and next page,
+ * then (as `page-<file>-ds`) the pages that differ on a domain-separated instance (B-611).
+ */
 export function discoveryScripts(datasets = DATASETS) {
   const scripts = { instance: INSTANCE_SCRIPT };
   for (const spec of datasets) {
     scripts[`page-${spec.file}`] = pageScript(spec, "");
     scripts[`page-${spec.file}-next`] = pageScript(spec, NEXT_CURSOR);
+  }
+  for (const spec of datasetsFor({ domainSeparated: true }, datasets)) {
+    if (datasets.includes(spec)) continue;
+    scripts[`page-${spec.file}-ds`] = pageScript(spec, "");
+    scripts[`page-${spec.file}-ds-next`] = pageScript(spec, NEXT_CURSOR);
   }
   return scripts;
 }

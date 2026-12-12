@@ -1295,6 +1295,10 @@ R-xx resolutions.
      - the build tag;
      - the `instance_id` property and the domain separation check of `INSTANCE_SCRIPT`
        (B-305);
+     - on a PDI with domain separation active, discovery's domain reads (B-611):
+       `queryNoDomain()` with the keyset and `setLimit`, `isValidField`, the `sys_domain`,
+       `sys_overrides` and `sys_domain_path` columns of the process tables, and the `sys_domain`
+       fields `name`, `parent`, `type`, `active`;
      - the `gs.print` newline rendering;
      - discovery's `sys_id` keyset paging (B-308): `sys_id>X^ORDERBYsys_id` with `setLimit` on
        each dataset table (incl. `v_plugin`), and that the database orders `sys_id` as code points.

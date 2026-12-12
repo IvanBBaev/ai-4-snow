@@ -8,6 +8,7 @@ import { escapeHiddenInJson } from "./untrusted.js";
 import type { InstanceSummary } from "./config.js";
 import { isBrokenPipe, type ErrorEnvelope } from "./errors.js";
 import type { HistoryRecord } from "./history.js";
+import type { DomainRef } from "./knowledge/domains.js";
 import type { InstanceIdentity, Staleness } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
 import type { CaptureContext, LiveIdentity, PlatformMessages, ScriptError } from "./protocol.js";
@@ -89,6 +90,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   build?: string;
   /** instance_name, instance_id and session domain from the run's meta marker (B-312). */
   live?: LiveIdentity;
+  /** Domain-separated instance (B-611): the session domain the results are scoped to, named from the knowledge. */
+  domain?: DomainRef;
   /** Current update set and application after the run: where metadata writes were captured. */
   capture?: CaptureContext;
   knowledge?: KnowledgeReport;
@@ -122,6 +125,7 @@ export interface RunSummaryOutput extends VerboseFields {
   warnings?: string[];
   build?: string;
   live?: LiveIdentity;
+  domain?: DomainRef;
   capture?: CaptureContext;
   kb?: RunKb;
   durationMs: number;
@@ -220,6 +224,8 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   release?: string;
   /** Present when known: domain separation was active at discover time. */
   domainSeparated?: boolean;
+  /** Domain separated (B-611): the domain of the session that discovered the knowledge. */
+  sessionDomain?: DomainRef;
   counts?: Record<string, number>;
   /** The build's instance.json without its format field. */
   identity?: IdentityOutput;
@@ -316,6 +322,8 @@ export interface KbStatusOutput {
   release?: string;
   /** Present when known: domain separation was active at discover time. */
   domainSeparated?: boolean;
+  /** Domain separated (B-611): the domain of the session that discovered the knowledge. */
+  sessionDomain?: DomainRef;
   counts?: Record<string, number>;
   /** Absent for knowledge built before instance.json existed; a rebuild hint is in `hints`. */
   identity?: IdentityOutput;

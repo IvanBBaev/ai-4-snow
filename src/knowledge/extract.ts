@@ -26,6 +26,12 @@ export interface DatasetSpec {
    * a URL's scheme and host only, a number truncates the value to that many characters.
    */
   redact?: Record<string, ColumnRule>;
+  /**
+   * Domain separation (B-611): read the rows of every domain (queryNoDomain() where the platform
+   * has it) and read a field only where the table has it (isValidField). The first page carries
+   * no row count, since a count would see the session's domain only.
+   */
+  allDomains?: boolean;
 }
 
 export type ColumnRule = "host" | number;
@@ -221,6 +227,36 @@ export const DATASETS: DatasetSpec[] = [
   },
 ];
 
+/**
+ * Columns the process datasets gain on a domain-separated instance (ARCH-09): the record's
+ * domain, the record it overrides in a parent domain, and its domain path. Provisional: the
+ * columns and queryNoDomain() are unverified; verify with B-219.
+ */
+export const DOMAIN_FIELDS = ["sys_domain", "sys_overrides", "sys_domain_path"];
+/** The datasets whose records exist per domain and carry DOMAIN_FIELDS when domain separated. */
+export const DOMAIN_SCOPED = ["business_rules", "client_scripts", "ui_actions", "flows"];
+/** The domains themselves (sys_domain), read only on a domain-separated instance. Provisional field names; verify with B-219. */
+export const DOMAINS_DATASET: DatasetSpec = {
+  file: "domains",
+  table: "sys_domain",
+  query: "",
+  fields: ["sys_id", "name", "parent", "type", "active"],
+  pageSize: PAGE,
+  optional: true,
+  allDomains: true,
+};
+
+/**
+ * The datasets to read from an instance: `datasets` as they are, unless domain separation is
+ * active; then the DOMAIN_SCOPED datasets read every domain with DOMAIN_FIELDS, and the domains
+ * are read too (B-611).
+ */
+export function datasetsFor(info: Pick<InstanceInfo, "domainSeparated">, datasets: DatasetSpec[] = DATASETS): DatasetSpec[] {
+  if (info.domainSeparated !== true) return datasets;
+  const scoped = datasets.map((spec) => (DOMAIN_SCOPED.includes(spec.file) ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], allDomains: true } : spec));
+  return datasets.some((spec) => spec.file === DOMAINS_DATASET.file) ? scoped : [...scoped, DOMAINS_DATASET];
+}
+
 /** A URL reduced to scheme and host (no user info, path or query): analysis/01 §4 rule 3. */
 export function urlHost(value: string): string {
   const text = value.trim();
@@ -262,11 +298,12 @@ const es5String = (value: string): string => JSON.stringify(value).replace(/\u20
  * ES5 page script: up to `pageSize` rows after sys_id `after` (all rows from the start when
  * empty), in sys_id order, as arrays in `fields` order, with the sys_ids of the first and
  * last row. The first page also carries the table's row count (GlideAggregate), or -1 when
- * the count is unavailable, for the page guard.
+ * the count is unavailable (always for an `allDomains` dataset), for the page guard.
  */
 export function pageScript(spec: DatasetSpec, after: string): string {
   const first = after === "";
-  const count = first
+  const all = spec.allDomains === true;
+  const count = first && !all
     ? [
         "var count = -1;",
         "try {",
@@ -277,22 +314,27 @@ export function pageScript(spec: DatasetSpec, after: string): string {
         "  if (ga.next()) count = parseInt(ga.getAggregate('COUNT'), 10);",
         "} catch (e) { count = -1; }",
       ]
-    : [];
+    : first
+      ? ["var count = -1;"]
+      : [];
   return [
     `var T = ${es5String(spec.table)}, Q = ${es5String(spec.query)}, A = ${es5String(after)}, N = ${spec.pageSize};`,
     `var F = ${JSON.stringify(spec.fields)};`,
     "var gr = new GlideRecord(T);",
     "if (!gr.isValid()) return { missing: true, rows: [] };",
+    ...(all ? ["var V = [];", "for (var k = 0; k < F.length; k++) V.push(gr.isValidField(F[k]));"] : []),
     ...count,
     "if (Q) gr.addEncodedQuery(Q);",
     "if (A) gr.addQuery('sys_id', '>', A);",
     "gr.orderBy('sys_id');",
     "gr.setLimit(N);",
-    "gr.query();",
+    all ? "if (typeof gr.queryNoDomain === 'function') gr.queryNoDomain(); else gr.query();" : "gr.query();",
     "var rows = [], first = '', last = '';",
     "while (gr.next()) {",
     "  var r = [];",
-    "  for (var j = 0; j < F.length; j++) { var v = gr.getValue(F[j]); r.push(v === null ? '' : String(v)); }",
+    all
+      ? "  for (var j = 0; j < F.length; j++) { var v = V[j] ? gr.getValue(F[j]) : null; r.push(v === null ? '' : String(v)); }"
+      : "  for (var j = 0; j < F.length; j++) { var v = gr.getValue(F[j]); r.push(v === null ? '' : String(v)); }",
     "  rows.push(r);",
     "  last = String(gr.getUniqueValue());",
     "  if (!first) first = last;",
@@ -556,6 +598,6 @@ export async function extract(
       delete rows[file];
     },
   };
-  const warnings = await extractInto(executor, target, progress, datasets);
+  const warnings = await extractInto(executor, target, progress, datasetsFor(info, datasets));
   return { info, datasets: rows, warnings };
 }

@@ -7,7 +7,7 @@ import path from "node:path";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
-import { plausible } from "../support/knowledge.mjs";
+import { knowledgeFixture, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const info = (extra = {}) => ({ instanceName: "x", instanceId: "", build: "glide-xanadu-07-02-2024__patch1-09-25-2024", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", dictCount: -1, dictUpdated: "", domainSeparated: false, sessionDomain: "", ...extra });
@@ -106,14 +106,42 @@ test("a domain-separated instance's run warns that results depend on the session
   assert.deepEqual(json.warnings, ['instance "ds" is domain separated: results and counts depend on the session\'s domain; say so when reporting them']);
 });
 
-test("an instance that is not domain separated, or not known to be, gets no domain warning", async () => {
+/** A fake instance whose meta marker names the session domain `domain`. */
+const inDomain = (domain) => fakeFetch(scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify({ capture: {}, sessionDomain: domain })}`])));
+
+test("an instance that is not domain separated, or not known to be, gets no domain warning and no domain", async () => {
   for (const domainSeparated of [false, null]) {
     const env = testEnv();
     writeInstance(env, "dev");
     writeKnowledge("dev", "dev1.service-now.com", knowledge({ domainSeparated }), 1, dataDir(env));
     const script = path.join(tempDir("ai4snow-kb-"), "q.js");
     writeFileSync(script, "return 1;");
-    const { json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
+    const { json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: inDomain("global").fetchImpl });
     assert.equal(json.warnings, undefined, String(domainSeparated));
+    assert.equal(json.domain, undefined, String(domainSeparated));
+    const status = await runCli(["kb", "status", "-i", "dev"], { env });
+    assert.equal(status.json.sessionDomain, undefined, String(domainSeparated));
   }
+});
+
+// B-611 / ARCH-09 on the synthetic domain-separated fixture (test/fixtures/kb-acme-ds).
+test("a domain-separated instance: kb status names the discovering session's domain, a run reports its session domain", async () => {
+  const env = testEnv();
+  writeInstance(env, "ds");
+  const fixture = knowledgeFixture("acme-ds");
+  const [, acme, beta] = fixture.datasets.domains.map(([sysId]) => sysId);
+  writeKnowledge("ds", "ds1.service-now.com", fixture, 1, dataDir(env));
+  const status = await runCli(["kb", "status", "-i", "ds"], { env });
+  assert.equal(status.json.domainSeparated, true);
+  assert.deepEqual(status.json.sessionDomain, { sysId: acme, name: "ACME" });
+
+  const script = path.join(tempDir("ai4snow-kb-"), "q.js");
+  writeFileSync(script, "return 1;");
+  const run = await runCli(["run", script, "-i", "ds"], { env, fetchImpl: inDomain(beta).fetchImpl });
+  assert.equal(run.exit, 0);
+  assert.deepEqual(run.json.domain, { sysId: beta, name: "ACME Beta" });
+  assert.ok(run.json.untrusted.includes("domain"), "the domain name is instance text");
+  assert.match(run.json.warnings.join("\n"), /is domain separated: results and counts depend on the session's domain/);
+  const unknown = await runCli(["run", script, "-i", "ds"], { env, fetchImpl: inDomain("0123456789abcdef0123456789abcdef").fetchImpl });
+  assert.deepEqual(unknown.json.domain, { sysId: "0123456789abcdef0123456789abcdef" }, "a domain the knowledge does not list keeps its sys_id only");
 });

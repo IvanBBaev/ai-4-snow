@@ -108,6 +108,10 @@
       "type": "boolean",
       "description": "Domain separation was active at discover time (detection provisional until B-219); absent when unknown."
     },
+    "sessionDomain": {
+      "$ref": "#/$defs/domainRef",
+      "description": "B-611: on a domain-separated instance, the domain of the session that discovered the knowledge."
+    },
     "counts": {
       "type": "object",
       "additionalProperties": {
@@ -221,6 +225,25 @@
         "created",
         "updated",
         "fingerprint"
+      ],
+      "additionalProperties": false
+    },
+    "domainRef": {
+      "type": "object",
+      "description": "B-611: a domain of a domain-separated instance. Provisional until B-219 verifies the session domain read on a domain-separated instance.",
+      "properties": {
+        "sysId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The domain's sys_id (\"global\" for the global domain)."
+        },
+        "name": {
+          "type": "string",
+          "description": "The domain's name from the knowledge (domains.tsv); absent when the knowledge does not list it."
+        }
+      },
+      "required": [
+        "sysId"
       ],
       "additionalProperties": false
     }

@@ -199,7 +199,7 @@ How the table works:
 | B-253 | Pre-run field check whenever knowledge flags a name; `A4S.count` as an aggregate | I2 | — | todo | [spec](BACKLOG.md#b-253--pre-run-field-check-whenever-knowledge-flags-a-name-a4scount-as-an-aggregate) |
 | B-254 | `agent install` and `uninstall` refuse symlinks | I2 | — | todo | [spec](BACKLOG.md#b-254--agent-install-and-uninstall-refuse-symlinks) |
 | B-255 | Failed write runs: never "retry"; platform log lines never flip a finished run | I2 | — | todo | [spec](BACKLOG.md#b-255--failed-write-runs-never-retry-platform-log-lines-never-flip-a-finished-run) |
-| B-256 | Test environment isolation and a per-test timeout | I2 | — | todo | [spec](BACKLOG.md#b-256--test-environment-isolation-and-a-per-test-timeout) |
+| B-256 | Test environment isolation and a per-test timeout | I2 | — | done cb26d4d | [spec](BACKLOG.md#b-256--test-environment-isolation-and-a-per-test-timeout) |
 | B-257 | Attribute every posted script | I2 | — | todo | [spec](BACKLOG.md#b-257--attribute-every-posted-script) |
 
 ---

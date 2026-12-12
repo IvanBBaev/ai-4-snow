@@ -22,16 +22,46 @@ export function byCodePoint(a: string, b: string): number {
 export interface Knowledge {
   tables: Map<string, Row>;
   /** Joined tables of each database view (db_view_tables.tsv), by view name. */
-  views: Map<string, Row[]>;
-  fieldsByTable: Map<string, Row[]>;
-  choices: Map<string, Row[]>;
+  views: ReadonlyMap<string, Row[]>;
+  fieldsByTable: ReadonlyMap<string, Row[]>;
+  choices: ReadonlyMap<string, Row[]>;
   /** Dictionary overrides by `<table>.<field>`, `<table>` being the table they apply on. */
-  overrides: Map<string, Row>;
+  overrides: ReadonlyMap<string, Row>;
   relations: Row[];
   children: Map<string, string[]>;
   code: Record<string, Row[]>;
   /** Domain names by sys_id (domains.tsv); only the global domain unless domain separated (B-611). */
   domains: Map<string, string>;
+  /**
+   * index.db (B-602, index-db.ts) when the knowledge was opened through it: the maps above
+   * then read one key at a time, and the helpers below query it instead of filtering a whole
+   * dataset. Absent when the knowledge was read from the TSV files.
+   */
+  index?: KnowledgeIndex;
+}
+
+/** The datasets read by a column value (rowsWhere). */
+export type IndexedDataset = "relations" | "business_rules" | "client_scripts" | "ui_actions";
+
+/** What index.db answers without loading a dataset; every answer equals the TSV path's. */
+export interface KnowledgeIndex {
+  /** Rows of `dataset` whose `column` is one of `values`, in file order. */
+  rowsWhere(dataset: IndexedDataset, column: string, values: readonly string[]): Row[];
+  /** Names of the tables whose name or label holds every find token (a superset of find's matches). */
+  findTables(words: readonly string[]): string[];
+  /** Fields whose name or label holds every find token (a superset of find's matches), in file order. */
+  findFields(words: readonly string[]): Row[];
+  /** The tables that define a field named `field`. */
+  tablesWithField(field: string): ReadonlySet<string>;
+  close(): void;
+}
+
+/** Rows of `dataset` whose `column` is one of `values`, in file order. */
+export function rowsWhere(kb: Knowledge, dataset: IndexedDataset, column: string, values: Iterable<string>): Row[] {
+  const wanted = [...new Set(values)];
+  if (kb.index) return kb.index.rowsWhere(dataset, column, wanted);
+  const set = new Set(wanted);
+  return (dataset === "relations" ? kb.relations : (kb.code[dataset] ?? [])).filter((row) => set.has(row[column] ?? ""));
 }
 
 function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
@@ -232,13 +262,13 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
   }
 
   const targets = new Set(chain);
-  const incoming = kb.relations.filter((r) => targets.has(r.target ?? "")).map((r) => `${r.table}.${r.field}${r.target === name ? "" : ` (→${r.target})`}`);
+  const incoming = rowsWhere(kb, "relations", "target", targets).map((r) => `${r.table}.${r.field}${r.target === name ? "" : ` (→${r.target})`}`);
   if (incoming.length) lines.push("", `## Referenced by (${incoming.length})`, "", capped(incoming.sort(byCodePoint), all ? MAX_LIST : DEFAULT_REFS));
 
-  const onTable = (rows: Row[] | undefined): Row[] => (rows ?? []).filter((r) => targets.has(r.table ?? ""));
+  const onTable = (dataset: IndexedDataset): Row[] => rowsWhere(kb, dataset, "table", targets);
   const max = all ? MAX_LIST : DEFAULT_CODE;
   // Domain separation (B-611): a record overridden in other domains is listed once, its overrides under it.
-  const brs = groupVariants(onTable(kb.code.business_rules));
+  const brs = groupVariants(onTable("business_rules"));
   if (brs.variants.length) {
     lines.push("", `## Business rules (${brs.variants.length}, incl. parents${overrideCount(brs.overrides)})`, "");
     const line = (r: Row): string => {
@@ -248,14 +278,14 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
     lines.push(...variantLines(kb, brs.variants.slice(0, max), line));
     if (brs.variants.length > max) lines.push(`- … (+${brs.variants.length - max})`);
   }
-  const cs = groupVariants(onTable(kb.code.client_scripts));
+  const cs = groupVariants(onTable("client_scripts"));
   if (cs.variants.length) {
     lines.push("", `## Client scripts (${cs.variants.length}${overrideCount(cs.overrides)})`, "");
     const line = (r: Row): string => `${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`;
     lines.push(...variantLines(kb, cs.variants.slice(0, max), line));
     if (cs.variants.length > max) lines.push(`- … (+${cs.variants.length - max})`);
   }
-  const ua = groupVariants(onTable(kb.code.ui_actions));
+  const ua = groupVariants(onTable("ui_actions"));
   if (ua.variants.length) {
     lines.push("", `## UI actions (${ua.variants.length}${overrideCount(ua.overrides)})`, "");
     const label = ({ row: r, overrides }: Variant): string => {
@@ -342,7 +372,7 @@ export function fieldView(kb: Knowledge, table: string, field: string): string |
     }
   }
   if (row.reference) {
-    const back = kb.relations.filter((r) => r.target === row?.reference && !(r.table === owner && r.field === field)).length;
+    const back = rowsWhere(kb, "relations", "target", [row.reference]).filter((r) => !(r.table === owner && r.field === field)).length;
     lines.push(`${back} other field(s) also reference ${row.reference}`);
   }
   lines.push(`table card: ai-4-snow kb table ${table}`);

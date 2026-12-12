@@ -12,7 +12,7 @@ import { openSchema } from "../../build/knowledge/schema.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, negativeCorpus } from "../support/analyzer-corpus.mjs";
 import { plausible } from "../support/knowledge.mjs";
-import { tempDir } from "../support/tmp.mjs";
+import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 /** kb-mini, optionally with script includes, as the CLI hands a build to the analyzer. */
 function miniKnowledge(scriptIncludes) {
@@ -20,7 +20,9 @@ function miniKnowledge(scriptIncludes) {
   const extracted = JSON.parse(readFileSync(new URL("extracted.json", KB_FIXTURES), "utf8"));
   if (scriptIncludes) extracted.datasets.script_includes = scriptIncludes.map((api, i) => [String(i).padStart(32, "0"), api, "1", "0", "public", "global", api.split(".").pop(), ""]);
   const meta = writeKnowledge("mini", "example.service-now.com", plausible(extracted), 1, home);
-  return { schema: openSchema("mini", home), build: meta.buildId };
+  const schema = openSchema("mini", home);
+  closeBeforeCleanup(() => schema.close());
+  return { schema, build: meta.buildId };
 }
 
 let knowledge;

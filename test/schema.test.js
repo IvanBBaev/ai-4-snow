@@ -1,15 +1,29 @@
-import { test, beforeEach } from "node:test";
+import { test, afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { currentBuild, readTsv, writeKnowledge } from "../build/knowledge/store.js";
-import { openSchema } from "../build/knowledge/schema.js";
+import { openSchema as open } from "../build/knowledge/schema.js";
+import { setSqliteStatus, sqliteStatus } from "../build/knowledge/index-db.js";
 
 beforeEach(() => {
   process.env.AI4SNOW_HOME = tempDir("ai4snow-schema-");
 });
+
+// A schema on index.db holds the file open; closed before the temp folders go (Windows).
+const opened = [];
+const openSchema = (...args) => {
+  const schema = open(...args);
+  if (schema) opened.push(schema);
+  return schema;
+};
+afterEach(() => {
+  for (const schema of opened.splice(0)) schema.close();
+  setSqliteStatus(undefined);
+});
+const TSV_ONLY = { reason: "forced by the test" };
 
 const TAKEN = Date.parse("2026-11-01T00:00:00.000Z");
 const DAY = 86_400_000;
@@ -47,10 +61,12 @@ const extracted = plausible({
 
 const write = () => writeKnowledge("dev", "dev1.service-now.com", extracted, 1, undefined, { now: () => new Date(TAKEN) });
 
-test("the access layer answers hierarchy, field, dot-walk, choice and scope lookups", () => {
+for (const backend of ["sqlite", "tsv"]) test(`the access layer answers hierarchy, field, dot-walk, choice and scope lookups (${backend})`, (t) => {
+  if (backend === "sqlite" && !sqliteStatus().sqlite) return t.skip(`no index.db: ${sqliteStatus().reason}`);
   write();
+  if (backend === "tsv") setSqliteStatus(TSV_ONLY);
   const schema = openSchema("dev");
-  assert.equal(schema.backend, "tsv");
+  assert.equal(schema.backend, backend);
   assert.deepEqual(schema.ancestors("x_app_ticket"), ["x_app_ticket", "task"]);
   assert.deepEqual(schema.ancestors("nope"), []);
   assert.deepEqual(schema.descendants("task").sort(), ["incident", "x_app_ticket"]);
@@ -91,6 +107,7 @@ test("the access layer answers hierarchy, field, dot-walk, choice and scope look
 
 test("the fields index is written with the build and rebuilt when missing, unreadable or older than fields.tsv", () => {
   write();
+  setSqliteStatus(TSV_ONLY);
   const { dir } = currentBuild("dev");
   const idx = path.join(dir, "fields.idx.json");
   assert.ok(existsSync(idx) && existsSync(path.join(dir, "choices.idx.json")), "written at discover");

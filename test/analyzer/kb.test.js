@@ -14,7 +14,7 @@ import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, fixtureFiles, fixtureFolders, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
 import { syntheticScript } from "../support/analyzer-synthetic.mjs";
 import { plausible } from "../support/knowledge.mjs";
-import { tempDir } from "../support/tmp.mjs";
+import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 let knowledge;
 before(() => {
@@ -22,6 +22,7 @@ before(() => {
   const extracted = plausible(JSON.parse(readFileSync(new URL("extracted.json", KB_FIXTURES), "utf8")));
   const meta = writeKnowledge("mini", "mini.service-now.com", extracted, 1, home);
   knowledge = { schema: openSchema("mini", home), build: meta.buildId };
+  closeBeforeCleanup(() => knowledge.schema.close());
 });
 
 const flags = (extra = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...extra });

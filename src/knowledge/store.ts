@@ -11,7 +11,8 @@
 //       relationships.tsv, plugins.tsv, flow_triggers.tsv, rest_resources.tsv,
 //       rest_messages.tsv, rest_functions.tsv, db_views.tsv, db_view_tables.tsv, remote_tables.tsv,
 //       domains.tsv on a domain-separated instance (B-611),
-//       fields.idx.json, choices.idx.json (byte offsets per table: src/knowledge/row-index.ts)
+//       fields.idx.json, choices.idx.json (byte offsets per table: src/knowledge/row-index.ts),
+//       index.db (SQLite query index built from the TSVs when node:sqlite is available: index-db.ts)
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
 // The flat layout of older versions (files directly in <instance>/) moves into a build on
@@ -42,6 +43,7 @@ import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
 import { DOMAIN_SCOPED, ExtractError, truncate, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
+import { indexNotice, writeIndexDb } from "./index-db.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
 
@@ -674,7 +676,8 @@ ${meta.domainSeparated === true ? domainIndex(c) : ""}
 No script bodies are stored. Conditions, qualifiers and join clauses are cut at 500 characters
 (ending in …), and URLs keep their scheme and host only.
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
-\`fields.idx.json\` and \`choices.idx.json\` are byte-offset indexes the CLI reads; nothing to read there.
+\`fields.idx.json\`, \`choices.idx.json\` and \`index.db\` (SQLite, when the Node.js that built them has it) are
+indexes the CLI reads; nothing to read there.
 Fields are stored on the table that defines them; a table also has its parents' fields, with
 the overrides on it or its parents applied.
 \`ai-4-snow kb table <name> -i ${meta.instance}\` shows the full picture (inherited fields,
@@ -686,6 +689,8 @@ ${meta.warnings.length ? `\nWarnings:\n${meta.warnings.map((w) => `- ${w}`).join
 export interface WriteHooks {
   /** Called when the new build is complete in builds/ and not yet published (tests inject crashes here). */
   beforePublish?: (buildId: string) => void;
+  /** Told why the build has no index.db (B-602), e.g. node:sqlite is not available. */
+  notice?: (message: string) => void;
   /** Clock for discoveredAt; a fixed one makes the build reproducible (the synthetic snapshot does). */
   now?: () => Date;
 }
@@ -734,6 +739,9 @@ export function writeKnowledgeFrom(
     const { info } = source;
     const violations = invariantViolations(info, counts, tableNames);
     if (violations.length) throw new ExtractError(`the extracted knowledge is implausible: ${violations.join("; ")}`);
+    // Optional and derived from the TSVs: without it, readers use the TSV files.
+    const indexed = writeIndexDb(staging);
+    if (!indexed.ok) hooks.notice?.(indexNotice(indexed.reason));
     const discoveredAt = (hooks.now?.() ?? new Date()).toISOString();
     previous = currentBuild(instance, home);
     const identity = buildIdentity({ profile: instance, host, info, counts, now: discoveredAt, previous: readIdentity(instance, home, previous) });

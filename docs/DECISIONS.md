@@ -561,6 +561,31 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Reason:** guessed transitions would read as facts; the metadata B-606 stores holds no code.
 - **Source:** B-608; KNW-15, BACKLOG B-608 ("transition detection that needs code is deferred"),
   analysis/04 §6.2.
+### B-602 — SQLite index: when it exists, what reads it, who closes it
+- **Status:** in effect
+- **Decision:** `index.db` is built from the TSV files at discover (and by `writeKnowledge`)
+  only when `node:sqlite` loads and has FTS5 (Node 22.13+; Node 22.12, even with
+  `--experimental-sqlite`, has no FTS5). Otherwise discover adds the warning
+  `index.db was not built: <reason>…` and every reader uses the TSV files, as it does when
+  `index.db` is missing, has another `user_version` format, or no longer matches the TSV sizes
+  and mtimes it recorded. It holds `tables`, `fields`, `choices`, `overrides`, `relations`, the
+  three code datasets, `db_view_tables` and `domains` (one table per dataset, rowid = file
+  order) and FTS5 words for `kb find`. `kb find`, `kb table`, `kb field`, page renders
+  (`servePage`, `kb pages build`) and the Schema access layer read through it and must render
+  the same bytes as the TSV path; `kb search` (substring match) and `kb grep` keep reading the
+  TSV files. Older builds get `index.db` only at the next discover. A reader that opens it
+  (`openKnowledge`, `IndexDb.open`, `openSchema`) closes it when done (`closeKnowledge`,
+  `Schema.close()`), as the CLI does for `kb`, `check` and `run`. The bench reports the
+  budgets but still exits 0.
+- **Reason:** no runtime dependency, and the floor (Node 22.12) must keep working. An open
+  SQLite file cannot be deleted on Windows, which would break pruning and test cleanup. Same
+  output on both paths keeps cached pages and tests independent of the Node version. Timings
+  depend on the machine (a busy CI runner exceeds the 100 ms `kb table` budget on Node start-up
+  alone), so the budgets are not an exit-code gate. Trade-off accepted: on the synthetic
+  reference snapshot (285k fields) `index.db` is about 68 MB next to about 41 MB of TSV files
+  (two builds are kept) and adds 2–3 s to discover, for `kb table`/`kb find` about 10–40× faster
+  in-process at a fifth of the memory.
+- **Source:** B-602; DESIGN-REVIEW P3, analysis/01 §8, reviews/07 §5.3 (SAN-15), B-309.
 
 ---
 

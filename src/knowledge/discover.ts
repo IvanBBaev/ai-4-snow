@@ -124,7 +124,13 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
   const { info, staging, resumedAt, warnings } = outcome.value;
   try {
-    const meta = writeKnowledgeFrom(profile.name, host, { info, warnings, rows: (file) => staging.rows(file) }, Date.now() - started, home, hooks);
+    const meta = writeKnowledgeFrom(profile.name, host, { info, warnings, rows: (file) => staging.rows(file) }, Date.now() - started, home, {
+      ...hooks,
+      notice: (message) => {
+        notes.push(message);
+        hooks?.notice?.(message);
+      },
+    });
     staging.remove();
     const build = currentBuild(profile.name, home);
     const identity = readIdentity(profile.name, home, build);

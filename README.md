@@ -563,6 +563,15 @@ order in the files. `fields.idx.json` and `choices.idx.json` hold each table's b
 `fields.tsv` and `choices.tsv`, so schema lookups read one table's rows without loading the whole
 file; a missing or outdated index is rebuilt by the next lookup.
 
+When the Node.js running `discover` has `node:sqlite` with FTS5 (Node 22.13 or later; built in,
+no dependency), discover also writes `index.db`: a SQLite copy of the datasets `kb find`,
+`kb table`, `kb field`, the page renders and the analyzer's schema lookups read, with indexes and
+full-text words for `kb find`. They then read only the rows they need (about 10× faster on the synthetic reference snapshot, in a
+fraction of the memory) and print exactly what the TSV path prints. On Node 22.12 discover skips it
+with a warning (`index.db was not built: …`), and every `kb` command reads the TSV files, as it
+also does when `index.db` is missing or no longer matches them. `kb search` and `kb grep` always
+read the TSV files.
+
 Discovery pages each table with a keyset on `sys_id` (`ORDERBYsys_id^sys_id>last`, 10,000
 rows a page), so records added or removed during the scan never repeat or shift a page. Each
 page is written to `<data>/knowledge/<instance>/staging/` as soon as it arrives, with a
@@ -705,12 +714,14 @@ npm run eval -- tasks  # dry run of the eval tasks T1–T20 with scripted fake a
 
 `npm run bench` generates a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`: 8,000
 tables, 285,000 fields, 100,000 choices, deep task and CMDB hierarchies, `x_acme_*` scopes)
-under the git-ignored `.bench/`, then times `writeKnowledge`, `loadKnowledge`, `kb table` and
-`kb search` in-process and through the CLI, a lazy page render and a cached page read, and
-`kb pages build` (core and `--all`, one run each), with peak RSS. Options:
-`npm run bench -- --seed 1 --scale 1 --runs 5 --keep`. The budgets of
+under the git-ignored `.bench/`, then times `writeKnowledge` (with the `index.db` build),
+`loadKnowledge`, `kb table`, `kb find`, `kb search` and the schema lookups in-process and through
+the CLI, a lazy page render and a cached page read, and `kb pages build` (core and `--all`, one
+run each), with peak RSS. When the build has `index.db`, everything but `loadKnowledge` and
+`kb search` is timed through it (`sqlite`) and with it moved aside (`tsv`), with the speed-up.
+Options: `npm run bench -- --seed 1 --scale 1 --runs 5 --keep`. The budgets of
 [docs/analysis/06 §6](docs/analysis/06-operations-and-quality.md) are reported next to the
-numbers and are not enforced until B-602.
+numbers; timings depend on the machine, so the exit code stays 0.
 
 Static guards: every generated server-side script (the wrapper, the discovery scripts) must
 parse as ES5 and match its golden file in `test/golden/`; discovery may query only the

@@ -1,10 +1,12 @@
 // Knowledge benchmark on the synthetic snapshot (B-309). Not part of `npm run check`.
 //   npm run bench [-- --seed 1 --scale 1 --runs 5 --dir .bench --keep]
-// Prints one JSON document with the timings. The budgets of
-// docs/analysis/06-operations-and-quality.md §6 are recorded next to them and are not
-// enforced until B-602 (SQLite index); the exit code is 0 whatever the numbers are.
+// Prints one JSON document with the timings. kb table, kb find, the access layer and the page
+// cache are timed twice when the build has index.db (B-602): through it ("sqlite") and with it moved aside
+// ("tsv"), with the speed-up. The budgets of docs/analysis/06-operations-and-quality.md §6
+// (which assume index.db) are reported next to the numbers; timings depend on the machine, so
+// the exit code is 0 whatever they are.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,17 +29,20 @@ const instance = "synthetic";
 const home = path.resolve(values.dir, `run-${process.pid}`);
 const { dataHome, instancesDir } = await import(path.join(root, "build", "config.js"));
 const { HOST } = await import(path.join(root, "scripts", "gen-snapshot.mjs"));
+const { pagesDir } = await import(path.join(root, "build", "knowledge", "pages", "core.js"));
 // AI4SNOW_HOME is the config root; the knowledge lives in its data folder (B-104).
 const env = { AI4SNOW_HOME: home };
 const data = dataHome(env);
 
 // schemaLookupMs: one table's fields through fields.idx.json (reviews/07 SAN-15).
-// lazyRenderTsvMs / cachedPageMs: one table card rendered into the page cache on the TSV path,
-// and read back from it (reviews/08 §7.2, KNW-09); in process, without the CLI's start-up.
-const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1, lazyRenderTsvMs: 1000, cachedPageMs: 20 };
+// lazyRenderMs / lazyRenderTsvMs / cachedPageMs: one table card rendered into the page cache
+// with index.db and on the TSV path, and read back from it (reviews/08 §7.2, KNW-09); in
+// process, without the CLI's start-up.
+const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1, lazyRenderMs: 100, lazyRenderTsvMs: 1000, cachedPageMs: 20 };
 const TABLES = ["incident", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const SCHEMA_TABLES = ["task", "incident", "problem", "change_request", "sys_user", "cmdb_ci", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const TERMS = ["status", "acme"];
+const FINDS = ["status", "payroll case", "incident"];
 
 function op(...args) {
   return opRuns(runs, ...args);
@@ -91,19 +96,56 @@ try {
   const written = op("write", seed, scale);
   results.generate = stats(written.generateMs);
   results.writeKnowledge = stats(written.writeMs, { maxRssMb: written.maxRssMb });
+  if (written.indexMs) results["index.db build"] = stats(written.indexMs);
+  const build = path.join(data, "knowledge", instance, "builds", readdirSync(path.join(data, "knowledge", instance, "builds"))[0]);
+  const indexDb = path.join(build, "index.db");
+  const backends = existsSync(indexDb) ? ["sqlite", "tsv"] : ["tsv"];
   const loaded = op("load");
   results.loadKnowledge = stats(loaded.loadMs, { maxRssMb: loaded.maxRssMb });
-  for (const table of TABLES) {
-    const inProcess = op("table", table);
-    results[`kb table ${table}`] = stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb });
-    const command = stats(cli("kb", "table", table));
-    results[`cli kb table ${table}`] = { ...command, ...budget(command.medianMs, BUDGETS.kbTableMs) };
-    const page = op("page", table);
-    const lazy = stats(page.lazyMs, { maxRssMb: page.maxRssMb });
-    const cached = stats(page.cachedMs);
-    results[`page lazy render ${table}`] = { ...lazy, ...budget(lazy.medianMs, BUDGETS.lazyRenderTsvMs) };
-    results[`page cached ${table}`] = { ...cached, ...budget(cached.medianMs, BUDGETS.cachedPageMs) };
+
+  // One measurement per backend; "tsv" with index.db moved aside.
+  const perBackend = {};
+  const add = (name, backend, result) => ((perBackend[name] ??= {})[backend] = result);
+  for (const backend of backends) {
+    if (backend === "tsv" && backends.length > 1) renameSync(indexDb, `${indexDb}.aside`);
+    try {
+      for (const table of TABLES) {
+        const inProcess = op("table", table);
+        add(`kb table ${table}`, backend, stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb }));
+        // The first run renders the card into the page cache, the others read it (B-604).
+        rmSync(pagesDir(build), { recursive: true, force: true });
+        const command = stats(cli("kb", "table", table));
+        add(`cli kb table ${table}`, backend, { ...command, ...budget(command.medianMs, BUDGETS.kbTableMs) });
+        const page = op("page", table);
+        const lazy = stats(page.lazyMs, { maxRssMb: page.maxRssMb });
+        const cached = stats(page.cachedMs);
+        add(`page lazy render ${table}`, backend, { ...lazy, ...budget(lazy.medianMs, backend === "sqlite" ? BUDGETS.lazyRenderMs : BUDGETS.lazyRenderTsvMs) });
+        add(`page cached ${table}`, backend, { ...cached, ...budget(cached.medianMs, BUDGETS.cachedPageMs) });
+      }
+      for (const words of FINDS) {
+        const inProcess = op("find", words);
+        add(`kb find ${words}`, backend, stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb }));
+        add(`cli kb find ${words}`, backend, stats(cli("kb", "find", words)));
+      }
+      const schema = op("schema", SCHEMA_TABLES.join(","));
+      const lookup = stats(schema.lookupMs);
+      add("schema open", backend, stats(schema.openMs, { maxRssMb: schema.maxRssMb }));
+      add("schema first lookup", backend, stats(schema.firstLookupMs));
+      add("schema table lookup", backend, { ...lookup, ...budget(lookup.medianMs, BUDGETS.schemaLookupMs) });
+      for (const set of ["core", "all"]) {
+        // One run each: --all renders every table of the snapshot (reviews/08 §7.2: ≤ 90 s).
+        const built = opRuns(1, "pages", set);
+        add(`kb pages build ${set}`, backend, stats(built.buildMs, { tables: built.tables, pages: built.pages, oversized: built.oversized, maxRssMb: built.maxRssMb }));
+      }
+    } finally {
+      if (backend === "tsv" && backends.length > 1) renameSync(`${indexDb}.aside`, indexDb);
+    }
   }
+  for (const [name, byBackend] of Object.entries(perBackend)) {
+    const { sqlite, tsv } = byBackend;
+    results[name] = sqlite && tsv ? { sqlite, tsv, speedup: Math.round((tsv.medianMs / Math.max(sqlite.medianMs, 0.001)) * 10) / 10 } : byBackend;
+  }
+  // kb search matches substrings: it reads the TSV files on both.
   for (const term of TERMS) {
     const inProcess = op("search", term);
     results[`kb search ${term}`] = stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb });
@@ -111,30 +153,23 @@ try {
     results[`cli kb search ${term}`] = { ...command, ...budget(command.medianMs, BUDGETS.kbSearchMs) };
   }
   const schema = op("schema", SCHEMA_TABLES.join(","));
-  const lookup = stats(schema.lookupMs);
-  results["schema open"] = stats(schema.openMs, { maxRssMb: schema.maxRssMb });
-  results["schema first lookup"] = stats(schema.firstLookupMs);
-  results["schema table lookup"] = { ...lookup, ...budget(lookup.medianMs, BUDGETS.schemaLookupMs) };
   results["schema fields index build"] = stats(schema.indexBuildMs);
-  for (const set of ["core", "all"]) {
-    // One run each: --all renders every table of the snapshot (reviews/08 §7.2: ≤ 90 s).
-    const built = opRuns(1, "pages", set);
-    results[`kb pages build ${set}`] = stats(built.buildMs, { tables: built.tables, pages: built.pages, oversized: built.oversized, maxRssMb: built.maxRssMb });
-  }
-  const peakRssMb = Math.max(...Object.values(results).map((r) => r.maxRssMb ?? 0));
+  const rss = (r) => Math.max(r.maxRssMb ?? 0, r.sqlite?.maxRssMb ?? 0, r.tsv?.maxRssMb ?? 0);
+  const peakRssMb = Math.max(...Object.values(results).map(rss));
   console.log(
     JSON.stringify(
       {
         v: 1,
         command: "bench",
-        snapshot: { seed, scale, counts: written.counts, bytes: dirBytes(path.join(data, "knowledge", instance)) },
+        snapshot: { seed, scale, counts: written.counts, bytes: dirBytes(path.join(data, "knowledge", instance)), indexDbBytes: existsSync(indexDb) ? statSync(indexDb).size : 0 },
+        backends,
         env: { node: process.version, platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model ?? "", cpus: os.cpus().length },
-        budgets: { ...BUDGETS, enforced: false, until: "B-602", source: "docs/analysis/06-operations-and-quality.md §6 (with index.db)" },
+        budgets: { ...BUDGETS, enforced: false, source: "docs/analysis/06-operations-and-quality.md §6 (with index.db; kb search reads the TSV files)" },
         peakRssMb,
         withinPeakRss: peakRssMb <= BUDGETS.peakRssMb,
         results,
         skipped: {
-          "kb find": "not implemented yet (B-310); kb search is measured",
+          ...(backends.includes("sqlite") ? {} : { sqlite: "no index.db: node:sqlite is not usable in this Node" }),
         },
         dir: values.keep ? home : undefined,
       },

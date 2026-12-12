@@ -8,6 +8,7 @@ import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { DATASETS } from "../../build/knowledge/extract.js";
+import { setSqliteStatus, sqliteStatus } from "../../build/knowledge/index-db.js";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -93,6 +94,23 @@ function pagingInstance(fail = () => false) {
     }),
   );
 }
+
+test("discover builds index.db, or keeps to the TSV files and says why (B-602)", async () => {
+  for (const status of [undefined, { reason: "not in this Node" }]) {
+    if (!status && !sqliteStatus().sqlite) continue;
+    setSqliteStatus(status);
+    try {
+      const { env } = setup();
+      const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance().fetchImpl });
+      assert.equal(exit, 0);
+      assert.equal(existsSync(path.join(json.dir, "index.db")), !status);
+      const notices = json.warnings.filter((warning) => warning.includes("index.db"));
+      assert.deepEqual(notices, status ? ["index.db was not built: not in this Node. kb reads the TSV files instead, which is slower"] : []);
+    } finally {
+      setSqliteStatus(undefined);
+    }
+  }
+});
 
 test("discover --resume continues an interrupted discover; progress goes to stderr only on a TTY", async () => {
   const { env } = setup();

@@ -36,13 +36,28 @@ interface Scored {
   score: number;
 }
 
+const definesField = (kb: Knowledge, table: string, field: string): boolean =>
+  kb.index ? kb.index.tablesWithField(field).has(table) : (kb.fieldsByTable.get(table) ?? []).some((f) => f.field === field);
+
+/** The tables and fields to score: all of them, or index.db's candidates holding every word. */
+function candidates(kb: Knowledge, want: string[], kind: FindKind): { tables: Iterable<Row>; fields: Iterable<Row> } {
+  if (kb.index) {
+    const tables = kind === "field" ? [] : kb.index.findTables(want).map((name) => kb.tables.get(name)).filter((row): row is Row => row !== undefined);
+    return { tables, fields: kind === "table" ? [] : kb.index.findFields(want) };
+  }
+  const all = function* (): Generator<Row> {
+    for (const rows of kb.fieldsByTable.values()) yield* rows;
+  };
+  return { tables: kb.tables.values(), fields: all() };
+}
+
 function boost(kb: Knowledge, row: Row): number {
   const name = row.name ?? "";
   let score = 0;
   if (/^(x_|u_)/.test(name) || (row.scope && row.scope !== "global")) score += 20;
   const chain = ancestry(kb, name);
   if (chain.includes("task") || chain.includes("cmdb_ci")) score += 15;
-  if (chain.some((t) => (kb.fieldsByTable.get(t) ?? []).some((f) => f.field === "state"))) score += 10;
+  if (chain.some((t) => definesField(kb, t, "state"))) score += 10;
   if (/m2m/.test(name) || /^(sys_|v_|ts_|imp_)/.test(name) || /_import$/.test(name)) score -= 40;
   return score;
 }
@@ -79,9 +94,10 @@ export function find(kb: Knowledge, query: string, options: FindOptions = {}, in
   const raw = query.trim().toLowerCase();
   if (want.length === 0) return `# find "${query}" — no words to search for\n`;
 
+  const scan = candidates(kb, want, kind);
   const tables: Scored[] = [];
   if (kind !== "field") {
-    for (const row of kb.tables.values()) {
+    for (const row of scan.tables) {
       const score = scoreTable(kb, row, want, raw);
       if (score !== undefined) tables.push({ name: row.name ?? "", row, score });
     }
@@ -89,13 +105,11 @@ export function find(kb: Knowledge, query: string, options: FindOptions = {}, in
   }
   const fields: Array<{ row: Row; score: number }> = [];
   if (kind !== "table") {
-    for (const rows of kb.fieldsByTable.values()) {
-      for (const row of rows) {
-        const labelTokens = tokens(row.label ?? "");
-        const fieldTokens = tokens((row.field ?? "").replace(/_/g, " "));
-        const score = sameSet(labelTokens, want) ? 100 : containsAll(labelTokens, want) ? 80 : containsAll(fieldTokens, want) ? 60 : undefined;
-        if (score !== undefined) fields.push({ row, score: score + (/^(x_|u_)/.test(row.table ?? "") ? 10 : 0) });
-      }
+    for (const row of scan.fields) {
+      const labelTokens = tokens(row.label ?? "");
+      const fieldTokens = tokens((row.field ?? "").replace(/_/g, " "));
+      const score = sameSet(labelTokens, want) ? 100 : containsAll(labelTokens, want) ? 80 : containsAll(fieldTokens, want) ? 60 : undefined;
+      if (score !== undefined) fields.push({ row, score: score + (/^(x_|u_)/.test(row.table ?? "") ? 10 : 0) });
     }
     fields.sort((a, b) => b.score - a.score || byCodePoint(`${a.row.table}.${a.row.field}`, `${b.row.table}.${b.row.field}`));
   }

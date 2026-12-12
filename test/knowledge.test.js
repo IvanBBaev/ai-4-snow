@@ -11,6 +11,7 @@ import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowled
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows, urlHost } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
+import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
 import { STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, escapeTsv, knowledgeDir, lockFile, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
 import { ancestry, fieldView, loadKnowledge, search, tableView } from "../build/knowledge/view.js";
@@ -512,7 +513,7 @@ test("--resume starts over when the build changed, and a plain discover discards
   const fresh = fakeInstance(extracted);
   const plain = await discover(PROFILE, { fetchImpl: fresh.fetchImpl, datasets: small(25) });
   assert.equal(plain.ok, true);
-  assert.equal(plain.warnings, undefined);
+  assert.deepEqual(plain.warnings, sqliteStatus().sqlite ? undefined : [indexNotice(sqliteStatus().reason)]);
   assert.equal(pagesPosted(fresh)[0], "scopes 0");
   const nothing = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, datasets: small(25), resume: true });
   assert.match(nothing.warnings[0], /cannot resume: nothing to resume/);
@@ -656,8 +657,8 @@ test("the old flat layout moves into a build on first read", async () => {
   writeKnowledge("dev", "dev1", extracted, 10);
   const root = knowledgeDir("dev");
   const build = currentBuild("dev").dir;
-  // Flat layouts predate instance.json (B-301) and the row indexes (B-313).
-  const files = readdirSync(build).filter((name) => name !== "instance.json" && !name.endsWith(".idx.json"));
+  // Flat layouts predate instance.json (B-301), the row indexes (B-313) and index.db (B-602).
+  const files = readdirSync(build).filter((name) => name !== "instance.json" && !name.endsWith(".idx.json") && name !== "index.db");
   for (const name of files) copyFileSync(path.join(build, name), path.join(root, name));
   rmSync(path.join(root, BUILDS_DIR), { recursive: true });
   rmSync(path.join(root, CURRENT_FILE));

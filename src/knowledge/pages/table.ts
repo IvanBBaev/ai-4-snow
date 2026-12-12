@@ -6,7 +6,7 @@
 import { domainLabel, GLOBAL_DOMAIN, groupVariants } from "../domains.js";
 import type { Row } from "../store.js";
 import { identifierName, pageFileName, slug, type Part } from "../paths.js";
-import { ancestry, byCodePoint, overridesOf, type FieldOverrides, type Knowledge, type Overridden } from "../view.js";
+import { ancestry, byCodePoint, overridesOf, rowsWhere, type FieldOverrides, type IndexedDataset, type Knowledge, type Overridden } from "../view.js";
 import { CARD_TEXT_MAX, estimateTokens, PART_TEXT_MAX, renderPage, sanitize, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
 
 export const TABLE_TEMPLATE = "table@1";
@@ -202,8 +202,8 @@ function collectFields(kb: Knowledge, chain: string[]): FieldEntry[] {
 /** Business rules, client scripts and UI actions on the table, its ancestors and `global`; never a row with an empty table (G13). */
 function logicRows(kb: Knowledge, chain: string[]): { brs: Row[]; cs: Row[]; ua: Row[] } {
   const targets = new Set([...chain, "global"]);
-  const on = (rows: Row[] | undefined): Row[] => (rows ?? []).filter((r) => r.table !== undefined && r.table !== "" && targets.has(r.table));
-  return { brs: on(kb.code.business_rules), cs: on(kb.code.client_scripts), ua: on(kb.code.ui_actions) };
+  const on = (dataset: IndexedDataset): Row[] => rowsWhere(kb, dataset, "table", targets).filter((r) => r.table !== undefined && r.table !== "");
+  return { brs: on("business_rules"), cs: on("client_scripts"), ua: on("ui_actions") };
 }
 
 /**
@@ -341,7 +341,7 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
 
   // T2: own field detail, and the overrides seen from this table, in <t>.fields.md.
   const overridesByField = new Map<string, string[]>();
-  for (const [key] of kb.overrides) {
+  for (const key of kb.overrides.keys()) {
     const dot = key.lastIndexOf(".");
     const on = key.slice(0, dot);
     const field = key.slice(dot + 1);
@@ -394,8 +394,8 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
   // T4: referenced by (fields referencing this table or an ancestor).
   const targets = new Set(chain);
   const scopeOf = (t: string): string => kb.tables.get(t)?.scope || "global";
-  const incoming = kb.relations
-    .filter((r) => targets.has(r.target ?? "") && r.table)
+  const incoming = rowsWhere(kb, "relations", "target", targets)
+    .filter((r) => r.table)
     .map((r) => {
       const from = r.table ?? "";
       return {

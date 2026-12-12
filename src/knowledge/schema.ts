@@ -3,10 +3,11 @@
 // descendants), dot-walks, choices, scopes and staleness — without reading fields.tsv whole.
 // tables.tsv is read whole on open (the hierarchy); fields.tsv and choices.tsv are read one
 // table at a time through their byte-offset indexes (row-index.ts), written at discover or
-// built on first use. The SQLite index (index.db, B-602) will sit behind the same interface;
-// until it exists `backend` is "tsv".
+// built on first use. When the build has a usable SQLite index (index.db, B-602) the same
+// lookups are answered from it instead, and `backend` is "sqlite"; close() releases the file.
 
 import { DEFAULT_KB_MAX_AGE_DAYS, assessStaleness, readLive, type Staleness } from "./identity.js";
+import { IndexDb } from "./index-db.js";
 import { RowIndex, type IndexedRow } from "./row-index.js";
 import { currentBuild, knowledgeDir, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Row, type Snapshot } from "./store.js";
 
@@ -113,9 +114,10 @@ const tableKind = (value: string | undefined): TableKind => (value === "view" ||
 
 const sequenceOrder = (a: ChoiceDef, b: ChoiceDef): number => (Number(a.sequence) || 0) - (Number(b.sequence) || 0);
 
-/** One knowledge build, opened for lookups. Open it once per command (openSchema). */
+/** One knowledge build, opened for lookups. Open it once per command (openSchema) and close it when done. */
 export class Schema {
-  readonly backend = "tsv" as const;
+  /** "sqlite" when the lookups read index.db, "tsv" when they read the TSV files through their row indexes. */
+  readonly backend: "tsv" | "sqlite";
   readonly instance: string;
   readonly build: Snapshot;
   readonly meta: KnowledgeMeta;
@@ -127,14 +129,17 @@ export class Schema {
   private readonly choiceCache = new Map<string, ChoiceDef[]>();
   private scopeRows: ScopeDef[] | undefined;
   private scriptIncludeSet: ReadonlySet<string> | null | undefined;
+  private db: IndexDb | undefined;
 
-  constructor(instance: string, build: Snapshot, meta: KnowledgeMeta, home?: string) {
+  constructor(instance: string, build: Snapshot, meta: KnowledgeMeta, home?: string, db?: IndexDb) {
     this.instance = instance;
     this.build = build;
     this.meta = meta;
     this.home = home;
+    this.db = db;
+    this.backend = db ? "sqlite" : "tsv";
     this.tableRows = new Map(
-      readTsv(instance, "tables", home, build).map((row: Row) => [
+      (db ? db.all("tables") : readTsv(instance, "tables", home, build)).map((row: Row) => [
         row.name ?? "",
         { name: row.name ?? "", label: row.label ?? "", parent: row.parent ?? "", scope: row.scope ?? "", extendable: flag(row.extendable), kind: tableKind(row.kind) },
       ]),
@@ -187,7 +192,7 @@ export class Schema {
   ownFields(table: string): FieldDef[] {
     let fields = this.ownCache.get(table);
     if (!fields) {
-      fields = (this.index("fields")?.rows(table) ?? []).map(fieldDef);
+      fields = this.rows("fields", table).map(fieldDef);
       this.ownCache.set(table, fields);
     }
     return fields;
@@ -255,7 +260,7 @@ export class Schema {
   private choicesOn(table: string): ChoiceDef[] {
     let list = this.choiceCache.get(table);
     if (!list) {
-      list = (this.index("choices")?.rows(table) ?? []).map((row) => ({
+      list = this.rows("choices", table).map((row) => ({
         table: row.table ?? "",
         field: row.field ?? "",
         value: row.value ?? "",
@@ -310,6 +315,17 @@ export class Schema {
     return `knowledge built ${this.meta.discoveredAt.slice(0, 10)}, build ${this.meta.platformBuild}`;
   }
 
+  /** Releases index.db (an open file cannot be removed on Windows); later lookups read the TSV files. */
+  close(): void {
+    this.db?.close();
+    this.db = undefined;
+  }
+
+  /** The rows of `dataset` whose table is `table`, in file order. */
+  private rows(dataset: "fields" | "choices", table: string): IndexedRow[] {
+    return this.db ? this.db.rowsWhere(dataset, "table", [table]) : (this.index(dataset)?.rows(table) ?? []);
+  }
+
   private index(dataset: string): RowIndex | undefined {
     if (!this.indexes.has(dataset)) {
       // A legacy flat layout is read where it is; its folder is not a build to add files to.
@@ -323,5 +339,5 @@ export class Schema {
 export function openSchema(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): Schema | undefined {
   if (!build) return undefined;
   const meta = readMeta(instance, home, build);
-  return meta ? new Schema(instance, build, meta, home) : undefined;
+  return meta ? new Schema(instance, build, meta, home, IndexDb.open(build.dir)) : undefined;
 }

@@ -37,7 +37,8 @@ import { BUILD_ID, buildOwners, currentBuild, findBuild, knowledgeDir, metaHint,
 import { domainNames, domainRef, type DomainRef } from "./knowledge/domains.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
-import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
+import { closeKnowledge, openKnowledge } from "./knowledge/index-db.js";
+import { fieldView, loadKnowledge, search, tableView, type Knowledge } from "./knowledge/view.js";
 import { instanceTag, pageContext, pagesDir } from "./knowledge/pages/core.js";
 import { buildPages, PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePageRef, type PageSource } from "./knowledge/pages/cache.js";
 import { serveObjectPage } from "./knowledge/pages/object-cache.js";
@@ -49,7 +50,7 @@ import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, proxyProblem } from "./http.js";
 import { judgeScript, type Verdict } from "./analyzer/verdict.js";
 import type { AnalyzerKnowledge } from "./analyzer/rules/kb.js";
-import { openSchema } from "./knowledge/schema.js";
+import { openSchema, type Schema } from "./knowledge/schema.js";
 import { redactRun, secretsAllowed } from "./redact.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
@@ -493,23 +494,38 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
  * points to (B-302), so a rule never reads another instance's schema. A build the instance no
  * longer matches (clone or reset) or that cannot be read is not used: the KB rules are skipped.
  */
-function analyzerKnowledge(ctx: Context, name: string, host: string, build: Snapshot | undefined): AnalyzerKnowledge | undefined {
+function analyzerKnowledge(ctx: Context, name: string, host: string, build: Snapshot | undefined): SchemaKnowledge | undefined {
   if (!build) return undefined;
+  let schema: Schema | undefined;
   try {
-    const schema = openSchema(name, ctx.home, build);
-    if (!schema || sameHost(schema.meta.host) !== host.toLowerCase()) return undefined;
+    schema = openSchema(name, ctx.home, build);
+    if (!schema) return undefined;
     const identity = readIdentity(name, ctx.home, build);
-    if (identity && identity.key !== instanceKey(host)) return undefined;
     const stale = staleness(ctx, name, build, schema.meta);
-    if (stale && stale.reason === "identity") return undefined;
-    return { schema, build: schema.meta.buildId || build.id, ...(stale ? { stale: stale.detail } : {}) };
+    if (sameHost(schema.meta.host) === host.toLowerCase() && !(identity && identity.key !== instanceKey(host)) && !(stale && stale.reason === "identity")) {
+      return { schema, build: schema.meta.buildId || build.id, ...(stale ? { stale: stale.detail } : {}) };
+    }
   } catch {
-    return undefined;
+    /* unreadable knowledge: the KB rules are skipped */
+  }
+  schema?.close();
+  return undefined;
+}
+
+/** The analyzer's knowledge with the Schema itself, to close (B-602: it may hold index.db open). */
+type SchemaKnowledge = AnalyzerKnowledge & { schema: Schema };
+
+/** judgeScript with the instance's knowledge, released as soon as the verdict is in. */
+function judgeWith(knowledge: SchemaKnowledge | undefined, judge: (knowledge: AnalyzerKnowledge | undefined) => Verdict): Verdict {
+  try {
+    return judge(knowledge);
+  } finally {
+    knowledge?.schema.close();
   }
 }
 
 /** `check -i <name>` (or the default instance): that instance's current knowledge, if any. */
-function checkKnowledge(ctx: Context): AnalyzerKnowledge | undefined {
+function checkKnowledge(ctx: Context): SchemaKnowledge | undefined {
   const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
   if (!name) return undefined;
   return analyzerKnowledge(ctx, name, profileHost(name, ctx.deps.env), currentBuild(name, ctx.home));
@@ -556,6 +572,16 @@ function knowledgeWarnings(profile: InstanceProfile, kb: ReturnType<typeof check
     warnings.push(`instance "${profile.name}" is domain separated: results and counts depend on the session's domain; say so when reporting them`);
   }
   return warnings;
+}
+
+/** Reads a build for one view, through index.db when it is usable (B-602), and closes it. */
+function withKnowledge<T>(name: string, home: string, build: Snapshot, view: (kb: Knowledge) => T): T {
+  const kb = openKnowledge(name, home, build);
+  try {
+    return view(kb);
+  } finally {
+    closeKnowledge(kb);
+  }
 }
 
 /** Knowledge is built only by an explicit `discover` (R-05); run and probe just report it missing. */
@@ -851,8 +877,9 @@ function judgeTarget(ctx: Context, name: string | undefined, host: string | unde
   const scope = ctx.values.scope;
   let lookup: ScopeLookup;
   if (!isGlobalScope(scope) && name && host && build) {
+    let schema: Schema | undefined;
     try {
-      const schema = openSchema(name, ctx.home, build);
+      schema = openSchema(name, ctx.home, build);
       if (schema && sameHost(schema.meta.host) === host.toLowerCase()) {
         const found = schema.scope(scope!);
         const stale = Boolean(staleness(ctx, name, build, schema.meta));
@@ -861,6 +888,8 @@ function judgeTarget(ctx: Context, name: string | undefined, host: string | unde
       }
     } catch {
       lookup = undefined;
+    } finally {
+      schema?.close();
     }
   }
   const capability = name && host ? globalCapability(knowledgeDir(name, ctx.home), host) : undefined;
@@ -1006,20 +1035,21 @@ const COMMANDS: readonly Command[] = [
     handler: async (ctx) => {
       const script = await readScript(ctx.args[0], ctx.io);
       const isProtected = checkTargetProtected(ctx);
-      const knowledge = checkKnowledge(ctx);
       const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
       const host = name ? profileHost(name, ctx.deps.env) : undefined;
       const target = judgeTarget(ctx, name, host, name ? currentBuild(name, ctx.home) : undefined);
-      const verdict = judgeScript(script, {
-        target,
-        raw: Boolean(ctx.values.raw),
-        rollback: Boolean(ctx.values.write),
-        flags: policyFlagsOf(ctx),
-        context: { protected: isProtected },
-        ...(knowledge ? { knowledge } : {}),
-        includeInfo: true,
-        all: Boolean(ctx.values.all),
-      });
+      const verdict = judgeWith(checkKnowledge(ctx), (knowledge) =>
+        judgeScript(script, {
+          target,
+          raw: Boolean(ctx.values.raw),
+          rollback: Boolean(ctx.values.write),
+          flags: policyFlagsOf(ctx),
+          context: { protected: isProtected },
+          ...(knowledge ? { knowledge } : {}),
+          includeInfo: true,
+          all: Boolean(ctx.values.all),
+        }),
+      );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       const sendable = verdict.decision === "pass" || verdict.decision === "warn";
       print(ctx, {
@@ -1310,13 +1340,14 @@ const COMMANDS: readonly Command[] = [
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError("--limit must be a whole number from 1 to 100");
         const kind = ctx.values.kind ?? "any";
         if (kind !== "table" && kind !== "field" && kind !== "any") throw new UsageError("--kind must be table, field or any");
-        write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(find(loadKnowledge(name, ctx.home, build), arg, { limit, kind }, name)))}`);
+        const answer = withKnowledge(name, ctx.home, build, (kb) => find(kb, arg, { limit, kind }, name));
+        write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(answer))}`);
         return EXIT.ok;
       }
       if (sub === "field") {
         const dot = arg.lastIndexOf(".");
         if (dot <= 0 || dot === arg.length - 1) throw new UsageError("usage: kb field <table>.<field>  [-i name]");
-        const view = fieldView(loadKnowledge(name, ctx.home, build), arg.slice(0, dot), arg.slice(dot + 1));
+        const view = withKnowledge(name, ctx.home, build, (kb) => fieldView(kb, arg.slice(0, dot), arg.slice(dot + 1)));
         if (!view) throw new KnowledgeError(`field "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb find "${arg.slice(dot + 1)}" --kind field -i ${name}`);
         write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
@@ -1329,7 +1360,7 @@ const COMMANDS: readonly Command[] = [
         const notFound = (): KnowledgeError => new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
         let view: string | undefined;
         if (ctx.values.all) {
-          view = tableView(loadKnowledge(name, ctx.home, build), arg, { all: true });
+          view = withKnowledge(name, ctx.home, build, (kb) => tableView(kb, arg, { all: true }));
         } else {
           // The card and its parts are rendered on first use and then read from the build's page cache.
           const served = servePage(pageSource, tablePageRef(arg, wanted));
@@ -1465,17 +1496,18 @@ const COMMANDS: readonly Command[] = [
         ...(fileParams ? { params: fileParams.params } : {}),
       };
       const knowledgeBuild = kb ? findBuild(profile.name, kb.check.checked, ctx.home) : currentBuild(profile.name, ctx.home);
-      const schemaKnowledge = analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
       const target = judgeTarget(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
-      const verdict = judgeScript(script, {
-        target,
-        raw: Boolean(values.raw),
-        rollback,
-        flags: policyFlags,
-        context: { protected: profile.protected },
-        ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
-        includeInfo: Boolean(values.verbose),
-      });
+      const verdict = judgeWith(analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild), (schemaKnowledge) =>
+        judgeScript(script, {
+          target,
+          raw: Boolean(values.raw),
+          rollback,
+          flags: policyFlags,
+          context: { protected: profile.protected },
+          ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
+          includeInfo: Boolean(values.verbose),
+        }),
+      );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       const hooks: WrapHooks = { maxResult: resultLimit, ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}) };
       if (values["dry-run"]) {

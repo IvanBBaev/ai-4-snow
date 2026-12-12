@@ -17,7 +17,8 @@ import { domainNames } from "../domains.js";
 import { pagePath } from "../paths.js";
 import { RowIndex } from "../row-index.js";
 import { readTsv, type Row, type Snapshot } from "../store.js";
-import { ancestry, byCodePoint, loadKnowledge, type Knowledge } from "../view.js";
+import { closeKnowledge, IndexDb, openKnowledge } from "../index-db.js";
+import { ancestry, byCodePoint, type Knowledge } from "../view.js";
 import { MANIFEST_FORMAT, PageWriter, pagesDir, PageBudgetError, parsePage, readManifest, renderPage, storeManifest, type Manifest, type ManifestEntry, type PageContext, type PageInput, type RenderedPage } from "./core.js";
 import { ERD_TEMPLATE } from "./mermaid-erd.js";
 import { PROCESS_TEMPLATE } from "./process.js";
@@ -189,8 +190,7 @@ export function cardKnowledge(source: PageSource, base: string, table?: string):
   const { instance, home, build } = source;
   const read = (file: string): Row[] => readTsv(instance, file, home, build);
   const tables = new Map(read("tables").map((row) => [row.name ?? "", row]));
-  const candidates = table !== undefined ? [table] : [base, ...(base.startsWith("_") ? [base.slice(1)] : [])];
-  const name = candidates.find((t) => tables.has(t) && fileBase(t) === base) ?? (table === undefined ? [...tables.keys()].find((t) => fileBase(t) === base) : undefined);
+  const name = tableNamed(tables, base, table);
   if (name === undefined) return undefined;
   const children = new Map<string, string[]>();
   for (const row of tables.values()) {
@@ -199,11 +199,13 @@ export function cardKnowledge(source: PageSource, base: string, table?: string):
     if (list) list.push(row.name ?? "");
     else children.set(row.parent, [row.name ?? ""]);
   }
+  const fieldsByTable = new Map<string, Row[]>();
+  const choiceMap = new Map<string, Row[]>();
   const kb: Knowledge = {
     tables,
     views: groupBy(read("db_view_tables"), (row) => row.view ?? ""),
-    fieldsByTable: new Map(),
-    choices: new Map(),
+    fieldsByTable,
+    choices: choiceMap,
     overrides: new Map(read("overrides").map((row) => [`${row.table}.${row.field}`, row])),
     relations: read("relations"),
     children,
@@ -216,10 +218,32 @@ export function cardKnowledge(source: PageSource, base: string, table?: string):
   const choices = RowIndex.open(build.dir, "choices", persist);
   for (const table of ancestry(kb, name)) {
     const own = fields?.rows(table) ?? [];
-    if (own.length) kb.fieldsByTable.set(table, own);
-    for (const [key, rows] of groupBy(choices?.rows(table) ?? [], (row) => `${row.table}.${row.field}`)) kb.choices.set(key, rows);
+    if (own.length) fieldsByTable.set(table, own);
+    for (const [key, rows] of groupBy(choices?.rows(table) ?? [], (row) => `${row.table}.${row.field}`)) choiceMap.set(key, rows);
   }
   return { kb, name };
+}
+
+/** The table with the file base `base` (or exactly `table`), if any. */
+function tableNamed(tables: ReadonlyMap<string, Row>, base: string, table?: string): string | undefined {
+  const candidates = table !== undefined ? [table] : [base, ...(base.startsWith("_") ? [base.slice(1)] : [])];
+  return candidates.find((t) => tables.has(t) && fileBase(t) === base) ?? (table === undefined ? [...tables.keys()].find((t) => fileBase(t) === base) : undefined);
+}
+
+/**
+ * Runs `use` on the knowledge of one table card: through the build's index.db when it is
+ * usable (B-602; closed afterwards), else cardKnowledge's TSV reads. Both render the same card.
+ */
+function withCardKnowledge<T>(source: PageSource, base: string, table: string | undefined, use: (loaded: { kb: Knowledge; name: string } | undefined) => T): T {
+  const db = IndexDb.open(source.build.dir);
+  if (!db) return use(cardKnowledge(source, base, table));
+  try {
+    const kb = db.knowledge();
+    const name = tableNamed(kb.tables, base, table);
+    return use(name === undefined ? undefined : { kb, name });
+  } finally {
+    db.close();
+  }
 }
 
 export type Served =
@@ -230,7 +254,7 @@ export type Served =
 
 /**
  * The page `ref` of a build: from the cache, else rendered (with every other page of its table)
- * and cached. A table card is rendered from the table's knowledge only (cardKnowledge).
+ * and cached. A table card is rendered from the table's knowledge only (index.db, or cardKnowledge).
  */
 export function servePage(source: PageSource, ref: PageRef): Served {
   const { build, context } = source;
@@ -243,8 +267,14 @@ export function servePage(source: PageSource, ref: PageRef): Served {
   // A card and its parts enter the manifest together: a cached card that lists no such part has none.
   const known = pagesOf(manifest, ref.base);
   if (ref.part && !known.includes(ref.id) && cachedBody(dir, manifest, context, cardId(ref.base)) !== undefined) return { found: false, table: true, pages: known };
-  const loaded = cardKnowledge(source, ref.base, ref.table);
-  if (!loaded) return { found: false, table: false, pages: [] };
+  return withCardKnowledge(source, ref.base, ref.table, (loaded) => (loaded ? renderAndCache(source, ref, loaded) : { found: false, table: false, pages: [] }));
+}
+
+/** Renders the pages of `loaded.name`, caches them when it can, and serves `ref`. */
+function renderAndCache(source: PageSource, ref: PageRef, loaded: { kb: Knowledge; name: string }): Served {
+  const { build, context } = source;
+  const dir = pagesDir(build.dir);
+  const cacheable = build.id !== "legacy";
   let pages: RenderedPage[] | undefined;
   try {
     pages = renderTablePages(context, loaded.kb, loaded.name);
@@ -302,7 +332,17 @@ export function buildPages(source: PageSource, set: "core" | "all"): PagesBuild 
   if (build.id === "legacy") throw new Error("a legacy knowledge layout has no build to cache pages in");
   const dir = pagesDir(build.dir);
   const manifest = manifestOf(dir, context.buildId);
-  const kb = loadKnowledge(source.instance, source.home, build);
+  const kb = openKnowledge(source.instance, source.home, build);
+  try {
+    return buildSet(source, kb, set, manifest);
+  } finally {
+    closeKnowledge(kb);
+  }
+}
+
+function buildSet(source: PageSource, kb: Knowledge, set: "core" | "all", manifest: Manifest | undefined): PagesBuild {
+  const { context } = source;
+  const dir = pagesDir(source.build.dir);
   const names = [...kb.tables.keys()].filter((name) => set === "all" || isCoreTable(name)).sort(byCodePoint);
   const writer = new PageWriter(dir, context.buildId);
   const fresh = new Set<string>();

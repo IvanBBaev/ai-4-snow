@@ -55,6 +55,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   overrides; no arrows without code) and `kb logic <table> [--diagrams]` (business rules in
   execution order, equal orders flagged). Diagram and state-model pages are cached like the
   cards and readable with `kb page`; instance names and labels are escaped (B-608).
+- `index.db`: discover writes a SQLite index of the knowledge next to the TSV files when
+  `node:sqlite` is available (Node 22.13+), and `kb find`, `kb table`, `kb field`, page renders
+  and the analyzer's schema lookups read through it, with the same output; without it
+  (Node 22.12) discover warns and they read the TSV files (B-602).
 - Development: CI matrix on Linux, macOS and Windows (B-101), pack smoke in every supported shell
   (B-103), replay fixtures with a sanitizer and a guard (B-109), static and contract guards
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark

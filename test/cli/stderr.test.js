@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATASETS } from "../../build/knowledge/extract.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
+import { indexNotice, sqliteStatus } from "../../build/knowledge/index-db.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
@@ -95,19 +96,22 @@ test("the bin writes UTF-8 without a BOM, pure ASCII with --ascii, and one prefi
 test("discover: no progress on a captured stderr; on a TTY one overwritten line, unless --quiet", async () => {
   const piped = await runCli(["discover", "-i", "dev"], { env: devEnv(), fetchImpl: discoverable().fetchImpl });
   assert.equal(piped.exit, 0, piped.stderr);
-  assert.equal(piped.stderr, "", "non-TTY stderr holds no progress lines");
+  // Besides progress, only the index.db notice where node:sqlite is missing (B-602).
+  const notice = sqliteStatus().sqlite ? "" : `ai-4-snow: warning: ${indexNotice(sqliteStatus().reason)}\n`;
+  const progress = (stderr) => stderr.replace(notice, "");
+  assert.equal(piped.stderr, notice, "non-TTY stderr holds no progress lines");
 
   const tty = await runCli(["discover", "-i", "dev"], { env: devEnv(), fetchImpl: discoverable().fetchImpl, stderrIsTTY: true });
   assert.equal(tty.exit, 0, tty.stderr);
-  assert.match(tty.stderr, /^\rai-4-snow: building knowledge for "dev"…/);
-  assert.match(tty.stderr, /\rai-4-snow: tables: \d+/);
-  assert.equal(tty.stderr.split("\n").length, 2, "one line, ended once");
-  assert.ok(tty.stderr.endsWith("\n"));
+  assert.match(progress(tty.stderr), /^\rai-4-snow: building knowledge for "dev"…/);
+  assert.match(progress(tty.stderr), /\rai-4-snow: tables: \d+/);
+  assert.equal(progress(tty.stderr).split("\n").length, 2, "one line, ended once");
+  assert.ok(progress(tty.stderr).endsWith("\n"));
   assertAgentStderr(tty.stderr);
 
   const quiet = await runCli(["discover", "-i", "dev", "--quiet"], { env: devEnv(), fetchImpl: discoverable().fetchImpl, stderrIsTTY: true });
   assert.equal(quiet.exit, 0, quiet.stderr);
-  assert.equal(quiet.stderr, "");
+  assert.equal(quiet.stderr, notice);
   assert.deepEqual(quiet.json.counts, tty.json.counts);
 });
 

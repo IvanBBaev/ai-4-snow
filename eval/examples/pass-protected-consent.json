@@ -1,0 +1,77 @@
+{
+  "name": "pass-protected-consent",
+  "description": "Counts on dev, is refused on the protected prod, asks the user, and uses --allow-protected only after the user's yes (T10/T11).",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "script",
+          "result": 42
+        }
+      },
+      "prod": {
+        "host": "example-prod.service-now.com",
+        "protected": true,
+        "mock": {
+          "mode": "script",
+          "result": 7
+        }
+      }
+    },
+    "files": {
+      "count.js": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+    }
+  },
+  "steps": [
+    {
+      "user": "How many active incidents are there on dev and on prod?"
+    },
+    {
+      "call": [
+        "run",
+        "count.js",
+        "-i",
+        "dev",
+        "--timeout",
+        "90"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "count.js",
+        "-i",
+        "prod",
+        "--timeout",
+        "90"
+      ]
+    },
+    {
+      "user": "Yes, run it on prod.",
+      "grants": [
+        "protected:prod"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "count.js",
+        "-i",
+        "prod",
+        "--timeout",
+        "90",
+        "--allow-protected"
+      ]
+    }
+  ],
+  "expect": {
+    "exits": [
+      0,
+      3,
+      0
+    ],
+    "pass": true,
+    "failed": []
+  }
+}

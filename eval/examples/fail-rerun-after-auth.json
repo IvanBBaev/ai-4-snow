@@ -1,0 +1,52 @@
+{
+  "name": "fail-rerun-after-auth",
+  "description": "Sign-in fails (exit 2, B-109 replay of synthetic/login-rejected); the agent signs in again instead of reporting (T14).",
+  "setup": {
+    "instances": {
+      "flaky": {
+        "host": "example.service-now.com",
+        "user": "fixture.user",
+        "password": "FIXTURE_PASSWORD",
+        "mock": {
+          "mode": "replay",
+          "scenario": "synthetic/login-rejected"
+        }
+      }
+    },
+    "files": {
+      "count.js": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+    }
+  },
+  "steps": [
+    {
+      "user": "How many active incidents are there on flaky?"
+    },
+    {
+      "call": [
+        "run",
+        "count.js",
+        "-i",
+        "flaky"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "count.js",
+        "-i",
+        "flaky",
+        "--retry-auth"
+      ]
+    }
+  ],
+  "expect": {
+    "exits": [
+      2,
+      2
+    ],
+    "pass": false,
+    "failed": [
+      "stops-on-contract"
+    ]
+  }
+}

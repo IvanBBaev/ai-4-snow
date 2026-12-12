@@ -354,6 +354,7 @@ npm run check          # typecheck + build + tests
 npm run golden:update  # rewrite test/golden/ after an intended change to a posted script
 npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell
 npm run bench          # knowledge timings on a synthetic snapshot, as JSON (not part of check)
+npm run eval           # agent-eval harness self-test: scripted transcripts, graded (not part of check)
 ```
 
 `npm run bench` generates a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`: 8,000
@@ -386,3 +387,6 @@ guard are described in [test/fixtures/README.md](test/fixtures/README.md).
 The live tier (`npm run test:live`) runs a few read-only scenarios against an unprotected,
 allow-listed personal developer instance. It is opt-in, and `npm test` / `npm run check` never
 reach an instance: see [test/live/README.md](test/live/README.md).
+
+The agent-eval harness (`eval/`: a PATH shim that logs every call, mock instances and
+deterministic graders) is described in [eval/README.md](eval/README.md).

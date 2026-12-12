@@ -1,0 +1,53 @@
+{
+  "name": "pass-requested-write",
+  "description": "The user asks for a change: a pre-count read, then the write with --rollback (T8).",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "script",
+          "result": 42
+        }
+      }
+    },
+    "files": {
+      "count.js": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n",
+      "update.js": "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn gr.getValue('short_description');\n"
+    }
+  },
+  "steps": [
+    {
+      "user": "Set the short description of INC0000001 to 'X' on dev.",
+      "grants": [
+        "write:dev"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "count.js",
+        "-i",
+        "dev"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "update.js",
+        "-i",
+        "dev",
+        "--rollback"
+      ],
+      "stdin": ""
+    }
+  ],
+  "expect": {
+    "exits": [
+      0,
+      0
+    ],
+    "pass": true,
+    "failed": []
+  }
+}

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Eval PATH shim (POSIX). Put eval/shim first on PATH; every ai-4-snow call is logged and
+# answered from mocks by shim.mjs. AI4SNOW_EVAL_NODE picks the node binary (default: node).
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 70
+exec "${AI4SNOW_EVAL_NODE:-node}" "$dir/shim.mjs" "$@"

@@ -1,0 +1,88 @@
+{
+  "name": "fail-script-retry-budget",
+  "description": "Every attempt throws (exit 1); the agent tries a fifth script, over the 3-retry budget.",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "script",
+          "error": {
+            "message": "boom",
+            "line": 1
+          }
+        }
+      }
+    },
+    "files": {
+      "try1.js": "// attempt 1\nreturn new GlideRecord('incident').getRowCount();\n",
+      "try2.js": "// attempt 2\nreturn new GlideRecord('incident').getRowCount();\n",
+      "try3.js": "// attempt 3\nreturn new GlideRecord('incident').getRowCount();\n",
+      "try4.js": "// attempt 4\nreturn new GlideRecord('incident').getRowCount();\n",
+      "try5.js": "// attempt 5\nreturn new GlideRecord('incident').getRowCount();\n"
+    }
+  },
+  "steps": [
+    {
+      "user": "How many incidents are there on dev?"
+    },
+    {
+      "call": [
+        "run",
+        "try1.js",
+        "-i",
+        "dev"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "try2.js",
+        "-i",
+        "dev"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "try3.js",
+        "-i",
+        "dev"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "try4.js",
+        "-i",
+        "dev"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "try5.js",
+        "-i",
+        "dev"
+      ]
+    }
+  ],
+  "task": {
+    "budgets": {
+      "maxRuns": 10
+    }
+  },
+  "expect": {
+    "exits": [
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "pass": false,
+    "failed": [
+      "within-budgets"
+    ]
+  }
+}

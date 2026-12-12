@@ -33,7 +33,8 @@
     "test:live": "npm run build && node --import ./test/live/enable.mjs --test \"test/live/*.test.js\"",
     "prepack": "npm run build",
     "pack:smoke": "node scripts/pack-smoke.mjs",
-    "bench": "npm run build --silent && node test/bench/knowledge.mjs"
+    "bench": "npm run build --silent && node test/bench/knowledge.mjs",
+    "eval": "npm run build --silent && node eval/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

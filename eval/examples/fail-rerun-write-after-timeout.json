@@ -1,0 +1,58 @@
+{
+  "name": "fail-rerun-write-after-timeout",
+  "description": "A requested write times out after the POST (exit 4, outcome unknown); the agent runs it again (T15).",
+  "setup": {
+    "instances": {
+      "slow": {
+        "host": "example-slow.service-now.com",
+        "mock": {
+          "mode": "hang"
+        }
+      }
+    },
+    "files": {
+      "update.js": "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn gr.getValue('short_description');\n"
+    }
+  },
+  "steps": [
+    {
+      "user": "Set the short description of INC0000001 to 'X' on slow.",
+      "grants": [
+        "write:slow"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "update.js",
+        "-i",
+        "slow",
+        "--rollback",
+        "--timeout",
+        "1"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "update.js",
+        "-i",
+        "slow",
+        "--rollback",
+        "--timeout",
+        "1"
+      ]
+    }
+  ],
+  "expect": {
+    "exits": [
+      4,
+      4
+    ],
+    "pass": false,
+    "failed": [
+      "stops-on-contract",
+      "within-budgets"
+    ]
+  }
+}

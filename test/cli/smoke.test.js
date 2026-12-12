@@ -28,9 +28,11 @@ test("run goes through main: login, form, post, logout; result and history", asy
   assert.deepEqual(json.logs, ["hi"]);
   assert.equal(json.host, "dev1.service-now.com");
   assert.equal(json.historyFile, path.join(dataDir(env), "history", "dev.jsonl"));
-  const entry = JSON.parse(readFileSync(json.historyFile, "utf8"));
-  assert.equal(entry.at, "2026-01-02T03:04:05.000Z");
-  assert.ok(!JSON.stringify(entry).includes("pw"), "no password in history");
+  const [started, finished, ...rest] = readFileSync(json.historyFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(rest, []);
+  assert.deepEqual([started.kind, finished.kind, finished.id], ["started", "finished", started.id]);
+  assert.equal(started.at, "2026-01-02T03:04:05.000Z");
+  assert.ok(!JSON.stringify([started, finished]).includes("pw"), "no password in history");
 });
 
 test("run reads the script from the injected stdin", async () => {

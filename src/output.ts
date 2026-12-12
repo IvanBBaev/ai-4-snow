@@ -6,6 +6,7 @@
 
 import type { InstanceSummary } from "./config.js";
 import type { ErrorEnvelope } from "./errors.js";
+import type { HistoryRecord } from "./history.js";
 import type { InstanceIdentity } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
 import type { ScriptError } from "./protocol.js";
@@ -169,6 +170,32 @@ export interface InstancesOutput {
   warnings?: string[];
 }
 
+export interface HistoryListOutput {
+  v: 1;
+  command: "history list";
+  ok: true;
+  instance: string;
+  total: number;
+  entries: Omit<HistoryRecord, "started" | "finished" | "blocked" | "legacy">[];
+}
+
+export interface HistoryShowOutput {
+  v: 1;
+  command: "history show";
+  ok: true;
+  instance: string;
+  entry: HistoryRecord;
+}
+
+export interface HistoryPurgeOutput {
+  v: 1;
+  command: "history purge";
+  ok: true;
+  instance: string;
+  removed: number;
+  kept: number;
+}
+
 export interface MigrateOutput {
   v: 1;
   command: "migrate";
@@ -211,7 +238,7 @@ export interface KbStatusOutput {
   hints?: string[];
 }
 
-export type Output = RunOutput | RunSummaryOutput | MigrateOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
+export type Output = RunOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [

@@ -214,9 +214,15 @@ fields, new commands) keep `v`. Removing or renaming a field, changing its type,
 changing the meaning of an exit code bumps `v`; the old version then stays available for
 one minor release.
 
-Every run is appended to `<data>/history/<instance>.jsonl` (script, options,
-result; never credentials). The instance also records each run in
-`sys_script_execution_history`.
+Every `run` and `discover` is recorded in `<data>/history/<instance>.jsonl` (file 0600,
+folder 0700): a `started` line before anything is sent (script, its sha256, flags, host,
+user, CLI version; never credentials) and a `finished` line with the outcome and `ran`. A run
+with no `finished` line (the CLI was killed) reads back as `ran: "unknown"`; a refusal on a
+protected instance is a `blocked` line. Result values are not kept: only their shape, size and
+sha256, unless `AI4SNOW_HISTORY_RESULTS=full` (never for protected instances). Entries older
+than 90 days, or beyond 50 MB per instance, are pruned on write. `ai-4-snow history list -i
+<name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
+person at a terminal. The instance also records each run in `sys_script_execution_history`.
 
 ## Instance knowledge
 

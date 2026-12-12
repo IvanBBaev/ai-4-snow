@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/history-show.v1.json",
+  "title": "ai-4-snow history show output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "history show"
+    },
+    "ok": {
+      "const": true
+    },
+    "instance": {
+      "type": "string"
+    },
+    "entry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "command": {
+          "enum": [
+            "run",
+            "discover",
+            "legacy"
+          ]
+        },
+        "status": {
+          "enum": [
+            "finished",
+            "incomplete",
+            "blocked",
+            "legacy"
+          ],
+          "description": "incomplete: started, never finished (the CLI stopped in between); ran is then unknown."
+        },
+        "decision": {
+          "const": "blocked"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "failure": {
+          "type": "string"
+        },
+        "ran": {
+          "enum": [
+            "no",
+            "yes",
+            "unknown"
+          ]
+        },
+        "durationMs": {
+          "type": "number"
+        },
+        "scriptSha256": {
+          "type": "string"
+        },
+        "started": {
+          "type": "object"
+        },
+        "finished": {
+          "type": "object"
+        },
+        "blocked": {
+          "type": "object"
+        },
+        "legacy": {}
+      },
+      "required": [
+        "id",
+        "at",
+        "command",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance",
+    "entry"
+  ],
+  "additionalProperties": false
+}

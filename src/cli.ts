@@ -20,8 +20,8 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
-import { ConfigError, EXIT, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
-import { recordRun } from "./history.js";
+import { ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
+import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import { preview, render, resultShape, SPILL_HINT, type IdentityOutput, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
@@ -84,6 +84,8 @@ const OPTIONS = {
   verbose: { type: "boolean" },
   out: { type: "string" },
   "max-stdout": { type: "string" },
+  limit: { type: "string" },
+  before: { type: "string" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -103,6 +105,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
+  limit: ["--limit <n>", "Show the newest <n> runs (default 20)"],
+  before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
   host: ["--host <host>", "Instance host, e.g. dev12345.service-now.com"],
@@ -151,6 +155,7 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
                                      --custom-domain allows a host outside *.service-now.com
   ai-4-snow use <name>               Make <name> the default instance
   ai-4-snow migrate                  Move files of the old single-folder layout
+  ai-4-snow history list [-i name]   The local audit trail (also: show <id>, purge)
   ai-4-snow guide                    Print the guide for AI agents (Copilot, Claude, …)
 
 Instance knowledge (metadata; built only by "discover", after the user agrees):
@@ -442,6 +447,60 @@ function legacyEntries(ctx: { deps: CliDeps }): Moved[] {
   return entries;
 }
 
+/** Writes one history line; a failure is a warning (stderr plus `warnings`), never the outcome. */
+function historyWrite(ctx: Context, profile: InstanceProfile, line: () => Parameters<typeof appendHistory>[1], warnings?: string[]): string | undefined {
+  try {
+    return appendHistory(profile.name, line(), ctx.home, ctx.deps.now());
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    const warning = `history not written: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`;
+    warnings?.push(warning);
+    write(ctx.io.stderr, `ai-4-snow: warning: ${warning}\n`);
+    return undefined;
+  }
+}
+
+/** Runs the protected guard; a refusal is recorded as a blocked history line, then rethrown. */
+function guardAndRecord(ctx: Context, profile: InstanceProfile, command: HistoryCommand, action: string, flags: Record<string, unknown>): void {
+  try {
+    guardProtected(ctx, profile, action);
+  } catch (error) {
+    if (error instanceof ProtectedError && !ctx.values["no-history"]) {
+      historyWrite(ctx, profile, () => ({
+        v: 2,
+        kind: "blocked",
+        id: newRunId(),
+        at: new Date(ctx.deps.now()).toISOString(),
+        command,
+        instance: profile.name,
+        decision: "blocked",
+        failure: error.failure,
+        message: error.message,
+        flags,
+      }));
+    }
+    throw error;
+  }
+}
+
+function startedLine(ctx: Context, profile: InstanceProfile, command: HistoryCommand, id: string, flags: Record<string, unknown>, script?: string): Parameters<typeof appendHistory>[1] {
+  return {
+    v: 2,
+    kind: "started",
+    id,
+    at: new Date(ctx.deps.now()).toISOString(),
+    command,
+    instance: profile.name,
+    host: new URL(profile.baseUrl).host,
+    user: profile.user,
+    cliVersion: packageVersion(),
+    flags,
+    reason: null,
+    ticket: null,
+    ...(script !== undefined ? { scriptSha256: sha256(script), script } : {}),
+  };
+}
+
 const COMMANDS: readonly Command[] = [
   {
     name: "migrate",
@@ -545,8 +604,20 @@ const COMMANDS: readonly Command[] = [
     options: ["instance", "allow-protected", "retry-auth"],
     handler: async (ctx) => {
       const profile = selectInstance(ctx);
-      guardProtected(ctx, profile, "the read-only metadata scan may run on");
+      const flags = { allowProtected: Boolean(ctx.values["allow-protected"]) };
+      guardAndRecord(ctx, profile, "discover", "the read-only metadata scan may run on", flags);
+      const id = newRunId();
+      const started = Date.now();
+      historyWrite(ctx, profile, () => startedLine(ctx, profile, "discover", id, flags));
       const result = await buildKnowledge(ctx, profile);
+      historyWrite(ctx, profile, () => ({
+        v: 2,
+        kind: "finished",
+        id,
+        at: new Date(ctx.deps.now()).toISOString(),
+        outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran: result.ok ? "yes" : "no" },
+        durationMs: Date.now() - started,
+      }));
       print(ctx, { v: 1, command: "discover", instance: profile.name, ...result, host: new URL(profile.baseUrl).host });
       return outcome(ctx, result);
     },
@@ -590,6 +661,47 @@ const COMMANDS: readonly Command[] = [
     },
   },
   {
+    name: "history",
+    usage: "history list | history show <id> | history purge [--before <date>]  [-i name]",
+    summary: "The local audit trail of runs and discovers on an instance (JSON)",
+    maxArgs: 2,
+    options: ["instance", "limit", "before"],
+    handler: (ctx) => {
+      const [sub, arg] = ctx.args;
+      const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
+      if (sub === "list" && !arg) {
+        const limit = ctx.values.limit === undefined ? 20 : Number(ctx.values.limit);
+        if (!Number.isInteger(limit) || limit < 1) throw new UsageError("--limit must be a positive whole number");
+        const records = readHistory(name, ctx.home);
+        const entries = records
+          .slice(-limit)
+          .reverse()
+          .map(({ started: _s, finished: _f, blocked: _b, legacy: _l, ...summary }) => summary);
+        print(ctx, { v: 1, command: "history list", ok: true, instance: name, total: records.length, entries });
+        return EXIT.ok;
+      }
+      if (sub === "show" && arg) {
+        const record = readHistory(name, ctx.home).find((r) => r.id === arg);
+        if (!record) throw new InputError(`no history entry "${arg}" for "${name}"`, `ai-4-snow history list -i ${name}`);
+        print(ctx, { v: 1, command: "history show", ok: true, instance: name, entry: record });
+        return EXIT.ok;
+      }
+      if (sub === "purge" && !arg) {
+        // A human setup command (R-02): never run by an agent.
+        if (!ctx.io.stdinIsTTY) throw new UsageError("history purge is for a person at a terminal; it does not run from scripts or agents");
+        let before: number | undefined;
+        if (ctx.values.before !== undefined) {
+          before = Date.parse(ctx.values.before);
+          if (Number.isNaN(before)) throw new UsageError(`--before must be a date, e.g. 2026-01-31: "${ctx.values.before}"`);
+        }
+        const { removed, kept } = purgeHistory(name, ctx.home, before);
+        print(ctx, { v: 1, command: "history purge", ok: true, instance: name, removed, kept });
+        return EXIT.ok;
+      }
+      throw new UsageError("usage: history list | history show <id> | history purge [--before <date>]  [-i name]");
+    },
+  },
+  {
     name: "run",
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
@@ -601,7 +713,14 @@ const COMMANDS: readonly Command[] = [
         throw new UsageError("scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
       }
       const profile = selectInstance(ctx);
-      guardProtected(ctx, profile, "this read-only script may run on");
+      const flags = {
+        rollback: Boolean(values.rollback),
+        raw: Boolean(values.raw),
+        scope: values.scope ?? "global",
+        allowProtected: Boolean(values["allow-protected"]),
+        ...(values.timeout ? { timeout: values.timeout } : {}),
+      };
+      guardAndRecord(ctx, profile, "run", "this read-only script may run on", flags);
       const timeoutSec = values.timeout ? Number(values.timeout) : DEFAULT_TIMEOUT_MS / 1000;
       if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
         throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
@@ -616,6 +735,10 @@ const COMMANDS: readonly Command[] = [
       };
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);
+      // Write-ahead: the started line exists before anything is sent (SEC-R-05).
+      const runId = newRunId();
+      const historyWarnings: string[] = [];
+      const historyFile = values["no-history"] ? undefined : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
       const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
       const output: RunOutput = {
         v: 1,
@@ -628,9 +751,30 @@ const COMMANDS: readonly Command[] = [
       const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
       if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
-      if (!values["no-history"]) {
+      if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
+      if (!values["no-history"] && historyFile) {
         afterRun(ctx, output, "history not written", () => {
-          output.historyFile = recordRun(script, options, result, ctx.home, new Date(ctx.deps.now()));
+          output.historyFile = appendHistory(
+            profile.name,
+            {
+              v: 2,
+              kind: "finished",
+              id: runId,
+              at: new Date(ctx.deps.now()).toISOString(),
+              outcome: {
+                ok: result.ok,
+                ...(result.failure ? { failure: result.failure } : {}),
+                ran: result.ran,
+                ...(result.cancel ? { cancel: result.cancel } : {}),
+                ...(result.message ? { message: result.message } : {}),
+              },
+              result: recordResult(output.returned, result.result, { env: ctx.deps.env, protected: profile.protected }),
+              durationMs: result.durationMs,
+              ...(result.historyId ? { historyId: result.historyId } : {}),
+            },
+            ctx.home,
+            ctx.deps.now(),
+          );
         });
       }
       printRun(ctx, output, stdoutLimit);
@@ -692,7 +836,8 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  if (name === "kb" && ["status", "table", "search"].includes(args[0] ?? "")) called.command = `kb ${args[0]}`;
+  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search"], history: ["list", "show", "purge"] };
+  if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = `${name} ${args[0]}`;
   if (command.name !== "migrate") {
     const legacy = legacyEntries({ deps });
     if (legacy.length) {

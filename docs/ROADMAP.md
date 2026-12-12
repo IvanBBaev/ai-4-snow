@@ -134,7 +134,7 @@ How the table works:
 | B-309 | Synthetic snapshot and benchmark | W3 | B-107 | done 8b86f83 | [spec](BACKLOG.md#b-309--synthetic-snapshot-and-benchmark) |
 | B-310 | `kb find`, `kb field` and trimmed `kb table` | W3 | B-302, B-309 | done b5bf721 | [spec](BACKLOG.md#b-310--kb-find-kb-field-and-trimmed-kb-table) |
 | B-311 | Dictionary overrides | W3 | B-308 | todo | [spec](BACKLOG.md#b-311--dictionary-overrides) |
-| B-312 | Live identity and staleness marker | W3 | B-217, B-305 | todo | [spec](BACKLOG.md#b-312--live-identity-and-staleness-marker) |
+| B-312 | Live identity and staleness marker | W3 | B-217, B-305 | done 0ebae2b | [spec](BACKLOG.md#b-312--live-identity-and-staleness-marker) |
 | B-313 | Knowledge access layer | W3 | B-308 | todo | [spec](BACKLOG.md#b-313--knowledge-access-layer) |
 | B-314 | Encoded-query parser | W3 | — | done 7098889 | [spec](BACKLOG.md#b-314--encoded-query-parser) |
 | B-315 | Knowledge-backed rules and schema preflight | W3 | B-313, B-314, B-210, B-302 | todo | [spec](BACKLOG.md#b-315--knowledge-backed-rules-and-schema-preflight) |

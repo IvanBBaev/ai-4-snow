@@ -206,7 +206,7 @@ test("the real bin ignores EPIPE and maps escaped errors to 70", async () => {
   assert.deepEqual(JSON.parse(crashed.stdout.trim().split("\n").at(-1)), { v: 1, command: "cli", ok: false, failure: "internal", message: "escaped" });
 });
 
-test("README and SKILL list exactly the codes of EXIT", () => {
+test("README and SKILL list exactly the codes of EXIT; exit 1 has its own row for a failed write (B-255)", () => {
   const codes = (file, header) => {
     const lines = readFileSync(path.join(root, file), "utf8").split("\n");
     const start = lines.findIndex((line) => line.startsWith(header));
@@ -215,9 +215,12 @@ test("README and SKILL list exactly the codes of EXIT", () => {
     for (const line of lines.slice(start + 2)) {
       const match = line.match(/^\| (\d+) \|/);
       if (!match) break;
-      rows.push(Number(match[1]));
+      rows.push([Number(match[1]), line]);
     }
-    return rows.sort((a, b) => a - b);
+    const ones = rows.filter(([code]) => code === EXIT.script).map(([, line]) => line);
+    assert.equal(ones.length, 2, `${file}: one exit-1 row for a failed write`);
+    assert.match(ones[1], /writesMayHaveCommitted/, file);
+    return [...new Set(rows.map(([code]) => code))].sort((a, b) => a - b);
   };
   const expected = Object.values(EXIT).sort((a, b) => a - b);
   assert.deepEqual(codes("README.md", "| Exit | Meaning |"), expected);

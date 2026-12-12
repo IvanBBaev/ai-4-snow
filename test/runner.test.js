@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { causeCodes, probe, runScript } from "../build/runner.js";
-import { fakeFetch, nonceOf, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { fakeFetch, nonceOf, platformLine, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 
 const profile = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
 const FORM =
@@ -89,6 +89,48 @@ test("extra genuine markers are ignored with a warning", async () => {
   assert.equal(result.result, 2);
   assert.deepEqual(result.logs, []);
   assert.match(result.warnings?.[0] ?? "", /1 extra result\/error marker/);
+});
+
+// B-255 (I1-PLAT-01): once the wrapper reported (any marker of the run), a line the platform wrote
+// itself, such as a business rule's Evaluator: error, never decides the outcome; it does only when
+// no marker came back (an exception that escaped the wrapper, a compile error).
+const NOISE = 'Evaluator: com.glide.script.RhinoEcmaError: Cannot read property "x" from undefined';
+const COMPILE = "Script compilation error: missing ; before statement (null.null.script; line 1)";
+const NOISE_TABLE = [
+  // [case, printed lines, ok, platformLog, platformError, error]
+  ["a result", (m) => [platformLine(NOISE), `${m.result}{"inserted":"abc"}`], true, [NOISE], undefined, undefined],
+  ["only the meta marker (no return value)", (m) => [platformLine(NOISE), `${m.meta}{"capture":{}}`], true, [NOISE], undefined, undefined],
+  ["a capped result", (m) => [`${m.capped}{"truncated":true,"chars":9,"shape":"string"}`, platformLine(NOISE)], true, [NOISE], undefined, undefined],
+  ["a compile-error line after a result", (m) => [`${m.result}1`, platformLine(COMPILE)], true, [COMPILE], undefined, undefined],
+  ["a thrown error", (m) => [platformLine(NOISE), `${m.error}{"message":"boom","line":3}`], false, [NOISE], undefined, { message: "boom", line: 3 }],
+  ["no marker: an escaped exception", () => ["before", platformLine(NOISE)], false, undefined, NOISE, undefined],
+  [
+    "no marker: a compile error",
+    () => [platformLine(COMPILE), platformLine("return 1;")],
+    false,
+    undefined,
+    undefined,
+    { kind: "compile", message: COMPILE, line: 1, source: ["return 1;"] },
+  ],
+];
+
+for (const [label, lines, ok, platformLog, platformError, error] of NOISE_TABLE) {
+  test(`platform noise with ${label}: ok ${ok}`, async () => {
+    const result = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(scriptOutput(lines))).fetchImpl });
+    assert.deepEqual([result.ok, result.failure, result.ran], [ok, ok ? undefined : "script", "yes"]);
+    assert.deepEqual([result.platformLog, result.platformError, result.error], [platformLog, platformError, error]);
+    if (platformLog) assert.ok(!result.logs.some((line) => platformLog.includes(line)), "a platformLog line is not repeated in logs");
+    const warned = (result.warnings ?? []).some((warning) => /^platformLog: 1 platform error line\(s\) came back .*did not decide the outcome/.test(warning));
+    assert.equal(warned, Boolean(platformLog));
+  });
+}
+
+test("a rollback link in the status header counts only for a run that asked for rollback recording (B-255)", async () => {
+  const id = "2".repeat(32);
+  const post = scriptOutput((m) => [`${m.result}1`], { header: `<hr/><a href="sys_rollback_context.do?sys_id=${id}">rollback</a>` });
+  const asked = await runScript(profile, "return 1;", { rollback: true, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
+  const notAsked = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
+  assert.deepEqual([asked.rollbackContext, notAsked.rollbackContext], [id, undefined]);
 });
 
 test("the run returns the live identity of the meta marker next to the build (B-312)", async () => {

@@ -173,7 +173,13 @@ The script runs inside a function: `return` a JSON-serialisable value to get it 
 `result`; `gs.print` output comes back in `logs`; a thrown error comes back as `error`
 with its line number. The wrapper's result and error markers carry a random nonce per run, so
 printed text (instance data, business-rule output) can never forge `result` or `error`;
-anomalies such as extra markers come back in `warnings`.
+anomalies such as extra markers come back in `warnings`. Once a marker of the run came back,
+the wrapper decides the outcome: an error line the platform writes itself (for example a
+business rule's `Evaluator: …` during the script's insert) comes back in `platformLog`
+(redacted like `logs`) with a warning, and never fails the run. Only when no marker came back
+(a compile error, a Java exception that escaped the wrapper, `--raw`) does the platform's line
+decide: `error.kind: "compile"` or `platformError`, exit 1. Which lines the platform writes
+there is provisional until B-219 checks it on live instances.
 
 The wrapper (v2, ES5, global scope) adds a one-line prelude on the script's first line, so
 line numbers stay those of the script. It defines `A4S` (a reserved name; parameters reach the
@@ -248,7 +254,8 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | Exit | Meaning |
 |---|---|
 | 0 | ok |
-| 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1 |
+| 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1: fix the script |
+| 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
 | 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
@@ -257,7 +264,9 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 
 Every failing exit prints one JSON document on stdout,
 `{"v":1,"command":…,"ok":false,"failure":…,"message":…,"hint":…}` (or the run result
-for exits 1 and 2), and one line on stderr.
+for exits 1 and 2), and one line on stderr. When the run result is spilled to a file (see
+[Large results](#large-results-and-compile-errors)), the summary on stdout keeps `next`,
+`writesMayHaveCommitted` and `rollbackContext`.
 
 ## Analyzer gate
 
@@ -302,7 +311,9 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   `documentkey`) is blocked (`PERF-HUGE-TABLE`). Add the window; only `--allow-heavy` sends the
   full scan (as a warning). `--force` and suppression comments do not.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
-  given; the output carries `rollbackContext` when the page exposes it. Rollback does **not**
+  given; the output carries `rollbackContext` when the run asked for rollback recording and the
+  page's own status header (above the output) links one. The execution history link (`historyId`)
+  is read there too; a link in the script's output never counts. Rollback does **not**
   undo outbound calls (REST/SOAP, e-mails sent), events and the work they trigger, flows and
   other asynchronous work in other transactions, or schema side effects (tables, fields,
   indexes).

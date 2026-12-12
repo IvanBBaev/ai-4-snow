@@ -10,18 +10,51 @@ export const PRINT_PREFIX = "*** Script: ";
 
 const COMPLETION_MARKER = /Script completed in scope ([^:<]+):/;
 const PLATFORM_ERROR = /^(Script compilation error|Script execution error|Evaluator:)/;
+const HISTORY_LINK = /sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i;
+const ROLLBACK_LINK = /sys_rollback_context\.do\?sys_id=([0-9a-f]{32})/i;
 
 export interface PageOutput {
   /** Plain-text output, one printed line per line. */
   output: string;
   /** Scope the platform evaluated the script in, e.g. "global". */
   scope: string;
-  /** sys_id of the sys_script_execution_history row, when the page links one. */
+  /** sys_id of the sys_script_execution_history row, when the page's status header links one. */
   historyId: string;
-  /** sys_rollback_context of a run with rollback recording, when the page links it. */
+  /** sys_rollback_context the page's status header links, if any; whether the run asked for it is the runner's check. */
   rollbackContext?: string;
-  /** First compilation / execution error line reported by the platform. */
+  /**
+   * First compilation / execution error line reported by the platform. The runner lets it decide
+   * the outcome only when no wrapper marker came back (B-255).
+   */
   platformError?: string;
+}
+
+/**
+ * The platform's status header: its own markup after the "Script completed in scope …" line
+ * and before the first <pre>, where the output starts. The platform writes its links there,
+ * with the completion line and ahead of the output: the execution history and recovery link,
+ * and a rollback link (unverified). What the script printed (instance data, a business rule's
+ * output) sits inside the <pre> blocks and cannot leave them, since the platform escapes "<";
+ * it may quote such a link, so links are read only from this header, the first one in it
+ * being the platform's (B-255). "" when no completion line precedes the output, and when the
+ * page has no <pre> at all: without it, nothing bounds the header, and every recorded page has
+ * one. Layout provisional: verify with B-219.
+ */
+function statusHeader(html: string): string {
+  const output = html.search(/<pre\b/i);
+  if (output === -1) return "";
+  const before = html.slice(0, output);
+  const completed = COMPLETION_MARKER.exec(before);
+  return completed ? before.slice(completed.index + completed[0].length) : "";
+}
+
+/**
+ * A line the platform wrote itself that reports an error (`Evaluator: …`, `Script compilation
+ * error …`): not printed by a script, so it has no print prefix. Which lines reach the page (a
+ * business rule's errors, for example) is provisional: verify with B-219.
+ */
+export function isPlatformErrorLine(line: string): boolean {
+  return !line.startsWith(PRINT_PREFIX) && PLATFORM_ERROR.test(line);
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -91,18 +124,20 @@ export function parseScriptResponse(html: string): PageOutput | null {
   const pre = html.match(/<pre\b[^>]*>([\s\S]*?)<\/pre>/i);
   // Trim only ASCII whitespace: a trailing U+00A0 is data.
   const output = pre?.[1] ? decodeHtmlEntities(pre[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).replace(/[ \t\r\n]+$/, "") : "";
+  const header = statusHeader(html);
   const result: PageOutput = {
     output,
     scope: completed[1].trim(),
-    historyId: html.match(/sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i)?.[1] ?? "",
+    historyId: header.match(HISTORY_LINK)?.[1] ?? "",
   };
   // verify with B-219: the link the page shows when rollback recording is on.
-  const rollbackContext = rollbackContextOf(html);
+  const rollbackContext = header.match(ROLLBACK_LINK)?.[1];
   if (rollbackContext) result.rollbackContext = rollbackContext;
   // A printed line ("*** Script: Evaluator: ...") is script output, not a platform error.
   // verify: gs.print newline rendering (B-219). A gs.print of "a\nEvaluator: x" may still
-  // render its second line without the print prefix.
-  const failure = output.split("\n").find((line) => !line.startsWith(PRINT_PREFIX) && PLATFORM_ERROR.test(line));
+  // render its second line without the print prefix; once a wrapper marker was read, such a
+  // line no longer decides the outcome (runner, B-255).
+  const failure = output.split("\n").find(isPlatformErrorLine);
   if (failure) result.platformError = failure;
   return result;
 }
@@ -260,9 +295,4 @@ export function pageExcerpt(html: string, max = EXCERPT_LENGTH): string {
     .trim();
   const chars = Array.from(text);
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
-}
-
-/** The rollback context the page links after a run with rollback recording (unverified, B-219). */
-export function rollbackContextOf(html: string): string | undefined {
-  return html.match(/sys_rollback_context\.do\?sys_id=([0-9a-f]{32})/i)?.[1];
 }

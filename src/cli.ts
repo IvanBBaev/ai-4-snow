@@ -732,7 +732,19 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
 }
 
 /** Run fields whose text comes from the instance (B-214). */
-const RUN_UNTRUSTED = ["result", "error", "platformError", "platformMessages", "logs", "domain"] as const;
+const RUN_UNTRUSTED = ["result", "error", "platformError", "platformLog", "platformMessages", "logs", "domain"] as const;
+
+/**
+ * B-255: what to do after a run in write mode failed (exit 1). Its writes before the failure
+ * stay committed (a background script has no transaction), so running it again repeats them.
+ * `rollbackContext` is the runner's: set only for a run that asked for rollback recording.
+ */
+function writeFailureNext(rollbackContext: string | undefined, recorded: boolean): string {
+  const check = rollbackContext
+    ? `Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${rollbackContext})`
+    : `Check their effects with a read-only script (${recorded ? "the page named no rollback context for this run" : "no rollback context was recorded"})`;
+  return `Do not re-run this script: its writes before the failure may have committed. ${check}; then fix the script and run it only on the remaining rows.`;
+}
 
 const DEFAULT_MAX_STDOUT = 16_384;
 const MIN_MAX_STDOUT = 1_024;
@@ -811,6 +823,9 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ok: output.ok,
     ...(output.failure ? { failure: output.failure } : {}),
     ...(output.message ? { message: output.message } : {}),
+    // A failed write's instruction never stays behind in the file (B-255).
+    ...(output.next ? { next: output.next } : {}),
+    ...(output.writesMayHaveCommitted ? { writesMayHaveCommitted: true as const } : {}),
     instance: output.instance,
     ran: output.ran,
     returned: output.returned,
@@ -827,6 +842,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.domain ? { domain: output.domain } : {}),
     ...(output.capture ? { capture: output.capture } : {}),
     ...(output.kb ? { kb: output.kb } : {}),
+    ...(output.rollbackContext ? { rollbackContext: output.rollbackContext } : {}),
     durationMs: output.durationMs,
     ...(output.host ? { host: output.host } : {}),
   };
@@ -1858,11 +1874,14 @@ const COMMANDS: readonly Command[] = [
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
       const returned = result.result !== undefined;
-      const redacted = redactRun({ returned, result: result.result, logs: result.logs });
+      const redacted = redactRun({ returned, result: result.result, logs: result.logs, platformLog: result.platformLog });
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const runMeta = kb ? kb.meta : readMeta(profile.name, ctx.home);
       const domain = runDomain(ctx, profile.name, kb, runMeta, result);
       const { capped, ...answer } = result;
+      // B-255: a failed run in write mode (--write, or the analyzer found a W/X write) may have
+      // committed writes before it failed; it must never be re-run as it is.
+      const writeFailed = result.failure === "script" && (policyFlags.write || verdict.mode === "write");
       const output: RunOutput = {
         v: 1,
         command: "run",
@@ -1870,7 +1889,13 @@ const COMMANDS: readonly Command[] = [
         ...(capped ? { resultCapped: { ...capped, limit: resultLimit } } : {}),
         ...(showSecrets
           ? {}
-          : { ...(returned ? { result: redacted.result } : {}), logs: redacted.logs, ...(redacted.redactions ? { redactions: redacted.redactions } : {}) }),
+          : {
+              ...(returned ? { result: redacted.result } : {}),
+              logs: redacted.logs,
+              ...(redacted.platformLog ? { platformLog: redacted.platformLog } : {}),
+              ...(redacted.redactions ? { redactions: redacted.redactions } : {}),
+            }),
+        ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(result.rollbackContext, rollback) } : {}),
         ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),

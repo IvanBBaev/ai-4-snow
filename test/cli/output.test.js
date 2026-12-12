@@ -112,6 +112,12 @@ test("the schemas are strict: an unknown field or a missing v fails validation",
     false,
     "result without returned",
   );
+  // B-255: writesMayHaveCommitted only on a failed script run, always with its next.
+  const failedWrite = { v: 1, command: "run", ok: false, failure: "script", instance: "d", ran: "yes", returned: false, logs: [], durationMs: 1 };
+  assert.equal(SCHEMAS.run({ ...failedWrite, writesMayHaveCommitted: true, next: "Do not re-run this script" }), true);
+  assert.equal(SCHEMAS.run({ ...failedWrite, writesMayHaveCommitted: true }), false, "without next");
+  assert.equal(SCHEMAS.run({ ...failedWrite, failure: "unknown", ran: "unknown", writesMayHaveCommitted: true, next: "x" }), false, "on exit 4");
+  assert.equal(SCHEMAS.run({ ...failedWrite, writesMayHaveCommitted: false, next: "x" }), false, "only true");
 });
 
 // B-613 (SAN-20, R-19): the instance-side result cap.

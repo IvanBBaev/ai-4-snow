@@ -781,6 +781,51 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   link points; refusing is the predictable choice, and the hint says how to install by hand.
 - **Source:** B-254; I2-SEC-03, I2-ENG-03.
 
+### B-255 — The wrapper's marker decides the outcome; a failed write is never re-run
+- **Status:** in effect; which lines the platform writes to the page, and the layout of its
+  status header, are provisional until B-219
+- **Decision:**
+  - Outcome: once any marker of the run came back (result, error, capped result or meta; the
+    meta marker alone means the script returned nothing), the marker decides `ok` and the exit
+    code. Error lines the platform writes itself, without the print prefix (`Evaluator:`,
+    `Script compilation error`, `Script execution error`), then go to `platformLog` instead of
+    `logs`, redacted like `logs`, with a warning, and never set `failure`. Only without a marker
+    (a compile error, a Java exception that escaped the wrapper, `--raw`) does the first such
+    line decide, as `error.kind: "compile"` or `platformError`. Other unprefixed lines (such as
+    the continuation lines of a multi-line `gs.print`) stay in `logs`. Discover pages and
+    `probe --capabilities` share the runner, so they follow the same rule.
+  - Failed writes, an additive amendment of R-01 (exit 1 keeps its code and
+    `failure: "script"`): a run in write mode (`--write`, or the analyzer's `mode: "write"`: any
+    W or X finding, so an `--allow`ed tier-X operation or secret read counts too) that exits 1
+    carries `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and the
+    `next` "Do not re-run this script: its writes before the failure may have committed. Check
+    their effects with a read-only script, or ask the user to roll the run back
+    (rollbackContext <id>); then fix the script and run it only on the remaining rows." Without
+    a context it says instead that no rollback context was recorded (`--no-rollback`), or that
+    the page named none for this run. It holds for every exit 1 in write mode, compile errors
+    and the `A4S_SCHEMA` pre-check included: the page alone cannot prove that nothing ran (once
+    an exception escaped the wrapper, a business rule's line can look like a compile error), and
+    checking first costs one read. The schema ties `writesMayHaveCommitted` to `ok: false`,
+    `failure: "script"`, `ran: "yes"` and a `next`; a spilled summary keeps `next`,
+    `writesMayHaveCommitted` and `rollbackContext`. The history stores nothing new.
+  - Links the CLI trusts: `historyId` and `rollbackContext` are read only from the page's
+    status header, the platform's own markup between its "Script completed in scope …" line and
+    the first `<pre>`, where the output starts; the first link there is the platform's, written
+    with the completion line and ahead of the output. Printed text (record values, a business
+    rule's output) stays inside the `<pre>` blocks, which the platform's escaping of `<` keeps
+    it from leaving, so a link it quotes is never read, also when the real one is missing. A
+    rollback link counts only when the run asked for rollback recording (`--write` without
+    `--no-rollback`, or `--rollback`). The header layout is provisional until B-219.
+- **Reason:** I1-PLAT-01: an `Evaluator:` line from a business rule made a completed write
+  `ok: false` (exit 1), and the SKILL's "fix the script; max 3 runs" then invited duplicate
+  inserts. I2-DEV-04 (OQ2-6): a background script has no transaction, so a data fix that
+  throws at row N has committed the rows before it; agents follow a machine-readable flag with
+  a `next` more reliably than prose, and new fields on exit 1 break no caller. Since `next` is
+  followed as an instruction, a rollback link quoted in record text must never reach it (the
+  independent review of B-255).
+- **Source:** B-255; I1-PLAT-01, I2-DEV-04, OQ2-6, R-01 (amended additively), OD-23 (suspect
+  results stay a separate item).
+
 ---
 
 ## Owner decisions

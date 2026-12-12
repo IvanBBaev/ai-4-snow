@@ -93,6 +93,14 @@ export { causeCodes } from "./net-errors.js";
 export const NOT_RUN = "the script did not run";
 export const MAY_HAVE_RUN = "the script may have run (partially); check its effects before re-running a write";
 
+/** The warning that goes with `platformLog` (B-255). */
+function platformLogWarning(lines: number): string {
+  return (
+    `platformLog: ${lines} platform error line(s) came back that the script did not print (e.g. from a business rule it triggered); ` +
+    "they did not decide the outcome. Check what the script read or wrote before relying on it"
+  );
+}
+
 export interface ExecOptions {
   /** "global" or the sys_id of an application scope. */
   scope?: string;
@@ -154,7 +162,10 @@ export interface ExecResult extends FailureDetail {
   /** The result was longer than the cap and stayed on the instance (B-613). */
   capped?: CappedResult;
   error?: ScriptError;
+  /** The platform's error line; the failure only when no wrapper marker came back (B-255). */
   platformError?: string;
+  /** With a wrapper marker: the platform's own error lines (e.g. a business rule's); never the outcome (B-255). */
+  platformLog?: string[];
   logs: string[];
   /** Anomalies in the output, e.g. ignored extra markers. */
   warnings?: string[];
@@ -167,7 +178,10 @@ export interface ExecResult extends FailureDetail {
   /** Current update set and application after the run (wrapper meta marker). */
   capture?: CaptureContext;
   historyId?: string;
-  /** sys_rollback_context of a run with rollback recording, when the page links it (B-219). */
+  /**
+   * sys_rollback_context of this run: only when it asked for rollback recording and the page's
+   * status header links one, never from the script's output (B-255; the link: verify with B-219).
+   */
   rollbackContext?: string;
 }
 
@@ -292,18 +306,25 @@ async function postScript(session: UiSession, tracker: Tracker, csrfToken: strin
       logs: [],
     };
   }
-  const compile = page.platformError ? compileError(page.platformError) : undefined;
-  const parsed = parseOutput(page.output, nonce, { printedOnly: Boolean(compile) });
-  if (compile && page.platformError) {
+  const compiled = page.platformError ? compileError(page.platformError) : undefined;
+  const parsed = parseOutput(page.output, nonce, { printedOnly: Boolean(compiled) });
+  // B-255 (I1-PLAT-01): once a wrapper marker was read, the wrapper decided the outcome, and a
+  // platform line (a business rule's Evaluator: error) only goes to platformLog. The platform's
+  // error line is the failure only when no marker came back: a compile error, an exception that
+  // escaped the wrapper, or --raw.
+  const fromPlatform = parsed.marked ? undefined : page.platformError;
+  const compile = fromPlatform ? compiled : undefined;
+  if (compile && fromPlatform) {
     // A compile error replaces the platform's echo of the whole script with the lines around it.
     parsed.error = {
       kind: "compile",
-      message: page.platformError,
+      message: fromPlatform,
       ...(compile.line !== undefined ? { line: compile.line, source: sourceAround(script, compile.line) } : {}),
     };
   }
-  const platformError = compile ? undefined : page.platformError;
+  const platformError = compile ? undefined : fromPlatform;
   const failed = Boolean(parsed.error || platformError);
+  const warnings = parsed.platformLog ? [...(parsed.warnings ?? []), platformLogWarning(parsed.platformLog.length)] : parsed.warnings;
   return {
     ok: !failed,
     ...(failed ? { failure: "script" as const } : {}),
@@ -313,14 +334,16 @@ async function postScript(session: UiSession, tracker: Tracker, csrfToken: strin
     ...(parsed.capped ? { capped: parsed.capped } : {}),
     ...(parsed.error ? { error: parsed.error } : {}),
     ...(platformError ? { platformError } : {}),
+    ...(parsed.platformLog ? { platformLog: parsed.platformLog } : {}),
     ...(parsed.platformMessages ? { platformMessages: parsed.platformMessages } : {}),
     logs: parsed.logs,
-    ...(parsed.warnings ? { warnings: parsed.warnings } : {}),
+    ...(warnings ? { warnings } : {}),
     ...(parsed.build ? { build: parsed.build } : {}),
     ...(parsed.live ? { live: parsed.live } : {}),
     ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...(page.historyId ? { historyId: page.historyId } : {}),
-    ...(page.rollbackContext ? { rollbackContext: page.rollbackContext } : {}),
+    // A rollback link counts only for a run that asked for rollback recording (B-255).
+    ...(page.rollbackContext && options.rollback ? { rollbackContext: page.rollbackContext } : {}),
   };
 }
 

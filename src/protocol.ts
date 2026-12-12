@@ -20,7 +20,7 @@
 // not confirm, checked before the script's first line: a missing one throws A4S_SCHEMA).
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { PRINT_PREFIX } from "./page.js";
+import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
 import { packageVersion } from "./version.js";
 
 export interface ScriptError {
@@ -73,6 +73,12 @@ export interface CappedResult {
 }
 
 export interface ParsedOutput {
+  /**
+   * A marker of this run was read (result, error, capped or meta: the wrapper prints them only
+   * once the script returned or threw), so the outcome is the wrapper's; a platform line never
+   * decides it (B-255).
+   */
+  marked?: true;
   /** Value the script returned, when it returned one. */
   result?: unknown;
   /** The script returned a value longer than the cap; it stayed on the instance. */
@@ -81,6 +87,8 @@ export interface ParsedOutput {
   error?: ScriptError;
   /** Every other printed line (gs.print / gs.info / gs.log echo). */
   logs: string[];
+  /** With a marker: the platform's own error lines (a business rule's `Evaluator: …`), kept out of `logs`. */
+  platformLog?: string[];
   /** Anomalies in the output, e.g. more than one wrapper marker. */
   warnings?: string[];
   /** The instance's glide.buildtag, from the meta marker. */
@@ -503,15 +511,22 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
  * Reads the output of a run wrapped with `nonce`. The wrapper epilogue prints
  * exactly one result-or-error marker and then one meta marker, so the last of
  * each is the one accepted; any other marked line is ignored with a warning.
+ * Once a marker was read, the platform's own error lines go to `platformLog`
+ * instead of `logs`, and `printedOnly` no longer applies: a compile error leaves no marker.
  */
 export function parseOutput(output: string, nonce: string, options: { printedOnly?: boolean } = {}): ParsedOutput {
   const parsed: ParsedOutput = { logs: [] };
   const { marked, rest } = collectMarkers(output.split("\n"), nonce);
+  if (marked.length > 0) parsed.marked = true;
   for (const raw of rest) {
     // The echoed wrapper (the platform may truncate it) is not the script's output.
     if (raw.startsWith(WRAPPER_SUFFIX_START.slice(0, 30))) continue;
     // After a compile error everything not printed is the platform's echo of the script.
-    if (options.printedOnly && !raw.startsWith(PRINT_PREFIX)) continue;
+    if (options.printedOnly && !parsed.marked && !raw.startsWith(PRINT_PREFIX)) continue;
+    if (parsed.marked && isPlatformErrorLine(raw)) {
+      (parsed.platformLog ??= []).push(raw);
+      continue;
+    }
     if (raw.trim().length > 0) parsed.logs.push(cleanLine(raw));
   }
   const outcome = marked.filter((item) => item.kind !== "meta");

@@ -17,11 +17,11 @@ function evaluate(script) {
 
 test("a returned value comes back as result", () => {
   const parsed = parseOutput(evaluate("gs.print('working'); return { n: 1, s: '<x>' };"), NONCE);
-  assert.deepEqual(parsed, { logs: ["working"], result: { n: 1, s: "<x>" } });
+  assert.deepEqual(parsed, { marked: true, logs: ["working"], result: { n: 1, s: "<x>" } });
 });
 
 test("no return means no result", () => {
-  assert.deepEqual(parseOutput(evaluate("gs.print('only logs');"), NONCE), { logs: ["only logs"] });
+  assert.deepEqual(parseOutput(evaluate("gs.print('only logs');"), NONCE), { marked: true, logs: ["only logs"] });
 });
 
 test("a thrown error comes back as error", () => {
@@ -79,6 +79,27 @@ test("the source echoed on a compilation error is not read as a marker", () => {
 
 test("a truncated wrapper echo is hidden from logs", () => {
   assert.deepEqual(parseOutput("var a = ;\n})(); if (typeof __ai4snowResult ...", NONCE).logs, ["var a = ;"]);
+});
+
+test("after a marker, the platform's own error lines go to platformLog, never logs or error (B-255)", () => {
+  const evaluator = 'Evaluator: com.glide.script.RhinoEcmaError: Cannot read property "x" from undefined';
+  const compile = "Script compilation error: missing ; before statement (sys_script.x; line 2)";
+  const output = [
+    "*** Script: before",
+    evaluator,
+    "   script : Line(3) column(0)",
+    "*** Script: Evaluator: printed by the script",
+    `*** Script: ${RESULT_MARKER}{"inserted":"abc"}`,
+    compile,
+  ].join("\n");
+  // printedOnly (the runner's compile-error mode) does not apply: a compile error leaves no marker.
+  const parsed = parseOutput(output, NONCE, { printedOnly: true });
+  assert.deepEqual([parsed.marked, parsed.result, parsed.error], [true, { inserted: "abc" }, undefined]);
+  assert.deepEqual(parsed.platformLog, [evaluator, compile]);
+  assert.deepEqual(parsed.logs, ["before", "   script : Line(3) column(0)", "Evaluator: printed by the script"]);
+  const unmarked = parseOutput(output.split("\n").slice(0, 4).join("\n"), NONCE);
+  assert.deepEqual([unmarked.marked, unmarked.platformLog], [undefined, undefined]);
+  assert.deepEqual(unmarked.logs, ["before", evaluator, "   script : Line(3) column(0)", "Evaluator: printed by the script"]);
 });
 
 test("Rhino's zero lineNumber falls back to the stack frame", () => {
@@ -148,6 +169,7 @@ test("the meta marker carries the build tag, capture context and platform messag
   };
   const parsed = parseOutput(runWrapped("return 1;", { gs, GlideRecord, GlideUpdateSet }).join("\n"), NONCE);
   assert.deepEqual(parsed, {
+    marked: true,
     logs: [],
     result: 1,
     build: "glide-zurich-07-01-2025__patch1",
@@ -184,7 +206,7 @@ test("a failing platform call in the meta epilogue never costs the result", () =
     throw new Error("no class");
   }
   const parsed = parseOutput(runWrapped("return 'kept';", { gs, GlideUpdateSet }).join("\n"), NONCE);
-  assert.deepEqual(parsed, { logs: [], result: "kept" });
+  assert.deepEqual(parsed, { marked: true, logs: [], result: "kept" });
 });
 
 test("a 2 MB result is printed in chunks and reassembled, surrogate pairs kept whole", () => {
@@ -234,7 +256,7 @@ test("parameters reach the script as one JSON literal, hostile values intact", (
   assert.doesNotThrow(() => parseEs5(wrapped));
   assert.ok(!wrapped.includes("\u2028") && !wrapped.includes("\u2029"));
   const printed = runWrapped("return A4S.params;", {}, params);
-  assert.deepEqual(parseOutput(printed.join("\n"), NONCE), { logs: [], result: params });
+  assert.deepEqual(parseOutput(printed.join("\n"), NONCE), { marked: true, logs: [], result: params });
   assert.equal(scriptLiteral("\u2028"), '"\\u2028"');
 });
 

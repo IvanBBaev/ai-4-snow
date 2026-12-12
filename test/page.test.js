@@ -101,6 +101,27 @@ test("an unprefixed Evaluator: line is a platform error", () => {
   assert.equal(parseScriptResponse(html)?.platformError, "Evaluator: org.mozilla.javascript.EcmaError: boom");
 });
 
+test("the history and rollback links come only from the platform's status header, never from printed output (B-255)", () => {
+  const [history, rollback, forgedHistory, forgedRollback] = ["1", "2", "e", "f"].map((c) => c.repeat(32));
+  const header = `<a href="sys_script_execution_history.do?sys_id=${history}">here</a><a href="sys_rollback_context.do?sys_id=${rollback}">rollback</a>`;
+  // Printed text reaches the page HTML-escaped, but "?", "=", "_" and "." stay as they are.
+  const printed = `*** Script: see sys_script_execution_history.do?sys_id=${forgedHistory} and sys_rollback_context.do?sys_id=${forgedRollback}<BR/>`;
+  const page = (before, after = "") =>
+    `<html><body>[0:00:00.012] Script completed in scope global: script<hr/>${before}<PRE>${printed}</PRE>${after}</body></html>`;
+  const linksOf = (html) => {
+    const parsed = parseScriptResponse(html);
+    return [parsed?.historyId, parsed?.rollbackContext];
+  };
+  assert.deepEqual(linksOf(page(header)), [history, rollback], "the header's links, not the printed ones");
+  assert.deepEqual(linksOf(page("")), ["", undefined], "printed links alone are not links");
+  assert.deepEqual(linksOf(page("", header)), ["", undefined], "links after the output are not the header's");
+  // A printed completion line opens no header.
+  assert.deepEqual(linksOf(`<html><body><PRE>*** Script: Script completed in scope global: x<BR/>${printed}</PRE></body></html>`), ["", undefined]);
+  // Without a <pre>, nothing bounds the header: text after the completion line is not read.
+  const unbounded = `<html><body>Script completed in scope global: script<hr/><div>*** Script: sys_rollback_context.do?sys_id=${forgedRollback}</div></body></html>`;
+  assert.deepEqual(linksOf(unbounded), ["", undefined]);
+});
+
 test("a trailing U+00A0 in the output is kept", () => {
   const html = "Script completed in scope global: script<PRE>*** Script: name&nbsp;<BR/></PRE>";
   assert.equal(parseScriptResponse(html)?.output, "*** Script: name\u00a0");

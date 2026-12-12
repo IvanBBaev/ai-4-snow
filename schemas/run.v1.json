@@ -128,7 +128,7 @@
     "redactions": {
       "type": "integer",
       "minimum": 1,
-      "description": "How many secrets were replaced by \"[REDACTED:secret]\" in result and logs (B-216): values under secret-looking keys (password, token, api_key, …) and credential-like values (PEM keys, Bearer/Basic credentials, JWTs). Absent when nothing was redacted. Only --allow DATA-SECRET-FIELD turns redaction off, for that run and never on a protected instance; history is always redacted."
+      "description": "How many secrets were replaced by \"[REDACTED:secret]\" in result, logs and platformLog (B-216): values under secret-looking keys (password, token, api_key, …) and credential-like values (PEM keys, Bearer/Basic credentials, JWTs). Absent when nothing was redacted. Only --allow DATA-SECRET-FIELD turns redaction off, for that run and never on a protected instance; history is always redacted."
     },
     "error": {
       "type": "object",
@@ -159,7 +159,15 @@
       "additionalProperties": false
     },
     "platformError": {
-      "type": "string"
+      "type": "string",
+      "description": "The platform's own error line (Evaluator:, Script execution error). It is the run's failure only when no wrapper marker came back: an exception that escaped the wrapper, or --raw. A compile error is reported as error.kind compile instead."
+    },
+    "platformLog": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "B-255: error lines the platform wrote itself (not printed by the script; e.g. a business rule's Evaluator: line), read after the wrapper reported the outcome. Never the run's outcome; a warning says to check what the script read or wrote. Secrets redacted as in logs. Which lines reach the page is provisional (B-219)."
     },
     "platformMessages": {
       "type": "object",
@@ -355,10 +363,15 @@
     },
     "next": {
       "type": "string",
-      "description": "One instruction: edit the script, or ask the user and rerun with the named flags."
+      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. With writesMayHaveCommitted: do not re-run; check the effects or have the user roll back, then run only on the remaining rows."
+    },
+    "writesMayHaveCommitted": {
+      "const": true,
+      "description": "B-255: the run was in write mode (--write, or the analyzer found a write or a tier-X operation) and failed with exit 1. A background script has no transaction, so writes before the failure may have committed: never re-run it as it is; follow next (rollbackContext names the rollback when this run recorded one)."
     },
     "rollbackContext": {
-      "type": "string"
+      "type": "string",
+      "description": "The sys_rollback_context of this run: only when it asked for rollback recording (--write unless --no-rollback, or --rollback) and the page's own status header links one; a link in the script's output never counts (B-255; provisional until B-219). A spilled summary keeps it."
     }
   },
   "required": [
@@ -474,6 +487,30 @@
       "then": {
         "required": [
           "failure"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "writesMayHaveCommitted"
+        ]
+      },
+      "then": {
+        "properties": {
+          "ok": {
+            "const": false
+          },
+          "failure": {
+            "const": "script"
+          },
+          "ran": {
+            "const": "yes"
+          }
+        },
+        "required": [
+          "failure",
+          "next"
         ]
       }
     }

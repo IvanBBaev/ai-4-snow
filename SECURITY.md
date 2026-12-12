@@ -98,7 +98,10 @@ These hold today, on `main`:
   the run warns to re-check the profile's credentials and data class, and `kb` reads and
   `run --kb` exit 64 until the next `discover`.
 - **Honest outcomes.** Exit 2 means "did not run", proven before execution; exit 4 means "sent,
-  outcome unknown: never re-run a write before checking its effects" (B-005).
+  outcome unknown: never re-run a write before checking its effects" (B-005). A run in write
+  mode that fails (exit 1) carries `writesMayHaveCommitted: true` and a `next` that says not to
+  re-run it, and an error line the platform writes itself (a business rule's) never turns a run
+  the wrapper reported into a failure (B-255).
 - **No account lockout by retry loops.** After a failed sign-in, further sign-ins to that
   instance are refused locally for 15 minutes unless `--retry-auth` is given (B-108).
 - **Transport.** `NODE_TLS_REJECT_UNAUTHORIZED=0` is refused (exit 64) unless
@@ -185,9 +188,11 @@ Further limits:
 
 - Rollback does **not** undo outbound calls (REST/SOAP), e-mails, events and the work they
   trigger, flows or other asynchronous work in other transactions, or schema side effects
-  (tables, fields, indexes). The output carries `rollbackContext` when the page exposes it;
-  that and the retention of rollback contexts are still to be verified on a live instance
-  (B-219).
+  (tables, fields, indexes). The output carries `rollbackContext` only when the run asked for
+  rollback recording and the page's own status header links one; a link the script's output
+  prints (record text) is never read as the run's rollback context or execution history
+  (B-255). The link and the retention of rollback contexts are still to be verified on a live
+  instance (B-219).
 - Writes to application files (business rules, script includes, dictionary entries, ACLs, …)
   are captured in the **signed-in user's current update set and application**, which may be a
   deliverable set headed for production. The analyzer flags writes that may be captured

@@ -121,17 +121,33 @@ export function maskUrl(url: string): string {
 }
 
 /**
- * The redacted result and logs of a run, and the count; `result` stays absent when it was.
- * It never throws: if redaction fails, the result and every log line are withheld (fail closed).
+ * The redacted result, logs and platform lines of a run, and the count; `result` and
+ * `platformLog` stay absent when they were. It never throws: if redaction fails, the result
+ * and every line are withheld (fail closed).
  */
-export function redactRun(run: { returned: boolean; result?: unknown; logs: readonly string[] }): { result?: unknown; logs: string[]; redactions: number } {
+export function redactRun(run: { returned: boolean; result?: unknown; logs: readonly string[]; platformLog?: readonly string[] }): {
+  result?: unknown;
+  logs: string[];
+  platformLog?: string[];
+  redactions: number;
+} {
   try {
     const logs = redactLogs(run.logs);
-    if (!run.returned) return { logs: logs.value, redactions: logs.redactions };
+    // Platform lines are log lines the platform wrote itself (B-255): the same patterns.
+    const platform = run.platformLog ? redactLogs(run.platformLog) : undefined;
+    const lines = { logs: logs.value, ...(platform ? { platformLog: platform.value } : {}) };
+    const lineRedactions = logs.redactions + (platform?.redactions ?? 0);
+    if (!run.returned) return { ...lines, redactions: lineRedactions };
     const result = redactValue(run.result);
-    return { result: result.value, logs: logs.value, redactions: result.redactions + logs.redactions };
+    return { result: result.value, ...lines, redactions: result.redactions + lineRedactions };
   } catch {
     const logs = run.logs.map(() => REDACTED);
-    return { ...(run.returned ? { result: REDACTED } : {}), logs, redactions: logs.length + (run.returned ? 1 : 0) };
+    const platformLog = run.platformLog?.map(() => REDACTED);
+    return {
+      ...(run.returned ? { result: REDACTED } : {}),
+      logs,
+      ...(platformLog ? { platformLog } : {}),
+      redactions: logs.length + (platformLog?.length ?? 0) + (run.returned ? 1 : 0),
+    };
   }
 }

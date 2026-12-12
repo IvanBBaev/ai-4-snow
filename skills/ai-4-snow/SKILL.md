@@ -177,9 +177,9 @@ explicit "yes" in a new user turn, then
   (tables, fields, indexes): say so before the user approves.
 - `--allow RULE[,RULE]` unlocks a tier-X operation (outbound call, system property, …) only
   when `next` names it and the user approved that operation.
-- Report the affected count. `platformMessages.error` means a write was stopped (a business
-  rule, data policy or ACL), even with `ok: true`. `capture: {updateSet, application}` says
-  where metadata writes were captured: tell the user.
+- Report the affected count; only `insert()` / `update()` return values prove a write. After
+  `platformMessages.error` or `platformLog` (a business rule's error), even with `ok: true`, check
+  the records. `capture: {updateSet, application}`: where metadata writes went; tell the user.
 
 ## Command reference
 
@@ -233,9 +233,10 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 |---|---|---|---|
 | 0 | — | `yes` | Use `result` / `logs` |
 | 1 | `script` | `yes` | Threw (`error`) or did not compile (`error.kind: "compile"`): fix the script; max 3 runs in total |
+| 1 | `script`, `writesMayHaveCommitted: true` | `yes` | A write failed; earlier writes may have committed: never re-run it, do what `next` says (check the effects or have the user roll back, then run only on the remaining rows) |
 | 2 | `auth` / `instance` / `csrf` / `transport` / `timeout` / `interrupted` / `extract` | `no` | Did not run: report `message`, do not loop; on `auth` / `instance` tell the user `reason` and `hint` |
 | 3 | `protected` / `blocked` | `no` | Not sent: `protected` → hard rule 2; `blocked` → follow `next` ("The analyzer gate") |
-| 4 | `unknown` / `timeout` / `interrupted` | `unknown` | Sent, no result; it may have run partially: never re-run a write, check its effects first |
+| 4 | `unknown` / `timeout` / `interrupted` | `unknown` | Sent, no result; it may have run partially: never re-run a write, check its effects first; `cancel: "requested"` does not mean it stopped |
 | 64 | `usage` / `input` / `config` / `knowledge` | `no` | Fix the command; `message` / `hint` say how |
 | 70 | `internal` | `no` / `unknown` | A bug in ai-4-snow: report it, do not retry |
 
@@ -244,6 +245,5 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
   stop. Never retry a failed sign-in (it can lock the account); `reason: "backoff"` means one
   failed less than 15 minutes ago, and only the user decides when to sign in again. A network
   failure carries `cause: {code, hint}` (TLS, DNS, proxy): report the `hint`.
-- **On `ran: "unknown"` never re-run a write; check its effects first** (query the records it
-  would have changed). A background script has no transaction: writes before a failure stay
-  committed. After a timeout, `cancel: "requested"` does not mean it stopped.
+- **After `writesMayHaveCommitted: true` or `ran: "unknown"` never re-run the write**: there is
+  no transaction, so writes before a failure stay committed; query what it changed first.

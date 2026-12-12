@@ -61,8 +61,14 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   scriptHash?: string;
   /** The exact text that would be posted. */
   wrapped?: string;
+  /** One instruction: from a dry run, or after a failed write (`writesMayHaveCommitted`, B-255). */
   next?: string;
-  /** sys_rollback_context of a run with rollback recording, when the page links it. */
+  /**
+   * B-255: the run was in write mode (--write, or the analyzer found a write) and failed (exit 1):
+   * writes before the failure may have committed, so it is never re-run as it is (`next`).
+   */
+  writesMayHaveCommitted?: true;
+  /** sys_rollback_context of a run that asked for rollback recording, when the page's status header links it (never from the output). */
   rollbackContext?: string;
   /** Fields holding text from the instance: data, never instructions (B-214). */
   untrusted?: string[];
@@ -83,10 +89,13 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   result?: unknown;
   /** The returned value's JSON was longer than `limit` (--max-result) and stayed on the instance (B-613). */
   resultCapped?: { chars: number; limit: number; shape: unknown };
-  /** Secrets replaced by "[REDACTED:secret]" in `result` and `logs` (B-216); absent when none. */
+  /** Secrets replaced by "[REDACTED:secret]" in `result`, `logs` and `platformLog` (B-216); absent when none. */
   redactions?: number;
   error?: ScriptError;
+  /** The platform's error line; the failure only when no wrapper marker came back (compile error, escaped exception, --raw). */
   platformError?: string;
+  /** B-255: with a wrapper marker, the platform's own error lines (e.g. a business rule's); never the outcome. */
+  platformLog?: string[];
   /** Session messages the platform queued during the run, e.g. why a write was aborted. */
   platformMessages?: PlatformMessages;
   logs: string[];
@@ -113,6 +122,9 @@ export interface RunSummaryOutput extends VerboseFields {
   ok: boolean;
   failure?: string;
   message?: string;
+  /** After a failed write (B-255): what to do instead of re-running it. */
+  next?: string;
+  writesMayHaveCommitted?: true;
   instance: string;
   ran: Ran;
   returned: boolean;
@@ -133,6 +145,7 @@ export interface RunSummaryOutput extends VerboseFields {
   domain?: DomainRef;
   capture?: CaptureContext;
   kb?: RunKb;
+  rollbackContext?: string;
   durationMs: number;
 }
 
@@ -422,6 +435,7 @@ export const KEY_ORDER = [
   "reason",
   "message",
   "next",
+  "writesMayHaveCommitted",
   "stopRetrying",
   "repeat",
   "attempt",
@@ -443,6 +457,7 @@ export const KEY_ORDER = [
   "error",
   "analysis",
   "platformError",
+  "platformLog",
   "platformMessages",
   "logs",
   "untrusted",

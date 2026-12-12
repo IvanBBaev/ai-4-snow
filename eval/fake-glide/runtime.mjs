@@ -141,9 +141,10 @@ function escapeHtml(text) {
 
 /**
  * The Scripts - Background answer page for a run, in the shape the CLI reads
- * (src/page.ts): output in a <pre>, one line per <BR/>. A compilation error is
- * reported with the echoed script, as the platform does. The platform's wording
- * of compilation, runtime and timeout errors is provisional (B-219).
+ * (src/page.ts) and the recorded fixtures have: the completion line and the execution
+ * history link (the platform's status header), then the output in a <pre>, one line per
+ * <BR/>. A compilation error is reported with the echoed script, as the platform does. The
+ * platform's wording of compilation, runtime and timeout errors is provisional (B-219).
  */
 export function renderScriptsPage(result, script) {
   const lines = [];
@@ -157,9 +158,9 @@ export function renderScriptsPage(result, script) {
   }
   const pre = lines.map((line) => escapeHtml(line).replace(/\r?\n/g, "<BR/>")).join("<BR/>");
   return (
-    "<HTML><BODY>Script completed in scope global: script" +
-    `<PRE>${pre}${pre ? "<BR/>" : ""}</PRE>` +
-    `<a href="sys_script_execution_history.do?sys_id=${hashId("history", result.run)}">Script execution history</a></BODY></HTML>`
+    "<HTML><BODY>Script completed in scope global: script<HR/>" +
+    `<a href="sys_script_execution_history.do?sys_id=${hashId("history", result.run)}">Script execution history</a>` +
+    `<PRE>${pre}${pre ? "<BR/>" : ""}</PRE></BODY></HTML>`
   );
 }
 

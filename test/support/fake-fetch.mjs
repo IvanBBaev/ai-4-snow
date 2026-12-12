@@ -17,12 +17,22 @@ export function nonceOf(script) {
   return nonce;
 }
 
-/** An answer of sys.scripts.do whose lines are built from the posted script's markers. */
-export function scriptOutput(build) {
+/**
+ * An answer of sys.scripts.do whose lines are built from the posted script's markers. `header` is
+ * the markup the platform writes between its completion line and the output (its own links).
+ */
+export function scriptOutput(build, { header = "" } = {}) {
   return (call) => {
-    const lines = build(markersFor(nonceOf(call.body?.get("script")))).map((line) => `*** Script: ${escapeHtml(line)}<BR/>`);
-    return { body: `Script completed in scope global: script<PRE>${lines.join("")}</PRE>` };
+    const lines = build(markersFor(nonceOf(call.body?.get("script")))).map((line) =>
+      typeof line === "string" ? `*** Script: ${escapeHtml(line)}<BR/>` : `${escapeHtml(line.platform)}<BR/>`,
+    );
+    return { body: `Script completed in scope global: script${header}<PRE>${lines.join("")}</PRE>` };
   };
+}
+
+/** A line for scriptOutput that the platform writes itself, without the print prefix (a business rule's Evaluator: error). */
+export function platformLine(text) {
+  return { platform: text };
 }
 
 /** The answer of sys.scripts.do to a script that returned `value` after printing `logs`. */

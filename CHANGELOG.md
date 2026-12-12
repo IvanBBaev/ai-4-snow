@@ -226,6 +226,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   prunes the build it was reading.
 - A `socks5://` (or any non-http) proxy setting is refused with exit 64 before any request; it
   used to be read as an http proxy on a host named after the scheme.
+- A finished run is no longer reported as a script failure because of an error line the
+  platform wrote itself (a business rule's `Evaluator: …`): once the wrapper's marker came
+  back it decides the outcome, and such lines come back in `platformLog` (redacted) with a
+  warning. A run in write mode that fails (exit 1) is no longer "fix and retry": it carries
+  `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next`
+  that says not to re-run it but to check the effects or roll back, then run only on the
+  remaining rows; a spilled summary keeps all three. The rollback and execution history links
+  are read only from the page's own status header, never from the script's output, and a
+  rollback context counts only for a run that asked for rollback recording (B-255).
 
 ### Security
 

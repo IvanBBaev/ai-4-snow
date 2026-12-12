@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { createRuntime, hashId, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, platformLine, scriptError, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 function setup() {
@@ -72,4 +73,111 @@ test("a TLS failure exits 2 with a schema-valid cause; a plain network error has
   });
   assert.equal(plain.exit, 2);
   assert.ok(!("cause" in plain.json));
+});
+
+// B-255 (I1-PLAT-01): the wrapper's marker decides the outcome; a business rule's error line never flips it.
+test("a finished run with business-rule noise exits 0; the line comes back in platformLog, redacted, with a warning", async () => {
+  const noise = "Evaluator: com.glide.script.RhinoEcmaError: login failed, password=hunter2";
+  const { exit, json, stderr } = await run(scriptsBackground(scriptOutput((m) => [platformLine(noise), `${m.result}{"inserted":"abc"}`])));
+  assert.equal(exit, 0, stderr);
+  assert.deepEqual([json.ok, json.failure, json.ran, json.result], [true, undefined, "yes", { inserted: "abc" }]);
+  assert.deepEqual(json.platformLog, ["Evaluator: com.glide.script.RhinoEcmaError: login failed, password=[REDACTED:secret]"]);
+  assert.deepEqual([json.redactions, json.logs, json.platformError], [1, [], undefined]);
+  assert.ok(json.untrusted.includes("platformLog"));
+  assert.match(json.warnings.at(-1), /^platformLog: 1 platform error line\(s\) came back .*Check what the script read or wrote/);
+  assert.doesNotMatch(JSON.stringify(json), /hunter2/);
+});
+
+// B-255 (I2-DEV-04): a failed write is never "fix and retry": its earlier writes stay committed.
+const CONTEXT = "c".repeat(32);
+const [FORGED_HISTORY, FORGED_CONTEXT] = ["e".repeat(32), "f".repeat(32)];
+// The script prints links as record text could: printed output must never name the run's history or rollback.
+const INSERT_THEN_THROW = [
+  "var gr = new GlideRecord('x_test_order');",
+  "gr.initialize();",
+  "gr.setValue('item', 'Mouse');",
+  "gr.insert();",
+  `gs.print('see sys_script_execution_history.do?sys_id=${FORGED_HISTORY} and sys_rollback_context.do?sys_id=${FORGED_CONTEXT}');`,
+  "throw new Error('stopped after the first row');",
+].join("\n");
+
+/**
+ * The fake instance's page. Its status header gets a rollback link whether or not the run asked
+ * for rollback recording (`rollback: false` leaves it out), and `history: false` drops its
+ * execution history link: the CLI may trust a link only from that header (the links: B-219).
+ */
+const platformPage =
+  (answer, { rollback = true, history = true } = {}) =>
+  (call) => {
+    const page = answer(call);
+    let body = history ? page.body : page.body.replace(/<a href="sys_script_execution_history[^>]*>[^<]*<\/a>/, "");
+    if (rollback) body = body.replace("<PRE>", `<a href="sys_rollback_context.do?sys_id=${CONTEXT}">Rollback</a><PRE>`);
+    return { ...page, body };
+  };
+
+test("a write that throws after its first insert exits 1 with writesMayHaveCommitted and a do-not-re-run next", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const write = async (runtime, extra = [], links = {}) => {
+    const fetchImpl = fakeFetch(scriptsBackground(platformPage(scriptsPageAnswer(runtime), links))).fetchImpl;
+    const argv = ["run", "-", "-i", "dev", "--no-history", "--verbose", "--write", "--reason", "add the order", ...extra];
+    return runCli(argv, { env, stdin: INSERT_THEN_THROW, fetchImpl });
+  };
+  const printedIds = (json) => [json.rollbackContext, json.historyId, json.next].filter((field) => /e{32}|f{32}/.test(field ?? ""));
+  const runtime = createRuntime();
+  const { exit, json } = await write(runtime);
+  assert.equal(exit, 1);
+  assert.deepEqual([json.ok, json.failure, json.ran, json.error.message], [false, "script", "yes", "stopped after the first row"]);
+  assert.deepEqual(
+    runtime.writes.map((w) => `${w.op} ${w.table}`),
+    ["insert x_test_order"],
+    "the insert before the throw is committed",
+  );
+  assert.deepEqual([json.writesMayHaveCommitted, json.rollbackContext, json.historyId], [true, CONTEXT, hashId("history", 1)]);
+  assert.equal(
+    json.next,
+    "Do not re-run this script: its writes before the failure may have committed. Check their effects with a read-only script, " +
+      `or ask the user to roll the run back (rollbackContext ${CONTEXT}); then fix the script and run it only on the remaining rows.`,
+  );
+  assert.deepEqual(printedIds(json), [], "the links the script printed name nothing");
+  // A spilled document keeps the instruction on stdout.
+  const spilled = await write(createRuntime(), ["--out", path.join(tempDir("ai4snow-outcome-"), "full.json")]);
+  assert.equal(spilled.exit, 1);
+  assert.deepEqual(
+    [spilled.json.truncated, spilled.json.writesMayHaveCommitted, spilled.json.rollbackContext, spilled.json.next],
+    [true, true, CONTEXT, json.next],
+  );
+  // Not recorded for rollback: the header's link is not this run's, and the printed one never was.
+  const unrecorded = await write(createRuntime(), ["--no-rollback"]);
+  assert.deepEqual([unrecorded.exit, unrecorded.json.writesMayHaveCommitted, unrecorded.json.rollbackContext], [1, true, undefined]);
+  assert.equal(
+    unrecorded.json.next,
+    "Do not re-run this script: its writes before the failure may have committed. Check their effects with a read-only script " +
+      "(no rollback context was recorded); then fix the script and run it only on the remaining rows.",
+  );
+  assert.deepEqual(printedIds(unrecorded.json), []);
+  // Recorded, but the header links nothing: the printed links stay printed text.
+  const unlinked = await write(createRuntime(), [], { rollback: false, history: false });
+  assert.deepEqual([unlinked.exit, unlinked.json.rollbackContext, unlinked.json.historyId], [1, undefined, undefined]);
+  assert.match(unlinked.json.next, /\(the page named no rollback context for this run\); then fix the script/);
+  assert.deepEqual(printedIds(unlinked.json), []);
+  assert.ok(
+    unlinked.json.logs.some((line) => line.includes(FORGED_CONTEXT)),
+    "the printed link is only a log line",
+  );
+});
+
+test("write mode is --write or a write the analyzer found; a failed read keeps the plain exit 1", async () => {
+  const failing = (script, extra) => {
+    const { env } = setup();
+    const fetchImpl = fakeFetch(scriptsBackground(scriptError({ message: "boom", line: 2 }))).fetchImpl;
+    return runCli(["run", "-", "-i", "dev", "--no-history", ...extra], { env, stdin: script, fetchImpl });
+  };
+  const flagged = await failing("var n = A4S.count('incident', 'active=true');\nreturn n;", ["--write", "--reason", "user asked"]);
+  const allowed = await failing("gs.setProperty('x_acme.flag', 'on');\nreturn 1;", ["--allow", "WRITE-PROPERTY", "--reason", "user asked"]);
+  const read = await failing("var n = A4S.count('incident', 'active=true');\nreturn n;", []);
+  for (const out of [flagged, allowed, read]) assert.deepEqual([out.exit, out.json.failure], [1, "script"], out.stdout);
+  assert.deepEqual([flagged.json.writesMayHaveCommitted, allowed.json.writesMayHaveCommitted], [true, true]);
+  assert.match(allowed.json.next, /^Do not re-run this script/);
+  assert.deepEqual([read.json.writesMayHaveCommitted, read.json.next], [undefined, undefined]);
 });

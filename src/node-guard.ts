@@ -2,7 +2,7 @@
 // Keep this file free of syntax newer than ES2018 (no ?. or ??): it has to parse
 // on the old Node versions it reports on.
 
-export const MIN_NODE = "22.12.0";
+export const MIN_NODE = "22.13.0";
 
 export interface VersionFailure {
   v: 1;

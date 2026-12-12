@@ -40,7 +40,7 @@ npm run build
 npm link            # puts `ai-4-snow` on PATH for terminals and agents
 ```
 
-Requires Node 22.12+.
+Requires Node 22.13+.
 
 ## Instances
 
@@ -620,8 +620,8 @@ When the Node.js running `discover` has `node:sqlite` with FTS5 (Node 22.13 or l
 no dependency), discover also writes `index.db`: a SQLite copy of the datasets `kb find`,
 `kb table`, `kb field`, the page renders and the analyzer's schema lookups read, with indexes and
 full-text words for `kb find`. They then read only the rows they need (about 10× faster on the synthetic reference snapshot, in a
-fraction of the memory) and print exactly what the TSV path prints. On Node 22.12 discover skips it
-with a warning (`index.db was not built: …`), and every `kb` command reads the TSV files, as it
+fraction of the memory) and print exactly what the TSV path prints. Where `node:sqlite` or its FTS5 is missing, discover
+skips it with a warning (`index.db was not built: …`), and every `kb` command reads the TSV files, as it
 also does when `index.db` is missing or no longer matches them. `kb search` and `kb grep` always
 read the TSV files.
 
@@ -799,7 +799,7 @@ allow-listed metadata tables; a credential canary checks that the password never
 stdout, stderr, history or knowledge on any failure path.
 
 CI (`.github/workflows/ci.yml`) runs `npm ci --ignore-scripts`, `npm run check` and
-`npm audit signatures` on Linux, macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.
+`npm audit signatures` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x.
 Its `pack-smoke` job runs `npm run pack:smoke` in bash, zsh (macOS), PowerShell 7, Windows
 PowerShell 5.1 and cmd.exe. Actions are pinned to commit SHAs. `.npmrc` sets
 `ignore-scripts=true`, and `.gitattributes` keeps LF line endings on every checkout (CRLF for

@@ -17,11 +17,11 @@ test("the built bin prints the same help as main", async () => {
 });
 
 test("the version guard refuses Node below the floor with the exit-64 envelope", () => {
-  assert.equal(MIN_NODE, "22.12.0");
+  assert.equal(MIN_NODE, "22.13.0");
   const failure = checkNodeVersion("20.11.0");
   assert.deepEqual({ ...failure, message: undefined }, { v: 1, command: "bin", ok: false, failure: "usage", message: undefined });
-  assert.match(failure.message, /needs Node 22\.12\.0 or newer; this is Node 20\.11\.0/);
-  assert.ok(checkNodeVersion("22.11.9"));
+  assert.match(failure.message, /needs Node 22\.13\.0 or newer; this is Node 20\.11\.0/);
+  assert.ok(checkNodeVersion("22.12.0"));
   assert.ok(checkNodeVersion("v12.22.12"));
-  for (const ok of ["22.12.0", "22.20.1", "23.0.0", "24.15.0", "v26.1.0"]) assert.equal(checkNodeVersion(ok), undefined, ok);
+  for (const ok of ["22.13.0", "22.20.1", "23.0.0", "24.15.0", "v26.1.0"]) assert.equal(checkNodeVersion(ok), undefined, ok);
 });

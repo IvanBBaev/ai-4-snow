@@ -36,8 +36,8 @@ test("every workflow action is pinned to a full commit SHA with its version in a
 
 test("the Node floor agrees across engines, the runtime guard and the CI matrix", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.equal(pkg.engines.node, ">=22.12");
-  assert.ok(MIN_NODE.startsWith("22.12."), MIN_NODE);
+  assert.equal(pkg.engines.node, ">=22.13");
+  assert.ok(MIN_NODE.startsWith("22.13."), MIN_NODE);
   assert.match(pkg.packageManager, /^npm@\d+\.\d+\.\d+$/);
   assert.match(read(".github", "workflows", "ci.yml"), new RegExp(`node: \\[.*'${MIN_NODE.replaceAll(".", "\\.")}'`));
 });

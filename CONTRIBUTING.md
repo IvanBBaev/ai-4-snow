@@ -27,7 +27,7 @@ developer instance (PDI) instead.
 
 ## Setup
 
-- Node.js 22.12 or later (`engines` in `package.json`; CI runs 22.12.0, 22.x, 24.x and 26.x).
+- Node.js 22.13 or later (`engines` in `package.json`; CI runs 22.13.0, 22.x, 24.x and 26.x; OD-25).
 - npm 10 (`packageManager` in `package.json`).
 
 ```sh
@@ -64,7 +64,7 @@ after CI is green on its pushed `wp/<id>` branch (OD-26); a newer push to a work
 its older run, while runs on `main` always finish.
 
 - **`check`**: `npm ci --ignore-scripts`, `npm run check` and `npm audit signatures` on Linux,
-  macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.
+  macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x.
 - **`pack-smoke`** (after `check`): `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
   PowerShell 7, Windows PowerShell 5.1 and cmd.exe.
 

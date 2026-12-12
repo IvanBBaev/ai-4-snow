@@ -3,8 +3,8 @@
 // dependency). It holds the datasets `kb find`, `kb table` and `kb field` read, one SQLite
 // table per dataset (`d_<dataset>`, the TSV's columns in order, rowid = file order), indexes on
 // the lookup columns, and FTS5 word tables for `kb find` (`find_tables`, `find_fields`).
-// The TSV files stay the truth and the fallback: without `node:sqlite` (Node 22.12 without
-// --experimental-sqlite, or a SQLite without FTS5) discover skips the file with a notice, and
+// The TSV files stay the truth and the fallback: without `node:sqlite` (or a SQLite without
+// FTS5) discover skips the file with a notice, and
 // a reader uses the TSV path whenever index.db is missing, unreadable or does not match the
 // TSVs it was built from (sizes and mtimes are checked on open). Both paths give the same
 // rows in the same order, so every view renders the same bytes.

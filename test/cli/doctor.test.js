@@ -99,10 +99,10 @@ test("a clean setup passes every check offline, with zero requests and nothing w
 });
 
 test("node: below the floor fails", () => {
-  assert.equal(nodeCheck("22.12.0", "linux").status, "ok");
+  assert.equal(nodeCheck("22.13.0", "linux").status, "ok");
   const old = nodeCheck("20.11.1", "linux");
   assert.equal(old.status, "fail");
-  assert.match(old.detail, /needs 22\.12\.0 or newer/);
+  assert.match(old.detail, /needs 22\.13\.0 or newer/);
 });
 
 test("node-options: code-loading flags warn and their values are never shown", async () => {
@@ -186,7 +186,7 @@ test("ca: a missing or non-PEM NODE_EXTRA_CA_CERTS fails; a PEM file passes; --u
   writeFileSync(path.join(dir, "der.cer"), "\u0030\u0082binary");
   ctx.env.NODE_EXTRA_CA_CERTS = path.join(dir, "der.cer");
   assert.equal(one((await doctor(ctx)).json, "ca").status, "fail");
-  assert.equal(caCheck({ NODE_OPTIONS: "--use-system-ca" }, "22.12.0").status, "warn");
+  assert.equal(caCheck({ NODE_OPTIONS: "--use-system-ca" }, "22.13.0").status, "warn");
   assert.equal(caCheck({ NODE_OPTIONS: "--use-system-ca" }, "24.1.0").status, "ok");
 });
 

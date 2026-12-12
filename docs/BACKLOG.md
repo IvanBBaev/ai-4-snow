@@ -929,6 +929,17 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   2. A test checks the triggers and the cancel rule.
 - **Tests to add:** the repo-hygiene case above.
 
+### B-117 — Node floor 22.13
+- **Wave:** W1 · **Depends on:** B-101 · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** OD-25 (Q27)
+- **Files:** `package.json` (`engines`), `src/node-guard.ts`, `.github/workflows/ci.yml`,
+  `.github/dependabot.yml`, tests, README, CONTRIBUTING.
+- **What to do:** raise the floor to 22.13 in `engines`, the runtime guard and the CI matrix;
+  drop the Dependabot hold on ESLint 10, which needed Node ^22.13.
+- **Acceptance criteria:** the guard refuses 22.12 with the exit-64 envelope; CI runs 22.13.0 as
+  the floor; the repo-hygiene test checks that the three agree.
+- **Tests to add:** the existing guard and hygiene tests, updated.
+
 ---
 
 ## W2 — Safety model and analyzer MVP

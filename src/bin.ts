@@ -5,12 +5,23 @@
 import { isatty } from "node:tty";
 import { checkNodeVersion } from "./node-guard.js";
 
+// The emergency envelopes below are always pure ASCII (\uXXXX escapes, lossless for JSON):
+// they must survive any console code page, and output.js may not be loaded yet.
+function asciiJson(value: unknown): string {
+  return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+// One stderr line, prefixed, without escape or control characters.
+function stderrLine(message: string): string {
+  return "ai-4-snow: " + message.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ") + "\n";
+}
+
 // Anything that escapes main() is a bug: report it with the internal envelope (70).
 function internal(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
   try {
-    process.stdout.write(`${JSON.stringify({ v: 1, command: "cli", ok: false, failure: "internal", message: message })}\n`);
-    process.stderr.write(`ai-4-snow: internal error: ${message}\n`);
+    process.stdout.write(`${asciiJson({ v: 1, command: "cli", ok: false, failure: "internal", message: message })}\n`);
+    process.stderr.write(stderrLine(`internal error: ${message}`));
   } catch (ignored) {
     /* the streams are gone; the exit code still tells */
   }
@@ -25,8 +36,8 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
 
 const tooOld = checkNodeVersion(process.versions.node);
 if (tooOld) {
-  process.stdout.write(`${JSON.stringify(tooOld)}\n`);
-  process.stderr.write(`${tooOld.message}\n`);
+  process.stdout.write(`${asciiJson(tooOld)}\n`);
+  process.stderr.write(stderrLine(tooOld.message));
   process.exitCode = 64;
 } else {
   // The first SIGINT/SIGTERM/SIGHUP aborts the session: it signs out (5 s at most) and the

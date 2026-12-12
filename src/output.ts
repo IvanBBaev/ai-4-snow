@@ -5,7 +5,7 @@
 // bumps it (README "Output contract").
 
 import type { InstanceSummary } from "./config.js";
-import type { ErrorEnvelope } from "./errors.js";
+import { isBrokenPipe, type ErrorEnvelope } from "./errors.js";
 import type { HistoryRecord } from "./history.js";
 import type { InstanceIdentity } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
@@ -262,7 +262,80 @@ function ordered(output: Output, verbose: boolean): Record<string, unknown> {
   return Object.fromEntries(keys.map(({ key }) => [key, source[key]]));
 }
 
-/** Serialises one output document: compact by default, indented with `pretty`. */
-export function render(output: Output, options: { pretty?: boolean; verbose?: boolean } = {}): string {
-  return `${JSON.stringify(ordered(output, Boolean(options.verbose)), null, options.pretty ? 2 : undefined)}\n`;
+/**
+ * Escapes every character from U+007F up as `\uXXXX`. Lossless for JSON (non-ASCII only
+ * occurs inside strings), and immune to console code pages such as PowerShell 5.1's.
+ */
+export function toAscii(json: string): string {
+  return json.replace(/[\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** Serialises one output document: compact by default, indented with `pretty`, pure ASCII with `ascii`. */
+export function render(output: Output, options: { pretty?: boolean; verbose?: boolean; ascii?: boolean } = {}): string {
+  const json = JSON.stringify(ordered(output, Boolean(options.verbose)), null, options.pretty ? 2 : undefined);
+  return `${options.ascii ? toAscii(json) : json}\n`;
+}
+
+// ANSI/VT escape sequences (CSI, OSC, two-character), plus a lone ESC or C1 CSI.
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b[@-_]|[\u001b\u009b]/g;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]+/g;
+
+/** Text without ANSI escape sequences. ai-4-snow never colours its output; this also covers instance text. */
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI, "");
+}
+
+export const STDERR_PREFIX = "ai-4-snow: ";
+
+/** One stderr line: prefixed, no escape or control characters, no line breaks; "" when empty. */
+export function stderrLine(message: string): string {
+  const text = stripAnsi(message).replace(CONTROL, " ").replace(/ {2,}/g, " ").trim();
+  if (!text || `${text} ` === STDERR_PREFIX) return "";
+  return `${text.startsWith(STDERR_PREFIX) ? "" : STDERR_PREFIX}${text}\n`;
+}
+
+export interface AgentStderr {
+  write(chunk: string): unknown;
+  /** A progress line: shown on a TTY only, overwritten in place by the next one. */
+  progress(line: string): void;
+  /** Ends a progress line still on screen. */
+  end(): void;
+}
+
+/**
+ * The agent-facing stderr: every write becomes one `ai-4-snow: ` line without escape codes.
+ * Progress goes to a TTY only (a captured stderr would get hundreds of fragments).
+ */
+export function agentStderr(sink: { write(chunk: string): unknown }, isTTY: boolean): AgentStderr {
+  let shown = 0;
+  // Progress is best effort: a closed stderr never changes the outcome.
+  const quietly = (text: string): void => {
+    try {
+      sink.write(text);
+    } catch (error) {
+      if (!isBrokenPipe(error)) throw error;
+    }
+  };
+  const end = (): void => {
+    if (shown === 0) return;
+    shown = 0;
+    quietly("\n");
+  };
+  return {
+    write(chunk) {
+      const line = stderrLine(chunk);
+      if (!line) return true;
+      end();
+      return sink.write(line);
+    },
+    progress(line) {
+      if (!isTTY) return;
+      const text = stderrLine(line).trimEnd();
+      if (!text) return;
+      // \r returns to the line start; spaces clear a longer previous line (no ANSI erase).
+      quietly(`\r${text.padEnd(shown)}`);
+      shown = text.length;
+    },
+    end,
+  };
 }

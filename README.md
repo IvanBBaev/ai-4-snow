@@ -156,6 +156,8 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
 | `--verbose` | Add `host`, `scope`, `historyId`, `historyFile` |
+| `--ascii` | Escape non-ASCII in the JSON as `\uXXXX` (any JSON command; see [Console encoding](#console-encoding-and-stderr)) |
+| `--quiet` | No progress on stderr (any command) |
 
 | Exit | Meaning |
 |---|---|
@@ -208,6 +210,26 @@ When a network error is behind a failure, `run`, `probe` and `discover` add
 `cause: {code, hint}`, e.g. `SELF_SIGNED_CERT_IN_CHAIN` with a hint to set
 `NODE_EXTRA_CA_CERTS`, or `ENOTFOUND` with a DNS/proxy hint. URLs in messages never carry a
 query string.
+
+### Console encoding and stderr
+
+Stdout is always UTF-8 without a BOM. A terminal shows it correctly, but Windows
+PowerShell 5.1 decodes a *captured* native command's output with
+`[Console]::OutputEncoding` (often an OEM code page such as 437 or 866), so
+`$r = ai-4-snow … | ConvertFrom-Json` turns Cyrillic or accented text into mojibake. Either
+add `--ascii`, which escapes every non-ASCII character as `\uXXXX` (pure ASCII, and
+`ConvertFrom-Json` / `JSON.parse` give back exactly the same values), or set
+`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` once in the session. PowerShell 7
+and cmd.exe with `chcp 65001` read UTF-8 as is. `--ascii` applies to JSON only: `guide` and
+the `kb table` / `kb search` Markdown stay UTF-8.
+
+Stderr is for people, not for parsing: every line starts with `ai-4-snow:` (warnings with
+`ai-4-snow: warning:`) and never holds JSON. `discover` shows progress only when stderr is a
+terminal, as one line updated in place; a captured stderr gets no progress at all, and
+`--quiet` turns it off on a terminal too. ai-4-snow never prints colours or other ANSI escape
+codes (so `NO_COLOR` is always honoured), and strips them from instance text on stderr and in
+the `kb` views. In Windows PowerShell 5.1, `2>&1` wraps stderr lines in `NativeCommandError`
+records; they are not failures, the exit code and the JSON on stdout are.
 
 Versioning: `v` is independent of the package version. Additive changes (new optional
 fields, new commands) keep `v`. Removing or renaming a field, changing its type, or

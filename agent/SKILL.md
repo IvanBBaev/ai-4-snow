@@ -130,6 +130,9 @@ A run whose JSON exceeds 16 KB prints only a summary (`truncated: true`, `out`, 
 `preview`): narrow the query or aggregate rather than reading the whole file. One compact JSON line (`--pretty` to indent; `--verbose` adds `host`, `scope`,
 `historyId`, `historyFile`). `returned: false` means the script returned nothing;
 `returned: true` with `"result": null` means it returned null.
+In Windows PowerShell 5.1, add `--ascii` when you capture the JSON (non-ASCII becomes
+`\uXXXX`, same values). Stderr lines (`ai-4-snow: …`) are notes for people; the exit code
+and stdout carry the outcome.
 
 | Exit | `failure` | `ran` | Do |
 |---|---|---|---|

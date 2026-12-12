@@ -38,7 +38,7 @@ export const CLOSED_STDOUT = {
   },
 };
 
-export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform, stdoutSink, validate = true, cwd } = {}) {
+export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform, stdoutSink, stderrIsTTY = false, validate = true, cwd } = {}) {
   let stdout = "";
   let stderr = "";
   const io = {
@@ -48,7 +48,7 @@ export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", std
     stdin: stdin?.[Symbol.asyncIterator] ? stdin : Readable.from(stdin.length === 0 ? [] : [Buffer.from(stdin)]),
     stdinIsTTY,
     stdoutIsTTY: false,
-    stderrIsTTY: false,
+    stderrIsTTY,
   };
   const deps = { fetchImpl: fetchImpl ?? ((...args) => fetch(...args)), now, env, platform, ...(cwd ? { cwd } : {}) };
   const exit = await main(argv, io, deps);

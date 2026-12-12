@@ -22,7 +22,7 @@ import {
 } from "./config.js";
 import { ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
-import { preview, render, resultShape, SPILL_HINT, type IdentityOutput, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
+import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type IdentityOutput, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { identityHint, type InstanceIdentity } from "./knowledge/identity.js";
@@ -82,6 +82,8 @@ const OPTIONS = {
   "custom-domain": { type: "boolean" },
   pretty: { type: "boolean" },
   verbose: { type: "boolean" },
+  ascii: { type: "boolean" },
+  quiet: { type: "boolean" },
   out: { type: "string" },
   "max-stdout": { type: "string" },
   limit: { type: "string" },
@@ -93,7 +95,7 @@ const OPTIONS = {
 type OptionName = keyof typeof OPTIONS;
 
 /** Options every command accepts. */
-const COMMON_OPTIONS: readonly OptionName[] = ["pretty", "verbose", "help"];
+const COMMON_OPTIONS: readonly OptionName[] = ["pretty", "verbose", "ascii", "quiet", "help"];
 
 /** Per-option help lines; an option without one is accepted but not listed (deprecated). */
 const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
@@ -116,6 +118,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "custom-domain": ["--custom-domain", "Allow a host outside *.service-now.com"],
   pretty: ["--pretty", "Indent the JSON (default: one compact line)"],
   verbose: ["--verbose", "Add host, scope, historyId and historyFile"],
+  ascii: ["--ascii", "Escape non-ASCII in the JSON as \\uXXXX (Windows PowerShell 5.1)"],
+  quiet: ["--quiet", "No progress on stderr (shown on a terminal only)"],
   help: ["-h, --help", "Show this help"],
 };
 type Values = { [K in OptionName]?: (typeof OPTIONS)[K]["type"] extends "string" ? string : boolean };
@@ -128,6 +132,8 @@ interface Context {
   deps: CliDeps;
   /** The data folder: knowledge, history, spill files, locks (see paths.ts). */
   home: string;
+  /** A progress line on stderr: a TTY only, never with --quiet. */
+  progress: (line: string) => void;
 }
 
 interface Command {
@@ -179,6 +185,8 @@ Run options:
 Output options (every JSON command):
   --pretty                Indent the JSON (default: one compact line)
   --verbose               Add host, scope, historyId and historyFile
+  --ascii                 Escape non-ASCII in the JSON as \\uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
 
 The script runs inside a function: "return" a JSON-serialisable value to get it
 back as "result". Thrown errors come back as "error" with the line number.
@@ -196,7 +204,7 @@ function write(sink: TextSink, text: string): void {
 }
 
 function print(ctx: Context, output: Output): void {
-  write(ctx.io.stdout, render(output, { pretty: ctx.values.pretty, verbose: ctx.values.verbose }));
+  write(ctx.io.stdout, render(output, { pretty: ctx.values.pretty, verbose: ctx.values.verbose, ascii: ctx.values.ascii }));
 }
 
 /** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
@@ -276,14 +284,13 @@ const identityOutput = ({ format: _format, ...identity }: InstanceIdentity): Ide
 
 async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<KnowledgeBuild> {
   const { stderr } = ctx.io;
-  stderr.write(`ai-4-snow: building knowledge for "${profile.name}"…\n`);
+  ctx.progress(`building knowledge for "${profile.name}"…`);
   const result = await discover(profile, {
-    progress: (line) => stderr.write(`  ${line}\r`),
+    progress: ctx.progress,
     fetchImpl: ctx.deps.fetchImpl,
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...authBackoff(ctx),
   });
-  stderr.write("\n");
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
   if (!result.ok) {
     return {
@@ -653,10 +660,10 @@ const COMMANDS: readonly Command[] = [
       if (sub === "table") {
         const view = tableView(loadKnowledge(name, ctx.home, build), arg);
         if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
-        write(ctx.io.stdout, view);
+        write(ctx.io.stdout, stripAnsi(view));
         return EXIT.ok;
       }
-      write(ctx.io.stdout, search(loadKnowledge(name, ctx.home, build), arg));
+      write(ctx.io.stdout, stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)));
       return EXIT.ok;
     },
   },
@@ -811,9 +818,9 @@ function parseCommand(command: Command, argv: string[]): { values: Values; args:
   }
 }
 
-const GLOBAL_FLAGS = new Set(["-h", "--help", "-v", "--version", "--pretty", "--verbose"]);
+const GLOBAL_FLAGS = new Set(["-h", "--help", "-v", "--version", "--pretty", "--verbose", "--ascii", "--quiet"]);
 
-async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { command: string }): Promise<number> {
+async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
   // Only global flags may come before the command name; command options follow it.
   const at = argv.findIndex((arg) => !arg.startsWith("-") || arg === "-");
   const before = at === -1 ? argv : argv.slice(0, at);
@@ -844,22 +851,42 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
       write(io.stderr, `ai-4-snow: warning: files of the old layout found (${legacy.map((e) => e.item).join(", ")}); they are not used until you run: ai-4-snow migrate\n`);
     }
   }
-  return command.handler({ args, values, io, deps, home: pathsFor(deps.env, deps.platform).dataDir });
+  const progress = values.quiet ? () => undefined : stderr.progress;
+  return command.handler({ args, values, io, deps, home: pathsFor(deps.env, deps.platform).dataDir, progress });
 }
 
 /** Runs one CLI invocation and resolves to its exit code; never rejects. */
 export async function main(argv: string[], io: CliIo, deps: CliDeps): Promise<number> {
   const called = { command: "cli" };
+  // Stderr is for agents too: one prefixed plain line per message, progress on a TTY only.
+  const stderr = agentStderr(io.stderr, io.stderrIsTTY);
+  const agentIo: CliIo = {
+    stdout: io.stdout,
+    stderr,
+    get stdin() {
+      return io.stdin;
+    },
+    stdinIsTTY: io.stdinIsTTY,
+    stdoutIsTTY: io.stdoutIsTTY,
+    stderrIsTTY: io.stderrIsTTY,
+  };
   try {
-    return await dispatch(argv, io, deps, called);
+    return await dispatch(argv, agentIo, deps, called, stderr);
   } catch (error) {
     const { exit, envelope } = toEnvelope(called.command, error);
     try {
-      write(io.stdout, `${JSON.stringify(envelope)}\n`);
-      write(io.stderr, `ai-4-snow: ${envelope.message}${envelope.hint ? ` (${envelope.hint})` : ""}\n`);
+      const json = JSON.stringify(envelope);
+      write(io.stdout, `${argv.includes("--ascii") ? toAscii(json) : json}\n`);
+      write(stderr, `ai-4-snow: ${envelope.message}${envelope.hint ? ` (${envelope.hint})` : ""}\n`);
     } catch {
       /* the streams are gone; the exit code still tells */
     }
     return exit;
+  } finally {
+    try {
+      stderr.end();
+    } catch {
+      /* as above */
+    }
   }
 }

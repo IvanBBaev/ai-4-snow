@@ -153,3 +153,13 @@ test("a cookie deleted with Max-Age=0 or a past Expires is not sent again", asyn
   assert.equal(instance.calls[1].cookie, "JSESSIONID=abc; glide_user=u1");
   assert.equal(instance.calls[2].cookie, undefined);
 });
+
+test("a host given as an IP address connects without SNI, and a request that cannot start rejects cleanly", { skip }, async () => {
+  const { key, cert } = tlsMaterial();
+  const port = await listen(https.createServer({ key, cert }, (_req, res) => res.end("ip ok")));
+  const ok = await createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`);
+  assert.equal(await ok.text(), "ip ok");
+  // An invalid header value makes https.request throw synchronously: a rejection, no stray timer.
+  await assert.rejects(createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { headers: { "X-Bad": "a\nb" }, [REQUEST_TIMEOUT]: 50 }), (error) => error instanceof TypeError || error.message.includes("fetch failed"));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+});

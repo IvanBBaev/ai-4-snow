@@ -6,8 +6,9 @@
 //   Node >= 23.8 adds the OS store).
 // It returns real Response objects, so the session code does not know which transport runs.
 
-import http from "node:http";
+import http, { type ClientRequest } from "node:http";
 import https from "node:https";
+import { isIP } from "node:net";
 import tls from "node:tls";
 import type { Env } from "./config.js";
 import type { FetchLike } from "./session.js";
@@ -87,7 +88,7 @@ function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOpti
         reject(fetchError(`proxy CONNECT answered HTTP ${response.statusCode}`, "EPROXY"));
         return;
       }
-      const secure = tls.connect({ socket, servername: host, ...(ca ? { ca } : {}) });
+      const secure = tls.connect({ socket, ...(isIP(host) ? {} : { servername: host }), ...(ca ? { ca } : {}) });
       secure.once("secureConnect", () => resolve(secure));
       secure.once("error", reject);
     });
@@ -118,13 +119,14 @@ export function createTransport(options: TransportOptions): FetchLike {
 
     return new Promise<Response>((resolve, reject) => {
       let settled = false;
+      let request: ClientRequest | undefined;
       const finish = (error: unknown, response?: Response): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         if (error) {
-          request.destroy();
+          request?.destroy();
           reject(error);
         } else if (response) resolve(response);
       };
@@ -132,16 +134,23 @@ export function createTransport(options: TransportOptions): FetchLike {
       const onAbort = (): void => finish(abortError(signal as AbortSignal));
       signal?.addEventListener("abort", onAbort, { once: true });
 
-      const request = https.request({
-        method: init.method ?? "GET",
-        host: url.hostname,
-        port,
-        path: `${url.pathname}${url.search}`,
-        headers: Object.fromEntries(headers),
-        servername: url.hostname,
-        ...(options.ca ? { ca: options.ca } : {}),
-        ...(socket ? { createConnection: () => socket } : { agent: false }),
-      });
+      try {
+        request = https.request({
+          method: init.method ?? "GET",
+          host: url.hostname,
+          port,
+          path: `${url.pathname}${url.search}`,
+          headers: Object.fromEntries(headers),
+          // SNI carries a host name only; TLS refuses an IP address there (Node 26 throws).
+          ...(isIP(url.hostname) ? {} : { servername: url.hostname }),
+          ...(options.ca ? { ca: options.ca } : {}),
+          ...(socket ? { createConnection: () => socket } : { agent: false }),
+        });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        finish(fetchError(error instanceof Error ? error.message : String(error), code ?? "EPROTO"));
+        return;
+      }
       request.on("error", (error: NodeJS.ErrnoException) => finish(fetchError(error.message, error.code ?? "ECONNRESET")));
       request.on("response", (incoming) => {
         const chunks: Buffer[] = [];

@@ -42,16 +42,16 @@ test("a lost POST answer exits 4 with failure unknown; a failed login exits 2 wi
   assert.deepEqual([login.json.failure, login.json.ran], ["auth", "no"]);
 });
 
-test("--timeout accepts 1-290 seconds and defaults to 110", async () => {
-  for (const bad of ["3000000", "291", "0", "0.5", "-1", "abc"]) {
+test("--timeout accepts 1-3600 seconds and defaults to 110", async () => {
+  for (const bad of ["3000000", "3601", "0", "0.5", "-1", "abc"]) {
     const { exit, json, instance } = await run({}, ["--timeout", bad]);
     assert.equal(exit, 64, bad);
     assert.equal(json.failure, "usage");
     assert.deepEqual(instance.calls, []);
   }
-  assert.equal((await run(scriptsBackground(scriptResult(1)), ["--timeout", "290"])).exit, 0);
+  assert.equal((await run(scriptsBackground(scriptResult(1)), ["--timeout", "3600"])).exit, 0);
   const help = await runCli(["--help"]);
-  assert.match(help.stdout, /default 110, 1-290/);
+  assert.match(help.stdout, /default 110, 1-3600/);
 });
 
 test("a TLS failure exits 2 with a schema-valid cause; a plain network error has none", async () => {

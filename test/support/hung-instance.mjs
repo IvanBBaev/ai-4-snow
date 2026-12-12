@@ -5,6 +5,9 @@ import { FORM, LOGIN_OK } from "./fake-fetch.mjs";
 
 const log = (line) => appendFileSync(process.env.AI4SNOW_FAKE_LOG, `${line}\n`);
 
+// The bin uses its own HTTPS transport unless told to keep the global fetch (B-105).
+process.env.AI4SNOW_TRANSPORT = "fetch";
+
 globalThis.fetch = async (url, init = {}) => {
   const key = `${init.method ?? "GET"} ${new URL(url).pathname.slice(1)}`;
   log(key);

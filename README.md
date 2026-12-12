@@ -160,7 +160,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request |
 | `--rollback` | Record data changes for rollback |
 | `--raw` | Post the script as written (no wrapper) |
-| `--timeout <seconds>` | Default 110; accepted range 1–290 |
+| `--timeout <seconds>` | Default 110; accepted range 1–3600 |
 | `--allow-protected` | Required for protected instances |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file |
@@ -183,6 +183,17 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 Every failing exit prints one JSON document on stdout,
 `{"v":1,"command":…,"ok":false,"failure":…,"message":…,"hint":…}` (or the run result
 for exits 1 and 2), and one line on stderr.
+
+## Network: proxy, certificates
+
+ai-4-snow uses its own HTTPS client (no dependency). Behind a proxy, set `HTTPS_PROXY`
+(`http://[user:password@]proxy:port`) and, for hosts to reach directly, `NO_PROXY`
+(`*`, exact hosts, domain suffixes, optional `:port`); NTLM/Kerberos proxies need a local helper
+such as px or cntlm. A corporate TLS-inspection CA is trusted with
+`NODE_EXTRA_CA_CERTS=<pem file>`, or on Node 23.8+ with `NODE_OPTIONS=--use-system-ca`.
+`NODE_TLS_REJECT_UNAUTHORIZED=0` (certificate checks off) is refused with exit 64; set
+`AI4SNOW_ALLOW_INSECURE_TLS=1` only if you accept that risk. Cookies the instance deletes
+(`Max-Age=0`, a past `Expires`) are dropped.
 
 ## Timeouts and interrupts
 

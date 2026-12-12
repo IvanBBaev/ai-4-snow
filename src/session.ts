@@ -8,6 +8,8 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { REQUEST_TIMEOUT } from "./http.js";
+
 export interface PageResponse {
   status: number;
   location: string;
@@ -23,10 +25,18 @@ export class UiSession {
     private readonly baseUrl: string,
     private readonly signal: AbortSignal,
     private readonly fetchImpl: FetchLike = fetch,
+    /** Header/body timeout for the transport of B-105 (ignored by other fetch implementations). */
+    private readonly requestTimeoutMs?: number,
   ) {}
 
   /** Sends one request; `signal` overrides the session's own (cancel and logout use a fresh one). */
-  async send(method: "GET" | "POST", page: string, form?: Record<string, string>, signal: AbortSignal = this.signal): Promise<PageResponse> {
+  async send(
+    method: "GET" | "POST",
+    page: string,
+    form?: Record<string, string>,
+    signal: AbortSignal = this.signal,
+    requestTimeoutMs: number | undefined = this.requestTimeoutMs,
+  ): Promise<PageResponse> {
     const headers: Record<string, string> = {
       Accept: "text/html,application/xhtml+xml,text/plain",
       "User-Agent": "ai-4-snow",
@@ -34,22 +44,36 @@ export class UiSession {
     if (this.cookies.size > 0) {
       headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     }
-    const init: RequestInit = { method, headers, redirect: "manual", signal };
+    const init: RequestInit & { [REQUEST_TIMEOUT]?: number } = { method, headers, redirect: "manual", signal };
+    if (requestTimeoutMs !== undefined) init[REQUEST_TIMEOUT] = requestTimeoutMs;
     if (form) {
       headers["Content-Type"] = "application/x-www-form-urlencoded";
       init.body = new URLSearchParams(form).toString();
     }
     const response = await this.fetchImpl(`${this.baseUrl}/${page}`, init);
-    for (const cookie of response.headers.getSetCookie()) {
-      const pair = cookie.split(";", 1)[0] ?? "";
-      const eq = pair.indexOf("=");
-      if (eq > 0) this.cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-    }
+    for (const cookie of response.headers.getSetCookie()) this.storeCookie(cookie);
     return {
       status: response.status,
       location: response.headers.get("location") ?? "",
       text: await response.text(),
     };
+  }
+
+  /** Keeps one Set-Cookie; Max-Age <= 0 or an Expires in the past deletes the cookie (C5). */
+  private storeCookie(header: string): void {
+    const [pair = "", ...attributes] = header.split(";");
+    const eq = pair.indexOf("=");
+    if (eq <= 0) return;
+    const name = pair.slice(0, eq).trim();
+    let expired = false;
+    for (const attribute of attributes) {
+      const [key = "", ...rest] = attribute.split("=");
+      const value = rest.join("=").trim();
+      if (/^max-age$/i.test(key.trim()) && Number(value) <= 0) expired = true;
+      if (/^expires$/i.test(key.trim()) && Date.parse(value) <= Date.now()) expired = true;
+    }
+    if (expired) this.cookies.delete(name);
+    else this.cookies.set(name, pair.slice(eq + 1).trim());
   }
 
   login(user: string, password: string): Promise<PageResponse> {
@@ -66,7 +90,7 @@ export class UiSession {
    * Errors are ignored, and a request that ignores its signal is abandoned at the deadline.
    */
   async logout(deadlineMs: number): Promise<void> {
-    await bounded(this.send("GET", "logout.do", undefined, AbortSignal.timeout(deadlineMs)), deadlineMs);
+    await bounded(this.send("GET", "logout.do", undefined, AbortSignal.timeout(deadlineMs), deadlineMs), deadlineMs);
   }
 
   /**
@@ -74,7 +98,7 @@ export class UiSession {
    * "transaction in progress" screen uses). Unverified endpoint: B-219 confirms it.
    */
   async cancelTransaction(deadlineMs: number): Promise<"requested" | "failed"> {
-    const answer = await bounded(this.send("GET", "cancel_my_transaction.do", undefined, AbortSignal.timeout(deadlineMs)), deadlineMs);
+    const answer = await bounded(this.send("GET", "cancel_my_transaction.do", undefined, AbortSignal.timeout(deadlineMs), deadlineMs), deadlineMs);
     return answer && answer.status < 400 ? "requested" : "failed";
   }
 }

@@ -293,6 +293,21 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 
 ## Backlog item outcomes
 
+### B-105 — Own HTTPS transport on node:https
+- **Status:** in effect
+- **Decision:** the CLI talks to instances through `src/http.ts`, a fetch-compatible transport on
+  `node:https` (option b of ENG-06), not through the built-in fetch. Header and body timeouts are
+  per request (`--timeout` + 15 s), so `--timeout` now accepts 1–3600 s (lifting R-13's 290 s
+  cap). `HTTPS_PROXY`/`NO_PROXY` use a CONNECT tunnel with Basic proxy auth; NTLM/Kerberos
+  proxies go through px or cntlm (R-18). `NODE_EXTRA_CA_CERTS` works process-wide and
+  `--use-system-ca` (Node ≥ 23.8) adds the OS store. `NODE_TLS_REJECT_UNAUTHORIZED=0` is refused
+  (exit 64) unless `AI4SNOW_ALLOW_INSECURE_TLS=1`. `AI4SNOW_TRANSPORT=fetch` keeps the built-in
+  fetch (tests).
+- **Reason:** undici's built-in fetch caps headers and body at 300 s and takes no per-request
+  dispatcher without the undici package; the proxy support of `NODE_USE_ENV_PROXY` needs later
+  Node 22 releases than the 22.12 floor. `node:https` gives both with no runtime dependency.
+- **Source:** B-105; ENG-04 step 2, ENG-06, SEC-R-10, C4, C5.
+
 ### B-112 — Credential-store spike outcome
 - **Status:** pending OD-12 (spike done; the owner decides)
 - **Decision:** none. The spike recommends zero-dependency OS tools: macOS `security -i` with a

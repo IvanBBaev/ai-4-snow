@@ -165,4 +165,4 @@ Every `run` output says whether the script ran: `ran` is `"yes"`, `"no"` or `"un
 **On `ran: "unknown"` never re-run a write; check its effects first** (query the records it
 would have changed). A background script has no transaction: writes before the failure stay
 committed. After a timeout, `cancel: "requested"` only means ai-4-snow asked the instance to
-stop the script — it may still be running. Use `--timeout 90` (default 110, maximum 290 seconds).
+stop the script — it may still be running. Use `--timeout 90` (default 110, maximum 3600 seconds; keep it below your own command timeout).

@@ -328,7 +328,8 @@ export async function withExecutor<T>(
   };
   if (options.signal?.aborted) onInterrupt();
   options.signal?.addEventListener("abort", onInterrupt, { once: true });
-  const session = new UiSession(profile.baseUrl, controller.signal, options.fetchImpl);
+  // The transport's own header/body timeouts sit just above the session deadline (B-105).
+  const session = new UiSession(profile.baseUrl, controller.signal, options.fetchImpl, timeoutMs + 15_000);
   const tracker: Tracker = { phase: "login" };
   try {
     if (interrupted) throw new Error("interrupted before the session started");

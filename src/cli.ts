@@ -30,6 +30,7 @@ import { currentBuild, readIdentity, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
+import { insecureTlsProblem } from "./http.js";
 import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
@@ -63,7 +64,7 @@ export { EXIT };
 
 /** `--timeout` bounds (R-13); the HTTP client gives up at 300 s whatever we ask (B-105 lifts this). */
 const MIN_TIMEOUT_SEC = 1;
-const MAX_TIMEOUT_SEC = 290;
+const MAX_TIMEOUT_SEC = 3600;
 
 const OPTIONS = {
   instance: { type: "string", short: "i" },
@@ -103,7 +104,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   scope: ["--scope <sys_id>", "Application scope sys_id (default: global)"],
   rollback: ["--rollback", "Record data changes for rollback"],
   raw: ["--raw", "Post the script as written (no return-value wrapper)"],
-  timeout: ["--timeout <seconds>", "Give up waiting after this long (default 110, 1-290)"],
+  timeout: ["--timeout <seconds>", "Give up waiting after this long (default 110, 1-3600)"],
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
@@ -177,7 +178,7 @@ Run options:
   --scope <sys_id>        Application scope sys_id (default: global)
   --rollback              Record data changes for rollback
   --raw                   Post the script as written (no return-value wrapper)
-  --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
+  --timeout <seconds>     Give up waiting after this long (default 110, 1-3600)
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --retry-auth            Sign in even within 15 minutes of a failed sign-in
   --no-history            Do not append the run to the local history
@@ -848,6 +849,10 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
   }
   const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search"], history: ["list", "show", "purge"] };
   if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = `${name} ${args[0]}`;
+  if (["run", "probe", "discover"].includes(command.name)) {
+    const insecure = insecureTlsProblem(deps.env);
+    if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");
+  }
   if (command.name !== "migrate") {
     const legacy = legacyEntries({ deps });
     if (legacy.length) {

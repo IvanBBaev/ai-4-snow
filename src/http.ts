@@ -1,0 +1,183 @@
+// The HTTPS transport (B-105): a fetch-compatible function on node:https, so that
+// - each request has its own header and body timeouts (the built-in fetch caps both at
+//   300 s, whatever --timeout says);
+// - HTTPS_PROXY / NO_PROXY work through a CONNECT tunnel, without a runtime dependency;
+// - extra CAs can be given (NODE_EXTRA_CA_CERTS works process-wide; `--use-system-ca` on
+//   Node >= 23.8 adds the OS store).
+// It returns real Response objects, so the session code does not know which transport runs.
+
+import http from "node:http";
+import https from "node:https";
+import tls from "node:tls";
+import type { Env } from "./config.js";
+import type { FetchLike } from "./session.js";
+
+export interface TransportOptions {
+  env: Env;
+  /** Header and body timeout when a request does not carry its own (ms). */
+  timeoutMs?: number;
+  /** Extra trusted certificates (PEM), e.g. a test server's self-signed certificate. */
+  ca?: string | string[];
+}
+
+/** Non-standard init field: the per-request header and body timeout in ms. */
+export const REQUEST_TIMEOUT = "ai4snowTimeoutMs";
+
+const DEFAULT_TIMEOUT_MS = 125_000;
+
+/** A fetch-style error whose cause carries a code the runner classifies (see causeCodes). */
+function fetchError(message: string, code: string): TypeError {
+  return new TypeError("fetch failed", { cause: Object.assign(new Error(message), { code }) });
+}
+
+function abortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("This operation was aborted", "AbortError");
+}
+
+export interface ProxyRoute {
+  host: string;
+  port: number;
+  /** "user:password" from the proxy URL, for Proxy-Authorization: Basic. */
+  auth?: string;
+}
+
+/** NO_PROXY matching: `*`, exact host, domain suffix (`.example.com` or `example.com`), optional `:port`. */
+export function bypassesProxy(host: string, port: number, noProxy: string | undefined): boolean {
+  if (!noProxy) return false;
+  const target = host.toLowerCase();
+  return noProxy
+    .split(/[,\s]+/)
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean)
+    .some((entry) => {
+      if (entry === "*") return true;
+      const [name = "", entryPort] = entry.replace(/^\*?\./, ".").split(":");
+      if (entryPort && Number(entryPort) !== port) return false;
+      const bare = name.replace(/^\./, "");
+      return target === bare || target.endsWith(`.${bare}`);
+    });
+}
+
+/** The proxy for an https URL from HTTPS_PROXY / https_proxy (then HTTP_PROXY), unless NO_PROXY matches. */
+export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
+  const raw = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
+  if (!raw) return undefined;
+  const port = Number(url.port || 443);
+  if (bypassesProxy(url.hostname, port, env.NO_PROXY ?? env.no_proxy)) return undefined;
+  const proxy = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `http://${raw}`);
+  const auth = proxy.username ? `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}` : undefined;
+  return { host: proxy.hostname, port: Number(proxy.port || 80), ...(auth ? { auth } : {}) };
+}
+
+/** Opens a TLS socket to host:port through the proxy's CONNECT method. */
+function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOptions["ca"], signal?: AbortSignal): Promise<tls.TLSSocket> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { Host: `${host}:${port}` };
+    if (route.auth) headers["Proxy-Authorization"] = `Basic ${Buffer.from(route.auth).toString("base64")}`;
+    const request = http.request({ host: route.host, port: route.port, method: "CONNECT", path: `${host}:${port}`, headers });
+    const onAbort = (): void => {
+      request.destroy();
+      reject(abortError(signal as AbortSignal));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    request.on("connect", (response, socket) => {
+      signal?.removeEventListener("abort", onAbort);
+      if (response.statusCode !== 200) {
+        socket.destroy();
+        reject(fetchError(`proxy CONNECT answered HTTP ${response.statusCode}`, "EPROXY"));
+        return;
+      }
+      const secure = tls.connect({ socket, servername: host, ...(ca ? { ca } : {}) });
+      secure.once("secureConnect", () => resolve(secure));
+      secure.once("error", reject);
+    });
+    request.on("error", (error) => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(fetchError(`proxy ${route.host}:${route.port}: ${error.message}`, (error as NodeJS.ErrnoException).code ?? "EPROXY"));
+    });
+    request.end();
+  });
+}
+
+const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
+
+/** Creates the transport. Requests must be https; redirects are never followed. */
+export function createTransport(options: TransportOptions): FetchLike {
+  const transport = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+    if (url.protocol !== "https:") throw fetchError(`only https is supported: ${url.origin}`, "EPROTO");
+    const signal = init.signal ?? undefined;
+    if (signal?.aborted) throw abortError(signal);
+    const timeoutMs = Number((init as Record<string, unknown>)[REQUEST_TIMEOUT] ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const port = Number(url.port || 443);
+    const route = proxyFor(url, options.env);
+    const socket = route ? await tunnel(route, url.hostname, port, options.ca, signal) : undefined;
+    const headers = new Headers(init.headers);
+    const body = typeof init.body === "string" ? init.body : init.body === undefined || init.body === null ? undefined : String(init.body);
+    if (body !== undefined) headers.set("Content-Length", String(Buffer.byteLength(body)));
+
+    return new Promise<Response>((resolve, reject) => {
+      let settled = false;
+      const finish = (error: unknown, response?: Response): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        if (error) {
+          request.destroy();
+          reject(error);
+        } else if (response) resolve(response);
+      };
+      let timer = setTimeout(() => finish(fetchError(`no response headers within ${Math.round(timeoutMs / 1000)}s`, "UND_ERR_HEADERS_TIMEOUT")), timeoutMs);
+      const onAbort = (): void => finish(abortError(signal as AbortSignal));
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      const request = https.request({
+        method: init.method ?? "GET",
+        host: url.hostname,
+        port,
+        path: `${url.pathname}${url.search}`,
+        headers: Object.fromEntries(headers),
+        servername: url.hostname,
+        ...(options.ca ? { ca: options.ca } : {}),
+        ...(socket ? { createConnection: () => socket } : { agent: false }),
+      });
+      request.on("error", (error: NodeJS.ErrnoException) => finish(fetchError(error.message, error.code ?? "ECONNRESET")));
+      request.on("response", (incoming) => {
+        const chunks: Buffer[] = [];
+        // From here the timer guards the body: it restarts on every chunk.
+        const armBody = (): void => {
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(fetchError(`the response body stalled for ${Math.round(timeoutMs / 1000)}s`, "UND_ERR_BODY_TIMEOUT")), timeoutMs);
+        };
+        armBody();
+        incoming.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
+          armBody();
+        });
+        incoming.on("error", (error: NodeJS.ErrnoException) => finish(fetchError(error.message, error.code ?? "ECONNRESET")));
+        incoming.on("end", () => {
+          const responseHeaders = new Headers();
+          for (const [name, value] of Object.entries(incoming.headers)) {
+            if (value === undefined) continue;
+            for (const item of Array.isArray(value) ? value : [value]) responseHeaders.append(name, item);
+          }
+          const status = incoming.statusCode ?? 0;
+          // Response() accepts only 200-599; anything else is reported as a gateway error.
+          const usable = status >= 200 && status <= 599 ? status : 502;
+          finish(undefined, new Response(NO_BODY_STATUS.has(usable) ? null : Buffer.concat(chunks), { status: usable, headers: responseHeaders }));
+        });
+      });
+      if (body !== undefined) request.write(body);
+      request.end();
+    });
+  };
+  return transport as FetchLike;
+}
+
+/** Refuses a process that disabled TLS verification, unless explicitly allowed (SEC-R-10). */
+export function insecureTlsProblem(env: Env): string | undefined {
+  if (env.NODE_TLS_REJECT_UNAUTHORIZED !== "0") return undefined;
+  if (env.AI4SNOW_ALLOW_INSECURE_TLS === "1") return undefined;
+  return "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks for the instance connection";
+}

@@ -26,6 +26,7 @@ build/cli.js
 build/config.js
 build/errors.js
 build/history.js
+build/http.js
 build/knowledge/discover.js
 build/knowledge/extract.js
 build/knowledge/identity.js

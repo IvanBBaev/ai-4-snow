@@ -57,7 +57,9 @@ if (tooOld) {
       /* SIGHUP is not supported everywhere */
     }
   }
-  import("./cli.js").then(({ main }) =>
+  // The own HTTPS transport (B-105) by default; AI4SNOW_TRANSPORT=fetch keeps the built-in
+  // fetch, which test preloads replace with a fake instance.
+  Promise.all([import("./cli.js"), import("./http.js")]).then(([{ main }, { createTransport }]) =>
     main(
       process.argv.slice(2),
       {
@@ -70,7 +72,9 @@ if (tooOld) {
         stdoutIsTTY: isatty(1),
         stderrIsTTY: isatty(2),
       },
-      { fetchImpl: (...args) => fetch(...args), now: Date.now, env: process.env, platform: process.platform, signal: interrupt.signal },
+      {
+        fetchImpl: process.env.AI4SNOW_TRANSPORT === "fetch" ? (...args) => fetch(...args) : createTransport({ env: process.env }),
+        now: Date.now, env: process.env, platform: process.platform, signal: interrupt.signal },
     ).then((code) => {
       process.exitCode = code;
     }),

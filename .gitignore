@@ -9,3 +9,4 @@ build/
 
 # Local fixture-guard deny-list (never committed)
 test/fixtures/.deny-list
+.ai4snow/

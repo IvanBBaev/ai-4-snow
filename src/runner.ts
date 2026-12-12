@@ -5,7 +5,7 @@
 
 import type { InstanceProfile } from "./config.js";
 import { causeCodes, describeNetworkError, networkErrorMessage, stripQuery, type NetworkCause } from "./net-errors.js";
-import { extractCsrfToken, isLoginPage, listFormFields, parseScriptResponse, SCRIPTS_PAGE } from "./page.js";
+import { compileError, extractCsrfToken, isLoginPage, listFormFields, parseScriptResponse, SCRIPTS_PAGE, sourceAround } from "./page.js";
 import { newNonce, parseOutput, wrapScript, type ScriptError } from "./protocol.js";
 import { UiSession, type FetchLike } from "./session.js";
 
@@ -167,8 +167,18 @@ async function postScript(
       logs: [],
     };
   }
-  const parsed = parseOutput(page.output, nonce);
-  const failed = Boolean(parsed.error || page.platformError);
+  const compile = page.platformError ? compileError(page.platformError) : undefined;
+  const parsed = parseOutput(page.output, nonce, { printedOnly: Boolean(compile) });
+  if (compile && page.platformError) {
+    // A compile error replaces the platform's echo of the whole script with the lines around it.
+    parsed.error = {
+      kind: "compile",
+      message: page.platformError,
+      ...(compile.line !== undefined ? { line: compile.line, source: sourceAround(script, compile.line) } : {}),
+    };
+  }
+  const platformError = compile ? undefined : page.platformError;
+  const failed = Boolean(parsed.error || platformError);
   return {
     ok: !failed,
     ...(failed ? { failure: "script" as const } : {}),
@@ -176,7 +186,7 @@ async function postScript(
     scope: page.scope,
     ...(parsed.result !== undefined ? { result: parsed.result } : {}),
     ...(parsed.error ? { error: parsed.error } : {}),
-    ...(page.platformError ? { platformError: page.platformError } : {}),
+    ...(platformError ? { platformError } : {}),
     logs: parsed.logs,
     ...(parsed.warnings ? { warnings: parsed.warnings } : {}),
     ...(page.historyId ? { historyId: page.historyId } : {}),

@@ -12,9 +12,13 @@ import { randomBytes } from "node:crypto";
 import { PRINT_PREFIX } from "./page.js";
 
 export interface ScriptError {
+  /** "compile": the platform refused to compile the script (no line of it ran). */
+  kind?: "compile";
   message: string;
   line?: number;
   stack?: string;
+  /** Compile errors: the script lines around `line` (at most 5). */
+  source?: string[];
 }
 
 export interface ParsedOutput {
@@ -124,7 +128,7 @@ function applyMarked(parsed: ParsedOutput, marked: Marked): void {
  * exactly one marker (result or error), and it prints it last, so the last
  * marked line is the one accepted; any other marked line is ignored with a warning.
  */
-export function parseOutput(output: string, nonce: string): ParsedOutput {
+export function parseOutput(output: string, nonce: string, options: { printedOnly?: boolean } = {}): ParsedOutput {
   const markers = markersFor(nonce);
   const parsed: ParsedOutput = { logs: [] };
   const marked: Marked[] = [];
@@ -136,6 +140,8 @@ export function parseOutput(output: string, nonce: string): ParsedOutput {
     }
     // The echoed wrapper (the platform may truncate it) is not the script's output.
     if (raw.startsWith(WRAPPER_SUFFIX_START.slice(0, 30))) continue;
+    // After a compile error everything not printed is the platform's echo of the script.
+    if (options.printedOnly && !raw.startsWith(PRINT_PREFIX)) continue;
     if (raw.trim().length > 0) parsed.logs.push(cleanLine(raw));
   }
   const accepted = marked.at(-1);

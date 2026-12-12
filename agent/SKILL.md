@@ -111,7 +111,8 @@ ai-4-snow kb search <term> -i <name>
 {"v":1,"command":"run","ok":true,"instance":"dev","returned":true,"result":{"count":2,"rows":[]},"logs":[],"durationMs":1840}
 ```
 
-One compact JSON line (`--pretty` to indent; `--verbose` adds `host`, `scope`,
+A run whose JSON exceeds 16 KB prints only a summary (`truncated: true`, `out`, `resultShape`,
+`preview`): narrow the query or aggregate rather than reading the whole file. One compact JSON line (`--pretty` to indent; `--verbose` adds `host`, `scope`,
 `historyId`, `historyFile`). `returned: false` means the script returned nothing;
 `returned: true` with `"result": null` means it returned null.
 

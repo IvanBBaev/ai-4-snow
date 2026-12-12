@@ -73,6 +73,19 @@ export function isLoginPage(html: string): boolean {
   );
 }
 
+/** A platform error that means the script did not compile; its line, when the message has one. */
+export function compileError(platformError: string): { line?: number } | undefined {
+  if (!/^Script compilation error/i.test(platformError)) return undefined;
+  const line = platformError.match(/\bline:? *(\d+)/i)?.[1];
+  return line ? { line: Number(line) } : {};
+}
+
+/** The script lines around a 1-based line: two before, the line, two after. */
+export function sourceAround(script: string, line: number): string[] {
+  const lines = script.split("\n");
+  return lines.slice(Math.max(0, line - 3), Math.min(lines.length, line + 2));
+}
+
 /**
  * Parses the page's answer to a script POST. Returns null when the document is
  * not a script result (login page, CSRF rejection, empty body): the script did not run.

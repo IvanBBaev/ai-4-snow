@@ -6,6 +6,8 @@ import {
   isLoginPage,
   listFormFields,
   parseScriptResponse,
+  compileError,
+  sourceAround,
 } from "../build/page.js";
 
 test("decodes named and numeric entities", () => {
@@ -101,4 +103,14 @@ test("a trailing U+00A0 in the output is kept", () => {
 test("returns null when the script did not run", () => {
   assert.equal(parseScriptResponse("not authorized"), null);
   assert.equal(parseScriptResponse('<form action="login.do"></form>'), null);
+});
+
+test("a compilation error gives its line and the source around it", () => {
+  assert.deepEqual(compileError("Script compilation error: syntax error (null.null.script; line 3)"), { line: 3 });
+  assert.deepEqual(compileError("Script compilation error: missing ; before statement"), {});
+  assert.equal(compileError("Script execution error: boom"), undefined);
+  const script = ["a", "b", "c", "d", "e", "f", "g"].join("\n");
+  assert.deepEqual(sourceAround(script, 3), ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(sourceAround(script, 1), ["a", "b", "c"]);
+  assert.deepEqual(sourceAround(script, 7), ["e", "f", "g"]);
 });

@@ -47,6 +47,78 @@ export interface RunOutput extends VerboseFields {
   durationMs: number;
 }
 
+/** A run whose JSON was too large for stdout (or went to --out): the full document is in `out`. */
+export interface RunSummaryOutput extends VerboseFields {
+  v: 1;
+  command: "run";
+  ok: boolean;
+  failure?: string;
+  message?: string;
+  instance: string;
+  ran: Ran;
+  returned: boolean;
+  truncated: true;
+  /** File holding the full run document (mode 0600). */
+  out: string;
+  /** Size of the full compact document in bytes. */
+  bytes: number;
+  resultShape?: unknown;
+  preview?: unknown;
+  hint: string;
+  warnings?: string[];
+  durationMs: number;
+}
+
+export const SPILL_HINT = "Narrow the query, aggregate, or read the file in parts.";
+
+const MAX_SHAPE_KEYS = 30;
+const PREVIEW_ITEMS = 5;
+const PREVIEW_STRING = 200;
+
+function typeName(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return `array(${value.length})`;
+  return typeof value;
+}
+
+function keyList(value: Record<string, unknown>): string {
+  const keys = Object.keys(value);
+  return `{${keys.slice(0, MAX_SHAPE_KEYS).join(",")}${keys.length > MAX_SHAPE_KEYS ? ",…" : ""}}`;
+}
+
+/** Two levels: "array(500) of {number,state}", "object {a,b}", "string". */
+function describe(value: unknown): string {
+  if (Array.isArray(value)) {
+    const first = value[0];
+    if (value.length === 0) return "array(0)";
+    const item = first !== null && typeof first === "object" && !Array.isArray(first) ? keyList(first as Record<string, unknown>) : typeName(first);
+    return `array(${value.length}) of ${item}`;
+  }
+  if (value !== null && typeof value === "object") return `object ${keyList(value as Record<string, unknown>)}`;
+  return typeName(value);
+}
+
+/**
+ * A deterministic summary of a result: a top-level object maps each key to the shape of
+ * its value; anything else is one shape string.
+ */
+export function resultShape(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return describe(value);
+  const entries = Object.entries(value as Record<string, unknown>);
+  const shape: Record<string, string> = {};
+  for (const [key, item] of entries.slice(0, MAX_SHAPE_KEYS)) shape[key] = describe(item);
+  if (entries.length > MAX_SHAPE_KEYS) shape["…"] = `${entries.length - MAX_SHAPE_KEYS} more keys`;
+  return shape;
+}
+
+/** The first items of every array (5) and the start of every long string, three levels deep. */
+export function preview(value: unknown, depth = 3): unknown {
+  if (typeof value === "string") return value.length > PREVIEW_STRING ? `${value.slice(0, PREVIEW_STRING)}…` : value;
+  if (value === null || typeof value !== "object" || depth === 0) return depth === 0 && value !== null && typeof value === "object" ? describe(value) : value;
+  if (Array.isArray(value)) return value.slice(0, PREVIEW_ITEMS).map((item) => preview(item, depth - 1));
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).slice(0, MAX_SHAPE_KEYS).map(([key, item]) => [key, preview(item, depth - 1)]));
+}
+
 export interface ProbeOutput extends VerboseFields {
   v: 1;
   command: "probe";
@@ -118,11 +190,11 @@ export interface KbStatusOutput {
   hints?: string[];
 }
 
-export type Output = RunOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
+export type Output = RunOutput | RunSummaryOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "instance", "status", "ran", "cancel", "returned", "result", "error",
+  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error",
   "platformError", "logs", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

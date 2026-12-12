@@ -53,12 +53,33 @@
       "type": "boolean",
       "description": "True when the script returned a value; result is then present (possibly null)."
     },
+    "truncated": {
+      "const": true,
+      "description": "The full document was written to `out`; stdout carries this summary."
+    },
+    "out": {
+      "type": "string",
+      "description": "File with the full run document (mode 0600)."
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "resultShape": {
+      "description": "Deterministic two-level summary of the result, e.g. {\"rows\":\"array(500) of {number,state}\"}."
+    },
+    "preview": {
+      "description": "The first 5 items of every array and the start of long strings."
+    },
     "result": {
       "description": "The value the script returned."
     },
     "error": {
       "type": "object",
       "properties": {
+        "kind": {
+          "const": "compile"
+        },
         "message": {
           "type": "string"
         },
@@ -67,6 +88,13 @@
         },
         "stack": {
           "type": "string"
+        },
+        "source": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5
         }
       },
       "required": [
@@ -107,6 +135,9 @@
     },
     "historyFile": {
       "type": "string"
+    },
+    "hint": {
+      "type": "string"
     }
   },
   "required": [
@@ -116,28 +147,94 @@
     "instance",
     "ran",
     "returned",
-    "logs",
     "durationMs"
   ],
   "additionalProperties": false,
   "allOf": [
     {
       "if": {
+        "required": [
+          "truncated"
+        ]
+      },
+      "then": {
+        "required": [
+          "out",
+          "bytes",
+          "hint"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "result"
+              ]
+            },
+            {
+              "required": [
+                "logs"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "logs"
+        ]
+      }
+    },
+    {
+      "if": {
         "properties": {
           "returned": {
             "const": true
           }
+        },
+        "required": [
+          "returned"
+        ],
+        "not": {
+          "required": [
+            "truncated"
+          ]
         }
       },
       "then": {
         "required": [
           "result"
         ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "returned": {
+            "const": false
+          }
+        },
+        "required": [
+          "returned"
+        ]
       },
-      "else": {
+      "then": {
         "not": {
-          "required": [
-            "result"
+          "anyOf": [
+            {
+              "required": [
+                "result"
+              ]
+            },
+            {
+              "required": [
+                "resultShape"
+              ]
+            },
+            {
+              "required": [
+                "preview"
+              ]
+            }
           ]
         }
       }
@@ -148,7 +245,10 @@
           "ok": {
             "const": false
           }
-        }
+        },
+        "required": [
+          "ok"
+        ]
       },
       "then": {
         "required": [

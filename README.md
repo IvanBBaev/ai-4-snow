@@ -133,6 +133,18 @@ running. Nothing is retried. Ctrl+C (SIGINT), SIGTERM or SIGHUP signs out within
 Ctrl+C ends the process at once. On Windows, Ctrl+C in a console works the same way; closing the
 window or `taskkill /F` ends the process without a sign-out.
 
+## Large results and compile errors
+
+A `run` document larger than 16 KB (`--max-stdout <bytes>` or `AI4SNOW_MAX_STDOUT` to change
+it), or any run with `--out <file>`, is written in full to a file (mode 0600): `--out`, else
+`~/.config/ai-4-snow/out/<instance>-<UTC>.json`, else `./.ai4snow/out/` with a warning when the
+config folder is not writable (sandboxed agents). Stdout then carries a summary: `truncated:
+true`, `out`, `bytes`, `resultShape` (e.g. `{"rows":"array(500) of {number,state}"}`),
+`preview` (the first 5 items) and the hint "Narrow the query, aggregate, or read the file in
+parts." A script that does not compile comes back as `error: {kind: "compile", message,
+line, source}` with at most 5 lines of the script around the error, and without the platform's
+echo of the whole script in `logs`.
+
 ## Output contract
 
 Every invocation prints exactly one JSON document on stdout, except `--help`, `guide` and

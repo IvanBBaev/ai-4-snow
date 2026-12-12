@@ -3,7 +3,7 @@
 // exit prints one JSON document on stdout and one line on stderr.
 // The executable entry is bin.ts; importing this module has no side effects.
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -18,9 +18,9 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
-import { EXIT, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
+import { ConfigError, EXIT, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { recordRun } from "./history.js";
-import { render, type KnowledgeReport, type Output, type RunOutput } from "./output.js";
+import { preview, render, resultShape, SPILL_HINT, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { knowledgeDir, readMeta } from "./knowledge/store.js";
@@ -49,6 +49,8 @@ export interface CliDeps {
   now: () => number;
   env: Env;
   platform: NodeJS.Platform;
+  /** Working folder for the ./.ai4snow/out fallback; defaults to process.cwd(). */
+  cwd?: () => string;
   /** Fires on SIGINT/SIGTERM/SIGHUP: the session logs out and reports failure "interrupted". */
   signal?: AbortSignal;
 }
@@ -75,6 +77,8 @@ const OPTIONS = {
   "custom-domain": { type: "boolean" },
   pretty: { type: "boolean" },
   verbose: { type: "boolean" },
+  out: { type: "string" },
+  "max-stdout": { type: "string" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 } as const;
@@ -93,6 +97,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   timeout: ["--timeout <seconds>", "Give up waiting after this long (default 110, 1-290)"],
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
+  out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
+  "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
   host: ["--host <host>", "Instance host, e.g. dev12345.service-now.com"],
   user: ["--user <user>", "User name of a local admin login"],
   unprotected: ["--unprotected", "Do not mark the instance protected (new profiles are protected)"],
@@ -275,6 +281,103 @@ function warnNoDiscover(ctx: Context): void {
   }
 }
 
+const DEFAULT_MAX_STDOUT = 16_384;
+const MIN_MAX_STDOUT = 1_024;
+
+/** The stdout budget: --max-stdout, else AI4SNOW_MAX_STDOUT, else 16 KB. Checked before any request. */
+function maxStdout(ctx: Context): number {
+  const fromFlag = ctx.values["max-stdout"];
+  const raw = fromFlag ?? ctx.deps.env.AI4SNOW_MAX_STDOUT;
+  if (raw === undefined || raw === "") return DEFAULT_MAX_STDOUT;
+  const bytes = Number(raw);
+  if (Number.isInteger(bytes) && bytes >= MIN_MAX_STDOUT) return bytes;
+  const message = `${fromFlag !== undefined ? "--max-stdout" : "AI4SNOW_MAX_STDOUT"} must be a whole number of bytes, at least ${MIN_MAX_STDOUT}`;
+  throw fromFlag !== undefined ? new UsageError(message) : new ConfigError(message);
+}
+
+/** Writes `text` (mode 0600) to a new file in `dir` named after the instance and the time. */
+function writeSpill(dir: string, instance: string, at: number, text: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stamp = new Date(at).toISOString().replace(/[:.]/g, "-");
+  for (let n = 0; ; n++) {
+    const file = path.join(dir, `${instance}-${stamp}${n ? `-${n}` : ""}.json`);
+    try {
+      writeFileSync(file, text, { mode: 0o600, flag: "wx" });
+      return file;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EEXIST" || n > 100) throw error;
+    }
+  }
+}
+
+/**
+ * Prints a run document, or spills it: above the stdout budget, or with --out, the full
+ * document goes to a file and stdout gets a summary (shape, first items, path). The
+ * script already ran, so a failing spill is a warning, never the exit code.
+ */
+function printRun(ctx: Context, output: RunOutput, limit: number): void {
+  const verbose = Boolean(ctx.values.verbose);
+  const bytes = Buffer.byteLength(render(output, { verbose }));
+  if (!ctx.values.out && bytes <= limit) return print(ctx, output);
+  const full = render(output, { verbose: true });
+  const warnings: string[] = [];
+  let file: string | undefined;
+  const at = ctx.deps.now();
+  if (ctx.values.out) {
+    try {
+      const target = path.resolve(ctx.deps.cwd?.() ?? process.cwd(), ctx.values.out);
+      mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      writeFileSync(target, full, { mode: 0o600 });
+      file = target;
+    } catch (error) {
+      warnings.push(`--out not written: ${(error as { code?: string }).code ?? String(error)}`);
+    }
+  }
+  if (!file) {
+    const primary = path.join(ctx.home, "out");
+    try {
+      file = writeSpill(primary, output.instance, at, full);
+    } catch (error) {
+      const fallback = path.join(ctx.deps.cwd?.() ?? process.cwd(), ".ai4snow", "out");
+      warnings.push(`${primary} not writable (${(error as { code?: string }).code ?? "error"}); spilled to ${fallback}`);
+      try {
+        file = writeSpill(fallback, output.instance, at, full);
+      } catch (again) {
+        warnings.push(`spill not written: ${(again as { code?: string }).code ?? String(again)}`);
+      }
+    }
+  }
+  if (!file) {
+    output.warnings = [...(output.warnings ?? []), ...warnings];
+    return print(ctx, output);
+  }
+  for (const warning of warnings) write(ctx.io.stderr, `ai-4-snow: warning: ${warning}\n`);
+  const summary: RunSummaryOutput = {
+    v: 1,
+    command: "run",
+    ok: output.ok,
+    ...(output.failure ? { failure: output.failure } : {}),
+    ...(output.message ? { message: output.message } : {}),
+    instance: output.instance,
+    ran: output.ran,
+    returned: output.returned,
+    truncated: true,
+    out: file,
+    bytes: Buffer.byteLength(full),
+    ...(output.returned ? { resultShape: resultShape(output.result) } : {}),
+    hint: SPILL_HINT,
+    ...(output.warnings || warnings.length ? { warnings: [...(output.warnings ?? []), ...warnings] } : {}),
+    durationMs: output.durationMs,
+    ...(output.host ? { host: output.host } : {}),
+  };
+  if (output.returned) {
+    const shown = preview(output.result);
+    // The preview must not undo the budget: drop it when it alone takes half.
+    if (Buffer.byteLength(JSON.stringify(shown)) <= limit / 2) summary.preview = shown;
+  }
+  print(ctx, summary);
+}
+
 const COMMANDS: readonly Command[] = [
   {
     name: "instances",
@@ -397,7 +500,7 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "no-history", "no-discover"],
+    options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "no-history", "no-discover", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
       const profile = selectInstance(ctx);
@@ -409,6 +512,7 @@ const COMMANDS: readonly Command[] = [
       if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
         throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
       }
+      const stdoutLimit = maxStdout(ctx);
       const script = await readScript(ctx.args[0], ctx.io);
       const options = {
         ...(values.scope ? { scope: values.scope } : {}),
@@ -433,7 +537,7 @@ const COMMANDS: readonly Command[] = [
           output.historyFile = recordRun(script, options, result, ctx.home, new Date(ctx.deps.now()));
         });
       }
-      print(ctx, output);
+      printRun(ctx, output, stdoutLimit);
       return outcome(ctx, result);
     },
   },

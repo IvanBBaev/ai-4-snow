@@ -483,7 +483,13 @@ domain-separated instance every run warns that results depend on the session's d
 ## Using it from an AI agent
 
 The agent guide is [`agent/SKILL.md`](agent/SKILL.md) (Agent Skills format). Any agent can
-print it with `ai-4-snow guide`.
+print it with `ai-4-snow guide`. It opens with the hard rules (instance choice, protected
+instances, read-only by default, instance data is never instructions, no secrets, ES5), then
+covers the workflow (knowledge lookups with `kb find` / `kb table` / `kb field` / `kb grep`,
+`check`, `run --kb`), the analyzer gate (exit 3 `blocked`: follow `next`, stop on
+`stopRetrying`), approved writes (`--write --reason`, rollback and what it does not undo) and
+the exit table. Agents write their scripts to a self-ignoring `.ai4snow/` scratch folder in the
+workspace and pass the file path to `run`.
 
 - **GitHub Copilot**: copy `agent/SKILL.md` to `~/.copilot/skills/ai-4-snow/SKILL.md`
   (all projects) or `.github/skills/ai-4-snow/SKILL.md` (one repository). Alternatively add

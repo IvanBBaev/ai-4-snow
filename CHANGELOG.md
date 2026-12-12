@@ -67,6 +67,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   human (B-011).
 - Non-global `--scope` runs are refused for now, and scripts are ES5 everywhere (B-016).
 - The default timeout is 110 s instead of 300 s (B-005).
+- `agent/SKILL.md` rewritten for the current CLI: hard rules first, knowledge lookups and
+  staleness, the analyzer gate, approved writes, an `.ai4snow/` scratch folder; a test keeps its
+  size, front matter, exit table and read-only examples in check (B-401).
 
 ### Fixed
 

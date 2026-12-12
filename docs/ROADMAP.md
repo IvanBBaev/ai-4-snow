@@ -48,8 +48,12 @@ How the table works:
   [DECISIONS.md](DECISIONS.md) (B-113).
 - Finished items become `done <sha>`.
 - Workflow rules: [BACKLOG.md → How to work this backlog](BACKLOG.md#how-to-work-this-backlog).
-- Read [DECISIONS.md](DECISIONS.md) before claiming: it wins over item specs. OD-15…OD-18
-  (2026-12-12) change the history, staleness and knowledge rules; follow-up items will follow.
+- Read [DECISIONS.md](DECISIONS.md) before claiming: it wins over item specs. OD-15…OD-27
+  (2026-12-12) change the history, staleness, knowledge, data and delivery rules. Their items
+  exist: B-118…B-125, B-220…B-270, B-316…B-326, B-410…B-414, B-501…B-511, B-615…B-622 and
+  B-803…B-805 (I2 fixes B-250…B-257 first). Each new spec's header names its lane, milestone
+  (0.9, 1.0, 1.x), review class (OD-26) and stability: work `stable` 0.9 items first; `volatile`
+  ones may change after the next review iteration.
 
 | ID | Item | Wave | Depends on | Status | Spec |
 |---|---|---|---|---|---|
@@ -113,6 +117,14 @@ How the table works:
 | B-115 | Windows acceptance run on the owner's machine | W1 | B-103, B-104, B-105, B-106, B-108 | blocked-owner | [spec](BACKLOG.md#b-115--windows-acceptance-run-on-the-owners-machine) |
 | B-116 | CI before merge on work branches | W1 | B-101 | done 254501c | [spec](BACKLOG.md#b-116--ci-before-merge-on-work-branches) |
 | B-117 | Node floor 22.13 | W1 | B-101 | done 9155ec4 | [spec](BACKLOG.md#b-117--node-floor-2213) |
+| B-118 | Per-item status files, a generated ROADMAP table, atomic claims, milestone, priority and WIP | W1 | B-116 | todo | [spec](BACKLOG.md#b-118--per-item-status-files-a-generated-roadmap-table-atomic-claims-milestone-priority-and-wip) |
+| B-119 | Land only the SHA that passed CI on its branch; flag any other change to `main` | W1 | B-118 | todo | [spec](BACKLOG.md#b-119--land-only-the-sha-that-passed-ci-on-its-branch-flag-any-other-change-to-main) |
+| B-120 | Independent review before merge for the safety and contract paths, with a record CI checks | W1 | B-118, B-119 | todo | [spec](BACKLOG.md#b-120--independent-review-before-merge-for-the-safety-and-contract-paths-with-a-record-ci-checks) |
+| B-121 | Weekly mutation run over the safety and contract modules | W1 | B-120, B-256 | todo | [spec](BACKLOG.md#b-121--weekly-mutation-run-over-the-safety-and-contract-modules) |
+| B-122 | The proxy tunnel honours the request deadline and the abort signal | W1 | — | todo | [spec](BACKLOG.md#b-122--the-proxy-tunnel-honours-the-request-deadline-and-the-abort-signal) |
+| B-123 | Split `cli.ts` into command modules; derived pack list; `doctor` check registry | W1 | B-250, B-251, B-252, B-253, B-255 | todo | [spec](BACKLOG.md#b-123--split-clits-into-command-modules-derived-pack-list-doctor-check-registry) |
+| B-124 | One shared file module: atomic write, append, private folders, retry | W1 | B-123, B-250, B-252 | todo | [spec](BACKLOG.md#b-124--one-shared-file-module-atomic-write-append-private-folders-retry) |
+| B-125 | Owner action: restrict the validation report, purge the data derived from the validation instance | W1 | OD-27 | blocked-owner | [spec](BACKLOG.md#b-125--owner-action-restrict-the-validation-report-purge-the-data-derived-from-the-validation-instance) |
 | B-201 | Vendor acorn | W2 | — | done 7ca7574 | [spec](BACKLOG.md#b-201--vendor-acorn) |
 | B-202 | Analyzer core: types, source model, parse | W2 | B-201 | done 7c77076 | [spec](BACKLOG.md#b-202--analyzer-core-types-source-model-parse) |
 | B-203 | Walker, scopes, abstract values | W2 | B-202 | done 8404bde | [spec](BACKLOG.md#b-203--walker-scopes-abstract-values) |
@@ -132,10 +144,10 @@ How the table works:
 | B-217 | Wrapper v2 (global) | W2 | B-013, B-110 | done 5b22875 | [spec](BACKLOG.md#b-217--wrapper-v2-global) |
 | B-218 | SECURITY.md and threat model | W2 | B-210, B-211, B-214 | done 9c70346 | [spec](BACKLOG.md#b-218--securitymd-and-threat-model) |
 | B-219 | Live platform verification batch | W2 | OD-06, B-114, B-007, B-108, B-217 | blocked-owner | [spec](BACKLOG.md#b-219--live-platform-verification-batch) |
-| B-220 | Scoped execution | W2 | B-219, B-217, B-210 | todo | [spec](BACKLOG.md#b-220--scoped-execution) |
+| B-220 | Scoped execution: offline build on `gs.info` | W2 | B-210, B-217, B-613, B-229, B-234, B-235, B-232, B-123 | todo | [spec](BACKLOG.md#b-220--scoped-execution-offline-build-on-gsinfo) |
 | B-221 | Read-only enforcement spike on the PDI | W2 | OD-06, B-114 | blocked-owner | [spec](BACKLOG.md#b-221--read-only-enforcement-spike-on-the-pdi) |
 | B-222 | readOnly mode | W2 | OD-07, B-210, B-217 | todo | [spec](BACKLOG.md#b-222--readonly-mode) |
-| B-223 | MFA and header-auth spike | W2 | OD-06, B-114, B-108 | blocked-owner | [spec](BACKLOG.md#b-223--mfa-and-header-auth-spike) |
+| B-223 | MFA and sign-in spike, with an observation-only `now-sdk` row | W2 | OD-06, B-114, B-108 | blocked-owner | [spec](BACKLOG.md#b-223--mfa-and-sign-in-spike-with-an-observation-only-now-sdk-row) |
 | B-224 | Supported MFA and auth setups | W2 | OD-05, B-223, B-225 | todo | [spec](BACKLOG.md#b-224--supported-mfa-and-auth-setups) |
 | B-225 | Credential store backend and resolution order | W2 | OD-12, B-104 | todo | [spec](BACKLOG.md#b-225--credential-store-backend-and-resolution-order) |
 | B-226 | Human-only login/logout and credential record binding | W2 | B-225, B-011, B-012 | todo | [spec](BACKLOG.md#b-226--human-only-loginlogout-and-credential-record-binding) |
@@ -144,6 +156,37 @@ How the table works:
 | B-229 | Data class per profile | W2 | B-011, B-104, B-252, B-312 | todo | [spec](BACKLOG.md#b-229--data-class-per-profile) |
 | B-230 | Authorisation record for confidential profiles | W2 | B-229 | todo | [spec](BACKLOG.md#b-230--authorisation-record-for-confidential-profiles) |
 | B-231 | Personal data on protected and confidential profiles | W2 | B-216, B-227, B-229 | todo | [spec](BACKLOG.md#b-231--personal-data-on-protected-and-confidential-profiles) |
+| B-232 | A wrapped run without the wrapper's markers is an unknown outcome | W2 | B-255 | todo | [spec](BACKLOG.md#b-232--a-wrapped-run-without-the-wrappers-markers-is-an-unknown-outcome) |
+| B-233 | `--timeout` 1–290 s; a cancel after every unknown outcome; 120 s discover pages | W2 | B-123, B-122, B-232, B-255 | todo | [spec](BACKLOG.md#b-233----timeout-1290-s-a-cancel-after-every-unknown-outcome-120-s-discover-pages) |
+| B-234 | No more false blocks on common developer idioms | W2 | — | todo | [spec](BACKLOG.md#b-234--no-more-false-blocks-on-common-developer-idioms) |
+| B-235 | The field check runs without knowledge and is mandatory for filtered writes | W2 | B-253, B-123 | todo | [spec](BACKLOG.md#b-235--the-field-check-runs-without-knowledge-and-is-mandatory-for-filtered-writes) |
+| B-236 | Identical converted values make a result suspect | W2 | B-235, B-232, B-255 | todo | [spec](BACKLOG.md#b-236--identical-converted-values-make-a-result-suspect) |
+| B-237 | Enable scoped runs once B-219 has verified them | W2 | B-220, B-219 | blocked-owner | [spec](BACKLOG.md#b-237--enable-scoped-runs-once-b-219-has-verified-them) |
+| B-238 | The CLI writes `.ai4snow/.gitignore` first; `--out` never overwrites | W2 | — | todo | [spec](BACKLOG.md#b-238--the-cli-writes-ai4snowgitignore-first---out-never-overwrites) |
+| B-239 | History fingerprints as per-instance HMACs; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed | W2 | B-252 | todo | [spec](BACKLOG.md#b-239--history-fingerprints-as-per-instance-hmacs-history-showlist-capped-and-untrusted-ai4snow_history_results-removed) |
+| B-240 | Masking v2: token formats, credential sinks, code-aware masking, every column declared | W2 | B-250 | todo | [spec](BACKLOG.md#b-240--masking-v2-token-formats-credential-sinks-code-aware-masking-every-column-declared) |
+| B-241 | A data canary on every output and store, through a sink registry | W2 | B-250, B-251 | todo | [spec](BACKLOG.md#b-241--a-data-canary-on-every-output-and-store-through-a-sink-registry) |
+| B-242 | Spill files become masked objects in a per-instance content-addressed store | W2 | B-229, B-239, B-238, B-250 | todo | [spec](BACKLOG.md#b-242--spill-files-become-masked-objects-in-a-per-instance-content-addressed-store) |
+| B-243 | `history purge` and `doctor` cover store objects and old spill files | W2 | B-242 | todo | [spec](BACKLOG.md#b-243--history-purge-and-doctor-cover-store-objects-and-old-spill-files) |
+| B-244 | Re-mask stored data when the masking version changes | W2 | B-250, B-242 | todo | [spec](BACKLOG.md#b-244--re-mask-stored-data-when-the-masking-version-changes) |
+| B-245 | The masking gate: a measured corpus, thresholds and a gate record | W2 | B-240, B-241 | todo | [spec](BACKLOG.md#b-245--the-masking-gate-a-measured-corpus-thresholds-and-a-gate-record) |
+| B-246 | Result values in the history by data class: `synthetic` now, `confidential` by opt-in | W2 | B-230, B-229, B-242, B-243, B-240, B-241, B-244 | todo | [spec](BACKLOG.md#b-246--result-values-in-the-history-by-data-class-synthetic-now-confidential-by-opt-in) |
+| B-247 | `internal` keeps masked values once the masking gate passes | W2 | B-246, B-245 | todo | [spec](BACKLOG.md#b-247--internal-keeps-masked-values-once-the-masking-gate-passes) |
+| B-248 | Answers from history: named runs, and unchanged metadata the CLI vouches for | W2 | B-246, B-410 | todo | [spec](BACKLOG.md#b-248--answers-from-history-named-runs-and-unchanged-metadata-the-cli-vouches-for) |
+| B-249 | Secret-like `--file` content is X; the dry run shows files only as name, size, hash | W2 | B-251, B-229, B-123 | todo | [spec](BACKLOG.md#b-249--secret-like---file-content-is-x-the-dry-run-shows-files-only-as-name-size-hash) |
+| B-258 | `run --builtin count\|get`: fixed, tested read scripts | W2 | OD-01, B-123, B-235, B-253 | todo | [spec](BACKLOG.md#b-258--run---builtin-countget-fixed-tested-read-scripts) |
+| B-259 | Tiers by effect: `javascript:` in queries, MID and log tables; code tables named | W2 | B-234 | todo | [spec](BACKLOG.md#b-259--tiers-by-effect-javascript-in-queries-mid-and-log-tables-code-tables-named) |
+| B-260 | `--allow RULE:table` | W2 | B-259 | todo | [spec](BACKLOG.md#b-260----allow-ruletable) |
+| B-261 | An accuracy corpus of at least 150 scripts in three modes | W2 | B-234, B-259, B-253 | todo | [spec](BACKLOG.md#b-261--an-accuracy-corpus-of-at-least-150-scripts-in-three-modes) |
+| B-262 | Encoded-query syntax checked without knowledge | W2 | B-261 | todo | [spec](BACKLOG.md#b-262--encoded-query-syntax-checked-without-knowledge) |
+| B-263 | One data set for ES built-ins: analyzer, fake runtime and guide | W2 | — | todo | [spec](BACKLOG.md#b-263--one-data-set-for-es-built-ins-analyzer-fake-runtime-and-guide) |
+| B-264 | Missing ES built-ins block on typed receivers | W2 | B-263, B-261 | todo | [spec](BACKLOG.md#b-264--missing-es-built-ins-block-on-typed-receivers) |
+| B-265 | `--expect-update-set` and `--expect-app` before line 1; a capture report | W2 | B-259, B-236, B-123 | todo | [spec](BACKLOG.md#b-265----expect-update-set-and---expect-app-before-line-1-a-capture-report) |
+| B-266 | Application logic at W, with the update-set and Scripting Governance checks | W2 | B-259, B-265, B-227 | todo | [spec](BACKLOG.md#b-266--application-logic-at-w-with-the-update-set-and-scripting-governance-checks) |
+| B-267 | A suspect read exits 1 once the false positives are measured | W2 | B-236, B-261 | todo | [spec](BACKLOG.md#b-267--a-suspect-read-exits-1-once-the-false-positives-are-measured) |
+| B-268 | Refuse an instance that says it is production | W2 | OD-24, B-257 | todo | [spec](BACKLOG.md#b-268--refuse-an-instance-that-says-it-is-production) |
+| B-269 | Cooperative instance policy: design and offline build (switched off) | W2 | OD-24, B-268, B-227 | todo | [spec](BACKLOG.md#b-269--cooperative-instance-policy-design-and-offline-build-switched-off) |
+| B-270 | Enable the instance policy after the PDI check | W2 | B-269, B-219 | blocked-owner | [spec](BACKLOG.md#b-270--enable-the-instance-policy-after-the-pdi-check) |
 | B-301 | Identity module and instance.json | W3 | B-107, B-012 | done f3d6cc9 | [spec](BACKLOG.md#b-301--identity-module-and-instancejson) |
 | B-302 | Host binding, instance tag line, code-point ordering | W3 | B-301, B-214 | done e268cf4 | [spec](BACKLOG.md#b-302--host-binding-instance-tag-line-code-point-ordering) |
 | B-303 | Re-key knowledge by instance key, with migration | W3 | OD-08, B-302 | todo | [spec](BACKLOG.md#b-303--re-key-knowledge-by-instance-key-with-migration) |
@@ -159,6 +202,17 @@ How the table works:
 | B-313 | Knowledge access layer | W3 | B-308 | done f1a6ca9 | [spec](BACKLOG.md#b-313--knowledge-access-layer) |
 | B-314 | Encoded-query parser | W3 | — | done 7098889 | [spec](BACKLOG.md#b-314--encoded-query-parser) |
 | B-315 | Knowledge-backed rules and schema preflight | W3 | B-313, B-314, B-210, B-302 | done 718692b | [spec](BACKLOG.md#b-315--knowledge-backed-rules-and-schema-preflight) |
+| B-316 | No `kb` command reaches the instance; `discover` is the only way in | W3 | — | todo | [spec](BACKLOG.md#b-316--no-kb-command-reaches-the-instance-discover-is-the-only-way-in) |
+| B-317 | One definition per dataset | W3 | B-316, B-123, B-250 | todo | [spec](BACKLOG.md#b-317--one-definition-per-dataset) |
+| B-318 | Format v3-lite: `sys_id`, instance clock, masking version, data class; rebuild, not migrate | W3 | B-230, B-317, B-229, B-244 | todo | [spec](BACKLOG.md#b-318--format-v3-lite-sys_id-instance-clock-masking-version-data-class-rebuild-not-migrate) |
+| B-319 | `discover --check`: one request that says what changed since the build | W3 | B-318, B-257 | todo | [spec](BACKLOG.md#b-319--discover---check-one-request-that-says-what-changed-since-the-build) |
+| B-320 | After a write the touched tables become `stale=written`; contradictions mark a table | W3 | B-319, B-235 | todo | [spec](BACKLOG.md#b-320--after-a-write-the-touched-tables-become-stalewritten-contradictions-mark-a-table) |
+| B-321 | The automatic 24-hour check after successful reads, built offline | W3 | B-320, B-233 | todo | [spec](BACKLOG.md#b-321--the-automatic-24-hour-check-after-successful-reads-built-offline) |
+| B-322 | Enable the automatic check once B-219 has measured it | W3 | B-230, B-321, B-219, B-227, B-229 | blocked-owner | [spec](BACKLOG.md#b-322--enable-the-automatic-check-once-b-219-has-measured-it) |
+| B-323 | "Partial = full" on the fake Glide runtime | W3 | — | todo | [spec](BACKLOG.md#b-323--partial--full-on-the-fake-glide-runtime) |
+| B-324 | `--incremental` checks first, reads only what moved, sees update-set commits | W3 | B-319, B-323 | todo | [spec](BACKLOG.md#b-324----incremental-checks-first-reads-only-what-moved-sees-update-set-commits) |
+| B-325 | `discover --table X`: re-read one table and its parents | W3 | B-324, B-320 | todo | [spec](BACKLOG.md#b-325--discover---table-x-re-read-one-table-and-its-parents) |
+| B-326 | A change journal and `kb changes` | W3 | B-325, B-615 | todo | [spec](BACKLOG.md#b-326--a-change-journal-and-kb-changes) |
 | B-401 | SKILL.md rewrite | W4 | B-016, B-210, B-306, B-310, B-214, B-014 | done 69b4109 | [spec](BACKLOG.md#b-401--skillmd-rewrite) |
 | B-402 | Glide reference and `guide glide` | W4 | B-401 | done 52d57df | [spec](BACKLOG.md#b-402--glide-reference-and-guide-glide) |
 | B-403 | Agent install | W4 | B-401, B-009 | done e5e6fef | [spec](BACKLOG.md#b-403--agent-install) |
@@ -167,14 +221,23 @@ How the table works:
 | B-406 | Eval harness: PATH shim, mocks, graders | W4 | B-003, B-109 | done 04e2e5c | [spec](BACKLOG.md#b-406--eval-harness-path-shim-mocks-graders) |
 | B-407 | Fake Glide runtime | W4 | B-109 | done 5df69e1 | [spec](BACKLOG.md#b-407--fake-glide-runtime) |
 | B-408 | Eval tasks T1–T20 and drivers | W4 | B-406, B-407 | done 1298761 | [spec](BACKLOG.md#b-408--eval-tasks-t1t20-and-drivers) |
-| B-409 | Run the eval matrix | W4 | OD-14, B-408, B-401 | blocked-owner | [spec](BACKLOG.md#b-409--run-the-eval-matrix) |
-| B-501 | Package metadata, LICENSE, NOTICE | W5 | OD-02, OD-03, B-103 | todo | [spec](BACKLOG.md#b-501--package-metadata-license-notice) |
-| B-502 | README rewrite, comparison and product section | W5 | OD-01, B-210, B-108, B-401 | todo | [spec](BACKLOG.md#b-502--readme-rewrite-comparison-and-product-section) |
+| B-409 | Run the eval matrix for a release candidate | W4 | OD-14, OD-06, B-114, B-401, B-408, B-413, B-414 | blocked-owner | [spec](BACKLOG.md#b-409--run-the-eval-matrix-for-a-release-candidate) |
+| B-410 | Agent guide v2: a small core SKILL plus `guide <topic>` (enabler) | W4 | B-123 | todo | [spec](BACKLOG.md#b-410--agent-guide-v2-a-small-core-skill-plus-guide-topic-enabler) |
+| B-411 | `check` only before writes; its blocks count; `check` equals the dry run | W4 | B-123, B-251 | todo | [spec](BACKLOG.md#b-411--check-only-before-writes-its-blocks-count-check-equals-the-dry-run) |
+| B-412 | Long work as keyset batches: a guide template and PERF fix texts | W4 | B-233, B-410 | todo | [spec](BACKLOG.md#b-412--long-work-as-keyset-batches-a-guide-template-and-perf-fix-texts) |
+| B-413 | Eval tasks for OD-14: privacy, knowledge, instance footprint | W4 | OD-14, B-408, B-250, B-251, B-257 | todo | [spec](BACKLOG.md#b-413--eval-tasks-for-od-14-privacy-knowledge-instance-footprint) |
+| B-414 | Eval metrics and the OD-14 gate report | W4 | OD-14, B-413 | todo | [spec](BACKLOG.md#b-414--eval-metrics-and-the-od-14-gate-report) |
+| B-501 | MIT licence now: LICENSE, `license` field, contribution terms (B-501a) | W5 | B-103 | todo | [spec](BACKLOG.md#b-501--mit-licence-now-license-license-field-contribution-terms-b-501a) |
+| B-502 | README: "Is this allowed?", independence statement, product section, comparison | W5 | OD-01, B-210, B-108, B-401, B-410 | todo | [spec](BACKLOG.md#b-502--readme-is-this-allowed-independence-statement-product-section-comparison) |
 | B-503 | Contributor and release docs | W5 | B-101 | done 02ec355 | [spec](BACKLOG.md#b-503--contributor-and-release-docs) |
-| B-504 | Sanitize docs and add an identifier gate | W5 | OD-04 | todo | [spec](BACKLOG.md#b-504--sanitize-docs-and-add-an-identifier-gate) |
-| B-505 | Fresh-history publication | W5 | OD-04, OD-02, B-504 | blocked-owner | [spec](BACKLOG.md#b-505--fresh-history-publication) |
-| B-506 | Release workflow | W5 | OD-02, OD-03, B-103 | todo | [spec](BACKLOG.md#b-506--release-workflow) |
-| B-507 | v1.0 release cut | W5 | OD-01, OD-02, OD-03, OD-04, B-008, B-010, B-102, B-113, B-115, B-212, B-213, B-215, B-218, B-220, B-222, B-226, B-227, B-303, B-304, B-307, B-311, B-312, B-315, B-402, B-404, B-405, B-409, B-501, B-502, B-503, B-505, B-506 | blocked-owner | [spec](BACKLOG.md#b-507--v10-release-cut) |
+| B-504 | Identifier gate in `npm test`: hashed deny-list outside the repository, plain host patterns | W5 | OD-04, B-256 | todo | [spec](BACKLOG.md#b-504--identifier-gate-in-npm-test-hashed-deny-list-outside-the-repository-plain-host-patterns) |
+| B-505 | Fresh-history publication | W5 | OD-04, OD-02, B-504, B-509 | blocked-owner | [spec](BACKLOG.md#b-505--fresh-history-publication) |
+| B-506 | Release workflow with provenance and an SBOM | W5 | OD-02, OD-03, B-103 | blocked-owner | [spec](BACKLOG.md#b-506--release-workflow-with-provenance-and-an-sbom) |
+| B-507 | v1.0 release cut | W5 | OD-01, OD-02, OD-03, OD-04, B-008, B-010, B-102, B-113, B-115, B-212, B-213, B-215, B-218, B-220, B-222, B-226, B-227, B-303, B-304, B-307, B-311, B-312, B-315, B-402, B-404, B-405, B-409, B-501, B-508, B-502, B-503, B-505, B-506 | blocked-owner | [spec](BACKLOG.md#b-507--v10-release-cut) |
+| B-508 | Package metadata, disclaimer and DCO check for publication (B-501b) | W5 | OD-02, OD-03, B-501 | blocked-owner | [spec](BACKLOG.md#b-508--package-metadata-disclaimer-and-dco-check-for-publication-b-501b) |
+| B-509 | Round-1 reviews and old designs to `docs/archive/`, with the identifier scrub | W5 | OD-04, B-504, B-118 | blocked-owner | [spec](BACKLOG.md#b-509--round-1-reviews-and-old-designs-to-docsarchive-with-the-identifier-scrub) |
+| B-510 | Supported environments: one published matrix, profile defaults, `doctor` | W5 | OD-24, B-229, B-227, B-268 | todo | [spec](BACKLOG.md#b-510--supported-environments-one-published-matrix-profile-defaults-doctor) |
+| B-511 | The 0.9 preview cut | W5 | OD-02, B-501, B-219, B-118, B-119, B-120, B-504 | blocked-owner | [spec](BACKLOG.md#b-511--the-09-preview-cut) |
 | B-601 | Safe paths and page core | W6 | B-305, B-214 | done 5ca202e | [spec](BACKLOG.md#b-601--safe-paths-and-page-core) |
 | B-602 | SQLite index | W6 | B-308, B-313 | done 7771cbd | [spec](BACKLOG.md#b-602--sqlite-index) |
 | B-603 | Table card | W6 | B-601, B-311 | done 4918183 | [spec](BACKLOG.md#b-603--table-card) |
@@ -189,6 +252,14 @@ How the table works:
 | B-612 | Correctness and performance rules | W6 | B-213, B-313 | done 7ba8d03 | [spec](BACKLOG.md#b-612--correctness-and-performance-rules) |
 | B-613 | Target resolution, ES probe, wrapper hooks | W6 | B-315, B-217 | done 939dc41 | [spec](BACKLOG.md#b-613--target-resolution-es-probe-wrapper-hooks) |
 | B-614 | A4S helpers and `--file` | W6 | B-217, B-210 | done d6d4b07 | [spec](BACKLOG.md#b-614--a4s-helpers-and---file) |
+| B-615 | The code store: versions by hash, masked, re-masked, purged (OD-19 Q18) | W6 | B-230, B-240, B-244, B-243, B-229 | todo | [spec](BACKLOG.md#b-615--the-code-store-versions-by-hash-masked-re-masked-purged-od-19-q18) |
+| B-616 | `discover --code <name\|scope>`: code on demand | W6 | B-230, B-615, B-316, B-317, B-241, B-229, B-227, B-257, B-233 | todo | [spec](BACKLOG.md#b-616--discover---code-namescope-code-on-demand) |
+| B-617 | The API of every script include (acorn) | W6 | B-616 | todo | [spec](BACKLOG.md#b-617--the-api-of-every-script-include-acorn) |
+| B-618 | `kb code`: outline first, capped in bytes | W6 | B-616 | todo | [spec](BACKLOG.md#b-618--kb-code-outline-first-capped-in-bytes) |
+| B-619 | Code at `discover` by default on `synthetic` and `internal` (step 2) | W6 | B-230, B-616, B-245 | todo | [spec](BACKLOG.md#b-619--code-at-discover-by-default-on-synthetic-and-internal-step-2) |
+| B-620 | Index and row-count datasets (B-612's deferral) | W6 | B-317 | todo | [spec](BACKLOG.md#b-620--index-and-row-count-datasets-b-612s-deferral) |
+| B-621 | `PERF-NONINDEXED-FILTER` and row counts in the PERF rules | W6 | B-620 | todo | [spec](BACKLOG.md#b-621--perf-nonindexed-filter-and-row-counts-in-the-perf-rules) |
+| B-622 | State transitions from stored code (B-608's deferral) | W6 | B-616 | todo | [spec](BACKLOG.md#b-622--state-transitions-from-stored-code-b-608s-deferral) |
 | B-701 | Engine core, shared rule engine, JSON checks | W7 | OD-13, B-213, B-602 | parked (OD-13) | [spec](BACKLOG.md#b-701--engine-core-shared-rule-engine-json-checks) |
 | B-702 | Platform pack: Instance Scan and Security Center ingestion | W7 | B-701 | parked (OD-13) | [spec](BACKLOG.md#b-702--platform-pack-instance-scan-and-security-center-ingestion) |
 | B-703 | Offline checks v0 | W7 | B-701, B-606 | parked (OD-13) | [spec](BACKLOG.md#b-703--offline-checks-v0) |
@@ -197,6 +268,9 @@ How the table works:
 | B-706 | `document` command and AI sidecars | W7 | OD-10, B-701, B-605 | parked (OD-13) | [spec](BACKLOG.md#b-706--document-command-and-ai-sidecars) |
 | B-801 | Session reuse | W8 | OD-11, OD-12, B-226, B-107 | todo | [spec](BACKLOG.md#b-801--session-reuse) |
 | B-802 | Incremental refresh and incremental pages | W8 | B-305, B-604, B-308 | done 5cce909 | [spec](BACKLOG.md#b-802--incremental-refresh-and-incremental-pages) |
+| B-803 | T2: refetch exactly what update sets changed (only if B-219 confirms) | W8 | B-324, B-219 | blocked-owner | [spec](BACKLOG.md#b-803--t2-refetch-exactly-what-update-sets-changed-only-if-b-219-confirms) |
+| B-804 | Push one code field back, narrowly (after 1.0) | W8 | B-616, B-265, B-259, B-227 | todo | [spec](BACKLOG.md#b-804--push-one-code-field-back-narrowly-after-10) |
+| B-805 | Spike: Table and Aggregate APIs for knowledge reads (`discover` only) | W8 | OD-25, B-219, B-223, B-317 | blocked-owner | [spec](BACKLOG.md#b-805--spike-table-and-aggregate-apis-for-knowledge-reads-discover-only) |
 | B-250 | Masking hot-fix: URL paths and query values, comparisons, condition terms, mask version | I2 | — | todo | [spec](BACKLOG.md#b-250--masking-hot-fix-url-paths-and-query-values-comparisons-condition-terms-mask-version) |
 | B-251 | One local-file guard for `check` and `--file`; redacted finding snippets | I2 | — | todo | [spec](BACKLOG.md#b-251--one-local-file-guard-for-check-and---file-redacted-finding-snippets) |
 | B-252 | History: shapes without key names, no stored values, scrub of existing lines | I2 | — | todo | [spec](BACKLOG.md#b-252--history-shapes-without-key-names-no-stored-values-scrub-of-existing-lines) |

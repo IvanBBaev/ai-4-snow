@@ -43,6 +43,7 @@ How the table works:
 - A row is claimable when its Status is `todo` and every ID in "Depends on" is `done`.
 - `blocked-owner` rows wait for Ivan: either an owner decision, or an item that needs him or a
   live instance he names.
+- `parked (<ID>)` rows are not claimable until the named decision changes.
 - When Ivan decides an OD, its row becomes `done <date>`, and the decision goes into
   [DECISIONS.md](DECISIONS.md) (B-113).
 - Finished items become `done <sha>`.
@@ -52,24 +53,33 @@ How the table works:
 
 | ID | Item | Wave | Depends on | Status | Spec |
 |---|---|---|---|---|---|
-| OD-01 | Positioning vs now-sdk exec and portfolio | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-01 | Positioning vs now-sdk exec and portfolio | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-01--the-developers-instance-context-layer-alongside-now-sdk) |
 | OD-02 | IP and employer clearance | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-03 | License, distribution and name | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-04 | Employer identifiers in docs and git history | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-03 | License, distribution and name (licence decided: MIT) | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-04 | Employer identifiers in docs and git history | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-04--employer-identifiers-go-now-publication-from-a-fresh-history) |
 | OD-05 | Auth strategy against MFA | OD | B-223 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-06 | PDI for live tests and supported families | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-07 | Read-only enforcement mechanism | OD | B-221 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-08 | Knowledge key (host-derived vs profile name) | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-09 | Default-instance refusal | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-10 | Export of customer-instance knowledge | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-11 | Production and protected stance for 1.0 | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-11 | Production and protected stance for 1.0 | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-11--protected-instances-are-read-only-with-a-ticket) |
 | OD-12 | Credential store mechanism | OD | B-112 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-13 | Phase 6 (instance analysis) scope | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-14 | Supported agents for 1.0 and eval budget | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-13 | Phase 6 (instance analysis) scope | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-13--instance-analysis-w7-is-frozen-developer-parts-move-to-knowledge) |
+| OD-14 | Supported agents for 1.0 and eval budget | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-14--copilot-cli-and-claude-code-gate-the-release) |
 | OD-15 | History is a journal that keeps everything | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-15--the-history-is-a-journal-that-keeps-everything) |
 | OD-16 | Local data stays valid until it contradicts the instance | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-16--local-data-stays-valid-until-it-contradicts-the-instance) |
 | OD-17 | For developers: knowledge carries full information | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-17--ai-4-snow-is-for-developers-knowledge-carries-full-information) |
 | OD-18 | Phase 6 is re-scoped from analysis | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-18--phase-6-is-re-scoped-from-analysis) |
+| OD-19 | Data class, history values and spill files | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-19--data-class-per-instance-history-values-and-spill-files-by-class) |
+| OD-20 | Freshness and instance-touching knowledge operations | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-20--freshness-checks-instance-access-for-knowledge-only-through-discover) |
+| OD-21 | Code in knowledge and URL masking | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-21--code-in-knowledge-in-two-steps-urls-keep-their-path-masked) |
+| OD-22 | Analyzer tiers and script correctness | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-22--analyzer-tiers-by-effect-and-script-correctness) |
+| OD-23 | Run path: timeout cap, cancel, suspect results, scoped runs, expected update set | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-23--run-path-290-s-cap-cancel-suspect-results-scoped-runs-expected-update-set) |
+| OD-24 | Supported environments and the cooperative instance policy | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-24--supported-environments-and-the-cooperative-instance-policy) |
+| OD-25 | Node floor, fake runtime and REST spike | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-25--engineering-node-floor-fake-runtime-rest-spike) |
+| OD-26 | Delivery: CI before merge, status files, archive, independent review | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-26--delivery-ci-before-merge-status-files-archive-independent-review) |
+| OD-27 | 0.9 preview, employer instances, now-sdk session in B-223 | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-27--the-09-preview-employer-instances-a-now-sdk-session-in-b-223) |
 | B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | done eda25b7 | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
 | B-002 | Exit-code contract and JSON error envelope | W0 | B-001 | done 1f24acb | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | B-002 | done c620c43 | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |
@@ -174,12 +184,12 @@ How the table works:
 | B-612 | Correctness and performance rules | W6 | B-213, B-313 | done 7ba8d03 | [spec](BACKLOG.md#b-612--correctness-and-performance-rules) |
 | B-613 | Target resolution, ES probe, wrapper hooks | W6 | B-315, B-217 | done 939dc41 | [spec](BACKLOG.md#b-613--target-resolution-es-probe-wrapper-hooks) |
 | B-614 | A4S helpers and `--file` | W6 | B-217, B-210 | done d6d4b07 | [spec](BACKLOG.md#b-614--a4s-helpers-and---file) |
-| B-701 | Engine core, shared rule engine, JSON checks | W7 | OD-13, B-213, B-602 | todo | [spec](BACKLOG.md#b-701--engine-core-shared-rule-engine-json-checks) |
-| B-702 | Platform pack: Instance Scan and Security Center ingestion | W7 | B-701 | todo | [spec](BACKLOG.md#b-702--platform-pack-instance-scan-and-security-center-ingestion) |
-| B-703 | Offline checks v0 | W7 | B-701, B-606 | todo | [spec](BACKLOG.md#b-703--offline-checks-v0) |
-| B-704 | Analysis handling, authorization, custom-check gate | W7 | OD-10, B-701 | todo | [spec](BACKLOG.md#b-704--analysis-handling-authorization-custom-check-gate) |
-| B-705 | Precision corpus | W7 | B-701 | todo | [spec](BACKLOG.md#b-705--precision-corpus) |
-| B-706 | `document` command and AI sidecars | W7 | OD-10, B-701, B-605 | todo | [spec](BACKLOG.md#b-706--document-command-and-ai-sidecars) |
+| B-701 | Engine core, shared rule engine, JSON checks | W7 | OD-13, B-213, B-602 | parked (OD-13) | [spec](BACKLOG.md#b-701--engine-core-shared-rule-engine-json-checks) |
+| B-702 | Platform pack: Instance Scan and Security Center ingestion | W7 | B-701 | parked (OD-13) | [spec](BACKLOG.md#b-702--platform-pack-instance-scan-and-security-center-ingestion) |
+| B-703 | Offline checks v0 | W7 | B-701, B-606 | parked (OD-13) | [spec](BACKLOG.md#b-703--offline-checks-v0) |
+| B-704 | Analysis handling, authorization, custom-check gate | W7 | OD-10, B-701 | parked (OD-13) | [spec](BACKLOG.md#b-704--analysis-handling-authorization-custom-check-gate) |
+| B-705 | Precision corpus | W7 | B-701 | parked (OD-13) | [spec](BACKLOG.md#b-705--precision-corpus) |
+| B-706 | `document` command and AI sidecars | W7 | OD-10, B-701, B-605 | parked (OD-13) | [spec](BACKLOG.md#b-706--document-command-and-ai-sidecars) |
 | B-801 | Session reuse | W8 | OD-11, OD-12, B-226, B-107 | todo | [spec](BACKLOG.md#b-801--session-reuse) |
 | B-802 | Incremental refresh and incremental pages | W8 | B-305, B-604, B-308 | done 5cce909 | [spec](BACKLOG.md#b-802--incremental-refresh-and-incremental-pages) |
 

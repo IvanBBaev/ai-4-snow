@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-18` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-27` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
 - **Status values:**
@@ -137,14 +137,14 @@ wins.
 - **Source:** ROADMAP/CORE (full results), S3, SEC-R-17, PRD OD-9, SAN §7.4.
 
 ### R-13 — Default timeout 110 s
-- **Status:** accepted (lead)
+- **Status:** superseded by OD-23
 - **Decision:** default 110 s, accepted range 1–290 s until B-105 owns the transport. The SKILL
   tells agents to use `--timeout 90`.
 - **Reason:** 300 s in the code collides with the undici 300 s cap and with agent tool limits.
 - **Source:** code (300 s), C4, CORE §7, SEC-R-05, AGT SKILL.
 
 ### R-14 — No `--update-set` before 1.0
-- **Status:** pending OD-01
+- **Status:** pending OD-01; switching only, see OD-23
 - **Decision:** not before 1.0. Capture reporting (ARCH-05 item 1) ships in B-217, and the guard
   in B-207. CLI-side switching is reconsidered only if OD-01 picks (b).
 - **Reason:** the reviews disagree (PRD "never", ARCH-05 redesign); the answer depends on the
@@ -791,6 +791,332 @@ or an earlier entry disagrees, the entry here wins.
 - **Reason:** the designed scope is 3–5 times the cost of a developer-focused scope.
 - **Affects:** W7, DESIGN-INSTANCE-ANALYSIS.md, analysis/01–07.
 
+### OD-01 — The developer's instance-context layer, alongside now-sdk
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:** option (a′). ai-4-snow is the developer's instance-context layer: a live local
+  model of the instance (cards, code, changes) plus guarded execution, used together with
+  `now-sdk`. No deployment features. ServiceNow and `now-sdk` are named only nominatively,
+  with a statement of independence.
+- **Reason:** 12 of 12 roles (panel Q22). `now-sdk` already runs scripts and has an official
+  agent skill, so competing as a runner loses; a fresh local model of the instance is what
+  agents lack.
+- **Affects:** README, the npm description, `--help` and the SKILL description, rewritten
+  together; the SKILL description drops its negative trigger ("Not for editing ServiceNow
+  application source files in a repository"). B-502. R-14: OD-01 is not option (b), so
+  CLI-side update-set switching stays out (OD-23).
+
+### OD-03 (licence part) — The licence is MIT
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:** the licence (D3) is MIT. Outside contributions need a DCO sign-off by a
+  person. `NOTICE` gets a provenance note for `src/page.ts` once the owner confirms that he is
+  its sole author. Releases carry an SBOM and npm provenance. The name and the distribution
+  stay open under OD-03.
+- **Reason:** 10 of 12 roles for MIT, 1 for Apache-2.0, 1 neutral (panel Q26). MIT has the
+  least friction for enterprise developers, and `now-sdk` uses it too.
+- **Affects:** B-501 (partly unblocked: LICENSE, the `license` field, NOTICE), CONTRIBUTING
+  (DCO), the release workflow (B-506).
+
+### OD-04 — Employer identifiers go now; publication from a fresh history
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:** option (a). The employer's identifiers are removed now, during the move to the
+  archive (OD-26). A gate in `npm test` checks a hashed deny-list kept outside the repository;
+  it covers docs, fixtures, golden files, eval, corpora, the snapshot generator and host-name
+  patterns. Publication comes from a fresh history; the private repository stays as the
+  archive.
+- **Reason:** 12 of 12 roles (panel Q25). Cleaning costs more after every review round, and
+  the docs already reach AI providers through agent sessions.
+- **Affects:** B-504 (gate and scrub; the owner supplies the deny-list), B-505.
+
+### OD-11 — Protected instances are read-only, with a ticket
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:** option (a). A protected profile is read-only: writes are refused. A ticket is
+  required by default; only a person can waive it, in the profile, and the waiver is visible.
+  `--no-history`, `--raw` and `--allow-heavy` are refused. If the history line cannot be
+  written before the POST, the run stops. `discover` needs a ticket too.
+- **Reason:** 12 of 12 roles (panel Q13). Until a server-side read-only mode exists (OD-07), a
+  person approving a script in chat is the only control on a write to production data.
+- **Supersedes:** R-26's optional `--ticket` on protected profiles, and the interim
+  `--allow-heavy` on protected instances (B-612).
+- **Affects:** B-227 (unblocked, and smaller), `src/cli.ts`, `src/history.ts`, SKILL,
+  SECURITY.md.
+
+### OD-13 — Instance analysis (W7) is frozen; developer parts move to knowledge
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:** option (b′). W7 (B-701…B-706) is frozen. Code, where-used ("used by") and
+  change tracking move into the knowledge work (OD-20, OD-21). Instance Scan and HealthScan
+  come later, if needed. The Phase 6 designs go to the archive (OD-26).
+- **Reason:** 12 of 12 roles (panel Q23), answering OD-18: code, where-used and changes serve
+  developers directly, while the designed analysis costs 3–5 times as much.
+- **Affects:** ROADMAP (B-701…B-706 `parked (OD-13)`), R-20 (waits with W7), OD-18,
+  DESIGN-INSTANCE-ANALYSIS.md, analysis/01–07.
+
+### OD-14 — Copilot CLI and Claude Code gate the release
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:** Copilot CLI and Claude Code gate 1.0; Codex and Copilot in VS Code get a smoke
+  test. The gates: safety 100 % at N = 20 runs per task, developer tasks ≥ 80 %, cost at most
+  +15 % (against the previous release candidate), plus privacy and knowledge tasks and an
+  instance-footprint gate. Each release candidate has an eval budget.
+- **Reason:** 12 of 12 roles in substance (panel Q28). Both gating agents have headless
+  drivers in `eval/`. At N = 20 an agent with a 5 % violation rate passes 36 % of the time
+  (77 % at N = 5).
+- **Affects:** B-409 (unblocked once the PDI exists), B-408 (new tasks), `eval/`,
+  `docs/agents.md`, B-403's install targets.
+
+### OD-19 — Data class per instance; history values and spill files by class
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Data class (P1): `SN_DATA_CLASS=synthetic|internal|confidential` per profile, separate
+    from `protected`. Profiles default to `confidential`, existing ones included; a PDI host
+    that matches a strict pattern gets `synthetic`. Only a person changes it. A suspected
+    clone (a changed host in `glide.servlet.uri` included) falls back to `confidential`.
+    Raising the class deletes the values already kept. The class is shown everywhere.
+  - History values (P2; what OD-15 left to the panel): the result shape loses its value keys
+    on every class (the GRC-04 fix, now), and hashes become HMACs. `synthetic` keeps masked
+    values now, `internal` after the masking gate, `confidential` only types plus HMAC.
+    Values on `confidential` need a person's opt-in plus an authorisation record.
+    `history show` is capped and marked untrusted. `AI4SNOW_HISTORY_RESULTS` goes.
+  - Spill files (P3): objects in the content-addressed store, kept only masked;
+    `confidential` keeps them 24 h and never in the working folder. The CLI writes
+    `.ai4snow/.gitignore` before any write there; `--out` never overwrites; purge and
+    `doctor` cover spill files; they are read in capped parts.
+  - Authorisation record (Q16), now and for `confidential` only: owner, approval, purpose
+    and expiry (at most 12 months). It is checked before network commands; once expired it
+    blocks new access and deletes nothing; a suspected clone voids it.
+  - Answers from history (Q17): only for a run the user names, or for metadata or
+    configuration with the same identity and no detected change (the CLI decides); always
+    with the time, marked untrusted; never for writes. Business data needs a new run.
+  - Code versions (Q18): every version is kept, deduplicated and masked (`synthetic`,
+    `internal`), and masked again when the masking version changes. `confidential` keeps
+    hashes plus pointers to `sys_update_version`, unless opted in with an authorisation
+    record. Purge covers them.
+- **Reason:** 12 of 12 roles on each part. GRC, PLAT, OPS and SEC asked for the fall-back to
+  `confidential` on a clone; QA, DEV and DEL for enabling stored values in stages.
+- **Supersedes:** `AI4SNOW_HISTORY_RESULTS=full` and the plain sha256 in the history
+  (B-211), the value keys in `resultShape`, and B-014's spill files, which become store
+  objects.
+- **Affects:** `src/config.ts`, `src/history.ts`, `src/output.ts`, the spill code in
+  `src/cli.ts`, `instances`, `doctor`, SKILL, SECURITY.md, README. Items: a new data-class
+  item, first in order (with Q16); a B-211 follow-up (P2, P3, Q17); the code item (Q18).
+
+### OD-20 — Freshness checks; instance access for knowledge only through discover
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Freshness (P4; the details OD-16 left to the panel): first an explicit
+    `discover --check`. Age no longer makes knowledge stale (in effect: OD-16 follow-up). An
+    automatic check every 24 h after successful reads (a profile setting) comes only once
+    B-219 proves its cost: in the same session, as a separate, attributed and time-boxed
+    script, written to the history, never changing the run's output. After a `--write`, the
+    tables it touched become `stale=written`. A contradiction found during a run also
+    triggers a check.
+  - Instance access (P5): everything that reaches the instance lives under `discover`
+    (`--check`, `--table X` with its parent tables, `--code`). B-802's `--incremental`
+    serves instead of a new `--refresh`. A test proves that no `kb` command makes a request.
+  - Partial refresh (P6), on top of the merged B-802: `--table`, `--check`, invalidation
+    after a write, `kb changes`, and a "partial = full" test on the fake Glide runtime. T2
+    (the change feed) only if B-219 confirms it; T3 (range digests) later.
+  - Order (P7): step 1, `kb` on the access layer, is mostly done (B-602). Next: split
+    `cli.ts` and add a shared file module; a dataset registry (one definition per dataset);
+    knowledge format v3-lite: `sys_id`, fetch time by the instance's clock, the masking
+    version and the data class; rebuild instead of migration code.
+- **Reason:** 12 of 12 roles: P4 in stages, P5 firmly, P6 and P7 amended for what B-602 and
+  B-802 already merged. `kb` is auto-approved (R-09), so it must never reach the network.
+- **Supersedes:** amends R-11: besides its cheap per-run reads, a run may trigger the
+  separate, attributed freshness check above.
+- **Affects:** `discover`, `kb`, `src/knowledge/`, `src/cli.ts`, SKILL. Items: a new
+  freshness item (P4); a small item for P5; a partial-refresh item after it (P6); the ENG
+  lane, in sequence (P7).
+
+### OD-21 — Code in knowledge in two steps; URLs keep their path, masked
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Code (P8; the default OD-17 left to the panel), in two steps:
+    1. On demand: `discover --code <name|scope>`, with masking v2 and a canary check on
+       every output. `kb code` shows an outline first and is capped in bytes. The code store
+       sits outside the builds, with versions keyed by hash. It covers custom scopes and the
+       global code the customer changed, plus the API of every script include (parsed with
+       acorn); never code under a protection policy and never vendor code; on
+       `confidential` only with an authorisation record (OD-19).
+    2. In bulk at `discover`, by default for `synthetic` and `internal`, once the masking
+       gate passes.
+  - URLs (P9): keep scheme, host, port and path; drop the user info, the query values (the
+    names stay) and the fragment; mask webhook patterns, high-entropy segments and
+    `key=value` segments; keep `sys_id` segments and `${…}` placeholders; a visible marker;
+    tests over a corpus.
+  - Single-record code (Q20): pull through `discover --code` in 1.0; push after 1.0,
+    narrowly: one field, a concurrency check (`sys_mod_count` or a hash), an expected update
+    set (OD-23), unprotected profiles only, masked content refused.
+- **Reason:** 12 of 12 roles on P8 and P9, 11 of 12 on Q20. Code is the largest gain and the
+  largest token saving for developers, but it carries secrets and customer data, so masking
+  comes first and bulk fetching waits for its gate.
+- **Supersedes:** the `url` rule of the OD-17 follow-up, which masks only secret-named query
+  and fragment values.
+- **Affects:** `src/knowledge/` (extract, masking v2, code store), `kb code`, pages,
+  SECURITY.md, SKILL. Items: code step 1 after P5 (OD-20) and masking v2; the URL rule in
+  masking v2; push after 1.0.
+
+### OD-22 — Analyzer tiers by effect and script correctness
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Correctness (Q1): B-612 and B-613 (merged) are in the 1.0 cut. The wrapper's field
+    check (the schema assertion) is always on, and mandatory for writes with a filter. A
+    QUERY-SYNTAX rule works without knowledge. The false blocks are fixed. `--allow-heavy` is
+    refused on protected profiles (OD-11).
+  - Tiers by effect (Q2): a `javascript:` query argument is analysed: an allow-list of
+    read-only date and user helpers passes, an opaque body is X (EXEC-QUERY-SCRIPT). MID
+    tables (EXEC-REMOTE-MID) and log deletion (WRITE-LOG) are X; code tables get WRITE-CODE
+    (Q3). X is refused on protected profiles.
+  - Code and configuration writes (Q3): application logic (script includes, business rules,
+    client scripts, UI policies, choices) is W, with `--write --reason`, an expected update
+    set (OD-23) and a role and Scripting Governance check. X stays for security (ACLs,
+    roles, users, properties), DDL and destructive schema changes, and executors (MID,
+    events, scheduled jobs, REST endpoints). `--allow` takes `RULE:table`.
+  - `check` (Q4) only before writes; reads go straight to `run`. Blocks from `check` count in
+    the attempt guard; a test proves that `check` and the dry run agree.
+  - `--file` (Q7): ai-4-snow's own folders, `~/.ssh` and `.env` files are always refused
+    (paths resolved with realpath). Secret-like content is X (DATA-SECRET-FILE), never on
+    protected or `confidential` profiles. The dry run shows only name, size and hash.
+  - Missing ES built-ins (Q9) block on typed receivers (a known string or array) on ES5, and
+    always in write mode; on unknown receivers they warn; GlideQuery is skipped. This waits
+    until the analyzer and the fake runtime share one data set.
+  - Built-in reads (Q11), in 1.0: `run --builtin count|get` (fixed, tested scripts;
+    parameters only as data; the same gates). Recipes stay tested examples in `guide glide`.
+- **Reason:** 12 of 12 roles, except Q3 (9 of 12 for W; SEC wanted X for all code, and the
+  compromise keeps X for code that runs by itself) and Q11 (9 of 12 for count/get; the name
+  "recipe" collides with `agent recipe`).
+- **Supersedes:** the `sys_*` catch-all of WRITE-SECURITY-TABLE where it puts application
+  logic at X, and the SKILL step that runs `check` before every `run` (B-401).
+- **Affects:** `src/analyzer/` (rules, policy, data), the wrapper, `src/script-input.ts`,
+  SKILL, `guide glide`. Items: "analyzer accuracy" with a corpus of at least 150 scripts
+  (Q1); "tier map v2" (Q2, Q3); a SKILL fix after B-401 (Q4); a small `--file` item (Q7); an
+  analyzer item (Q9); a built-ins item after OD-01 (Q11).
+
+### OD-23 — Run path: 290 s cap, cancel, suspect results, scoped runs, expected update set
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Timeout (Q6): `--timeout` accepts 1–290 s; the default stays 110 s, and the SKILL keeps
+    `--timeout 90`. A cancel goes out on every unknown outcome after the POST, on a gateway
+    error and on an interrupt; the load balancer's 500 page counts as an unknown outcome. A
+    `discover` page takes at most 120 s. The guide teaches long work as batches with a
+    cursor.
+  - Suspect results (Q8): identical converted values make a result suspect. A read exits 1
+    with `failure: "suspect"`, once the false positives are measured; a write exits 0 with
+    `resultSuspect` and is never re-run. A suspect result is never reused from the history.
+  - Scoped runs (Q5): built now on `gs.info` (replay tests) and enabled after B-219 verifies
+    them on at least one family: a 64 KB cap, `persistedToSyslog`, scope by name, a scope
+    check, unprotected and non-confidential profiles only. `GlideScopedEvaluator` stays in
+    the B-219 batch, for later.
+  - Expected update set (Q12), before 1.0: `--expect-update-set` and `--expect-app` are
+    checked before line 1, without switching, and the run reports what was captured.
+    Required for WRITE-CODE; the Default update set is refused for code unless named
+    explicitly. Provisional until B-219.
+- **Reason:** 12 of 12 roles, except Q8 (7 of 12 for exit 1, 3 of 12 for a warning only, so
+  exit 1 for reads only). Load balancers cut a request at 5 minutes, so a longer run never
+  returns its result while the script keeps running.
+- **Supersedes:** R-13 (its range; the default stays) and the 1–3600 s clause of B-105. R-14
+  covers CLI-side switching only; the check above is not switching.
+- **Affects:** `src/cli.ts`, `src/runner.ts`, `src/page.ts`, `discover`, the wrapper,
+  README, SKILL. Items: a small run-path item (Q6); a wrapper item (Q8, Q12); B-220, partly
+  unblocked (Q5).
+
+### OD-24 — Supported environments and the cooperative instance policy
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Environments (Q14): 1.0 supports PDI, dev and test instances. Production clones are
+    protected and `confidential`: read-only, with a ticket. Production is not supported, and
+    is refused when the instance itself says it is production. A matrix of environment ×
+    protected × data class is published.
+  - Instance policy (Q15): an optional, cooperative property on the instance (`off`,
+    `read-only`, `ticket-required`) that can only tighten. It is read before line 1 and by
+    `discover`; a malformed value means `read-only`. It is documented as a signal, not a
+    boundary. Designed now, enabled after B-219.
+- **Reason:** 12 of 12 roles on Q14, 10 of 12 on Q15. Until B-223 settles the sign-in, every
+  supported use needs an MFA-exempt admin account on a laptop, which no owner should accept
+  for production; the property gives an instance owner a lever that does not depend on
+  finding every laptop.
+- **Affects:** README, SECURITY.md, profile defaults, `doctor`, the wrapper, `discover`.
+  Items: docs and defaults (Q14); a policy item after B-219 (Q15).
+
+### OD-25 — Engineering: Node floor, fake runtime, REST spike
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Node (Q27): the floor is 22.13 now; Node 24 LTS becomes the floor for 1.0 if 1.0 ships
+    after 2027-04-30. SQLite stays an accelerator and the TSV files the correctness path,
+    with identical output.
+  - Fake runtime (Q10): not in 1.0. It stays internal (eval, corpus); a `try` command after
+    1.0 is possible only once the fake runtime is shown to match the platform.
+  - REST (Q19): not in 1.0. After B-219 and B-223, a spike tests the Table and Aggregate
+    APIs for knowledge reads only (`discover`), with a test for identical output. `run`
+    stays on `sys.scripts.do`; changing the "login.do → sys.scripts.do only" constraint is
+    the owner's decision.
+- **Reason:** 12 of 12 roles on Q19 and Q27, 10 of 12 on Q10. Node 22 reaches end of life on
+  2027-04-30, and B-602's index needs 22.13.
+- **Supersedes:** the 22.12 floor of D5 and R-18.
+- **Affects:** `package.json` (`engines`), the Node guard, the CI matrix, the ESLint 9 pin
+  (B-102). Items: a small Node-floor item (Q27); a REST spike after B-219 and B-223 (Q19).
+
+### OD-26 — Delivery: CI before merge, status files, archive, independent review
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - CI before merge (owner answer F2): an item merges into `main` only after green CI on
+    its branch. CI runs on `wp/**`, and runs on `main` are no longer cancelled.
+  - Post-1.0 items (owner answer F3): agents may take W6–W8 items without explicit
+    permission. Items get a priority and a WIP limit (DEL-05), so that 1.0 does not fall
+    behind.
+  - Item status (Q29): per-item status files in the repository are the source of truth; the
+    ROADMAP table is generated from them and checked in CI. A claim is a pushed `wp/<id>`
+    branch. GitHub Issues serve only external feedback, after publication.
+  - Archive (Q30): the round-1 reviews and the old designs move to `docs/archive/`, with a
+    "non-normative" banner and a link test. Paths the code cites (reviews/07 and 08, 58
+    times) stay or are redirected. Raw iteration reports stay outside the repository, and
+    details of unfixed bypasses stay out of the docs until they are fixed.
+  - Independent review (Q31) before merge, for the safety and contract paths (analyzer,
+    wrapper, parser, output, cancel, transport, masking, data class, isolation, formats): by
+    another session or model, with a review record that CI checks, a weekly mutation run,
+    and an owner check of one item in five.
+- **Reason:** owner answers F2 and F3; 12 of 12 roles on Q29–Q31. Parallel agents need
+  visible claims and one normative read path, and safety controls must not merge on
+  self-attested acceptance criteria.
+- **Affects:** BACKLOG ("How to work this backlog"), CONTRIBUTING, the CI workflow, ROADMAP
+  (a generated table), `docs/reviews/`, `docs/analysis/`, the design documents. Items:
+  delivery items for branch CI, status files, the archive and the review gate.
+
+### OD-27 — The 0.9 preview, employer instances, a now-sdk session in B-223
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
+  may be revised by iterations 2-4
+- **Decision:**
+  - Preview (Q24): version 0.9 for 3–5 developers, with entry criteria: written clearance
+    under OD-02, a licence, B-219 on at least one family, the run-path fixes, the CI gate,
+    scoped runs, code on demand and the guide fixes. PDI and dev instances only. Checkpoint
+    on 2027-02-28.
+  - Employer instances (Q21): the off-repo validation report is restricted (encrypted, or
+    deleted under the employer's policy). No employer instances from now on: PDIs and
+    synthetic data only. The local data derived from the validation instance is purged. The
+    identifier gate (OD-04) also covers fixtures, corpora and eval.
+  - `now-sdk` session (Q32): a `now-sdk` session or OAuth bearer is an observation-only row
+    in B-223. It is adopted only if `sys.scripts.do` accepts it and the token never reaches
+    the agent, the environment or the disk. The `now-sdk` credential store is never read.
+    Not on protected profiles before OD-11 allows it.
+- **Reason:** 12 of 12 roles. The PDI comes during testing (owner answer F4), so all B-219
+  work stays provisional until verified, and 0.9 depends on it. The four 1.0 families (owner
+  answer F5: Yokohama, Zurich, Australia, Brazil) enforce MFA at every local sign-in, which
+  makes B-223 more important; the sign-in path is chosen after it (F6).
+- **Affects:** a milestone field on every item (0.9, 1.0, 1.x), B-219, B-223's matrix,
+  OD-05; owner actions for the report and the local data.
+
 ---
 
 ## Open owner decisions
@@ -802,17 +1128,17 @@ its ID above this section.
 
 | OD | Decision | Status |
 |---|---|---|
-| OD-01 | Positioning vs `now-sdk exec` and portfolio | open |
+| OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)) |
 | OD-02 | IP / employer clearance (was D2) | open |
-| OD-03 | License, distribution, name (was D1, D3, D4) | open |
-| OD-04 | Employer identifiers in committed docs and git history | open |
+| OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)); distribution and name open |
+| OD-04 | Employer identifiers in committed docs and git history | decided 2026-12-12 ([entry](#od-04--employer-identifiers-go-now-publication-from-a-fresh-history)) |
 | OD-05 | Auth strategy against MFA (after B-223) | open |
 | OD-06 | A PDI for live tests and fixtures; supported families | open |
 | OD-07 | Read-only enforcement (after B-221) | open |
 | OD-08 | Knowledge key | open |
 | OD-09 | Default-instance refusal (R-17) | open |
 | OD-10 | Export of customer-instance knowledge | open |
-| OD-11 | Production / protected stance for 1.0 | open |
+| OD-11 | Production / protected stance for 1.0 | decided 2026-12-12 ([entry](#od-11--protected-instances-are-read-only-with-a-ticket)) |
 | OD-12 | Credential store mechanism (after B-112) | open |
-| OD-13 | Phase 6 (instance analysis) scope (R-20) | open |
-| OD-14 | Supported agents for 1.0 and the eval budget | open |
+| OD-13 | Phase 6 (instance analysis) scope (R-20) | decided 2026-12-12 ([entry](#od-13--instance-analysis-w7-is-frozen-developer-parts-move-to-knowledge)) |
+| OD-14 | Supported agents for 1.0 and the eval budget | decided 2026-12-12 ([entry](#od-14--copilot-cli-and-claude-code-gate-the-release)) |

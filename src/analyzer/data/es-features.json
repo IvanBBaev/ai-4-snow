@@ -1,0 +1,83 @@
+{
+  "$comment": [
+    "ES-level data (reviews/07 §3.3, §4.1), read by src/analyzer/api.ts. A correction is a data change, not a code change.",
+    "syntax: constructs ES-LEVEL reports above an es5 target, grouped by id; `since` is the ES edition that added them.",
+    "reservedWords: words an es5 target rejects as an unquoted property key or dotted member (ES-RESERVED-KEY).",
+    "targets.<level>.missing: library APIs that are undefined at run time (ES-BUILTIN-API); kind static = `Name.member`, method = `.member(` on any receiver, global = the identifier.",
+    "targets.<level>.unsupported: features the platform disallows even at that level (ES-UNSUPPORTED).",
+    "verified: false marks lists from community sources and docs tables not yet checked per release family."
+  ],
+  "syntax": [
+    { "id": "let-const", "label": "let/const", "since": "es2015", "verified": true },
+    { "id": "arrow", "label": "arrow functions", "since": "es2015", "verified": true },
+    { "id": "template", "label": "template literals", "since": "es2015", "verified": true },
+    { "id": "class", "label": "classes", "since": "es2015", "verified": true },
+    { "id": "destructuring", "label": "destructuring", "since": "es2015", "verified": true },
+    { "id": "spread-rest", "label": "spread/rest", "since": "es2015", "verified": true },
+    { "id": "default-param", "label": "default parameters", "since": "es2015", "verified": true },
+    { "id": "for-of", "label": "for…of", "since": "es2015", "verified": true },
+    { "id": "shorthand-property", "label": "shorthand properties", "since": "es2015", "verified": true },
+    { "id": "computed-property", "label": "computed properties", "since": "es2015", "verified": true },
+    { "id": "method", "label": "method definitions", "since": "es2015", "verified": true },
+    { "id": "generator", "label": "generators", "since": "es2015", "verified": true },
+    { "id": "regex-flag-u-y", "label": "regex flags u/y", "since": "es2015", "verified": true },
+    { "id": "exponent", "label": "** operator", "since": "es2016", "verified": true },
+    { "id": "async", "label": "async functions", "since": "es2017", "verified": true },
+    { "id": "regex-flag-s", "label": "regex flag s", "since": "es2018", "verified": true },
+    { "id": "optional-chaining", "label": "?. optional chaining", "since": "es2020", "verified": true },
+    { "id": "nullish", "label": "?? nullish coalescing", "since": "es2020", "verified": true },
+    { "id": "bigint", "label": "BigInt literals", "since": "es2020", "verified": true },
+    { "id": "logical-assignment", "label": "??= ||= &&=", "since": "es2021", "verified": true },
+    { "id": "numeric-separator", "label": "numeric separators", "since": "es2021", "verified": true }
+  ],
+  "reservedWords": [
+    { "words": ["class"], "verified": true },
+    {
+      "words": [
+        "break", "case", "catch", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export",
+        "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null", "return",
+        "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with"
+      ],
+      "verified": false
+    }
+  ],
+  "targets": {
+    "es5": {
+      "missing": [
+        { "name": "Array.from", "kind": "static", "verified": false },
+        { "name": "Array.of", "kind": "static", "verified": false },
+        { "name": "Object.assign", "kind": "static", "verified": false },
+        { "name": "Object.entries", "kind": "static", "verified": false },
+        { "name": "Object.values", "kind": "static", "verified": false },
+        { "name": "Number.isInteger", "kind": "static", "verified": false },
+        { "name": "Number.isNaN", "kind": "static", "verified": false },
+        { "name": "Number.isFinite", "kind": "static", "verified": false },
+        { "name": "includes", "kind": "method", "verified": false },
+        { "name": "startsWith", "kind": "method", "verified": false },
+        { "name": "endsWith", "kind": "method", "verified": false },
+        { "name": "padStart", "kind": "method", "verified": false },
+        { "name": "padEnd", "kind": "method", "verified": false },
+        { "name": "repeat", "kind": "method", "verified": false },
+        { "name": "findIndex", "kind": "method", "verified": false },
+        { "name": "flatMap", "kind": "method", "verified": false },
+        { "name": "Promise", "kind": "global", "verified": false },
+        { "name": "Map", "kind": "global", "verified": false },
+        { "name": "Set", "kind": "global", "verified": false },
+        { "name": "WeakMap", "kind": "global", "verified": false },
+        { "name": "Symbol", "kind": "global", "verified": false }
+      ],
+      "unsupported": []
+    },
+    "es2021": {
+      "missing": [],
+      "unsupported": [
+        { "name": "await", "kind": "syntax", "verified": false },
+        { "name": "yield", "kind": "syntax", "verified": false },
+        { "name": "Promise.any", "kind": "static", "verified": false },
+        { "name": "AggregateError", "kind": "global", "verified": false },
+        { "name": "WeakRef", "kind": "global", "verified": false },
+        { "name": "FinalizationRegistry", "kind": "global", "verified": false }
+      ]
+    }
+  }
+}

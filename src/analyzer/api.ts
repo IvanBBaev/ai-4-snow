@@ -1,0 +1,512 @@
+// Effect catalogue and the analyzer's built-in data (reviews/07 §4.2–§4.5). Pure: no I/O.
+//
+// The data lives in ./data/*.json, so a correction is a data change, not a code change. The
+// files are imported as JSON modules; tsc copies them to build/analyzer/data/, which ships
+// with the package.
+//
+// Receivers (§5.2): a method call on a catalogued class is looked up by class and method,
+// and a method the catalogue does not list on that class has no effect. Any other receiver
+// (an unknown value, an uncatalogued class, a script include) is looked up by the bare
+// method name, so a known write method on it is still found (fail closed). Plain values
+// (strings, array and object literals) have no effects.
+
+import type { AnyNode, CallExpression, NewExpression } from "../../vendor/acorn/acorn.mjs";
+import { isVariableName, staticPropertyName } from "./ast.js";
+import type { ScopeAnalysis } from "./scope.js";
+import type { EsLevel } from "./types.js";
+import { globalName, type Values } from "./values.js";
+import esFeaturesData from "./data/es-features.json" with { type: "json" };
+import glideApiData from "./data/glide-api.json" with { type: "json" };
+import hotTablesData from "./data/hot-tables.json" with { type: "json" };
+import secretPatternsData from "./data/secret-patterns.json" with { type: "json" };
+import serverGlobalsData from "./data/server-globals.json" with { type: "json" };
+
+/** The rules of reviews/07 §4.2 that a catalogue entry can name. */
+export const EFFECT_RULES: readonly string[] = [
+  "WRITE-DML",
+  "WRITE-BULK",
+  "WRITE-NO-WORKFLOW",
+  "WRITE-AUTOSYSFIELDS",
+  "WRITE-SECURITY-TABLE",
+  "WRITE-PROPERTY",
+  "WRITE-SCHEMA",
+  "WRITE-UPDATESET",
+  "WRITE-PREFERENCE",
+  "SIDE-EVENT",
+  "SIDE-FLOW",
+  "SIDE-ATTACHMENT",
+  "SIDE-OUTBOUND",
+  "SIDE-EMAIL",
+  "EXEC-DYNAMIC",
+  "EXEC-JAVA",
+  "EXEC-ASYNC-JOB",
+  "SEC-DECRYPT",
+  "SEC-IMPERSONATE",
+  "SEC-SESSION-MUTATION",
+  "SEC-CACHE-FLUSH",
+];
+
+// ---------------------------------------------------------------------------------------
+// Effect catalogue (glide-api.json)
+
+/** Limits a method entry to an argument value. A non-literal or missing argument matches. */
+export interface ArgCondition {
+  /** 0-based argument index. */
+  arg: number;
+  /** Matches only when the argument is not a different boolean literal. */
+  equals?: boolean;
+  /** `false`: matches only when the argument is not a known string. */
+  constant?: boolean;
+}
+
+interface EntryBase {
+  /** Stable key: `Class.method`, the global name (with `.*` for a prefix) or `table:<pattern>`. */
+  readonly id: string;
+  /** What the call does, as a phrase for messages. */
+  readonly effect: string;
+  /** False for behaviour not taken from the product documentation (B-219 confirms it). */
+  readonly verified: boolean;
+}
+
+export interface ClassEntry {
+  readonly name: string;
+  readonly extends?: string;
+  readonly verified: boolean;
+}
+
+export interface MethodEntry extends EntryBase {
+  readonly kind: "method";
+  /** The receiver: a value class (`GlideRecord`) or a global object (`gs`, `sn_fd.FlowAPI`). */
+  readonly class: string;
+  /** The method name; a trailing `*` matches by prefix. */
+  readonly method: string;
+  /** The §4.2 rule; null for a documented call without an effect of its own. */
+  readonly rule: string | null;
+  /** True when the call persists records, so the table rules apply too. */
+  readonly dml: boolean;
+  readonly when?: ArgCondition;
+}
+
+export interface GlobalEntry extends EntryBase {
+  readonly kind: "global";
+  /** A global name; a reference to it is the effect. */
+  readonly name: string;
+  /** True when every member under the name is covered too (`Packages.java.io`). */
+  readonly prefix: boolean;
+  /** The argument of `new X(…)`/`X(…)` that holds a table. */
+  readonly tableArg?: number;
+  readonly rule: string | null;
+}
+
+export interface TableEntry extends EntryBase {
+  readonly kind: "table";
+  /** A table name; a trailing `*` matches by prefix. */
+  readonly table: string;
+  readonly except: readonly string[];
+  /** Fields whose change makes the write sensitive, for messages. */
+  readonly fields: readonly string[];
+  /** The §4.2 rules a record write on the table triggers. */
+  readonly rules: readonly string[];
+}
+
+export type ApiEntry = MethodEntry | GlobalEntry;
+export type CatalogueEntry = MethodEntry | GlobalEntry | TableEntry;
+
+interface RawCatalogue {
+  classes: Array<{ name: string; extends?: string; verified: boolean }>;
+  methods: Array<{
+    class: string;
+    method: string;
+    rule: string | null;
+    dml?: boolean;
+    when?: ArgCondition;
+    effect: string;
+    verified: boolean;
+  }>;
+  globals: Array<{ name: string; prefix?: boolean; tableArg?: number; rule: string | null; effect: string; verified: boolean }>;
+  tables: Array<{ table: string; except?: string[]; fields?: string[]; rules: string[]; effect: string; verified: boolean }>;
+}
+
+const rawCatalogue = glideApiData as RawCatalogue;
+
+export interface Catalogue {
+  readonly classes: readonly ClassEntry[];
+  readonly methods: readonly MethodEntry[];
+  readonly globals: readonly GlobalEntry[];
+  readonly tables: readonly TableEntry[];
+}
+
+export const CATALOGUE: Catalogue = Object.freeze({
+  classes: rawCatalogue.classes.map((c) => Object.freeze({ ...c })),
+  methods: rawCatalogue.methods.map(
+    (m): MethodEntry =>
+      Object.freeze({
+        kind: "method",
+        id: `${m.class}.${m.method}`,
+        class: m.class,
+        method: m.method,
+        rule: m.rule,
+        dml: m.dml ?? false,
+        ...(m.when ? { when: Object.freeze({ ...m.when }) } : {}),
+        effect: m.effect,
+        verified: m.verified,
+      }),
+  ),
+  globals: rawCatalogue.globals.map(
+    (g): GlobalEntry =>
+      Object.freeze({
+        kind: "global",
+        id: g.prefix ? `${g.name}.*` : g.name,
+        name: g.name,
+        prefix: g.prefix ?? false,
+        ...(g.tableArg !== undefined ? { tableArg: g.tableArg } : {}),
+        rule: g.rule,
+        effect: g.effect,
+        verified: g.verified,
+      }),
+  ),
+  tables: rawCatalogue.tables.map(
+    (t): TableEntry =>
+      Object.freeze({
+        kind: "table",
+        id: `table:${t.table}`,
+        table: t.table,
+        except: Object.freeze(t.except ?? []),
+        fields: Object.freeze(t.fields ?? []),
+        rules: Object.freeze(t.rules),
+        effect: t.effect,
+        verified: t.verified,
+      }),
+  ),
+});
+
+/** Every method, global and table entry, in file order. */
+export function catalogueEntries(): CatalogueEntry[] {
+  return [...CATALOGUE.methods, ...CATALOGUE.globals, ...CATALOGUE.tables];
+}
+
+/** `GlideRecord` for `global.GlideRecord`: the global scope prefix names the same class. */
+export function stripGlobal(name: string): string {
+  return name.startsWith("global.") ? name.slice("global.".length) : name;
+}
+
+/** An exact name, or a prefix when the pattern ends in `*`. */
+export function matchesPattern(pattern: string, name: string): boolean {
+  return pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern;
+}
+
+const classesByName = new Map(CATALOGUE.classes.map((c) => [c.name, c]));
+
+/** A catalogued receiver class: its methods without an entry have no effect. */
+export function knownClass(name: string): ClassEntry | undefined {
+  return classesByName.get(stripGlobal(name));
+}
+
+/** Entries for `method` on `className` or a class it extends. */
+export function lookupMethod(className: string, method: string): MethodEntry[] {
+  const chain: string[] = [];
+  for (let name: string | undefined = stripGlobal(className); name && !chain.includes(name); name = classesByName.get(name)?.extends) {
+    chain.push(name);
+  }
+  return CATALOGUE.methods.filter((e) => chain.includes(e.class) && matchesPattern(e.method, method));
+}
+
+/** Entries for `method` on any class: the lookup for a receiver the analyzer cannot type. */
+export function lookupBareMethod(method: string): MethodEntry[] {
+  return CATALOGUE.methods.filter((e) => matchesPattern(e.method, method));
+}
+
+/** The global entries covering a dotted global name (`Packages.java.io.File` → `Packages.*`). */
+export function lookupGlobal(name: string): GlobalEntry[] {
+  const bare = stripGlobal(name);
+  return CATALOGUE.globals.filter((e) => e.name === bare || (e.prefix && bare.startsWith(`${e.name}.`)));
+}
+
+/** The table entries a record write on `table` triggers. */
+export function tableEffects(table: string): TableEntry[] {
+  return CATALOGUE.tables.filter((e) => matchesPattern(e.table, table) && !e.except.includes(table));
+}
+
+// ---------------------------------------------------------------------------------------
+// Resolving a node to its catalogue entries
+
+/** What {@link effectsAt} needs; a rule's walk context satisfies it. */
+export interface EffectContext {
+  readonly scopes: ScopeAnalysis;
+  readonly values: Values;
+  /** The node's parent and the key that holds it; needed for identifiers and `tableArg`. */
+  readonly parent?: AnyNode;
+  readonly key?: string;
+}
+
+export interface EffectMatch {
+  readonly entry: ApiEntry;
+  /** `class`: typed receiver. `bare`: receiver not typed, matched by method name. `global`: a global reference. */
+  readonly via: "class" | "bare" | "global";
+  /** The receiver class or global, when known. */
+  readonly receiver?: string;
+  /** For a `dml` method or a global with `tableArg`: the tables written, null when not known. */
+  readonly tables: readonly (string | null)[];
+}
+
+interface Receiver {
+  name?: string;
+  table: string | null;
+}
+
+/**
+ * The catalogue entries a node triggers. Method entries match on a call
+ * (`gr.deleteRecord()`, `gr['update']()`); global entries match on the exact reference
+ * (`eval`, `sn_ws.RESTMessageV2`, the `Packages` of `Packages.java.io.File`). Calls with a
+ * non-literal member name are not resolved here (EXEC-DYNAMIC-MEMBER).
+ */
+export function effectsAt(node: AnyNode, ctx: EffectContext): EffectMatch[] {
+  if (node.type === "CallExpression") return methodEffects(node, ctx);
+  if (node.type === "Identifier" && !isVariableName(ctx.parent, ctx.key ?? "")) return [];
+  if (node.type === "Identifier" || (node.type === "MemberExpression" && !node.computed)) {
+    const name = globalName(node, ctx.scopes);
+    if (name === undefined) return [];
+    const bare = stripGlobal(name);
+    return CATALOGUE.globals
+      .filter((e) => e.name === bare)
+      .map((entry) => ({ entry, via: "global" as const, receiver: bare, tables: globalTables(entry, node, ctx) }));
+  }
+  return [];
+}
+
+function globalTables(entry: GlobalEntry, node: AnyNode, ctx: EffectContext): Array<string | null> {
+  if (entry.tableArg === undefined) return [];
+  const parent = ctx.parent;
+  if (!parent || ctx.key !== "callee" || (parent.type !== "NewExpression" && parent.type !== "CallExpression")) return [null];
+  if (parent.callee !== node) return [null];
+  const arg = parent.arguments[entry.tableArg];
+  if (!arg || arg.type === "SpreadElement") return [null];
+  return ctx.values.valueOf(arg).map((v) => (v.kind === "Str" ? v.value : null));
+}
+
+function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
+  const name = globalName(object, ctx.scopes);
+  if (name !== undefined) return [{ name: stripGlobal(name), table: null }];
+  const receivers: Receiver[] = [];
+  for (const value of ctx.values.valueOf(object)) {
+    switch (value.kind) {
+      case "GR":
+        receivers.push({ name: value.class, table: value.table });
+        break;
+      case "GQ":
+        receivers.push({ name: "GlideQuery", table: value.table });
+        break;
+      case "Element":
+        receivers.push({ name: "GlideElement", table: null });
+        break;
+      case "User":
+        receivers.push({ name: "GlideUser", table: null });
+        break;
+      case "Session":
+        receivers.push({ name: "GlideSession", table: null });
+        break;
+      case "Class":
+        receivers.push({ name: stripGlobal(value.name), table: null });
+        break;
+      case "Unknown":
+        receivers.push({ table: null });
+        break;
+      case "Str":
+      case "Plain":
+        break;
+    }
+  }
+  return receivers;
+}
+
+function methodEffects(node: CallExpression, ctx: EffectContext): EffectMatch[] {
+  const callee = node.callee.type === "ParenthesizedExpression" ? node.callee.expression : node.callee;
+  if (callee.type !== "MemberExpression") return [];
+  const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
+  if (method === undefined) return [];
+  const matches = new Map<string, { entry: MethodEntry; via: "class" | "bare"; receiver?: string; tables: Array<string | null> }>();
+  for (const receiver of receiversOf(callee.object, ctx)) {
+    let entries = receiver.name ? lookupMethod(receiver.name, method) : [];
+    let via: "class" | "bare" = "class";
+    if (entries.length === 0 && !(receiver.name && knownClass(receiver.name))) {
+      entries = lookupBareMethod(method);
+      via = "bare";
+    }
+    for (const entry of entries) {
+      if (entry.when && !conditionHolds(entry.when, node, ctx)) continue;
+      const key = `${entry.id}|${via}|${receiver.name ?? ""}`;
+      const match = matches.get(key) ?? { entry, via, ...(receiver.name ? { receiver: receiver.name } : {}), tables: [] };
+      if (entry.dml && !match.tables.includes(receiver.table)) match.tables.push(receiver.table);
+      matches.set(key, match);
+    }
+  }
+  return [...matches.values()];
+}
+
+function conditionHolds(condition: ArgCondition, node: CallExpression | NewExpression, ctx: EffectContext): boolean {
+  const arg = node.arguments[condition.arg];
+  if (!arg || arg.type === "SpreadElement") return true;
+  if (condition.equals !== undefined) {
+    return !(arg.type === "Literal" && typeof arg.value === "boolean" && arg.value !== condition.equals);
+  }
+  if (condition.constant === false) return ctx.values.stringOf(arg) === undefined;
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------
+// Server globals (server-globals.json)
+
+export interface GlobalGroup {
+  readonly id: string;
+  /** True when the names are defined in Scripts - Background. */
+  readonly available: boolean;
+  /** The rule that reports a use of a name that is not available. */
+  readonly rule?: string;
+  readonly names: readonly string[];
+  readonly verified: boolean;
+}
+
+export interface ScopeNamespace {
+  readonly prefix: string;
+  readonly effect: string;
+  readonly verified: boolean;
+}
+
+export const SERVER_GLOBALS: { readonly groups: readonly GlobalGroup[]; readonly namespaces: readonly ScopeNamespace[] } =
+  serverGlobalsData as { groups: GlobalGroup[]; namespaces: ScopeNamespace[] };
+
+const globalGroups = new Map<string, GlobalGroup>();
+for (const group of SERVER_GLOBALS.groups) for (const name of group.names) if (!globalGroups.has(name)) globalGroups.set(name, group);
+
+/** The group a global identifier belongs to, if it is a known server-side or context global. */
+export function serverGlobal(name: string): GlobalGroup | undefined {
+  return globalGroups.get(name);
+}
+
+/** The application-scope namespace an identifier lives in (`sn_ws`, `x_acme_app`). */
+export function scopeNamespace(name: string): ScopeNamespace | undefined {
+  return SERVER_GLOBALS.namespaces.find((ns) => name.startsWith(ns.prefix));
+}
+
+// ---------------------------------------------------------------------------------------
+// Hot tables (hot-tables.json)
+
+export interface HotTable {
+  readonly table: string;
+  readonly descendants?: boolean;
+  readonly selectiveKeys: readonly string[];
+  readonly verified: boolean;
+}
+
+export const HOT_TABLES: { readonly rangeKeys: readonly string[]; readonly tables: readonly HotTable[] } = hotTablesData as {
+  rangeKeys: string[];
+  tables: HotTable[];
+};
+
+/**
+ * The hot-table entry for `table`: a direct match, or an ancestor entry with
+ * `descendants` reached through `parentOf` (tables.tsv `parent`).
+ */
+export function hotTable(table: string, parentOf?: (table: string) => string | undefined): HotTable | undefined {
+  const direct = HOT_TABLES.tables.find((e) => matchesPattern(e.table, table));
+  if (direct || !parentOf) return direct;
+  const seen = new Set<string>([table]);
+  for (let parent = parentOf(table); parent && !seen.has(parent); parent = parentOf(parent)) {
+    seen.add(parent);
+    const entry = HOT_TABLES.tables.find((e) => e.descendants && matchesPattern(e.table, parent!));
+    if (entry) return entry;
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------------------
+// ES features (es-features.json)
+
+export interface SyntaxFeature {
+  readonly id: string;
+  readonly label: string;
+  readonly since: string;
+  readonly verified: boolean;
+}
+
+export interface EsApi {
+  readonly name: string;
+  readonly kind: "static" | "method" | "global" | "syntax";
+  readonly verified: boolean;
+}
+
+interface EsFeatures {
+  syntax: SyntaxFeature[];
+  reservedWords: Array<{ words: string[]; verified: boolean }>;
+  targets: Record<EsLevel, { missing: EsApi[]; unsupported: EsApi[] }>;
+}
+
+export const ES_FEATURES: Readonly<EsFeatures> = esFeaturesData as EsFeatures;
+
+const reservedWords = new Set(ES_FEATURES.reservedWords.flatMap((group) => group.words));
+
+/** True when `word` cannot be an unquoted property key or dotted member at `level`. */
+export function isReservedPropertyWord(word: string, level: EsLevel): boolean {
+  return level === "es5" && reservedWords.has(word);
+}
+
+/** Library APIs undefined at run time at `level` (ES-BUILTIN-API). */
+export function missingBuiltins(level: EsLevel): readonly EsApi[] {
+  return ES_FEATURES.targets[level].missing;
+}
+
+/** Features the platform disallows at `level` (ES-UNSUPPORTED). */
+export function unsupportedFeatures(level: EsLevel): readonly EsApi[] {
+  return ES_FEATURES.targets[level].unsupported;
+}
+
+// ---------------------------------------------------------------------------------------
+// Secret patterns (secret-patterns.json)
+
+export interface PatternEntry {
+  readonly id: string;
+  readonly pattern: string;
+  readonly flags: string;
+  readonly verified: boolean;
+}
+
+interface SecretPatterns {
+  fieldNames: PatternEntry[];
+  fieldTypes: Array<{ type: string; verified: boolean }>;
+  credentialTables: Array<{ table: string; verified: boolean }>;
+  values: PatternEntry[];
+  piiFields: PatternEntry[];
+}
+
+export const SECRET_PATTERNS: Readonly<SecretPatterns> = secretPatternsData as SecretPatterns;
+
+const compile = (entries: readonly PatternEntry[]): Array<{ id: string; regex: RegExp }> =>
+  entries.map((e) => ({ id: e.id, regex: new RegExp(e.pattern, e.flags) }));
+const secretNames = compile(SECRET_PATTERNS.fieldNames);
+const secretValues = compile(SECRET_PATTERNS.values);
+const piiNames = compile(SECRET_PATTERNS.piiFields);
+
+/** True when a field or key name looks like it holds a secret. */
+export function isSecretFieldName(name: string): boolean {
+  return secretNames.some((p) => p.regex.test(name));
+}
+
+/** True for dictionary types that hold secrets (`password`, `password2`). */
+export function isSecretFieldType(type: string): boolean {
+  return SECRET_PATTERNS.fieldTypes.some((t) => t.type === type);
+}
+
+/** True when a read of `table` exposes credentials. */
+export function isCredentialTable(table: string): boolean {
+  return SECRET_PATTERNS.credentialTables.some((t) => matchesPattern(t.table, table));
+}
+
+/** The id of the value pattern a string matches (`bearer`, `jwt`, …), if it looks like a credential. */
+export function secretValueKind(value: string): string | undefined {
+  return secretValues.find((p) => p.regex.test(value))?.id;
+}
+
+/** True when a field name holds personal data. */
+export function isPiiField(name: string): boolean {
+  return piiNames.some((p) => p.regex.test(name));
+}

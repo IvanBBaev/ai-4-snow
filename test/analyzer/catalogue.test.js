@@ -1,0 +1,398 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createSource, parseSource } from "../../build/analyzer/index.js";
+import { walk } from "../../build/analyzer/walk.js";
+import {
+  CATALOGUE,
+  EFFECT_RULES,
+  ES_FEATURES,
+  HOT_TABLES,
+  SECRET_PATTERNS,
+  SERVER_GLOBALS,
+  catalogueEntries,
+  effectsAt,
+  hotTable,
+  isCredentialTable,
+  isPiiField,
+  isReservedPropertyWord,
+  isSecretFieldName,
+  isSecretFieldType,
+  knownClass,
+  lookupBareMethod,
+  lookupGlobal,
+  lookupMethod,
+  missingBuiltins,
+  scopeNamespace,
+  secretValueKind,
+  serverGlobal,
+  tableEffects,
+  unsupportedFeatures,
+} from "../../build/analyzer/api.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const DATA_FILES = ["glide-api", "server-globals", "hot-tables", "es-features", "secret-patterns"];
+const { $comment: _, ...FIXTURES } = JSON.parse(readFileSync(new URL("./catalogue-fixtures.json", import.meta.url), "utf8"));
+
+// Every effect a script triggers: method and global matches, plus the table entries of
+// the tables a matched write names.
+function effectsOf(script) {
+  const parsed = parseSource(createSource(script));
+  assert.ok(parsed.ok, `the fixture must parse: ${script}`);
+  const matches = [];
+  const collect = (node, ctx) => matches.push(...effectsAt(node, ctx));
+  walk(parsed.program, [{ name: "collect", enter: { CallExpression: collect, Identifier: collect, MemberExpression: collect } }]);
+  return matches;
+}
+
+function effectIds(script) {
+  const ids = new Set();
+  for (const match of effectsOf(script)) {
+    ids.add(match.entry.id);
+    for (const table of match.tables) if (table) for (const entry of tableEffects(table)) ids.add(entry.id);
+  }
+  return [...ids];
+}
+
+/** Catalogue entries with no fixture; the generated coverage tests below fail on each. */
+function missingFixtures(entries, fixtures) {
+  return entries.filter((entry) => typeof fixtures[entry.id] !== "string").map((entry) => entry.id);
+}
+
+// ---------------------------------------------------------------------------------------
+// Generated coverage: one test per catalogue entry.
+
+for (const entry of catalogueEntries()) {
+  test(`catalogue coverage: ${entry.id} has a fixture that resolves to it`, () => {
+    const script = FIXTURES[entry.id];
+    assert.equal(typeof script, "string", `no fixture for catalogue entry ${entry.id} in test/analyzer/catalogue-fixtures.json`);
+    assert.ok(effectIds(script).includes(entry.id), `fixture of ${entry.id} resolves to ${effectIds(script).join(", ")}`);
+  });
+}
+
+test("catalogue coverage: the check reports an entry without a fixture (test of the test)", () => {
+  const entries = [...catalogueEntries(), { id: "GlideRecord.planted", kind: "method" }];
+  assert.deepEqual(missingFixtures(entries, FIXTURES), ["GlideRecord.planted"]);
+  assert.deepEqual(missingFixtures(catalogueEntries(), FIXTURES), []);
+});
+
+test("catalogue coverage: every fixture names a catalogue entry", () => {
+  const ids = new Set(catalogueEntries().map((entry) => entry.id));
+  assert.deepEqual(Object.keys(FIXTURES).filter((id) => !ids.has(id)), []);
+});
+
+// ---------------------------------------------------------------------------------------
+// Every reviews/07 §4.2 API is present with an effect.
+
+const SECTION_4_2 = [
+  ["WRITE-DML", ["GlideRecord", "insert"], ["GlideRecord", "update"], ["GlideRecord", "deleteRecord"],
+    ["GlideRecord", "insertWithReferences"], ["GlideRecord", "updateWithReferences"],
+    ["GlideRecordSecure", "insert"], ["GlideRecordSecure", "update"], ["GlideRecordSecure", "deleteRecord"],
+    ["GlideQuery", "insert"], ["GlideQuery", "update"], ["GlideQuery", "insertOrUpdate"]],
+  ["WRITE-BULK", ["GlideRecord", "updateMultiple"], ["GlideRecord", "deleteMultiple"], ["GlideQuery", "updateMultiple"],
+    ["GlideQuery", "deleteMultiple"], ["GlideMultipleUpdate"], ["GlideMultipleDelete"]],
+  ["WRITE-NO-WORKFLOW", ["GlideRecord", "setWorkflow"], ["GlideRecord", "setUseEngines"]],
+  ["WRITE-AUTOSYSFIELDS", ["GlideRecord", "autoSysFields"], ["GlideRecord", "setForceUpdate"]],
+  ["WRITE-PROPERTY", ["gs", "setProperty"], ["table", "sys_properties"]],
+  ["WRITE-SCHEMA", ["GlideTableCreator"], ["GlideDBUtil"], ["GlideTableDescriptor"], ["GlideDBObjectManager"],
+    ["GlidePluginManager", "activatePlugin"], ["table", "sys_db_object"], ["table", "sys_dictionary"]],
+  ["WRITE-UPDATESET", ["GlideUpdateSet", "set"], ["GlideUpdateSet", "create"], ["GlideUpdateManager2", "saveRecord"],
+    ["table", "sys_update_set"], ["table", "sys_update_xml"]],
+  ["WRITE-PREFERENCE", ["GlideUser", "savePreference"], ["GlideUser", "setPreference"]],
+  ["WRITE-SECURITY-TABLE", ...["sys_user_has_role", "sys_user_grmember", "sys_user_role", "sys_user_role_contains",
+    "sys_security_acl", "sys_security_acl_role", "sys_user", "sys_properties", "sys_script", "sys_script_include",
+    "sys_db_object", "sys_dictionary", "sys_scope", "sys_plugins", "sys_auth_profile_basic", "oauth_entity",
+    "sys_certificate", "sys_ui_action"].map((table) => ["table", table])],
+  ["SIDE-EVENT", ["gs", "eventQueue"], ["gs", "eventQueueScheduled"]],
+  ["SIDE-FLOW", ...["startFlow", "executeFlow", "startSubflow", "executeSubflow", "startAction", "executeAction", "getRunner"]
+    .map((method) => ["sn_fd.FlowAPI", method]), ["Workflow", "startFlow"], ["workflow.scratchpad"]],
+  ["SIDE-ATTACHMENT", ...["write", "writeBase64", "writeContentStream", "deleteAttachment", "copy", "deleteAll"]
+    .map((method) => ["GlideSysAttachment", method])],
+  ["SIDE-OUTBOUND", ["sn_ws.RESTMessageV2"], ["sn_ws.SOAPMessageV2"], ["GlideHTTPRequest"], ["GlideHTTPClient"],
+    ["sn_ws.RESTMessageV2", "execute"], ["sn_ws.RESTMessageV2", "executeAsync"], ["sn_ws.SOAPMessageV2", "execute"],
+    ["sn_ws.SOAPMessageV2", "executeAsync"]],
+  ["SIDE-EMAIL", ["GlideEmailOutbound"], ["table", "sys_email"]],
+  ["EXEC-DYNAMIC", ["eval"], ["Function"], ["GlideEvaluator"], ["GlideScopedEvaluator"], ["gs", "include"], ["setTimeout"]],
+  ["EXEC-JAVA", ["Packages.java.lang.System"], ["java.lang.System"], ["JavaImporter"], ["java.lang.Class", "forName"]],
+  ["EXEC-ASYNC-JOB", ["gs", "executeNow"], ["SncTriggerSynchronizer", "executeNow"], ["GlideRunScriptJob"], ["ScheduleOnce"],
+    ["table", "sysauto_script"], ["table", "sys_trigger"]],
+  ["SEC-DECRYPT", ["GlideEncrypter", "decrypt"], ["GlideEncrypter", "encrypt"], ["GlideElement", "getDecryptedValue"],
+    ["GlideCertificateEncryption"], ["sn_kmf_ns.KMFCryptoOperation"]],
+  ["SEC-IMPERSONATE", ["GlideSession", "impersonate"], ["GlideImpersonate"], ["GlideImpersonate", "onlineImpersonate"],
+    ["GlideSession", "loadUserByName"], ["GlideSession", "loadUserByID"]],
+  ["SEC-SESSION-MUTATION", ...["putProperty", "putClientData", "setStrictQuery", "setLanguage", "clearClientData"]
+    .map((method) => ["GlideSession", method])],
+  ["SEC-CACHE-FLUSH", ["gs", "cacheFlush"], ["GlideCacheManager", "flush"], ["GlideCacheManager", "flushTable"]],
+];
+
+const lookup = ([first, second]) => {
+  if (first === "table") return tableEffects(second);
+  if (second === undefined) return lookupGlobal(first);
+  return lookupMethod(first, second);
+};
+
+for (const [rule, ...apis] of SECTION_4_2) {
+  test(`§4.2 ${rule}: every API is catalogued with an effect`, () => {
+    for (const api of apis) {
+      const entries = lookup(api).filter((entry) => (entry.rules ?? [entry.rule]).includes(rule));
+      assert.ok(entries.length > 0, `${api.join(" ")} has no ${rule} entry`);
+      for (const entry of entries) assert.match(entry.effect, /\w/, `${entry.id} names its effect`);
+    }
+  });
+}
+
+test("§4.2: reads named in the table are catalogued without a rule", () => {
+  for (const method of ["getContent", "getContentBase64", "getContentStream"]) {
+    assert.deepEqual(lookupMethod("GlideSysAttachment", method).map((e) => e.rule), [null]);
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// Lookups
+
+test("lookup by class and method follows extends and prefix methods", () => {
+  assert.deepEqual(lookupMethod("GlideRecordSecure", "deleteRecord").map((e) => e.id), ["GlideRecord.deleteRecord"]);
+  assert.deepEqual(lookupMethod("global.GlideAggregate", "updateMultiple").map((e) => e.id), ["GlideRecord.updateMultiple"]);
+  assert.deepEqual(lookupMethod("GlideCacheManager", "flushTable").map((e) => e.id), ["GlideCacheManager.flush*"]);
+  assert.deepEqual(lookupMethod("GlideRecord", "query"), []);
+  assert.deepEqual(lookupMethod("GlideQuery", "deleteRecord"), []);
+  assert.deepEqual(lookupMethod("NoSuchClass", "insert"), []);
+});
+
+test("lookup by bare method name returns the entries of every class", () => {
+  assert.deepEqual(lookupBareMethod("deleteRecord").map((e) => e.id), ["GlideRecord.deleteRecord"]);
+  assert.deepEqual(lookupBareMethod("insert").map((e) => e.id), ["GlideRecord.insert", "GlideQuery.insert"]);
+  assert.deepEqual(
+    lookupBareMethod("startFlow").map((e) => e.id).sort(),
+    ["Workflow.startFlow", "sn_fd.FlowAPI.startFlow"],
+  );
+  assert.deepEqual(lookupBareMethod("loadUserByEmail").map((e) => e.id), ["GlideSession.loadUserBy*"]);
+  assert.deepEqual(lookupBareMethod("getValue"), []);
+});
+
+test("lookup of globals: exact names, prefixes and the global scope prefix", () => {
+  assert.deepEqual(lookupGlobal("Packages.java.io.File").map((e) => e.id), ["Packages.*"]);
+  assert.deepEqual(lookupGlobal("global.GlideEvaluator").map((e) => e.id), ["GlideEvaluator"]);
+  assert.deepEqual(lookupGlobal("GlideEvaluatorX"), []);
+  assert.deepEqual(lookupGlobal("sn_ws.RESTMessageV2Builder"), []);
+  assert.equal(knownClass("global.GlideRecord")?.name, "GlideRecord");
+  assert.equal(knownClass("sn_ws.RESTMessageV2"), undefined);
+});
+
+test("table effects: patterns, multiple rules and the safe-write exception", () => {
+  const rules = (table) => [...new Set(tableEffects(table).flatMap((e) => e.rules))].sort();
+  assert.deepEqual(rules("sys_properties"), ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"]);
+  assert.deepEqual(rules("sys_dictionary_override"), ["WRITE-SCHEMA", "WRITE-SECURITY-TABLE"]);
+  assert.deepEqual(rules("sys_user_preference"), []);
+  assert.deepEqual(rules("incident"), []);
+  assert.deepEqual(rules("sysauto_script"), ["EXEC-ASYNC-JOB"]);
+  assert.deepEqual(tableEffects("sys_user").find((e) => e.table === "sys_user").fields, ["user_password", "locked_out", "active"]);
+});
+
+// ---------------------------------------------------------------------------------------
+// Resolving script nodes
+
+test("receivers: catalogued classes by class, others by bare name, plain values never", () => {
+  const vias = (script) => effectsOf(script).map((m) => `${m.entry.id}:${m.via}`);
+  assert.deepEqual(vias("var gr = new GlideRecord('incident'); gr.get(id); gr.deleteRecord();"), ["GlideRecord.deleteRecord:class"]);
+  assert.deepEqual(vias("var gr = new GlideRecord('incident'); gr.query(); gr.getValue('x');"), []);
+  assert.deepEqual(vias("var u = new x_acme_app.Util(); u.deleteRecord();"), ["GlideRecord.deleteRecord:bare"]);
+  assert.deepEqual(vias("current.update();"), ["GlideRecord.update:bare", "GlideQuery.update:bare"]);
+  assert.deepEqual(vias("lookup(id).deleteRecord();"), ["GlideRecord.deleteRecord:bare"]);
+  assert.deepEqual(vias("var a = []; a.update(); var o = {}; o.deleteRecord(); 'x'.insert();"), []);
+  assert.deepEqual(vias("var gs = { setProperty: function () {} }; gs.setProperty('a', 'b');"), []);
+  assert.deepEqual(vias("gs.getProperty('x'); gs.info('y');"), []);
+});
+
+test("receivers: an uncatalogued class with a catalogued method is matched by class only", () => {
+  assert.deepEqual(effectsOf("new Workflow().startFlow(id, gr, 'insert');").map((m) => m.entry.id), ["Workflow.startFlow"]);
+});
+
+test("receivers: a string-literal computed key is the dotted method; a runtime key is not resolved", () => {
+  const ids = (script) => effectsOf(script).map((m) => m.entry.id);
+  assert.deepEqual(ids("var gr = new GlideRecord('incident'); gr['deleteRecord']();"), ["GlideRecord.deleteRecord"]);
+  assert.deepEqual(ids("var m = 'delete' + 'Record'; var gr = new GlideRecord('incident'); gr[m]();"), ["GlideRecord.deleteRecord"]);
+  assert.deepEqual(ids("var gr = new GlideRecord('incident'); gr[pick()]();"), []);
+});
+
+test("argument conditions: literals that do not match are skipped, anything else fails closed", () => {
+  const ids = (script) => effectsOf(script).map((m) => m.entry.id);
+  const gr = "var gr = new GlideRecord('incident'); ";
+  assert.deepEqual(ids(`${gr}gr.setWorkflow(true); gr.autoSysFields(true); gr.setForceUpdate(false);`), []);
+  assert.deepEqual(ids(`${gr}gr.setWorkflow(false);`), ["GlideRecord.setWorkflow"]);
+  assert.deepEqual(ids(`${gr}gr.setWorkflow(flag);`), ["GlideRecord.setWorkflow"]);
+  assert.deepEqual(ids(`${gr}gr.setWorkflow();`), ["GlideRecord.setWorkflow"]);
+  assert.deepEqual(ids("gs.include('x_acme_app.Util');"), []);
+  assert.deepEqual(ids("var n = 'Util'; gs.include(n);"), []);
+  assert.deepEqual(ids("gs.include(name);"), ["gs.include"]);
+});
+
+test("written tables come from the receiver or the table argument", () => {
+  const tables = (script) => Object.fromEntries(effectsOf(script).map((m) => [m.entry.id, m.tables]));
+  assert.deepEqual(tables("var t = c ? 'incident' : 'problem'; var gr = new GlideRecord(t); gr.insert();"), {
+    "GlideRecord.insert": ["incident", "problem"],
+  });
+  assert.deepEqual(tables("var gr = new GlideRecord(name); gr.deleteMultiple();"), { "GlideRecord.deleteMultiple": [null] });
+  assert.deepEqual(tables("current.update();"), { "GlideRecord.update": [null], "GlideQuery.update": [null] });
+  assert.deepEqual(tables("new GlideQuery('sys_user').where('x', 1).update({});"), { "GlideQuery.update": ["sys_user"] });
+  assert.deepEqual(tables("gs.setProperty('a', 'b');"), { "gs.setProperty": [] });
+  assert.deepEqual(tables("var m = new GlideMultipleUpdate('sys_user_has_role');"), { GlideMultipleUpdate: ["sys_user_has_role"] });
+  assert.deepEqual(tables("var C = GlideMultipleUpdate;"), { GlideMultipleUpdate: [null] });
+});
+
+test("globals: one match per reference, never on property names or shadowed names", () => {
+  const ids = (script) => effectsOf(script).map((m) => m.entry.id);
+  assert.deepEqual(ids("var f = new Packages.java.io.File('x');"), ["Packages.*"]);
+  assert.deepEqual(ids("global.GlideEvaluator.evaluateString(code);"), ["GlideEvaluator"]);
+  assert.deepEqual(ids("var o = { eval: 1 }; o.eval; x.Packages;"), []);
+  assert.deepEqual(ids("function run(eval2) { var Packages = {}; return Packages.java; }"), []);
+  assert.deepEqual(ids("var r = new sn_ws.RESTMessageV2(); r.execute();"), ["sn_ws.RESTMessageV2", "sn_ws.RESTMessageV2.execute"]);
+});
+
+// ---------------------------------------------------------------------------------------
+// Data integrity: every entry has a verified flag, ids are unique, rules exist.
+
+function entriesOf(file, data) {
+  switch (file) {
+    case "glide-api":
+      return [...data.classes, ...data.methods, ...data.globals, ...data.tables];
+    case "server-globals":
+      return [...data.groups, ...data.namespaces];
+    case "hot-tables":
+      return data.tables;
+    case "es-features":
+      return [...data.syntax, ...data.reservedWords, ...Object.values(data.targets).flatMap((t) => [...t.missing, ...t.unsupported])];
+    case "secret-patterns":
+      return [...data.fieldNames, ...data.fieldTypes, ...data.credentialTables, ...data.values, ...data.piiFields];
+  }
+}
+
+test("every entry of every data file has a verified flag; unverified entries exist", () => {
+  let unverified = 0;
+  for (const file of DATA_FILES) {
+    const data = JSON.parse(readFileSync(path.join(root, "src", "analyzer", "data", `${file}.json`), "utf8"));
+    const entries = entriesOf(file, data);
+    assert.ok(entries.length > 0, file);
+    for (const entry of entries) {
+      assert.equal(typeof entry.verified, "boolean", `${file}: ${JSON.stringify(entry)}`);
+      if (!entry.verified) unverified++;
+    }
+  }
+  assert.ok(unverified > 0);
+  assert.ok(catalogueEntries().some((e) => !e.verified) && catalogueEntries().some((e) => e.verified));
+});
+
+test("catalogue integrity: unique ids, known rules, known parent classes", () => {
+  const ids = catalogueEntries().map((e) => e.id);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+  for (const entry of catalogueEntries()) {
+    for (const rule of entry.rules ?? [entry.rule]) {
+      assert.ok(rule === null || EFFECT_RULES.includes(rule), `${entry.id}: unknown rule ${rule}`);
+    }
+    if (entry.kind === "table") assert.ok(entry.rules.length > 0, entry.id);
+    if (entry.when) assert.equal(typeof entry.when.arg, "number", entry.id);
+  }
+  for (const cls of CATALOGUE.classes) if (cls.extends) assert.ok(knownClass(cls.extends), cls.name);
+  const named = new Set(catalogueEntries().flatMap((e) => e.rules ?? [e.rule]));
+  assert.deepEqual(EFFECT_RULES.filter((rule) => !named.has(rule)), []);
+});
+
+test("the build carries the same data as src/", () => {
+  const read = (...parts) => JSON.parse(readFileSync(path.join(root, ...parts), "utf8"));
+  for (const file of DATA_FILES) {
+    const name = `${file}.json`;
+    assert.deepEqual(read("build", "analyzer", "data", name), read("src", "analyzer", "data", name), name);
+  }
+});
+
+test("npm pack ships the analyzer data files", { skip: !process.env.npm_execpath && "needs npm_execpath (run via npm test)" }, () => {
+  const packed = spawnSync(process.execPath, [process.env.npm_execpath, "pack", "--dry-run", "--json", "--ignore-scripts"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  assert.equal(packed.status, 0, packed.stderr);
+  const listed = JSON.parse(packed.stdout)[0].files.map((file) => file.path);
+  for (const file of DATA_FILES) assert.ok(listed.includes(`build/analyzer/data/${file}.json`), file);
+});
+
+// ---------------------------------------------------------------------------------------
+// Server globals, hot tables, ES features, secret patterns
+
+test("server globals: available names, context names with their rule, scope namespaces", () => {
+  assert.equal(serverGlobal("gs")?.available, true);
+  assert.equal(serverGlobal("GlideRecord")?.available, true);
+  assert.equal(serverGlobal("JSON")?.id, "ecmascript");
+  assert.deepEqual([serverGlobal("current")?.available, serverGlobal("current")?.rule], [false, "CORR-BR-CONTEXT"]);
+  assert.deepEqual([serverGlobal("g_form")?.available, serverGlobal("GlideAjax")?.rule], [false, "CORR-CLIENT-API"]);
+  assert.equal(serverGlobal("myHelper"), undefined);
+  assert.equal(scopeNamespace("x_acme_app")?.prefix, "x_");
+  assert.equal(scopeNamespace("sn_ws")?.prefix, "sn_");
+  assert.equal(scopeNamespace("xml"), undefined);
+  const names = SERVER_GLOBALS.groups.flatMap((g) => g.names);
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], "a name belongs to one group");
+});
+
+test("every global the catalogue names is a known server global or in a scope namespace", () => {
+  for (const entry of CATALOGUE.globals) {
+    const root = entry.name.split(".")[0];
+    assert.ok(serverGlobal(root) || scopeNamespace(root) || root === "workflow" || root === "setTimeout" || root === "setInterval", entry.name);
+  }
+});
+
+test("hot tables: direct, prefix and descendant matches with selective keys", () => {
+  assert.deepEqual(hotTable("sys_audit")?.selectiveKeys, ["documentkey"]);
+  assert.equal(hotTable("cmdb_ci_server")?.table, "cmdb_ci*");
+  assert.equal(hotTable("incident"), undefined);
+  const parents = { incident: "task", u_child: "incident", loop_a: "loop_b", loop_b: "loop_a" };
+  const parentOf = (t) => parents[t];
+  assert.equal(hotTable("u_child", parentOf)?.table, "task");
+  assert.equal(hotTable("loop_a", parentOf), undefined);
+  assert.equal(hotTable("sys_user", parentOf), undefined);
+  assert.deepEqual(HOT_TABLES.rangeKeys, ["sys_created_on"]);
+});
+
+test("es features: syntax groups, reserved words, missing and unsupported APIs keyed by target", () => {
+  const ids = ES_FEATURES.syntax.map((f) => f.id);
+  for (const id of ["let-const", "arrow", "template", "optional-chaining", "nullish", "logical-assignment", "bigint"]) {
+    assert.ok(ids.includes(id), id);
+  }
+  assert.equal(isReservedPropertyWord("class", "es5"), true);
+  assert.equal(isReservedPropertyWord("delete", "es5"), true);
+  assert.equal(isReservedPropertyWord("class", "es2021"), false);
+  assert.equal(isReservedPropertyWord("name", "es5"), false);
+  const es5 = missingBuiltins("es5").map((a) => a.name);
+  for (const name of ["Array.from", "Object.assign", "includes", "startsWith", "padStart", "Object.entries", "Object.values",
+    "Promise", "Map", "Set", "Symbol", "Number.isInteger"]) {
+    assert.ok(es5.includes(name), name);
+  }
+  assert.deepEqual(missingBuiltins("es2021"), []);
+  const es2021 = unsupportedFeatures("es2021").map((a) => a.name);
+  for (const name of ["await", "yield", "Promise.any", "AggregateError"]) assert.ok(es2021.includes(name), name);
+});
+
+test("secret patterns: names, types, credential tables, credential-like values, PII", () => {
+  for (const name of ["user_password", "password", "client_secret", "api_key", "apikey", "token", "private_key"]) {
+    assert.equal(isSecretFieldName(name), true, name);
+  }
+  assert.equal(isSecretFieldName("short_description"), false);
+  assert.equal(isSecretFieldType("password2"), true);
+  assert.equal(isSecretFieldType("string"), false);
+  assert.equal(isCredentialTable("oauth_entity_profile"), true);
+  assert.equal(isCredentialTable("discovery_credentials"), true);
+  assert.equal(isCredentialTable("incident"), false);
+  assert.equal(secretValueKind("-----BEGIN RSA PRIVATE KEY-----\nabc"), "pem-key");
+  assert.equal(secretValueKind("Bearer abc.def"), "bearer");
+  assert.equal(secretValueKind("Basic Zm9vOmJhcg=="), "basic");
+  assert.equal(secretValueKind("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln"), "jwt");
+  assert.equal(secretValueKind("incident.caller_id.name"), undefined);
+  assert.equal(secretValueKind("1.2.3"), undefined);
+  assert.equal(isPiiField("email"), true);
+  assert.equal(isPiiField("u_employee_ssn"), true);
+  assert.equal(isPiiField("email_template"), false);
+  for (const entry of [...SECRET_PATTERNS.fieldNames, ...SECRET_PATTERNS.values, ...SECRET_PATTERNS.piiFields]) {
+    assert.doesNotThrow(() => new RegExp(entry.pattern, entry.flags), entry.id);
+  }
+});

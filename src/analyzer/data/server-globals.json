@@ -1,0 +1,70 @@
+{
+  "$comment": [
+    "Identifiers a server-side script may use without declaring them (reviews/07 §4.4 CORR-UNDEFINED-VAR, CORR-BR-CONTEXT, CORR-CLIENT-API), read by src/analyzer/api.ts.",
+    "available: true when the name is defined in Scripts - Background; false for names from other contexts, which fail at run time there. `rule` names the rule that reports them.",
+    "namespaces: identifier prefixes of application scopes; any name under them is treated as defined (a script include in that scope)."
+  ],
+  "groups": [
+    {
+      "id": "ecmascript",
+      "available": true,
+      "verified": true,
+      "names": [
+        "Array", "Boolean", "Date", "Error", "EvalError", "Function", "Infinity", "JSON", "Math", "NaN", "Number",
+        "Object", "RangeError", "ReferenceError", "RegExp", "String", "SyntaxError", "TypeError", "URIError",
+        "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "eval", "isFinite", "isNaN",
+        "parseFloat", "parseInt", "undefined", "unescape", "arguments"
+      ]
+    },
+    {
+      "id": "rhino",
+      "available": true,
+      "verified": true,
+      "names": ["Packages", "java", "javax", "JavaImporter", "JavaAdapter", "importClass", "importPackage", "global"]
+    },
+    {
+      "id": "platform",
+      "available": true,
+      "verified": true,
+      "names": [
+        "gs", "GlideRecord", "GlideRecordSecure", "GlideAggregate", "GlideQuery", "GlideElement", "GlideDateTime",
+        "GlideDate", "GlideTime", "GlideDuration", "GlideSchedule", "GlideSysAttachment", "GlideSession", "GlideUser",
+        "GlideFilter", "GlideTableHierarchy", "GlideStringUtil", "GlideSecureRandomUtil", "GlideDigest",
+        "GlideEncrypter", "GlideCertificateEncryption", "GlideEmailOutbound", "GlideLocale", "GlideOAuthClient",
+        "GlideScopedEvaluator", "GlidePluginManager", "GlideSecurityUtils", "GlideSysListControl", "GlideTextReader",
+        "GlideScriptedProcessor", "GlideServletRequest", "GlideServletResponse", "GlideXMLUtil", "GlideappCalculationHelper",
+        "XMLDocument2", "XMLNode", "XMLNodeIterator", "Optional", "Stream", "Workflow", "RESTMessageV2", "SOAPMessageV2",
+        "JSUtil", "ArrayUtil", "Class", "AbstractAjaxProcessor", "GSLog", "TableUtils", "DateTimeUtils"
+      ]
+    },
+    {
+      "id": "platform-internal",
+      "available": true,
+      "verified": false,
+      "names": [
+        "GlideMultipleUpdate", "GlideMultipleDelete", "GlideTableCreator", "GlideDBUtil", "GlideTableDescriptor",
+        "GlideDBObjectManager", "GlideEvaluator", "GlideImpersonate", "GlideCacheManager", "GlideHTTPRequest",
+        "GlideHTTPClient", "GlideRunScriptJob", "GlideUpdateSet", "GlideUpdateManager2", "GlideProperties",
+        "GlideController", "GlideSysUserUtil", "SncTriggerSynchronizer", "ScheduleOnce"
+      ]
+    },
+    {
+      "id": "business-rule-context",
+      "available": false,
+      "rule": "CORR-BR-CONTEXT",
+      "verified": true,
+      "names": ["current", "previous", "action", "producer", "g_scratchpad", "email"]
+    },
+    {
+      "id": "client-side",
+      "available": false,
+      "rule": "CORR-CLIENT-API",
+      "verified": true,
+      "names": ["g_form", "g_user", "g_list", "GlideAjax", "window", "document", "alert", "console", "navigator", "localStorage", "sessionStorage"]
+    }
+  ],
+  "namespaces": [
+    { "prefix": "sn_", "effect": "a ServiceNow application scope", "verified": true },
+    { "prefix": "x_", "effect": "a custom application scope", "verified": true }
+  ]
+}

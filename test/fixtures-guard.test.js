@@ -118,7 +118,7 @@ const RAW_SECRETS = [RAW_HOST, "dev00000", "jane.doe", "Jane Doe", "S3cret!pass"
 test("sanitizing a synthetic raw recording removes every secret pattern", async () => {
   const rawDir = tempDir("ai4snow-raw-");
   for (const [name, exchange] of Object.entries(RAW)) writeJson(path.join(rawDir, name), exchange);
-  writeJson(path.join(rawDir, "scenario.json"), { synthetic: true, description: `raw capture of ${RAW_HOST}`, run: { argv: ["run", "--no-discover", "--no-history"], stdin: "return gs.getUserName();" }, expect: { exit: 0, json: { result: "jane.doe" } } });
+  writeJson(path.join(rawDir, "scenario.json"), { synthetic: true, description: `raw capture of ${RAW_HOST}`, run: { argv: ["run", "--no-history"], stdin: "return gs.getUserName();" }, expect: { exit: 0, json: { result: "jane.doe" } } });
   assert.ok(scanFixtureTree(rawDir).length > 0, "the raw recording trips the guard");
 
   const outDir = path.join(tempDir("ai4snow-sanitized-"), "scenario");
@@ -141,7 +141,7 @@ test("sanitizing a synthetic raw recording removes every secret pattern", async 
   const env = testEnv();
   writeInstance(env, "fixture", { host: PLACEHOLDER.host, user: PLACEHOLDER.user, password: PLACEHOLDER.password });
   const replay = replayFetch(loadScenario(outDir));
-  const { exit: runExit, json } = await runCli(["run", "--no-discover", "--no-history", "-i", "fixture"], { env, fetchImpl: replay.fetchImpl, stdin: "return gs.getUserName();" });
+  const { exit: runExit, json } = await runCli(["run", "--no-history", "-i", "fixture"], { env, fetchImpl: replay.fetchImpl, stdin: "return gs.getUserName();" });
   replay.assertComplete();
   assert.equal(runExit, 0);
   assert.equal(json.result, PLACEHOLDER.user);

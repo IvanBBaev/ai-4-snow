@@ -48,7 +48,7 @@ A scenario is a folder holding an ordered list of exchanges plus `scenario.json`
     "buildTag": "glide-zurich-…",
     "recordedAt": "2026-01-01",
     "sanitizerVersion": 1,
-    "run": { "argv": ["run", "--no-discover", "--no-history"], "stdin": "return 1;" },
+    "run": { "argv": ["run", "--no-history"], "stdin": "return 1;" },
     "expect": { "exit": 0, "json": { "ok": true, "result": 1 } }
   }
   ```

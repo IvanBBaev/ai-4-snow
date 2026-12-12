@@ -41,14 +41,14 @@ for (const dir of scenarios) {
 
 test("repeated set-cookie headers all reach the session", async () => {
   const replay = replayFetch(loadScenario(`${FIXTURES_ROOT}/synthetic/run-ok`));
-  await runCli(["run", "--no-discover", "--no-history", "-i", "fixture"], { env: fixtureEnv(), fetchImpl: replay.fetchImpl, stdin: "return {n: 3};" });
+  await runCli(["run", "--no-history", "-i", "fixture"], { env: fixtureEnv(), fetchImpl: replay.fetchImpl, stdin: "return {n: 3};" });
   assert.equal(replay.calls[1].cookie, "JSESSIONID=FIXTURE_COOKIE; glide_session_store=FIXTURE_COOKIE; glide_user_route=FIXTURE_COOKIE");
 });
 
 test("the harness reports a request out of order and the exchanges not replayed", async () => {
   const replay = replayFetch(loadScenario(`${FIXTURES_ROOT}/synthetic/run-ok`));
   // probe never posts a script: its logout arrives where the scenario expects the POST.
-  await runCli(["probe", "--no-discover", "-i", "fixture"], { env: fixtureEnv(), fetchImpl: replay.fetchImpl });
+  await runCli(["probe", "-i", "fixture"], { env: fixtureEnv(), fetchImpl: replay.fetchImpl });
   assert.throws(() => replay.assertComplete(), (error) => {
     assert.match(error.message, /request 3 \(GET logout\.do\): expected POST sys\.scripts\.do/);
     assert.match(error.message, /exchange not replayed: 03-script\.json/);
@@ -59,7 +59,7 @@ test("the harness reports a request out of order and the exchanges not replayed"
 
 test("the harness reports a recorded form field sent with another value", async () => {
   const replay = replayFetch(loadScenario(`${FIXTURES_ROOT}/synthetic/run-ok`));
-  await runCli(["run", "--no-discover", "--no-history", "-i", "fixture"], { env: fixtureEnv("someone.else"), fetchImpl: replay.fetchImpl, stdin: "return 1;" });
+  await runCli(["run", "--no-history", "-i", "fixture"], { env: fixtureEnv("someone.else"), fetchImpl: replay.fetchImpl, stdin: "return 1;" });
   assert.throws(() => replay.assertComplete(), /request 1 \(POST login\.do\): field user_name is "someone\.else", recorded "fixture\.user"/);
 });
 

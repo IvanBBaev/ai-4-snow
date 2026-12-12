@@ -20,7 +20,7 @@ test("run goes through main: login, form, post, logout; result and history", asy
   const env = testEnv();
   writeInstance(env, "dev");
   const instance = fakeFetch(scriptsBackground(scriptResult({ n: 3 }, ["hi"])));
-  const { exit, json, stderr } = await runCli(["run", scriptFile("return {n: 3};"), "-i", "dev", "--no-discover", "--verbose"], { env, fetchImpl: instance.fetchImpl });
+  const { exit, json, stderr } = await runCli(["run", scriptFile("return {n: 3};"), "-i", "dev", "--verbose"], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 0, stderr);
   assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"]);
   assert.deepEqual(instance.unexpected, []);
@@ -37,7 +37,7 @@ test("run reads the script from the injected stdin", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-  const { exit, json } = await runCli(["run", "-i", "dev", "--no-discover", "--no-history"], { env, fetchImpl: instance.fetchImpl, stdin: "return 1;" });
+  const { exit, json } = await runCli(["run", "-i", "dev", "--no-history"], { env, fetchImpl: instance.fetchImpl, stdin: "return 1;" });
   assert.equal(exit, 0);
   assert.equal(json.result, 1);
   assert.match(instance.calls[2].body.get("script"), /return 1;/);
@@ -48,7 +48,7 @@ test("a script failure exits 1", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
   const post = scriptError({ message: "bad", line: 2 });
-  const { exit, json } = await runCli(["run", scriptFile("throw 1"), "-i", "dev", "--no-discover", "--no-history"], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
+  const { exit, json } = await runCli(["run", scriptFile("throw 1"), "-i", "dev", "--no-history"], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
   assert.equal(exit, 1);
   assert.equal(json.failure, "script");
 });
@@ -99,7 +99,7 @@ test("a request no test faked fails with 'network disabled in tests'", async () 
   await assert.rejects(fetch("https://example.com/"), /network disabled in tests/);
   const env = testEnv();
   writeInstance(env, "dev");
-  const { exit, json } = await runCli(["run", scriptFile("return 1;"), "-i", "dev", "--no-discover", "--no-history"], { env });
+  const { exit, json } = await runCli(["run", scriptFile("return 1;"), "-i", "dev", "--no-history"], { env });
   assert.equal(exit, 2);
   assert.equal(json.failure, "transport");
   assert.match(json.message, /network disabled in tests/);

@@ -7,7 +7,6 @@
   "run": {
     "argv": [
       "run",
-      "--no-discover",
       "--no-history",
       "--verbose"
     ],

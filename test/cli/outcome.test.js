@@ -17,7 +17,7 @@ function setup() {
 async function run(answers, extra = []) {
   const { env, script } = setup();
   const instance = fakeFetch(answers);
-  const out = await runCli(["run", script, "-i", "dev", "--no-discover", "--no-history", ...extra], { env, fetchImpl: instance.fetchImpl });
+  const out = await runCli(["run", script, "-i", "dev", "--no-history", ...extra], { env, fetchImpl: instance.fetchImpl });
   return { ...out, instance };
 }
 

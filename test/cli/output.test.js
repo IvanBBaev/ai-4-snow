@@ -21,7 +21,7 @@ function setup() {
 
 async function run(post, extraArgs = []) {
   const { env, script } = setup();
-  return runCli(["run", script, "-i", "dev", "--no-discover", "--no-history", ...extraArgs], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
+  return runCli(["run", script, "-i", "dev", "--no-history", ...extraArgs], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
 }
 
 const stable = (stdout) => stdout.replace(/"durationMs":\d+/, '"durationMs":0');
@@ -29,7 +29,7 @@ const stable = (stdout) => stdout.replace(/"durationMs":\d+/, '"durationMs":0');
 test("snapshot: a successful run", async () => {
   const { exit, stdout } = await run(scriptResult({ n: 3 }, ["hi"]));
   assert.equal(exit, 0);
-  assert.equal(stable(stdout), '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":{"n":3},"logs":["hi"],"durationMs":0}\n');
+  assert.equal(stable(stdout), '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":{"n":3},"logs":["hi"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n');
 });
 
 test("snapshot: a script failure", async () => {
@@ -37,7 +37,7 @@ test("snapshot: a script failure", async () => {
   assert.equal(exit, 1);
   assert.equal(
     stable(stdout),
-    '{"v":1,"command":"run","ok":false,"failure":"script","instance":"dev","ran":"yes","returned":false,"error":{"message":"bad","line":2},"logs":[],"durationMs":0}\n',
+    '{"v":1,"command":"run","ok":false,"failure":"script","instance":"dev","ran":"yes","returned":false,"error":{"message":"bad","line":2},"logs":[],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n',
   );
 });
 

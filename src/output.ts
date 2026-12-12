@@ -11,10 +11,8 @@ import type { Ran } from "./runner.js";
 
 export const OUTPUT_VERSION = 1;
 
-/** Knowledge state reported by run and probe. */
-export type KnowledgeReport =
-  | { status: "missing"; hint: string }
-  | { status: "built"; ok: boolean; failure?: string; message?: string; dir?: string; discoveredAt?: string; build?: string; durationMs?: number; counts?: Record<string, number>; warnings?: string[] };
+/** Knowledge state reported by run and probe: present only when the knowledge is missing. */
+export type KnowledgeReport = { status: "missing"; hint: string };
 
 /** Fields shown only with --verbose. */
 export interface VerboseFields {

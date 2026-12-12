@@ -81,7 +81,7 @@ anomalies such as extra markers come back in `warnings`.
 | `--timeout <seconds>` | Default 110; accepted range 1–290 |
 | `--allow-protected` | Required for protected instances |
 | `--no-history` | Skip the local history file |
-| `--no-discover` | Do not build the instance knowledge on first use |
+| `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
 | `--verbose` | Add `host`, `scope`, `historyId`, `historyFile` |
 
@@ -121,13 +121,15 @@ result; never credentials). The instance also records each run in
 
 ## Instance knowledge
 
-On first use of an instance (`run` or `probe`), ai-4-snow documents it into
+`ai-4-snow discover -i <name>` documents an instance into
 `~/.config/ai-4-snow/knowledge/<instance>/`: all tables with their hierarchy, every
 dictionary field (type, reference target, flags), choice values, reference relations,
 application scopes (with their JavaScript level), active plugins, and an index of the
 code — script includes, business rules, client scripts, UI actions, scripted REST APIs,
-flows, relationships. Metadata only: no business records. Protected instances are only
-scanned on an explicit `discover --allow-protected`.
+flows, relationships. Metadata only: no business records. `run` and `probe` never build
+it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
+agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
+Protected instances are only scanned on an explicit `discover --allow-protected`.
 
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade

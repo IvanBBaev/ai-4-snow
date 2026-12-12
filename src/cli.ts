@@ -103,7 +103,7 @@ Usage:
   ai-4-snow use <name>               Make <name> the default instance
   ai-4-snow guide                    Print the guide for AI agents (Copilot, Claude, …)
 
-Instance knowledge (metadata, built automatically on first use of an instance):
+Instance knowledge (metadata; built only by "discover", after the user agrees):
   ai-4-snow discover [-i name]       (Re)build the knowledge base of the instance
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
   ai-4-snow kb table <table> [-i name]
@@ -119,7 +119,6 @@ Run options:
   --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --no-history            Do not append the run to the local history
-  --no-discover           Do not build the knowledge base on first use
 
 Output options (every JSON command):
   --pretty                Indent the JSON (default: one compact line)
@@ -220,16 +219,19 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
   return { ok: true, dir: result.dir, discoveredAt: result.meta.discoveredAt, build: result.meta.info.build, durationMs: result.meta.durationMs, counts: result.meta.counts, warnings: result.meta.warnings };
 }
 
-/**
- * On first use of an instance, build its knowledge base before the command runs.
- * Protected instances are never scanned implicitly: they get a hint instead.
- */
-async function ensureKnowledge(ctx: Context, profile: InstanceProfile): Promise<KnowledgeReport | undefined> {
-  if (ctx.values["no-discover"] || readMeta(profile.name, ctx.home)) return undefined;
-  if (profile.protected) {
-    return { status: "missing", hint: `ai-4-snow discover -i ${profile.name} --allow-protected` };
+/** Knowledge is built only by an explicit `discover` (R-05); run and probe just report it missing. */
+function knowledgeReport(ctx: Context, profile: InstanceProfile): KnowledgeReport | undefined {
+  if (readMeta(profile.name, ctx.home)) return undefined;
+  return {
+    status: "missing",
+    hint: `Knowledge for ${profile.name} is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i ${profile.name}`,
+  };
+}
+
+function warnNoDiscover(ctx: Context): void {
+  if (ctx.values["no-discover"]) {
+    write(ctx.io.stderr, "ai-4-snow: warning: --no-discover is deprecated and has no effect; run and probe never build the knowledge\n");
   }
-  return { status: "built", ...(await buildKnowledge(ctx, profile)) };
 }
 
 const COMMANDS: readonly Command[] = [
@@ -277,9 +279,10 @@ const COMMANDS: readonly Command[] = [
     name: "probe",
     options: ["instance", "no-discover"],
     handler: async (ctx) => {
+      warnNoDiscover(ctx);
       const profile = selectInstance(ctx);
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl });
-      const knowledge = result.ok ? await ensureKnowledge(ctx, profile) : undefined;
+      const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
       print(ctx, { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host });
       return outcome(ctx, result);
     },
@@ -350,7 +353,8 @@ const COMMANDS: readonly Command[] = [
         raw: Boolean(values.raw),
         timeoutMs: timeoutSec * 1000,
       };
-      const knowledge = await ensureKnowledge(ctx, profile);
+      warnNoDiscover(ctx);
+      const knowledge = knowledgeReport(ctx, profile);
       const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl });
       const output: RunOutput = {
         v: 1,

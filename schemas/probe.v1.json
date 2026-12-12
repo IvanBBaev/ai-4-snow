@@ -74,72 +74,21 @@
   },
   "$defs": {
     "knowledge": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "const": "missing"
-            },
-            "hint": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "hint"
-          ],
-          "additionalProperties": false
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "missing"
         },
-        {
-          "type": "object",
-          "properties": {
-            "status": {
-              "const": "built"
-            },
-            "ok": {
-              "type": "boolean"
-            },
-            "failure": {
-              "type": "string"
-            },
-            "message": {
-              "type": "string"
-            },
-            "dir": {
-              "type": "string"
-            },
-            "discoveredAt": {
-              "type": "string"
-            },
-            "build": {
-              "type": "string"
-            },
-            "durationMs": {
-              "type": "number",
-              "minimum": 0
-            },
-            "counts": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            "warnings": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          "required": [
-            "status",
-            "ok"
-          ],
-          "additionalProperties": false
+        "hint": {
+          "type": "string"
         }
-      ]
+      },
+      "required": [
+        "status",
+        "hint"
+      ],
+      "additionalProperties": false,
+      "description": "Present only when the instance has no knowledge yet; hint asks the user to run discover."
     }
   }
 }

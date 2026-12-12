@@ -15,7 +15,7 @@ function setup() {
 }
 
 async function run(env, script, post, { now, extra = [] } = {}) {
-  return runCli(["run", script, "-i", "dev", "--no-discover", ...extra], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl, ...(now ? { now } : {}) });
+  return runCli(["run", script, "-i", "dev", ...extra], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl, ...(now ? { now } : {}) });
 }
 
 test("a history path that is a file: exit 0, result kept, a warning", async () => {

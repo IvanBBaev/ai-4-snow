@@ -65,11 +65,11 @@ Rules for the script:
 
 ## Instance knowledge
 
-The first `run` or `probe` on an instance builds its knowledge base automatically
-(metadata only, no business records; ~2 minutes on a large instance) and reports it
-under `knowledge` in the output. Protected instances are never scanned implicitly —
-the output then carries a `knowledge.hint`. Rebuild after an upgrade or after large
-configuration changes with `ai-4-snow discover -i <name>`; `kb status` shows when it
+`run` and `probe` never build the knowledge base. While it is missing their output
+carries `knowledge: {status: "missing", hint}`: ask the user whether to build it
+(metadata only, no business records; about 2 minutes of read-only load on a large
+instance), and only then run `ai-4-snow discover -i <name>`. Rebuild the same way after an
+upgrade or after large configuration changes; `kb status` shows when it
 was built and for which build tag. The knowledge reflects the instance at that time:
 when a field is missing from it, check the live instance before concluding it does not exist.
 
@@ -98,7 +98,6 @@ ai-4-snow kb search <term> -i <name>
 - `--allow-protected` is needed for instances marked protected (production,
   customer). Only pass it when the user explicitly named that instance for the task.
 - `--raw` posts the script without the wrapper (no `result` / `error`, only `logs`).
-- `--no-discover` skips the automatic knowledge build on first use.
 
 ## Output
 

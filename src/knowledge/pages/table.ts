@@ -239,7 +239,7 @@ function overrideText(o: FieldOverrides, max: number): string {
 }
 
 /** The file-name base of a table's pages (N2; a non-identifier becomes a slug). */
-function fileBase(name: string): string {
+export function fileBase(name: string): string {
   return IDENT.test(name) && name === name.toLowerCase() && name.length <= 80 ? identifierName(name) : slug(name);
 }
 

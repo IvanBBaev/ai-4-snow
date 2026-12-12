@@ -307,10 +307,10 @@ echo of the whole script in `logs`.
 ## Output contract
 
 Every invocation prints exactly one JSON document on stdout, except `--help`, `guide` and
-the Markdown views `kb table` / `kb search`. Each document starts with `"v": 1` and
+the Markdown views `kb table` / `kb page` / `kb search`. Each document starts with `"v": 1` and
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
-`kb-status`, `agent-install`, `agent-uninstall`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
+`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, redactions, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
 `build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
@@ -388,12 +388,12 @@ agent asks you whether to build it (about 2 minutes of read-only load on a large
 Protected instances are only scanned on an explicit `discover --allow-protected --reason "<why>"`.
 
 `kb` reads the profile too: knowledge built for another host than the profile now points to is
-refused (exit 64; run `discover` again). `kb table` and `kb search` start with one tag line,
+refused (exit 64; run `discover` again). `kb table`, `kb page` and `kb search` start with one tag line,
 e.g. `[ai4snow] instance=acme1 host=acme1.service-now.com build=20261212T010134Z-3f9a1c
 release=xanadu-patch1 stale=no profile=dev` (`release` from `meta.json`, `unknown` when the
 build tag does not parse), plus `source=default` when no `-i` was given; `kb
-status` carries the same as a `kb` object. Lists are sorted by code point, so output is the
-same whatever the locale.
+status`, `kb path` and `kb pages build` carry the same as a `kb` object. Lists are sorted by code
+point, so output is the same whatever the locale.
 
 Staleness: every run's meta marker reports the build tag, `instance_name` and `instance_id`
 (cheap property reads, never a database query; the property names are provisional until
@@ -421,6 +421,9 @@ ai-4-snow kb table x_app_ticket -i dev    # the table card (≤ 4k tokens): ever
 ai-4-snow kb table x_app_ticket -i dev --part fields   # a part the card names (fields, choices,
                                           # refs-in, children, logic; refs-in-2 for its second file)
 ai-4-snow kb table x_app_ticket -i dev --all           # every field's detail and the full lists at once
+ai-4-snow kb page tables/x_app_ticket.fields -i dev    # one page by its id (tables/<table>[.<part>[-<n>]])
+ai-4-snow kb path -i dev                  # JSON: root, current build and pages folders (absolute)
+ai-4-snow kb pages build -i dev [--all]   # render the custom tables' pages (x_*, u_*) ahead; --all: every table
 ai-4-snow kb field incident.state -i dev  # one field: owner, type, choices, references
 ai-4-snow kb search "work order" -i dev
 ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the files, tagged, max 50 hits
@@ -436,6 +439,17 @@ than 15 referencing fields (`refs-in`, grouped by scope), more than 20 child tab
 and more than 25 business rules, client scripts and UI actions (`logic`, business rules in
 execution order). Rows without a table (global business rules, catalog client scripts) are never
 attached to a table.
+
+Pages are rendered lazily: the first `kb table` or `kb page` of a table renders its card and parts
+into the current build's `pages/` folder (`tables/<table>.md`, `tables/<table>.<part>[-<n>].md`,
+each with front-matter and the instance tag) and records them in `pages/manifest.json` with their
+`source_hash`, `content_hash` and template; later calls read the files. A build never changes, so
+its pages stay valid until the next `discover` publishes a new build (with an empty cache). A page
+whose file, front-matter or hash disagrees with the manifest is rendered again. `kb pages build`
+renders a set ahead of time and reports how many tables it rendered or found cached; a card over
+the 4k-token cap of a table page (a table with about a thousand own fields) is never cached:
+`kb table` still shows it, and `kb pages build` counts it as `oversized`. `kb path` names the
+folders; read pages through `kb table` / `kb page`, which put the current staleness in the tag.
 
 The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
 agents (tagged hits, one instance only, works without an external grep), and `kb status`
@@ -588,7 +602,8 @@ npm run eval -- tasks  # dry run of the eval tasks T1–T20 with scripted fake a
 `npm run bench` generates a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`: 8,000
 tables, 285,000 fields, 100,000 choices, deep task and CMDB hierarchies, `x_acme_*` scopes)
 under the git-ignored `.bench/`, then times `writeKnowledge`, `loadKnowledge`, `kb table` and
-`kb search` in-process and through the CLI, with peak RSS. Options:
+`kb search` in-process and through the CLI, a lazy page render and a cached page read, and
+`kb pages build` (core and `--all`, one run each), with peak RSS. Options:
 `npm run bench -- --seed 1 --scale 1 --runs 5 --keep`. The budgets of
 [docs/analysis/06 §6](docs/analysis/06-operations-and-quality.md) are reported next to the
 numbers and are not enforced until B-602.

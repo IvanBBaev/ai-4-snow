@@ -32,13 +32,19 @@ const env = { AI4SNOW_HOME: home };
 const data = dataHome(env);
 
 // schemaLookupMs: one table's fields through fields.idx.json (reviews/07 SAN-15).
-const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1 };
+// lazyRenderTsvMs / cachedPageMs: one table card rendered into the page cache on the TSV path,
+// and read back from it (reviews/08 §7.2, KNW-09); in process, without the CLI's start-up.
+const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1, lazyRenderTsvMs: 1000, cachedPageMs: 20 };
 const TABLES = ["incident", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const SCHEMA_TABLES = ["task", "incident", "problem", "change_request", "sys_user", "cmdb_ci", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const TERMS = ["status", "acme"];
 
 function op(...args) {
-  const child = spawnSync(process.execPath, [path.join(root, "test", "bench", "op.mjs"), data, instance, String(runs), ...args.map(String)], { encoding: "utf8", maxBuffer: 1 << 24 });
+  return opRuns(runs, ...args);
+}
+
+function opRuns(n, ...args) {
+  const child = spawnSync(process.execPath, [path.join(root, "test", "bench", "op.mjs"), data, instance, String(n), ...args.map(String)], { encoding: "utf8", maxBuffer: 1 << 24 });
   if (child.status !== 0) throw new Error(`bench op ${args.join(" ")} failed:\n${child.stderr}`);
   return JSON.parse(child.stdout);
 }
@@ -92,6 +98,11 @@ try {
     results[`kb table ${table}`] = stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb });
     const command = stats(cli("kb", "table", table));
     results[`cli kb table ${table}`] = { ...command, ...budget(command.medianMs, BUDGETS.kbTableMs) };
+    const page = op("page", table);
+    const lazy = stats(page.lazyMs, { maxRssMb: page.maxRssMb });
+    const cached = stats(page.cachedMs);
+    results[`page lazy render ${table}`] = { ...lazy, ...budget(lazy.medianMs, BUDGETS.lazyRenderTsvMs) };
+    results[`page cached ${table}`] = { ...cached, ...budget(cached.medianMs, BUDGETS.cachedPageMs) };
   }
   for (const term of TERMS) {
     const inProcess = op("search", term);
@@ -105,6 +116,11 @@ try {
   results["schema first lookup"] = stats(schema.firstLookupMs);
   results["schema table lookup"] = { ...lookup, ...budget(lookup.medianMs, BUDGETS.schemaLookupMs) };
   results["schema fields index build"] = stats(schema.indexBuildMs);
+  for (const set of ["core", "all"]) {
+    // One run each: --all renders every table of the snapshot (reviews/08 §7.2: ≤ 90 s).
+    const built = opRuns(1, "pages", set);
+    results[`kb pages build ${set}`] = stats(built.buildMs, { tables: built.tables, pages: built.pages, oversized: built.oversized, maxRssMb: built.maxRssMb });
+  }
   const peakRssMb = Math.max(...Object.values(results).map((r) => r.maxRssMb ?? 0));
   console.log(
     JSON.stringify(
@@ -119,7 +135,6 @@ try {
         results,
         skipped: {
           "kb find": "not implemented yet (B-310); kb search is measured",
-          "page builds": "no page builder yet (B-601)",
         },
         dir: values.keep ? home : undefined,
       },

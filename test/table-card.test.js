@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { estimateTokens, pageContext, TOKEN_BUDGETS } from "../build/knowledge/pages/core.js";
 import { formatSignature, parsePartName, parseSignature, parseSignatureLine, renderTablePages, tableCard } from "../build/knowledge/pages/table.js";
-import { readMeta, writeKnowledge } from "../build/knowledge/store.js";
+import { cardKnowledge } from "../build/knowledge/pages/cache.js";
+import { currentBuild, readMeta, writeKnowledge } from "../build/knowledge/store.js";
 import { loadKnowledge } from "../build/knowledge/view.js";
 import { writeSnapshot } from "../scripts/gen-snapshot.mjs";
 import { plausible } from "./support/knowledge.mjs";
@@ -65,8 +66,14 @@ const scopes = [["global", "global", "Global", "", "", "sys_scope", "", "1"], ["
 function fixture() {
   const home = tempDir("ai4snow-card-");
   writeKnowledge("dev", "dev1.service-now.com", plausible({ info, warnings: [], datasets: { scopes, tables, fields, choices, business_rules, client_scripts, ui_actions, overrides, db_views, db_view_tables, remote_tables } }), 1, home);
-  return { kb: loadKnowledge("dev", home), meta: readMeta("dev", home) };
+  return { kb: loadKnowledge("dev", home), meta: readMeta("dev", home), home };
 }
+
+/** The card of `name` from the knowledge the page cache loads for it (B-604): its ancestry's fields and choices only. */
+const cachedCard = (instance, home, name) => {
+  const loaded = cardKnowledge({ instance, home, build: currentBuild(instance, home) }, name, name);
+  return loaded && tableCard(loaded.kb, loaded.name);
+};
 
 const section = (body, heading) => {
   const start = body.indexOf(`\n## ${heading}`);
@@ -240,6 +247,12 @@ test("the card and its parts render as deterministic pages within the token caps
   assert.equal(renderTablePages(context, kb, "nope"), undefined);
 });
 
+test("the page cache's per-table knowledge gives every card byte for byte", () => {
+  const { kb, home } = fixture();
+  for (const name of kb.tables.keys()) assert.deepEqual(cachedCard("dev", home, name), tableCard(kb, name), name);
+  assert.equal(cachedCard("dev", home, "nope"), undefined);
+});
+
 test("cards of task, incident, cmdb_ci and sys_user stay within 4k tokens on the B-309 snapshot", () => {
   const home = tempDir("ai4snow-card-syn-");
   writeSnapshot({ seed: 1, scale: 1, home, instance: "syn" });
@@ -249,6 +262,7 @@ test("cards of task, incident, cmdb_ci and sys_user stay within 4k tokens on the
     const [card, ...parts] = renderTablePages(context, kb, name);
     assert.ok(card.tokens <= 4000, `${name}: ${card.tokens} tokens`);
     for (const page of parts) assert.ok(page.tokens <= 4000, `${page.path}: ${page.tokens} tokens`);
+    assert.deepEqual(cachedCard("syn", home, name), tableCard(kb, name), `${name}: the page cache's knowledge`);
     for (const owner of [name, ...(kb.tables.get(name).parent ? [kb.tables.get(name).parent] : [])]) {
       const block = signatureBlock(tableCard(kb, name).body, owner === name ? "own" : owner);
       assert.ok(parseSignatureLine(block).signatures.length > 0, `${name}/${owner}`);

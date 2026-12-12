@@ -308,12 +308,21 @@ export interface UseOutput {
   instance: string;
 }
 
+/** Which instance, host and build an answer comes from (KNW §5.2). */
+export interface KbRef {
+  instance: string;
+  host: string;
+  build_id: string;
+  release: string;
+  instanceSource: "flag" | "env" | "default";
+  stale: Staleness;
+}
+
 export interface KbStatusOutput {
   v: 1;
   command: "kb status";
   ok: true;
-  /** Which instance, host and build this answer comes from (KNW §5.2). */
-  kb?: { instance: string; host: string; build_id: string; release: string; instanceSource: "flag" | "env" | "default"; stale: Staleness };
+  kb?: KbRef;
   instance: string;
   status: "ready" | "missing";
   dir?: string;
@@ -333,7 +342,40 @@ export interface KbStatusOutput {
   hints?: string[];
 }
 
-export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | AgentOutput | RecipeOutput | ErrorEnvelope;
+/** `kb path` (KNW-09): absolute folders of the instance's knowledge; each contains the instance's folder name. */
+export interface KbPathOutput {
+  v: 1;
+  command: "kb path";
+  ok: true;
+  kb: KbRef;
+  instance: string;
+  /** The instance's knowledge folder (current.txt, builds/). */
+  root: string;
+  /** The current build's folder. */
+  current: string;
+  /** The current build's page cache (pages/, manifest.json); holds only the pages rendered so far. */
+  pages: string;
+  warnings?: string[];
+}
+
+/** `kb pages build` (KNW-09): the eager render of a set of pages into the current build's cache. */
+export interface KbPagesBuildOutput {
+  v: 1;
+  command: "kb pages build";
+  ok: true;
+  kb: KbRef;
+  instance: string;
+  set: "core" | "all";
+  tables: number;
+  rendered: number;
+  cached: number;
+  pages: number;
+  oversized: number;
+  dir: string;
+  warnings?: string[];
+}
+
+export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | AgentOutput | RecipeOutput | KbPathOutput | KbPagesBuildOutput | ErrorEnvelope;
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [

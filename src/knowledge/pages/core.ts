@@ -188,6 +188,11 @@ export interface RenderedPage {
   tokens: number;
 }
 
+/** A page over the hard token cap of its type (§3.2): a generator bug, reported by renderPage. */
+export class PageBudgetError extends Error {
+  override name = "PageBudgetError";
+}
+
 /** JSON with object keys in code-point order at every depth; undefined members are dropped. */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(sortKeys(value)) ?? "null";
@@ -267,8 +272,47 @@ export function renderPage(context: PageContext, input: PageInput): RenderedPage
   const text = `${lines.join("\n")}\n${tag}\n${content}`;
   const tokens = estimateTokens(text);
   const budget = TOKEN_BUDGETS[input.type];
-  if (tokens > budget.hard) throw new Error(`page ${input.id} is ${tokens} tokens, over the ${budget.hard}-token cap of a ${input.type} page`);
+  if (tokens > budget.hard) throw new PageBudgetError(`page ${input.id} is ${tokens} tokens, over the ${budget.hard}-token cap of a ${input.type} page`);
   return { id: input.id, path: relative, template: input.template, sourceHash: hashOfSource, contentHash, text, tokens };
+}
+
+/** A page file split back into its parts (the inverse of renderPage). */
+export interface ParsedPage {
+  /** Front-matter scalars as written (`parts` and other lists stay raw text). */
+  fields: Record<string, string>;
+  /** The page's instance tag line. */
+  tag: string;
+  /** Everything below the tag line: the banner, then the body (what content_hash covers). */
+  content: string;
+  /** sha1 of `content`, comparable with the front-matter's content_hash. */
+  contentHash: string;
+  /** The Markdown body below the banner. */
+  body: string;
+}
+
+/** A page written by renderPage, parsed; undefined when `text` is not one. */
+export function parsePage(text: string): ParsedPage | undefined {
+  const lines = text.split("\n");
+  if (lines[0] !== "---") return undefined;
+  const end = lines.indexOf("---", 1);
+  if (end < 0) return undefined;
+  const fields: Record<string, string> = {};
+  for (const line of lines.slice(1, end)) {
+    const m = /^([a-z0-9_]+): (.*)$/.exec(line);
+    if (!m) return undefined;
+    const raw = m[2] ?? "";
+    try {
+      fields[m[1] ?? ""] = raw.startsWith('"') ? String(JSON.parse(raw)) : raw;
+    } catch {
+      return undefined;
+    }
+  }
+  const tag = lines[end + 1] ?? "";
+  if (!tag.startsWith("[ai4snow] ")) return undefined;
+  const content = lines.slice(end + 2).join("\n");
+  const split = content.indexOf("\n\n");
+  if (!content.startsWith(`> ${UNTRUSTED_BANNER}`) || split < 0) return undefined;
+  return { fields, tag, content, contentHash: sha1(content), body: content.slice(split + 2) };
 }
 
 // --- atomic, deterministic writer and manifest ---
@@ -338,11 +382,17 @@ export class PageWriter {
 
   /** Writes manifest.json atomically and returns it. */
   writeManifest(): Manifest {
-    const manifest = this.manifest();
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    writeFileAtomic(path.join(this.dir, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
-    return manifest;
+    return storeManifest(this.dir, this.manifest());
   }
+}
+
+/** Writes `manifest` (page ids put in code-point order) to the pages folder `dir` atomically and returns it. */
+export function storeManifest(dir: string, manifest: Manifest): Manifest {
+  const ids = Object.keys(manifest.pages).sort(byCodePoint);
+  const sorted: Manifest = { format: manifest.format, build_id: manifest.build_id, pages: Object.fromEntries(ids.map((id) => [id, manifest.pages[id] as ManifestEntry])) };
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileAtomic(path.join(dir, MANIFEST_FILE), `${JSON.stringify(sorted, null, 2)}\n`);
+  return sorted;
 }
 
 /** The manifest in a pages folder, or undefined when it is missing or not one this version reads. */

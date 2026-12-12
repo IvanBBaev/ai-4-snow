@@ -82,6 +82,12 @@ const CASES = [
   ["kb table", () => ["kb", "table", "incident", "-i", "dev"], null, 0, undefined, "text", { knowledge: true }],
   ["kb table unknown", () => ["kb", "table", "nope", "-i", "dev"], null, 64, "knowledge", "json", { knowledge: true }],
   ["kb search", () => ["kb", "search", "caller", "-i", "dev"], null, 0, undefined, "text", { knowledge: true }],
+  ["kb path", () => ["kb", "path", "-i", "dev"], null, 0, undefined, "json", { knowledge: true }],
+  ["kb path without knowledge", () => ["kb", "path", "-i", "dev"], null, 64, "knowledge", "json"],
+  ["kb page", () => ["kb", "page", "tables/incident", "-i", "dev"], null, 0, undefined, "text", { knowledge: true }],
+  ["kb page bad id", () => ["kb", "page", "../meta", "-i", "dev"], null, 64, "usage", "json", { knowledge: true }],
+  ["kb pages build", () => ["kb", "pages", "build", "-i", "dev"], null, 0, undefined, "json", { knowledge: true }],
+  ["kb pages without build", () => ["kb", "pages", "-i", "dev"], null, 64, "usage", "json", { knowledge: true }],
 ];
 
 for (const [name, argv, answers, exit, failure, kind, setup] of CASES) {

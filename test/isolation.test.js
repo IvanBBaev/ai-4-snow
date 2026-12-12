@@ -31,6 +31,8 @@ const VIEWS = [
   ["kb", "table", "x_acme_wo_order"],
   ["kb", "table", "x_acme_wo_order", "--all"],
   ["kb", "table", "core_company"],
+  ["kb", "page", "tables/x_acme_wo_order"],
+  ["kb", "page", "tables/x_acme_wo_order.fields"],
   ["kb", "find", "vendor"],
   ["kb", "find", "vendor", "--kind", "field"],
   ["kb", "search", "vendor"],
@@ -142,5 +144,4 @@ test("run --kb refuses a build of the other instance before any request", async 
   }
 });
 
-test.todo("kb page -i acme-prod never shows the dev-only field and starts with the acme-prod tag (B-604)");
 test.todo("the analyzer KB preflight warns about x_acme_wo_order.u_vendor_ref on acme-prod, not on acme-dev (B-315)");

@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/kb-pages-build.v1.json",
+  "title": "ai-4-snow kb pages build output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "kb pages build"
+    },
+    "ok": {
+      "const": true
+    },
+    "kb": {
+      "type": "object",
+      "description": "Which instance, host and build the answer comes from.",
+      "properties": {
+        "instance": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "build_id": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        },
+        "instanceSource": {
+          "enum": [
+            "flag",
+            "env",
+            "default"
+          ]
+        },
+        "stale": {
+          "description": "B-312: false while the knowledge matches the instance's last live identity marker and is younger than AI4SNOW_KB_MAX_AGE_DAYS (default 30); else the most severe reason. identity: instance_name or instance_id changed (clone or reset suspected; kb refuses until discover). build: glide.buildtag changed. schema: the dictionary changed (not detected per run). age: the knowledge is too old.",
+          "oneOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "enum": [
+                    "identity",
+                    "build",
+                    "schema",
+                    "age"
+                  ]
+                },
+                "detail": {
+                  "type": "string",
+                  "description": "What differs; may quote values the instance reported."
+                }
+              },
+              "required": [
+                "reason",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "instance",
+        "host",
+        "build_id",
+        "release",
+        "instanceSource",
+        "stale"
+      ],
+      "additionalProperties": false
+    },
+    "instance": {
+      "type": "string"
+    },
+    "set": {
+      "enum": [
+        "core",
+        "all"
+      ],
+      "description": "core: the tables of custom applications (x_ and u_ prefixes); all (--all): every table."
+    },
+    "tables": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tables in the set."
+    },
+    "rendered": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tables whose pages were rendered by this call."
+    },
+    "cached": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tables whose pages were already in the cache."
+    },
+    "pages": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Page files (cards and parts) of the set in the cache afterwards."
+    },
+    "oversized": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tables whose card is over the 4k-token hard cap of a table page: they are not cached, and kb table still shows them as built."
+    },
+    "dir": {
+      "type": "string",
+      "description": "Absolute path of the page cache (the current build pages/ folder)."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "kb",
+    "instance",
+    "set",
+    "tables",
+    "rendered",
+    "cached",
+    "pages",
+    "oversized",
+    "dir"
+  ],
+  "additionalProperties": false
+}

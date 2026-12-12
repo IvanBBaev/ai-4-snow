@@ -28,7 +28,7 @@ import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
-import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
+import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KbRef, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { assessStaleness, identityHint, instanceKey, kbMaxAgeDays, liveRecord, readLive, recordLive, staleAdvice, staleMarkdown, type InstanceIdentity, type LiveRecord, type Staleness } from "./knowledge/identity.js";
@@ -37,8 +37,9 @@ import { domainNames, domainRef, type DomainRef } from "./knowledge/domains.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
 import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
-import { instanceTag } from "./knowledge/pages/core.js";
-import { parsePartName, tableCard, TABLE_PARTS } from "./knowledge/pages/table.js";
+import { instanceTag, pageContext, pagesDir } from "./knowledge/pages/core.js";
+import { buildPages, PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePageRef, type PageSource } from "./knowledge/pages/cache.js";
+import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
@@ -147,8 +148,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   resume: ["--resume", "Continue an interrupted discover from its last stored page"],
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
-  all: ["--all", "kb table: every field with its detail and the full lists in one document"],
-  part: ["--part <part>[-<n>]", "kb table: one part of the card (fields, choices, refs-in, children, logic)"],
+  all: ["--all", "kb table: every field with its detail and the full lists in one document; kb pages build: every table"],
+  part: ["--part <part>[-<n>]", "kb table, kb page: one part of the card (fields, choices, refs-in, children, logic)"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
   max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
@@ -226,9 +227,14 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
                                      (Re)build the knowledge base of the instance;
                                      --resume continues an interrupted discover
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
+  ai-4-snow kb path [-i name]        The knowledge folders (JSON): root, current build, pages
   ai-4-snow kb table <table> [-i name] [--part <part>]
                                      The table card: every field, choices, references,
                                      code; --part reads a part the card names
+  ai-4-snow kb page <page_id> [-i name]
+                                     One page by its id, e.g. tables/incident.fields
+  ai-4-snow kb pages build [-i name] [--all]
+                                     Render and cache the custom tables' pages (--all: all)
   ai-4-snow kb find "<words>" [-i name]
                                      Ranked tables and fields for the words (any order)
   ai-4-snow kb field <table>.<field> [-i name]
@@ -1064,7 +1070,7 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
-    usage: "kb status | kb find \"<words>\" | kb table <table> [--part <part>|--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]",
+    usage: "kb status | kb path | kb find \"<words>\" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]",
     summary: "Read the local knowledge base",
     maxArgs: 2,
     options: ["instance", "in", "max", "limit", "kind", "all", "part"],
@@ -1080,6 +1086,7 @@ const COMMANDS: readonly Command[] = [
       if (meta && sameHost(meta.host) !== host) {
         throw new ConfigError(`knowledge for ${name} belongs to host ${meta.host}, the profile now points to host ${host}`, `ai-4-snow discover -i ${name}`);
       }
+      const kbRef = (key: string, snapshot: Snapshot, known: KnowledgeMeta): KbRef => ({ instance: key, host, build_id: known.buildId || snapshot.id, release: known.release || "unknown", instanceSource: source, stale });
       const sourceWarnings = source === "default" ? [`no -i given: "${name}" is the default instance; pass -i to be sure which instance you read`] : [];
       const stale = meta && build ? staleness(ctx, name, build, meta) : false;
       if (sub === "status") {
@@ -1092,16 +1099,32 @@ const COMMANDS: readonly Command[] = [
         const hints = [...(stale ? [staleAdvice(stale.reason, name)] : []), ...(meta.format < 2 ? [metaHint(name)] : []), ...(identity ? [] : [identityHint(name)])];
         print(ctx, {
           v: 1, command: "kb status", ok: true,
-          kb: { instance: identity?.key ?? name, host, build_id: meta.buildId || build.id, release: meta.release || "unknown", instanceSource: source, stale },
+          kb: kbRef(identity?.key ?? name, build, meta),
           instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), ...sessionDomainField(ctx, name, build, meta), counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;
       }
-      const usage = 'usage: kb status | kb find "<words>" | kb table <table> [--part <part>|--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]';
-      if (!(["table", "search", "grep", "find", "field"].includes(sub ?? "") && arg)) throw new UsageError(usage);
+      const usage = 'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]';
+      const lookup = ["table", "page", "search", "grep", "find", "field"].includes(sub ?? "") && arg;
+      if (!(lookup || (sub === "path" && !arg) || (sub === "pages" && arg === "build"))) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
       if (stale && stale.reason === "identity") throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
+      const identity = readIdentity(name, ctx.home, build);
+      const pageSource: PageSource = { instance: name, home: ctx.home, build, context: pageContext(meta, identity) };
+      const warned = sourceWarnings.length ? { warnings: sourceWarnings } : {};
+      if (sub === "path") {
+        print(ctx, { v: 1, command: "kb path", ok: true, kb: kbRef(identity?.key ?? name, build, meta), instance: name, root: knowledgeDir(name, ctx.home), current: build.dir, pages: pagesDir(build.dir), ...warned });
+        return EXIT.ok;
+      }
+      if (sub === "pages") {
+        if (build.id === "legacy") throw new KnowledgeError(`the knowledge of "${name}" is in the layout of an older version, which keeps no pages`, `ai-4-snow discover -i ${name}`);
+        const set = ctx.values.all ? "all" : "core";
+        const built = buildPages(pageSource, set);
+        print(ctx, { v: 1, command: "kb pages build", ok: true, kb: kbRef(identity?.key ?? name, build, meta), instance: name, set, ...built, dir: pagesDir(build.dir), ...warned });
+        return EXIT.ok;
+      }
+      if (!arg) throw new UsageError(usage);
       if (sub === "grep") {
         let pattern: RegExp;
         try {
@@ -1141,31 +1164,42 @@ const COMMANDS: readonly Command[] = [
         write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
       }
+      const partGiven = (sub === "table" || sub === "page") && ctx.values.part !== undefined;
+      const wanted = partGiven ? parsePartName(ctx.values.part ?? "") : undefined;
+      if (partGiven && !wanted) throw new UsageError(`--part takes ${TABLE_PARTS.join(", ")}, optionally with a part number (refs-in-2), not "${ctx.values.part}"`);
       if (sub === "table") {
-        const wanted = ctx.values.part === undefined ? undefined : parsePartName(ctx.values.part);
-        if (ctx.values.part !== undefined && !wanted) throw new UsageError(`--part takes ${TABLE_PARTS.join(", ")}, optionally with a part number (refs-in-2), not "${ctx.values.part}"`);
         if (wanted && ctx.values.all) throw new UsageError("use either --part or --all");
-        const kb = loadKnowledge(name, ctx.home, build);
         const notFound = (): KnowledgeError => new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
         let view: string | undefined;
         if (ctx.values.all) {
-          view = tableView(kb, arg, { all: true });
+          view = tableView(loadKnowledge(name, ctx.home, build), arg, { all: true });
         } else {
-          const card = tableCard(kb, arg);
-          if (!card) throw notFound();
-          if (wanted) {
-            view = card.parts.find((p) => p.part === wanted.part && p.n === wanted.n)?.body;
-            if (!view) {
-              const have = card.parts.map((p) => (p.n > 1 ? `${p.part}-${p.n}` : p.part));
-              const hint = have.length ? `ai-4-snow kb table ${arg} --part <part> -i ${name}, where <part> is one of: ${have.join(", ")}` : `the card holds everything: ai-4-snow kb table ${arg} -i ${name}`;
-              throw new KnowledgeError(`table "${arg}" has no part "${ctx.values.part}"`, hint);
-            }
-          } else {
-            view = card.body;
+          // The card and its parts are rendered on first use and then read from the build's page cache.
+          const served = servePage(pageSource, tablePageRef(arg, wanted));
+          if (!served.found && !served.table) throw notFound();
+          if (!served.found) {
+            const have = partLabels(served.pages);
+            const hint = have.length ? `ai-4-snow kb table ${arg} --part <part> -i ${name}, where <part> is one of: ${have.join(", ")}` : `the card holds everything: ai-4-snow kb table ${arg} -i ${name}`;
+            throw new KnowledgeError(`table "${arg}" has no part "${ctx.values.part}"`, hint);
           }
+          view = served.body;
         }
         if (!view) throw notFound();
         write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(view))}`);
+        return EXIT.ok;
+      }
+      if (sub === "page") {
+        const given = parsePageId(arg);
+        if (!given) throw new UsageError(`"${arg}" is not a page id; page ids are ${PAGE_ID_FORMS}`, `ai-4-snow kb find "<words>" -i ${name}`);
+        if (wanted && given.part) throw new UsageError("name the part either in the page id or with --part, not both");
+        const ref = wanted ? parsePageId(`${given.id}.${ctx.values.part}`) : given;
+        if (!ref) throw new UsageError(`"${arg}" with --part ${ctx.values.part} is not a page id; page ids are ${PAGE_ID_FORMS}`);
+        const served = servePage(pageSource, ref);
+        if (!served.found) {
+          if (!served.table) throw new KnowledgeError(`page "${ref.id}" not found in the knowledge of "${name}"`, `ai-4-snow kb find "<words>" -i ${name}`);
+          throw new KnowledgeError(`page "${ref.id}" does not exist in the knowledge of "${name}"`, `the pages of this table: ${served.pages.join(", ")}`);
+        }
+        write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(served.body))}`);
         return EXIT.ok;
       }
       write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)))}`);
@@ -1403,8 +1437,8 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep", "find", "field"], history: ["list", "show", "purge"], agent: ["install", "uninstall", "recipe"] };
-  if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = `${name} ${args[0]}`;
+  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "path", "table", "page", "pages", "search", "grep", "find", "field"], history: ["list", "show", "purge"], agent: ["install", "uninstall", "recipe"] };
+  if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = name === "kb" && args[0] === "pages" && args[1] === "build" ? "kb pages build" : `${name} ${args[0]}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);
     if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");

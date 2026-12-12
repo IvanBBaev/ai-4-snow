@@ -1,0 +1,323 @@
+// Lazy page cache (reviews/08 §7.2, KNW-09). A page is rendered the first time it is asked
+// for and written into the pages/ folder of the build it was rendered from, with its
+// manifest entry (path, source_hash, content_hash, template); later calls read the file.
+// A build is immutable, so a cached page stays valid for that build. A cached page is used
+// only when its manifest entry, its front-matter (page id, instance, host, build, template)
+// and the hash of its content all agree; anything else is rendered again. Writing the cache
+// is best effort: a read-only or pruned build is served uncached.
+//
+// Page ids are the paths below pages/ without `.md`: `tables/<table>` (the card) and
+// `tables/<table>.<part>[-<n>]` (N10). Other page types join with their templates (B-605+).
+
+import { readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { domainNames } from "../domains.js";
+import { pagePath } from "../paths.js";
+import { RowIndex } from "../row-index.js";
+import { readTsv, type Row, type Snapshot } from "../store.js";
+import { ancestry, byCodePoint, loadKnowledge, type Knowledge } from "../view.js";
+import { MANIFEST_FORMAT, PageWriter, pagesDir, PageBudgetError, parsePage, readManifest, storeManifest, type Manifest, type ManifestEntry, type PageContext, type RenderedPage } from "./core.js";
+import { fileBase, renderTablePages, tableCard, TABLE_PART_TEMPLATE, TABLE_PARTS, TABLE_TEMPLATE, type TablePart } from "./table.js";
+
+/** One build of one instance, and the identity its pages are rendered with. */
+export interface PageSource {
+  /** The profile name the knowledge is stored under. */
+  instance: string;
+  home?: string | undefined;
+  build: Snapshot;
+  context: PageContext;
+}
+
+/** A page id this version can render. */
+export interface PageRef {
+  /** Canonical id: `tables/incident`, `tables/incident.fields`, `tables/task.fields-2`. */
+  id: string;
+  /** The table's file-name base. */
+  base: string;
+  part?: TablePart;
+  n: number;
+  /** The exact table name asked for (`kb table`); without it the table is found by its file base. */
+  table?: string;
+}
+
+export const PAGE_ID_FORMS = "tables/<table> or tables/<table>.<part>[-<n>]";
+
+const PART_ALTERNATION = TABLE_PARTS.join("|");
+const TABLE_ID = new RegExp(`^tables/([a-z0-9_][a-z0-9._-]*?)(?:\\.(${PART_ALTERNATION})(?:-([1-9][0-9]*))?)?$`);
+const cardId = (base: string): string => `tables/${base}`;
+const partId = (base: string, part: TablePart, n: number): string => `${cardId(base)}.${part}${n > 1 ? `-${n}` : ""}`;
+
+/** A page id (a trailing `.md` is allowed) as a reference; undefined when this version renders no such page. */
+export function parsePageId(text: string): PageRef | undefined {
+  const m = TABLE_ID.exec(text.replace(/\.md$/, ""));
+  if (!m?.[1]) return undefined;
+  const base = m[1];
+  const part = m[2] as TablePart | undefined;
+  const n = m[3] ? Number(m[3]) : 1;
+  const id = part ? partId(base, part, n) : cardId(base);
+  try {
+    pagePath(`${id}.md`);
+  } catch {
+    return undefined;
+  }
+  return { id, base, ...(part ? { part } : {}), n };
+}
+
+/** The card (or one part of it) of the table named exactly `table`. */
+export function tablePageRef(table: string, wanted?: { part: TablePart; n: number }): PageRef {
+  const base = fileBase(table);
+  const id = wanted ? partId(base, wanted.part, wanted.n) : cardId(base);
+  return { id, base, ...(wanted ? { part: wanted.part } : {}), n: wanted?.n ?? 1, table };
+}
+
+/** The part names (`fields`, `refs-in-2`) of a table's page ids, in card order. */
+export function partLabels(ids: readonly string[]): string[] {
+  return ids
+    .map((id) => parsePageId(id))
+    .filter((ref): ref is PageRef & { part: TablePart } => ref?.part !== undefined)
+    .sort((a, b) => TABLE_PARTS.indexOf(a.part) - TABLE_PARTS.indexOf(b.part) || a.n - b.n)
+    .map((ref) => (ref.n > 1 ? `${ref.part}-${ref.n}` : ref.part));
+}
+
+/** The table base and part of a page id, when it is a table page. */
+function tableOf(id: string): { base: string; part: boolean } | undefined {
+  const ref = parsePageId(id);
+  return ref && ref.id === id ? { base: ref.base, part: ref.part !== undefined } : undefined;
+}
+
+const templateOf = (id: string): string | undefined => {
+  const table = tableOf(id);
+  if (!table) return undefined;
+  return table.part ? TABLE_PART_TEMPLATE : TABLE_TEMPLATE;
+};
+
+/** The manifest of a pages folder when it belongs to build `buildId`. */
+function manifestOf(dir: string, buildId: string): Manifest | undefined {
+  const manifest = readManifest(dir);
+  return manifest?.build_id === buildId ? manifest : undefined;
+}
+
+/** The body of the cached page `id`, when its manifest entry, front-matter and content agree. */
+function cachedBody(dir: string, manifest: Manifest | undefined, context: PageContext, id: string): string | undefined {
+  const entry = manifest && Object.hasOwn(manifest.pages, id) ? manifest.pages[id] : undefined;
+  if (!entry || typeof entry !== "object") return undefined;
+  const expected = templateOf(id);
+  let relative: string;
+  try {
+    relative = pagePath(`${id}.md`);
+  } catch {
+    return undefined;
+  }
+  // The file is found from the id, never from the manifest: a manifest cannot point elsewhere.
+  if (entry.path !== relative || entry.template !== expected) return undefined;
+  let text: string;
+  try {
+    text = readFileSync(path.join(dir, ...relative.split("/")), "utf8");
+  } catch {
+    return undefined;
+  }
+  const page = parsePage(text);
+  const f = page?.fields;
+  if (!page || !f) return undefined;
+  const agrees =
+    f.page_id === id &&
+    f.instance === context.instance &&
+    f.instance_host === context.host &&
+    f.build_id === context.buildId &&
+    f.template === expected &&
+    f.content_hash === entry.content_hash &&
+    page.contentHash === entry.content_hash;
+  return agrees ? page.body : undefined;
+}
+
+/** The ids in `manifest` that are pages of the table with file base `base`, in code-point order. */
+function pagesOf(manifest: Manifest | undefined, base: string): string[] {
+  return Object.keys(manifest?.pages ?? {})
+    .filter((id) => tableOf(id)?.base === base)
+    .sort(byCodePoint);
+}
+
+/**
+ * Records the freshly written pages of the tables `bases` in the manifest. The manifest is
+ * read again right before it is replaced, so pages another process cached meanwhile stay; a
+ * table's pages that the new render no longer has are dropped and their files removed.
+ */
+function recordPages(dir: string, buildId: string, bases: ReadonlySet<string>, fresh: Record<string, ManifestEntry>): void {
+  const pages: Record<string, ManifestEntry> = {};
+  for (const [id, entry] of Object.entries(manifestOf(dir, buildId)?.pages ?? {})) {
+    const table = tableOf(id);
+    if (!table || !bases.has(table.base)) pages[id] = entry;
+    else if (!Object.hasOwn(fresh, id)) {
+      try {
+        rmSync(path.join(dir, ...pagePath(`${id}.md`).split("/")), { force: true });
+      } catch {
+        /* still open somewhere (Windows); it is no longer in the manifest */
+      }
+    }
+  }
+  storeManifest(dir, { format: MANIFEST_FORMAT, build_id: buildId, pages: { ...pages, ...fresh } });
+}
+
+function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
+  const map = new Map<string, Row[]>();
+  for (const row of rows) {
+    const k = key(row);
+    const list = map.get(k);
+    if (list) list.push(row);
+    else map.set(k, [row]);
+  }
+  return map;
+}
+
+/**
+ * The knowledge one table card needs, and the table's name: everything a card reads, with the
+ * fields and choices of its ancestry only, read through their row indexes (B-313) instead of
+ * whole. Undefined when no table has the file base `base`.
+ */
+export function cardKnowledge(source: PageSource, base: string, table?: string): { kb: Knowledge; name: string } | undefined {
+  const { instance, home, build } = source;
+  const read = (file: string): Row[] => readTsv(instance, file, home, build);
+  const tables = new Map(read("tables").map((row) => [row.name ?? "", row]));
+  const candidates = table !== undefined ? [table] : [base, ...(base.startsWith("_") ? [base.slice(1)] : [])];
+  const name = candidates.find((t) => tables.has(t) && fileBase(t) === base) ?? (table === undefined ? [...tables.keys()].find((t) => fileBase(t) === base) : undefined);
+  if (name === undefined) return undefined;
+  const children = new Map<string, string[]>();
+  for (const row of tables.values()) {
+    if (!row.parent) continue;
+    const list = children.get(row.parent);
+    if (list) list.push(row.name ?? "");
+    else children.set(row.parent, [row.name ?? ""]);
+  }
+  const kb: Knowledge = {
+    tables,
+    views: groupBy(read("db_view_tables"), (row) => row.view ?? ""),
+    fieldsByTable: new Map(),
+    choices: new Map(),
+    overrides: new Map(read("overrides").map((row) => [`${row.table}.${row.field}`, row])),
+    relations: read("relations"),
+    children,
+    code: { business_rules: read("business_rules"), client_scripts: read("client_scripts"), ui_actions: read("ui_actions") },
+    domains: domainNames(read("domains")),
+  };
+  // A legacy flat layout is read where it is; its folder is not a build to add index files to.
+  const persist = build.id !== "legacy";
+  const fields = RowIndex.open(build.dir, "fields", persist);
+  const choices = RowIndex.open(build.dir, "choices", persist);
+  for (const table of ancestry(kb, name)) {
+    const own = fields?.rows(table) ?? [];
+    if (own.length) kb.fieldsByTable.set(table, own);
+    for (const [key, rows] of groupBy(choices?.rows(table) ?? [], (row) => `${row.table}.${row.field}`)) kb.choices.set(key, rows);
+  }
+  return { kb, name };
+}
+
+export type Served =
+  /** `oversized`: the card is over its hard token cap (§3.2), so it is shown as built and never cached. */
+  | { found: true; id: string; body: string; cached: boolean; oversized?: true }
+  /** `table` false: no such table; true: the table has no such page, `pages` lists the ones it has. */
+  | { found: false; table: boolean; pages: string[] };
+
+/**
+ * The page `ref` of a build: from the cache, else rendered (with every other page of its table)
+ * and cached. A table card is rendered from the table's knowledge only (cardKnowledge).
+ */
+export function servePage(source: PageSource, ref: PageRef): Served {
+  const { build, context } = source;
+  const dir = pagesDir(build.dir);
+  const cacheable = build.id !== "legacy";
+  // Only an exact table name maps to one page id; another spelling is looked up, never served from the cache.
+  const manifest = cacheable && (ref.table === undefined || ref.table === ref.base) ? manifestOf(dir, context.buildId) : undefined;
+  const hit = cachedBody(dir, manifest, context, ref.id);
+  if (hit !== undefined) return { found: true, id: ref.id, body: hit, cached: true };
+  // A card and its parts enter the manifest together: a cached card that lists no such part has none.
+  const known = pagesOf(manifest, ref.base);
+  if (ref.part && !known.includes(ref.id) && cachedBody(dir, manifest, context, cardId(ref.base)) !== undefined) return { found: false, table: true, pages: known };
+  const loaded = cardKnowledge(source, ref.base, ref.table);
+  if (!loaded) return { found: false, table: false, pages: [] };
+  let pages: RenderedPage[] | undefined;
+  try {
+    pages = renderTablePages(context, loaded.kb, loaded.name);
+  } catch (error) {
+    if (!(error instanceof PageBudgetError)) throw error;
+    return unrendered(loaded.kb, loaded.name, ref);
+  }
+  if (!pages) return { found: false, table: false, pages: [] };
+  if (cacheable) {
+    try {
+      const writer = new PageWriter(dir, context.buildId);
+      for (const page of pages) writer.write(page);
+      recordPages(dir, context.buildId, new Set([ref.base]), writer.manifest().pages);
+    } catch {
+      /* a read-only, full or pruned build: the page is served uncached */
+    }
+  }
+  const page = pages.find((p) => p.id === ref.id);
+  const body = page ? parsePage(page.text)?.body : undefined;
+  if (body === undefined) return { found: false, table: true, pages: pages.map((p) => p.id).sort(byCodePoint) };
+  return { found: true, id: ref.id, body, cached: false };
+}
+
+/** A page of a card over its hard cap, straight from the card builder (not a page file, not cached). */
+function unrendered(kb: Knowledge, name: string, ref: PageRef): Served {
+  const card = tableCard(kb, name);
+  if (!card) return { found: false, table: false, pages: [] };
+  const body = ref.part ? card.parts.find((p) => p.part === ref.part && p.n === ref.n)?.body : card.body;
+  if (body !== undefined) return { found: true, id: ref.id, body, cached: false, oversized: true };
+  return { found: false, table: true, pages: [cardId(ref.base), ...card.parts.map((p) => partId(ref.base, p.part, p.n))].sort(byCodePoint) };
+}
+
+export interface PagesBuild {
+  /** Tables in the set. */
+  tables: number;
+  /** Tables rendered now. */
+  rendered: number;
+  /** Tables whose pages were cached already. */
+  cached: number;
+  /** Page files of the set (cards and parts) in the cache afterwards. */
+  pages: number;
+  /** Tables whose card is over the hard token cap (§3.2): not cached; kb table still shows them. */
+  oversized: number;
+}
+
+/** The core set this version renders eagerly: tables of custom applications (`x_…` scoped, `u_…` global). */
+export const isCoreTable = (name: string): boolean => /^[xu]_/.test(name);
+
+/**
+ * Renders and caches the pages of every table in the set (`core`: isCoreTable; `all`: every
+ * table) that are not cached yet. Throws when the build cannot be written.
+ */
+export function buildPages(source: PageSource, set: "core" | "all"): PagesBuild {
+  const { build, context } = source;
+  if (build.id === "legacy") throw new Error("a legacy knowledge layout has no build to cache pages in");
+  const dir = pagesDir(build.dir);
+  const manifest = manifestOf(dir, context.buildId);
+  const kb = loadKnowledge(source.instance, source.home, build);
+  const names = [...kb.tables.keys()].filter((name) => set === "all" || isCoreTable(name)).sort(byCodePoint);
+  const writer = new PageWriter(dir, context.buildId);
+  const fresh = new Set<string>();
+  const bases = new Set<string>();
+  let cached = 0;
+  let oversized = 0;
+  for (const name of names) {
+    const base = fileBase(name);
+    bases.add(base);
+    if (cachedBody(dir, manifest, context, cardId(base)) !== undefined) {
+      cached += 1;
+      continue;
+    }
+    let pages: RenderedPage[];
+    try {
+      pages = renderTablePages(context, kb, name) ?? [];
+    } catch (error) {
+      if (!(error instanceof PageBudgetError)) throw error;
+      oversized += 1;
+      continue;
+    }
+    for (const page of pages) writer.write(page);
+    fresh.add(base);
+  }
+  if (fresh.size) recordPages(dir, context.buildId, fresh, writer.manifest().pages);
+  const after = manifestOf(dir, context.buildId);
+  const pages = Object.keys(after?.pages ?? {}).filter((id) => bases.has(tableOf(id)?.base ?? "")).length;
+  return { tables: names.length, rendered: fresh.size, cached, pages, oversized };
+}

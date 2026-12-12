@@ -4,12 +4,17 @@
 //   node test/bench/op.mjs <home> <instance> <runs> table <name>
 //   node test/bench/op.mjs <home> <instance> <runs> search <term>
 //   node test/bench/op.mjs <home> <instance> <runs> schema <table,table,…>
+//   node test/bench/op.mjs <home> <instance> <runs> page <table>
+//   node test/bench/op.mjs <home> <instance> <runs> pages <core|all>
 import { DISCOVERED_AT, HOST, generateExtracted } from "../../scripts/gen-snapshot.mjs";
-import { writeKnowledge } from "../../build/knowledge/store.js";
+import { rmSync } from "node:fs";
+import { currentBuild, readIdentity, readMeta, writeKnowledge } from "../../build/knowledge/store.js";
 import { loadKnowledge, search } from "../../build/knowledge/view.js";
 import { openSchema } from "../../build/knowledge/schema.js";
 import { writeRowIndex } from "../../build/knowledge/row-index.js";
 import { tableCard } from "../../build/knowledge/pages/table.js";
+import { pageContext, pagesDir } from "../../build/knowledge/pages/core.js";
+import { buildPages, servePage, tablePageRef } from "../../build/knowledge/pages/cache.js";
 
 const [home, instance, runsArg, op, arg, scale] = process.argv.slice(2);
 const runs = Number(runsArg);
@@ -51,6 +56,27 @@ if (op === "write") {
     for (const table of tables.slice(1)) result.lookupMs.push(timed(() => schema.ownFields(table)).ms);
     result.indexBuildMs.push(timed(() => writeRowIndex(schema.build.dir, "fields")).ms);
   }
+} else if (op === "page" || op === "pages") {
+  // The page cache (B-604): a lazy render into an empty cache, then the same page from the cache.
+  const build = currentBuild(instance, home);
+  const source = { instance, home, build, context: pageContext(readMeta(instance, home, build), readIdentity(instance, home, build)) };
+  const empty = () => rmSync(pagesDir(build.dir), { recursive: true, force: true });
+  Object.assign(result, op === "page" ? { lazyMs: [], cachedMs: [] } : { buildMs: [] });
+  for (let i = 0; i < runs; i++) {
+    empty();
+    if (op === "pages") {
+      const built = timed(() => buildPages(source, arg));
+      result.buildMs.push(built.ms);
+      Object.assign(result, built.value);
+      continue;
+    }
+    const lazy = timed(() => servePage(source, tablePageRef(arg)));
+    const cached = timed(() => servePage(source, tablePageRef(arg)));
+    if (!lazy.value.found || lazy.value.cached || !cached.value.cached) throw new Error(`page ${arg}: not rendered, then cached`);
+    result.lazyMs.push(lazy.ms);
+    result.cachedMs.push(cached.ms);
+  }
+  empty();
 } else {
   throw new Error(`unknown op ${op}`);
 }

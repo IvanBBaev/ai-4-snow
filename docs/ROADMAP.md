@@ -105,7 +105,7 @@ How the table works:
 | B-208 | Dangerous tier X, dynamic access, bypass suite | W2 | B-207 | todo | [spec](BACKLOG.md#b-208--dangerous-tier-x-dynamic-access-bypass-suite) |
 | B-209 | Fallback masked scanner | W2 | B-204 | todo | [spec](BACKLOG.md#b-209--fallback-masked-scanner) |
 | B-210 | Analyzer in the CLI: run gate, `check`, `--dry-run`, `--write` with rollback default | W2 | B-205, B-206, B-207, B-208, B-209, B-011, B-014 | todo | [spec](BACKLOG.md#b-210--analyzer-in-the-cli-run-gate-check---dry-run---write-with-rollback-default) |
-| B-211 | History v2: write-ahead, attribution fields, results by policy, retention, purge | W2 | B-004, B-011, B-104 | todo | [spec](BACKLOG.md#b-211--history-v2-write-ahead-attribution-fields-results-by-policy-retention-purge) |
+| B-211 | History v2: write-ahead, attribution fields, results by policy, retention, purge | W2 | B-004, B-011, B-104 | done f1725cb | [spec](BACKLOG.md#b-211--history-v2-write-ahead-attribution-fields-results-by-policy-retention-purge) |
 | B-212 | Attempt guard and suppression comments | W2 | B-210, B-211 | todo | [spec](BACKLOG.md#b-212--attempt-guard-and-suppression-comments) |
 | B-213 | Analyzer quality gates | W2 | B-210 | todo | [spec](BACKLOG.md#b-213--analyzer-quality-gates) |
 | B-214 | Untrusted-data envelope, tripwire, character hygiene | W2 | B-003 | todo | [spec](BACKLOG.md#b-214--untrusted-data-envelope-tripwire-character-hygiene) |

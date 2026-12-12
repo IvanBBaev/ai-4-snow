@@ -27,6 +27,8 @@ const run = spawnSync(
     "--test-reporter=lcov",
     `--test-reporter-destination=${LCOV}`,
     "--test",
+    // A hanging test fails instead of stalling the gate (B-256); slow tests set their own.
+    "--test-timeout=180000",
     "test/**/*.test.js",
   ],
   { stdio: "inherit" },

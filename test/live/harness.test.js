@@ -89,7 +89,8 @@ function runLiveFile(env, { enable }) {
   const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AI4SNOW_") && key !== "NODE_TEST_CONTEXT"));
   // --import takes a URL: a bare Windows path (D:\…) is read as a URL scheme.
   const preload = (file) => ["--import", pathToFileURL(file).href];
-  const args = [...preload(path.join(REPO_ROOT, "test", "support", "no-network.mjs")), ...(enable ? preload(path.join(here, "enable.mjs")) : [])];
+  // The fetch guard alone: the child gets exactly the environment this test builds (no isolation).
+  const args = [...preload(path.join(REPO_ROOT, "test", "support", "fetch-guard.mjs")), ...(enable ? preload(path.join(here, "enable.mjs")) : [])];
   const child = spawnSync(process.execPath, [...args, "--test", "--test-reporter=tap", path.join(here, "live.test.js")], {
     cwd: REPO_ROOT,
     env: { ...clean, ...env },

@@ -18,6 +18,15 @@ A test checks that `"synthetic"` matches the folder.
 The live tier's dry-run stand-ins (same format, also guarded) live in `test/live/fixtures/`; see
 [test/live/README.md](../live/README.md).
 
+## Knowledge fixtures
+
+`kb-acme-dev/` and `kb-acme-prod/` each hold one synthetic `extracted.json` (the `info`,
+`warnings` and `datasets` that `discover` would extract) for the two-instance isolation tests
+(`test/isolation.test.js`, KNW-23). They differ only by the field `x_acme_wo_order.u_vendor_ref`,
+which exists on acme-dev alone; a test checks this. They hold no host: the tests pair them with
+the profiles `acme-dev` / `acme-prod`. `knowledgeFixture(name)` in `test/support/knowledge.mjs`
+loads one and tops it up with filler tables so that `writeKnowledge()` accepts it.
+
 ## Format
 
 A scenario is a folder holding an ordered list of exchanges plus `scenario.json`.

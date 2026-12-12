@@ -1,0 +1,47 @@
+{
+ "info": {
+  "instanceName": "acme-dev",
+  "instanceId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+  "build": "glide-xanadu-07-02-2024__patch1-09-25-2024",
+  "war": "",
+  "timeZone": "UTC",
+  "dateFormat": "yyyy-MM-dd",
+  "timeFormat": "HH:mm:ss",
+  "dictCount": -1,
+  "dictUpdated": "",
+  "domainSeparated": false,
+  "sessionDomain": ""
+ },
+ "warnings": [],
+ "datasets": {
+  "scopes": [
+   ["s_wo", "x_acme_wo", "Work Orders", "1.0.0", "Acme", "sys_app", "es_latest", "true"]
+  ],
+  "tables": [
+   ["t_task", "task", "Task", "", "global", "1"],
+   ["t_company", "core_company", "Company", "", "global", "0"],
+   ["t_order", "x_acme_wo_order", "Work Order", "t_task", "s_wo", "0"],
+   ["t_wo_task", "x_acme_wo_task", "Work Order Task", "t_task", "s_wo", "0"]
+  ],
+  "fields": [
+   ["core_company", "name", "Name", "string", "", "80", "1", "0", "1", "1", "global"],
+   ["task", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"],
+   ["task", "short_description", "Short description", "string", "", "160", "0", "0", "1", "0", "global"],
+   ["task", "state", "State", "integer", "", "40", "0", "0", "1", "0", "global"],
+   ["x_acme_wo_order", "u_priority", "Priority", "integer", "", "40", "0", "0", "1", "0", "s_wo"],
+   ["x_acme_wo_order", "u_vendor_name", "Vendor name", "string", "", "100", "0", "0", "1", "0", "s_wo"],
+   ["x_acme_wo_order", "u_vendor_ref", "Vendor reference", "reference", "core_company", "32", "0", "0", "1", "0", "s_wo"],
+   ["x_acme_wo_task", "u_order", "Work order", "reference", "x_acme_wo_order", "32", "1", "0", "1", "0", "s_wo"]
+  ],
+  "choices": [
+   ["x_acme_wo_order", "u_priority", "1", "High", "1"],
+   ["x_acme_wo_order", "u_priority", "2", "Low", "2"]
+  ],
+  "script_includes": [
+   ["si_utils", "x_acme_wo.OrderUtils", "true", "false", "public", "s_wo"]
+  ],
+  "business_rules": [
+   ["br_defaults", "x_acme_wo_order", "Set order defaults", "before", "100", "true", "true", "true", "false", "false", "s_wo"]
+  ]
+ }
+}

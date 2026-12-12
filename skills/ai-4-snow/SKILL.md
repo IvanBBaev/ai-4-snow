@@ -1,9 +1,9 @@
 ---
 name: ai-4-snow
-description: Answer questions about a ServiceNow instance from the live instance itself — record counts and data, configuration, table schema (fields, choices, references, dictionary overrides), code on a table — and run background scripts (GlideRecord / GlideAggregate) with the ai-4-snow CLI, which returns JSON. Use when the user asks what exists or what is true on a ServiceNow instance, asks about a table's fields, or asks to run a background script. Not for editing ServiceNow application source files in a repository.
+description: Work on a ServiceNow instance through ai-4-snow, a governed CLI for AI agents: look up the instance's real schema, logic and code in its local knowledge (kb), then get answers or make changes through runs that are analysed before anything is sent — read-only by default, every change needs the user's explicit consent, every run is attributed and journaled, and the result comes back as JSON with an honest outcome. Use for any question or development task on a ServiceNow instance: records and counts, configuration, tables, fields, choices, references, business rules, script includes, flows, or building and fixing application logic.
 ---
 
-# ai-4-snow — ServiceNow instance questions via background scripts
+# ai-4-snow — governed, instance-aware ServiceNow work for AI agents
 
 ## Hard rules
 
@@ -29,8 +29,8 @@ description: Answer questions about a ServiceNow instance from the live instance
 9. **ES5 everywhere** (`var`, `function`; no arrow functions, `let`, template literals).
 10. **Never weaken the analyzer with a comment** to get a write or call-out through.
 
-`ai-4-snow` runs a script through the platform's **Scripts - Background** page and prints one
-JSON document; schema questions are answered offline from the instance knowledge (`kb`). On
+`ai-4-snow` gates every script (analysed offline first; changes need consent), runs it on the
+platform's audited path and prints one JSON document; `kb` answers schema questions offline. On
 Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
 
 ## Workflow

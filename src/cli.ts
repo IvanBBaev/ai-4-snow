@@ -273,7 +273,7 @@ interface Command {
 }
 
 function helpText(env: Env): string {
-  return `ai-4-snow — run background scripts on ServiceNow instances
+  return `ai-4-snow — governed, instance-aware ServiceNow access for AI coding agents
 
 Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow --version                Print the version

@@ -176,6 +176,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- The product is described as what it is: governed, instance-aware ServiceNow access for AI
+  coding agents (a live local model of each instance, a pre-run gate with explicit consent for
+  changes, audited runs, honest JSON results), not as "running AI-written scripts". README,
+  npm description, `--help` and the agent skill description changed; the skill no longer tells
+  agents to stay away from application source work (OD-01).
 - `kb pages build` renders the core set: the entry pages and the cards of the domain packs' core
   tables, reported as `entryPages` and `tables`; custom applications' cards render when first
   asked for, and `--all` still renders every table (B-605).

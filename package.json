@@ -2,7 +2,7 @@
   "name": "ai-4-snow",
   "version": "0.1.0",
   "private": true,
-  "description": "Run AI-written background scripts on a ServiceNow instance through Scripts - Background, with nothing installed on the instance.",
+  "description": "Governed, instance-aware ServiceNow access for AI coding agents: a live local model of each instance, a pre-run gate with your explicit consent for every change, audited runs and honest JSON results. Nothing installed on the instance; no MCP.",
   "author": "Ivan Baev <ivanbbaev@gmail.com>",
   "type": "module",
   "bin": {

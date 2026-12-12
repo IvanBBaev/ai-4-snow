@@ -1,16 +1,36 @@
 # ai-4-snow
 
-Let an AI assistant (GitHub Copilot, Claude Code, Codex, …) answer questions about a
-ServiceNow instance by **writing a background script, running it on the instance and
-reading the result** — with **nothing installed on the instance**.
+**Governed, instance-aware ServiceNow access for AI coding agents** (GitHub Copilot, Claude
+Code, Codex, …). Nothing is installed on the instance, and there is no MCP server: any agent
+that can run a terminal command can use it.
 
-`ai-4-snow` is a small CLI. It signs in to the instance, runs the script through the
-platform's own **Scripts - Background** page (`sys.scripts.do`) and prints one JSON
-document. Any agent that can run a terminal command can use it.
+What it gives the agent, and you:
+
+- **A live model of each instance.** `discover` builds local knowledge of the instance's real
+  schema and logic: tables, fields, dictionary overrides, choices, references, scopes, business
+  rules and other code records, flows, REST APIs, views. The agent looks names up there
+  (`kb`) instead of guessing or probing the instance, and the CLI says when the knowledge no
+  longer matches the instance.
+- **A gate before anything is sent.** Every script the agent proposes is analysed offline
+  first. Reads are the default; common Glide mistakes and unknown fields are flagged before
+  anything runs. Writes, dangerous effects and protected instances are refused until you give
+  explicit consent on the command line (`--write --reason`, `--allow`, `--allow-protected`):
+  the agent cannot unlock them on its own.
+- **An audited run.** Approved work runs through the platform's own Scripts - Background path
+  (`login.do` → `sys.scripts.do`), the same access an admin has in the browser. Every posted
+  script carries a run id, reason and ticket, recorded in the instance's execution history and
+  in a local journal; writes record rollback by default.
+- **An honest result.** One JSON document per command: whether the script ran (`yes`, `no` or
+  `unknown`; a write of unknown outcome is never re-run), the result with instance data marked
+  as untrusted and secret values redacted, and output bounded in size.
 
 ```
-agent writes query.js ──▶ ai-4-snow run query.js -i dev ──▶ login.do ─▶ sys.scripts.do ─▶ JSON
+you ask ─▶ agent looks up the instance model (kb) ─▶ writes a script ─▶ ai-4-snow analyses it
+        ─▶ read: runs ─▶ change: waits for your consent ─▶ audited run ─▶ one JSON result
 ```
+
+It works next to ServiceNow's `now-sdk`: the SDK builds and deploys applications; ai-4-snow
+gives agents the instance's live context and a governed way to query and change it.
 
 ## Install
 

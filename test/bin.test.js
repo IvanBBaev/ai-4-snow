@@ -12,7 +12,7 @@ test("the built bin prints the same help as main", async () => {
   const env = testEnv();
   const spawned = spawnSync(process.execPath, [bin, "--help"], { encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
   assert.equal(spawned.status, 0, spawned.stderr);
-  assert.match(spawned.stdout, /^ai-4-snow — run background scripts on ServiceNow instances\n/);
+  assert.match(spawned.stdout, /^ai-4-snow — governed, instance-aware ServiceNow access for AI coding agents\n/);
   assert.equal(spawned.stdout, (await runCli(["--help"], { env })).stdout);
 });
 

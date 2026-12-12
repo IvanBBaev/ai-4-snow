@@ -193,6 +193,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   size, front matter, exit table and read-only examples in check (B-401).
 - The agent guide moved to `skills/ai-4-snow/SKILL.md`, the Agent Skills layout whose folder
   matches the skill name; the package ships `skills/ai-4-snow/` instead of `agent/` (B-403).
+- The history keeps every entry until a person changes or purges it: the automatic 90-day /
+  50 MB pruning is gone (OD-15).
 
 ### Fixed
 

@@ -422,8 +422,9 @@ user, CLI version; never credentials) and a `finished` line with the outcome and
 with no `finished` line (the CLI was killed) reads back as `ran: "unknown"`; a refusal on a
 protected instance is a `blocked` line. Result values are not kept: only their shape, size and
 sha256, unless `AI4SNOW_HISTORY_RESULTS=full` (never for protected instances; the values kept
-are redacted, see [Secret redaction](#secret-redaction)). Entries older
-than 90 days, or beyond 50 MB per instance, are pruned on write. `ai-4-snow history list -i
+are redacted, see [Secret redaction](#secret-redaction)). The history is a journal: it keeps
+every entry until a person changes or purges it, with no expiry by age or size (OD-15), and it is
+not a tamper-evident audit log. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
 person at a terminal. The instance also records each run in `sys_script_execution_history`.
 

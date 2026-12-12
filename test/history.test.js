@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { appendHistory, historyFile, prune, readHistory } from "../build/history.js";
+import { appendHistory, historyFile, readHistory } from "../build/history.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { tempDir } from "./support/tmp.mjs";
@@ -54,18 +54,13 @@ test("AI4SNOW_HISTORY_RESULTS=full keeps values, but never for a protected insta
   assert.ok(!readFileSync(historyFile("prod", dataDir(env)), "utf8").includes(CANARY));
 });
 
-test("retention drops lines older than 90 days, and the oldest beyond the size cap", () => {
+test("the history keeps every entry: nothing expires by age or size (OD-15)", () => {
   const home = tempDir("ai4snow-ret-");
   const now = Date.parse("2026-06-01T00:00:00Z");
-  appendHistory("dev", started("old", "2026-01-01T00:00:00.000Z"), home, Date.parse("2026-01-01T00:00:00Z"));
-  appendHistory("dev", started("new", "2026-05-30T00:00:00.000Z"), home, now);
-  assert.deepEqual(readHistory("dev", home).map((r) => r.id), ["new"]);
-  for (let i = 0; i < 5; i++) appendHistory("dev", started(`n${i}`, "2026-05-31T00:00:00.000Z"), home, now);
-  const removed = prune(historyFile("dev", home), now, { days: 90, bytes: 700 });
-  assert.ok(removed > 0);
-  const ids = readHistory("dev", home).map((r) => r.id);
-  assert.equal(ids.at(-1), "n4", "the newest lines stay");
-  assert.ok(statSync(historyFile("dev", home)).size <= 700);
+  appendHistory("dev", started("old", "2024-01-01T00:00:00.000Z"), home, Date.parse("2024-01-01T00:00:00Z"));
+  for (let i = 0; i < 5; i++) appendHistory("dev", { ...started(`n${i}`, "2026-05-31T00:00:00.000Z"), script: "x".repeat(200_000) }, home, now);
+  assert.deepEqual(readHistory("dev", home).map((r) => r.id), ["old", "n0", "n1", "n2", "n3", "n4"]);
+  assert.ok(statSync(historyFile("dev", home)).size > 1_000_000);
 });
 
 test("history list prints JSON, newest first, with --limit", async () => {

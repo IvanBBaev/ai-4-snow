@@ -3,17 +3,16 @@
 // started run without a finished line reads as ran "unknown" (the CLI died in between).
 // Refusals are `blocked` lines. Result values are not kept unless AI4SNOW_HISTORY_RESULTS=full
 // (never for protected instances): only their shape, size and hash (R-12). Credentials are
-// never written. Retention: 90 days or 50 MB per instance, pruned on write.
+// never written. The history is a journal that keeps every entry until a person changes or
+// purges it (`history purge`): nothing expires by age or size (OD-15).
 
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { dataHome, type Env } from "./config.js";
 import { resultShape } from "./output.js";
 
 export const HISTORY_VERSION = 2;
-export const RETENTION_DAYS = 90;
-export const RETENTION_BYTES = 50 * 1024 * 1024;
 
 export type HistoryCommand = "run" | "discover" | "probe";
 
@@ -127,17 +126,16 @@ export function recordResult(returned: boolean, value: unknown, options: { env: 
   return { returned: true, shape: resultShape(value), bytes: Buffer.byteLength(json), sha256: sha256(json), ...(keep ? { value } : {}) };
 }
 
-function appendLine(file: string, line: HistoryLine, now: number): void {
+function appendLine(file: string, line: HistoryLine): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  prune(file, now);
   appendFileSync(file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
   if (process.platform !== "win32") chmodSync(file, 0o600);
 }
 
 /** Appends one line to the instance's history and returns the file. */
-export function appendHistory(instance: string, line: HistoryLine, home: string = dataHome(), now = Date.now()): string {
+export function appendHistory(instance: string, line: HistoryLine, home: string = dataHome(), _now = Date.now()): string {
   const file = historyFile(instance, home);
-  appendLine(file, line, now);
+  appendLine(file, line);
   return file;
 }
 
@@ -157,30 +155,6 @@ function parseLines(text: string): unknown[] {
 function lineTime(line: unknown): number {
   const at = (line as { at?: unknown }).at;
   return typeof at === "string" ? Date.parse(at) : Number.NaN;
-}
-
-/** Rewrites the file without lines older than RETENTION_DAYS and, oldest first, beyond RETENTION_BYTES. */
-export function prune(file: string, now: number, limits = { days: RETENTION_DAYS, bytes: RETENTION_BYTES }): number {
-  if (!existsSync(file)) return 0;
-  const size = statSync(file).size;
-  const text = readFileSync(file, "utf8");
-  const firstLine = text.slice(0, text.indexOf("\n") + 1 || undefined);
-  const cutoff = now - limits.days * 86_400_000;
-  const firstAt = lineTime(parseLines(firstLine)[0]);
-  if (size <= limits.bytes && !(firstAt < cutoff)) return 0;
-  const lines = text.split("\n").filter((line) => line.trim());
-  let kept = lines.filter((line) => {
-    const at = lineTime(parseLines(line)[0]);
-    return !(at < cutoff);
-  });
-  let bytes = kept.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-  while (bytes > limits.bytes && kept.length) {
-    bytes -= Buffer.byteLength(kept[0] ?? "") + 1;
-    kept = kept.slice(1);
-  }
-  const removed = lines.length - kept.length;
-  if (removed > 0) rewrite(file, kept);
-  return removed;
 }
 
 function rewrite(file: string, lines: string[]): void {

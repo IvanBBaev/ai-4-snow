@@ -17,6 +17,9 @@ ai-4-snow runs with admin rights on real instances. Before you post or commit an
 - the name of an employer or a customer, and their scope prefixes. Use "the validation
   instance", `example.service-now.com` and `x_acme_*` placeholders instead.
 
+Report security problems privately as described in [SECURITY.md](SECURITY.md), never in a
+public issue.
+
 A bug report needs the `ai-4-snow --version` output, the OS, the shell, the Node version, the
 agent (if any), the command and the JSON document with its values replaced by placeholders.
 Never the credentials. When a value is needed to reproduce a bug, reproduce it on a personal

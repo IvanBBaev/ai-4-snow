@@ -445,6 +445,7 @@ print it with `ai-4-snow guide`.
 
 ## Roadmap and design
 
+- [SECURITY.md](SECURITY.md) — vulnerability reporting, what the tool does and does not protect against, data handling ([threat model](docs/threat-model.md))
 - [docs/ROADMAP.md](docs/ROADMAP.md) — productization plan (npm, Windows, AI agents)
 - [docs/DESIGN-REVIEW.md](docs/DESIGN-REVIEW.md) — review of the current design
 - [docs/DESIGN-CORE-IMPROVEMENTS.md](docs/DESIGN-CORE-IMPROVEMENTS.md) — detailed core designs

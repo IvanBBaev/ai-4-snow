@@ -3,7 +3,13 @@
 NOTICE
 README.md
 agent/SKILL.md
+build/analyzer/api.js
 build/analyzer/ast.js
+build/analyzer/data/es-features.json
+build/analyzer/data/glide-api.json
+build/analyzer/data/hot-tables.json
+build/analyzer/data/secret-patterns.json
+build/analyzer/data/server-globals.json
 build/analyzer/encoded-query.js
 build/analyzer/index.js
 build/analyzer/parse.js

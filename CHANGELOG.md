@@ -36,6 +36,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   scanner and a fail-closed path (B-201–B-205, B-207, B-209), and an encoded-query parser
   (B-314).
 - Wrapper v2 for the global scope: result replacer, chunked results and a meta marker (B-217).
+- Live identity and staleness: every run's meta marker reports `instance_name`, `instance_id`
+  and the session domain (property and session reads only); `run` and `kb status` carry
+  `kb.stale`, the kb tag shows `stale=no|identity|build|schema|age`, and `live.json` /
+  `STALE.md` sit in the instance's knowledge folder. A suspected clone makes `kb` exit 64
+  until a rebuild (B-312).
 - Development: CI matrix on Linux, macOS and Windows (B-101), pack smoke in every supported shell
   (B-103), replay fixtures with a sanitizer and a guard (B-109), static and contract guards
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark

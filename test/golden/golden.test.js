@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { goldenFiles } from "../support/server-scripts.mjs";
+import { goldenFiles, parseEs5, walk } from "../support/server-scripts.mjs";
 import { isGolden } from "./update.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -19,4 +19,21 @@ test("the wrapper and every discovery script match their golden file byte for by
   for (const [name, text] of Object.entries(goldenFiles())) {
     assert.equal(text, readFileSync(path.join(dir, name), "utf8"), `${name} drifted; ${HINT}`);
   }
+});
+
+// B-312 / R-11 / ARCH-20: the per-run meta marker reads properties and session state only. The
+// golden wrapper is the proof: its only record lookups are the B-217 capture names, the
+// sample body's own query aside, and no aggregate or dictionary read exists.
+test("the golden wrapper adds no database query: properties and session reads only", () => {
+  const text = readFileSync(path.join(dir, "wrapper-v2.js"), "utf8");
+  const created = [];
+  const props = [];
+  walk(parseEs5(text), (node) => {
+    if (node.type === "NewExpression") created.push(`${node.callee.name}(${node.arguments.map((a) => a.value ?? "").join(",")})`);
+    if (node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "prop") props.push(node.arguments[0]?.value);
+  });
+  assert.deepEqual(created.sort(), ["GlideRecord(incident)", "GlideRecord(sys_scope)", "GlideRecord(sys_update_set)", "GlideUpdateSet()"]);
+  assert.deepEqual(props, ["glide.buildtag", "instance_name", "instance_id"]);
+  assert.doesNotMatch(text, /GlideAggregate|sys_dictionary/);
+  assert.equal(text.match(/\.query\(/g)?.length, 1, "only the sample body queries");
 });

@@ -140,8 +140,10 @@ script as `A4S.params` through one JSON literal, never spliced into the source).
 or GlideElement (or another Java object) in the result becomes `{table, sys_id}` or a string,
 with a warning, instead of failing the run. A result over 500 KB is printed in numbered chunks
 and joined again; missing chunks are an error, never a partial result. After the result the
-wrapper reports `build` (`glide.buildtag`), `capture: {updateSet, application}` (each
-`{sysId, name}`, read after the script ran: where metadata writes were captured) and
+wrapper reports `build` (`glide.buildtag`), `live: {instanceName, instanceId, sessionDomain}`
+(property and session reads, no database query; see "Staleness" below), `capture:
+{updateSet, application}` (each `{sysId, name}`, read after the script ran: where metadata
+writes were captured) and
 `platformMessages: {error, info}` (session messages such as a business rule aborting a
 write). Each of these is best effort: a platform call that fails only drops its field.
 
@@ -258,7 +260,7 @@ Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`
 `kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
-`build`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
+`build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
 (`false`, no `result`) from "returned null" (`true`, `"result": null`).
 When a network error is behind a failure, `run`, `probe` and `discover` add
 `cause: {code, hint}`, e.g. `SELF_SIGNED_CERT_IN_CHAIN` with a hint to set
@@ -331,10 +333,27 @@ Protected instances are only scanned on an explicit `discover --allow-protected 
 `kb` reads the profile too: knowledge built for another host than the profile now points to is
 refused (exit 64; run `discover` again). `kb table` and `kb search` start with one tag line,
 e.g. `[ai4snow] instance=acme1 host=acme1.service-now.com build=20261212T010134Z-3f9a1c
-release=xanadu-patch1 stale=unknown profile=dev` (`release` from `meta.json`, `unknown` when the
+release=xanadu-patch1 stale=no profile=dev` (`release` from `meta.json`, `unknown` when the
 build tag does not parse), plus `source=default` when no `-i` was given; `kb
 status` carries the same as a `kb` object. Lists are sorted by code point, so output is the
 same whatever the locale.
+
+Staleness: every run's meta marker reports the build tag, `instance_name` and `instance_id`
+(cheap property reads, never a database query; the property names are provisional until
+B-219). The CLI keeps the last one in `<data>/knowledge/<instance>/live.json` and compares it
+with the knowledge build; the build itself is never changed. `run` (when the instance has
+knowledge) and `kb status` carry `kb.stale`: `false`, or `{reason, detail}` with the most severe
+reason, and the tag shows `stale=<reason>` plus a second line saying what to do:
+
+| Reason | When | Effect |
+|---|---|---|
+| `identity` | `instance_name` or `instance_id` changed (clone, zBoot, reset) | a run warns to re-check the profile's credentials and data class; `kb` reads and `run --kb` exit 64 until `discover` |
+| `build` | `glide.buildtag` changed (upgrade, patch) | `kb` works; verify critical fields live |
+| `schema` | reserved: the dictionary fingerprint is read once per `discover`, never per run | — |
+| `age` | the build is older than `AI4SNOW_KB_MAX_AGE_DAYS` (default 30) | `kb` works; verify critical fields live |
+
+While the knowledge is stale, `STALE.md` sits next to `current.txt` (so readers that bypass the
+CLI see it too); the next run that finds it current again, or a `discover`, removes it.
 
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade

@@ -11,7 +11,8 @@
 // Wrapper v2 (B-217): a one-line ES5 prelude (the `A4S` object, parameters as one
 // JSON literal, a replacer for Java/Glide values), result chunks above 500 KB, and
 // a meta marker after the result with the build tag, capture context and
-// platform messages.
+// platform messages. B-312 adds the instance's identity to the marker: cheap
+// property and session reads only, never a database query (R-11, ARCH-20).
 
 import { randomBytes } from "node:crypto";
 import { PRINT_PREFIX } from "./page.js";
@@ -38,6 +39,19 @@ export interface CaptureContext {
   application?: RecordRef;
 }
 
+/**
+ * The instance's identity as the meta marker read it (B-312): property and session reads,
+ * no database query. Property names provisional: verify with B-219.
+ */
+export interface LiveIdentity {
+  /** glide property instance_name. */
+  instanceName?: string;
+  /** glide property instance_id (the instance's sys_id). */
+  instanceId?: string;
+  /** The session's current domain (gs.getSession().getCurrentDomainID()), when it has one (ARCH-09). */
+  sessionDomain?: string;
+}
+
 /** Session messages the platform queued during the run (e.g. a business rule's abort reason). */
 export interface PlatformMessages {
   error?: string[];
@@ -55,6 +69,8 @@ export interface ParsedOutput {
   warnings?: string[];
   /** The instance's glide.buildtag, from the meta marker. */
   build?: string;
+  /** instance_name, instance_id and the session domain, from the meta marker. */
+  live?: LiveIdentity;
   capture?: CaptureContext;
   platformMessages?: PlatformMessages;
 }
@@ -93,6 +109,7 @@ export function scriptLiteral(value: unknown): string {
 // reflection (R-03): host objects are told apart by their [[Class]] tag and by
 // duck typing. verify with B-219: Rhino's [[Class]] of Java/Glide objects
 // ("JavaObject", "GlideRecord", ...), GlideUpdateSet.get(), gs.getCurrentApplicationId(),
+// the instance_name/instance_id properties, gs.getSession().getCurrentDomainID(),
 // gs.getErrorMessages()/getInfoMessages() in global, and that a 500 KB gs.print line
 // and a 2 MB page answer come back whole.
 const PRELUDE = [
@@ -152,9 +169,14 @@ const PRELUDE = [
   "try { if (!id && has(gs, 'getPreference')) { id = str(gs.getPreference('sys_update_set') || ''); } } catch (e) {}",
   "return id;",
   "}",
+  "function prop(name) { try { if (has(gs, 'getProperty')) { var v = gs.getProperty(name); if (v) { return str(v); } } } catch (e) {} return ''; }",
+  "function sessionDomain() { try { if (has(gs, 'getSession')) { var s = gs.getSession(); if (has(s, 'getCurrentDomainID')) { return str(s.getCurrentDomainID() || ''); } } } catch (e) {} return ''; }",
   "function meta() {",
   "var m = { capture: {} }, id;",
-  "try { if (has(gs, 'getProperty')) { id = gs.getProperty('glide.buildtag'); if (id) { m.build = str(id); } } } catch (e) {}",
+  "id = prop('glide.buildtag'); if (id) { m.build = id; }",
+  "id = prop('instance_name'); if (id) { m.instanceName = id; }",
+  "id = prop('instance_id'); if (id) { m.instanceId = id; }",
+  "id = sessionDomain(); if (id) { m.sessionDomain = id; }",
   "id = updateSetId(); if (id) { m.capture.updateSet = named(id, function () { return new GlideRecord('sys_update_set'); }); }",
   "try { if (has(gs, 'getCurrentApplicationId')) { id = str(gs.getCurrentApplicationId() || ''); if (id) { m.capture.application = named(id, function () { return new GlideRecord('sys_scope'); }); } } } catch (e) {}",
   "var errors = messages('getErrorMessages'), info = messages('getInfoMessages');",
@@ -179,7 +201,8 @@ const WRAPPER_SUFFIX =
  * Wraps a script for the global scope (wrapper v2). ES5 on purpose: the global
  * scope evaluates in ES5 mode ("Script ES Level: 0"). Line 1 holds the prelude
  * and then the script's own first line. The epilogue prints the result (or the
- * error), then a meta marker: build tag, capture context (current update set and
+ * error), then a meta marker: build tag, instance identity (instance_name,
+ * instance_id, session domain), capture context (current update set and
  * application, read after the script ran) and platform messages. `params` reaches
  * the script as `A4S.params`, through one JSON literal.
  */
@@ -344,6 +367,12 @@ function stringList(value: unknown): string[] {
 function applyMeta(parsed: ParsedOutput, value: unknown): void {
   if (!isObject(value)) return;
   if (typeof value.build === "string" && value.build) parsed.build = value.build;
+  const live: LiveIdentity = {};
+  for (const key of ["instanceName", "instanceId", "sessionDomain"] as const) {
+    const text = value[key];
+    if (typeof text === "string" && text) live[key] = text;
+  }
+  if (Object.keys(live).length) parsed.live = live;
   if (isObject(value.capture)) {
     const updateSet = recordRef(value.capture.updateSet);
     const application = recordRef(value.capture.application);

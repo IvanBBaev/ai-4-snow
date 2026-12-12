@@ -8,9 +8,9 @@ import { escapeHiddenInJson } from "./untrusted.js";
 import type { InstanceSummary } from "./config.js";
 import { isBrokenPipe, type ErrorEnvelope } from "./errors.js";
 import type { HistoryRecord } from "./history.js";
-import type { InstanceIdentity } from "./knowledge/identity.js";
+import type { InstanceIdentity, Staleness } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
-import type { CaptureContext, PlatformMessages, ScriptError } from "./protocol.js";
+import type { CaptureContext, LiveIdentity, PlatformMessages, ScriptError } from "./protocol.js";
 import type { FailureDetail, Ran } from "./runner.js";
 
 export const OUTPUT_VERSION = 1;
@@ -23,6 +23,16 @@ export interface KbCheck {
   checked: string;
   /** False when a newer build of the instance has been published since. */
   current: boolean;
+}
+
+/**
+ * The knowledge a run is judged against (B-312): with --kb the checked build (`checked`,
+ * `current`), else the current build (`build_id`); `stale` compares it with the run's live
+ * identity marker (or the last one, live.json) and its age.
+ */
+export interface RunKb extends Partial<KbCheck> {
+  build_id?: string;
+  stale?: Staleness;
 }
 
 /** Instance identity as reported by discover and kb status. */
@@ -75,10 +85,12 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   warnings?: string[];
   /** The instance's glide.buildtag. */
   build?: string;
+  /** instance_name, instance_id and session domain from the run's meta marker (B-312). */
+  live?: LiveIdentity;
   /** Current update set and application after the run: where metadata writes were captured. */
   capture?: CaptureContext;
   knowledge?: KnowledgeReport;
-  kb?: KbCheck;
+  kb?: RunKb;
   durationMs: number;
 }
 
@@ -105,8 +117,9 @@ export interface RunSummaryOutput extends VerboseFields {
   platformMessages?: PlatformMessages;
   warnings?: string[];
   build?: string;
+  live?: LiveIdentity;
   capture?: CaptureContext;
-  kb?: KbCheck;
+  kb?: RunKb;
   durationMs: number;
 }
 
@@ -288,7 +301,7 @@ export interface KbStatusOutput {
   command: "kb status";
   ok: true;
   /** Which instance, host and build this answer comes from (KNW §5.2). */
-  kb?: { instance: string; host: string; build_id: string; release: string; instanceSource: "flag" | "env" | "default" };
+  kb?: { instance: string; host: string; build_id: string; release: string; instanceSource: "flag" | "env" | "default"; stale: Staleness };
   instance: string;
   status: "ready" | "missing";
   dir?: string;

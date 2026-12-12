@@ -37,7 +37,7 @@ function discoverable() {
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
-      if (script.includes("instance_name")) return scriptResult(KNOWLEDGE.info)(call);
+      if (script.includes("glide.sys.default.tz")) return scriptResult(KNOWLEDGE.info)(call);
       const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
       return scriptResult(keysetPage(KNOWLEDGE.datasets[spec.file] ?? [], script))(call);
     }),

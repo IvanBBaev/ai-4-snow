@@ -21,7 +21,7 @@ import {
   type PageAnswer,
   type PageVerdict,
 } from "./page.js";
-import { newNonce, parseOutput, withTrailer, wrapScript, type CaptureContext, type PlatformMessages, type ScriptError } from "./protocol.js";
+import { newNonce, parseOutput, withTrailer, wrapScript, type CaptureContext, type LiveIdentity, type PlatformMessages, type ScriptError } from "./protocol.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike } from "./session.js";
 
 /**
@@ -147,6 +147,8 @@ export interface ExecResult extends FailureDetail {
   platformMessages?: PlatformMessages;
   /** The instance's glide.buildtag (wrapper meta marker). */
   build?: string;
+  /** instance_name, instance_id and the session domain (wrapper meta marker, B-312). */
+  live?: LiveIdentity;
   /** Current update set and application after the run (wrapper meta marker). */
   capture?: CaptureContext;
   historyId?: string;
@@ -305,6 +307,7 @@ async function postScript(
     logs: parsed.logs,
     ...(parsed.warnings ? { warnings: parsed.warnings } : {}),
     ...(parsed.build ? { build: parsed.build } : {}),
+    ...(parsed.live ? { live: parsed.live } : {}),
     ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...(page.historyId ? { historyId: page.historyId } : {}),
     ...(page.rollbackContext ? { rollbackContext: page.rollbackContext } : {}),

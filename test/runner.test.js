@@ -87,6 +87,17 @@ test("extra genuine markers are ignored with a warning", async () => {
   assert.match(result.warnings?.[0] ?? "", /1 extra result\/error marker/);
 });
 
+test("the run returns the live identity of the meta marker next to the build (B-312)", async () => {
+  const { fetchImpl } = fakeInstance({
+    "POST login.do": LOGIN_OK,
+    "GET sys.scripts.do": { body: FORM },
+    "POST sys.scripts.do": scriptOutput((markers) => [`${markers.result}1`, `${markers.meta}${JSON.stringify({ build: "glide-b", instanceName: "acme_dev", instanceId: "abc", capture: {} })}`]),
+  });
+  const result = await runScript(profile, "return 1;", { fetchImpl });
+  assert.equal(result.build, "glide-b");
+  assert.deepEqual(result.live, { instanceName: "acme_dev", instanceId: "abc" });
+});
+
 test("two runs use different nonces", async () => {
   const { calls, fetchImpl } = fakeInstance({ "POST login.do": LOGIN_OK, "GET sys.scripts.do": { body: FORM }, "POST sys.scripts.do": scriptResult(1) });
   await runScript(profile, "return 1;", { fetchImpl });

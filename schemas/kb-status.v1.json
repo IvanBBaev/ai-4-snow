@@ -35,6 +35,36 @@
             "env",
             "default"
           ]
+        },
+        "stale": {
+          "description": "B-312: false while the knowledge matches the instance's last live identity marker and is younger than AI4SNOW_KB_MAX_AGE_DAYS (default 30); else the most severe reason. identity: instance_name or instance_id changed (clone or reset suspected; kb refuses until discover). build: glide.buildtag changed. schema: the dictionary changed (not detected per run). age: the knowledge is too old.",
+          "oneOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "enum": [
+                    "identity",
+                    "build",
+                    "schema",
+                    "age"
+                  ]
+                },
+                "detail": {
+                  "type": "string",
+                  "description": "What differs; may quote values the instance reported."
+                }
+              },
+              "required": [
+                "reason",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [
@@ -42,7 +72,8 @@
         "host",
         "build_id",
         "release",
-        "instanceSource"
+        "instanceSource",
+        "stale"
       ],
       "additionalProperties": false
     },

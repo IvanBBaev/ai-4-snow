@@ -43,7 +43,7 @@ function page(script) {
 const executor = {
   formFields: [],
   async exec(script) {
-    return { ok: true, ran: "yes", result: script.includes("instance_name") ? INFO : page(script), logs: [] };
+    return { ok: true, ran: "yes", result: script.includes("glide.sys.default.tz") ? INFO : page(script), logs: [] };
   },
 };
 const profile = { name: "big", baseUrl: "https://big1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };

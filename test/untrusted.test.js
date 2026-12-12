@@ -67,7 +67,7 @@ test("Markdown views: banner, fence, no raw bidi or control characters", async (
   writeKnowledge("dev", "dev1.service-now.com", KNOWLEDGE, 1, dataDir(env));
   const { stdout } = await runCli(["kb", "table", "incident", "-i", "dev"], { env });
   const [tag, ...rest] = stdout.split("\n");
-  assert.match(tag, /^\[ai4snow\] instance=dev1 host=dev1\.service-now\.com build=\S+ release=unknown stale=unknown profile=dev$/);
+  assert.match(tag, /^\[ai4snow\] instance=dev1 host=dev1\.service-now\.com build=\S+ release=unknown stale=no profile=dev$/);
   assert.ok(rest.join("\n").startsWith("> Instance data below."));
   assert.ok(!stdout.includes("\u202E"));
   assert.match(stdout, /Warning: the instance data contains instruction-like text/);

@@ -156,6 +156,22 @@ test("the meta marker carries the build tag, capture context and platform messag
   });
 });
 
+test("the meta marker carries the live identity: instance_name, instance_id, session domain (B-312)", () => {
+  const props = { "glide.buildtag": "glide-zurich-07-01-2025__patch1", instance_name: "acme_dev", instance_id: "a".repeat(32) };
+  const gs = { getProperty: (name) => props[name] ?? null, getSession: () => ({ getCurrentDomainID: () => "d".repeat(32) }) };
+  const parsed = parseOutput(runWrapped("return 1;", { gs }).join("\n"), NONCE);
+  assert.equal(parsed.build, "glide-zurich-07-01-2025__patch1");
+  assert.deepEqual(parsed.live, { instanceName: "acme_dev", instanceId: "a".repeat(32), sessionDomain: "d".repeat(32) });
+  const bare = parseOutput(runWrapped("return 1;", { gs: { getProperty: () => null, getSession: () => ({ getCurrentDomainID: () => null }) } }).join("\n"), NONCE);
+  assert.equal(bare.live, undefined);
+});
+
+test("a forged or malformed live identity in the meta marker is dropped field by field", () => {
+  const { meta } = markersFor(NONCE);
+  const parsed = parseOutput(`*** Script: ${meta}${JSON.stringify({ instanceName: 42, instanceId: "", sessionDomain: ["x"], extra: "y" })}`, NONCE);
+  assert.equal(parsed.live, undefined);
+});
+
 test("a failing platform call in the meta epilogue never costs the result", () => {
   const boom = () => {
     throw new Error("not allowed");

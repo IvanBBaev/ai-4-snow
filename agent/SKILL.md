@@ -115,6 +115,14 @@ when a field is missing from it, check the live instance before concluding it do
 On a domain-separated instance (`domainSeparated: true` in `kb status`) a run warns that
 results and counts depend on the session's domain: say so when you report them.
 
+Every `kb` output starts with a tag line ending in `stale=no` or `stale=<reason>`; `run` and
+`kb status` carry the same as `kb.stale` (`false` or `{reason, detail}`):
+- `stale=build` or `stale=age`: the knowledge may be out of date; verify critical fields live
+  and tell the user a rebuild may help.
+- `stale=identity`: the instance is no longer the one the knowledge describes (a clone or
+  reset). `kb` exits 64. Stop and tell the user to re-check the instance's credentials and
+  data class, and ask whether to rebuild the knowledge.
+
 ## Command reference
 
 ```
@@ -164,9 +172,9 @@ In Windows PowerShell 5.1, add `--ascii` when you capture the JSON (non-ASCII be
 `\uXXXX`, same values). Stderr lines (`ai-4-snow: …`) are notes for people; the exit code
 and stdout carry the outcome.
 
-A run also reports `build` (the instance build tag) and `capture: {updateSet, application}`
-(each `{sysId, name}`): the update set and application that metadata writes of this run were
-captured into. `platformMessages: {error, info}` holds session messages the platform queued,
+A run also reports `build` (the instance build tag), `live: {instanceName, instanceId}` (the
+instance's identity) and `capture: {updateSet, application}` (each `{sysId, name}`): the update
+set and application that metadata writes of this run were captured into. `platformMessages: {error, info}` holds session messages the platform queued,
 e.g. a business rule that aborted a write; a write with an error message there did not happen,
 even with `ok: true`.
 

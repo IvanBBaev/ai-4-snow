@@ -29,8 +29,8 @@ import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha25
 import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
-import { identityHint, instanceKey, type InstanceIdentity } from "./knowledge/identity.js";
-import { BUILD_ID, buildOwners, currentBuild, findBuild, metaHint, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
+import { assessStaleness, identityHint, instanceKey, kbMaxAgeDays, liveRecord, readLive, recordLive, staleAdvice, staleMarkdown, type InstanceIdentity, type LiveRecord, type Staleness } from "./knowledge/identity.js";
+import { BUILD_ID, buildOwners, currentBuild, findBuild, knowledgeDir, metaHint, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
 import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
@@ -42,6 +42,7 @@ import { judgeScript, type Verdict } from "./analyzer/verdict.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attributionTrailer, newNonce, sanitiseReason, withTrailer, wrapScript } from "./protocol.js";
 import { markdownBlock, markUntrusted } from "./untrusted.js";
+import type { LiveIdentity } from "./protocol.js";
 import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
@@ -402,7 +403,42 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
       `ask the user whether to rebuild the knowledge: ai-4-snow discover -i ${name}`,
     );
   }
-  return { check: { checked: id, current: currentBuild(name, ctx.home)?.id === id }, meta: readMeta(name, ctx.home, build) };
+  const meta = readMeta(name, ctx.home, build);
+  const stale = meta ? staleness(ctx, name, build, meta) : false;
+  if (stale && stale.reason === "identity") {
+    throw new KnowledgeError(`knowledge build ${id} no longer matches instance "${name}": ${stale.detail}. Nothing was sent`, staleAdvice("identity", name));
+  }
+  return { check: { checked: id, current: currentBuild(name, ctx.home)?.id === id }, meta };
+}
+
+/** B-312: a build's staleness against the last live marker (live.json, or `live` just read) and its age. */
+function staleness(ctx: Context, name: string, build: Snapshot, meta: KnowledgeMeta, live: LiveRecord | undefined = readLive(knowledgeDir(name, ctx.home))): Staleness {
+  return assessStaleness({ meta, identity: readIdentity(name, ctx.home, build), live, now: ctx.deps.now(), maxAgeDays: kbMaxAgeDays(ctx.deps.env) });
+}
+
+/**
+ * After a run (B-312): judges the knowledge by the run's live marker, sets `kb` on the output,
+ * warns on a suspected clone (ARCH-16), then writes live.json and STALE.md. Local only.
+ */
+function markLive(ctx: Context, profile: InstanceProfile, kb: ReturnType<typeof checkKb> | undefined, result: { build?: string; live?: LiveIdentity }, output: RunOutput): void {
+  const name = profile.name;
+  const current = currentBuild(name, ctx.home);
+  const meta = current && readMeta(name, ctx.home, current);
+  if (!current || !meta) return;
+  const host = new URL(profile.baseUrl).host;
+  const root = knowledgeDir(name, ctx.home);
+  const observed = liveRecord(host, ctx.deps.now(), result.build, result.live);
+  const live = observed ?? readLive(root);
+  const checked = kb ? findBuild(name, kb.check.checked, ctx.home) : undefined;
+  const stale = kb && checked && kb.meta ? staleness(ctx, name, checked, kb.meta, live) : staleness(ctx, name, current, meta, live);
+  output.kb = kb ? { ...kb.check, stale } : { build_id: current.id, stale };
+  if (stale && stale.reason === "identity") {
+    output.warnings = [...(output.warnings ?? []), `${stale.detail}; ${staleAdvice("identity", name)}`];
+  }
+  // STALE.md is about the current build, which --kb may not have named.
+  const currentStale = !kb || checked?.id === current.id ? stale : staleness(ctx, name, current, meta, live);
+  const key = readIdentity(name, ctx.home, current)?.key ?? name;
+  recordLive(root, observed, currentStale ? staleMarkdown(name, key, host, meta.buildId || current.id, currentStale) : undefined);
 }
 
 /** Run warnings from the stored knowledge and the run's meta marker; no extra request. */
@@ -457,12 +493,14 @@ function instanceSource(ctx: Context): "flag" | "env" | "default" {
 
 /**
  * The §5.2 instance tag: one ASCII line first in every Markdown output, so an agent always
- * sees which instance and which build it is reading. Staleness is unknown until B-312.
+ * sees which instance and which build it is reading, and whether it is stale (B-312). Stale
+ * knowledge gets a second line saying what to do.
  */
-function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta): string {
+function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta, stale: Staleness): string {
   const key = readIdentity(name, ctx.home, build)?.key ?? name;
-  const tag = instanceTag({ instance: key, host, build: meta.buildId || build?.id || "unknown", release: meta.release || "unknown", stale: "unknown", profile: name, source: source === "default" ? "default" : undefined });
-  return `${tag}\n`;
+  const tag = instanceTag({ instance: key, host, build: meta.buildId || build?.id || "unknown", release: meta.release || "unknown", stale: stale ? stale.reason : "no", profile: name, source: source === "default" ? "default" : undefined });
+  const advice = stale ? `[ai4snow] ${staleAdvice(stale.reason, name).replace(/[^\x20-\x7e]/g, "_")}\n` : "";
+  return `${tag}\n${advice}`;
 }
 
 /** Run fields whose text comes from the instance (B-214). */
@@ -556,6 +594,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.platformMessages ? { platformMessages: output.platformMessages } : {}),
     ...(output.warnings || warnings.length ? { warnings: [...(output.warnings ?? []), ...warnings] } : {}),
     ...(output.build ? { build: output.build } : {}),
+    ...(output.live ? { live: output.live } : {}),
     ...(output.capture ? { capture: output.capture } : {}),
     ...(output.kb ? { kb: output.kb } : {}),
     durationMs: output.durationMs,
@@ -917,6 +956,7 @@ const COMMANDS: readonly Command[] = [
         throw new ConfigError(`knowledge for ${name} belongs to host ${meta.host}, the profile now points to host ${host}`, `ai-4-snow discover -i ${name}`);
       }
       const sourceWarnings = source === "default" ? [`no -i given: "${name}" is the default instance; pass -i to be sure which instance you read`] : [];
+      const stale = meta && build ? staleness(ctx, name, build, meta) : false;
       if (sub === "status") {
         if (!(meta && build)) {
           print(ctx, { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`], ...(sourceWarnings.length ? { warnings: sourceWarnings } : {}) });
@@ -924,10 +964,10 @@ const COMMANDS: readonly Command[] = [
         }
         // Knowledge of an older version (meta v1, no instance.json) stays usable, with rebuild hints.
         const identity = readIdentity(name, ctx.home, build);
-        const hints = [...(meta.format < 2 ? [metaHint(name)] : []), ...(identity ? [] : [identityHint(name)])];
+        const hints = [...(stale ? [staleAdvice(stale.reason, name)] : []), ...(meta.format < 2 ? [metaHint(name)] : []), ...(identity ? [] : [identityHint(name)])];
         print(ctx, {
           v: 1, command: "kb status", ok: true,
-          kb: { instance: identity?.key ?? name, host, build_id: meta.buildId || build.id, release: meta.release || "unknown", instanceSource: source },
+          kb: { instance: identity?.key ?? name, host, build_id: meta.buildId || build.id, release: meta.release || "unknown", instanceSource: source, stale },
           instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(hints.length ? { hints } : {}),
         });
@@ -936,6 +976,7 @@ const COMMANDS: readonly Command[] = [
       const usage = 'usage: kb status | kb find "<words>" | kb table <table> [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]';
       if (!(["table", "search", "grep", "find", "field"].includes(sub ?? "") && arg)) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
+      if (stale && stale.reason === "identity") throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
       if (sub === "grep") {
         let pattern: RegExp;
         try {
@@ -955,10 +996,10 @@ const COMMANDS: readonly Command[] = [
         }
         const lines = [`# grep /${arg}/i — ${found.hits.length + found.more} hit(s) in ${found.searched.length} dataset(s)`, ...found.hits];
         if (found.more) lines.push(`+${found.more} more (narrow the pattern, use --in, or raise --max)`);
-        write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(lines.join("\n")))}`);
+        write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(lines.join("\n")))}`);
         return EXIT.ok;
       }
-      const tag = (): string => tagLine(ctx, name, host, source, build, meta);
+      const tag = (): string => tagLine(ctx, name, host, source, build, meta, stale);
       if (sub === "find") {
         const limit = ctx.values.limit === undefined ? 10 : Number(ctx.values.limit);
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError("--limit must be a whole number from 1 to 100");
@@ -978,10 +1019,10 @@ const COMMANDS: readonly Command[] = [
       if (sub === "table") {
         const view = tableView(loadKnowledge(name, ctx.home, build), arg, { all: Boolean(ctx.values.all) });
         if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
-        write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(view))}`);
+        write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
       }
-      write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)))}`);
+      write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)))}`);
       return EXIT.ok;
     },
   },
@@ -1107,6 +1148,7 @@ const COMMANDS: readonly Command[] = [
       if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
+      if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, result, output));
       if (!values["no-history"] && historyFile) {
         afterRun(ctx, output, "history not written", () => {
           output.historyFile = appendHistory(

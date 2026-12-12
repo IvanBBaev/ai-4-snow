@@ -166,6 +166,25 @@
       "type": "string",
       "description": "The instance build tag (glide.buildtag), read by the wrapper."
     },
+    "live": {
+      "type": "object",
+      "description": "B-312: the instance's identity as the wrapper's meta marker read it (property and session reads, no database query). Property names provisional (verify with B-219).",
+      "properties": {
+        "instanceName": {
+          "type": "string",
+          "description": "glide property instance_name."
+        },
+        "instanceId": {
+          "type": "string",
+          "description": "glide property instance_id."
+        },
+        "sessionDomain": {
+          "type": "string",
+          "description": "The session's current domain, when it has one."
+        }
+      },
+      "additionalProperties": false
+    },
     "capture": {
       "type": "object",
       "description": "Where metadata writes of the run were captured: the current update set and application, read after the script ran.",
@@ -184,7 +203,7 @@
     },
     "kb": {
       "type": "object",
-      "description": "With --kb: the knowledge build the script was written from, checked against the selected instance before anything was sent.",
+      "description": "The knowledge the run is judged against. With --kb: the build the script was written from (checked, current), checked against the selected instance before anything was sent. Without --kb, when the instance has knowledge: the current build (build_id). stale (B-312) compares it with the run's live identity marker, or the last one, and its age.",
       "properties": {
         "checked": {
           "type": "string",
@@ -193,12 +212,42 @@
         "current": {
           "type": "boolean",
           "description": "False when a newer build of the instance has been published since."
+        },
+        "build_id": {
+          "type": "string",
+          "pattern": "^\\d{8}T\\d{6}Z-[0-9a-f]{6}$"
+        },
+        "stale": {
+          "description": "B-312: false while the knowledge matches the instance's last live identity marker and is younger than AI4SNOW_KB_MAX_AGE_DAYS (default 30); else the most severe reason. identity: instance_name or instance_id changed (clone or reset suspected; kb refuses until discover). build: glide.buildtag changed. schema: the dictionary changed (not detected per run). age: the knowledge is too old.",
+          "oneOf": [
+            {
+              "const": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "enum": [
+                    "identity",
+                    "build",
+                    "schema",
+                    "age"
+                  ]
+                },
+                "detail": {
+                  "type": "string",
+                  "description": "What differs; may quote values the instance reported."
+                }
+              },
+              "required": [
+                "reason",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
-      "required": [
-        "checked",
-        "current"
-      ],
       "additionalProperties": false
     },
     "durationMs": {

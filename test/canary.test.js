@@ -32,7 +32,7 @@ const fails = (code) => () => {
 function discoveryAnswer({ info = INFO, malformed } = {}) {
   return (call) => {
     const script = call.body.get("script");
-    if (script.includes("instance_name")) return scriptResult(info)(call);
+    if (script.includes("glide.sys.default.tz")) return scriptResult(info)(call);
     const table = /var T = "([^"]+)"/.exec(script)[1];
     if (table === malformed) return scriptResult({ rows: "nope" })(call);
     const file = { sys_db_object: "tables", sys_dictionary: "fields" }[table];

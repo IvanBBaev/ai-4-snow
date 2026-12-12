@@ -52,7 +52,7 @@ test("the build of the selected instance runs and echoes kb.checked", async () =
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
   const { exit, json } = await runCli(["run", script, "-i", "b", "--kb", b], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 0);
-  assert.deepEqual(json.kb, { checked: b, current: true });
+  assert.deepEqual(json.kb, { checked: b, current: true, stale: false });
   assert.equal(json.warnings, undefined);
   assert.equal(instance.calls.length, 4);
 });
@@ -62,7 +62,7 @@ test("a kept older build still belongs to the instance, with current false and a
   writeKnowledge("b", "b1.service-now.com", knowledge({ build: "glide-xanadu-07-02-2024__patch2-10-25-2024" }), 1, dataDir(env));
   const { exit, json } = await runCli(["run", script, "-i", "b", "--kb", b], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
   assert.equal(exit, 0);
-  assert.deepEqual(json.kb, { checked: b, current: false });
+  assert.deepEqual(json.kb, { checked: b, current: false, stale: false });
   assert.match(json.warnings.join("\n"), new RegExp(`knowledge build ${b} is no longer the current one of "b"`));
 });
 
@@ -91,8 +91,8 @@ test("kb.checked survives the spill summary", async () => {
   const out = path.join(tempDir("ai4snow-kb-out-"), "run.json");
   const { json } = await runCli(["run", script, "-i", "b", "--kb", b, "--out", out], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
   assert.equal(json.truncated, true);
-  assert.deepEqual(json.kb, { checked: b, current: true });
-  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).kb, { checked: b, current: true });
+  assert.deepEqual(json.kb, { checked: b, current: true, stale: false });
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")).kb, { checked: b, current: true, stale: false });
 });
 
 test("a domain-separated instance's run warns that results depend on the session domain", async () => {

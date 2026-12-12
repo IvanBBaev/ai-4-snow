@@ -329,6 +329,27 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** [spikes/credential-store.md](spikes/credential-store.md); ENG-28, SEC-R-15,
   SEC-R-16.
 
+### B-312 — Staleness reasons and where the live marker lives
+- **Status:** in effect
+- **Decision:** the stale reasons are the reviews/08 §6.2 names, most severe first: `identity`
+  (the backlog's `clone-or-reset`: `instance_name` or `instance_id` changed), `build` (the
+  backlog's `build-changed`: `glide.buildtag` changed), `schema` (reserved: the dictionary
+  fingerprint is read once per `discover`, never per run, R-11) and `age` (older than
+  `AI4SNOW_KB_MAX_AGE_DAYS`, default 30, R-23). The kb tag shows `stale=no|<reason>`; JSON
+  carries `kb.stale: false | {reason, detail}` in `run` and `kb status`. The per-run meta marker
+  adds only property and session reads (`instance_name`, `instance_id`, the session domain);
+  the golden wrapper test asserts that it adds no query. `live.json` (the last marker) and
+  `STALE.md` sit next to `current.txt` in `knowledge/<instance>/`; the build, including its
+  `INDEX.md`, stays immutable, so the INDEX "banner" is a fixed pointer to `STALE.md` rather than
+  a rewrite. Staleness is computed when read: a marker older than the build or from another
+  host is ignored, so a `discover` clears it (and removes `STALE.md`). `identity` makes `kb`
+  reads and `run --kb` exit 64 until a rebuild; `kb status` still answers, with the reason
+  (`kb accept-identity` of reviews/08 §6.2 is not built).
+- **Reason:** the §6.2 names are the ones the tag line (§5.2) and the KNW-17 criteria use; one
+  vocabulary across tag, JSON and `STALE.md`. Reading staleness instead of storing it keeps
+  every build immutable and makes a rebuild clear it without extra state.
+- **Source:** B-312; KNW-17, reviews/08 §5.5 and §6.2, ARCH-16, ARCH-20, R-11.
+
 ---
 
 ## Open owner decisions

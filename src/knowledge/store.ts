@@ -1,6 +1,8 @@
 // Writes and reads the per-instance knowledge base:
 //   <config>/knowledge/<instance>/
 //     current.txt            build_id of the current build (written atomically: temp + rename)
+//     live.json, STALE.md    the last live identity a run reported, and the staleness notice
+//                            while the knowledge does not match it (identity.ts, B-312)
 //     lock                   {pid, host, startedAt} while a discover runs (src/lock.ts)
 //     builds/<build_id>/     one immutable build; the current one and the one before it are kept
 //       meta.json, instance.json (identity: src/knowledge/identity.ts), INDEX.md, scopes.tsv,
@@ -35,7 +37,7 @@ import path from "node:path";
 import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
 import { ExtractError, type Extracted, type InstanceInfo } from "./extract.js";
-import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, type InstanceIdentity } from "./identity.js";
+import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
 
 export { escapeTsv, unescapeTsv };
@@ -469,6 +471,8 @@ Build \`${meta.buildId}\` · discovered ${meta.discoveredAt} · platform build \
 Time zone ${meta.info.timeZone || "?"} · date format ${meta.info.dateFormat || "?"} · domain separated: ${ds}
 
 Metadata only (no business records). Refresh with \`ai-4-snow discover -i ${meta.instance}\`.
+If \`${STALE_FILE}\` exists in the instance folder (next to \`current.txt\`, two levels up), this build no
+longer matches the live instance: read it first.
 
 | File | Rows | Columns |
 |---|---|---|
@@ -598,5 +602,11 @@ export function writeKnowledgeFrom(
     throw error;
   }
   prune(root, previous && previous.id !== "legacy" ? [id, previous.id] : [id]);
+  // A fresh build matches the instance it was just read from; the next run re-checks it.
+  try {
+    rmSync(path.join(root, STALE_FILE), RM);
+  } catch {
+    /* an open handle (Windows); the next run rewrites or removes it */
+  }
   return meta;
 }

@@ -109,7 +109,7 @@ test("extract pages until a short page and tolerates optional datasets", async (
     formFields: [],
     async exec(script) {
       posted.push(script);
-      if (script.includes("instance_name")) return { ok: true, result: extracted.info, logs: [] };
+      if (script.includes("glide.sys.default.tz")) return { ok: true, result: extracted.info, logs: [] };
       if (script.includes('"opt_table"')) return { ok: true, result: { missing: true, rows: [] }, logs: [] };
       return { ok: true, result: keysetPage([["a"], ["b"], ["c"]], script), logs: [] };
     },
@@ -129,7 +129,7 @@ test("a failing required dataset stops the extraction", async () => {
   const executor = {
     formFields: [],
     async exec(script) {
-      if (script.includes("instance_name")) return { ok: true, result: extracted.info, logs: [] };
+      if (script.includes("glide.sys.default.tz")) return { ok: true, result: extracted.info, logs: [] };
       return { ok: false, failure: "script", error: { message: "boom" }, logs: [] };
     },
   };
@@ -150,7 +150,7 @@ function executorFor(page, ...infoOverride) {
     formFields: [],
     async exec(script) {
       posted.push(script);
-      if (script.includes("instance_name")) return { ok: true, result: info, logs: [] };
+      if (script.includes("glide.sys.default.tz")) return { ok: true, result: info, logs: [] };
       const { after } = pageRequest(script);
       return { ok: true, result: page(after ? parseInt(after, 16) + 1 : 0, script), logs: [] };
     },
@@ -162,7 +162,7 @@ function fakeInstance(kb, answer = (_file, _start, value) => scriptResult(value)
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
-      if (script.includes("instance_name")) return answer("info", 0, kb.info)(call);
+      if (script.includes("glide.sys.default.tz")) return answer("info", 0, kb.info)(call);
       const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
       const { after } = pageRequest(script);
       const rows = kb.datasets[spec.file];
@@ -223,7 +223,7 @@ test("keyset paging never repeats or skips a row while rows are added and remove
   const executor = {
     formFields: [],
     async exec(script) {
-      if (script.includes("instance_name")) return { ok: true, result: extracted.info, logs: [] };
+      if (script.includes("glide.sys.default.tz")) return { ok: true, result: extracted.info, logs: [] };
       const { after, size } = pageRequest(script);
       const ids = [...table.keys()].sort().filter((id) => id > after).slice(0, size);
       const result = { rows: ids.map((id) => [table.get(id)]), first: ids[0] ?? "", last: ids.at(-1) ?? "" };
@@ -302,7 +302,7 @@ test("discover against an instance that ignores the keyset ends with extract wit
 /** The page scripts a fake instance answered, as "<dataset> <first row index>". */
 const pagesPosted = (instance) =>
   instance.calls
-    .filter((call) => call.key === "POST sys.scripts.do" && !call.body.get("script").includes("instance_name"))
+    .filter((call) => call.key === "POST sys.scripts.do" && !call.body.get("script").includes("glide.sys.default.tz"))
     .map((call) => {
       const { table, after } = pageRequest(call.body.get("script"));
       return `${DATASETS.find((d) => d.table === table).file} ${after ? parseInt(after, 16) + 1 : 0}`;

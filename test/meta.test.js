@@ -166,7 +166,7 @@ test("discover records the info script's answer in meta v2 and reports buildId a
   const instance = fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
-      if (script.includes("instance_name")) return scriptResult({ ...INFO, domainSeparated: false })(call);
+      if (script.includes("glide.sys.default.tz")) return scriptResult({ ...INFO, domainSeparated: false })(call);
       const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
       const rows = extracted.datasets[spec.file];
       return scriptResult(rows ? keysetPage(rows, script) : { missing: true, rows: [] })(call);

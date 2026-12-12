@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { retryFs } from "../../lock.js";
 import { looksLikeInstructions, UNTRUSTED_BANNER, visibleText } from "../../untrusted.js";
-import type { InstanceIdentity } from "../identity.js";
+import type { InstanceIdentity, StaleReason } from "../identity.js";
 import { pagePath, PathRegistry, type Part } from "../paths.js";
 import type { KnowledgeMeta } from "../store.js";
 import { byCodePoint } from "../view.js";
@@ -65,7 +65,8 @@ export interface TagFields {
   host: string;
   build: string;
   release: string;
-  stale: string;
+  /** `no`, a B-312 reason, or `unknown` (a page body: staleness is never rendered into a build). */
+  stale: "no" | "unknown" | StaleReason;
   /** Shown when the profile alias differs from the instance key. */
   profile?: string | undefined;
   /** Shown when the instance came from the default set with `use`. */
@@ -123,8 +124,11 @@ export interface PageContext {
   release: string;
   /** Profile alias, shown in the tag when it differs from the instance key. */
   profile?: string | undefined;
-  /** Staleness is a property of the instance, not of a page (§6.2); unknown until B-312. */
-  stale?: string | undefined;
+  /**
+   * Staleness is a property of the instance, not of a page (§6.2): a build's pages stay
+   * `unknown`, and the CLI's tag (B-312) and STALE.md carry the live value.
+   */
+  stale?: TagFields["stale"] | undefined;
 }
 
 /** The page context of a build, from its meta.json and instance.json. */

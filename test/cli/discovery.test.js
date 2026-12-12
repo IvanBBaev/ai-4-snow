@@ -85,7 +85,7 @@ function pagingInstance(fail = () => false) {
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
-      if (script.includes("instance_name")) return scriptResult(KNOWLEDGE.info)(call);
+      if (script.includes("glide.sys.default.tz")) return scriptResult(KNOWLEDGE.info)(call);
       const { table, after } = pageRequest(script);
       const { file } = DATASETS.find((d) => d.table === table);
       const rows = KNOWLEDGE.datasets[file] ?? [];

@@ -89,7 +89,7 @@ test("every kb output starts with the tag of the instance it describes, whatever
   const { env, builds } = setup();
   await runCli(["use", DEV.profile], { env });
   for (const target of [DEV, PROD]) {
-    const tag = new RegExp(`^\\[ai4snow\\] instance=${target.profile} host=${target.host.replace(/\./g, "\\.")} build=${builds[target.profile]} release=xanadu-patch1 stale=unknown$`);
+    const tag = new RegExp(`^\\[ai4snow\\] instance=${target.profile} host=${target.host.replace(/\./g, "\\.")} build=${builds[target.profile]} release=xanadu-patch1 stale=no$`);
     for (const argv of [...VIEWS, ["kb", "field", "x_acme_wo_order.u_priority"]]) {
       for (const runEnv of [env, { ...env, AI4SNOW_INSTANCE: target === DEV ? PROD.profile : DEV.profile }]) {
         const { exit, stdout } = await runCli([...argv, "-i", target.profile], { env: runEnv });
@@ -103,7 +103,7 @@ test("every kb output starts with the tag of the instance it describes, whatever
       }
     }
     const { json } = await runCli(["kb", "status", "-i", target.profile], { env });
-    assert.deepEqual(json.kb, { instance: target.profile, host: target.host, build_id: builds[target.profile], release: "xanadu-patch1", instanceSource: "flag" });
+    assert.deepEqual(json.kb, { instance: target.profile, host: target.host, build_id: builds[target.profile], release: "xanadu-patch1", instanceSource: "flag", stale: false });
   }
   // Without -i the default (acme-dev) is read, and the tag says so.
   const implicit = await runCli(["kb", "table", "x_acme_wo_order"], { env });
@@ -138,7 +138,7 @@ test("run --kb refuses a build of the other instance before any request", async 
 
     const own = await runCli(["run", script, "-i", target.profile, "--kb", builds[target.profile]], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
     assert.equal(own.exit, 0);
-    assert.deepEqual(own.json.kb, { checked: builds[target.profile], current: true });
+    assert.deepEqual(own.json.kb, { checked: builds[target.profile], current: true, stale: false });
   }
 });
 

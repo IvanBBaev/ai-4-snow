@@ -8,7 +8,7 @@ import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { ConfigError } from "../build/errors.js";
 import { DATASETS } from "../build/knowledge/extract.js";
-import { IDENTITY_FILE, buildIdentity, identityHint, instanceKey, parseIdentity } from "../build/knowledge/identity.js";
+import { IDENTITY_FILE, LIVE_FILE, STALE_FILE, assessStaleness, buildIdentity, identityHint, instanceKey, kbMaxAgeDays, liveRecord, parseIdentity, readLive, recordLive, staleMarkdown } from "../build/knowledge/identity.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, knowledgeDir, readIdentity, readMeta, writeKnowledge } from "../build/knowledge/store.js";
 
 beforeEach(() => {
@@ -204,7 +204,7 @@ function fakeInstance(kb) {
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
-      if (script.includes("instance_name")) return scriptResult(kb.info)(call);
+      if (script.includes("glide.sys.default.tz")) return scriptResult(kb.info)(call);
       const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
       const rows = kb.datasets[spec.file];
       return scriptResult(rows ? keysetPage(rows, script) : { missing: true, rows: [] })(call);
@@ -231,4 +231,68 @@ test("buildIdentity is pure: profiles are de-duplicated in code-point order", ()
   assert.equal(next.created, "2026-01-01T00:00:00.000Z");
   assert.equal(next.host, "acme-dev.service-now.com");
   assert.equal(next.fingerprint.dictionaryCount, 4);
+});
+
+// B-312: staleness of a build against the last live identity marker and its age.
+const DAY = 86_400_000;
+const TAKEN = Date.parse("2026-01-01T00:00:00.000Z");
+const snapshot = { buildId: "20260101T000000Z-abcdef", host: "acme1.service-now.com", discoveredAt: new Date(TAKEN).toISOString(), platformBuild: "glide-a", identity: { instanceName: "acme_dev", instanceId: "id1" } };
+const seen = (extra = {}, at = TAKEN + 1000) => ({ format: 1, at: new Date(at).toISOString(), host: "acme1.service-now.com", build: "glide-a", instanceName: "acme_dev", instanceId: "id1", ...extra });
+const judge = (live, { now = TAKEN + DAY, maxAgeDays = 30, meta = snapshot } = {}) => assessStaleness({ meta, live, now, maxAgeDays });
+
+test("staleness: identity before build before age; a matching or absent marker is fresh", () => {
+  assert.equal(judge(undefined), false);
+  assert.equal(judge(seen()), false);
+  assert.equal(judge(seen({ instanceName: "ACME_DEV" })), false, "instance_name compares case-insensitively");
+  assert.equal(judge(seen({ instanceId: "id2" })).reason, "identity");
+  assert.equal(judge(seen({ instanceName: "acme_prod", instanceId: undefined })).reason, "identity");
+  assert.equal(judge(seen({ build: "glide-b" })).reason, "build");
+  assert.equal(judge(seen({ build: "glide-b", instanceId: "id2" })).reason, "identity");
+  assert.equal(judge(seen({ build: "glide-b" }), { now: TAKEN + 90 * DAY }).reason, "build");
+  assert.equal(judge(seen(), { now: TAKEN + 31 * DAY }).reason, "age");
+  assert.equal(judge(seen(), { now: TAKEN + 31 * DAY, maxAgeDays: 60 }), false);
+});
+
+test("staleness ignores a marker older than the build, from another host, or a value the build does not know", () => {
+  assert.equal(judge(seen({ instanceId: "id2" }, TAKEN - 1000)), false);
+  assert.equal(judge(seen({ instanceId: "id2", host: "acme2.service-now.com" })), false);
+  assert.equal(judge(seen({ instanceId: "id2" }), { meta: { ...snapshot, identity: { instanceName: "acme_dev" } } }), false);
+  assert.equal(judge(seen({ instanceId: "id1" }), { meta: { ...snapshot, host: "acme1" } }), false, "a bare stored host is the same instance");
+});
+
+test("kbMaxAgeDays: a positive number, else 30", () => {
+  assert.equal(kbMaxAgeDays({}), 30);
+  assert.equal(kbMaxAgeDays({ AI4SNOW_KB_MAX_AGE_DAYS: "7" }), 7);
+  for (const bad of ["", "0", "-1", "soon"]) assert.equal(kbMaxAgeDays({ AI4SNOW_KB_MAX_AGE_DAYS: bad }), 30, bad);
+});
+
+test("liveRecord needs an identity in the marker; recordLive keeps the build untouched and STALE.md in step", () => {
+  assert.equal(liveRecord("Acme1.service-now.com", TAKEN, undefined, undefined), undefined);
+  const live = liveRecord("Acme1.service-now.com", TAKEN, "glide-a", { instanceName: "acme_dev", sessionDomain: "d" });
+  assert.deepEqual(live, { format: 1, at: new Date(TAKEN).toISOString(), host: "acme1.service-now.com", build: "glide-a", instanceName: "acme_dev" });
+  writeKnowledge("acme", "acme1.service-now.com", extracted, 1);
+  const build = currentBuild("acme");
+  const files = readdirSync(build.dir).sort();
+  const root = knowledgeDir("acme");
+  const text = staleMarkdown("acme", "acme1", "acme1.service-now.com", build.id, { reason: "build", detail: "the instance runs glide-\u202eb" });
+  assert.match(text, /stale=build/);
+  assert.doesNotMatch(text, /[^\x20-\x7e\n]/, "ASCII only");
+  recordLive(root, live, text);
+  assert.deepEqual(readLive(root), live);
+  assert.equal(readFileSync(path.join(root, STALE_FILE), "utf8"), text);
+  recordLive(root, undefined, undefined);
+  assert.equal(readdirSync(root).includes(STALE_FILE), false);
+  assert.deepEqual(readLive(root), live, "no marker leaves live.json alone");
+  assert.deepEqual(readdirSync(build.dir).sort(), files, "the build stays immutable");
+  writeFileSync(path.join(root, LIVE_FILE), "{bad");
+  assert.equal(readLive(root), undefined);
+});
+
+test("a discover clears STALE.md: a fresh build matches the instance it was read from", () => {
+  writeKnowledge("acme", "acme1.service-now.com", extracted, 1);
+  const root = knowledgeDir("acme");
+  writeFileSync(path.join(root, STALE_FILE), "stale");
+  writeKnowledge("acme", "acme1.service-now.com", extracted, 1);
+  assert.equal(readdirSync(root).includes(STALE_FILE), false);
+  assert.match(readFileSync(path.join(currentBuild("acme").dir, "INDEX.md"), "utf8"), /If `STALE\.md` exists in the instance folder/);
 });

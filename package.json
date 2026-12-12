@@ -32,7 +32,8 @@
     "golden:update": "npm run build && node test/golden/update.mjs",
     "test:live": "npm run build && node --import ./test/live/enable.mjs --test \"test/live/*.test.js\"",
     "prepack": "npm run build",
-    "pack:smoke": "node scripts/pack-smoke.mjs"
+    "pack:smoke": "node scripts/pack-smoke.mjs",
+    "bench": "npm run build --silent && node test/bench/knowledge.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

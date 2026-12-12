@@ -284,7 +284,16 @@ print it with `ai-4-snow guide`.
 npm run check          # typecheck + build + tests
 npm run golden:update  # rewrite test/golden/ after an intended change to a posted script
 npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell
+npm run bench          # knowledge timings on a synthetic snapshot, as JSON (not part of check)
 ```
+
+`npm run bench` generates a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`: 8,000
+tables, 285,000 fields, 100,000 choices, deep task and CMDB hierarchies, `x_acme_*` scopes)
+under the git-ignored `.bench/`, then times `writeKnowledge`, `loadKnowledge`, `kb table` and
+`kb search` in-process and through the CLI, with peak RSS. Options:
+`npm run bench -- --seed 1 --scale 1 --runs 5 --keep`. The budgets of
+[docs/analysis/06 §6](docs/analysis/06-operations-and-quality.md) are reported next to the
+numbers and are not enforced until B-602.
 
 Static guards: every generated server-side script (the wrapper, the discovery scripts) must
 parse as ES5 and match its golden file in `test/golden/`; discovery may query only the

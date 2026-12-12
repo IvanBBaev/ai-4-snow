@@ -395,6 +395,8 @@ ${meta.warnings.length ? `\nWarnings:\n${meta.warnings.map((w) => `- ${w}`).join
 export interface WriteHooks {
   /** Called when the new build is complete in builds/ and not yet published (tests inject crashes here). */
   beforePublish?: (buildId: string) => void;
+  /** Clock for discoveredAt; a fixed one makes the build reproducible (the synthetic snapshot does). */
+  now?: () => Date;
 }
 
 /**
@@ -420,7 +422,7 @@ export function writeKnowledge(
     format: FORMAT_VERSION,
     instance,
     host,
-    discoveredAt: new Date().toISOString(),
+    discoveredAt: (hooks.now?.() ?? new Date()).toISOString(),
     durationMs,
     info: extracted.info,
     counts,

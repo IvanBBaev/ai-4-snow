@@ -1,0 +1,110 @@
+// Knowledge benchmark on the synthetic snapshot (B-309). Not part of `npm run check`.
+//   npm run bench [-- --seed 1 --scale 1 --runs 5 --dir .bench --keep]
+// Prints one JSON document with the timings. The budgets of
+// docs/analysis/06-operations-and-quality.md §6 are recorded next to them and are not
+// enforced until B-602 (SQLite index); the exit code is 0 whatever the numbers are.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const { values } = parseArgs({
+  options: {
+    seed: { type: "string", default: "1" },
+    scale: { type: "string", default: "1" },
+    runs: { type: "string", default: "5" },
+    dir: { type: "string", default: path.join(root, ".bench") },
+    keep: { type: "boolean", default: false },
+  },
+});
+const seed = Number(values.seed);
+const scale = Number(values.scale);
+const runs = Math.max(1, Number(values.runs));
+const instance = "synthetic";
+const home = path.resolve(values.dir, `run-${process.pid}`);
+
+const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300 };
+const TABLES = ["incident", "x_acme_payroll_case_payroll_tax_region_eu_de"];
+const TERMS = ["status", "acme"];
+
+function op(...args) {
+  const child = spawnSync(process.execPath, [path.join(root, "test", "bench", "op.mjs"), home, instance, String(runs), ...args.map(String)], { encoding: "utf8", maxBuffer: 1 << 24 });
+  if (child.status !== 0) throw new Error(`bench op ${args.join(" ")} failed:\n${child.stderr}`);
+  return JSON.parse(child.stdout);
+}
+
+function cli(...args) {
+  const times = [];
+  for (let i = 0; i < runs; i++) {
+    const started = performance.now();
+    const child = spawnSync(process.execPath, [path.join(root, "build", "bin.js"), ...args, "-i", instance], { encoding: "utf8", maxBuffer: 1 << 24, env: { ...process.env, AI4SNOW_HOME: home } });
+    times.push(performance.now() - started);
+    if (child.status !== 0) throw new Error(`ai-4-snow ${args.join(" ")} exited ${child.status}:\n${child.stdout}${child.stderr}`);
+  }
+  return times;
+}
+
+const round = (ms) => Math.round(ms * 10) / 10;
+function stats(times, extra = {}) {
+  const sorted = [...times].sort((a, b) => a - b);
+  return { runs: times.length, medianMs: round(sorted[(sorted.length - 1) >> 1]), minMs: round(sorted[0]), maxMs: round(sorted[sorted.length - 1]), ...extra };
+}
+const budget = (median, budgetMs) => ({ budgetMs, withinBudget: median <= budgetMs });
+
+function dirBytes(dir) {
+  let bytes = 0;
+  for (const name of readdirSync(dir, { recursive: true })) {
+    const stat = statSync(path.join(dir, name));
+    if (stat.isFile()) bytes += stat.size;
+  }
+  return bytes;
+}
+
+mkdirSync(home, { recursive: true });
+try {
+  const results = {};
+  const written = op("write", seed, scale);
+  results.generate = stats(written.generateMs);
+  results.writeKnowledge = stats(written.writeMs, { maxRssMb: written.maxRssMb });
+  const loaded = op("load");
+  results.loadKnowledge = stats(loaded.loadMs, { maxRssMb: loaded.maxRssMb });
+  for (const table of TABLES) {
+    const inProcess = op("table", table);
+    results[`kb table ${table}`] = stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb });
+    const command = stats(cli("kb", "table", table));
+    results[`cli kb table ${table}`] = { ...command, ...budget(command.medianMs, BUDGETS.kbTableMs) };
+  }
+  for (const term of TERMS) {
+    const inProcess = op("search", term);
+    results[`kb search ${term}`] = stats(inProcess.totalMs, { viewMedianMs: stats(inProcess.viewMs).medianMs, chars: inProcess.chars, maxRssMb: inProcess.maxRssMb });
+    const command = stats(cli("kb", "search", term));
+    results[`cli kb search ${term}`] = { ...command, ...budget(command.medianMs, BUDGETS.kbSearchMs) };
+  }
+  const peakRssMb = Math.max(...Object.values(results).map((r) => r.maxRssMb ?? 0));
+  console.log(
+    JSON.stringify(
+      {
+        v: 1,
+        command: "bench",
+        snapshot: { seed, scale, counts: written.counts, bytes: dirBytes(path.join(home, "knowledge", instance)) },
+        env: { node: process.version, platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model ?? "", cpus: os.cpus().length },
+        budgets: { ...BUDGETS, enforced: false, until: "B-602", source: "docs/analysis/06-operations-and-quality.md §6 (with index.db)" },
+        peakRssMb,
+        withinPeakRss: peakRssMb <= BUDGETS.peakRssMb,
+        results,
+        skipped: {
+          "kb find": "not implemented yet (B-310); kb search is measured",
+          "page builds": "no page builder yet (B-601)",
+        },
+        dir: values.keep ? home : undefined,
+      },
+      null,
+      2,
+    ),
+  );
+} finally {
+  if (!values.keep) rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+}

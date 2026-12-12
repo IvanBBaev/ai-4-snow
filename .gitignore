@@ -10,3 +10,6 @@ build/
 # Local fixture-guard deny-list (never committed)
 test/fixtures/.deny-list
 .ai4snow/
+
+# Synthetic snapshots of `npm run bench` and scripts/gen-snapshot.mjs (generated, never committed)
+.bench/

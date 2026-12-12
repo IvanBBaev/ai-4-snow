@@ -484,13 +484,18 @@ ai-4-snow kb table x_app_ticket -i dev    # the table card (≤ 4k tokens): ever
 ai-4-snow kb table x_app_ticket -i dev --part fields   # a part the card names (fields, choices,
                                           # refs-in, children, logic; refs-in-2 for its second file)
 ai-4-snow kb table x_app_ticket -i dev --all           # every field's detail and the full lists at once
-ai-4-snow kb page tables/x_app_ticket.fields -i dev    # one page by its id (tables/<table>[.<part>[-<n>]])
+ai-4-snow kb page tables/x_app_ticket.fields -i dev    # one page by its id (tables/<table>[.<part>[-<n>]],
+                                          # diagrams/…, processes/<table>--<field>)
 ai-4-snow kb page integrations/index -i dev            # inbound REST APIs and outbound REST messages
 ai-4-snow kb path -i dev                  # JSON: root, current build and pages folders (absolute)
 ai-4-snow kb pages build -i dev [--all]   # render the custom tables' pages (x_*, u_*) ahead; --all: every table
 ai-4-snow kb field incident.state -i dev  # one field: owner, type, choices, references
 ai-4-snow kb search "work order" -i dev
 ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the files, tagged, max 50 hits
+ai-4-snow kb erd incident -i dev          # Mermaid: inheritance and references of a table
+ai-4-snow kb erd x_acme_wo -i dev --part 2   # a scope's data model; above 20 tables, cluster 2
+ai-4-snow kb process incident.state -i dev   # state model: states, initial value, stateDiagram-v2
+ai-4-snow kb logic incident -i dev --diagrams  # business rules in execution order (+ flowcharts)
 ```
 
 The card lists every field (own first, then each ancestor) in a dense signature,
@@ -527,6 +532,28 @@ a secret are masked. A full sys_id may replace `<name>--<sys_id12>` (find it wit
 "<name>" --in script_includes`, `flows`, `rest_apis` or `rest_messages`). The knowledge holds no
 script bodies, so methods, callers, REST handlers and flow steps are not on these pages. Long
 lists end with `+N more` and the `kb grep` that lists the rest.
+
+Diagrams are Mermaid, within the size caps of the knowledge design (reviews/08 §4.2), and only
+`kb erd`, `kb process` and `kb logic --diagrams` print them. `kb erd <table>` draws the path to
+the root with the direct children of each table on it (the rest collapse into `+N more`
+nodes), then an erDiagram of the table's reference fields and the fields that reference it.
+`kb erd <scope>` draws the scope's tables; above 20 tables it prints an overview of clusters
+(common custom ancestor, then name) and `--part <n>` draws one cluster (`scope:<name>` when a
+table has the same name). Cardinality is honest: `}o--o|` optional, `}o--||` mandatory, `}o--o{`
+a list or a many-to-many table. Hub tables (`sys_user`, `task`, `cmdb_ci`, …) are stubs and
+`sys_*` fields are not drawn; whatever is over a cap is listed as text below the diagram.
+`kb process <table>[.<field>]` gives the states of a choice field (the choice list of the
+nearest table, so a child's list replaces its parent's) and the initial value a dictionary
+override sets. Transitions come from code, which the knowledge does not hold: the state diagram
+shows the states without arrows. `kb logic <table>` lists the active business rules on the
+table, its ancestors and `global` per operation, in execution order, and flags equal order
+numbers; `--diagrams` adds a flowchart per operation up to 25 rules. Names and labels from the
+instance never become Mermaid syntax: an unusual table name gets a hashed node id, and labels
+keep letters, digits and a few safe punctuation marks, everything else as a Mermaid entity.
+The diagram and state-model pages go through the same page cache as the cards:
+`diagrams/<table>.inheritance`, `diagrams/<table>.table-erd`, `diagrams/<scope>.erd[-<n>]` and
+`processes/<table>--<field>`, readable with `kb page <page_id>`. `kb logic` is a view, not a page
+(the table's `logic` part is the page).
 
 The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
 agents (tagged hits, one instance only, works without an external grep), and `kb status`

@@ -195,7 +195,7 @@ ai-4-snow discover -i <name>     # (re)build the knowledge [--resume]; ask first
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts, stale
 ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]
 ai-4-snow kb table <table> -i <name> [--part <part>[-<n>] | --all]  # = kb page tables/<t>.<part>
-ai-4-snow kb field <table>.<field> -i <name>
+ai-4-snow kb field <table>.<field> | kb logic|process|erd <table> -i <name>  # rule order, states, Mermaid
 ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices] [--max 50]
 ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 ```

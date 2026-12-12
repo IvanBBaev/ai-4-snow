@@ -49,6 +49,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `integrations/index` and `integrations/{inbound|outbound}--<name>--<sys_id12>` (or a full
   sys_id), rendered lazily into the page cache; outbound endpoints show scheme and host only,
   flow triggers name their table and condition, and secret-looking conditions are masked (B-607).
+- Mermaid diagrams within the reviews/08 §4.2 caps: `kb erd <table|scope>` (inheritance with
+  collapsed children, erDiagram with honest cardinality, hub stubs, clusters above 20 tables,
+  dropped edges listed as text), `kb process <table>[.<field>]` (state model from choices and
+  overrides; no arrows without code) and `kb logic <table> [--diagrams]` (business rules in
+  execution order, equal orders flagged). Diagram and state-model pages are cached like the
+  cards and readable with `kb page`; instance names and labels are escaped (B-608).
 - Development: CI matrix on Linux, macOS and Windows (B-101), pack smoke in every supported shell
   (B-103), replay fixtures with a sanitizer and a guard (B-109), static and contract guards
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark

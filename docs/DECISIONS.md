@@ -532,6 +532,36 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-607; KNW-16, reviews/08 §2.4, §3.2, §3.6–§3.8, §8.2, analysis/01 §4 rule 3,
   analysis/07 §1.
 
+### B-608 — Diagram syntax never carries raw instance strings
+- **Status:** in effect
+- **Decision:** a table or field name is a Mermaid node id only when it is a plain lower-case
+  identifier and no Mermaid keyword; any other name gets `H_<12 hex of sha256>` and appears
+  sanitised in the text around the diagram. Labels (choice labels, rule names) keep letters,
+  digits, space and `_.,()/+'-`; every other character becomes a Mermaid entity (`#34;`). ERDs
+  carry names only, never labels (P5). Diagrams are validated with the Mermaid parser, a dev
+  dependency; tests resolve `dompurify` to a pass-through stub, since parsing needs no DOM.
+  The pages `diagrams/<table>.inheritance`, `diagrams/<table>.table-erd`,
+  `diagrams/<scope>.erd[-<n>]` (`-<n>`: cluster n) and `processes/<table>--<field>` go through
+  the B-604 page cache and manifest (template `diagram@1` / `process@1`), rendered per group
+  (a table's two diagrams, a scope's overview and clusters) and read with `kb erd`,
+  `kb process` or `kb page`; `kb logic` stays a view, since the table's `logic` part is the page. Scope ERDs pack clusters to 12 tables (groups of up to 20 stay whole), so the stubs
+  they reference fit within the 20-entity cap.
+- **Reason:** an escaped character cannot close a label, start a statement or leave the fence,
+  whatever the instance holds (§8.4); a hashed id cannot collide with a platform name, which is
+  lower case.
+- **Source:** B-608; KNW-14, reviews/08 §4.2 and §8.4, R-25 (the Mermaid parser as a dev dependency).
+
+### B-608 — State transitions from code
+- **Status:** pending OD-10
+- **Decision:** none on the source. Transitions are not guessed from metadata: without script
+  bodies (`code/`) a state diagram shows the states without arrows (not even the initial one),
+  and `detectTransitions()` returns none. The renderer already takes transitions with a source
+  and a confidence (`high | medium | low`); detecting them from UI action, business rule and
+  flow code (analysis/04 §6.2, A1.4) waits for the OD-10 answer on exporting script bodies.
+- **Reason:** guessed transitions would read as facts; the metadata B-606 stores holds no code.
+- **Source:** B-608; KNW-15, BACKLOG B-608 ("transition detection that needs code is deferred"),
+  analysis/04 §6.2.
+
 ---
 
 ## Open owner decisions

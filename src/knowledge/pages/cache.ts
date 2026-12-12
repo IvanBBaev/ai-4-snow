@@ -7,7 +7,9 @@
 // is best effort: a read-only or pruned build is served uncached.
 //
 // Page ids are the paths below pages/ without `.md`: `tables/<table>` (the card) and
-// `tables/<table>.<part>[-<n>]` (N10). Other page types join with their templates (B-605+).
+// `tables/<table>.<part>[-<n>]` (N10). Diagram and state-model pages (B-608: `diagrams/…`,
+// `processes/<table>--<field>`) are rendered by their modules and cached here with
+// serveRendered(). Other page types join with their templates (B-605+).
 
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -16,7 +18,9 @@ import { pagePath } from "../paths.js";
 import { RowIndex } from "../row-index.js";
 import { readTsv, type Row, type Snapshot } from "../store.js";
 import { ancestry, byCodePoint, loadKnowledge, type Knowledge } from "../view.js";
-import { MANIFEST_FORMAT, PageWriter, pagesDir, PageBudgetError, parsePage, readManifest, storeManifest, type Manifest, type ManifestEntry, type PageContext, type RenderedPage } from "./core.js";
+import { MANIFEST_FORMAT, PageWriter, pagesDir, PageBudgetError, parsePage, readManifest, renderPage, storeManifest, type Manifest, type ManifestEntry, type PageContext, type PageInput, type RenderedPage } from "./core.js";
+import { ERD_TEMPLATE } from "./mermaid-erd.js";
+import { PROCESS_TEMPLATE } from "./process.js";
 import { fileBase, renderTablePages, tableCard, TABLE_PART_TEMPLATE, TABLE_PARTS, TABLE_TEMPLATE, type TablePart } from "./table.js";
 
 /** One build of one instance, and the identity its pages are rendered with. */
@@ -40,7 +44,8 @@ export interface PageRef {
   table?: string;
 }
 
-export const PAGE_ID_FORMS = "tables/<table> or tables/<table>.<part>[-<n>]";
+export const PAGE_ID_FORMS =
+  "tables/<table>, tables/<table>.<part>[-<n>], diagrams/<table>.inheritance, diagrams/<table>.table-erd, diagrams/<scope>.erd[-<n>], processes/<table>--<field>";
 
 const PART_ALTERNATION = TABLE_PARTS.join("|");
 const TABLE_ID = new RegExp(`^tables/([a-z0-9_][a-z0-9._-]*?)(?:\\.(${PART_ALTERNATION})(?:-([1-9][0-9]*))?)?$`);
@@ -85,9 +90,15 @@ function tableOf(id: string): { base: string; part: boolean } | undefined {
   return ref && ref.id === id ? { base: ref.base, part: ref.part !== undefined } : undefined;
 }
 
+/** The templates of the pages other modules render, by page-id folder. */
+const RENDERED_TEMPLATES: ReadonlyArray<[string, string]> = [
+  ["diagrams/", ERD_TEMPLATE],
+  ["processes/", PROCESS_TEMPLATE],
+];
+
 const templateOf = (id: string): string | undefined => {
   const table = tableOf(id);
-  if (!table) return undefined;
+  if (!table) return RENDERED_TEMPLATES.find(([folder]) => id.startsWith(folder))?.[1];
   return table.part ? TABLE_PART_TEMPLATE : TABLE_TEMPLATE;
 };
 
@@ -320,4 +331,48 @@ export function buildPages(source: PageSource, set: "core" | "all"): PagesBuild 
   const after = manifestOf(dir, context.buildId);
   const pages = Object.keys(after?.pages ?? {}).filter((id) => bases.has(tableOf(id)?.base ?? "")).length;
   return { tables: names.length, rendered: fresh.size, cached, pages, oversized };
+}
+
+export type ServedRendered =
+  /** `oversized`: a page of the group is over its hard token cap; the group is served as built and not cached. */
+  | { found: true; id: string; body: string; cached: boolean; oversized?: true }
+  /** The object exists, but its group has no page `id`; `pages` lists the ones it has. */
+  | { found: false; pages: string[] };
+
+/**
+ * A page that another module renders (diagrams, state models): from the cache, else `render()`
+ * gives the inputs of every page of its group, which are rendered, written and recorded in the
+ * manifest together. Undefined when render() finds no such object.
+ */
+export function serveRendered(source: PageSource, id: string, render: () => PageInput[] | undefined): ServedRendered | undefined {
+  const { build, context } = source;
+  const dir = pagesDir(build.dir);
+  const cacheable = build.id !== "legacy";
+  const manifest = cacheable ? manifestOf(dir, context.buildId) : undefined;
+  const hit = cachedBody(dir, manifest, context, id);
+  if (hit !== undefined) return { found: true, id, body: hit, cached: true };
+  const inputs = render();
+  if (!inputs) return undefined;
+  const ids = inputs.map((p) => p.id).sort(byCodePoint);
+  let pages: RenderedPage[];
+  try {
+    pages = inputs.map((input) => renderPage(context, input));
+  } catch (error) {
+    if (!(error instanceof PageBudgetError)) throw error;
+    const body = inputs.find((p) => p.id === id)?.body;
+    return body === undefined ? { found: false, pages: ids } : { found: true, id, body, cached: false, oversized: true };
+  }
+  if (cacheable) {
+    try {
+      const writer = new PageWriter(dir, context.buildId);
+      for (const page of pages) writer.write(page);
+      const fresh = writer.manifest().pages;
+      storeManifest(dir, { format: MANIFEST_FORMAT, build_id: context.buildId, pages: { ...(manifestOf(dir, context.buildId)?.pages ?? {}), ...fresh } });
+    } catch {
+      /* a read-only, full or pruned build: the page is served uncached */
+    }
+  }
+  const page = pages.find((p) => p.id === id);
+  const body = page ? parsePage(page.text)?.body : undefined;
+  return body === undefined ? { found: false, pages: ids } : { found: true, id, body, cached: false };
 }

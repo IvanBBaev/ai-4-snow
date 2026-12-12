@@ -53,10 +53,16 @@ build/knowledge/grep.js
 build/knowledge/identity.js
 build/knowledge/pages/cache.js
 build/knowledge/pages/core.js
+build/knowledge/pages/diagram-views.js
 build/knowledge/pages/flow.js
 build/knowledge/pages/integration.js
+build/knowledge/pages/logic.js
+build/knowledge/pages/mermaid-erd.js
+build/knowledge/pages/mermaid-tree.js
+build/knowledge/pages/mermaid.js
 build/knowledge/pages/object-cache.js
 build/knowledge/pages/objects.js
+build/knowledge/pages/process.js
 build/knowledge/pages/si.js
 build/knowledge/pages/table.js
 build/knowledge/paths.js

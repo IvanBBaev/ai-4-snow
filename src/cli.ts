@@ -43,6 +43,7 @@ import { buildPages, PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePag
 import { serveObjectPage } from "./knowledge/pages/object-cache.js";
 import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objects.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
+import { DIAGRAM_COMMANDS, diagramPage, diagramView, isDiagramPageId } from "./knowledge/pages/diagram-views.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, proxyProblem } from "./http.js";
@@ -136,6 +137,7 @@ const OPTIONS = {
   kind: { type: "string" },
   all: { type: "boolean" },
   part: { type: "string" },
+  diagrams: { type: "boolean" },
   max: { type: "string" },
   before: { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -162,7 +164,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
   all: ["--all", "kb table: every field with its detail and the full lists in one document; kb pages build: every table"],
-  part: ["--part <part>[-<n>]", "kb table, kb page: one part of the card (fields, choices, refs-in, children, logic)"],
+  part: ["--part <part>[-<n>]", "kb table, kb page: one part of the card (fields, choices, refs-in, children, logic); kb erd: a cluster"],
+  diagrams: ["--diagrams", "kb logic: add a flowchart per operation (for people)"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
   max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
@@ -253,7 +256,8 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
                                      code; --part reads a part the card names
   ai-4-snow kb page <page_id> [-i name]
                                      One page by its id, e.g. tables/incident.fields,
-                                     integrations/index (script includes, flows: README)
+                                     integrations/index, diagrams/incident.inheritance,
+                                     processes/incident--state (script includes, flows: README)
   ai-4-snow kb pages build [-i name] [--all]
                                      Render and cache the custom tables' pages (--all: all)
   ai-4-snow kb find "<words>" [-i name]
@@ -261,6 +265,13 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
   ai-4-snow kb field <table>.<field> [-i name]
                                      One field: definition, type, choices, references
   ai-4-snow kb grep <regex> [-i name]  Regex over the knowledge files (--in fields,choices)
+  ai-4-snow kb erd <table|scope> [-i name] [--part <n>]
+                                     Mermaid: inheritance and references of a table, or a
+                                     scope's data model (per cluster above 20 tables)
+  ai-4-snow kb process <table>[.<field>] [-i name]
+                                     State model of a choice field, with a state diagram
+  ai-4-snow kb logic <table> [-i name] [--diagrams]
+                                     Business rules in execution order per operation
   ai-4-snow kb search <term> [-i name]
                                      Tables and fields whose name or label contains <term>
 
@@ -1210,10 +1221,10 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
-    usage: "kb status | kb path | kb find \"<words>\" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]",
+    usage: "kb status | kb path | kb find \"<words>\" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]",
     summary: "Read the local knowledge base",
     maxArgs: 2,
-    options: ["instance", "in", "max", "limit", "kind", "all", "part"],
+    options: ["instance", "in", "max", "limit", "kind", "all", "part", "diagrams"],
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
@@ -1245,8 +1256,8 @@ const COMMANDS: readonly Command[] = [
         });
         return EXIT.ok;
       }
-      const usage = 'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]';
-      const lookup = ["table", "page", "search", "grep", "find", "field"].includes(sub ?? "") && arg;
+      const usage = 'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]';
+      const lookup = ["table", "page", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS].includes(sub ?? "") && arg;
       if (!(lookup || (sub === "path" && !arg) || (sub === "pages" && arg === "build"))) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
       if (stale && stale.reason === "identity") throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
@@ -1288,6 +1299,12 @@ const COMMANDS: readonly Command[] = [
         return EXIT.ok;
       }
       const tag = (): string => tagLine(ctx, name, host, source, build, meta, stale);
+      const diagram = DIAGRAM_COMMANDS.find((c) => c === sub);
+      if (diagram) {
+        const view = diagramView(pageSource, diagram, arg, { part: ctx.values.part, diagrams: ctx.values.diagrams });
+        write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(view))}`);
+        return EXIT.ok;
+      }
       if (sub === "find") {
         const limit = ctx.values.limit === undefined ? 10 : Number(ctx.values.limit);
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError("--limit must be a whole number from 1 to 100");
@@ -1326,6 +1343,11 @@ const COMMANDS: readonly Command[] = [
         }
         if (!view) throw notFound();
         write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(view))}`);
+        return EXIT.ok;
+      }
+      if (sub === "page" && isDiagramPageId(arg)) {
+        if (wanted) throw new UsageError("--part names a part of a table page; a diagram cluster is in its page id (diagrams/<scope>.erd-<n>)");
+        write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(diagramPage(pageSource, arg)))}`);
         return EXIT.ok;
       }
       if (sub === "page") {
@@ -1599,7 +1621,7 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "path", "table", "page", "pages", "search", "grep", "find", "field"], history: ["list", "show", "purge"], agent: ["install", "uninstall", "recipe"] };
+  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "path", "table", "page", "pages", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS], history: ["list", "show", "purge"], agent: ["install", "uninstall", "recipe"] };
   if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = name === "kb" && args[0] === "pages" && args[1] === "build" ? "kb pages build" : `${name} ${args[0]}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);

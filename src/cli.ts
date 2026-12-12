@@ -49,6 +49,8 @@ export interface CliDeps {
   now: () => number;
   env: Env;
   platform: NodeJS.Platform;
+  /** Fires on SIGINT/SIGTERM/SIGHUP: the session logs out and reports failure "interrupted". */
+  signal?: AbortSignal;
 }
 
 export { EXIT };
@@ -250,6 +252,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
   const result = await discover(profile, {
     progress: (line) => stderr.write(`  ${line}\r`),
     fetchImpl: ctx.deps.fetchImpl,
+    ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     home: ctx.home,
   });
   stderr.write("\n");
@@ -337,7 +340,7 @@ const COMMANDS: readonly Command[] = [
       warnNoDiscover(ctx);
       const profile = selectInstance(ctx);
       guardProtected(ctx, profile, "ai-4-snow may sign in to");
-      const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl });
+      const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}) });
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
       print(ctx, { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host });
       return outcome(ctx, result);
@@ -415,7 +418,7 @@ const COMMANDS: readonly Command[] = [
       };
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);
-      const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl });
+      const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}) });
       const output: RunOutput = {
         v: 1,
         command: "run",

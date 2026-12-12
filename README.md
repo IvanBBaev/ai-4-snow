@@ -112,15 +112,26 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 |---|---|
 | 0 | ok |
 | 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1 |
-| 2 | the script did not run, proven before execution (auth, CSRF, network or timeout before the POST); `ran: "no"` |
+| 2 | the script did not run, proven before execution (auth, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
 | 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change |
-| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
+| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
 | 64 | usage, configuration or input error (bad flag, missing, empty or non-UTF-8 script, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
 Every failing exit prints one JSON document on stdout,
 `{"v":1,"command":…,"ok":false,"failure":…,"message":…,"hint":…}` (or the run result
 for exits 1 and 2), and one line on stderr.
+
+## Timeouts and interrupts
+
+Every session ends with a sign-out, also after a timeout or an interrupt; a sign-out that hangs is
+abandoned after 10 s. When `--timeout` expires after the script was sent, ai-4-snow asks the
+instance to cancel the running transaction (`cancel_my_transaction.do`) and reports
+`cancel: "requested"` or `"failed"`; the cancel is never confirmed, so the script may still be
+running. Nothing is retried. Ctrl+C (SIGINT), SIGTERM or SIGHUP signs out within 5 s and prints
+`failure: "interrupted"` with `ran` from the phase (exit 2 before the POST, 4 after it); a second
+Ctrl+C ends the process at once. On Windows, Ctrl+C in a console works the same way; closing the
+window or `taskkill /F` ends the process without a sign-out.
 
 ## Output contract
 

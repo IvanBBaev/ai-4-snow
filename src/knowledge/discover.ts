@@ -20,12 +20,14 @@ export interface DiscoverOptions {
   home?: string;
   /** Dataset specs; tests shrink the page size. */
   datasets?: DatasetSpec[];
+  /** Aborts the scan from outside (SIGINT/SIGTERM/SIGHUP). */
+  signal?: AbortSignal;
 }
 
 export async function discover(profile: InstanceProfile, options: DiscoverOptions = {}): Promise<DiscoverResult> {
-  const { progress = () => undefined, fetchImpl, home, datasets = DATASETS } = options;
+  const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, signal } = options;
   const started = Date.now();
-  const outcome = await withExecutor(profile, { timeoutMs: DISCOVER_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}) }, async (executor) => {
+  const outcome = await withExecutor(profile, { timeoutMs: DISCOVER_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}), ...(signal ? { signal } : {}) }, async (executor) => {
     try {
       return { extracted: await extract(executor, progress, datasets) };
     } catch (error) {

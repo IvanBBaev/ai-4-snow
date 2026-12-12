@@ -29,6 +29,23 @@ if (tooOld) {
   process.stderr.write(`${tooOld.message}\n`);
   process.exitCode = 64;
 } else {
+  // The first SIGINT/SIGTERM/SIGHUP aborts the session: it signs out (5 s at most) and the
+  // normal output reports failure "interrupted". A second signal, or 6 s, ends the process.
+  const interrupt = new AbortController();
+  let interrupts = 0;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    interrupts += 1;
+    if (interrupts > 1) process.exit(signal === "SIGINT" ? 130 : 143);
+    interrupt.abort();
+    setTimeout(() => process.exit(process.exitCode !== undefined ? Number(process.exitCode) : 130), 6_000).unref();
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    try {
+      process.on(signal, onSignal);
+    } catch (ignored) {
+      /* SIGHUP is not supported everywhere */
+    }
+  }
   import("./cli.js").then(({ main }) =>
     main(
       process.argv.slice(2),
@@ -42,7 +59,7 @@ if (tooOld) {
         stdoutIsTTY: isatty(1),
         stderrIsTTY: isatty(2),
       },
-      { fetchImpl: (...args) => fetch(...args), now: Date.now, env: process.env, platform: process.platform },
+      { fetchImpl: (...args) => fetch(...args), now: Date.now, env: process.env, platform: process.platform, signal: interrupt.signal },
     ).then((code) => {
       process.exitCode = code;
     }),

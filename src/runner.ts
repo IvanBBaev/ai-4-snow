@@ -13,7 +13,10 @@ import { UiSession, type FetchLike } from "./session.js";
  * Why a run did not produce a script result. "script" means it ran and failed;
  * "unknown" means the POST was sent and no parseable answer came back.
  */
-export type FailureKind = "auth" | "csrf" | "transport" | "timeout" | "script" | "unknown";
+export type FailureKind = "auth" | "csrf" | "transport" | "timeout" | "script" | "unknown" | "interrupted";
+
+/** Outcome of asking the instance to cancel a transaction that outlived --timeout. */
+export type CancelState = "requested" | "failed";
 
 /** Whether the script ran: proven not, proven yes, or not knowable (POST sent, no result). */
 export type Ran = "no" | "yes" | "unknown";
@@ -38,7 +41,17 @@ export interface ExecOptions {
 export interface SessionOptions {
   timeoutMs?: number;
   fetchImpl?: FetchLike;
+  /** Aborts the session from outside (SIGINT/SIGTERM/SIGHUP): failure "interrupted". */
+  signal?: AbortSignal;
+  /** Deadline of the final logout (default 10 s; 5 s after an interrupt). */
+  logoutTimeoutMs?: number;
+  /** Deadline of the cancel request after a POST timeout (default 15 s). */
+  cancelTimeoutMs?: number;
 }
+
+const LOGOUT_TIMEOUT_MS = 10_000;
+const INTERRUPTED_LOGOUT_TIMEOUT_MS = 5_000;
+const CANCEL_TIMEOUT_MS = 15_000;
 
 export type RunOptions = ExecOptions & SessionOptions;
 
@@ -47,6 +60,8 @@ export interface ExecResult {
   ok: boolean;
   failure?: FailureKind;
   ran: Ran;
+  /** Set when a POST timed out: whether the cancel request reached the instance. Never "confirmed". */
+  cancel?: CancelState;
   message?: string;
   /** The network error code behind a transport/timeout/unknown failure, with a hint. */
   cause?: NetworkCause;
@@ -85,7 +100,7 @@ export interface ScriptExecutor {
 
 export type SessionOutcome<T> =
   | { ok: true; value: T }
-  | { ok: false; failure: FailureKind; message: string; ran: Ran; phase: Phase; cause?: NetworkCause };
+  | { ok: false; failure: FailureKind; message: string; ran: Ran; phase: Phase; cause?: NetworkCause; cancel?: CancelState };
 
 /** Default `--timeout` (R-13): below the 300 s undici header/body limits. */
 export const DEFAULT_TIMEOUT_MS = 110_000;
@@ -181,9 +196,17 @@ export async function withExecutor<T>(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let interrupted = false;
+  const onInterrupt = (): void => {
+    interrupted = true;
+    controller.abort();
+  };
+  if (options.signal?.aborted) onInterrupt();
+  options.signal?.addEventListener("abort", onInterrupt, { once: true });
   const session = new UiSession(profile.baseUrl, controller.signal, options.fetchImpl);
   const tracker: Tracker = { phase: "login" };
   try {
+    if (interrupted) throw new Error("interrupted before the session started");
     const form = await openForm(session, profile, tracker);
     if ("failure" in form) return { ok: false, failure: form.failure, message: form.message, ran: "no", phase: tracker.phase };
     const executor: ScriptExecutor = {
@@ -192,11 +215,25 @@ export async function withExecutor<T>(
     };
     return { ok: true, value: await work(executor) };
   } catch (error) {
-    return { ok: false, ...describeFailure(error, tracker.phase, controller.signal.aborted, timeoutMs) };
+    const failure = interrupted ? describeInterrupt(tracker.phase) : describeFailure(error, tracker.phase, controller.signal.aborted, timeoutMs);
+    // A timed-out POST may still be running: ask the instance to cancel it (never retried).
+    const cancel =
+      failure.failure === "timeout" && tracker.phase === "post" && !interrupted
+        ? await session.cancelTransaction(options.cancelTimeoutMs ?? CANCEL_TIMEOUT_MS)
+        : undefined;
+    return { ok: false, ...failure, ...(cancel ? { cancel } : {}) };
   } finally {
     clearTimeout(timer);
-    if (!controller.signal.aborted) await session.logout();
+    options.signal?.removeEventListener("abort", onInterrupt);
+    const deadline = options.logoutTimeoutMs ?? (interrupted ? INTERRUPTED_LOGOUT_TIMEOUT_MS : LOGOUT_TIMEOUT_MS);
+    await session.logout(deadline);
   }
+}
+
+/** A run stopped by SIGINT/SIGTERM/SIGHUP, classified by the phase it stopped in. */
+export function describeInterrupt(phase: Phase): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
+  const sent = phase === "post";
+  return { failure: "interrupted", ran: sent ? "unknown" : "no", phase, message: `Interrupted during ${phase}; ${sent ? MAY_HAVE_RUN : NOT_RUN}` };
 }
 
 const TIMEOUT_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
@@ -228,7 +265,15 @@ export async function runScript(profile: InstanceProfile, script: string, option
   const outcome = await withExecutor(profile, options, (executor) => executor.exec(script, options));
   const body: ExecResult = outcome.ok
     ? outcome.value
-    : { ok: false, failure: outcome.failure, ran: outcome.ran, message: outcome.message, ...(outcome.cause ? { cause: outcome.cause } : {}), logs: [] };
+    : {
+        ok: false,
+        failure: outcome.failure,
+        ran: outcome.ran,
+        message: outcome.message,
+        ...(outcome.cancel ? { cancel: outcome.cancel } : {}),
+        ...(outcome.cause ? { cause: outcome.cause } : {}),
+        logs: [],
+      };
   return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 

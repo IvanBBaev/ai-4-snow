@@ -34,6 +34,8 @@ export interface RunOutput extends VerboseFields {
   instance: string;
   /** "no": proven not to have run; "yes": it ran; "unknown": sent, no result came back. */
   ran: Ran;
+  /** After a POST timeout: whether the cancel request reached the instance (never "confirmed"). */
+  cancel?: "requested" | "failed";
   /** True when the script returned a value (`result` is then present, possibly null). */
   returned: boolean;
   result?: unknown;
@@ -120,7 +122,7 @@ export type Output = RunOutput | ProbeOutput | DiscoverOutput | InstancesOutput 
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "instance", "status", "ran", "returned", "result", "error",
+  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "instance", "status", "ran", "cancel", "returned", "result", "error",
   "platformError", "logs", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

@@ -127,7 +127,7 @@ test("a network error is a transport failure", async () => {
 
 test("a hung instance is a timeout failure", async () => {
   const fetchImpl = (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))));
-  const result = await runScript(profile, "return 1;", { fetchImpl, timeoutMs: 20 });
+  const result = await runScript(profile, "return 1;", { fetchImpl, timeoutMs: 20, logoutTimeoutMs: 20 });
   assert.equal(result.failure, "timeout");
 });
 
@@ -205,4 +205,55 @@ test("causeCodes walks at most five levels of cause", () => {
   for (let i = 5; i >= 1; i--) error = { code: `L${i}`, cause: error };
   assert.deepEqual(causeCodes(error), ["L1", "L2", "L3", "L4", "L5"]);
   assert.deepEqual(causeCodes(new Error("plain")), []);
+});
+
+// B-007: cleanup after timeouts and interrupts.
+const hangUntilAbort = (call) => new Promise((_resolve, reject) => call.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+
+test("a hung POST: timeout, cancel request with the session cookie, then logout", async () => {
+  const instance = fakeFetch(scriptsBackground(hangUntilAbort, { "GET cancel_my_transaction.do": { body: "" } }));
+  const result = await runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, timeoutMs: 30 });
+  assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET cancel_my_transaction.do", "GET logout.do"]);
+  assert.equal(instance.calls[3].cookie, "JSESSIONID=abc");
+  assert.deepEqual([result.failure, result.ran, result.cancel], ["timeout", "unknown", "requested"]);
+});
+
+test("a cancel request that fails is reported as failed; nothing is retried", async () => {
+  const instance = fakeFetch(scriptsBackground(hangUntilAbort, { "GET cancel_my_transaction.do": { status: 500, body: "" } }));
+  const result = await runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, timeoutMs: 30 });
+  assert.equal(result.cancel, "failed");
+  assert.equal(instance.calls.filter((c) => c.key === "POST sys.scripts.do").length, 1);
+});
+
+test("a timeout before the POST still logs out and sends no cancel", async () => {
+  const instance = fakeFetch(scriptsBackground(scriptResult(1), { "GET sys.scripts.do": hangUntilAbort }));
+  const result = await runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, timeoutMs: 30 });
+  assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "GET logout.do"]);
+  assert.equal(result.cancel, undefined);
+});
+
+test("a hung logout delays the result by at most the logout deadline", async () => {
+  const forever = () => new Promise(() => {});
+  const instance = fakeFetch(scriptsBackground(scriptResult(1), { "GET logout.do": forever }));
+  const started = Date.now();
+  const result = await runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, logoutTimeoutMs: 50 });
+  assert.equal(result.ok, true);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+});
+
+test("an external interrupt: failure interrupted, ran by phase, logout, no cancel", async () => {
+  for (const [key, ran] of [["POST sys.scripts.do", "unknown"], ["GET sys.scripts.do", "no"]]) {
+    const interrupt = new AbortController();
+    const instance = fakeFetch(scriptsBackground(scriptResult(1), {
+      [key]: (call) => {
+        setTimeout(() => interrupt.abort(), 10);
+        return hangUntilAbort(call);
+      },
+      "GET cancel_my_transaction.do": { body: "" },
+    }));
+    const result = await runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, signal: interrupt.signal });
+    assert.deepEqual([result.failure, result.ran], ["interrupted", ran], key);
+    assert.equal(instance.log().at(-1), "GET logout.do");
+    assert.ok(!instance.log().includes("GET cancel_my_transaction.do"));
+  }
 });

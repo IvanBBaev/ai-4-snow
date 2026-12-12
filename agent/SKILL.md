@@ -119,9 +119,9 @@ One compact JSON line (`--pretty` to indent; `--verbose` adds `host`, `scope`,
 |---|---|---|
 | 0 | — | Script ran; `result` / `logs` hold the answer |
 | 1 | `script` | Script ran and threw (`error`) or did not compile (`platformError`) — fix and retry |
-| 2 | `auth` / `csrf` / `transport` / `timeout` | `ran: "no"` — the script did not run (failed before execution) — report, do not retry blindly |
+| 2 | `auth` / `csrf` / `transport` / `timeout` / `interrupted` | `ran: "no"` — the script did not run (failed before execution) — report, do not retry blindly |
 | 3 | `protected` | Not sent — ask the user in chat (`needsUserConfirmation: true`); never add flags on your own |
-| 4 | `unknown` / `timeout` | `ran: "unknown"` — the script was sent and no result came back; it may have run partially |
+| 4 | `unknown` / `timeout` / `interrupted` | `ran: "unknown"` — the script was sent and no result came back; it may have run partially |
 | 64 | `usage` / `input` / `config` / `knowledge` | Usage, input or configuration problem — fix the command, `message`/`hint` say how |
 | 70 | `internal` | A bug in ai-4-snow — report it, do not retry |
 
@@ -131,4 +131,5 @@ proxy). Report the `hint` to the user; retrying does not fix it.
 Every `run` output says whether the script ran: `ran` is `"yes"`, `"no"` or `"unknown"`.
 **On `ran: "unknown"` never re-run a write; check its effects first** (query the records it
 would have changed). A background script has no transaction: writes before the failure stay
-committed. Use `--timeout 90` (default 110, maximum 290 seconds).
+committed. After a timeout, `cancel: "requested"` only means ai-4-snow asked the instance to
+stop the script — it may still be running. Use `--timeout 90` (default 110, maximum 290 seconds).

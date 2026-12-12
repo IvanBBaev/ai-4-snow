@@ -21,7 +21,8 @@
         "timeout",
         "script",
         "extract",
-        "unknown"
+        "unknown",
+        "interrupted"
       ]
     },
     "message": {

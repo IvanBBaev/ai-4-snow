@@ -20,7 +20,8 @@ export class UiSession {
     private readonly fetchImpl: FetchLike = fetch,
   ) {}
 
-  async send(method: "GET" | "POST", page: string, form?: Record<string, string>): Promise<PageResponse> {
+  /** Sends one request; `signal` overrides the session's own (cancel and logout use a fresh one). */
+  async send(method: "GET" | "POST", page: string, form?: Record<string, string>, signal: AbortSignal = this.signal): Promise<PageResponse> {
     const headers: Record<string, string> = {
       Accept: "text/html,application/xhtml+xml,text/plain",
       "User-Agent": "ai-4-snow",
@@ -28,7 +29,7 @@ export class UiSession {
     if (this.cookies.size > 0) {
       headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     }
-    const init: RequestInit = { method, headers, redirect: "manual", signal: this.signal };
+    const init: RequestInit = { method, headers, redirect: "manual", signal };
     if (form) {
       headers["Content-Type"] = "application/x-www-form-urlencoded";
       init.body = new URLSearchParams(form).toString();
@@ -55,7 +56,33 @@ export class UiSession {
     });
   }
 
-  async logout(): Promise<void> {
-    await this.send("GET", "logout.do").catch(() => undefined);
+  /**
+   * Best-effort sign-out with its own deadline, also after the session's signal fired.
+   * Errors are ignored, and a request that ignores its signal is abandoned at the deadline.
+   */
+  async logout(deadlineMs: number): Promise<void> {
+    await bounded(this.send("GET", "logout.do", undefined, AbortSignal.timeout(deadlineMs)), deadlineMs);
+  }
+
+  /**
+   * Asks the instance to cancel this session's running transaction (the page the platform's
+   * "transaction in progress" screen uses). Unverified endpoint: B-219 confirms it.
+   */
+  async cancelTransaction(deadlineMs: number): Promise<"requested" | "failed"> {
+    const answer = await bounded(this.send("GET", "cancel_my_transaction.do", undefined, AbortSignal.timeout(deadlineMs)), deadlineMs);
+    return answer && answer.status < 400 ? "requested" : "failed";
+  }
+}
+
+/** Resolves with the request's answer, or undefined on error or once the deadline passes. */
+async function bounded<T>(request: Promise<T>, deadlineMs: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), deadlineMs);
+  });
+  try {
+    return await Promise.race([request.catch(() => undefined), deadline]);
+  } finally {
+    clearTimeout(timer);
   }
 }

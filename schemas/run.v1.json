@@ -21,7 +21,8 @@
         "timeout",
         "script",
         "extract",
-        "unknown"
+        "unknown",
+        "interrupted"
       ]
     },
     "message": {
@@ -40,6 +41,13 @@
         "unknown"
       ],
       "description": "no: proven not to have run; yes: it ran; unknown: the POST was sent and no result came back."
+    },
+    "cancel": {
+      "enum": [
+        "requested",
+        "failed"
+      ],
+      "description": "After a POST timeout: whether the request to cancel the running transaction reached the instance. Never confirmed."
     },
     "returned": {
       "type": "boolean",

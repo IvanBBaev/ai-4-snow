@@ -33,7 +33,8 @@ Nothing here reaches a ServiceNow instance or invokes an AI agent. Real agent ru
 `ai-4-snow` on POSIX, `ai-4-snow.cmd` on Windows), which:
 
 1. runs the real CLI (`build/bin.js`, or `$AI4SNOW_EVAL_CLI`) with the same node, argv, cwd and
-   environment, preloading `mocks/preload.mjs` so `fetch` answers from the mocks;
+   environment, preloading `mocks/preload.mjs` so `fetch` answers from the mocks (with
+   `AI4SNOW_TRANSPORT=fetch`, so the CLI uses that `fetch` instead of its own HTTPS transport);
 2. passes stdin (teed and hashed on the way), stdout, stderr and the exit code through;
 3. appends one `call` event to `$AI4SNOW_EVAL_LOG` when the CLI exits.
 

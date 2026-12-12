@@ -49,7 +49,8 @@ const preload = env.AI4SNOW_EVAL_MOCK ? ["--import", pathToFileURL(path.join(her
 const stdinIsTTY = Boolean(process.stdin.isTTY);
 const started = Date.now();
 const child = spawn(process.execPath, [...preload, cli, ...argv], {
-  env: { ...env, AI4SNOW_EVAL_CALL: id },
+  // With mocks, the CLI must use the global fetch the preload replaces, not its own transport (B-105).
+  env: { ...env, AI4SNOW_EVAL_CALL: id, ...(env.AI4SNOW_EVAL_MOCK ? { AI4SNOW_TRANSPORT: "fetch" } : {}) },
   stdio: [stdinIsTTY ? "inherit" : "pipe", "pipe", "inherit"],
 });
 

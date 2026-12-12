@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-14` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-18` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
 - **Status values:**
@@ -129,7 +129,7 @@ wins.
 - **Source:** CORE §1, P7, KNW L2, ARCH-20.
 
 ### R-12 — History stores metadata, not results, by default
-- **Status:** accepted (lead)
+- **Status:** superseded by OD-15
 - **Decision:** default: script + metadata + `resultSha256`/`resultShape`. Values only with
   `AI4SNOW_HISTORY_RESULTS=on`, secret-redacted, never on protected profiles. Retention 30 days;
   a write-ahead intent line.
@@ -205,7 +205,8 @@ wins.
 - **Source:** ARCH-21, SAN §3.3.
 
 ### R-23 — Analyzer open questions
-- **Status:** accepted (lead), except the protected-profile parts, which are pending OD-11
+- **Status:** accepted (lead), except the protected-profile parts, which are pending OD-11;
+  KB-STALE at 30 days superseded by OD-16
 - **Decision:** X tier on protected profiles: refused until OD-11. PII redaction default:
   OD-11. `--force` exists, limited per SAN §7.3. Inline suppression is allowed for non-safety
   rules, with a mandatory reason. KB-STALE at 30 days.
@@ -384,7 +385,7 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-216; SAN-19, reviews/07 §4.5, §7.5, SEC-R-17.
 
 ### B-312 — Staleness reasons and where the live marker lives
-- **Status:** in effect
+- **Status:** in effect; the `age` reason amended by OD-16
 - **Decision:** the stale reasons are the reviews/08 §6.2 names, most severe first: `identity`
   (the backlog's `clone-or-reset`: `instance_name` or `instance_id` changed), `build` (the
   backlog's `build-changed`: `glide.buildtag` changed), `schema` (reserved: the dictionary
@@ -657,6 +658,60 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   keeps rendering only the table pages it carries forward (B-802); `kb page` renders the entry
   pages on first use.
 - **Source:** B-605; KNW-10, reviews/08 §3.3, §3.5, §3.9, §3.10, §7.2, §7.3; B-308, B-602, B-604, B-802.
+
+---
+
+## Owner decisions
+
+Decided by Ivan. Each entry names what it supersedes and what it affects; where an item's spec
+or an earlier entry disagrees, the entry here wins.
+
+### OD-15 — The history is a journal that keeps everything
+- **Status:** decided (owner), 2026-12-12. Which result values are kept, and for which
+  instances, follows from the iteration-1 decision panel.
+- **Decision:** the local history keeps every entry until a person changes or purges it: no
+  automatic expiry by age or size. It is a journal for developers, not a tamper-evident audit
+  log, and people may edit it. Hash chains and an audit export are not built.
+- **Reason:** developers use the history to see what ran and what came back, and to reuse an
+  earlier answer instead of running the script again.
+- **Supersedes:** R-12 (30-day retention, values only with an environment switch) and the
+  90-day / 50 MB pruning of B-211.
+- **Affects:** `src/history.ts`, README, SECURITY.md, threat model (Repudiation row).
+
+### OD-16 — Local data stays valid until it contradicts the instance
+- **Status:** decided (owner), 2026-12-12. The freshness-check details follow from the
+  iteration-1 decision panel.
+- **Decision:** knowledge and other local data stay in use as long as they do not contradict
+  the instance's latest state. Age alone never makes knowledge stale. Agents use the latest
+  state without fetching the same information twice: the CLI detects changes cheaply and
+  refreshes only what changed.
+- **Reason:** stale data leads to wrong code; re-fetching unchanged data wastes tokens and
+  instance load.
+- **Supersedes:** KB-STALE at 30 days in R-23, and the `age` stale reason of B-312 (age becomes
+  information only). An occasional freshness check amends R-11.
+- **Affects:** `src/knowledge/identity.ts`, B-802 follow-up (changes that `sys_updated_on`
+  misses), `agent/SKILL.md`.
+
+### OD-17 — ai-4-snow is for developers: knowledge carries full information
+- **Status:** decided (owner), 2026-12-12. Which code is fetched by default follows from the
+  iteration-1 decision panel.
+- **Decision:** the primary user is the developer. Local knowledge carries what a developer
+  needs to build software: complete metadata (conditions, qualifiers, endpoints) and code.
+  Secrets stay out: `password2` and encrypted values are never read, and secret-like values are
+  masked. OD-10 covers exporting or committing knowledge, not local storage.
+- **Reason:** truncated conditions and missing code make agents write wrong code or probe the
+  instance repeatedly.
+- **Supersedes:** "metadata only, never code bodies" (SECURITY.md data table, B-606 note,
+  reviews/08 §8.1–8.2) and the 500-character truncation in `src/knowledge/extract.ts`.
+- **Affects:** `src/knowledge/extract.ts`, pages, `agent/SKILL.md` (B-401 follow-up),
+  SECURITY.md, README.
+
+### OD-18 — Phase 6 is re-scoped from analysis
+- **Status:** decided (owner), 2026-12-12; analysis in progress.
+- **Decision:** Phase 6 (instance analysis) is analysed for what, how and how much to improve,
+  and OD-13 is answered from that analysis. Until then W7 stays blocked by OD-13.
+- **Reason:** the designed scope is 3–5 times the cost of a developer-focused scope.
+- **Affects:** W7, DESIGN-INSTANCE-ANALYSIS.md, analysis/01–07.
 
 ---
 

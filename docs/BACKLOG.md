@@ -16,8 +16,9 @@ specification of each item.
   `main`, run the gate, fast-forward merge into `main`, `git push`, then `git worktree remove`
   and `git branch -d`, in the same session.
 - **Read little.** Read this item, the "Context to read" sections it names, and
-  [00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions) (lead
-  resolutions R-xx, binding everywhere). Do not read whole review files.
+  [DECISIONS.md](DECISIONS.md) (lead resolutions R-xx, owner decisions OD-xx and item outcomes,
+  binding everywhere; where an item's spec disagrees with it, DECISIONS.md wins). Do not read
+  whole review files.
 - **Gate:** `npm run check` must be green. Once B-101 lands, the CI matrix must be green too.
   - Put each test in the lowest tier that can express it.
   - Add a CLI contract test (`test/cli/`) whenever the stdout/exit contract changes.

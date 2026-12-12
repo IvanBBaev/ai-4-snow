@@ -47,6 +47,8 @@ How the table works:
   [DECISIONS.md](DECISIONS.md) (B-113).
 - Finished items become `done <sha>`.
 - Workflow rules: [BACKLOG.md → How to work this backlog](BACKLOG.md#how-to-work-this-backlog).
+- Read [DECISIONS.md](DECISIONS.md) before claiming: it wins over item specs. OD-15…OD-18
+  (2026-12-12) change the history, staleness and knowledge rules; follow-up items will follow.
 
 | ID | Item | Wave | Depends on | Status | Spec |
 |---|---|---|---|---|---|
@@ -64,6 +66,10 @@ How the table works:
 | OD-12 | Credential store mechanism | OD | B-112 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-13 | Phase 6 (instance analysis) scope | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-14 | Supported agents for 1.0 and eval budget | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-15 | History is a journal that keeps everything | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-15--the-history-is-a-journal-that-keeps-everything) |
+| OD-16 | Local data stays valid until it contradicts the instance | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-16--local-data-stays-valid-until-it-contradicts-the-instance) |
+| OD-17 | For developers: knowledge carries full information | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-17--ai-4-snow-is-for-developers-knowledge-carries-full-information) |
+| OD-18 | Phase 6 is re-scoped from analysis | OD | — | done 2026-12-12 | [decision](DECISIONS.md#od-18--phase-6-is-re-scoped-from-analysis) |
 | B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | done eda25b7 | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
 | B-002 | Exit-code contract and JSON error envelope | W0 | B-001 | done 1f24acb | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | B-002 | done c620c43 | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |

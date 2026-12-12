@@ -149,7 +149,7 @@ How the table works:
 | B-409 | Run the eval matrix | W4 | OD-14, B-408, B-401 | blocked-owner | [spec](BACKLOG.md#b-409--run-the-eval-matrix) |
 | B-501 | Package metadata, LICENSE, NOTICE | W5 | OD-02, OD-03, B-103 | todo | [spec](BACKLOG.md#b-501--package-metadata-license-notice) |
 | B-502 | README rewrite, comparison and product section | W5 | OD-01, B-210, B-108, B-401 | todo | [spec](BACKLOG.md#b-502--readme-rewrite-comparison-and-product-section) |
-| B-503 | Contributor and release docs | W5 | B-101 | todo | [spec](BACKLOG.md#b-503--contributor-and-release-docs) |
+| B-503 | Contributor and release docs | W5 | B-101 | done 02ec355 | [spec](BACKLOG.md#b-503--contributor-and-release-docs) |
 | B-504 | Sanitize docs and add an identifier gate | W5 | OD-04 | todo | [spec](BACKLOG.md#b-504--sanitize-docs-and-add-an-identifier-gate) |
 | B-505 | Fresh-history publication | W5 | OD-04, OD-02, B-504 | blocked-owner | [spec](BACKLOG.md#b-505--fresh-history-publication) |
 | B-506 | Release workflow | W5 | OD-02, OD-03, B-103 | todo | [spec](BACKLOG.md#b-506--release-workflow) |

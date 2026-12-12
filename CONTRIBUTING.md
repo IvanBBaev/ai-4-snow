@@ -71,6 +71,7 @@ and import the compiled modules from `build/`.
 | Unit | `test/*.test.js`, `test/analyzer/` | One module at a time, offline. |
 | CLI contract | `test/cli/` | The whole CLI in-process through `main()` (`test/support/cli.mjs`): fake fetch, fake stdin and clock, a fresh `AI4SNOW_HOME`, and every JSON document checked against `schemas/`. Add a test here whenever the stdout or exit-code contract changes. |
 | Replay | `test/replay.test.js`, `test/fixtures/` | Recorded or synthetic instance answers replayed offline by `test/support/replay.mjs`. |
+| Fake instance | `test/fake-glide.test.js`, `eval/fake-glide/` | Scripts run for real against a fake Glide runtime (ES5 `vm`, `gs`, GlideRecord, GlideAggregate over seeded tables; writes recorded). Answers `POST sys.scripts.do` for fake fetch: [eval/fake-glide/README.md](eval/fake-glide/README.md). |
 | Golden | `test/golden/` | Every server-side script the CLI posts must match its golden file byte for byte and parse as ES5. Update with `npm run golden:update`. |
 | Static guards | `test/es5.test.js`, `test/canary.test.js`, `test/dataset-allowlist.test.js`, `test/repo-hygiene.test.js`, … | ES5 only on the instance, the password never leaks to any output, discovery reads only allow-listed tables, pinned actions, LF endings, the Node floor. |
 | Package | `test/pack.test.js`, `test/pack-files.txt` | The `npm pack` file list must equal `test/pack-files.txt` exactly. Update that list in the same commit as any change to `package.json` `files` or to the set of source files. |

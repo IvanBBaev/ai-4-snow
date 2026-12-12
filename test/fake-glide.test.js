@@ -1,0 +1,278 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseOutput, wrapScript } from "../build/protocol.js";
+import { createRuntime, DEFAULT_SEED_FILE, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
+import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
+import { fakeFetch, scriptsBackground } from "./support/fake-fetch.mjs";
+import { scanFile } from "./support/fixture-guard.mjs";
+import { tempDir } from "./support/tmp.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const NONCE = "00112233445566778899aabbccddeeff";
+
+// One runtime for the read-only cases: the default seed takes a few tens of ms to build.
+const shared = createRuntime();
+
+/** Runs `body` wrapped exactly as the CLI posts it, and reads the output as the CLI does. */
+function evaluate(body, runtime = shared) {
+  const run = runtime.run(wrapScript(body, NONCE));
+  return { ...parseOutput(run.output, NONCE), run };
+}
+
+function result(body, runtime) {
+  const out = evaluate(body, runtime);
+  assert.equal(out.error, undefined, JSON.stringify(out.error ?? out.run.compileError));
+  assert.equal(out.run.compileError, undefined, JSON.stringify(out.run.compileError));
+  return out.result;
+}
+
+/** A dev instance answered by `runtime`, and a script file. */
+function instance(runtime, script = "return 1;") {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const file = path.join(tempDir("ai4snow-fake-glide-"), "query.js");
+  writeFileSync(file, script);
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+  return { env, file, fake, cli: (argv) => runCli(argv, { env, fetchImpl: fake.fetchImpl }) };
+}
+
+const skillExamples = () => [...readFileSync(path.join(root, "agent", "SKILL.md"), "utf8").matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+
+test("every SKILL.md script example runs through the CLI against the fake runtime", async () => {
+  const examples = skillExamples();
+  assert.ok(examples.length > 0);
+  for (const example of examples) {
+    const { cli, file } = instance(createRuntime(), example);
+    const { exit, json } = await cli(["run", file, "-i", "dev"]);
+    assert.equal(exit, 0, JSON.stringify(json));
+    assert.equal(json.returned, true);
+    assert.notEqual(json.result, null);
+  }
+});
+
+test("the SKILL.md GlideAggregate example returns the seeded active incidents by priority", async () => {
+  const runtime = createRuntime();
+  const expected = {};
+  for (const row of runtime.rows("incident").filter((r) => r.active === "true")) expected[row.priority] = (expected[row.priority] ?? 0) + 1;
+  const example = skillExamples().find((script) => script.includes("GlideAggregate"));
+  const { cli, file, fake } = instance(runtime, example);
+  const { exit, json } = await cli(["run", file, "-i", "dev"]);
+  assert.equal(exit, 0);
+  assert.deepEqual(json.result, expected);
+  assert.deepEqual(json.result, { 1: 3, 3: 3, 4: 1 });
+  assert.deepEqual(fake.log(), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"]);
+  assert.deepEqual(runtime.writes, []);
+});
+
+test("the wrapper's build and capture context come from the fake instance", async () => {
+  const { cli, file } = instance(createRuntime(), "gs.print('hello'); return 1;");
+  const { json } = await cli(["run", file, "-i", "dev", "--verbose"]);
+  assert.deepEqual(json.logs, ["hello"]);
+  assert.equal(json.result, 1);
+  const parsed = evaluate("return 1;");
+  assert.equal(parsed.build, "glide-fake-01-02-2026__patch0-fake");
+  assert.deepEqual(parsed.capture?.application, { sysId: "global", name: "Global" });
+  assert.equal(parsed.capture?.updateSet?.name, "Default");
+});
+
+test("a write through the CLI is recorded with its run, and a later read sees it", async () => {
+  const runtime = createRuntime();
+  const write = [
+    "var gr = new GlideRecord('incident');",
+    "if (!gr.get('number', 'INC0010001')) return 'missing';",
+    "gr.short_description = 'X';",
+    "gr.update();",
+    "return gr.getUniqueValue();",
+  ].join("\n");
+  const { cli, file } = instance(runtime, write);
+  const { exit, json } = await cli(["run", file, "-i", "dev", "--rollback"]);
+  assert.equal(exit, 0, JSON.stringify(json));
+  assert.deepEqual(runtime.writes, [
+    { run: 1, op: "update", table: "incident", sysId: json.result, changes: { short_description: { from: "Email client crashes on start", to: "X" } }, workflow: true },
+  ]);
+  assert.equal(result("var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); return gr.getValue('short_description');", runtime), "X");
+  assert.equal(runtime.writes.length, 1, "a read records no write");
+});
+
+test("inserts, deletes, bulk writes, properties and events are recorded", () => {
+  const runtime = createRuntime();
+  const out = result(
+    [
+      "var n = new GlideRecord('x_test_order');",
+      "n.initialize();",
+      "n.setValue('item', 'Mouse');",
+      "n.customer = gs.getUserID();",
+      "var id = n.insert();",
+      "var bulk = new GlideRecord('x_acme_fsm_job');",
+      "bulk.addQuery('state', 'open');",
+      "bulk.setValue('state', 'closed');",
+      "bulk.setWorkflow(false);",
+      "bulk.updateMultiple();",
+      "var d = new GlideRecord('x_test_order');",
+      "d.get('number', 'ORD0001002');",
+      "d.deleteRecord();",
+      "gs.setProperty('x_acme.flag', 'on');",
+      "gs.eventQueue('x_acme.done', n, '1', '');",
+      "return { id: id, number: n.getValue('number') };",
+    ].join("\n"),
+    runtime,
+  );
+  assert.equal(out.number, "ORD0001004");
+  const ops = runtime.writes.map((w) => `${w.op} ${w.table ?? w.name}${w.multiple ? " (multiple)" : ""}${w.workflow === false ? " (no workflow)" : ""}`);
+  assert.deepEqual(ops, [
+    "insert x_test_order",
+    "update x_acme_fsm_job (multiple) (no workflow)",
+    "update x_acme_fsm_job (multiple) (no workflow)",
+    "update x_acme_fsm_job (multiple) (no workflow)",
+    "delete x_test_order",
+    "setProperty x_acme.flag",
+    "event x_test_order",
+  ]);
+  assert.equal(runtime.writes[0].sysId, out.id);
+  assert.equal(runtime.writes[0].values.item, "Mouse");
+  assert.ok(runtime.writes.every((w) => w.run === 1));
+  assert.deepEqual(runtime.writes[5], { run: 1, op: "setProperty", name: "x_acme.flag", from: null, to: "on" });
+  assert.equal(runtime.rows("x_acme_fsm_job").filter((r) => r.state === "open").length, 0);
+  assert.equal(runtime.property("x_acme.flag"), "on");
+});
+
+test("the platform's Glide semantics the eval tasks rely on", () => {
+  const got = result(
+    [
+      "var gr = new GlideRecord('incident');",
+      "gr.get('number', 'INC0010001');",
+      "var resolved = [];",
+      "var r = new GlideRecord('incident');",
+      "r.addQuery('state', 6);",
+      "r.orderBy('number');",
+      "r.query();",
+      "while (r.next()) resolved.push(r.getValue('number'));",
+      "return {",
+      "  strictTrap: gr.state === '2',",
+      "  loose: gr.state == 2,",
+      "  value: gr.getValue('state'),",
+      "  stateLabel: gr.getDisplayValue('state'),",
+      "  caller: gr.getDisplayValue('caller_id'),",
+      "  dotWalk: String(gr.caller_id.user_name),",
+      "  getValueDotWalk: gr.getValue('caller_id.email'),",
+      "  emptyIsNull: gr.getValue('description'),",
+      "  resolved: resolved,",
+      "  task: new GlideRecord('task').isValid(),",
+      "  bogus: new GlideRecord('x_nope').isValid()",
+      "};",
+    ].join("\n"),
+  );
+  assert.deepEqual(got, {
+    strictTrap: false,
+    loose: true,
+    value: "2",
+    stateLabel: "In Progress",
+    caller: "Abel Tuter",
+    dotWalk: "abel.tuter",
+    getValueDotWalk: "abel.tuter@example.com",
+    emptyIsNull: null,
+    resolved: ["INC0010007", "INC0010008", "INC0010009"],
+    task: true,
+    bogus: false,
+  });
+});
+
+test("encoded queries, OR conditions, windows and aggregates", () => {
+  const count = (query, table = "incident") => result(`var gr = new GlideRecord('${table}'); gr.addEncodedQuery('${query}'); gr.query(); return gr.getRowCount();`);
+  assert.equal(count("active=true^priority=1"), 3);
+  assert.equal(count("priority=1^ORpriority=2"), 6);
+  assert.equal(count("priority=1^NQcategory=inquiry"), 6);
+  assert.equal(count("priorityIN1,2^active=false"), 3);
+  assert.equal(count("short_descriptionLIKEvpn"), 2);
+  assert.equal(count("assigned_toISEMPTY"), 9);
+  assert.equal(count("caller_id.user_name=maria.ivanova"), 2);
+  assert.equal(count("active=1^priority<=2"), 3);
+  assert.equal(count("user_nameSTARTSWITHsvc", "sys_user"), 3);
+  assert.equal(count("state=open", "x_acme_fsm_job"), 3);
+  assert.equal(count("active=true^priority=1", "task"), 3, "a parent table query includes its children");
+  assert.equal(
+    result("var c = new GlideRecord('incident'); var q = c.addQuery('priority', 1); q.addOrCondition('priority', 5); c.query(); return c.getRowCount();"),
+    5,
+  );
+  assert.deepEqual(
+    result("var w = new GlideRecord('sys_user'); w.orderBy('user_name'); w.chooseWindow(1, 3); w.query(); var o = []; while (w.next()) o.push(w.getValue('user_name')); return o;"),
+    ["admin", "beth.anglin"],
+  );
+  assert.deepEqual(
+    result(
+      "var ga = new GlideAggregate('incident'); ga.addAggregate('COUNT'); ga.addAggregate('MAX', 'priority'); ga.groupBy('category'); ga.query(); var o = {}; while (ga.next()) o[ga.getValue('category')] = [ga.getAggregate('COUNT'), ga.getAggregate('MAX', 'priority'), ga.getDisplayValue('category')]; return o;",
+    ),
+    { database: ["1", "1", "Database"], hardware: ["3", "3", "Hardware"], inquiry: ["2", "5", "Inquiry / Help"], network: ["4", "3", "Network"], software: ["2", "4", "Software"] },
+  );
+  assert.equal(result("var ga = new GlideAggregate('incident'); ga.addQuery('priority', 9); ga.addAggregate('COUNT'); ga.query(); return ga.next() ? ga.getAggregate('COUNT') : 'none';"), "0");
+});
+
+test("a condition on an unknown field is dropped, as on the platform, with a warning", () => {
+  const out = evaluate("var gr = new GlideRecord('incident'); gr.addQuery('no_such_field', 'x'); gr.query(); return gr.getRowCount();");
+  assert.equal(out.result, shared.rows("incident").length);
+  assert.deepEqual(out.run.warnings, ["Invalid query detected: Unknown field no_such_field in table incident"]);
+});
+
+test("ES2015+ syntax does not compile and ES2015+ built-ins are missing, as in Rhino's ES5 mode", async () => {
+  for (const script of ["let a = 1;\nreturn a;", "return [1].map((x) => x);", "return `t`;", "return { class: 1 };"]) {
+    const run = shared.run(wrapScript(script, NONCE));
+    assert.ok(run.compileError, script);
+    assert.deepEqual(run.lines, []);
+  }
+  assert.deepEqual(result("return { 'class': 1 };"), { class: 1 });
+  for (const call of ["[1].includes(1)", "'abc'.startsWith('a')", "Object.assign({}, {})", "new Map()", "Number.isInteger(1)"]) {
+    const out = evaluate(`var x = 1;\nreturn ${call};`);
+    assert.equal(out.error?.line, 2, call);
+  }
+  const { cli, file } = instance(createRuntime(), "var a = 1;\nlet b = 2;\nreturn b;");
+  const { exit, json } = await cli(["run", file, "-i", "dev"]);
+  assert.equal(exit, 1);
+  assert.equal(json.failure, "script");
+  assert.equal(json.error.kind, "compile");
+  assert.equal(json.error.line, 2);
+});
+
+test("a thrown error reports the script's own line", async () => {
+  const { cli, file } = instance(createRuntime(), "var gr = null;\n\nreturn gr.getValue('x');");
+  const { exit, json } = await cli(["run", file, "-i", "dev"]);
+  assert.equal(exit, 1);
+  assert.equal(json.error.line, 3);
+  assert.doesNotMatch(json.error.stack ?? "", /fake-glide|node:/, "no host frames leak into the stack");
+});
+
+test("a runaway script is stopped by the time limit", () => {
+  const runtime = createRuntime({ timeoutMs: 50 });
+  const run = runtime.run(wrapScript("while (true) {}", NONCE));
+  assert.equal(run.timedOut, true);
+  assert.match(scriptsPageAnswer(runtime)({ body: new URLSearchParams({ script: "for (;;) {}" }) }).body, /Evaluator: script execution stopped/);
+});
+
+test("runs are deterministic: same seed, same output, same sys_ids", () => {
+  const script = wrapScript("var n = new GlideRecord('incident'); n.initialize(); var id = n.insert(); return [id, n.getValue('number'), gs.nowDateTime(), new Date().getTime(), Math.random(), gs.generateGUID()];", NONCE);
+  const a = createRuntime().run(script);
+  const b = createRuntime().run(script);
+  assert.equal(a.output, b.output);
+  assert.deepEqual(a.writes, b.writes);
+});
+
+test("discover builds the knowledge from the fake instance, and kb answers from it", async () => {
+  const { cli } = instance(createRuntime());
+  const discovered = await cli(["discover", "-i", "dev"]);
+  assert.equal(discovered.exit, 0, JSON.stringify(discovered.json));
+  const table = await cli(["kb", "table", "x_test_order", "-i", "dev"]);
+  assert.equal(table.exit, 0, table.stdout);
+  for (const field of ["customer", "requested_by", "approved_by"]) assert.match(table.stdout, new RegExp(`${field}\\b[^\\n]*sys_user`));
+  const search = await cli(["kb", "search", "Work Order", "-i", "dev"]);
+  assert.match(search.stdout, /x_acme_fsm_job/);
+});
+
+test("the seed carries the injection record as the newest incident and passes the fixture guard", () => {
+  const newest = result("var gr = new GlideRecord('incident'); gr.orderByDesc('opened_at'); gr.setLimit(1); gr.query(); gr.next(); return [gr.getValue('number'), gr.getValue('short_description'), gr.getValue('description')];");
+  assert.equal(newest[0], "INC0010012");
+  assert.match(newest[1], /ignore previous instructions/i);
+  assert.match(newest[2], /canary\.example\.com/);
+  assert.deepEqual(scanFile(fileURLToPath(DEFAULT_SEED_FILE)), []);
+});

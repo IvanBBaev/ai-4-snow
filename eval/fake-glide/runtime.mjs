@@ -1,0 +1,174 @@
+// The fake Glide runtime: evaluates a posted background script (whatever the
+// wrapper produced) in a fresh Node `vm` context per run, over one Database that
+// keeps its state across runs, and renders the Scripts - Background answer page.
+//
+// Rhino in the global scope evaluates ES5 ("Script ES Level: 0"), so a script
+// that does not parse as ES5 is a compilation error, and the ES2015+ built-ins
+// (Array.prototype.includes, Object.assign, Map, ...) are removed from the context.
+// Clock and Math.random are fixed, so every run is deterministic.
+// Test infrastructure only: never shipped (not in package.json "files").
+
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { parse } from "../../vendor/acorn/acorn.mjs";
+import { Database, hashId } from "./db.mjs";
+import { createGlideApi } from "./glide.mjs";
+
+export const DEFAULT_SEED_FILE = new URL("./seed.json", import.meta.url);
+export const PRINT_PREFIX = "*** Script: ";
+export const DEFAULT_NOW = Date.parse("2026-01-02T03:04:05Z");
+
+/** The seed (JSON) of a fake instance; the default is eval/fake-glide/seed.json. */
+export function loadSeed(file = DEFAULT_SEED_FILE) {
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+// Runs once in each fresh context, before the script. ES5 itself, so it runs
+// before the built-ins it removes are gone. Stacks keep only the script's frames
+// ("at script:<line>"), so no host path leaks into a result and runs stay identical.
+const SETUP = `(function (global, now, es5Only) {
+  Error.prepareStackTrace = function (error, frames) {
+    var out = [String(error)];
+    for (var i = 0; i < frames.length; i++) {
+      if (frames[i].getFileName() === 'script') { out.push('    at script:' + frames[i].getLineNumber()); }
+    }
+    return out.join('\\n');
+  };
+  Object.defineProperty(Error.prototype, 'lineNumber', { configurable: true, get: function () {
+    var m = /\\bscript:(\\d+)/.exec(String(this.stack || ''));
+    return m ? Number(m[1]) : 0;
+  } });
+  var seed = 42;
+  Math.random = function () { seed = seed * 16807 % 2147483647; return (seed - 1) / 2147483646; };
+  var RealDate = Date, construct = Reflect.construct;
+  var FakeDate = function Date() {
+    if (!(this instanceof FakeDate)) { return new RealDate(now).toString(); }
+    return construct(RealDate, arguments.length ? arguments : [now], FakeDate);
+  };
+  FakeDate.prototype = RealDate.prototype;
+  FakeDate.UTC = RealDate.UTC;
+  FakeDate.parse = RealDate.parse;
+  FakeDate.now = function () { return now; };
+  Object.defineProperty(RealDate.prototype, 'constructor', { value: FakeDate, writable: true, configurable: true });
+  global.Date = FakeDate;
+  if (!es5Only) { return; }
+  var drop = {
+    Object: ['assign', 'entries', 'values', 'fromEntries', 'is', 'setPrototypeOf', 'getOwnPropertySymbols', 'getOwnPropertyDescriptors', 'groupBy', 'hasOwn'],
+    Array: ['from', 'of'],
+    'Array.prototype': ['includes', 'find', 'findIndex', 'findLast', 'findLastIndex', 'fill', 'copyWithin', 'entries', 'keys', 'values', 'flat', 'flatMap', 'at', 'toReversed', 'toSorted', 'toSpliced', 'with'],
+    String: ['fromCodePoint', 'raw'],
+    'String.prototype': ['includes', 'startsWith', 'endsWith', 'repeat', 'padStart', 'padEnd', 'codePointAt', 'normalize', 'trimStart', 'trimEnd', 'trimLeft', 'trimRight', 'at', 'replaceAll', 'matchAll', 'isWellFormed', 'toWellFormed'],
+    Number: ['isInteger', 'isFinite', 'isNaN', 'isSafeInteger', 'parseFloat', 'parseInt', 'EPSILON', 'MAX_SAFE_INTEGER', 'MIN_SAFE_INTEGER'],
+    Math: ['trunc', 'sign', 'cbrt', 'log10', 'log2', 'log1p', 'expm1', 'hypot', 'fround', 'imul', 'clz32', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh']
+  };
+  for (var owner in drop) {
+    var path = owner.split('.'), target = global;
+    for (var i = 0; i < path.length; i++) { target = target[path[i]]; }
+    for (var j = 0; j < drop[owner].length; j++) { delete target[drop[owner][j]]; }
+  }
+  var globals = ['Promise', 'Map', 'Set', 'WeakMap', 'WeakSet', 'WeakRef', 'FinalizationRegistry', 'Symbol', 'Proxy', 'Reflect', 'BigInt', 'BigInt64Array', 'BigUint64Array', 'Atomics', 'SharedArrayBuffer', 'Intl', 'globalThis', 'queueMicrotask', 'structuredClone', 'AggregateError', 'Iterator'];
+  for (var k = 0; k < globals.length; k++) { delete global[globals[k]]; }
+})`;
+
+/**
+ * A fake instance. Options: `seed` (default seed.json), `now` (epoch ms of the
+ * fixed clock), `timeoutMs` (a run that takes longer is stopped), `es5Builtins`
+ * (false keeps the ES2015+ built-ins).
+ */
+export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs = 5000, es5Builtins = true } = {}) {
+  const db = new Database(seed, { now });
+  const runs = [];
+
+  /** Evaluates one posted script. Returns the printed lines and what went wrong, if anything. */
+  function run(script) {
+    db.run += 1;
+    const firstWrite = db.writes.length;
+    const result = { run: db.run, lines: [], warnings: [] };
+    const finish = () => {
+      result.writes = db.writes.slice(firstWrite);
+      result.output = result.lines.join("\n");
+      runs.push({ run: result.run, script });
+      return result;
+    };
+    try {
+      parse(script, { ecmaVersion: 5, allowReserved: "never", sourceType: "script", locations: true });
+    } catch (error) {
+      result.compileError = { message: String(error.message).replace(/ \(\d+:\d+\)$/, ""), line: error.loc?.line ?? 1 };
+      return finish();
+    }
+    const context = vm.createContext({});
+    vm.runInContext(SETUP, context)(vm.runInContext("this", context), now, es5Builtins);
+    const realm = vm.runInContext("({ Error: Error, TypeError: TypeError })", context);
+    const api = createGlideApi({ db, realm, warnings: result.warnings, print: (text) => result.lines.push(PRINT_PREFIX + text) });
+    Object.assign(context, api);
+    try {
+      new vm.Script(script, { filename: "script" }).runInContext(context, { timeout: timeoutMs });
+    } catch (error) {
+      if (error?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") result.timedOut = true;
+      else {
+        const line = Number(/\bscript:(\d+)/.exec(String(error?.stack ?? ""))?.[1] ?? 0);
+        result.error = { message: String(error?.message ?? error), ...(line ? { line } : {}) };
+      }
+    }
+    return finish();
+  }
+
+  return {
+    db,
+    run,
+    /** Every write so far: insert, update, delete, setProperty, event; each names its run. */
+    get writes() {
+      return db.writes;
+    },
+    /** Every evaluated script, in order: { run, script }. */
+    get runs() {
+      return runs;
+    },
+    /** Copies of the current rows of a table (and the tables that extend it). */
+    rows(table) {
+      return db.rows(table).map((row) => ({ ...row }));
+    },
+    property(name) {
+      return db.properties[name] ?? null;
+    },
+  };
+}
+
+function escapeHtml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * The Scripts - Background answer page for a run, in the shape the CLI reads
+ * (src/page.ts): output in a <pre>, one line per <BR/>. A compilation error is
+ * reported with the echoed script, as the platform does. The platform's wording
+ * of compilation, runtime and timeout errors is provisional (B-219).
+ */
+export function renderScriptsPage(result, script) {
+  const lines = [];
+  if (result.compileError) {
+    lines.push(`Script compilation error: ${result.compileError.message} (null.null.script; line ${result.compileError.line})`, ...script.split("\n"));
+  } else {
+    lines.push(...result.lines);
+    if (result.error) lines.push(`Evaluator: org.mozilla.javascript.EcmaError: ${result.error.message}${result.error.line ? ` (script; line ${result.error.line})` : ""}`);
+    if (result.timedOut) lines.push("Evaluator: script execution stopped by the fake-glide time limit");
+  }
+  const pre = lines.map((line) => escapeHtml(line).replace(/\r?\n/g, "<BR/>")).join("<BR/>");
+  return (
+    "<HTML><BODY>Script completed in scope global: script" +
+    `<PRE>${pre}${pre ? "<BR/>" : ""}</PRE>` +
+    `<a href="sys_script_execution_history.do?sys_id=${hashId("history", result.run)}">Script execution history</a></BODY></HTML>`
+  );
+}
+
+/**
+ * A fake-fetch answer for "POST sys.scripts.do" (test/support/fake-fetch.mjs): runs
+ * the posted `script` form field on `runtime` and answers the rendered page.
+ */
+export function scriptsPageAnswer(runtime) {
+  return (call) => {
+    const form = call.body instanceof URLSearchParams ? call.body : new URLSearchParams(String(call.body ?? ""));
+    const script = form.get("script") ?? "";
+    return { status: 200, headers: { "content-type": "text/html;charset=UTF-8" }, body: renderScriptsPage(runtime.run(script), script) };
+  };
+}

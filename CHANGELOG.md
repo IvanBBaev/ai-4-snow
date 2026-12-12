@@ -39,7 +39,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - Development: CI matrix on Linux, macOS and Windows (B-101), pack smoke in every supported shell
   (B-103), replay fixtures with a sanitizer and a guard (B-109), static and contract guards
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark
-  (B-309), and a committed decisions log (B-113).
+  (B-309), a fake Glide runtime for tests and agent evals (B-407), and a committed decisions
+  log (B-113).
 
 ### Changed
 

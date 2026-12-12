@@ -43,6 +43,8 @@ build/knowledge/grep.js
 build/knowledge/identity.js
 build/knowledge/pages/core.js
 build/knowledge/paths.js
+build/knowledge/row-index.js
+build/knowledge/schema.js
 build/knowledge/staging.js
 build/knowledge/store.js
 build/knowledge/view.js

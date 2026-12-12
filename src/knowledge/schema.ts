@@ -1,0 +1,313 @@
+// The knowledge access layer (SAN-15, B-313): what the analyzer and other readers ask of one
+// instance's knowledge build — the table hierarchy, a table's fields (own, inherited, on its
+// descendants), dot-walks, choices, scopes and staleness — without reading fields.tsv whole.
+// tables.tsv is read whole on open (the hierarchy); fields.tsv and choices.tsv are read one
+// table at a time through their byte-offset indexes (row-index.ts), written at discover or
+// built on first use. The SQLite index (index.db, B-602) will sit behind the same interface;
+// until it exists `backend` is "tsv".
+
+import { DEFAULT_KB_MAX_AGE_DAYS, assessStaleness, readLive, type Staleness } from "./identity.js";
+import { RowIndex, type IndexedRow } from "./row-index.js";
+import { currentBuild, knowledgeDir, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Row, type Snapshot } from "./store.js";
+
+export interface TableDef {
+  name: string;
+  label: string;
+  /** "" for a root table. */
+  parent: string;
+  scope: string;
+  extendable: boolean;
+  /** "view" (database view), "remote" (remote table) or "table"; "table" in builds before B-606. */
+  kind: TableKind;
+}
+
+export type TableKind = "table" | "view" | "remote";
+
+/** A field as its defining table stores it (dictionary overrides on child tables are not applied). */
+export interface FieldDef {
+  /** The table that defines the field. */
+  table: string;
+  field: string;
+  label: string;
+  type: string;
+  /** The referenced table of a reference or glide_list field, else "". */
+  reference: string;
+  maxLength: number;
+  mandatory: boolean;
+  readOnly: boolean;
+  active: boolean;
+  display: boolean;
+  scope: string;
+  /** The field this one depends on (e.g. the table field of a document_id field); "" if none. */
+  dependentOnField: string;
+  /** simple / dynamic / advanced when a reference qualifier is set, else "" (also in builds before B-606). */
+  qualifierKind: string;
+  /** The qualifier (condition or script, cut at 500 characters by discover). */
+  referenceQual: string;
+  dynamicRefQual: string;
+}
+
+export interface ChoiceDef {
+  /** The table the choice list is stored on (the table asked for or one of its ancestors). */
+  table: string;
+  field: string;
+  value: string;
+  label: string;
+  sequence: string;
+}
+
+export interface ScopeDef {
+  sysId: string;
+  scope: string;
+  name: string;
+  version: string;
+  vendor: string;
+  class: string;
+  jsLevel: string;
+  active: boolean;
+}
+
+/** A dot-walk resolved field by field, or where it stopped. */
+export type Walk =
+  | { ok: true; fields: FieldDef[] }
+  | {
+      ok: false;
+      /** The fields resolved before the failing segment. */
+      fields: FieldDef[];
+      /** 0-based index of the failing segment. */
+      at: number;
+      segment: string;
+      /** The table the segment was looked up on. */
+      table: string;
+      reason: "unknown-table" | "unknown-field" | "not-reference";
+    };
+
+export interface StalenessOptions {
+  now?: number;
+  maxAgeDays?: number;
+}
+
+const flag = (value: string | undefined): boolean => value === "true";
+
+function fieldDef(row: IndexedRow): FieldDef {
+  return {
+    table: row.table ?? "",
+    field: row.field ?? "",
+    label: row.label ?? "",
+    type: row.type ?? "",
+    reference: row.reference ?? "",
+    maxLength: Number(row.max_length) || 0,
+    mandatory: flag(row.mandatory),
+    readOnly: flag(row.read_only),
+    active: row.active !== "false",
+    display: flag(row.display),
+    scope: row.scope ?? "",
+    dependentOnField: row.dependent_on_field ?? "",
+    qualifierKind: row.use_reference_qualifier ?? "",
+    referenceQual: row.reference_qual ?? "",
+    dynamicRefQual: row.dynamic_ref_qual ?? "",
+  };
+}
+
+const tableKind = (value: string | undefined): TableKind => (value === "view" || value === "remote" ? value : "table");
+
+const sequenceOrder = (a: ChoiceDef, b: ChoiceDef): number => (Number(a.sequence) || 0) - (Number(b.sequence) || 0);
+
+/** One knowledge build, opened for lookups. Open it once per command (openSchema). */
+export class Schema {
+  readonly backend = "tsv" as const;
+  readonly instance: string;
+  readonly build: Snapshot;
+  readonly meta: KnowledgeMeta;
+  private readonly home: string | undefined;
+  private readonly tableRows: Map<string, TableDef>;
+  private readonly childRows = new Map<string, string[]>();
+  private readonly indexes = new Map<string, RowIndex | null>();
+  private readonly ownCache = new Map<string, FieldDef[]>();
+  private readonly choiceCache = new Map<string, ChoiceDef[]>();
+  private scopeRows: ScopeDef[] | undefined;
+
+  constructor(instance: string, build: Snapshot, meta: KnowledgeMeta, home?: string) {
+    this.instance = instance;
+    this.build = build;
+    this.meta = meta;
+    this.home = home;
+    this.tableRows = new Map(
+      readTsv(instance, "tables", home, build).map((row: Row) => [
+        row.name ?? "",
+        { name: row.name ?? "", label: row.label ?? "", parent: row.parent ?? "", scope: row.scope ?? "", extendable: flag(row.extendable), kind: tableKind(row.kind) },
+      ]),
+    );
+    for (const table of this.tableRows.values()) {
+      if (!table.parent) continue;
+      const list = this.childRows.get(table.parent);
+      if (list) list.push(table.name);
+      else this.childRows.set(table.parent, [table.name]);
+    }
+  }
+
+  hasTable(name: string): boolean {
+    return this.tableRows.has(name);
+  }
+
+  table(name: string): TableDef | undefined {
+    return this.tableRows.get(name);
+  }
+
+  /** Every table name, in tables.tsv order (did-you-mean candidates). */
+  tableNames(): string[] {
+    return [...this.tableRows.keys()];
+  }
+
+  /** The table itself, then its parent, up to the root; [] for an unknown table. */
+  ancestors(name: string): string[] {
+    const chain: string[] = [];
+    for (let current: string | undefined = name; current && !chain.includes(current) && this.tableRows.has(current); current = this.tableRows.get(current)?.parent || undefined) {
+      chain.push(current);
+    }
+    return chain;
+  }
+
+  /** The tables that extend `name`, directly or not, breadth first; `name` itself is not included. */
+  descendants(name: string): string[] {
+    const seen = new Set<string>([name]);
+    const out: string[] = [];
+    for (let i = -1; i < out.length; i++) {
+      for (const child of this.childRows.get(i < 0 ? name : (out[i] ?? "")) ?? []) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        out.push(child);
+      }
+    }
+    return out;
+  }
+
+  /** The fields `table` defines itself (not the inherited ones). */
+  ownFields(table: string): FieldDef[] {
+    let fields = this.ownCache.get(table);
+    if (!fields) {
+      fields = (this.index("fields")?.rows(table) ?? []).map(fieldDef);
+      this.ownCache.set(table, fields);
+    }
+    return fields;
+  }
+
+  /** The fields of `table` with the inherited ones; a redefinition closer to the table wins. */
+  fields(table: string): FieldDef[] {
+    const seen = new Set<string>();
+    const out: FieldDef[] = [];
+    for (const owner of this.ancestors(table)) {
+      for (const field of this.ownFields(owner)) {
+        if (seen.has(field.field)) continue;
+        seen.add(field.field);
+        out.push(field);
+      }
+    }
+    return out;
+  }
+
+  /** `name` as `table` sees it: defined on the table or inherited from the closest ancestor. */
+  field(table: string, name: string): FieldDef | undefined {
+    for (const owner of this.ancestors(table)) {
+      const found = this.ownFields(owner).find((field) => field.field === name);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /** The descendants of `table` that define `name` when `table` does not have it (e.g. caller_id on task → incident). */
+  definedBelow(table: string, name: string): string[] {
+    if (this.field(table, name)) return [];
+    return this.descendants(table).filter((child) => this.ownFields(child).some((field) => field.field === name));
+  }
+
+  /** Follows `path` ("caller_id.manager.name") from `table` through reference fields. */
+  walk(table: string, path: string): Walk {
+    const segments = path.split(".");
+    const fields: FieldDef[] = [];
+    let current = table;
+    for (let at = 0; at < segments.length; at++) {
+      const segment = segments[at] ?? "";
+      if (!this.hasTable(current)) return { ok: false, fields, at, segment, table: current, reason: "unknown-table" };
+      const field = this.field(current, segment);
+      if (!field) return { ok: false, fields, at, segment, table: current, reason: "unknown-field" };
+      fields.push(field);
+      if (at === segments.length - 1) break;
+      if (field.type !== "reference" || !field.reference) return { ok: false, fields, at: at + 1, segment: segments[at + 1] ?? "", table: current, reason: "not-reference" };
+      current = field.reference;
+    }
+    return { ok: true, fields };
+  }
+
+  /**
+   * The choices of `field` as `table` sees them: the list stored on the closest table of its
+   * chain (ServiceNow stores a redefined list, e.g. incident.state, on the child), by sequence.
+   */
+  choices(table: string, field: string): ChoiceDef[] {
+    for (const owner of this.ancestors(table)) {
+      const list = this.choicesOn(owner).filter((choice) => choice.field === field);
+      if (list.length) return list.sort(sequenceOrder);
+    }
+    return [];
+  }
+
+  private choicesOn(table: string): ChoiceDef[] {
+    let list = this.choiceCache.get(table);
+    if (!list) {
+      list = (this.index("choices")?.rows(table) ?? []).map((row) => ({
+        table: row.table ?? "",
+        field: row.field ?? "",
+        value: row.value ?? "",
+        label: row.label ?? "",
+        sequence: row.sequence ?? "",
+      }));
+      this.choiceCache.set(table, list);
+    }
+    return list;
+  }
+
+  scopes(): ScopeDef[] {
+    this.scopeRows ??= readTsv(this.instance, "scopes", this.home, this.build).map((row) => ({
+      sysId: row.sys_id ?? "",
+      scope: row.scope ?? "",
+      name: row.name ?? "",
+      version: row.version ?? "",
+      vendor: row.vendor ?? "",
+      class: row.class ?? "",
+      jsLevel: row.js_level ?? "",
+      active: flag(row.active),
+    }));
+    return this.scopeRows;
+  }
+
+  /** A scope by its sys_id or its namespace (x_acme_app, global). */
+  scope(key: string): ScopeDef | undefined {
+    return this.scopes().find((scope) => scope.sysId === key) ?? this.scopes().find((scope) => scope.scope === key);
+  }
+
+  /** The build's staleness against the last live marker (live.json) and its age (B-312). */
+  staleness({ now = Date.now(), maxAgeDays = DEFAULT_KB_MAX_AGE_DAYS }: StalenessOptions = {}): Staleness {
+    const root = this.build.id === "legacy" ? this.build.dir : knowledgeDir(this.instance, this.home);
+    return assessStaleness({ meta: this.meta, identity: readIdentity(this.instance, this.home, this.build), live: readLive(root), now, maxAgeDays });
+  }
+
+  /** "knowledge built <date>, build <tag>": what a finding based on this build says about it. */
+  describe(): string {
+    return `knowledge built ${this.meta.discoveredAt.slice(0, 10)}, build ${this.meta.platformBuild}`;
+  }
+
+  private index(dataset: string): RowIndex | undefined {
+    if (!this.indexes.has(dataset)) {
+      // A legacy flat layout is read where it is; its folder is not a build to add files to.
+      this.indexes.set(dataset, RowIndex.open(this.build.dir, dataset, this.build.id !== "legacy") ?? null);
+    }
+    return this.indexes.get(dataset) ?? undefined;
+  }
+}
+
+/** The current build of `instance` (or `build`, resolved earlier in the same command); undefined without usable knowledge. */
+export function openSchema(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): Schema | undefined {
+  if (!build) return undefined;
+  const meta = readMeta(instance, home, build);
+  return meta ? new Schema(instance, build, meta, home) : undefined;
+}

@@ -418,7 +418,9 @@ The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searc
 agents (tagged hits, one instance only, works without an external grep), and `kb status`
 prints the folder of the current build (`dir`). A large
 instance (11k tables, 285k fields) takes about two minutes and ~40 MB. Rows are in `sys_id`
-order in the files.
+order in the files. `fields.idx.json` and `choices.idx.json` hold each table's byte offsets in
+`fields.tsv` and `choices.tsv`, so schema lookups read one table's rows without loading the whole
+file; a missing or outdated index is rebuilt by the next lookup.
 
 Discovery pages each table with a keyset on `sys_id` (`ORDERBYsys_id^sys_id>last`, 10,000
 rows a page), so records added or removed during the scan never repeat or shift a page. Each

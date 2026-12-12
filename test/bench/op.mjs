@@ -3,9 +3,12 @@
 //   node test/bench/op.mjs <home> <instance> <runs> load
 //   node test/bench/op.mjs <home> <instance> <runs> table <name>
 //   node test/bench/op.mjs <home> <instance> <runs> search <term>
+//   node test/bench/op.mjs <home> <instance> <runs> schema <table,table,…>
 import { DISCOVERED_AT, HOST, generateExtracted } from "../../scripts/gen-snapshot.mjs";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { loadKnowledge, search, tableView } from "../../build/knowledge/view.js";
+import { openSchema } from "../../build/knowledge/schema.js";
+import { writeRowIndex } from "../../build/knowledge/row-index.js";
 
 const [home, instance, runsArg, op, arg, scale] = process.argv.slice(2);
 const runs = Number(runsArg);
@@ -34,6 +37,18 @@ if (op === "write") {
     result.totalMs.push(loaded.ms + shown.ms);
     result.viewMs.push(shown.ms);
     result.chars = shown.value.length;
+  }
+} else if (op === "schema") {
+  // The access layer (B-313): open (tables.tsv), the first lookup (loads fields.idx.json), then one table's fields each.
+  const tables = arg.split(",");
+  Object.assign(result, { openMs: [], firstLookupMs: [], lookupMs: [], indexBuildMs: [] });
+  for (let i = 0; i < runs; i++) {
+    const opened = timed(() => openSchema(instance, home));
+    const schema = opened.value;
+    result.openMs.push(opened.ms);
+    result.firstLookupMs.push(timed(() => schema.ownFields(tables[0])).ms);
+    for (const table of tables.slice(1)) result.lookupMs.push(timed(() => schema.ownFields(table)).ms);
+    result.indexBuildMs.push(timed(() => writeRowIndex(schema.build.dir, "fields")).ms);
   }
 } else {
   throw new Error(`unknown op ${op}`);

@@ -9,7 +9,8 @@
 //       tables.tsv, fields.tsv, overrides.tsv, choices.tsv, relations.tsv, script_includes.tsv,
 //       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
 //       relationships.tsv, plugins.tsv, flow_triggers.tsv, rest_resources.tsv,
-//       rest_messages.tsv, rest_functions.tsv, db_views.tsv, db_view_tables.tsv, remote_tables.tsv
+//       rest_messages.tsv, rest_functions.tsv, db_views.tsv, db_view_tables.tsv, remote_tables.tsv,
+//       fields.idx.json, choices.idx.json (byte offsets per table: src/knowledge/row-index.ts)
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
 // The flat layout of older versions (files directly in <instance>/) moves into a build on
@@ -40,6 +41,7 @@ import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
 import { ExtractError, truncate, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
+import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
 
 export { escapeTsv, unescapeTsv };
@@ -411,20 +413,38 @@ export interface KnowledgeSource {
 /** A TSV file written row by row: header first, rows counted. */
 class TsvFile {
   private readonly out: FileWriter;
+  /** Byte offsets per table, for the datasets read one table at a time (row-index.ts). */
+  private readonly runs: RowRuns | undefined;
+  private offset: number;
   rows = 0;
 
-  constructor(dir: string, name: string, header: string[]) {
+  constructor(
+    private readonly dir: string,
+    private readonly name: string,
+    private readonly header: string[],
+  ) {
     this.out = new FileWriter(path.join(dir, `${name}.tsv`));
-    this.out.write(tsvLine(header));
+    const line = tsvLine(header);
+    this.out.write(line);
+    this.offset = Buffer.byteLength(line);
+    this.runs = (INDEXED_DATASETS as readonly string[]).includes(name) ? new RowRuns() : undefined;
   }
 
   add(row: string[]): void {
-    this.out.write(tsvLine(row));
+    const line = tsvLine(row);
+    this.out.write(line);
     this.rows++;
+    if (this.runs) {
+      const length = Buffer.byteLength(line);
+      this.runs.add(row[0] ?? "", this.offset, length);
+      this.offset += length;
+    }
   }
 
   close(): string {
     this.out.close();
+    // After the TSV: an index older than its TSV is rebuilt by the reader.
+    if (this.runs) storeRowIndex(this.dir, this.name, { size: this.out.bytes, columns: this.header, runs: this.runs });
     return this.out.hash;
   }
 }
@@ -620,6 +640,7 @@ longer matches the live instance: read it first.
 No script bodies are stored. Conditions, qualifiers and join clauses are cut at 500 characters
 (ending in …), and URLs keep their scheme and host only.
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
+\`fields.idx.json\` and \`choices.idx.json\` are byte-offset indexes the CLI reads; nothing to read there.
 Fields are stored on the table that defines them; a table also has its parents' fields, with
 the overrides on it or its parents applied.
 \`ai-4-snow kb table <name> -i ${meta.instance}\` shows the full picture (inherited fields,

@@ -31,8 +31,10 @@ const { HOST } = await import(path.join(root, "scripts", "gen-snapshot.mjs"));
 const env = { AI4SNOW_HOME: home };
 const data = dataHome(env);
 
-const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300 };
+// schemaLookupMs: one table's fields through fields.idx.json (reviews/07 SAN-15).
+const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1 };
 const TABLES = ["incident", "x_acme_payroll_case_payroll_tax_region_eu_de"];
+const SCHEMA_TABLES = ["task", "incident", "problem", "change_request", "sys_user", "cmdb_ci", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const TERMS = ["status", "acme"];
 
 function op(...args) {
@@ -97,6 +99,12 @@ try {
     const command = stats(cli("kb", "search", term));
     results[`cli kb search ${term}`] = { ...command, ...budget(command.medianMs, BUDGETS.kbSearchMs) };
   }
+  const schema = op("schema", SCHEMA_TABLES.join(","));
+  const lookup = stats(schema.lookupMs);
+  results["schema open"] = stats(schema.openMs, { maxRssMb: schema.maxRssMb });
+  results["schema first lookup"] = stats(schema.firstLookupMs);
+  results["schema table lookup"] = { ...lookup, ...budget(lookup.medianMs, BUDGETS.schemaLookupMs) };
+  results["schema fields index build"] = stats(schema.indexBuildMs);
   const peakRssMb = Math.max(...Object.values(results).map((r) => r.maxRssMb ?? 0));
   console.log(
     JSON.stringify(

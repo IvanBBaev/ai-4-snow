@@ -656,8 +656,8 @@ test("the old flat layout moves into a build on first read", async () => {
   writeKnowledge("dev", "dev1", extracted, 10);
   const root = knowledgeDir("dev");
   const build = currentBuild("dev").dir;
-  // Flat layouts predate instance.json (B-301).
-  const files = readdirSync(build).filter((name) => name !== "instance.json");
+  // Flat layouts predate instance.json (B-301) and the row indexes (B-313).
+  const files = readdirSync(build).filter((name) => name !== "instance.json" && !name.endsWith(".idx.json"));
   for (const name of files) copyFileSync(path.join(build, name), path.join(root, name));
   rmSync(path.join(root, BUILDS_DIR), { recursive: true });
   rmSync(path.join(root, CURRENT_FILE));

@@ -166,7 +166,7 @@ How the table works:
 | B-610 | `kb export` | W6 | OD-10, B-605 | todo | [spec](BACKLOG.md#b-610--kb-export) |
 | B-611 | Full domain separation modelling | W6 | B-305, B-311 | done aee72ec | [spec](BACKLOG.md#b-611--full-domain-separation-modelling) |
 | B-612 | Correctness and performance rules | W6 | B-213, B-313 | done 7ba8d03 | [spec](BACKLOG.md#b-612--correctness-and-performance-rules) |
-| B-613 | Target resolution, ES probe, wrapper hooks | W6 | B-315, B-217 | todo | [spec](BACKLOG.md#b-613--target-resolution-es-probe-wrapper-hooks) |
+| B-613 | Target resolution, ES probe, wrapper hooks | W6 | B-315, B-217 | done 939dc41 | [spec](BACKLOG.md#b-613--target-resolution-es-probe-wrapper-hooks) |
 | B-614 | A4S helpers and `--file` | W6 | B-217, B-210 | done d6d4b07 | [spec](BACKLOG.md#b-614--a4s-helpers-and---file) |
 | B-701 | Engine core, shared rule engine, JSON checks | W7 | OD-13, B-213, B-602 | todo | [spec](BACKLOG.md#b-701--engine-core-shared-rule-engine-json-checks) |
 | B-702 | Platform pack: Instance Scan and Security Center ingestion | W7 | B-701 | todo | [spec](BACKLOG.md#b-702--platform-pack-instance-scan-and-security-center-ingestion) |

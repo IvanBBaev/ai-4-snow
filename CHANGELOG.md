@@ -241,6 +241,23 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   when the proxy answers the CONNECT and then stays silent, or when the instance never finishes
   the TLS handshake: the request's deadline now starts before the CONNECT, and a timeout or an
   interrupt closes the CONNECT request and both sockets at once (B-122).
+- `run` checks every table and field the instance's knowledge does not list on the instance
+  before the script's first line whenever there is knowledge, not only while it is stale, also
+  when the finding was forced or suppressed, and, for a name no table a record may be on has,
+  on every one of them: a misspelt field in a read query now fails with `A4S_SCHEMA` (exit 1;
+  the wrapper reports that none of the script ran, and a run in write mode still carries
+  `writesMayHaveCommitted` and the do-not-re-run `next`) instead of returning a wrong count.
+  The error comes back as `error: {kind: "schema", missing: [{table, field, suggestions}]}` with
+  the did-you-mean in its message, and the KB findings say that the name may be newer than the
+  knowledge build. With `--raw`, which posts no wrapper, neither `--force`, a suppression
+  comment nor stale knowledge lifts a write refused for such a name any more, and a table name
+  no instance can have (other characters than letters, digits and `_`) blocks (B-253).
+- `A4S.count(table, query)` is analysed as `new GlideAggregate(table)` with
+  `addEncodedQuery(query)`: the KB rules, the encoded-query checks, `PERF-HUGE-TABLE` and
+  `PERF-HOT-TABLE-SCAN` apply to it, so `A4S.count('sys_audit')` is blocked like the
+  GlideAggregate and `A4S.count('incidnet', …)` gets `KB-UNKNOWN-TABLE`. An empty encoded query
+  (`A4S.count(table, '')`, `addEncodedQuery('')`) no longer counts as a filter that passes those
+  table rules (B-253).
 
 ### Security
 

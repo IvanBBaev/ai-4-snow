@@ -32,4 +32,5 @@ view.addQuery('inc_number', 'INC0010001');
 var server = new GlideRecord('cmdb_ci_server');
 server.addQuery('os', 'Linux');
 server.addQuery('name', 'web-01');
-return out;
+var counts = [A4S.count('incident', 'active=true^priority<=2^caller_id.name=Abel Tuter'), A4S.count('incident', A4S.params.query)];
+return [out, counts];

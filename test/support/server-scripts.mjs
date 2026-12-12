@@ -69,8 +69,9 @@ export function parseEs5(script) {
 /**
  * The prelude's A4S helpers (B-614) that open a table by a parameter. They run only when the
  * script itself calls A4S.table / A4S.count / A4S.assertSchema, or (missingSchema, B-613) when
- * `run` puts a schema assertion into the parameter literal: only for stale knowledge, never in
- * discovery or the golden wrapper (their literals carry no "schema"; the guards check it).
+ * `run` puts a schema assertion into the parameter literal: only for names the knowledge of the
+ * instance does not list (B-253), never in discovery or the golden wrapper (their literals carry
+ * no "schema"; the guards check it).
  */
 export const TABLE_HELPERS = new Set(["table", "count", "missingSchema"]);
 

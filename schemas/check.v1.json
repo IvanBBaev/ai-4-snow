@@ -227,7 +227,7 @@
           "items": {
             "type": "string"
           },
-          "description": "B-613: tables and table.field names the stale knowledge could not confirm. The wrapper checks them before the script's first line; a missing one fails the run with A4S_SCHEMA and none of the script runs."
+          "description": "B-613, B-253: tables and table.field names the instance's knowledge does not list (KB-UNKNOWN-TABLE, KB-UNKNOWN-FIELD, KB-FIELD-ON-CHILD), stale or current; a name no table the record may be on has, on every one of them; absent with --raw. The wrapper checks them before the script's first line; a missing one fails the run (exit 1) with error.kind schema (A4S_SCHEMA)."
         }
       },
       "required": [

@@ -22,4 +22,7 @@ var user = new GlideRecord('sys_user');
 user.addQuery('active', true);
 user.setLimit(1);
 user.query();
-return [audit.next(), ga.next(), errors.next(), mail.getValue('subject'), events.next(), queued, user.next()];
+var recent = A4S.count('syslog', 'level=2^sys_created_on>=javascript:gs.hoursAgoStart(1)');
+var history = A4S.count('sys_audit', 'tablename=incident^documentkey=' + A4S.params.id);
+var users = A4S.count('sys_user', 'active=true');
+return [audit.next(), ga.next(), errors.next(), mail.getValue('subject'), events.next(), queued, user.next(), recent, history, users];

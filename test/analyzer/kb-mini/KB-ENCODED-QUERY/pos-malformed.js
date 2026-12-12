@@ -8,4 +8,6 @@ gr.addEncodedQuery('active=true&&priority=1');
 gr.addQuery('active=true^OR');
 gr.setLimit(10);
 gr.query();
-return gr.getRowCount();
+// expect: KB-ENCODED-QUERY@+1
+var n = A4S.count('incident', 'active==true');
+return [gr.getRowCount(), n];

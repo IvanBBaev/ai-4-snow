@@ -22,4 +22,6 @@ var first = new GlideRecord('sys_attachment');
 first.addQuery('file_name', 'ENDSWITH', '.pdf');
 first.setLimit(10);
 first.query();
-return [journal.next(), att.next(), rel.next(), task.getValue('number'), small.next(), first.next()];
+var open = A4S.count('task', 'active=true^priority=1');
+var today = A4S.count('sys_attachment', 'table_name=incident^sys_created_on>=javascript:gs.daysAgoStart(0)');
+return [journal.next(), att.next(), rel.next(), task.getValue('number'), small.next(), first.next(), open, today];

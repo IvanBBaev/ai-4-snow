@@ -16,4 +16,19 @@ errors.setLimit(20);
 errors.query();
 // expect: PERF-HUGE-TABLE@+1
 var queued = new GlideQuery('ecc_queue').where('state', 'ready').limit(10).select('name');
-return [audit.next(), ga.next(), errors.next(), queued];
+// A4S.count(table, query) is a GlideAggregate COUNT with the query as its encoded query.
+// expect: PERF-HUGE-TABLE@+1
+var audits = A4S.count('sys_audit');
+// expect: PERF-HUGE-TABLE@+1
+var failures = A4S.count('syslog', 'messageLIKEerror^level=2');
+// expect: PERF-HUGE-TABLE@+1
+var changes = A4S.count('sys_audit', 'tablename=incident');
+// An empty encoded query is no condition at all.
+// expect: PERF-HUGE-TABLE@+1
+var all = A4S.count('syslog', '');
+var events = new GlideRecord('sysevent');
+events.addEncodedQuery('');
+events.setLimit(10);
+// expect: PERF-HUGE-TABLE@+1
+events.query();
+return [audit.next(), ga.next(), errors.next(), queued, audits, failures, changes, all, events.next()];

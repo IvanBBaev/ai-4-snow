@@ -201,13 +201,32 @@ The script can call these helpers on `A4S` (ES5, part of the wrapper):
 | `A4S.mustUpdate(gr)` | The same for `gr.update()` |
 | `A4S.assertSchema({table: [fields]})` | Throws `A4S_SCHEMA: <table>.<field> does not exist on this instance` for each missing table or field (`isValid()` / `isValidField()`) |
 
-While the knowledge is stale (the `KB-*` findings no longer block), `run` puts the tables and
-fields the knowledge could not confirm into the wrapper's parameter literal and the prelude
-checks them **before the script's first line**: a missing one fails the run (exit 1) with
-`A4S_SCHEMA: … (checked before the script, so none of it ran; …)` and no line number. The names
-are listed in `analysis.asserted`; `--raw` posts no wrapper and so asserts nothing.
+Whenever the instance's knowledge does not list a table or field the script uses (the
+`KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` findings: a typo, or a name newer
+than the knowledge build), stale or current, and whatever the policy did with the finding
+(warned, forced or suppressed), `run` puts those names into the wrapper's parameter literal and
+the prelude checks them **before the script's first line** (`isValid()` / `isValidField()`). For
+a record that may be on several tables (a variable written with more than one), a name none of
+them has is checked on every one; a name one of them has is not reported, since a variable
+reused for another table reads that way. A missing name fails the run (exit 1) with no line
+number and `error: {kind: "schema", message: "A4S_SCHEMA: … (checked before the first line of
+the script, so none of it ran). Did you mean …?", missing: [{table, field, suggestions}]}`,
+where `suggestions` are what the knowledge has instead. That is the wrapper's report, instance
+output like the rest of `error` (a script can print one itself), so it changes nothing else: in
+write mode the run still carries `writesMayHaveCommitted: true` and the `next` that says not to
+re-run it (exit codes below); check the effects first, fix the name, then run only on the
+remaining rows. The names are listed in `analysis.asserted`. A name that exists on the instance
+passes, and the script runs. A name the script guards itself (`isValid()`, `isValidField()`,
+`gs.tableExists()`) is neither reported nor asserted. `--raw` posts no wrapper and so asserts
+nothing: there neither `--force`, a suppression comment nor stale knowledge lifts a write
+refused for these findings. A table name no instance can have (other characters than letters,
+digits and `_`) cannot be checked either: its `KB-UNKNOWN-TABLE` blocks (exit 3), and neither
+stale knowledge, a suppression comment nor `--force` lowers it.
 
-The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table.
+The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table, and
+`A4S.count(table, query)` as `new GlideAggregate(table)` with `addEncodedQuery(query)`: the
+`KB-*` checks, the encoded-query checks and the table rules (`PERF-HUGE-TABLE`,
+`PERF-HOT-TABLE-SCAN`) apply to it as to that GlideAggregate.
 
 The script comes from a file, or from stdin when the file is omitted or is `-` (piped, at most
 5 MB; with no file and a terminal on stdin, `run` exits 64 instead of waiting for input). UTF-8,
@@ -230,7 +249,7 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--no-rollback` | With `--write`: do not record the run for rollback |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
-| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors or `PERF-HUGE-TABLE`) |
+| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, or an unknown table or field that nothing would check: with `--raw`, or a name no table can have) |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning) |
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`) |
@@ -251,7 +270,7 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | Exit | Meaning |
 |---|---|
 | 0 | ok |
-| 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1: fix the script |
+| 1 | the script ran and threw, or did not compile, or the wrapper reported a table or field it names missing before its first line (`failure: "script"`); the only source of 1: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
 | 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
@@ -287,10 +306,13 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   profile points to), the script's literal tables, fields, dot-walks and encoded queries are
   checked against it: `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean `suggestions`),
   `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
-  `KB-REFERENCE-LITERAL` and `KB-ENCODED-QUERY`. They are warnings; with `--write`, an unknown
-  table or field refuses the script (exit 3). While the knowledge is stale they are only
-  information (`KB-STALE`), except on a protected instance. `analysis.knowledge` names the build
-  they were checked against; without knowledge the KB rules are skipped.
+  `KB-REFERENCE-LITERAL` and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
+  can have blocks); with `--write`, an unknown table or field refuses the script (exit 3). While
+  the knowledge is stale they are only information (`KB-STALE`), except on a protected instance.
+  The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be
+  newer than the build (the message says so), so every run that sends them checks them on the
+  instance first (see the helpers above). `analysis.knowledge` names the build they were checked
+  against; without knowledge the KB rules are skipped.
 - Correctness and performance (`CORR-*`, `PERF-*`, read tier): mistakes that fail at run time
   block with `resolve: "fix"` (an undeclared name that is a typo of a declared one,
   `current`/`g_form` in a background script, `next()` without `query()`, `getAggregate` without
@@ -305,8 +327,9 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   while it is stale, only the hierarchy.
 - Huge tables: a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or `ecc_queue`
   without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and
-  `documentkey`) is blocked (`PERF-HUGE-TABLE`). Add the window; only `--allow-heavy` sends the
-  full scan (as a warning). `--force` and suppression comments do not.
+  `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. Add the
+  window; only `--allow-heavy` sends the full scan (as a warning). `--force` and suppression
+  comments do not.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
   given; the output carries `rollbackContext` when the run asked for rollback recording and the
   page's own status header (above the output) links one. The execution history link (`historyId`)

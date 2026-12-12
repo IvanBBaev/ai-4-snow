@@ -25,8 +25,17 @@ export type RuleCatalog = ReadonlyMap<string, RuleDef>;
 /** A finding as a rule emits it. `binding` identifies the record binding it is about. */
 export interface PolicyFinding extends Finding {
   binding?: number | string;
-  /** KB-UNKNOWN-*: the table (and field) the knowledge does not know, for the runtime schema assertion (B-613). */
-  schemaRef?: { table: string; field?: string };
+  /**
+   * KB-UNKNOWN-*: the table (and field) the knowledge does not know, for the runtime schema
+   * assertion (B-613, B-253), with what the knowledge has instead as `table` or `table.field`.
+   */
+  schemaRef?: { table: string; field?: string; suggestions?: string[] };
+  /**
+   * The finding holds whatever the knowledge's state and nothing can check it at run time (a
+   * table name no instance can have, B-253): it blocks, and no stale knowledge, comment or
+   * --force lowers it.
+   */
+  certain?: boolean;
 }
 
 /** The flags that unlock capabilities; the same shape is recorded in history (§7.4). */
@@ -49,6 +58,8 @@ export interface PolicyContext {
   knowledgeStale?: boolean;
   /** `--kb-unverified` was passed. */
   kbUnverified?: boolean;
+  /** `--raw`: no wrapper, so nothing checks the names the knowledge lacks before the script runs (B-253). */
+  raw?: boolean;
 }
 
 /** An inline suppression, already parsed and validated (reason present) by the caller. */
@@ -161,16 +172,17 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   }
 
   // 3. Downgrades: knowledge findings that cannot be trusted become information (B-315),
-  // never on a protected instance.
+  // never on a protected instance, never a certain one, nor a --raw write refusal (B-253).
   if ((context.knowledgeStale || context.kbUnverified) && !context.protected) {
-    for (const f of findings) if (f.rule.startsWith("KB-")) f.action = "info";
+    for (const f of findings) if (f.rule.startsWith("KB-") && !f.certain && !rawRefusal(f, context)) f.action = "info";
   }
 
-  // 4. Inline suppressions, only for suppressible tier-R rules.
+  // 4. Inline suppressions, only for suppressible tier-R rules: never a certain finding or a
+  // --raw write refusal, which nothing would check instead (B-253).
   const suppressed: AppliedSuppression[] = [];
   findings = findings.filter((f) => {
     const s = input.suppressions?.find((s) => s.rule === f.rule && (s.line === undefined || s.line === f.line));
-    if (!s || !isSuppressible(rules.get(f.rule))) return true;
+    if (!s || !isSuppressible(rules.get(f.rule)) || f.certain || rawRefusal(f, context)) return true;
     suppressed.push({ rule: f.rule, line: f.line, reason: s.reason });
     return false;
   });
@@ -240,9 +252,17 @@ function isSuppressible(def: RuleDef | undefined): boolean {
   return def.id !== "ES-SYNTAX" && !def.id.startsWith("DATA-SECRET-");
 }
 
+/**
+ * A --write refused for a name the knowledge lacks, under --raw (B-253): with no wrapper nothing
+ * checks the name before the script runs, so no stale knowledge, comment or --force lifts it.
+ */
+function rawRefusal(f: PolicyFinding, context: PolicyContext): boolean {
+  return Boolean(context.raw) && f.action === "block" && KB_WRITE_REFUSAL.has(f.rule);
+}
+
 function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContext): boolean {
   if (f.rule === "ANALYZER-INTERNAL") return flags.write;
-  if (f.resolve !== "fix" || f.rule === "ES-SYNTAX" || f.rule === HEAVY_RULE) return false;
+  if (f.certain || rawRefusal(f, context) || f.resolve !== "fix" || f.rule === "ES-SYNTAX" || f.rule === HEAVY_RULE) return false;
   return !(context.protected && f.rule.startsWith("KB-UNKNOWN-"));
 }
 

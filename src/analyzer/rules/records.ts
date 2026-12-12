@@ -5,7 +5,8 @@
 // access in source order, and whether the binding escapes (is passed, returned, stored or
 // read in another way), in which case other code may call methods on it. After the walk,
 // `records()` keeps the bindings whose every write is a GlideRecord-like value, and
-// `filterOf()` reads the conditions of a record's query into a small OR-of-ANDs model.
+// `filterOf()` reads the conditions of a record's query into a small OR-of-ANDs model;
+// `encodedQueryFilter()` reads the query of an `A4S.count(table, query)` the same way (B-253).
 
 import type { AnyNode, CallExpression, Expression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { Schema } from "../../knowledge/schema.js";
@@ -276,6 +277,41 @@ function encodedGroups(query: string): Condition[][][] | undefined {
   });
 }
 
+const noFilter = (): Filter => ({ groups: [[]], unknown: false, fragments: [], limit: undefined, limited: false, single: false, ordered: false });
+
+/**
+ * Adds an encoded-query argument to a filter under construction: one OR group joins the AND
+ * clauses in `and`, several are crossed with the groups so far. A query the analyzer cannot
+ * read marks the filter unknown and keeps its string literals.
+ */
+function addEncodedQuery(filter: Filter, and: Condition[][], arg: AnyNode | undefined, ctx: ArgReader): void {
+  const query = arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined;
+  if (query?.includes("ORDERBY")) filter.ordered = true;
+  const groups = query === undefined ? undefined : encodedGroups(query);
+  if (!groups) {
+    filter.unknown = true;
+    if (arg) filter.fragments.push(...stringFragments(arg));
+    return;
+  }
+  // An empty query has no group: it adds no condition (crossing with nothing would drop every group).
+  if (groups.length === 0) return;
+  if (groups.length === 1) and.push(...groups[0]!);
+  else filter.groups = cross(filter.groups, groups);
+}
+
+/**
+ * The filter of `A4S.count(table, query)` (B-253): the wrapper's GlideAggregate gets the
+ * query through `addEncodedQuery` when one is given, so no query is no condition at all.
+ */
+export function encodedQueryFilter(query: AnyNode | undefined, ctx: ArgReader): Filter {
+  const filter = noFilter();
+  if (!query) return filter;
+  const and: Condition[][] = [];
+  addEncodedQuery(filter, and, query, ctx);
+  for (const group of filter.groups) group.push(...and);
+  return filter;
+}
+
 /** A condition from `addQuery(field, value)` / `addQuery(field, op, value)` style arguments. */
 function fieldCondition(call: CallExpression, ctx: ArgReader): Condition {
   const field = argString(call, 0, ctx);
@@ -289,22 +325,13 @@ function fieldCondition(call: CallExpression, ctx: ArgReader): Condition {
  * call or the variable the condition is stored in.
  */
 export function filterOf(record: RecordUse, tracker: RecordTracker, ctx: FinishContext): Filter {
-  const filter: Filter = { groups: [[]], unknown: false, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
+  const filter = noFilter();
   const and: Condition[][] = [];
   const unknown = (node: AnyNode | undefined): void => {
     filter.unknown = true;
     if (node) filter.fragments.push(...stringFragments(node));
   };
-  const addEncoded = (call: CallExpression): void => {
-    const arg = call.arguments[0];
-    if (!arg || arg.type === "SpreadElement") return unknown(undefined);
-    const query = ctx.values.stringOf(arg);
-    if (query?.includes("ORDERBY")) filter.ordered = true;
-    const groups = query === undefined ? undefined : encodedGroups(query);
-    if (!groups) return unknown(arg);
-    if (groups.length === 1) and.push(...groups[0]!);
-    else filter.groups = cross(filter.groups, groups);
-  };
+  const addEncoded = (call: CallExpression): void => addEncodedQuery(filter, and, call.arguments[0], ctx);
 
   for (const use of record.members) {
     const call = use.call;

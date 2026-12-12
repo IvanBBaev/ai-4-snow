@@ -104,7 +104,7 @@ import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type T
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
 import { markdownBlock, markUntrusted } from "./untrusted.js";
-import type { LiveIdentity } from "./protocol.js";
+import type { LiveIdentity, SchemaMiss, ScriptError } from "./protocol.js";
 import { packageVersion } from "./version.js";
 import { readParamFiles, readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
@@ -1018,6 +1018,30 @@ function analysisOutput(verdict: Verdict, target: Target): Record<string, unknow
   };
 }
 
+const schemaName = (miss: SchemaMiss): string => (miss.field === undefined ? miss.table : `${miss.table}.${miss.field}`);
+
+/**
+ * B-253: the A4S_SCHEMA error of the wrapper's check before the first line, with the knowledge's
+ * did-you-mean per missing name (`missing[].suggestions`, and in the message). Only names this
+ * run asserted are kept; without one the error is reported as an ordinary script error.
+ */
+function explainSchemaError(error: ScriptError, verdict: Verdict): ScriptError {
+  if (error.kind !== "schema") return error;
+  const asserted = new Set(Object.entries(verdict.schemaAssertions ?? {}).flatMap(([table, fields]) => [table, ...fields.map((field) => `${table}.${field}`)]));
+  const missing = (error.missing ?? [])
+    .filter((miss) => asserted.has(schemaName(miss)))
+    .map((miss) => {
+      const suggestions = verdict.schemaSuggestions?.[schemaName(miss)];
+      return suggestions?.length ? { ...miss, suggestions } : miss;
+    });
+  const { kind: _kind, missing: _missing, message, ...rest } = error;
+  if (!missing.length) return { message, ...rest };
+  const hints = missing.flatMap((miss) =>
+    miss.suggestions ? [`${miss.suggestions.join(" or ")}${missing.length > 1 ? ` for ${schemaName(miss)}` : ""}`] : [],
+  );
+  return { kind: "schema", message: `${message}${hints.length ? `. Did you mean ${hints.join("; ")}?` : ""}`, ...rest, missing };
+}
+
 /**
  * SAN-18: the scope and ES level a script is judged for (target.ts). The instance's knowledge
  * answers a scope's js_level, its capability record the global ES level; both only for the
@@ -1886,6 +1910,7 @@ const COMMANDS: readonly Command[] = [
         ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
         ...authBackoff(ctx),
       });
+      if (result.error) result.error = explainSchemaError(result.error, verdict);
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
       const returned = result.result !== undefined;

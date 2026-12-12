@@ -10,4 +10,8 @@ att.orderByDesc('size_bytes');
 att.setLimit(10);
 // expect: PERF-HOT-TABLE-SCAN@+1
 att.query();
-return [ga.next() && ga.getAggregate('COUNT'), att.next()];
+// expect: PERF-HOT-TABLE-SCAN@+1
+var comments = A4S.count('sys_journal_field', 'element=comments');
+// expect: PERF-HOT-TABLE-SCAN@+1
+var tasks = A4S.count('task');
+return [ga.next() && ga.getAggregate('COUNT'), att.next(), comments, tasks];

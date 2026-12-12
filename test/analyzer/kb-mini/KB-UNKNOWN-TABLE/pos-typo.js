@@ -1,4 +1,4 @@
-// A misspelt table in every record constructor and in A4S.table.
+// A misspelt table in every record constructor and in the A4S.table and A4S.count helpers.
 // expect: KB-UNKNOWN-TABLE@+1
 var gr = new GlideRecord('incidnt');
 gr.setLimit(1);
@@ -12,4 +12,6 @@ var names = new GlideQuery('sys_user_grup').select('name').toArray(10);
 var table = 'cmdb_ci_servr';
 // expect: KB-UNKNOWN-TABLE@+1
 var ci = A4S.table(table);
-return names.length;
+// expect: KB-UNKNOWN-TABLE@+1
+var open = A4S.count('incidnet', 'active=true');
+return [names.length, open];

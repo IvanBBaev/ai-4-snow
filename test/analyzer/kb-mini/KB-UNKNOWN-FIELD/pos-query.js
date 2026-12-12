@@ -29,4 +29,6 @@ ga.groupBy('prority');
 ga.query();
 // expect: KB-UNKNOWN-FIELD@+1
 var open = new GlideQuery('incident').where('actve', true).select('number').toArray(5);
-return { rows: rows, open: open };
+// expect: KB-UNKNOWN-FIELD@+1
+var critical = A4S.count('incident', 'activ=true^priority=1');
+return { rows: rows, open: open, critical: critical };

@@ -150,6 +150,68 @@ test("stale knowledge lowers the KB findings to info and says so, except on a pr
   assert.equal(judge(script, { stale: "old", flags: { allowProtected: true, reason: "r" }, context: { protected: true } }).decision, "warn");
 });
 
+// B-253: the wrapper checks every name the knowledge does not list, whatever the policy did with the finding.
+test("every flagged name is asserted with its did-you-mean, current or stale, warned, forced or suppressed; never with --raw", () => {
+  const read = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  const expected = { schemaAssertions: { incident: ["u_missing"] }, schemaSuggestions: { "incident.u_missing": ["incident.u_missing_ci"] } };
+  const pick = (verdict) => ({ schemaAssertions: verdict.schemaAssertions, schemaSuggestions: verdict.schemaSuggestions });
+  assert.deepEqual(pick(judge(read)), expected);
+  assert.deepEqual(pick(judge(read, { stale: "build" })), expected);
+  const suppressed = judge(read.replace("gr.addQuery", "// ai4snow-disable-next-line KB-UNKNOWN-FIELD -- added in Studio today\ngr.addQuery"));
+  assert.deepEqual([suppressed.suppressed.map((s) => s.rule), pick(suppressed)], [["KB-UNKNOWN-FIELD"], expected]);
+  const write = "var gr = new GlideRecord('incident');\ngr.get('x');\ngr.u_missing = 'x';\ngr.update();";
+  const forced = judge(write, { flags: { write: true, reason: "r", force: true } });
+  assert.deepEqual([forced.forced, forced.schemaAssertions], [["KB-UNKNOWN-FIELD"], { incident: ["u_missing"] }]);
+  const raw = judgeScript(read.replace("return gr.next();", "gs.print(gr.next());"), { raw: true, flags: flags(), context: { protected: false }, knowledge });
+  assert.deepEqual([kbFindings(raw.findings).map((f) => f.rule), raw.schemaAssertions], [["KB-UNKNOWN-FIELD"], undefined]);
+  assert.equal(judgeScript(read, { flags: flags(), context: { protected: false } }).schemaAssertions, undefined);
+  assert.equal(judge(read.replace("gr.addQuery", "if (gr.isValidField('u_missing')) gr.addQuery")).schemaAssertions, undefined);
+  // Tables and child-table fields: what the knowledge has instead, as full names.
+  const names = judge("var a = new GlideRecord('incidnt');\nvar t = new GlideRecord('task');\nt.addQuery('caller_id', 'x');\nreturn [a, t];");
+  assert.deepEqual(pick(names), {
+    schemaAssertions: { incidnt: [], task: ["caller_id"] },
+    schemaSuggestions: { incidnt: ["incident"], "task.caller_id": ["incident.caller_id"] },
+  });
+  // A record that may be on several tables: a name none of them has is checked on every one; a
+  // name one of them has (caller_id, on incident) is not reported, as a reused variable reads it.
+  const union = judge("var gr = new GlideRecord(A4S.params.on ? 'incident' : 'sys_user');\ngr.addQuery('caller_id', 'x');\ngr.addQuery('u_xx', 1);");
+  assert.deepEqual(union.schemaAssertions, { incident: ["u_xx"], sys_user: ["u_xx"] });
+  assert.deepEqual(
+    kbFindings(union.findings).map((f) => `${f.rule}@${f.line}`),
+    ["KB-UNKNOWN-FIELD@3", "KB-UNKNOWN-FIELD@3"],
+  );
+});
+
+test("a table name no instance can have blocks, whatever the knowledge's state, a comment or --force", () => {
+  const script =
+    "// ai4snow-disable-next-line KB-UNKNOWN-TABLE -- it exists\nvar gr = new GlideRecord('sys-user');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  for (const options of [{}, { stale: "build" }, { flags: { force: true } }]) {
+    const verdict = judge(script, options);
+    const [f] = kbFindings(verdict.findings);
+    assert.deepEqual(
+      [verdict.decision, f.rule, f.action, f.resolve, f.suggestions],
+      ["block", "KB-UNKNOWN-TABLE", "block", "fix", ["sys_user"]],
+      JSON.stringify(options),
+    );
+    assert.match(f.message, /'sys-user' cannot be a table name/);
+    assert.deepEqual([verdict.forced, verdict.schemaAssertions], [[], undefined]);
+  }
+});
+
+test("with --raw no wrapper checks a name the knowledge lacks: a write on one stays refused with stale knowledge", () => {
+  const write = "var gr = new GlideRecord('incident');\ngr.get('x');\ngr.u_missing = 'x';\ngr.update();";
+  const judgeRaw = (raw) =>
+    judgeScript(write, {
+      raw,
+      flags: flags({ write: true, reason: "r" }),
+      context: { protected: false },
+      includeInfo: true,
+      knowledge: { ...knowledge, stale: "build" },
+    });
+  const actionOf = (verdict) => verdict.findings.find((f) => f.rule === "KB-UNKNOWN-FIELD").action;
+  assert.deepEqual([actionOf(judgeRaw(false)), actionOf(judgeRaw(true))], ["info", "block"]);
+});
+
 test("without knowledge no KB rule runs", () => {
   const analysis = analyzeScript("var gr = new GlideRecord('incidnt');\ngr.addQuery('u_missing', 'Closed');");
   assert.deepEqual(kbFindings(analysis.findings), []);

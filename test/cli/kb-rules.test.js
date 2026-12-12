@@ -1,6 +1,7 @@
 // B-315: the analyzer's KB rules are the schema preflight of `check` and `run`. They use the
 // knowledge build of the selected instance only (B-302), warn by default, refuse with --write
 // (exit 3), and are only information while the knowledge is stale, except on a protected instance.
+// B-613, B-253: the names they flag are checked on the instance before the script's first line.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -11,15 +12,18 @@ import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetc
 import { knowledgeFixture, plausible } from "../support/knowledge.mjs";
 
 const MINI = plausible(JSON.parse(readFileSync(new URL("../analyzer/kb-mini/extracted.json", import.meta.url), "utf8")));
+// kb-mini as the knowledge of the fake Glide runtime: its live marker then agrees with the build.
+const SEED = JSON.parse(readFileSync(new URL("../../eval/fake-glide/seed.json", import.meta.url), "utf8")).properties;
+const FAKE_KB = { ...MINI, info: { ...MINI.info, instanceName: SEED.instance_name, build: SEED["glide.buildtag"] } };
 const TAKEN = Date.parse("2026-01-01T00:00:00.000Z");
 const DAY = 86_400_000;
 const READ = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(5);\ngr.query();\nreturn gr.getRowCount();\n";
 const WRITE = "var gr = new GlideRecord('incident');\ngr.get('number', 'INC0010001');\ngr.u_missing = 'x';\ngr.update();\n";
 
-function setup({ protected: isProtected = false, stale = false } = {}) {
+function setup({ protected: isProtected = false, stale = false, extracted = MINI } = {}) {
   const env = testEnv();
   writeInstance(env, "dev", { protected: isProtected });
-  const build = writeKnowledge("dev", "dev1.service-now.com", MINI, 1, dataDir(env), { now: () => new Date(TAKEN) }).buildId;
+  const build = writeKnowledge("dev", "dev1.service-now.com", extracted, 1, dataDir(env), { now: () => new Date(TAKEN) }).buildId;
   // Stale by contradiction (OD-16): a later run reported another build tag than the knowledge's.
   if (stale)
     writeFileSync(
@@ -134,27 +138,173 @@ test("stale knowledge turns KB findings into information, except on a protected 
   assert.equal(kbFinding(refused.json).action, "block");
 });
 
-// B-613 (SAN-20): stale knowledge no longer blocks, so the wrapper asserts the unconfirmed names first.
-test("stale knowledge: the run asserts the names the knowledge does not know before the script's first line", async () => {
+// B-613 (SAN-20), B-253: whenever the knowledge does not know a name, stale or current, the
+// wrapper checks it on the instance before the script's first line.
+const fakeInstance = async () => {
   const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
-  const { env } = setup({ stale: true });
-  const later = () => TAKEN + 2 * DAY;
-  const dry = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: READ, now: later });
-  assert.deepEqual(dry.json.analysis.asserted, ["incident.u_missing"]);
-  assert.match(dry.json.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
   const runtime = createRuntime();
+  return { runtime, fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl };
+};
+
+test("the run asserts the names the knowledge does not know before the script's first line, stale or current", async () => {
+  // Current: old, but not contradicted (OD-16). Stale: a later run reported another build tag.
+  for (const stale of [true, false]) {
+    const { env } = setup({ stale, extracted: FAKE_KB });
+    const later = () => TAKEN + 400 * DAY;
+    const dry = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: READ, now: later });
+    assert.deepEqual(dry.json.analysis.asserted, ["incident.u_missing"], `stale: ${stale}`);
+    assert.match(dry.json.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
+    const { runtime, fetchImpl } = await fakeInstance();
+    const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin: READ, fetchImpl, now: later });
+    assert.equal(exit, 1);
+    assert.deepEqual([json.failure, json.returned], ["script", false]);
+    assert.deepEqual(json.error, {
+      kind: "schema",
+      message:
+        "A4S_SCHEMA: incident.u_missing does not exist on this instance (checked before the first line of the script, so none of it ran). " +
+        "Did you mean incident.u_missing_ci?",
+      missing: [{ table: "incident", field: "u_missing", suggestions: ["incident.u_missing_ci"] }],
+    });
+    assert.equal(runtime.runs.length, 1);
+  }
+  // --raw posts no wrapper: nothing can assert, and the finding says no more than that the name may be new.
+  const rawRead = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(5);\ngr.query();\ngs.print(gr.getRowCount());\n";
+  const raw = await runCli(["run", "-", "-i", "dev", "--dry-run", "--raw"], { env: setup().env, stdin: rawRead });
+  assert.doesNotMatch(raw.json.wrapped, /"schema":/);
+  assert.match(kbFinding(raw.json).message, /It may be newer than knowledge build \S+; --raw cannot check it on the instance\.$/);
+});
+
+test("current knowledge: a typo in a read query stops the run before its first line instead of returning a wrong count", async () => {
+  const { build, env } = setup({ extracted: FAKE_KB });
+  const { runtime, fetchImpl } = await fakeInstance();
+  const count = (query) =>
+    `gs.print('started');\nvar ga = new GlideAggregate('incident');\nga.addEncodedQuery('${query}');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n`;
+  const run = (stdin) => runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
+  // The platform drops a condition on an unknown field: unchecked, this returns every P1 (4), not the active ones (3).
+  const typo = await run(count("activ=true^priority=1"));
+  assert.equal(typo.exit, 1);
+  assert.deepEqual([typo.json.ok, typo.json.failure, typo.json.returned, typo.json.logs], [false, "script", false, []]);
+  assert.equal(typo.json.error.kind, "schema");
+  assert.match(
+    typo.json.error.message,
+    /^A4S_SCHEMA: incident\.activ does not exist on this instance \(.*so none of it ran\)\. Did you mean incident\.active\?$/,
+  );
+  const finding = kbFinding(typo.json);
+  assert.deepEqual([finding.rule, finding.action, finding.suggestions], ["KB-UNKNOWN-FIELD", "warn", ["active"]]);
+  assert.match(finding.message, new RegExp(`It may be newer than knowledge build ${build}: the run checks it on the instance before the script's first line`));
+  assert.deepEqual(runtime.writes, []);
+  assert.equal(typo.json.kb.stale, false);
+  const fixed = await run(count("active=true^priority=1"));
+  assert.deepEqual([fixed.exit, fixed.json.result, fixed.json.logs, fixed.json.kb.stale], [0, 3, ["started"], false]);
+  assert.equal(fixed.json.analysis?.asserted, undefined, "every name is in the knowledge: nothing to assert");
+  assert.doesNotMatch(runtime.runs.at(-1).script, /"schema":/);
+});
+
+test("a write forced past the unknown-field block is still checked on the instance first; with --raw neither --force nor a comment sends it", async () => {
+  const { env } = setup({ extracted: FAKE_KB });
+  const { runtime, fetchImpl } = await fakeInstance();
+  const before = runtime.rows("incident").length;
+  const script = "var gr = new GlideRecord('incident');\ngr.addQuery('actve', false);\ngr.deleteMultiple();\n";
+  const write = ["run", "-", "-i", "dev", "--write", "--reason", "clean up inactive incidents", "--no-history"];
+  const run = (extra, stdin = script) => runCli([...write, ...extra], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
+  const blocked = await run([]);
+  assert.equal(blocked.exit, 3, "the --write refusal is unchanged");
+  assert.equal(kbFinding(blocked.json).action, "block");
+  const forced = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER"]);
+  assert.equal(forced.exit, 1);
+  assert.deepEqual(forced.json.analysis.forced, ["KB-UNKNOWN-FIELD"]);
+  assert.deepEqual(forced.json.analysis.asserted, ["incident.actve"]);
+  assert.deepEqual(forced.json.error.missing, [{ table: "incident", field: "actve", suggestions: ["incident.active"] }]);
+  // The kind is the instance's report, so a write that stops at the check is still never re-run as is (B-255).
+  assert.equal(forced.json.writesMayHaveCommitted, true);
+  assert.match(forced.json.next, /^Do not re-run this script: its writes before the failure may have committed\./);
+  // --raw posts no wrapper, so nothing could check the name: --force does not lift it there.
+  const raw = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER", "--raw"]);
+  assert.deepEqual([raw.exit, raw.json.failure, raw.json.analysis.forced], [3, "blocked", undefined]);
+  assert.deepEqual([kbFinding(raw.json).action, kbFinding(raw.json).resolve], ["block", "fix"]);
+  assert.match(kbFinding(raw.json).message, /--raw cannot check it on the instance/);
+  // Nor does a suppression comment: the script's word is no check of the instance either.
+  const comment = "// ai4snow-disable-next-line KB-UNKNOWN-FIELD -- user says it was added today\ngr.addQuery";
+  const commented = await run(["--allow", "WRITE-UNVERIFIED-FILTER", "--raw"], script.replace("gr.addQuery", comment));
+  assert.deepEqual([commented.exit, commented.json.failure, commented.json.analysis.suppressed], [3, "blocked", undefined]);
+  assert.equal(kbFinding(commented.json).action, "block");
+  assert.equal(runtime.runs.length, 1, "only the wrapped run was sent");
+  assert.deepEqual(runtime.writes, []);
+  assert.equal(runtime.rows("incident").length, before);
+});
+
+test("a name no table the record may be on has is checked on every one; a variable reused for another table is not flagged", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  // The instance has incident.u_xx (added after the build), sys_user has no such field, and the knowledge lists neither.
+  const seed = loadSeed();
+  seed.tables.incident.fields.u_xx = { label: "X" };
+  const runtime = createRuntime({ seed });
+  const { env } = setup({ extracted: FAKE_KB });
+  const script =
+    "var ga = new GlideAggregate(A4S.params.on === 'incident' ? 'incident' : 'sys_user');\nga.addQuery('u_xx', 'x');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n";
   const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], {
     env,
-    stdin: READ,
+    stdin: script,
     fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl,
-    now: later,
+    now: () => TAKEN + DAY,
   });
+  assert.deepEqual(json.analysis.asserted, ["incident.u_xx", "sys_user.u_xx"]);
+  assert.match(kbFinding(json).message, /The record may be on any of incident, sys_user\./);
+  // Checking incident alone passed, and the count of every user (the condition dropped) came back with exit 0.
   assert.equal(exit, 1);
-  assert.equal(json.failure, "script");
-  assert.match(json.error.message, /^A4S_SCHEMA: incident\.u_missing does not exist on this instance \(checked before the script, so none of it ran/);
-  assert.equal(json.error.line, undefined);
-  // Current knowledge (old, but not contradicted: OD-16): the finding is a warning and nothing is asserted.
-  const current = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env: setup().env, stdin: READ, now: () => TAKEN + 400 * DAY });
-  assert.equal(current.json.analysis.asserted, undefined);
-  assert.doesNotMatch(current.json.wrapped, /"schema":/);
+  assert.deepEqual(
+    json.error.missing.map(({ table, field }) => `${table}.${field}`),
+    ["sys_user.u_xx"],
+  );
+  assert.deepEqual(json.logs, []);
+  // One variable for two tables, every name on the table it is used with: no finding, nothing checked, the run goes.
+  const reused = [
+    "var gr = new GlideRecord('incident');",
+    "gr.addQuery('priority', 1);",
+    "gr.setLimit(1);",
+    "gr.query();",
+    "var first = gr.next() ? gr.getValue('number') : null;",
+    "var gr = new GlideRecord('sys_user');",
+    "gr.addQuery('user_name', 'admin');",
+    "gr.setLimit(1);",
+    "gr.query();",
+    "return { first: first, admin: gr.next() ? gr.getValue('name') : null };",
+  ].join("\n");
+  const checked = await runCli(["check", "-", "-i", "dev"], { env, stdin: reused });
+  assert.deepEqual([checked.exit, checked.json.analysis.findings.filter((f) => f.rule.startsWith("KB-")), checked.json.analysis.asserted], [0, [], undefined]);
+  const ran = await runCli(["run", "-", "-i", "dev", "--no-history"], {
+    env,
+    stdin: reused,
+    fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl,
+    now: () => TAKEN + DAY,
+  });
+  assert.equal(ran.exit, 0, JSON.stringify(ran.json.error));
+  assert.equal(typeof ran.json.result.first, "string");
+});
+
+test("A4S.count is checked as the GlideAggregate it runs: its table and the fields of its query", async () => {
+  const { env } = setup({ extracted: FAKE_KB });
+  const script = "return [A4S.count('incidnet', 'active=true'), A4S.count('incident', 'activ=true^priority=1')];\n";
+  const checked = await runCli(["check", "-", "-i", "dev"], { env, stdin: script });
+  assert.deepEqual(
+    checked.json.analysis.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => [f.rule, f.suggestions]),
+    [
+      ["KB-UNKNOWN-TABLE", ["incident"]],
+      ["KB-UNKNOWN-FIELD", ["active"]],
+    ],
+  );
+  assert.deepEqual(checked.json.analysis.asserted, ["incident.activ", "incidnet"]);
+  const { runtime, fetchImpl } = await fakeInstance();
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin: script, fetchImpl, now: () => TAKEN + DAY });
+  assert.equal(exit, 1);
+  assert.equal(
+    json.error.message,
+    "A4S_SCHEMA: incident.activ, incidnet do not exist on this instance (checked before the first line of the script, so none of it ran). " +
+      "Did you mean incident.active for incident.activ; incident for incidnet?",
+  );
+  assert.deepEqual(json.error.missing, [
+    { table: "incident", field: "activ", suggestions: ["incident.active"] },
+    { table: "incidnet", suggestions: ["incident"] },
+  ]);
+  assert.equal(runtime.runs.length, 1);
 });

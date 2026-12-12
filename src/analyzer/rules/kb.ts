@@ -4,9 +4,16 @@
 //
 // The rule runs only when the CLI hands it a knowledge build of the selected instance. Lookups
 // go through the knowledge access layer (src/knowledge/schema.ts), which reads one table's slice
-// of fields.tsv at a time. Every finding is a warning; the policy turns the unknown table/field
-// findings into blocks when the run asks for --write, and lowers them all to info when the
-// knowledge is stale, except on a protected instance (policy/prerun.ts).
+// of fields.tsv at a time. Every finding but a `certain` one (below) is a warning; the policy
+// turns the unknown table/field findings into blocks when the run asks for --write, and lowers
+// them all to info when the knowledge is stale, except on a protected instance
+// (policy/prerun.ts). The names of the KB-UNKNOWN-TABLE, KB-UNKNOWN-FIELD and KB-FIELD-ON-CHILD
+// findings (`schemaRef`) may be newer than the build, so the wrapper checks them on the instance
+// before the script's first line (B-613, B-253); a name that no table a record may be on has is
+// checked on every one of them. A table name no instance can have (other characters than
+// letters, digits and _) cannot be checked, so its finding blocks and is `certain`.
+// `A4S.count(table, query)` is checked as `new GlideAggregate(table)` with
+// `addEncodedQuery(query)`.
 //
 // Precision first: a receiver the analyzer cannot type, a table name that is not a literal, a
 // view or remote table, a table without field rows, a `ref_` downcast, a pseudo-field, a hop
@@ -147,6 +154,9 @@ const SYS_ID = /^[0-9a-f]{32}$/;
 /** Tables that references point at by name, not sys_id (the knowledge has no reference_key). */
 const KEYED_BY_NAME: ReadonlySet<string> = new Set(["sys_glide_object"]);
 
+/** A table or field name the wrapper can check on the instance; no table or field has any other. */
+export const SCHEMA_NAME = /^[A-Za-z0-9_]+$/;
+
 const unwrap = (node: AnyNode): AnyNode => (node.type === "ChainExpression" || node.type === "ParenthesizedExpression" ? unwrap(node.expression) : node);
 
 function sourceName(node: AnyNode): string {
@@ -173,7 +183,7 @@ function tablesOf(values: ValueSet, kind: "GR" | "GQ"): string[] | undefined {
 type Resolution = { ok: true; table: string; field?: FieldDef } | { ok: false; child: boolean; table: string; segment: string; at: number; below: string[] };
 
 /** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. */
-export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
+export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } = {}): WalkRule {
   const { schema } = knowledge;
   const tableUses: TableUse[] = [];
   const fieldUses: FieldUse[] = [];
@@ -288,6 +298,15 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
       tableUse(ctx, first, "A4S.table");
       return;
     }
+    // A4S.count(table, query): the wrapper's new GlideAggregate(table) with addEncodedQuery(query) (B-253).
+    const count = ctx.values.implicitAggregate(node);
+    if (count) {
+      tableUse(ctx, first, "A4S.count");
+      const tables = tablesOf(count.record, "GR");
+      const query = count.query && ctx.values.stringOf(count.query);
+      if (tables && count.query && query !== undefined) queryUses.push({ node: count.query, how: "A4S.count()", query, tables });
+      return;
+    }
     const receiver = ctx.valueOf(object);
     const records = tablesOf(receiver, "GR");
     if (records) {
@@ -341,7 +360,14 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
         rule: string,
         use: Use,
         message: string,
-        more: { suggestions?: string[]; fix?: string; confidence?: Confidence; binding?: number | string; schemaRef?: PolicyFinding["schemaRef"] } = {},
+        more: {
+          suggestions?: string[];
+          fix?: string;
+          confidence?: Confidence;
+          binding?: number | string;
+          schemaRef?: PolicyFinding["schemaRef"];
+          certain?: boolean;
+        } = {},
       ): void => {
         const line = use.node.loc!.start.line;
         const column = use.node.loc!.start.column + 1;
@@ -354,9 +380,20 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
         if (more.confidence) finding.confidence = more.confidence;
         if (more.binding !== undefined) finding.binding = more.binding;
         if (more.schemaRef) finding.schemaRef = more.schemaRef;
+        if (more.certain) {
+          finding.action = "block";
+          finding.certain = true;
+        }
         ctx.report(finding);
       };
       const built = schema.describe();
+      // B-253: a name created after discover is not in the knowledge; the wrapper checks every
+      // such name on the instance before the script's first line. --raw has no wrapper.
+      const newer =
+        ` It may be newer than knowledge build ${knowledge.build}` +
+        (options.raw
+          ? "; --raw cannot check it on the instance."
+          : ": the run checks it on the instance before the script's first line and stops if it is missing.");
       const touched = new Set(tableUses.map((u) => u.table).filter((t) => schema.hasTable(t)));
 
       const checkable = (table: string): boolean => {
@@ -446,20 +483,27 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
           if (use.tables.length === 1 && ok.field) checkValues(use, ok.table, ok.field);
           return;
         }
-        const miss = results[0] as Extract<Resolution, { ok: false }>;
+        // No table the record may be on has the name: it is reported and checked on every one of
+        // them, not only the first (B-253). When one has it, a variable reused for another table
+        // is the likely reading, and nothing is reported.
+        for (const miss of results) reportMiss(use, miss as Extract<Resolution, { ok: false }>);
+      };
+
+      const reportMiss = (use: FieldUse, miss: Extract<Resolution, { ok: false }>): void => {
         const segments = use.path.split(".");
         const walked = miss.at > 0 ? ` (reached through ${segments.slice(0, miss.at).join(".")})` : "";
+        const union = use.tables.length > 1 ? ` The record may be on any of ${use.tables.join(", ")}.` : "";
         if (miss.child) {
           const where = miss.below.slice(0, 3).join(", ") + (miss.below.length > 3 ? ", …" : "");
           report(
             "KB-FIELD-ON-CHILD",
             use,
-            `${use.how}: '${miss.segment}' is not a field of ${miss.table}${walked}; only its child table(s) ${where} define it.${consequence(use.role)}`,
+            `${use.how}: '${miss.segment}' is not a field of ${miss.table}${walked}; only its child table(s) ${where} define it.${union}${consequence(use.role)}${newer}`,
             {
               suggestions: miss.below.slice(0, 3),
               fix: miss.at === 0 ? `Query ${miss.below[0]} instead of ${miss.table}.` : `Dot-walk to a field that ${miss.table} has.`,
               ...(use.binding !== undefined ? { binding: use.binding } : {}),
-              schemaRef: { table: miss.table, field: miss.segment },
+              schemaRef: { table: miss.table, field: miss.segment, suggestions: miss.below.slice(0, 3).map((child) => `${child}.${miss.segment}`) },
             },
           );
           return;
@@ -473,14 +517,14 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
         report(
           "KB-UNKNOWN-FIELD",
           use,
-          `${use.how}: ${miss.table}${walked} has no field '${miss.segment}', nor do its parent tables, in the knowledge (${built}).${consequence(use.role)}`,
+          `${use.how}: ${miss.table}${walked} has no field '${miss.segment}', nor do its parent tables, in the knowledge (${built}).${union}${consequence(use.role)}${newer}`,
           {
             ...(suggestions.length ? { suggestions } : {}),
             fix: suggestions.length
               ? `Did you mean ${suggestions.join(" or ")}? Check with ai-4-snow kb table ${miss.table}.`
               : `Check the field names with ai-4-snow kb table ${miss.table}.`,
             ...(use.binding !== undefined ? { binding: use.binding } : {}),
-            schemaRef: { table: miss.table, field: miss.segment },
+            schemaRef: { table: miss.table, field: miss.segment, suggestions: names.map((name) => `${miss.table}.${name}`) },
           },
         );
       };
@@ -496,10 +540,20 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
             schema.tableNames().map((name) => ({ name, label: schema.table(name)?.label ?? "" })),
             { prefer: touched },
           );
-          report("KB-UNKNOWN-TABLE", use, `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).`, {
+          const fix = names.length ? `Did you mean ${names.join(" or ")}? Look tables up with ai-4-snow kb find.` : "Look the table up with ai-4-snow kb find.";
+          // No instance has such a table, and the wrapper cannot check it: certain, whatever the knowledge's state.
+          if (!SCHEMA_NAME.test(use.table)) {
+            report("KB-UNKNOWN-TABLE", use, `${use.how}: '${use.table}' cannot be a table name (only letters, digits and _), so no instance has it.`, {
+              ...(names.length ? { suggestions: names } : {}),
+              fix,
+              certain: true,
+            });
+            continue;
+          }
+          report("KB-UNKNOWN-TABLE", use, `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).${newer}`, {
             ...(names.length ? { suggestions: names } : {}),
-            fix: names.length ? `Did you mean ${names.join(" or ")}? Look tables up with ai-4-snow kb find.` : "Look the table up with ai-4-snow kb find.",
-            schemaRef: { table: use.table },
+            fix,
+            schemaRef: { table: use.table, suggestions: names },
           });
         }
         for (const use of queryUses) {

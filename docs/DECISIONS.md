@@ -954,6 +954,67 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-252; I2-GRC-01, I2-SEC-04 (part), OD-19 P2, OD-15, I1-SEC-11; the lead and the
   independent review of B-252.
 
+### B-253 — The schema assertion runs whenever the knowledge flags a name; `A4S.count` is an aggregate
+- **Status:** in effect; supersedes "injected only while the knowledge is stale" of B-613. Not
+  built: OD-22 Q1's "mandatory for writes with a filter" without knowledge (asserting every
+  filter field of a write), names the instance has but the knowledge lacks reported back
+  (`present`, OD-20's contradiction), and an assertion for `--raw`. Whether `--write` with such a
+  name should be sent with the assertion instead of refused (I2-DEV-03) is an open question: the
+  refusal is unchanged.
+- **Decision:**
+  - The wrapper's schema assertion (B-613) is injected whenever the analyzer has knowledge of
+    the instance and a `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` or `KB-FIELD-ON-CHILD` finding names
+    a table or field: current or stale knowledge, and whatever the policy did with the finding
+    (warned, blocked and then forced, suppressed by a comment). Names the knowledge confirms,
+    and names the script guards itself (`isValid()`, `isValidField()`, `gs.tableExists()`), are
+    not asserted.
+  - A record that may be on several tables (a ternary, or a variable reused for another table;
+    the analysis is flow-insensitive): a name none of them has is reported and asserted on every
+    one of them, not only the first. A name one of them has is not reported, as before: a
+    variable reused for another table, each name used with its own table, is the common correct
+    pattern, and checking it on the other tables failed correct scripts.
+  - Names nothing would check do not go unchecked: under `--raw` (no wrapper) neither `--force`,
+    a suppression comment nor stale knowledge lifts a `--write` refused for `KB-UNKNOWN-TABLE`,
+    `KB-UNKNOWN-FIELD` or `KB-FIELD-ON-CHILD` (the message says "--raw cannot check it"; on a
+    protected instance `--force` never lifts `KB-UNKNOWN-*`), and a table name no instance can
+    have (other characters than letters, digits and `_`) gives a `KB-UNKNOWN-TABLE` that blocks
+    whatever the knowledge's state (`certain`: no stale downgrade, comment or `--force` lowers
+    it).
+  - A missing name comes back as exit 1, `failure: "script"`, `ran: "yes"` (as a compile error)
+    with `error.kind: "schema"`, `missing: [{table, field?, suggestions?}]` and the message
+    `A4S_SCHEMA: <names> do(es) not exist on this instance (checked before the first line of the
+    script, so none of it ran). Did you mean …?`. The instance ran the posted script; the
+    wrapper reports that none of the user's lines ran; that report is untrusted (`error` is in
+    `RUN_UNTRUSTED`): the script can print one itself through the wrapper's emitter, so nothing
+    is exempted on the strength of the kind. In write mode it carries B-255's
+    `writesMayHaveCommitted` and do-not-re-run `next` like any exit 1: check the effects first,
+    fix the name, then run only on the remaining rows. The CLI keeps only names the run asserted
+    and adds the knowledge's did-you-mean as full `table` / `table.field` names; suggestions
+    never travel to the instance.
+  - The KB-UNKNOWN-* messages say that the name may be newer than knowledge build `<id>` and that
+    the run checks it on the instance before the script's first line (with `--raw`: that it
+    cannot).
+  - `A4S.count(table, query)` is `new GlideAggregate(table)` + `addEncodedQuery(query)` (no query,
+    or an empty one, is no condition), defined once (`Values.implicitAggregate`, aliases of `A4S`
+    and `['count']` included): kb.ts checks its table and query, records.ts reads its filter
+    (`encodedQueryFilter`), and perf.ts applies `PERF-HUGE-TABLE` and `PERF-HOT-TABLE-SCAN` as to
+    that GlideAggregate. The call's own value stays a number. An empty encoded query adds no
+    condition in any filter (it used to drop every group and pass the table rules).
+  - Cost: one `new GlideRecord(t)` with `isValid()` per asserted table and one `isValidField(f)`
+    per field, dictionary lookups that read no rows (verify with B-219), only when the knowledge
+    flags a name. R-11's per-run meta marker is unchanged; the KB rules stay the one preflight
+    (R-16), the assertion is the live check of what they flag.
+- **Reason:** OD-22 Q1 makes the field check always on. Once OD-16 removed age as a stale reason,
+  the stale-only trigger almost never fired, so current knowledge protected less than stale
+  knowledge: a typo in a read returned a wrong count with exit 0, and a forced write ran
+  unchecked (I2-SCR-01, I2-AGT-01). The check is certain and adds no round trip. `A4S.count`, the
+  SKILL's counting idiom, bypassed every KB and PERF rule (I2-SCR-03, I2-OPS-01). The independent
+  review found the first-table-only check of unions, unchecked impossible names, `--raw` with
+  `--force` or a suppression comment, and the empty query; its second round, the false checks
+  on a reused variable.
+- **Source:** B-253; I2-SCR-01, I2-SCR-03, I2-AGT-01, I2-OPS-01, I2-DEV-03 (the assertion part);
+  OD-16, OD-20, OD-22 Q1; B-612, B-613, B-614, R-11, R-16.
+
 ---
 
 ## Owner decisions

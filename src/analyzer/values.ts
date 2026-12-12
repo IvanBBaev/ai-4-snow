@@ -108,6 +108,17 @@ export function aliasedGlobalName(expr: AnyNode, scopes: ScopeAnalysis): string 
   return name;
 }
 
+/**
+ * The query the wrapper's `A4S.count(table, query)` runs (B-614): `new GlideAggregate(table)`,
+ * `addEncodedQuery(query)` when a query is given, then a COUNT (B-253).
+ */
+export interface ImplicitAggregate {
+  /** The GlideAggregate, one value per table the first argument may name. */
+  record: ValueSet;
+  /** The encoded-query argument; absent when the call passes none. */
+  query: AnyNode | undefined;
+}
+
 export interface Values {
   /** The abstract value of an expression. */
   valueOf(expr: AnyNode): ValueSet;
@@ -115,6 +126,8 @@ export interface Values {
   bindingValue(binding: Binding): ValueSet;
   /** The string an expression always evaluates to, if it is a single known string. */
   stringOf(expr: AnyNode): string | undefined;
+  /** The GlideAggregate query of an `A4S.count(…)` call; undefined for any other node. */
+  implicitAggregate(node: AnyNode): ImplicitAggregate | undefined;
 }
 
 type Primitive = string | number | boolean | null;
@@ -300,5 +313,17 @@ export function createValues(scopes: ScopeAnalysis): Values {
     return values.length === 1 && values[0]!.kind === "Str" ? values[0]!.value : undefined;
   };
 
-  return { valueOf, bindingValue, stringOf };
+  const implicitAggregate = (node: AnyNode): ImplicitAggregate | undefined => {
+    if (node.type !== "CallExpression") return undefined;
+    const callee = node.callee;
+    if (callee.type !== "MemberExpression" || memberName(callee) !== "count") return undefined;
+    if ((globalName(callee.object, scopes) ?? aliasedGlobalName(callee.object, scopes)) !== "A4S") return undefined;
+    const query = node.arguments[1];
+    return {
+      record: union(tablesOf(node.arguments).map((table) => ({ kind: "GR", class: "GlideAggregate", table }))),
+      query: query && query.type !== "SpreadElement" ? query : undefined,
+    };
+  };
+
+  return { valueOf, bindingValue, stringOf, implicitAggregate };
 }

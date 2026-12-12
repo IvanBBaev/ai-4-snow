@@ -13,7 +13,9 @@
 // PERF-HOT-TABLE-SCAN finding; PERF-HUGE-TABLE still blocks it unless a string in it names
 // the window field, with medium confidence. A limited read without an order stops at its
 // first rows, so it is no PERF-HOT-TABLE-SCAN either. With knowledge, a descendant of a hot
-// table (incident of task) is hot too. PERF-GR-IN-LOOP works by AST containment: a
+// table (incident of task) is hot too. The wrapper's `A4S.count(table, query)` is the
+// GlideAggregate COUNT it runs, with `query` as its encoded query (B-253), so the table rules
+// apply to it as to `new GlideAggregate(table)`. PERF-GR-IN-LOOP works by AST containment: a
 // query after a loop is not in it. PERF-NONINDEXED-FILTER needs the `indexes` dataset of
 // knowledge snapshot v2, which does not exist yet; it is not implemented.
 
@@ -28,6 +30,7 @@ import { aliasedGlobalName, globalName } from "../values.js";
 import { describeLoop, type FinishContext, type LoopFrame, type WalkContext, type WalkRule } from "../walk.js";
 import {
   composeRules,
+  encodedQueryFilter,
   filterHolds,
   filterOf,
   isSelectiveOperator,
@@ -133,13 +136,15 @@ interface Reported {
   unlock?: string;
 }
 
-/** A query site: a record's `query()` or a GlideQuery read, with its table and filter. */
+/** A query site: a record's `query()`, a GlideQuery read or an `A4S.count(…)`, with its table and filter. */
 interface QuerySite {
   what: string;
   table: string | null;
   filter: Filter;
   position: Position;
   aggregate: boolean;
+  /** The filter is one encoded-query string (`A4S.count`): the fix names a condition, not addQuery. */
+  encoded?: boolean;
 }
 
 /** The PERF-* rules, as one rule of the shared walk. */
@@ -149,6 +154,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   /** Queries in loops, decided in `finish` (the setLimit of the loop's record may come later). */
   const inLoop: Array<{ position: Position; what: string; depth: number; driver?: Binding; small: boolean }> = [];
   const glideQueries: QuerySite[] = [];
+  /** `A4S.count(table, query)`: a GlideAggregate COUNT with an encoded query (B-253). */
+  const counts: QuerySite[] = [];
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -200,8 +207,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     if (callee.type !== "MemberExpression") return undefined;
     const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
     if (method === undefined) return undefined;
+    if (ctx.values.implicitAggregate(node)) return "A4S.count()";
     const object = unwrap(callee.object);
-    if ((globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes)) === "A4S" && method === "count") return "A4S.count()";
     const values = ctx.valueOf(object);
     const name = sourceName(object) || "the record";
     if (RECORD_FETCH.has(method) && values.some((v) => v.kind === "GR")) return `${name}.${method}()`;
@@ -240,6 +247,19 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     if (method !== undefined && GLIDE_QUERY_READS.has(method) && ctx.valueOf(callee.object).some((v) => v.kind === "GQ")) {
       const site = glideQuerySite(node, method, ctx);
       if (site) glideQueries.push(site);
+    }
+
+    const count = ctx.values.implicitAggregate(node);
+    if (count) {
+      const tables = new Set(count.record.map((v) => (v.kind === "GR" ? v.table : null)));
+      counts.push({
+        what: "A4S.count()",
+        table: tables.size === 1 ? [...tables][0]! : null,
+        filter: encodedQueryFilter(count.query, ctx),
+        position: positionOf(callee.property),
+        aggregate: true,
+        encoded: true,
+      });
     }
   };
 
@@ -378,6 +398,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     }
 
     for (const site of glideQueries) tableRules(site, ctx);
+    for (const site of counts) tableRules(site, ctx);
   };
 
   /** PERF-HUGE-TABLE, else PERF-HOT-TABLE-SCAN; true when one fired. */
@@ -392,6 +413,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       const named = filter.unknown && [...HOT_TABLES.rangeKeys, ...keySets.flat()].some((key) => mentions(filter.fragments, key));
       if (selective || named) return false;
       const keys = keySets.map((set) => set.join(" and ")).join(" or ");
+      const example = site.encoded
+        ? " to the query, e.g. sys_created_on>=javascript:gs.hoursAgoStart(1)"
+        : ", e.g. addQuery('sys_created_on', '>=', gs.hoursAgoStart(1))";
       report(ctx, {
         rule: HEAVY_RULE,
         action: "block",
@@ -399,9 +423,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
           `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
           `it scans the whole table and can stall a node.${filter.unknown ? " The analyzer cannot read the whole filter." : ""}`,
         position: site.position,
-        fix:
-          `Add a time window, e.g. addQuery('sys_created_on', '>=', gs.hoursAgoStart(1))${keys ? `, or filter on ${keys}` : ""}. ` +
-          "Only if the user asks for the full scan, rerun with --allow-heavy.",
+        fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ` + "Only if the user asks for the full scan, rerun with --allow-heavy.",
         unlock: "--allow-heavy",
         ...(filter.unknown ? { confidence: "medium" as const } : {}),
       });

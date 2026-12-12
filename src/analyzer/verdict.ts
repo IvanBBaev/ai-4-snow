@@ -21,7 +21,7 @@ import { CORRECTNESS_RULES } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
-import { KB_RULES, type AnalyzerKnowledge } from "./rules/kb.js";
+import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
 import { PERF_RULES } from "./rules/perf.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
@@ -64,11 +64,14 @@ export interface Verdict {
   /** The knowledge build the KB rules checked the script against; absent when they did not run. */
   knowledge?: { build: string; stale: boolean };
   /**
-   * The runtime schema assertion (§5.3, SAN-20): table → fields the knowledge could not confirm,
-   * checked by the wrapper before the script's first line. Only while the knowledge is stale
-   * or unverified, when the KB findings no longer block.
+   * The runtime schema assertion (§5.3, SAN-20): table → fields the knowledge could not confirm
+   * (the KB-UNKNOWN-TABLE, KB-UNKNOWN-FIELD and KB-FIELD-ON-CHILD names), checked by the wrapper
+   * before the script's first line. Whenever the knowledge flags such a name (B-253), stale or
+   * not, and whatever the policy did with the finding; never with --raw (no wrapper).
    */
   schemaAssertions?: Record<string, string[]>;
+  /** What the knowledge has instead of an asserted name (`table` or `table.field` → full names), for the A4S_SCHEMA error. */
+  schemaSuggestions?: Record<string, string[]>;
 }
 
 export interface JudgeOptions {
@@ -117,20 +120,40 @@ export function nextStep(findings: readonly Finding[], refused: readonly string[
   return parts.join(" ") || "Do not send this script; report the findings to the user.";
 }
 
-const SCHEMA_NAME = /^[A-Za-z0-9_]+$/;
+const sortedEntries = <T>(map: Map<string, T>): Array<[string, T]> => [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+/** The schemaRef of a finding when the wrapper can assert it: plain table and field names only. */
+const assertable = (f: PolicyFinding): PolicyFinding["schemaRef"] => {
+  const ref = f.schemaRef;
+  return ref && SCHEMA_NAME.test(ref.table) && (ref.field === undefined || SCHEMA_NAME.test(ref.field)) ? ref : undefined;
+};
 
 /** table → fields of the KB-UNKNOWN-* findings (suppressed ones too: the platform decides). */
 export function schemaAssertions(findings: readonly PolicyFinding[]): Record<string, string[]> | undefined {
   const out = new Map<string, Set<string>>();
   for (const f of findings) {
-    const ref = f.schemaRef;
-    if (!ref || !SCHEMA_NAME.test(ref.table) || (ref.field !== undefined && !SCHEMA_NAME.test(ref.field))) continue;
+    const ref = assertable(f);
+    if (!ref) continue;
     const fields = out.get(ref.table) ?? new Set<string>();
     if (ref.field !== undefined) fields.add(ref.field);
     out.set(ref.table, fields);
   }
   if (!out.size) return undefined;
-  return Object.fromEntries([...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([table, fields]) => [table, [...fields].sort()]));
+  return Object.fromEntries(sortedEntries(out).map(([table, fields]) => [table, [...fields].sort()]));
+}
+
+/** `table` or `table.field` → the did-you-mean of the asserted KB-UNKNOWN-* names, at most 3 per name. */
+export function schemaSuggestions(findings: readonly PolicyFinding[]): Record<string, string[]> | undefined {
+  const out = new Map<string, string[]>();
+  for (const f of findings) {
+    const ref = assertable(f);
+    if (!ref?.suggestions?.length) continue;
+    const name = ref.field === undefined ? ref.table : `${ref.table}.${ref.field}`;
+    const names = out.get(name) ?? [];
+    for (const suggestion of ref.suggestions) if (names.length < 3 && !names.includes(suggestion)) names.push(suggestion);
+    out.set(name, names);
+  }
+  return out.size ? Object.fromEntries(sortedEntries(out)) : undefined;
 }
 
 export function judgeScript(script: string, options: JudgeOptions): Verdict {
@@ -146,19 +169,21 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     findings: [...analysis.findings, ...inline.findings],
     rules: RULE_CATALOG,
     flags: options.flags,
-    context: knowledge?.stale ? { ...options.context, knowledgeStale: true } : options.context,
+    context: { ...options.context, ...(knowledge?.stale ? { knowledgeStale: true } : {}), ...(options.raw ? { raw: true } : {}) },
     suppressions: inline.suppressions,
   });
   policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
   const mode = analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
-  const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, ...finding }) => finding)).sort(
+  const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, ...finding }) => finding)).sort(
     (a, b) => (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) || a.line - b.line || a.column - b.column,
   );
   const shown = options.all ? grouped : grouped.slice(0, MAX_SHOWN_FINDINGS);
   const next = nextStep(policy.findings, policy.refused, policy.decision);
+  // B-253: every name the knowledge flags is asserted, stale or not, forced, suppressed or not;
   // --raw posts no wrapper, so nothing can assert.
-  const assertions = !options.raw && (knowledge?.stale || options.context.kbUnverified) ? schemaAssertions(analysis.findings) : undefined;
+  const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings) : undefined;
+  const suggestions = assertions ? schemaSuggestions(analysis.findings) : undefined;
   return {
     decision: policy.decision,
     engine: analysis.engine,
@@ -174,5 +199,6 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     scriptHash: scriptHash(script),
     ...(knowledge ? { knowledge: { build: knowledge.build, stale: Boolean(knowledge.stale) } } : {}),
     ...(assertions ? { schemaAssertions: assertions } : {}),
+    ...(suggestions ? { schemaSuggestions: suggestions } : {}),
   };
 }

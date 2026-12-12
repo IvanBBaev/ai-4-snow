@@ -330,8 +330,10 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   const parsed = parseOutput(out.output, NONCE);
   assert.equal(
     parsed.error.message,
-    "A4S_SCHEMA: incident.u_missing, no_such_table do not exist on this instance (checked before the script, so none of it ran; the knowledge is stale)",
+    "A4S_SCHEMA: incident.u_missing, no_such_table do not exist on this instance (checked before the first line of the script, so none of it ran)",
   );
+  assert.equal(parsed.error.kind, "schema");
+  assert.deepEqual(parsed.error.missing, [{ table: "incident", field: "u_missing" }, { table: "no_such_table" }]);
   assert.equal(parsed.error.line, undefined);
   assert.deepEqual(parsed.logs, []);
   assert.equal(helperRuntime.writes.length, before);
@@ -341,5 +343,17 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
     NONCE,
   );
   assert.deepEqual([ok.error.message, ok.error.line], ["line two", 2]);
-  assert.equal(runHelpers("A4S.assertSchema({ incident: ['u_nope'] });").error.message, "A4S_SCHEMA: incident.u_nope does not exist on this instance");
+  // The script's own A4S.assertSchema may fail after lines that ran, so it is no kind "schema"; nor is a look-alike it throws.
+  const own = runHelpers("A4S.assertSchema({ incident: ['u_nope'] });").error;
+  assert.deepEqual([own.message, own.kind], ["A4S_SCHEMA: incident.u_nope does not exist on this instance", undefined]);
+  const forged = runHelpers("var e = new Error('A4S_SCHEMA: x'); e.a4sSchema = true; e.a4sMissing = ['x']; throw e;").error;
+  assert.deepEqual([forged.kind, forged.missing], [undefined, undefined]);
+  // But the script can print a schema error through the wrapper's own emitter, after a write: the
+  // kind is the instance's report, untrusted like the rest of `error`, never proof that nothing ran.
+  const writes = helperRuntime.writes.length;
+  const emitted = runHelpers(
+    "var gr = A4S.table('incident');\ngr.initialize();\ngr.insert();\n__a4s.emit('E', { kind: 'schema', message: 'A4S_SCHEMA: incident.x', missing: ['incident.x'] });\nreturn;",
+  );
+  assert.deepEqual([emitted.error.kind, emitted.error.missing], ["schema", [{ table: "incident", field: "x" }]]);
+  assert.equal(helperRuntime.writes.length, writes + 1);
 });

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { goldenFiles, parseEs5, walkOwn } from "../support/server-scripts.mjs";
+import { GOLDEN_NONCE, goldenFiles, parseEs5, walk, walkOwn } from "../support/server-scripts.mjs";
+import { wrapScript } from "../../build/protocol.js";
 import { isGolden } from "./update.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -52,4 +53,21 @@ test("the golden wrapper adds no database query: properties and session reads on
   assert.doesNotMatch(text, /sys_dictionary/);
   assert.equal(text.match(/GlideAggregate/g)?.length, 1, "only A4S.count aggregates");
   assert.equal(text.match(/\.query\(/g)?.length, 2, "only the sample body and A4S.count query");
+});
+
+// B-253: the schema assertion runs whenever the knowledge flags a name, so its cost matters: one
+// GlideRecord per asserted table and the dictionary checks isValid() / isValidField(), no row read.
+test("the schema assertion reads no rows: a GlideRecord per table, isValid() and isValidField() only", () => {
+  const program = parseEs5(wrapScript("return 1;", GOLDEN_NONCE, {}, undefined, { schema: { incident: ["u_x"], u_y: [] } }));
+  let check;
+  walk(program, (node) => {
+    if (node.type === "FunctionDeclaration" && node.id.name === "missingSchema") check = node;
+  });
+  const created = [];
+  const called = new Set();
+  walk(check, (node) => {
+    if (node.type === "NewExpression") created.push(node.callee.name);
+    if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && node.callee.object.name === "gr") called.add(node.callee.property.name);
+  });
+  assert.deepEqual([created, [...called].sort()], [["GlideRecord"], ["isValid", "isValidField"]]);
 });

@@ -83,6 +83,25 @@ test("Class: other platform classes by qualified name", () => {
   assert.deepEqual(valueOfLast("var a = new GlideSysAttachment(); a"), ["Class{GlideSysAttachment}"]);
 });
 
+test("A4S.count(table, query) is the wrapper's GlideAggregate with the query as its encoded query (B-253)", () => {
+  const countOfLast = (script) => {
+    const parsed = parseSource(createSource(script));
+    const values = createValues(analyzeScopes(parsed.program));
+    const count = values.implicitAggregate(parsed.program.body[parsed.program.body.length - 1].expression);
+    return count && { record: count.record.map(describeValue), query: count.query === undefined ? null : (values.stringOf(count.query) ?? "?") };
+  };
+  assert.deepEqual(countOfLast("A4S.count('incident', 'active=true')"), { record: ["GR{GlideAggregate,incident}"], query: "active=true" });
+  assert.deepEqual(countOfLast("var t = c ? 'sys_audit' : 'syslog'; A4S['count'](t)"), {
+    record: ["GR{GlideAggregate,sys_audit}", "GR{GlideAggregate,syslog}"],
+    query: null,
+  });
+  assert.deepEqual(countOfLast("var a = A4S; a.count(A4S.params.t, A4S.params.q)"), { record: ["GR{GlideAggregate,?}"], query: "?" });
+  assert.equal(countOfLast("var A4S = { count: function () { return 0; } }; A4S.count('incident')"), undefined);
+  assert.equal(countOfLast("A4S.table('incident')"), undefined);
+  // Its own value is the number it returns, not a record.
+  assert.deepEqual(valueOfLast("A4S.count('incident')"), ["?"]);
+});
+
 test("Str: literals, concatenation of literals, templates and never-reassigned vars", () => {
   assert.deepEqual(valueOfLast("'active=true'"), ['Str{"active=true"}']);
   assert.deepEqual(valueOfLast("'priority<=' + 2 + '^active=' + true"), ['Str{"priority<=2^active=true"}']);

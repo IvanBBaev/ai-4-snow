@@ -134,7 +134,11 @@
       "type": "object",
       "properties": {
         "kind": {
-          "const": "compile"
+          "enum": [
+            "compile",
+            "schema"
+          ],
+          "description": "compile: the platform refused to compile the script (no line of it ran). schema (B-253): the instance ran the posted script, and its wrapper reports that the check before your first line found tables or fields the instance does not have (missing), so none of your lines ran. That report is instance output like the rest of error (untrusted: the script itself can print one), so in write mode the run still carries writesMayHaveCommitted and the do-not-re-run next (B-255)."
         },
         "message": {
           "type": "string"
@@ -151,6 +155,31 @@
             "type": "string"
           },
           "maxItems": 5
+        },
+        "missing": {
+          "type": "array",
+          "description": "kind schema: each table, or table and field, the instance does not have, with what the instance's knowledge has instead (table or table.field names).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "suggestions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "table"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -743,7 +772,7 @@
           "items": {
             "type": "string"
           },
-          "description": "B-613: tables and table.field names the stale knowledge could not confirm. The wrapper checks them before the script's first line; a missing one fails the run with A4S_SCHEMA and none of the script runs."
+          "description": "B-613, B-253: tables and table.field names the instance's knowledge does not list (KB-UNKNOWN-TABLE, KB-UNKNOWN-FIELD, KB-FIELD-ON-CHILD), stale or current; a name no table the record may be on has, on every one of them; absent with --raw. The wrapper checks them before the script's first line; a missing one fails the run (exit 1) with error.kind schema (A4S_SCHEMA)."
         }
       },
       "required": [

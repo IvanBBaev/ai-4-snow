@@ -11,4 +11,5 @@ var dynamic = new GlideRecord(A4S.params.table);
 var view = new GlideRecord('u_incident_view');
 var server = new GlideAggregate('cmdb_ci_server');
 var users = new GlideQuery('sys_user').where('active', true).select('name').toArray(5);
-return [dynamic.getTableName(), view.getTableName(), server.getTableName(), users.length];
+var counts = [A4S.count('incident'), A4S.count(A4S.params.table, 'active=true')];
+return [dynamic.getTableName(), view.getTableName(), server.getTableName(), users.length, counts];

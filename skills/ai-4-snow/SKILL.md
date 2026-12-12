@@ -72,8 +72,7 @@ Every `kb` output starts with a tag line:
   the user which one. After switching instance, look up again; never reuse another's field lists.
 - Pass `build=` to `run --kb`. A build of another instance exits 64 and nothing is sent.
 - `stale=build` or `schema` (`kb.stale: {reason, detail}` in `run` and `kb status`; age alone never):
-  names may be outdated. Confirm critical fields live (`gr.isValidField('<f>')`) and tell the
-  user a rebuild may help.
+  names may be outdated: tell the user a rebuild may help.
 - `stale=identity`: the instance is no longer the one the knowledge describes (a clone or
   reset). `kb` exits 64. Stop, tell the user to re-check the instance's credentials and data
   class, and ask whether to rebuild the knowledge.
@@ -150,8 +149,9 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
 - `attempt` counts blocked attempts at this file on this instance; `repeat: true` means you
   sent the same script again unchanged. `stopRetrying: true` (3 blocks in 15 minutes): stop,
   report the findings to the user and ask how to proceed.
-- `KB-*` findings check names and choice values against the knowledge: use `suggestions`.
-  `error` `A4S_SCHEMA: <table.field> does not exist` (stale knowledge): none of the script ran.
+- `KB-*` findings check names and choice values against the knowledge: use `suggestions`. A name it lacks
+  may be newer: `run` checks it on the instance before line 1 (unless guarded by `isValidField`). Exit 1
+  `error.kind: "schema"` (`A4S_SCHEMA`): fix the name; with `writesMayHaveCommitted`, first do what `next` says.
 - `--force` turns fixable findings into warnings (never a write, a call-out or `PERF-HUGE-TABLE`). Use it only when
   the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a `sys_created_on` window; `--allow-heavy` only if the user asks.
 - `run --dry-run` contacts nothing and prints the target, `mode` (`read` / `write`), the
@@ -232,7 +232,7 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 | Exit | `failure` | `ran` | Do |
 |---|---|---|---|
 | 0 | — | `yes` | Use `result` / `logs` |
-| 1 | `script` | `yes` | Threw (`error`) or did not compile (`error.kind: "compile"`): fix the script; max 3 runs in total |
+| 1 | `script` | `yes` | Threw (`error`), did not compile (`error.kind: "compile"`) or named a table/field the instance lacks (`"schema"`: see `missing[].suggestions`): fix the script; max 3 runs in total |
 | 1 | `script`, `writesMayHaveCommitted: true` | `yes` | A write failed; earlier writes may have committed: never re-run it, do what `next` says (check the effects or have the user roll back, then run only on the remaining rows) |
 | 2 | `auth` / `instance` / `csrf` / `transport` / `timeout` / `interrupted` / `extract` | `no` | Did not run: report `message`, do not loop; on `auth` / `instance` tell the user `reason` and `hint` |
 | 3 | `protected` / `blocked` | `no` | Not sent: `protected` → hard rule 2; `blocked` → follow `next` ("The analyzer gate") |

@@ -195,6 +195,39 @@ test("the A4S write helpers count as writes on their record; A4S.count is a read
   assert.equal(count.exit, 0, JSON.stringify(count.json));
 });
 
+// B-253: A4S.count(table, query) is the wrapper's new GlideAggregate(table) + addEncodedQuery(query).
+test("A4S.count('sys_audit') is blocked like new GlideAggregate('sys_audit'): PERF-HUGE-TABLE, nothing sent", async () => {
+  const { createRuntime, scriptsPageAnswer } = await import("../eval/fake-glide/index.mjs");
+  const runtime = createRuntime();
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const dir = tempDir("ai4snow-an-count-");
+  // One file per script: the attempt guard counts blocked runs per file.
+  const judge = async (name, script) => {
+    const file = path.join(dir, `${name}.js`);
+    writeFileSync(file, script);
+    return runCli(["run", file, "-i", "dev", "--no-history"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl });
+  };
+  const aggregate = await judge(
+    "aggregate",
+    "var ga = new GlideAggregate('sys_audit');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;",
+  );
+  const expected = aggregate.json.analysis.findings.find((f) => f.rule === "PERF-HUGE-TABLE");
+  assert.deepEqual([aggregate.exit, expected.action, expected.resolve, expected.unlock], [3, "block", "fix", "--allow-heavy"]);
+  for (const [name, script] of [
+    ["audit", "return A4S.count('sys_audit');"],
+    ["syslog", "return A4S.count('syslog', 'messageLIKEerror');"],
+  ]) {
+    const { exit, json } = await judge(name, script);
+    assert.deepEqual([exit, json.failure, json.next], [3, "blocked", aggregate.json.next], script);
+    const huge = json.analysis.findings.find((f) => f.rule === "PERF-HUGE-TABLE");
+    assert.deepEqual([huge.action, huge.resolve, huge.unlock, huge.line], [expected.action, expected.resolve, expected.unlock, 1]);
+    assert.match(huge.message, /^A4S\.count\(\) reads sys(_audit|log), a rotated or huge table/);
+    assert.match(huge.fix, /^Add a time window to the query, e\.g\. sys_created_on>=javascript:gs\.hoursAgoStart\(1\)/);
+  }
+  assert.equal(runtime.runs.length, 0, "nothing was sent");
+});
+
 test("--file passes a local file as A4S.params.<name>, intact, keeping line 1", async () => {
   const { env, file } = setup("var d = A4S.params.data;\nreturn d;");
   const data = path.join(path.dirname(file), "data.csv");

@@ -17,20 +17,36 @@
 // B-613 (SAN-20) adds two hooks, both off unless the caller sets them: a result cap (a result
 // whose JSON is longer than `maxResult` is replaced by a capped marker with its shape, so the
 // data never crosses the wire) and a schema assertion (tables and fields the knowledge could
-// not confirm, checked before the script's first line: a missing one throws A4S_SCHEMA).
+// not confirm, checked before the script's first line: a missing one throws A4S_SCHEMA, which
+// comes back as `error.kind: "schema"` with the `missing` names, B-253).
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
 import { packageVersion } from "./version.js";
 
+/** A table (or one of its fields) the wrapper's check before line 1 did not find (B-253). */
+export interface SchemaMiss {
+  table: string;
+  field?: string;
+  /** What the instance's knowledge has instead, as `table` or `table.field` (added by the CLI). */
+  suggestions?: string[];
+}
+
 export interface ScriptError {
-  /** "compile": the platform refused to compile the script (no line of it ran). */
-  kind?: "compile";
+  /**
+   * "compile": the platform refused to compile the script (no line of it ran). "schema": the
+   * wrapper reports that its check before the script's first line found tables or fields
+   * missing (`missing`), so none of the script's lines ran; instance output like the rest of
+   * the error, since the script can print one itself (B-253).
+   */
+  kind?: "compile" | "schema";
   message: string;
   line?: number;
   stack?: string;
   /** Compile errors: the script lines around `line` (at most 5). */
   source?: string[];
+  /** Schema errors: the names the instance does not have. */
+  missing?: SchemaMiss[];
 }
 
 /** A record named by sys_id, with its name when it could be read. */
@@ -196,7 +212,7 @@ const PRELUDE = [
   "}",
   "for (var n = 0; n < parts.length; n++) { gs.print(marker(kind, '#' + (n + 1) + '/' + parts.length) + parts[n]); }",
   "}",
-  "function err(e) { if (e && e.a4sSchema) { return { message: str(e.message) }; } return { message: str((e && e.message) || e), line: e && e.lineNumber, stack: e && e.stack ? str(e.stack) : '' }; }",
+  "function err(e) { if (e && e === failedBefore) { return { kind: 'schema', message: str(e.message), missing: e.a4sMissing }; } if (e && e.a4sSchema) { return { message: str(e.message) }; } return { message: str((e && e.message) || e), line: e && e.lineNumber, stack: e && e.stack ? str(e.stack) : '' }; }",
   "function messages(name) {",
   "var out = [];",
   "try {",
@@ -265,7 +281,8 @@ const PRELUDE = [
   "}",
   "function schemaError(missing, note) { var e = new Error('A4S_SCHEMA: ' + missing.join(', ') + (missing.length > 1 ? ' do' : ' does') + ' not exist on this instance' + note); e.a4sSchema = true; return e; }",
   "function assertSchema(spec) { var m = missingSchema(spec); if (m.length) { throw schemaError(m, ''); } }",
-  "function before() { if (P.schema) { var m = missingSchema(P.schema); if (m.length) { throw schemaError(m, ' (checked before the script, so none of it ran; the knowledge is stale)'); } } }",
+  "var failedBefore = null;",
+  "function before() { if (P.schema) { var m = missingSchema(P.schema); if (m.length) { failedBefore = schemaError(m, ' (checked before the first line of the script, so none of it ran)'); failedBefore.a4sMissing = m; throw failedBefore; } } }",
   "return { emit: emit, err: err, meta: meta, before: before, api: { version: 2, params: P.params, mustInsert: mustInsert, mustUpdate: mustUpdate, table: table, count: count, assertSchema: assertSchema } };",
   "})",
 ].join(" ");
@@ -428,7 +445,7 @@ function collectMarkers(lines: string[], nonce: string): { marked: Marked[]; res
  * Rhino reports lineNumber 0 for a thrown Error; the real line is the first
  * "script:<n>" frame of the stack.
  */
-function errorLine(value: Partial<ScriptError> | undefined): number | undefined {
+function errorLine(value: Pick<Partial<ScriptError>, "line" | "stack"> | undefined): number | undefined {
   if (typeof value?.line === "number" && value.line > 0) return value.line;
   const frame = typeof value?.stack === "string" ? value.stack.match(/\bscript:(\d+)/) : null;
   const line = frame?.[1] ? Number(frame[1]) : 0;
@@ -458,13 +475,29 @@ function applyMarked(parsed: ParsedOutput, marked: Marked): void {
     }
     return;
   }
-  const value = marked.value as Partial<ScriptError> | undefined;
+  const value = marked.value as (Omit<Partial<ScriptError>, "missing"> & { missing?: unknown }) | undefined;
   const line = errorLine(value);
+  const missing = value?.kind === "schema" ? schemaMisses(value.missing) : undefined;
   parsed.error = {
+    ...(missing ? { kind: "schema" as const } : {}),
     message: typeof value?.message === "string" ? value.message : String(marked.bad ?? "unknown error"),
     ...(line ? { line } : {}),
     ...(value?.stack ? { stack: value.stack } : {}),
+    ...(missing ? { missing } : {}),
   };
+}
+
+const SCHEMA_MISS = /^([A-Za-z0-9_]+)(?:\.([A-Za-z0-9_]+))?$/;
+
+/** The `table` / `table.field` names of the wrapper's schema error; undefined unless there is at least one. */
+function schemaMisses(value: unknown): SchemaMiss[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SchemaMiss[] = [];
+  for (const item of value) {
+    const m = typeof item === "string" ? SCHEMA_MISS.exec(item) : null;
+    if (m) out.push(m[2] === undefined ? { table: m[1]! } : { table: m[1]!, field: m[2] });
+  }
+  return out.length ? out : undefined;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);

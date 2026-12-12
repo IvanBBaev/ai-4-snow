@@ -8,6 +8,7 @@ import { EXIT } from "../../build/errors.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { CLOSED_STDOUT, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -32,7 +33,7 @@ function fixture({ knowledge = false } = {}) {
   writeInstance(env, "dev");
   writeInstance(env, "prod", { protected: true });
   writeInstance(env, "broken", { host: "https://exa mple.com" });
-  if (knowledge) writeKnowledge("dev", "dev1.service-now.com", KNOWLEDGE, 1, env.AI4SNOW_HOME);
+  if (knowledge) writeKnowledge("dev", "dev1.service-now.com", plausible(KNOWLEDGE), 1, env.AI4SNOW_HOME);
   const dir = tempDir("ai4snow-scripts-");
   const files = { ok: path.join(dir, "ok.js"), empty: path.join(dir, "empty.js"), missing: path.join(dir, "missing.js"), dir: path.join(dir, "sub") };
   writeFileSync(files.ok, "return 1;");

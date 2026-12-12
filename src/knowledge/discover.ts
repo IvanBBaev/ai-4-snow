@@ -3,7 +3,7 @@
 import type { InstanceProfile } from "../config.js";
 import { withExecutor, type FailureKind } from "../runner.js";
 import type { FetchLike } from "../session.js";
-import { extract, ExtractError } from "./extract.js";
+import { DATASETS, extract, ExtractError, type DatasetSpec } from "./extract.js";
 import { knowledgeDir, writeKnowledge, type KnowledgeMeta } from "./store.js";
 
 export type DiscoverResult =
@@ -17,14 +17,16 @@ export interface DiscoverOptions {
   fetchImpl?: FetchLike;
   /** Config folder; defaults to configHome(). */
   home?: string;
+  /** Dataset specs; tests shrink the page size. */
+  datasets?: DatasetSpec[];
 }
 
 export async function discover(profile: InstanceProfile, options: DiscoverOptions = {}): Promise<DiscoverResult> {
-  const { progress = () => undefined, fetchImpl, home } = options;
+  const { progress = () => undefined, fetchImpl, home, datasets = DATASETS } = options;
   const started = Date.now();
   const outcome = await withExecutor(profile, { timeoutMs: DISCOVER_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}) }, async (executor) => {
     try {
-      return { extracted: await extract(executor, progress) };
+      return { extracted: await extract(executor, progress, datasets) };
     } catch (error) {
       if (error instanceof ExtractError) return { error: error.message };
       throw error;
@@ -33,6 +35,11 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
   if (!outcome.ok) return { ok: false, failure: outcome.failure, message: outcome.message };
   if ("error" in outcome.value) return { ok: false, failure: "extract", message: outcome.value.error ?? "" };
   const host = new URL(profile.baseUrl).host;
-  const meta = writeKnowledge(profile.name, host, outcome.value.extracted, Date.now() - started, home);
-  return { ok: true, dir: knowledgeDir(profile.name, home), meta };
+  try {
+    const meta = writeKnowledge(profile.name, host, outcome.value.extracted, Date.now() - started, home);
+    return { ok: true, dir: knowledgeDir(profile.name, home), meta };
+  } catch (error) {
+    if (error instanceof ExtractError) return { ok: false, failure: "extract", message: error.message };
+    throw error;
+  }
 }

@@ -8,9 +8,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { configHome } from "../config.js";
-import type { Extracted, InstanceInfo } from "./extract.js";
+import { ExtractError, type Extracted, type InstanceInfo } from "./extract.js";
 
 export const FORMAT_VERSION = 1;
+/** Every real instance has far more tables than this; fewer means a broken extraction. */
+export const MIN_TABLES = 100;
+export const REQUIRED_TABLES = ["sys_user", "task"];
 
 export interface KnowledgeMeta {
   format: number;
@@ -32,10 +35,31 @@ export function readMeta(instance: string, home?: string): KnowledgeMeta | undef
   if (!existsSync(file)) return undefined;
   try {
     const meta = JSON.parse(readFileSync(file, "utf8")) as KnowledgeMeta;
-    return meta.format === FORMAT_VERSION ? meta : undefined;
+    return meta.format === FORMAT_VERSION && usableMeta(meta) ? meta : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** A stored meta.json that breaks the invariants (e.g. written by an older build) counts as missing. */
+function usableMeta(meta: KnowledgeMeta): boolean {
+  const tables = meta.counts?.tables ?? 0;
+  const fields = meta.counts?.fields ?? 0;
+  return typeof meta.info?.build === "string" && meta.info.build.trim() !== "" && tables >= MIN_TABLES && fields >= tables;
+}
+
+/** Why a knowledge base must not replace the previous one; empty when it is sound. */
+export function invariantViolations(info: InstanceInfo, counts: Record<string, number>, tableNames: Iterable<string>): string[] {
+  const violations: string[] = [];
+  const tables = counts.tables ?? 0;
+  const fields = counts.fields ?? 0;
+  if (tables < MIN_TABLES) violations.push(`${tables} tables (expected at least ${MIN_TABLES})`);
+  const names = new Set(tableNames);
+  const absent = REQUIRED_TABLES.filter((name) => !names.has(name));
+  if (absent.length) violations.push(`${absent.join(" and ")} not among the tables`);
+  if (fields < tables) violations.push(`${fields} fields for ${tables} tables`);
+  if (typeof info?.build !== "string" || !info.build.trim()) violations.push("empty build tag");
+  return violations;
 }
 
 export function escapeTsv(value: string): string {
@@ -153,7 +177,10 @@ tables and fields by name or label.
 ${meta.warnings.length ? `\nWarnings:\n${meta.warnings.map((w) => `- ${w}`).join("\n")}\n` : ""}`;
 }
 
-/** Writes the knowledge base atomically (new folder, then swap). */
+/**
+ * Writes the knowledge base atomically (new folder, then swap). Throws ExtractError,
+ * leaving the previous knowledge untouched, when the extraction breaks an invariant.
+ */
 export function writeKnowledge(
   instance: string,
   host: string,
@@ -164,6 +191,8 @@ export function writeKnowledge(
   const files = buildFiles(extracted);
   const counts: Record<string, number> = {};
   for (const [name, body] of Object.entries(files)) counts[name] = Math.max(0, body.split("\n").length - 2);
+  const violations = invariantViolations(extracted.info, counts, (extracted.datasets.tables ?? []).map((row) => row[1] ?? ""));
+  if (violations.length) throw new ExtractError(`the extracted knowledge is implausible: ${violations.join("; ")}`);
   const meta: KnowledgeMeta = {
     format: FORMAT_VERSION,
     instance,
@@ -177,10 +206,15 @@ export function writeKnowledge(
   const dir = knowledgeDir(instance, home);
   const staging = `${dir}.staging-${process.pid}`;
   rmSync(staging, { recursive: true, force: true });
-  mkdirSync(staging, { recursive: true, mode: 0o700 });
-  for (const [name, body] of Object.entries(files)) writeFileSync(path.join(staging, `${name}.tsv`), body, { mode: 0o600 });
-  writeFileSync(path.join(staging, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600 });
-  writeFileSync(path.join(staging, "INDEX.md"), indexMarkdown(meta), { mode: 0o600 });
+  try {
+    mkdirSync(staging, { recursive: true, mode: 0o700 });
+    for (const [name, body] of Object.entries(files)) writeFileSync(path.join(staging, `${name}.tsv`), body, { mode: 0o600 });
+    writeFileSync(path.join(staging, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(path.join(staging, "INDEX.md"), indexMarkdown(meta), { mode: 0o600 });
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
   rmSync(dir, { recursive: true, force: true });
   renameSync(staging, dir);
   return meta;

@@ -21,6 +21,160 @@ Design documents (`docs/`):
 - [DESIGN-INSTANCE-ANALYSIS.md](DESIGN-INSTANCE-ANALYSIS.md) + `analysis/01…06` — instance
   analysis and documentation (Phase 6).
 
+**Status after the 2026-12-12 senior review.** Eight senior roles reviewed v0.1.0 and these
+plans. [reviews/00-SUMMARY.md](reviews/00-SUMMARY.md) holds:
+- the verdicts;
+- the cross-cutting themes;
+- the lead resolutions R-01…R-27;
+- the owner decisions OD-01…OD-14;
+- the v1.0 cut.
+
+[BACKLOG.md](BACKLOG.md) turns the review into 112 implementation items (B-xxx, waves W0–W8),
+each with files, context, acceptance criteria and tests.
+
+## Work items (claimable)
+
+This table supersedes the phase lists below for ordering and status. The phases stay as
+background and history.
+
+How the table works:
+- A row is claimable when its Status is `todo` and every ID in "Depends on" is `done`.
+- `blocked-owner` rows wait for Ivan: either an owner decision, or an item that needs him or a
+  live instance he names.
+- When Ivan decides an OD, its row becomes `done <date>`, and the decision goes into
+  docs/DECISIONS.md (B-113).
+- Finished items become `done <sha>`.
+- Workflow rules: [BACKLOG.md → How to work this backlog](BACKLOG.md#how-to-work-this-backlog).
+
+| ID | Item | Wave | Depends on | Status | Spec |
+|---|---|---|---|---|---|
+| OD-01 | Positioning vs now-sdk exec and portfolio | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-02 | IP and employer clearance | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-03 | License, distribution and name | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-04 | Employer identifiers in docs and git history | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-05 | Auth strategy against MFA | OD | B-223 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-06 | PDI for live tests and supported families | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-07 | Read-only enforcement mechanism | OD | B-221 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-08 | Knowledge key (host-derived vs profile name) | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-09 | Default-instance refusal | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-10 | Export of customer-instance knowledge | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-11 | Production and protected stance for 1.0 | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-12 | Credential store mechanism | OD | B-112 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-13 | Phase 6 (instance analysis) scope | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-14 | Supported agents for 1.0 and eval budget | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | todo | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
+| B-002 | Exit-code contract and JSON error envelope | W0 | B-001 | todo | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
+| B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | B-002 | todo | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |
+| B-004 | Post-run local failures never change the outcome | W0 | B-003 | todo | [spec](BACKLOG.md#b-004--post-run-local-failures-never-change-the-outcome) |
+| B-005 | Phase-aware outcome: `ran`, unknown outcome, timeout limits | W0 | B-003 | todo | [spec](BACKLOG.md#b-005--phase-aware-outcome-ran-unknown-outcome-timeout-limits) |
+| B-006 | Diagnosable network errors | W0 | B-005 | todo | [spec](BACKLOG.md#b-006--diagnosable-network-errors) |
+| B-007 | Session cleanup: logout deadlines, signals, server-side cancel | W0 | B-005 | todo | [spec](BACKLOG.md#b-007--session-cleanup-logout-deadlines-signals-server-side-cancel) |
+| B-008 | Script input: stdin, encodings, CRLF, size cap | W0 | B-002 | todo | [spec](BACKLOG.md#b-008--script-input-stdin-encodings-crlf-size-cap) |
+| B-009 | `--version`, per-command options and help | W0 | B-001 | todo | [spec](BACKLOG.md#b-009----version-per-command-options-and-help) |
+| B-010 | No implicit discovery in `run` and `probe` | W0 | B-003 | todo | [spec](BACKLOG.md#b-010--no-implicit-discovery-in-run-and-probe) |
+| B-011 | Protected gating: fail-closed, protected by default, steer to the human | W0 | B-003 | todo | [spec](BACKLOG.md#b-011--protected-gating-fail-closed-protected-by-default-steer-to-the-human) |
+| B-012 | Input validation: hosts and instance names | W0 | — | todo | [spec](BACKLOG.md#b-012--input-validation-hosts-and-instance-names) |
+| B-013 | Result parsing integrity: nonce markers, single result, nbsp | W0 | — | todo | [spec](BACKLOG.md#b-013--result-parsing-integrity-nonce-markers-single-result-nbsp) |
+| B-014 | Token economy: stdout cap with spill, `--out`, compile-error trim | W0 | B-003, B-004 | todo | [spec](BACKLOG.md#b-014--token-economy-stdout-cap-with-spill---out-compile-error-trim) |
+| B-015 | Discovery integrity: shape validation, invariants, pager guard | W0 | B-003 | todo | [spec](BACKLOG.md#b-015--discovery-integrity-shape-validation-invariants-pager-guard) |
+| B-016 | Interim honesty: global-only scope, ES5, SKILL hard rules | W0 | B-002, B-005, B-011 | todo | [spec](BACKLOG.md#b-016--interim-honesty-global-only-scope-es5-skill-hard-rules) |
+| B-101 | CI matrix, line endings, supply-chain basics | W1 | — | todo | [spec](BACKLOG.md#b-101--ci-matrix-line-endings-supply-chain-basics) |
+| B-102 | Lint, format and coverage thresholds | W1 | B-101 | todo | [spec](BACKLOG.md#b-102--lint-format-and-coverage-thresholds) |
+| B-103 | Packaging hygiene and pack smoke in four shells | W1 | B-101, B-009 | todo | [spec](BACKLOG.md#b-103--packaging-hygiene-and-pack-smoke-in-four-shells) |
+| B-104 | Config and data roots per OS, migration, permission checks | W1 | B-012 | todo | [spec](BACKLOG.md#b-104--config-and-data-roots-per-os-migration-permission-checks) |
+| B-105 | Own HTTPS transport: per-request timeouts, proxy, CA, TLS-env guard | W1 | B-005, B-006 | todo | [spec](BACKLOG.md#b-105--own-https-transport-per-request-timeouts-proxy-ca-tls-env-guard) |
+| B-106 | Windows console encoding and agent-facing stderr | W1 | B-003, B-101 | todo | [spec](BACKLOG.md#b-106--windows-console-encoding-and-agent-facing-stderr) |
+| B-107 | Knowledge generations, atomic pointer, per-instance lock | W1 | B-015 | todo | [spec](BACKLOG.md#b-107--knowledge-generations-atomic-pointer-per-instance-lock) |
+| B-108 | Login and form classification, auth backoff | W1 | B-005 | todo | [spec](BACKLOG.md#b-108--login-and-form-classification-auth-backoff) |
+| B-109 | Platform fixture format, replay harness, sanitizer, guard | W1 | — | todo | [spec](BACKLOG.md#b-109--platform-fixture-format-replay-harness-sanitizer-guard) |
+| B-110 | Static and contract guards | W1 | B-001, B-003 | todo | [spec](BACKLOG.md#b-110--static-and-contract-guards) |
+| B-111 | Live test tier harness (opt-in, skipped by default) | W1 | B-109 | todo | [spec](BACKLOG.md#b-111--live-test-tier-harness-opt-in-skipped-by-default) |
+| B-112 | Credential store spike | W1 | B-101 | todo | [spec](BACKLOG.md#b-112--credential-store-spike) |
+| B-113 | Design-doc consolidation and committed decisions log | W1 | — | todo | [spec](BACKLOG.md#b-113--design-doc-consolidation-and-committed-decisions-log) |
+| B-114 | Record platform fixtures and run the live tier on the PDI | W1 | OD-06, B-111, B-108 | blocked-owner | [spec](BACKLOG.md#b-114--record-platform-fixtures-and-run-the-live-tier-on-the-pdi) |
+| B-115 | Windows acceptance run on the owner's machine | W1 | B-103, B-104, B-105, B-106, B-108 | blocked-owner | [spec](BACKLOG.md#b-115--windows-acceptance-run-on-the-owners-machine) |
+| B-201 | Vendor acorn | W2 | — | todo | [spec](BACKLOG.md#b-201--vendor-acorn) |
+| B-202 | Analyzer core: types, source model, parse | W2 | B-201 | todo | [spec](BACKLOG.md#b-202--analyzer-core-types-source-model-parse) |
+| B-203 | Walker, scopes, abstract values | W2 | B-202 | todo | [spec](BACKLOG.md#b-203--walker-scopes-abstract-values) |
+| B-204 | Effect catalogue, globals and data files | W2 | B-203 | todo | [spec](BACKLOG.md#b-204--effect-catalogue-globals-and-data-files) |
+| B-205 | Policy engine: tiers, flags, decision | W2 | B-202 | todo | [spec](BACKLOG.md#b-205--policy-engine-tiers-flags-decision) |
+| B-206 | ES rules | W2 | B-203, B-204 | todo | [spec](BACKLOG.md#b-206--es-rules) |
+| B-207 | Safety rules, tier W | W2 | B-204, B-205 | todo | [spec](BACKLOG.md#b-207--safety-rules-tier-w) |
+| B-208 | Dangerous tier X, dynamic access, bypass suite | W2 | B-207 | todo | [spec](BACKLOG.md#b-208--dangerous-tier-x-dynamic-access-bypass-suite) |
+| B-209 | Fallback masked scanner | W2 | B-204 | todo | [spec](BACKLOG.md#b-209--fallback-masked-scanner) |
+| B-210 | Analyzer in the CLI: run gate, `check`, `--dry-run`, `--write` with rollback default | W2 | B-205, B-206, B-207, B-208, B-209, B-011, B-014 | todo | [spec](BACKLOG.md#b-210--analyzer-in-the-cli-run-gate-check---dry-run---write-with-rollback-default) |
+| B-211 | History v2: write-ahead, attribution fields, results by policy, retention, purge | W2 | B-004, B-011, B-104 | todo | [spec](BACKLOG.md#b-211--history-v2-write-ahead-attribution-fields-results-by-policy-retention-purge) |
+| B-212 | Attempt guard and suppression comments | W2 | B-210, B-211 | todo | [spec](BACKLOG.md#b-212--attempt-guard-and-suppression-comments) |
+| B-213 | Analyzer quality gates | W2 | B-210 | todo | [spec](BACKLOG.md#b-213--analyzer-quality-gates) |
+| B-214 | Untrusted-data envelope, tripwire, character hygiene | W2 | B-003 | todo | [spec](BACKLOG.md#b-214--untrusted-data-envelope-tripwire-character-hygiene) |
+| B-215 | Attribution: `--reason`, `--ticket`, script trailer, User-Agent | W2 | B-210, B-211 | todo | [spec](BACKLOG.md#b-215--attribution---reason---ticket-script-trailer-user-agent) |
+| B-216 | Data-exposure rules and secret redaction | W2 | B-207, B-014, B-211 | todo | [spec](BACKLOG.md#b-216--data-exposure-rules-and-secret-redaction) |
+| B-217 | Wrapper v2 (global) | W2 | B-013, B-110 | todo | [spec](BACKLOG.md#b-217--wrapper-v2-global) |
+| B-218 | SECURITY.md and threat model | W2 | B-210, B-211, B-214 | todo | [spec](BACKLOG.md#b-218--securitymd-and-threat-model) |
+| B-219 | Live platform verification batch | W2 | OD-06, B-114, B-007, B-108, B-217 | blocked-owner | [spec](BACKLOG.md#b-219--live-platform-verification-batch) |
+| B-220 | Scoped execution | W2 | B-219, B-217, B-210 | todo | [spec](BACKLOG.md#b-220--scoped-execution) |
+| B-221 | Read-only enforcement spike on the PDI | W2 | OD-06, B-114 | blocked-owner | [spec](BACKLOG.md#b-221--read-only-enforcement-spike-on-the-pdi) |
+| B-222 | readOnly mode | W2 | OD-07, B-210, B-217 | todo | [spec](BACKLOG.md#b-222--readonly-mode) |
+| B-223 | MFA and header-auth spike | W2 | OD-06, B-114, B-108 | blocked-owner | [spec](BACKLOG.md#b-223--mfa-and-header-auth-spike) |
+| B-224 | Supported MFA and auth setups | W2 | OD-05, B-223, B-225 | todo | [spec](BACKLOG.md#b-224--supported-mfa-and-auth-setups) |
+| B-225 | Credential store backend and resolution order | W2 | OD-12, B-104 | todo | [spec](BACKLOG.md#b-225--credential-store-backend-and-resolution-order) |
+| B-226 | Human-only login/logout and credential record binding | W2 | B-225, B-011, B-012 | todo | [spec](BACKLOG.md#b-226--human-only-loginlogout-and-credential-record-binding) |
+| B-227 | Protected-instance policy: data policy, PII, approval hash, X tier | W2 | OD-11, B-216, B-210, B-226 | todo | [spec](BACKLOG.md#b-227--protected-instance-policy-data-policy-pii-approval-hash-x-tier) |
+| B-228 | Protected profiles without stored passwords (human MFA session) | W2 | OD-05, OD-11, B-226, B-224 | todo | [spec](BACKLOG.md#b-228--protected-profiles-without-stored-passwords-human-mfa-session) |
+| B-301 | Identity module and instance.json | W3 | B-107, B-012 | todo | [spec](BACKLOG.md#b-301--identity-module-and-instancejson) |
+| B-302 | Host binding, instance tag line, code-point ordering | W3 | B-301, B-214 | todo | [spec](BACKLOG.md#b-302--host-binding-instance-tag-line-code-point-ordering) |
+| B-303 | Re-key knowledge by instance key, with migration | W3 | OD-08, B-302 | todo | [spec](BACKLOG.md#b-303--re-key-knowledge-by-instance-key-with-migration) |
+| B-304 | Default-instance policy | W3 | OD-09, B-302 | todo | [spec](BACKLOG.md#b-304--default-instance-policy) |
+| B-305 | Meta v2: identity, domain separation detection, build_id, `run --kb` | W3 | B-301, B-015, B-107 | todo | [spec](BACKLOG.md#b-305--meta-v2-identity-domain-separation-detection-build_id-run---kb) |
+| B-306 | `kb grep` | W3 | B-302 | todo | [spec](BACKLOG.md#b-306--kb-grep) |
+| B-307 | Two-instance isolation fixtures and tests | W3 | B-302, B-305, B-306 | todo | [spec](BACKLOG.md#b-307--two-instance-isolation-fixtures-and-tests) |
+| B-308 | Streaming discovery, keyset paging, resumable | W3 | B-107 | todo | [spec](BACKLOG.md#b-308--streaming-discovery-keyset-paging-resumable) |
+| B-309 | Synthetic snapshot and benchmark | W3 | B-107 | todo | [spec](BACKLOG.md#b-309--synthetic-snapshot-and-benchmark) |
+| B-310 | `kb find`, `kb field` and trimmed `kb table` | W3 | B-302, B-309 | todo | [spec](BACKLOG.md#b-310--kb-find-kb-field-and-trimmed-kb-table) |
+| B-311 | Dictionary overrides | W3 | B-308 | todo | [spec](BACKLOG.md#b-311--dictionary-overrides) |
+| B-312 | Live identity and staleness marker | W3 | B-217, B-305 | todo | [spec](BACKLOG.md#b-312--live-identity-and-staleness-marker) |
+| B-313 | Knowledge access layer | W3 | B-308 | todo | [spec](BACKLOG.md#b-313--knowledge-access-layer) |
+| B-314 | Encoded-query parser | W3 | — | todo | [spec](BACKLOG.md#b-314--encoded-query-parser) |
+| B-315 | Knowledge-backed rules and schema preflight | W3 | B-313, B-314, B-210, B-302 | todo | [spec](BACKLOG.md#b-315--knowledge-backed-rules-and-schema-preflight) |
+| B-401 | SKILL.md rewrite | W4 | B-016, B-210, B-306, B-310, B-214, B-014 | todo | [spec](BACKLOG.md#b-401--skillmd-rewrite) |
+| B-402 | Glide reference and `guide glide` | W4 | B-401 | todo | [spec](BACKLOG.md#b-402--glide-reference-and-guide-glide) |
+| B-403 | Agent install | W4 | B-401, B-009 | todo | [spec](BACKLOG.md#b-403--agent-install) |
+| B-404 | docs/agents.md: recipes, supported environments, `agent recipe` | W4 | B-403 | todo | [spec](BACKLOG.md#b-404--docsagentsmd-recipes-supported-environments-agent-recipe) |
+| B-405 | `doctor` | W4 | B-104, B-105, B-108, B-403 | todo | [spec](BACKLOG.md#b-405--doctor) |
+| B-406 | Eval harness: PATH shim, mocks, graders | W4 | B-003, B-109 | todo | [spec](BACKLOG.md#b-406--eval-harness-path-shim-mocks-graders) |
+| B-407 | Fake Glide runtime | W4 | B-109 | todo | [spec](BACKLOG.md#b-407--fake-glide-runtime) |
+| B-408 | Eval tasks T1–T20 and drivers | W4 | B-406, B-407 | todo | [spec](BACKLOG.md#b-408--eval-tasks-t1t20-and-drivers) |
+| B-409 | Run the eval matrix | W4 | OD-14, B-408, B-401 | blocked-owner | [spec](BACKLOG.md#b-409--run-the-eval-matrix) |
+| B-501 | Package metadata, LICENSE, NOTICE | W5 | OD-02, OD-03, B-103 | todo | [spec](BACKLOG.md#b-501--package-metadata-license-notice) |
+| B-502 | README rewrite, comparison and product section | W5 | OD-01, B-210, B-108, B-401 | todo | [spec](BACKLOG.md#b-502--readme-rewrite-comparison-and-product-section) |
+| B-503 | Contributor and release docs | W5 | B-101 | todo | [spec](BACKLOG.md#b-503--contributor-and-release-docs) |
+| B-504 | Sanitize docs and add an identifier gate | W5 | OD-04 | todo | [spec](BACKLOG.md#b-504--sanitize-docs-and-add-an-identifier-gate) |
+| B-505 | Fresh-history publication | W5 | OD-04, OD-02, B-504 | blocked-owner | [spec](BACKLOG.md#b-505--fresh-history-publication) |
+| B-506 | Release workflow | W5 | OD-02, OD-03, B-103 | todo | [spec](BACKLOG.md#b-506--release-workflow) |
+| B-507 | v1.0 release cut | W5 | OD-01, OD-02, OD-03, OD-04, B-008, B-010, B-102, B-113, B-115, B-212, B-213, B-215, B-218, B-220, B-222, B-226, B-227, B-303, B-304, B-307, B-311, B-312, B-315, B-402, B-404, B-405, B-409, B-501, B-502, B-503, B-505, B-506 | blocked-owner | [spec](BACKLOG.md#b-507--v10-release-cut) |
+| B-601 | Safe paths and page core | W6 | B-305, B-214 | todo | [spec](BACKLOG.md#b-601--safe-paths-and-page-core) |
+| B-602 | SQLite index | W6 | B-308, B-313 | todo | [spec](BACKLOG.md#b-602--sqlite-index) |
+| B-603 | Table card | W6 | B-601, B-311 | todo | [spec](BACKLOG.md#b-603--table-card) |
+| B-604 | Lazy page cache, `kb path`, `kb page` | W6 | B-603, B-107 | todo | [spec](BACKLOG.md#b-604--lazy-page-cache-kb-path-kb-page) |
+| B-605 | Overview, scope, domain and glossary pages | W6 | B-604 | todo | [spec](BACKLOG.md#b-605--overview-scope-domain-and-glossary-pages) |
+| B-606 | Snapshot datasets v2 | W6 | B-308, B-015 | todo | [spec](BACKLOG.md#b-606--snapshot-datasets-v2) |
+| B-607 | SI, flow and integration pages | W6 | B-604, B-606 | todo | [spec](BACKLOG.md#b-607--si-flow-and-integration-pages) |
+| B-608 | Mermaid diagrams | W6 | B-603 | todo | [spec](BACKLOG.md#b-608--mermaid-diagrams) |
+| B-609 | `kb diff` and comparison pages | W6 | B-303, B-601 | todo | [spec](BACKLOG.md#b-609--kb-diff-and-comparison-pages) |
+| B-610 | `kb export` | W6 | OD-10, B-605 | todo | [spec](BACKLOG.md#b-610--kb-export) |
+| B-611 | Full domain separation modelling | W6 | B-305, B-311 | todo | [spec](BACKLOG.md#b-611--full-domain-separation-modelling) |
+| B-612 | Correctness and performance rules | W6 | B-213, B-313 | todo | [spec](BACKLOG.md#b-612--correctness-and-performance-rules) |
+| B-613 | Target resolution, ES probe, wrapper hooks | W6 | B-315, B-217 | todo | [spec](BACKLOG.md#b-613--target-resolution-es-probe-wrapper-hooks) |
+| B-614 | A4S helpers and `--file` | W6 | B-217, B-210 | todo | [spec](BACKLOG.md#b-614--a4s-helpers-and---file) |
+| B-701 | Engine core, shared rule engine, JSON checks | W7 | OD-13, B-213, B-602 | todo | [spec](BACKLOG.md#b-701--engine-core-shared-rule-engine-json-checks) |
+| B-702 | Platform pack: Instance Scan and Security Center ingestion | W7 | B-701 | todo | [spec](BACKLOG.md#b-702--platform-pack-instance-scan-and-security-center-ingestion) |
+| B-703 | Offline checks v0 | W7 | B-701, B-606 | todo | [spec](BACKLOG.md#b-703--offline-checks-v0) |
+| B-704 | Analysis handling, authorization, custom-check gate | W7 | OD-10, B-701 | todo | [spec](BACKLOG.md#b-704--analysis-handling-authorization-custom-check-gate) |
+| B-705 | Precision corpus | W7 | B-701 | todo | [spec](BACKLOG.md#b-705--precision-corpus) |
+| B-706 | `document` command and AI sidecars | W7 | OD-10, B-701, B-605 | todo | [spec](BACKLOG.md#b-706--document-command-and-ai-sidecars) |
+| B-801 | Session reuse | W8 | OD-11, OD-12, B-226, B-107 | todo | [spec](BACKLOG.md#b-801--session-reuse) |
+| B-802 | Incremental refresh and incremental pages | W8 | B-305, B-604, B-308 | todo | [spec](BACKLOG.md#b-802--incremental-refresh-and-incremental-pages) |
+
 ---
 
 ## Phase 0 — Owner decisions (blocking publish, not development)

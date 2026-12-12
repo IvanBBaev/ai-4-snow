@@ -147,6 +147,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   it), and a request that fails to start rejects cleanly.
 - A knowledge read no longer reports missing knowledge while another process's `discover`
   prunes the build it was reading.
+- A `socks5://` (or any non-http) proxy setting is refused with exit 64 before any request; it
+  used to be read as an http proxy on a host named after the scheme.
 
 ### Security
 

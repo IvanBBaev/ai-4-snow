@@ -43,7 +43,7 @@ import { buildPages, PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePag
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
-import { insecureTlsProblem } from "./http.js";
+import { insecureTlsProblem, proxyProblem } from "./http.js";
 import { judgeScript, type Verdict } from "./analyzer/verdict.js";
 import type { AnalyzerKnowledge } from "./analyzer/rules/kb.js";
 import { openSchema } from "./knowledge/schema.js";
@@ -1476,6 +1476,8 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);
     if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");
+    const proxy = proxyProblem(deps.env);
+    if (proxy) throw new ConfigError(proxy, "set HTTPS_PROXY=http://proxy:port, or use a local helper such as px or cntlm");
   }
   if (command.name !== "migrate") {
     const legacy = legacyEntries({ deps });

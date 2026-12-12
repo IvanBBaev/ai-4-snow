@@ -6,7 +6,7 @@ import https from "node:https";
 import net from "node:net";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { bypassesProxy, createTransport, proxyFor, REQUEST_TIMEOUT } from "../build/http.js";
+import { bypassesProxy, createTransport, proxyFor, proxyProblem, REQUEST_TIMEOUT } from "../build/http.js";
 import { runScript } from "../build/runner.js";
 import { UiSession } from "../build/session.js";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -162,4 +162,24 @@ test("a host given as an IP address connects without SNI, and a request that can
   // An invalid header value makes https.request throw synchronously: a rejection, no stray timer.
   await assert.rejects(createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`, { headers: { "X-Bad": "a\nb" }, [REQUEST_TIMEOUT]: 50 }), (error) => error instanceof TypeError || error.message.includes("fetch failed"));
   await new Promise((resolve) => setTimeout(resolve, 100));
+});
+
+test("only http(s) proxy URLs are usable: another scheme or a bad URL is a config problem", () => {
+  assert.equal(proxyProblem({}), undefined);
+  assert.equal(proxyProblem({ HTTPS_PROXY: "proxy.corp:3128" }), undefined);
+  assert.equal(proxyProblem({ https_proxy: "http://proxy.corp:3128" }), undefined);
+  assert.match(proxyProblem({ HTTPS_PROXY: "socks5://proxy.corp:1080" }), /socks5; only http proxies/);
+  assert.match(proxyProblem({ HTTP_PROXY: "http://[bad" }), /not a valid proxy URL/);
+  assert.equal(proxyFor(new URL("https://a.example.com"), { HTTPS_PROXY: "socks5h://p:1080" }).host, "p");
+});
+
+test("a socks proxy setting exits 64 before any request", async () => {
+  const env = testEnv({ HTTPS_PROXY: "socks5://proxy.example.com:1080" });
+  writeInstance(env, "dev");
+  const instance = fakeFetch({});
+  const { exit, json } = await runCli(["probe", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 64);
+  assert.equal(json.failure, "config");
+  assert.match(json.message, /socks5/);
+  assert.deepEqual(instance.calls, []);
 });

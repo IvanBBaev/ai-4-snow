@@ -65,7 +65,7 @@ export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
   if (!raw) return undefined;
   const port = Number(url.port || 443);
   if (bypassesProxy(url.hostname, port, env.NO_PROXY ?? env.no_proxy)) return undefined;
-  const proxy = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `http://${raw}`);
+  const proxy = new URL(PROXY_SCHEME.test(raw) ? raw : `http://${raw}`);
   const auth = proxy.username ? `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}` : undefined;
   return { host: proxy.hostname, port: Number(proxy.port || 80), ...(auth ? { auth } : {}) };
 }
@@ -182,6 +182,27 @@ export function createTransport(options: TransportOptions): FetchLike {
     });
   };
   return transport as FetchLike;
+}
+
+const PROXY_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/**
+ * A proxy setting the transport cannot use: not a URL, or a scheme other than http/https
+ * (a `socks5://` proxy was read as an http proxy on a host named "socks5"). Checked before any
+ * request, like the TLS guard below.
+ */
+export function proxyProblem(env: Env): string | undefined {
+  const name = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].find((key) => env[key]);
+  if (!name) return undefined;
+  const raw = env[name] as string;
+  let url: URL;
+  try {
+    url = new URL(PROXY_SCHEME.test(raw) ? raw : `http://${raw}`);
+  } catch {
+    return `${name} is not a valid proxy URL`;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return `${name} uses ${url.protocol.slice(0, -1)}; only http proxies (CONNECT) are supported`;
+  return undefined;
 }
 
 /** Refuses a process that disabled TLS verification, unless explicitly allowed (SEC-R-10). */

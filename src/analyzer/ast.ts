@@ -1,0 +1,161 @@
+// AST helpers shared by the scope analysis and the walker. Pure: no I/O.
+
+import type { AnyNode, Identifier, Pattern } from "../../vendor/acorn/acorn.mjs";
+
+export type NodeType = AnyNode["type"];
+export type NodeOf<T extends NodeType> = Extract<AnyNode, { type: T }>;
+export type FunctionNode = NodeOf<"FunctionDeclaration" | "FunctionExpression" | "ArrowFunctionExpression">;
+export type LoopNode = NodeOf<"ForStatement" | "ForInStatement" | "ForOfStatement" | "WhileStatement" | "DoWhileStatement">;
+
+// Child keys in source order, for every node type a script can contain.
+const VISITOR_KEYS: Readonly<Record<string, readonly string[]>> = {
+  Program: ["body"],
+  ExpressionStatement: ["expression"],
+  BlockStatement: ["body"],
+  StaticBlock: ["body"],
+  EmptyStatement: [],
+  DebuggerStatement: [],
+  WithStatement: ["object", "body"],
+  ReturnStatement: ["argument"],
+  LabeledStatement: ["label", "body"],
+  BreakStatement: ["label"],
+  ContinueStatement: ["label"],
+  IfStatement: ["test", "consequent", "alternate"],
+  SwitchStatement: ["discriminant", "cases"],
+  SwitchCase: ["test", "consequent"],
+  ThrowStatement: ["argument"],
+  TryStatement: ["block", "handler", "finalizer"],
+  CatchClause: ["param", "body"],
+  WhileStatement: ["test", "body"],
+  DoWhileStatement: ["body", "test"],
+  ForStatement: ["init", "test", "update", "body"],
+  ForInStatement: ["left", "right", "body"],
+  ForOfStatement: ["left", "right", "body"],
+  FunctionDeclaration: ["id", "params", "body"],
+  FunctionExpression: ["id", "params", "body"],
+  ArrowFunctionExpression: ["params", "body"],
+  VariableDeclaration: ["declarations"],
+  VariableDeclarator: ["id", "init"],
+  Identifier: [],
+  PrivateIdentifier: [],
+  Literal: [],
+  ThisExpression: [],
+  Super: [],
+  MetaProperty: [],
+  TemplateElement: [],
+  ArrayExpression: ["elements"],
+  ObjectExpression: ["properties"],
+  Property: ["key", "value"],
+  UnaryExpression: ["argument"],
+  UpdateExpression: ["argument"],
+  BinaryExpression: ["left", "right"],
+  LogicalExpression: ["left", "right"],
+  AssignmentExpression: ["left", "right"],
+  MemberExpression: ["object", "property"],
+  ConditionalExpression: ["test", "consequent", "alternate"],
+  CallExpression: ["callee", "arguments"],
+  NewExpression: ["callee", "arguments"],
+  SequenceExpression: ["expressions"],
+  YieldExpression: ["argument"],
+  AwaitExpression: ["argument"],
+  SpreadElement: ["argument"],
+  RestElement: ["argument"],
+  TemplateLiteral: ["quasis", "expressions"],
+  TaggedTemplateExpression: ["tag", "quasi"],
+  ClassDeclaration: ["id", "superClass", "body"],
+  ClassExpression: ["id", "superClass", "body"],
+  ClassBody: ["body"],
+  MethodDefinition: ["key", "value"],
+  PropertyDefinition: ["key", "value"],
+  ObjectPattern: ["properties"],
+  ArrayPattern: ["elements"],
+  AssignmentPattern: ["left", "right"],
+  ChainExpression: ["expression"],
+  ParenthesizedExpression: ["expression"],
+  ImportExpression: ["source", "options"],
+};
+
+const isNode = (value: unknown): value is AnyNode =>
+  typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
+
+/** The direct children of `node` in source order, with the key that holds each. */
+export function childrenOf(node: AnyNode): Array<{ key: string; node: AnyNode }> {
+  const record = node as unknown as Record<string, unknown>;
+  const keys = VISITOR_KEYS[node.type] ?? Object.keys(record).filter((key) => key !== "loc" && key !== "range");
+  const children: Array<{ key: string; node: AnyNode }> = [];
+  for (const key of keys) {
+    const value = record[key];
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) children.push({ key, node: item });
+    } else if (isNode(value)) {
+      children.push({ key, node: value });
+    }
+  }
+  // Template quasis and expressions interleave in the source.
+  if (node.type === "TemplateLiteral") children.sort((a, b) => a.node.start - b.node.start);
+  return children;
+}
+
+/** True when an identifier in this position names a variable (not a property key or label). */
+export function isVariableName(parent: AnyNode | undefined, key: string): boolean {
+  if (!parent) return true;
+  switch (parent.type) {
+    case "MemberExpression":
+      return key !== "property" || parent.computed;
+    case "Property":
+    case "MethodDefinition":
+    case "PropertyDefinition":
+      return key !== "key" || parent.computed;
+    case "LabeledStatement":
+    case "BreakStatement":
+    case "ContinueStatement":
+      return key !== "label";
+    default:
+      return true;
+  }
+}
+
+export function isFunction(node: AnyNode): node is FunctionNode {
+  return node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression";
+}
+
+export function isLoop(node: AnyNode): node is LoopNode {
+  return (
+    node.type === "ForStatement" ||
+    node.type === "ForInStatement" ||
+    node.type === "ForOfStatement" ||
+    node.type === "WhileStatement" ||
+    node.type === "DoWhileStatement"
+  );
+}
+
+/** The identifiers a binding pattern declares or assigns, in source order. */
+export function patternIdentifiers(pattern: Pattern | null | undefined): Identifier[] {
+  if (!pattern) return [];
+  switch (pattern.type) {
+    case "Identifier":
+      return [pattern];
+    case "ObjectPattern":
+      return pattern.properties.flatMap((property) =>
+        property.type === "RestElement" ? patternIdentifiers(property.argument) : patternIdentifiers(property.value),
+      );
+    case "ArrayPattern":
+      return pattern.elements.flatMap((element) => patternIdentifiers(element));
+    case "RestElement":
+      return patternIdentifiers(pattern.argument);
+    case "AssignmentPattern":
+      return patternIdentifiers(pattern.left);
+    default:
+      return [];
+  }
+}
+
+/** The property name of a member access: the identifier, or a string/number literal key. */
+export function staticPropertyName(node: NodeOf<"MemberExpression">): string | undefined {
+  if (!node.computed) return node.property.type === "Identifier" ? node.property.name : undefined;
+  const property = node.property;
+  if (property.type === "Literal" && (typeof property.value === "string" || typeof property.value === "number")) {
+    return String(property.value);
+  }
+  return undefined;
+}

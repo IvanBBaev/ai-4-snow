@@ -33,11 +33,29 @@ test("a script ending in a line comment still closes the wrapper", () => {
   assert.deepEqual(parseOutput(evaluate("return 5; // trailing comment")).result, 5);
 });
 
+test("the source echoed on a compilation error is not read as a marker", () => {
+  const output = [
+    "Script compilation error: syntax error (null.null.script; line 1)",
+    `(function () { try { var __ai4snowResult = (function () {var a = ;`,
+    "return a;",
+    `})(); if (typeof __ai4snowResult !== 'undefined') { gs.print('${RESULT_MARKER}' + JSON.stringify(__ai4snowResult)); } } catch (e) { gs.print('${ERROR_MARKER}' + 1); } })();`,
+  ].join("\n");
+  const parsed = parseOutput(output);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.result, undefined);
+  assert.deepEqual(parsed.logs.slice(1), ["var a = ;", "return a;"]);
+});
+
+test("Rhino's zero lineNumber falls back to the stack frame", () => {
+  const parsed = parseOutput(`*** Script: ${ERROR_MARKER}{"message":"x","line":0,"stack":"\\tat null.null.script:3\\n\\tat null.null.script:1"}`);
+  assert.deepEqual(parsed.error, { message: "x", line: 3, stack: "\tat null.null.script:3\n\tat null.null.script:1" });
+});
+
 test("a malformed result marker is an error, not a crash", () => {
   const parsed = parseOutput(`*** Script: ${RESULT_MARKER}{not json`);
   assert.match(parsed.error?.message ?? "", /invalid JSON/);
 });
 
 test("an error marker without JSON keeps the raw text", () => {
-  assert.equal(parseOutput(`${ERROR_MARKER}oops`).error?.message, "oops");
+  assert.equal(parseOutput(`*** Script: ${ERROR_MARKER}oops`).error?.message, "oops");
 });

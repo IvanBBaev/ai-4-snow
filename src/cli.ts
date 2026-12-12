@@ -29,6 +29,7 @@ import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { identityHint, type InstanceIdentity } from "./knowledge/identity.js";
 import { currentBuild, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
+import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
@@ -91,6 +92,8 @@ const OPTIONS = {
   out: { type: "string" },
   "max-stdout": { type: "string" },
   limit: { type: "string" },
+  in: { type: "string" },
+  max: { type: "string" },
   before: { type: "string" },
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
@@ -111,6 +114,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
+  in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
+  max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
   limit: ["--limit <n>", "Show the newest <n> runs (default 20)"],
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
@@ -173,6 +178,7 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
   ai-4-snow kb table <table> [-i name]
                                      Table with inherited fields, choices, references, code
+  ai-4-snow kb grep <regex> [-i name]  Regex over the knowledge files (--in fields,choices)
   ai-4-snow kb search <term> [-i name]
                                      Tables and fields whose name or label contains <term>
 
@@ -671,10 +677,10 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
-    usage: "kb status | kb table <table> | kb search <term>  [-i name]",
+    usage: "kb status | kb table <table> | kb search <term> | kb grep <regex> [--in a,b] [--max n]  [-i name]",
     summary: "Read the local knowledge base",
     maxArgs: 2,
-    options: ["instance"],
+    options: ["instance", "in", "max"],
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
@@ -703,9 +709,31 @@ const COMMANDS: readonly Command[] = [
         });
         return EXIT.ok;
       }
-      const usage = "usage: kb status | kb table <table> | kb search <term>  [-i name]";
-      if (!((sub === "table" || sub === "search") && arg)) throw new UsageError(usage);
-      if (!meta) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
+      const usage = "usage: kb status | kb table <table> | kb search <term> | kb grep <regex>  [-i name]";
+      if (!((sub === "table" || sub === "search" || sub === "grep") && arg)) throw new UsageError(usage);
+      if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
+      if (sub === "grep") {
+        let pattern: RegExp;
+        try {
+          pattern = new RegExp(arg, "iu");
+        } catch (error) {
+          throw new UsageError(`invalid regular expression: ${(error as Error).message}`);
+        }
+        const max = ctx.values.max === undefined ? DEFAULT_MAX_HITS : Number(ctx.values.max);
+        if (!Number.isInteger(max) || max < 1 || max > 1000) throw new UsageError("--max must be a whole number from 1 to 1000");
+        const only = ctx.values.in?.split(",").map((item) => item.trim().replace(/\.tsv$/, "")).filter(Boolean);
+        let found: ReturnType<typeof grepKnowledge>;
+        try {
+          found = grepKnowledge(build, readIdentity(name, ctx.home, build)?.key ?? name, pattern, { max, ...(only ? { in: only } : {}) });
+        } catch (error) {
+          if (error instanceof RangeError) throw new UsageError(error.message);
+          throw error;
+        }
+        const lines = [`# grep /${arg}/i — ${found.hits.length + found.more} hit(s) in ${found.searched.length} dataset(s)`, ...found.hits];
+        if (found.more) lines.push(`+${found.more} more (narrow the pattern, use --in, or raise --max)`);
+        write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(lines.join("\n")))}`);
+        return EXIT.ok;
+      }
       if (sub === "table") {
         const view = tableView(loadKnowledge(name, ctx.home, build), arg);
         if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
@@ -892,7 +920,7 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search"], history: ["list", "show", "purge"] };
+  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep"], history: ["list", "show", "purge"] };
   if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = `${name} ${args[0]}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);

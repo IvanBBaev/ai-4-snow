@@ -300,10 +300,12 @@ ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
 ai-4-snow kb status -i dev
 ai-4-snow kb table x_app_ticket -i dev    # fields incl. inherited, choices, refs in/out, code
 ai-4-snow kb search "work order" -i dev
+ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the files, tagged, max 50 hits
 ```
 
-The files are TSV with a header row (`INDEX.md` describes them), so agents can also
-`grep` them directly; `kb status` prints the folder of the current build (`dir`). A large
+The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
+agents (tagged hits, one instance only, works without an external grep), and `kb status`
+prints the folder of the current build (`dir`). A large
 instance (11k tables, 285k fields) takes about two minutes and ~40 MB.
 
 Each `discover` writes a new build and publishes it only when it is complete, by replacing

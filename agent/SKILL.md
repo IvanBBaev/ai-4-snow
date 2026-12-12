@@ -38,8 +38,9 @@ on the instance. It works from any agent that can run a terminal command
    - `ai-4-snow kb table <table> -i <name>` — every field incl. inherited ones, types,
      reference targets, choice values, tables that reference it, business rules /
      client scripts / UI actions on it
-   - For anything else, `grep` the TSV files in the folder `ai-4-snow kb status`
-     prints (`INDEX.md` there lists the files and columns).
+   - For anything else, `ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices]` —
+     every hit is tagged with the instance; never grep or read the knowledge folders
+     yourself (they hold several instances).
 3. Write the script to a file (e.g. `query.js`) with your file tool, as UTF-8 — avoids
    shell-quoting and encoding problems on every OS (never pipe it on Windows). Prefer
    read-only scripts.

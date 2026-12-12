@@ -42,7 +42,8 @@ Retention: keep the last 5 snapshots per instance (`AI4SNOW_SNAPSHOTS_KEEP`), ne
 ## 3. Dataset catalogue
 
 Columns are the stored TSV columns. *Source* lists the instance table and the query. Fields
-marked *(verify)* must be confirmed against a live dictionary before implementation — the
+marked *(verify)* were checked on a live instance on 2026-12-12 — results and corrections in
+[07-validation-ven03019.md](07-validation-ven03019.md) §1 (they take precedence over this table) — the
 extractor already tolerates missing fields (empty value) and missing tables (`optional`).
 
 ### 3.1 Data model
@@ -56,8 +57,8 @@ extractor already tolerates missing fields (empty value) and missing tables (`op
 | `overrides` | `sys_dictionary_override` | table, field, base_table, mandatory_override, mandatory, read_only_override, read_only, default_override, default_value, ref_qual_override, reference_qual, attributes_override, attributes | applied by `kb table` (DESIGN-REVIEW C6) |
 | `choices` | `sys_choice` `inactive=false^language=en` | table, field, value, label, sequence, dependent_value | `dependent_value` for dependent choices |
 | `relations` | derived from `fields` | table, field, type (reference / glide_list / document_id), target, qualifier_kind | derived, not queried |
-| `m2m` | derived | table, left_table, left_field, right_table, right_field | table with exactly two references and name/label patterns `m2m` or registered in `sys_m2m` (verify) |
-| `indexes` | `sys_index` (verify) | table, name, fields, unique | performance checks |
+| `m2m` | `sys_m2m` + derived | table, left_table, left_field, right_table, right_field | `sys_m2m` first; heuristic (two references + `m2m` naming) second |
+| `indexes` | `sys_index` | table (`logical_table_name`), fields (`col_name_string`), unique (`unique_index`) | performance checks; table is small on some instances |
 | `row_counts` | GlideAggregate per table (bounded, see §6) | table, count, measured_at | only for tables in scope filter + top platform tables |
 
 ### 3.2 Logic
@@ -67,7 +68,7 @@ extractor already tolerates missing fields (empty value) and missing tables (`op
 | `script_includes` | `sys_script_include` | sys_id, api_name, name, active, client_callable, access, scope, sys_updated_on, hash |
 | `business_rules` | `sys_script` | sys_id, table, name, when, order, active, insert, update, delete, query, advanced, filter_condition (truncated), scope, sys_updated_on, hash |
 | `client_scripts` | `sys_script_client` | sys_id, table, name, type, field, ui_type, isolate_script, active, scope, sys_updated_on, hash |
-| `ui_actions` | `sys_ui_action` | sys_id, table, name, action_name, active, client, form_button, list_button, form_link, condition (truncated), roles (verify), scope, sys_updated_on, hash |
+| `ui_actions` | `sys_ui_action` | sys_id, table, name, action_name, active, client, form_button, list_button, form_link, condition (truncated), scope (no `roles` column on Australia), sys_updated_on, hash |
 | `ui_policies` | `sys_ui_policy` | sys_id, table, short_description, active, global, run_scripts, ui_type, order, conditions (truncated), scope |
 | `ui_policy_actions` | `sys_ui_policy_action` | ui_policy, table, field, mandatory, visible, disabled |
 | `data_policies` | `sys_data_policy2` | sys_id, table (`model_table`), short_description, active, apply_import_set, apply_soap, enforce_ui, conditions, scope |
@@ -84,7 +85,7 @@ extractor already tolerates missing fields (empty value) and missing tables (`op
 | `transform_maps` | `sys_transform_map` | sys_id, name, source_table, target_table, active, run_business_rules, run_script, scope |
 | `workflows` | `wf_workflow` + published `wf_workflow_version` | sys_id, name, table, active, published, scope |
 | `flows` | `sys_hub_flow` | sys_id, name, type, status, active, run_as (verify), scope |
-| `flow_triggers` | `sys_hub_trigger_instance` (verify) | flow, trigger_type, table, condition (truncated) |
+| `flow_triggers` | `sys_hub_trigger_instance` | flow, trigger_type, trigger_definition, table + condition parsed from `trigger_inputs` |
 | `actions` | `sys_hub_action_type_definition` | sys_id, name, category, accessibility, scope |
 | `relationships` | `sys_relationship` | sys_id, name, applies_to, queries_from, advanced, scope (exists in v1) |
 
@@ -109,9 +110,9 @@ even without `--with-code`.
 
 | Dataset | Source | Columns | Redaction |
 |---|---|---|---|
-| `rest_messages` | `sys_rest_message` | sys_id, name, endpoint_host, authentication_type, use_mid_server, scope | endpoint reduced to scheme+host |
+| `rest_messages` | `sys_rest_message` | sys_id, name, endpoint_host, authentication_type, scope | endpoint reduced to scheme+host |
 | `rest_functions` | `sys_rest_message_fn` | rest_message, name, http_method, endpoint_host | host only |
-| `soap_messages` | `sys_soap_message` | sys_id, name, endpoint_host, scope | host only |
+| `soap_messages` | `sys_soap_message` | sys_id, name, wsdl_host, scope | host only (no `endpoint` column) |
 | `rest_apis` | `sys_ws_definition` | sys_id, name, base_uri, namespace, active, enforce_acl (verify), scope | — |
 | `data_sources` | `sys_data_source` | sys_id, name, type, format, import_set_table, scope | no connection strings |
 | `mid_servers` | `ecc_agent` | name, status, validated, version, last_refreshed | no host names |
@@ -127,7 +128,7 @@ even without `--with-code`.
 | `store_apps` | `sys_store_app` | scope, name, version, active, latest_version (verify) |
 | `plugins` | `v_plugin` `active=active` | id, name, version (exists in v1) |
 | `upgrades` | `sys_upgrade_history` | from_version, to_version, started, finished |
-| `upgrade_skips` | `sys_upgrade_history_log` for the latest upgrade, `disposition` skipped/merged (verify values) | file_name, type, target_name, disposition, resolution |
+| `upgrade_skips` | `sys_upgrade_history_log` for the latest upgrade, `disposition` IN 4,9,10,104 | file_name, type, target_name, disposition (no `resolution` column) |
 | `update_sets` | `sys_update_set` | sys_id, name, application, state, created_by_count*, created, updated, update_count | *counts only |
 | `customer_updates` | GlideAggregate `sys_update_xml` by application, type | application, type, count, last_updated |
 
@@ -193,7 +194,7 @@ Preconditions: same build tag; previous snapshot complete; format version equal.
 1. For each dataset with `sys_updated_on`: query rows with `sys_updated_on > latest.started -
    5 min` (clock-skew margin) → upsert by key (sys_id, or natural key for dictionary rows:
    table+field).
-2. Deletions: query `sys_metadata_delete` (verify) / `sys_update_xml` with `action=DELETE`
+2. Deletions: query `sys_metadata_delete` (keyed by `sys_update_name`) / `sys_update_xml` with `action=DELETE`
    since `latest.started` → remove by sys_id/key.
 3. Datasets without `sys_updated_on` (derived, aggregates, plugins) → recomputed.
 4. If any step fails or the change volume > 20 % of a dataset → fall back to full rebuild.

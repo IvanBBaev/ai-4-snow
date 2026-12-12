@@ -19,10 +19,12 @@ var A4S = (function(){ /* helpers, printer, replacer — one line */ })(); (func
 })(); A4S.emit('R', __r); } catch (e) { A4S.emit('E', A4S.err(e)); } A4S.emit('M', A4S.meta()); })();
 ```
 
-- **Printer:** `A4S.out = (typeof gs.print === 'function') ? gs.print : gs.info` — works in
-  global and scoped. Markers: `@@A4S:R@@` (result), `@@A4S:E@@` (error), `@@A4S:M@@` (meta).
+- **Printer:** chosen by scope, **not** by `typeof gs.print` — verified live: in a scoped run the
+  access to `gs.print` raises a Java `MethodNotAllowedException` that a JS `try/catch` does not
+  contain (the whole script fails). Rule: the CLI knows the target scope (`--scope`), so the
+  prelude is generated with `gs.info` for scoped runs and `gs.print` for global ones. Markers: `@@A4S:R@@` (result), `@@A4S:E@@` (error), `@@A4S:M@@` (meta).
   Parser accepts the line prefixes `*** Script: ` (global) and `<scope>: ` / `*** Script: <scope>: `
-  (scoped; exact format verified live in a scoped run before implementing).
+  (scoped; verified live: `gs.info` lines appear as `<scope>: <text>`).
 - **Replacer:** `JSON.stringify(v, function (k, x) { if (x && typeof x === 'object' && typeof x.getClass === 'function') return String(x); return x; })`
   — GlideElements and Java strings become strings; cycles caught → error with message
   "result not serialisable".

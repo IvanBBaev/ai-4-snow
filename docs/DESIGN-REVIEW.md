@@ -35,7 +35,7 @@ What is right and should stay:
 
 | # | Finding | Why | Proposal | Pri |
 |---|---|---|---|---|
-| C1 | Wrapper uses `gs.print`, which scoped applications do not offer (*unverified*). | `--scope <app>` runs would fail before the user's code runs. | Wrapper picks the printer at runtime: `gs.print` if defined, else `gs.info`; parser accepts both prefixes (`*** Script:` and the scoped `x_…:` form). Live test in a scoped app. | P1 |
+| C1 | Wrapper uses `gs.print`, which scoped applications do not offer (**confirmed live 2026-12-12**: "Function print is not allowed in scope"). | `--scope <app>` runs would fail before the user's code runs. | Wrapper uses `gs.info` when `--scope` is a scoped app and `gs.print` in global (a runtime `typeof` probe is not safe: the scoped access throws a Java exception that escapes `try/catch`); parser accepts both prefixes (`*** Script:` and `<scope>: `). | P1 |
 | C2 | `JSON.stringify` of Java/Glide objects returns `{}` or throws. | Most common agent mistake (`gr.sys_id` without `String()`) costs a retry. | Wrapper passes a replacer that turns any Java object (has `getClass`) or GlideElement into `String(x)`. | P1 |
 | C3 | Login failure is only detected indirectly (form missing). | Wrong password, locked account, MFA, SSO redirect and hibernating PDI all look the same: "auth". | Classify the login answer: login page again → bad credentials; redirect to SSO/IdP → SSO enforced; MFA page → MFA; developer-portal "hibernating" page → instance asleep; 5xx/maintenance → unavailable. | P2 |
 | C4 | One overall timeout per session; no per-request timeout. | A hung page stalls `discover` for up to 30 min. | Per-request timeout (default 5 min for `run`, 2 min per discovery page) + overall session deadline. | P2 |

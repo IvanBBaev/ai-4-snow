@@ -5,7 +5,9 @@ Format and engine: [02-check-engine.md](02-check-engine.md).
 
 Legend — **Kind**: O = offline (snapshot), L = live (bounded read-only script).
 **Sev**: C critical · H high · M medium · L low · I info. **Conf**: confidence.
-**Needs**: snapshot features (`code` = `--with-code`). *(verify)* = table/field to confirm live.
+**Needs**: snapshot features (`code` = `--with-code`). *(verify)* = table/field to confirm live —
+checked on 2026-12-12, see [07-validation-ven03019.md](07-validation-ven03019.md) (§1 schema, §3
+measured precision, §4 false-positive patterns, §5 new checks); 07 takes precedence.
 
 Every check lists: logic, evidence attached, known false positives (FP), recommendation.
 

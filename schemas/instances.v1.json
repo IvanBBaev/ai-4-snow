@@ -33,6 +33,9 @@
           "protected": {
             "type": "boolean"
           },
+          "customDomain": {
+            "type": "boolean"
+          },
           "ready": {
             "type": "boolean"
           },
@@ -45,6 +48,7 @@
           "host",
           "user",
           "protected",
+          "customDomain",
           "ready",
           "default"
         ],

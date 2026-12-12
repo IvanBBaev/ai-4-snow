@@ -1,10 +1,12 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { tempDir } from "./support/tmp.mjs";
 import {
   addInstance,
   ConfigError,
+  describeInstances,
   listInstanceNames,
   loadInstance,
   normalizeBaseUrl,
@@ -21,8 +23,44 @@ beforeEach(() => {
 test("normalises instance names, hosts and URLs to an https base URL", () => {
   assert.equal(normalizeBaseUrl("dev123"), "https://dev123.service-now.com");
   assert.equal(normalizeBaseUrl("dev123.service-now.com/"), "https://dev123.service-now.com");
-  assert.equal(normalizeBaseUrl("https://x.example.com/nav"), "https://x.example.com");
-  assert.throws(() => normalizeBaseUrl("http://x.example.com"), ConfigError);
+  assert.equal(normalizeBaseUrl("https://dev123.service-now.com:443/"), "https://dev123.service-now.com");
+  assert.equal(normalizeBaseUrl("x.servicenowservices.com"), "https://x.servicenowservices.com");
+  assert.throws(() => normalizeBaseUrl("http://dev123.service-now.com"), ConfigError);
+});
+
+test("rejects userinfo, paths, queries, fragments and non-443 ports in hosts", () => {
+  for (const host of [
+    "dev1.service-now.com@evil.example",
+    "https://dev1.service-now.com@evil.example",
+    "https://user:pw@dev1.service-now.com",
+    "https://x.service-now.com:8443",
+    "x.service-now.com:80",
+    "https://x.service-now.com/nav",
+    "https://x.service-now.com/nav_to.do?uri=x",
+    "https://x.service-now.com?a=1",
+    "https://x.service-now.com#frag",
+    "https://x.service-now.com\\@evil.example",
+  ]) {
+    assert.throws(() => normalizeBaseUrl(host), ConfigError, host);
+  }
+});
+
+test("a host outside the ServiceNow domains needs the custom-domain flag", () => {
+  for (const host of ["sn.example.com", "service-now.com", "x.service-now.com.evil.example", "x.service-now.com."]) {
+    assert.throws(() => normalizeBaseUrl(host), (error) => error instanceof ConfigError && /--custom-domain/.test(error.hint), host);
+  }
+  assert.equal(normalizeBaseUrl("sn.example.com", { customDomain: true }), "https://sn.example.com");
+  assert.throws(() => addInstance("corp", "sn.example.com", "admin", false), ConfigError);
+  const file = addInstance("corp", "sn.example.com", "admin", false, process.env, { customDomain: true });
+  assert.match(readFileSync(file, "utf8"), /^SN_CUSTOM_DOMAIN=true$/m);
+  writeFileSync(file, "SN_INSTANCE=sn.example.com\nSN_USER=admin\nSN_PASSWORD=pw\n");
+  assert.throws(() => loadInstance("corp"), (error) => error instanceof ConfigError && /SN_CUSTOM_DOMAIN=true/.test(error.hint));
+  writeFileSync(file, "SN_INSTANCE=sn.example.com\nSN_USER=admin\nSN_PASSWORD=pw\nSN_CUSTOM_DOMAIN=true\n");
+  assert.equal(loadInstance("corp").baseUrl, "https://sn.example.com");
+  assert.deepEqual(
+    describeInstances().map(({ name, host, customDomain }) => ({ name, host, customDomain })),
+    [{ name: "corp", host: "sn.example.com", customDomain: true }],
+  );
 });
 
 test("parses env files with quotes, comments and export", () => {
@@ -57,4 +95,34 @@ test("rejects unknown and unsafe instance names", () => {
   assert.throws(() => loadInstance("nope"), /Unknown instance/);
   assert.throws(() => loadInstance("../etc"), /Invalid instance name/);
   assert.throws(() => addInstance("dev", "dev1", "a", false) && addInstance("dev", "dev1", "a", false), /already exists/);
+});
+
+test("rejects Windows device names on every OS", () => {
+  for (const name of ["con", "CON", "prn", "aux", "Nul", "com0", "COM9", "lpt1", "lpt9"]) {
+    assert.throws(() => addInstance(name, "dev1", "a", false), /reserved Windows device name/, name);
+    assert.throws(() => resolveInstanceName(name), ConfigError, name);
+  }
+  assert.ok(addInstance("console", "dev1", "a", false));
+  assert.ok(addInstance("com10", "dev1", "a", false));
+});
+
+test("lower-cases names on add and use and refuses names that differ only by case", () => {
+  const file = addInstance("Dev", "dev1", "a", false);
+  assert.equal(path.basename(file), "dev.env");
+  assert.throws(() => addInstance("dev", "dev1", "a", false), /Instance "dev" already exists/);
+  assert.throws(() => addInstance("DEV", "dev1", "a", false), /Instance "dev" already exists/);
+  setDefaultInstance("DEV");
+  assert.equal(resolveInstanceName(undefined), "dev");
+  // A profile created by hand (or before names were lower-cased) keeps its case.
+  writeFileSync(path.join(process.env.AI4SNOW_HOME, "instances", "Prod.env"), "SN_INSTANCE=prod1\nSN_USER=a\nSN_PASSWORD=pw\n");
+  assert.throws(() => addInstance("prod", "prod1", "a", false), /differs only by case from the existing "Prod"/);
+  assert.equal(loadInstance("Prod").name, "Prod");
+});
+
+test("validates the instance name from -i, AI4SNOW_INSTANCE and the default file", () => {
+  assert.throws(() => resolveInstanceName("../../etc"), /Invalid instance name/);
+  assert.throws(() => resolveInstanceName(undefined, { ...process.env, AI4SNOW_INSTANCE: "../x" }), /Invalid instance name/);
+  assert.throws(() => resolveInstanceName(undefined, { ...process.env, AI4SNOW_INSTANCE: "nul" }), /Invalid instance name/);
+  writeFileSync(path.join(process.env.AI4SNOW_HOME, "default"), "..\\..\\etc\n");
+  assert.throws(() => resolveInstanceName(undefined), /Invalid instance name/);
 });

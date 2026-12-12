@@ -49,6 +49,9 @@ const CASES = [
   ["instances", () => ["instances"], null, 0, undefined, "json"],
   ["add", () => ["add", "qa", "--host", "qa1", "--user", "a"], null, 0, undefined, "json"],
   ["add without host", () => ["add", "qa"], null, 64, "usage", "json"],
+  ["add custom domain without flag", () => ["add", "qa", "--host", "sn.example.com", "--user", "a"], null, 64, "config", "json"],
+  ["add custom domain", () => ["add", "qa", "--host", "sn.example.com", "--user", "a", "--custom-domain"], null, 0, undefined, "json"],
+  ["add device name", () => ["add", "con", "--host", "dev1", "--user", "a"], null, 64, "config", "json"],
   ["use", () => ["use", "dev"], null, 0, undefined, "json"],
   ["use without name", () => ["use"], null, 64, "usage", "json"],
   ["use unknown", () => ["use", "ghost"], null, 64, "config", "json"],
@@ -73,6 +76,7 @@ const CASES = [
   ["discover auth", () => ["discover", "-i", "dev"], AUTH_FAIL, 2, "auth", "json"],
   ["kb status", () => ["kb", "status", "-i", "dev"], null, 0, undefined, "json"],
   ["kb without subcommand", () => ["kb", "-i", "dev"], null, 64, "usage", "json"],
+  ["kb status path traversal", () => ["kb", "status", "-i", "../../etc"], null, 64, "config", "json"],
   ["kb table without knowledge", () => ["kb", "table", "incident", "-i", "dev"], null, 64, "knowledge", "json"],
   ["kb table", () => ["kb", "table", "incident", "-i", "dev"], null, 0, undefined, "text", { knowledge: true }],
   ["kb table unknown", () => ["kb", "table", "nope", "-i", "dev"], null, 64, "knowledge", "json", { knowledge: true }],
@@ -103,6 +107,36 @@ for (const [name, argv, answers, exit, failure, kind, setup] of CASES) {
     if (exit !== EXIT.ok && !name.startsWith("discover")) assert.equal(out.stderr.trim().split("\n").length, 1, out.stderr);
   });
 }
+
+test("add lower-cases the name; a second add differing only by case exits 64", async () => {
+  const env = testEnv();
+  const first = await runCli(["add", "Dev", "--host", "dev1", "--user", "a"], { env });
+  assert.equal(first.exit, 0);
+  assert.equal(first.json.instance, "dev");
+  const second = await runCli(["add", "dev", "--host", "dev1", "--user", "a"], { env });
+  assert.equal(second.exit, 64);
+  assert.equal(second.json.failure, "config");
+  assert.match(second.json.message, /Instance "dev" already exists/);
+});
+
+test("kb status with a path-traversal name exits 64 and reads nothing outside the knowledge folder", async () => {
+  const env = testEnv();
+  const outside = path.join(env.AI4SNOW_HOME, "outside");
+  mkdirSync(outside);
+  writeFileSync(path.join(outside, "meta.json"), "{}");
+  const out = await runCli(["kb", "status", "-i", "../outside"], { env });
+  assert.equal(out.exit, 64);
+  assert.equal(out.json.failure, "config");
+  assert.match(out.json.message, /Invalid instance name/);
+});
+
+test("add --custom-domain stores the flag and instances shows it", async () => {
+  const env = testEnv();
+  assert.equal((await runCli(["add", "corp", "--host", "sn.example.com", "--user", "a", "--custom-domain"], { env })).exit, 0);
+  const { json } = await runCli(["instances"], { env });
+  assert.equal(json.instances[0].customDomain, true);
+  assert.equal(json.instances[0].host, "sn.example.com");
+});
 
 test("a missing script names the file and the fix; the command is reported", async () => {
   const { env, files } = fixture();

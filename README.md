@@ -44,6 +44,11 @@ SN_PROTECTED=false
 
 - A **protected** instance refuses `run` unless `--allow-protected` is passed.
 - With no `-i` and no default, nothing runs: the CLI never guesses the instance.
+- The host is a bare `https` host: no user info, path, query, fragment or port other than 443.
+  A host outside `*.service-now.com` / `*.servicenowservices.com` needs `add --custom-domain`,
+  which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`.
+- Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
+  `nul`, `com1`, …) and may not differ from an existing name only by case.
 - `AI4SNOW_HOME` relocates the config folder; `AI4SNOW_INSTANCE` overrides the default.
 
 Requirements on the instance side: a **local login** (not SSO-only, no MFA) of a user

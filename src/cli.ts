@@ -66,6 +66,7 @@ const OPTIONS = {
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
+  "custom-domain": { type: "boolean" },
   pretty: { type: "boolean" },
   verbose: { type: "boolean" },
   help: { type: "boolean", short: "h" },
@@ -98,8 +99,9 @@ Usage:
   ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
   ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
   ai-4-snow instances                List configured instances
-  ai-4-snow add <name> --host <host> --user <user> [--protected]
-                                     Create an instance file (fill in SN_PASSWORD yourself)
+  ai-4-snow add <name> --host <host> --user <user> [--protected] [--custom-domain]
+                                     Create an instance file (fill in SN_PASSWORD yourself);
+                                     --custom-domain allows a host outside *.service-now.com
   ai-4-snow use <name>               Make <name> the default instance
   ai-4-snow guide                    Print the guide for AI agents (Copilot, Claude, …)
 
@@ -254,12 +256,12 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "add",
-    options: ["host", "user", "protected"],
+    options: ["host", "user", "protected", "custom-domain"],
     handler: (ctx) => {
-      const name = ctx.args[0];
+      const name = ctx.args[0]?.toLowerCase();
       const { host, user } = ctx.values;
-      if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--protected]");
-      const file = addInstance(name, host, user, Boolean(ctx.values.protected), ctx.deps.env);
+      if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--protected] [--custom-domain]");
+      const file = addInstance(name, host, user, Boolean(ctx.values.protected), ctx.deps.env, { customDomain: Boolean(ctx.values["custom-domain"]) });
       print(ctx, { v: 1, command: "add", ok: true, instance: name, file, next: `Fill in SN_PASSWORD in ${file}, then: ai-4-snow probe -i ${name}` });
       return EXIT.ok;
     },
@@ -268,7 +270,7 @@ const COMMANDS: readonly Command[] = [
     name: "use",
     options: [],
     handler: (ctx) => {
-      const name = ctx.args[0];
+      const name = ctx.args[0]?.toLowerCase();
       if (!name) throw new UsageError("usage: use <name>");
       setDefaultInstance(name, ctx.deps.env);
       print(ctx, { v: 1, command: "use", ok: true, instance: name });

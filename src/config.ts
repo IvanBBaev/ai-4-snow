@@ -1,6 +1,7 @@
 // Instance profiles. Each instance is one file:
 //   ~/.config/ai-4-snow/instances/<name>.env
-// with SN_INSTANCE, SN_USER, SN_PASSWORD and optional SN_PROTECTED=true.
+// with SN_INSTANCE, SN_USER, SN_PASSWORD and optional SN_PROTECTED=true. A host outside the
+// ServiceNow domains also needs SN_CUSTOM_DOMAIN=true (written by `add --custom-domain`).
 // The default instance name lives in ~/.config/ai-4-snow/default (one line),
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
@@ -31,11 +32,15 @@ export interface InstanceSummary {
   host: string;
   user: string;
   protected: boolean;
+  customDomain: boolean;
   ready: boolean;
   default: boolean;
 }
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+/** Windows device names, matched on the part before the first dot (KNW N4). */
+const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+const SERVICENOW_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(service-now\.com|servicenowservices\.com)$/;
 
 export function configHome(env: Env = process.env): string {
   return env.AI4SNOW_HOME ?? path.join(homedir(), ".config", "ai-4-snow");
@@ -47,6 +52,10 @@ export function instancesDir(env: Env = process.env): string {
 
 function protectedFlag(values: Record<string, string>): boolean {
   return /^(1|true|yes)$/i.test(values.SN_PROTECTED ?? "");
+}
+
+function customDomainFlag(values: Record<string, string>): boolean {
+  return /^(1|true|yes)$/i.test(values.SN_CUSTOM_DOMAIN ?? "");
 }
 
 export function parseEnvFile(text: string): Record<string, string> {
@@ -62,7 +71,11 @@ export function parseEnvFile(text: string): Record<string, string> {
   return values;
 }
 
-export function normalizeBaseUrl(instance: string): string {
+/**
+ * The https origin of an instance. Rejects userinfo, paths, queries, fragments, ports other than
+ * 443 and hosts outside the ServiceNow domains unless `customDomain` is set.
+ */
+export function normalizeBaseUrl(instance: string, options: { customDomain?: boolean } = {}): string {
   const trimmed = instance.trim().replace(/\/+$/, "");
   if (!trimmed) throw new ConfigError("SN_INSTANCE is empty");
   const withScheme = /^[a-z]+:\/\//i.test(trimmed)
@@ -77,12 +90,32 @@ export function normalizeBaseUrl(instance: string): string {
     throw new ConfigError(`SN_INSTANCE is not a valid host or URL: ${instance}`);
   }
   if (url.protocol !== "https:") throw new ConfigError(`Only https instances are allowed: ${instance}`);
+  if (withScheme.includes("@") || url.username || url.password) {
+    throw new ConfigError(`Instance host must not contain user info ("@"): ${instance}`);
+  }
+  if (url.pathname !== "/" || url.search || url.hash || /[?#]/.test(withScheme)) {
+    throw new ConfigError(`Instance host must not contain a path, query or fragment: ${instance}`);
+  }
+  if (url.port) throw new ConfigError(`Instance host must use the default https port 443: ${instance}`);
+  if (!SERVICENOW_HOST.test(url.hostname) && !options.customDomain) {
+    throw new ConfigError(
+      `Host ${url.hostname} is not under *.service-now.com or *.servicenowservices.com`,
+      "If it is the instance's custom domain, pass --custom-domain to add (stores SN_CUSTOM_DOMAIN=true)",
+    );
+  }
   return `${url.protocol}//${url.host}`;
+}
+
+function isValidName(name: string): boolean {
+  return NAME_PATTERN.test(name) && !DEVICE_NAME.test(name.split(".")[0] ?? "");
 }
 
 function assertName(name: string): void {
   if (!NAME_PATTERN.test(name)) {
     throw new ConfigError(`Invalid instance name "${name}" (letters, digits, - and _ only)`);
+  }
+  if (!isValidName(name)) {
+    throw new ConfigError(`Invalid instance name "${name}" (a reserved Windows device name)`);
   }
 }
 
@@ -92,7 +125,7 @@ export function listInstanceNames(env: Env = process.env): string[] {
   return readdirSync(dir)
     .filter((file) => file.endsWith(".env"))
     .map((file) => file.slice(0, -".env".length))
-    .filter((name) => NAME_PATTERN.test(name))
+    .filter(isValidName)
     .sort();
 }
 
@@ -104,7 +137,9 @@ export function defaultInstanceName(env: Env = process.env): string | undefined 
   return readFileSync(file, "utf8").trim() || undefined;
 }
 
-export function setDefaultInstance(name: string, env: Env = process.env): void {
+/** Makes `name` (lower-cased) the default instance. */
+export function setDefaultInstance(input: string, env: Env = process.env): void {
+  const name = input.toLowerCase();
   assertName(name);
   if (!existsSync(path.join(instancesDir(env), `${name}.env`))) {
     throw new ConfigError(`No instance "${name}" in ${instancesDir(env)}`);
@@ -113,10 +148,13 @@ export function setDefaultInstance(name: string, env: Env = process.env): void {
   writeFileSync(path.join(configHome(env), "default"), `${name}\n`);
 }
 
-/** Resolves the instance to use: the explicit name, else the default. Never guesses. */
+/** Resolves and validates the instance to use: the explicit name, else the default. Never guesses. */
 export function resolveInstanceName(explicit: string | undefined, env: Env = process.env): string {
   const name = explicit ?? defaultInstanceName(env);
-  if (name) return name;
+  if (name !== undefined) {
+    assertName(name);
+    return name;
+  }
   const known = listInstanceNames(env);
   throw new ConfigError(
     known.length
@@ -139,7 +177,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   if (missing.length) throw new ConfigError(`${file} is missing ${missing.join(", ")}`);
   return {
     name,
-    baseUrl: normalizeBaseUrl(values.SN_INSTANCE ?? ""),
+    baseUrl: normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) }),
     user: values.SN_USER ?? "",
     password: values.SN_PASSWORD ?? "",
     protected: protectedFlag(values),
@@ -154,7 +192,7 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
     const values = parseEnvFile(readFileSync(path.join(instancesDir(env), `${name}.env`), "utf8"));
     let host = values.SN_INSTANCE ?? "";
     try {
-      host = new URL(normalizeBaseUrl(host)).host;
+      host = new URL(normalizeBaseUrl(host, { customDomain: customDomainFlag(values) })).host;
     } catch {
       /* keep the raw value */
     }
@@ -163,24 +201,48 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
       host,
       user: values.SN_USER ?? "",
       protected: protectedFlag(values),
+      customDomain: customDomainFlag(values),
       ready: Boolean(values.SN_INSTANCE && values.SN_USER && values.SN_PASSWORD),
       default: name === fallback,
     };
   });
 }
 
-/** Writes a new instance file (mode 0600) with an empty password for the owner to fill in. */
-export function addInstance(name: string, host: string, user: string, isProtected: boolean, env: Env = process.env): string {
+/**
+ * Writes a new instance file (mode 0600) with an empty password for the owner to fill in.
+ * The name is lower-cased; one that differs from an existing name only by case is refused.
+ */
+export function addInstance(
+  input: string,
+  host: string,
+  user: string,
+  isProtected: boolean,
+  env: Env = process.env,
+  options: { customDomain?: boolean } = {},
+): string {
+  const name = input.toLowerCase();
   assertName(name);
-  const baseUrl = normalizeBaseUrl(host);
+  const customDomain = Boolean(options.customDomain);
+  const baseUrl = normalizeBaseUrl(host, { customDomain });
   const file = path.join(instancesDir(env), `${name}.env`);
-  if (existsSync(file)) throw new ConfigError(`${file} already exists`);
+  const dir = instancesDir(env);
+  const clash = existsSync(dir)
+    ? readdirSync(dir).find((entry) => entry.toLowerCase() === `${name}.env`)
+    : undefined;
+  if (clash && clash !== `${name}.env`) {
+    throw new ConfigError(
+      `Instance "${name}" differs only by case from the existing "${clash.slice(0, -".env".length)}" (${path.join(dir, clash)})`,
+      "Instance names are case-insensitive; pick another name",
+    );
+  }
+  if (clash || existsSync(file)) throw new ConfigError(`Instance "${name}" already exists: ${file}`);
   mkdirSync(instancesDir(env), { recursive: true, mode: 0o700 });
   const body =
     `SN_INSTANCE=${new URL(baseUrl).host}\n` +
     `SN_USER=${user}\n` +
     `SN_PASSWORD=\n` +
-    `SN_PROTECTED=${isProtected ? "true" : "false"}\n`;
+    `SN_PROTECTED=${isProtected ? "true" : "false"}\n` +
+    (customDomain ? `SN_CUSTOM_DOMAIN=true\n` : "");
   writeFileSync(file, body, { mode: 0o600 });
   chmodSync(file, 0o600);
   return file;

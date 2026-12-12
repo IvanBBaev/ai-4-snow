@@ -71,8 +71,8 @@ test("instances lists profiles without secrets", async () => {
   assert.equal(exit, 0);
   assert.equal(json.dir, path.join(env.AI4SNOW_HOME, "instances"));
   assert.deepEqual(json.instances, [
-    { name: "dev", host: "dev1.service-now.com", user: "admin", protected: false, ready: true, default: true },
-    { name: "prod", host: "prod1.service-now.com", user: "admin", protected: true, ready: false, default: false },
+    { name: "dev", host: "dev1.service-now.com", user: "admin", protected: false, customDomain: false, ready: true, default: true },
+    { name: "prod", host: "prod1.service-now.com", user: "admin", protected: true, customDomain: false, ready: false, default: false },
   ]);
   assert.ok(!stdout.includes("s3cret-value"));
 });

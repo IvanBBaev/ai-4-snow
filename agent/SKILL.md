@@ -83,7 +83,7 @@ ai-4-snow run [file|-] -i <name> [--scope <sys_id>] [--rollback] [--raw]
                                  [--timeout <seconds>] [--allow-protected]
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # configured instances (no secrets)
-ai-4-snow add <name> --host <host> --user <user> [--protected]
+ai-4-snow add <name> --host <host> --user <user> [--protected] [--custom-domain]
 ai-4-snow use <name>             # set the default instance
 ai-4-snow guide                  # print this guide
 ai-4-snow discover -i <name>     # (re)build the instance knowledge

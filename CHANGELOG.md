@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to ai-4-snow are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): while on 0.x, a breaking change to
+the CLI or its output contract bumps the minor version. The output contract carries its own
+version (`"v": 1`). Backlog IDs refer to [docs/BACKLOG.md](docs/BACKLOG.md).
+
+No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEASING.md).
+
+## [Unreleased]
+
+### Added
+
+- Exit-code contract keyed to the agent's next action (0, 1, 2, 3, 4, 64, 70) and a JSON error
+  envelope on every failure (B-002).
+- Output contract v1: one compact JSON document per invocation, starting with
+  `"v": 1, "command": …`, with JSON schemas under `schemas/` (B-003).
+- `--version`, per-command options and help (B-009).
+- Phase-aware outcome: `ran: yes | no | unknown`, and "outcome unknown" after the POST (B-005).
+- Network errors report their cause code with a hint (B-006).
+- Session cleanup: logout deadlines, signal handling and a server-side cancel on timeout (B-007).
+- Script input from stdin or a file, with BOM, UTF-16 and CRLF decoding and a 5 MB cap (B-008).
+- Stdout cap with a spill file, `--out`, and trimmed compile errors (B-014).
+- Config and data folders per OS, a `migrate` command and permission checks (B-104).
+- Own HTTPS transport: per-request timeouts, `HTTPS_PROXY`/`NO_PROXY`, extra CA certificates,
+  and a guard against disabled TLS verification (B-105).
+- Pure-ASCII JSON with `--ascii`, agent-facing stderr, and progress on a TTY only (B-106).
+- Knowledge generations with an atomic pointer and a per-instance discover lock (B-107), and an
+  `instance.json` identity in every knowledge build (B-301).
+- Login and form classification, with a backoff after authentication failures (B-108).
+- History v2: write-ahead entries, attribution fields, results only by policy, retention and
+  `history purge` (B-211).
+- Script analyzer (vendored acorn): parse, walk, scopes and abstract values, an effect catalogue,
+  a pre-run policy engine with tiers, write-safety rules with an update-set guard, a fallback
+  scanner and a fail-closed path (B-201–B-205, B-207, B-209), and an encoded-query parser
+  (B-314).
+- Wrapper v2 for the global scope: result replacer, chunked results and a meta marker (B-217).
+- Development: CI matrix on Linux, macOS and Windows (B-101), pack smoke in every supported shell
+  (B-103), replay fixtures with a sanitizer and a guard (B-109), static and contract guards
+  (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark
+  (B-309), and a committed decisions log (B-113).
+
+### Changed
+
+- `run` and `probe` no longer build instance knowledge on first use; only an explicit
+  `discover` does (B-010).
+- New profiles are protected by default; protected gating is fail-closed and steers to the
+  human (B-011).
+- Non-global `--scope` runs are refused for now, and scripts are ES5 everywhere (B-016).
+- The default timeout is 110 s instead of 300 s (B-005).
+
+### Fixed
+
+- Result parsing accepts only one result, marked with a per-run nonce, and keeps a
+  non-breaking space as U+00A0 (B-013).
+- A local failure after the script ran no longer changes the reported outcome (B-004).
+- Discovery validates every page, enforces knowledge invariants and guards the pager (B-015).
+
+### Security
+
+- Instance hosts and profile names are validated (B-012).
+- Installs never run package scripts (`.npmrc`), and CI actions are pinned to commit SHAs
+  (B-101).
+
+## [0.1.0] - 2026-12-12
+
+First working version. Never published to npm and never tagged.
+
+### Added
+
+- `run`: signs in through `login.do`, posts the script to Scripts - Background
+  (`sys.scripts.do`) and prints one JSON document with the returned value, logs and errors.
+  Nothing is installed on the instance.
+- Several instances, one profile file each, with a protected flag and explicit selection.
+- A local run history.
+- Instance knowledge: `discover` pages through the scope, table, dictionary, choice and code
+  tables and stores them locally; `kb table` and `kb search` read them.
+- The agent guide `agent/SKILL.md`, printed by `ai-4-snow guide`.

@@ -338,6 +338,8 @@ print it with `ai-4-snow guide`.
 
 ## Development
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the gate, test tiers and fixture rules.
+
 ```sh
 npm run check          # typecheck + build + tests
 npm run golden:update  # rewrite test/golden/ after an intended change to a posted script

@@ -1,0 +1,139 @@
+# Contributing to ai-4-snow
+
+This file covers how the project is built, tested and changed. Releases are in
+[docs/RELEASING.md](docs/RELEASING.md); binding decisions are in
+[docs/DECISIONS.md](docs/DECISIONS.md).
+
+Contribution terms (licence of contributions, DCO or CLA) are not set yet: they follow the open
+owner decisions OD-02 (IP clearance) and OD-03 (licence and distribution).
+
+## Never put instance data in issues, pull requests or commits
+
+ai-4-snow runs with admin rights on real instances. Before you post or commit anything, remove:
+
+- passwords, session cookies, `sysparm_ck`/`g_ck` tokens and `.env` profile files;
+- instance hosts and names, user names, email addresses and sys_ids from a real instance;
+- script results, history entries, knowledge files and spill files from a real instance;
+- the name of an employer or a customer, and their scope prefixes. Use "the validation
+  instance", `example.service-now.com` and `x_acme_*` placeholders instead.
+
+A bug report needs the `ai-4-snow --version` output, the OS, the shell, the Node version, the
+agent (if any), the command and the JSON document with its values replaced by placeholders.
+Never the credentials. When a value is needed to reproduce a bug, reproduce it on a personal
+developer instance (PDI) instead.
+
+## Setup
+
+- Node.js 22.12 or later (`engines` in `package.json`; CI runs 22.12.0, 22.x, 24.x and 26.x).
+- npm 10 (`packageManager` in `package.json`).
+
+```sh
+npm ci
+npm run check
+```
+
+`.npmrc` sets `ignore-scripts=true`, so installs never run package scripts. There are no
+runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and refreshed with
+`node scripts/vendor-acorn.mjs` after bumping the pinned dev dependency.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run check` | Typecheck, build and every offline test. **The gate**: it must be green before every commit. |
+| `npm test` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded, so any request a test did not fake fails. |
+| `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. |
+| `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
+| `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
+| `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
+
+## CI
+
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests and on manual dispatch,
+with read-only permissions:
+
+- **`check`**: `npm ci --ignore-scripts`, `npm run check` and `npm audit signatures` on Linux,
+  macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.
+- **`pack-smoke`** (after `check`): `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
+  PowerShell 7, Windows PowerShell 5.1 and cmd.exe.
+
+Every action is pinned to a full commit SHA with its version in a comment
+(`test/repo-hygiene.test.js` checks this). Dependabot proposes npm and action updates weekly.
+`.gitattributes` keeps LF line endings on every checkout (CRLF for `.cmd` files).
+
+## Test tiers
+
+Put each test in the lowest tier that can express it. Tests are plain JavaScript on `node:test`
+and import the compiled modules from `build/`.
+
+| Tier | Where | What |
+|---|---|---|
+| Unit | `test/*.test.js`, `test/analyzer/` | One module at a time, offline. |
+| CLI contract | `test/cli/` | The whole CLI in-process through `main()` (`test/support/cli.mjs`): fake fetch, fake stdin and clock, a fresh `AI4SNOW_HOME`, and every JSON document checked against `schemas/`. Add a test here whenever the stdout or exit-code contract changes. |
+| Replay | `test/replay.test.js`, `test/fixtures/` | Recorded or synthetic instance answers replayed offline by `test/support/replay.mjs`. |
+| Golden | `test/golden/` | Every server-side script the CLI posts must match its golden file byte for byte and parse as ES5. Update with `npm run golden:update`. |
+| Static guards | `test/es5.test.js`, `test/canary.test.js`, `test/dataset-allowlist.test.js`, `test/repo-hygiene.test.js`, … | ES5 only on the instance, the password never leaks to any output, discovery reads only allow-listed tables, pinned actions, LF endings, the Node floor. |
+| Package | `test/pack.test.js`, `test/pack-files.txt` | The `npm pack` file list must equal `test/pack-files.txt` exactly. Update that list in the same commit as any change to `package.json` `files` or to the set of source files. |
+| Live (opt-in) | `test/live/` | Read-only scenarios against a PDI only, run with `npm run test:live`. In `npm test` every live test is skipped, and the scenario bodies run offline against replay stand-ins (the dry run). Setup, refusals and limits: [test/live/README.md](test/live/README.md). |
+
+No test may reach the network: fake `fetch` (`test/support/fake-fetch.mjs`) or replay a fixture.
+Write temporary files with `test/support/tmp.mjs`, never into the user's real config folder.
+
+## Fixtures
+
+The format, the sanitizer and the guard are described in
+[test/fixtures/README.md](test/fixtures/README.md). The rules:
+
+- Recorded fixtures come from a PDI only (R-27). The validation instance, customer and vendor
+  instances are never recorded.
+- Record into a folder **outside** the repository (`AI4SNOW_RECORD_DIR` with
+  `npm run test:live`), then sanitize with `node scripts/sanitize-fixture.mjs`. It replaces
+  hosts, users, emails, sys_ids, CSRF tokens, cookies, passwords and IP addresses with fixed
+  placeholders and prints a summary that never shows the original values.
+- Read the sanitized files and the summary yourself before you copy them into
+  `test/fixtures/platform/<family>/<build>/<scenario>/`.
+- Hand-written fixtures go under `test/fixtures/synthetic/` with `"synthetic": true`.
+- `test/fixtures-guard.test.js` runs in every `npm test` and fails on real hosts, cookies,
+  tokens, passwords, foreign email addresses and files over 2 MB. Put names that must never be
+  committed into the git-ignored `test/fixtures/.deny-list`.
+
+## Changing the contract
+
+- Every invocation prints exactly one JSON document on stdout, starting with
+  `"v": 1, "command": …`. The exit codes are listed in
+  [BACKLOG → Shared contract](docs/BACKLOG.md#shared-contract-from-r-01-implemented-by-b-002b-003b-005b-011b-210).
+- Update `README.md`, `agent/SKILL.md` and `schemas/` in the same commit as the behaviour change.
+- Add a `CHANGELOG.md` line under `[Unreleased]` for every user-visible change.
+- Record a decision that binds later work in `docs/DECISIONS.md`, in the same commit.
+
+## Working on a backlog item
+
+The backlog is [docs/BACKLOG.md](docs/BACKLOG.md); its status is in
+[docs/ROADMAP.md](docs/ROADMAP.md). The full rules are in
+[How to work this backlog](docs/BACKLOG.md#how-to-work-this-backlog). In short:
+
+1. **One item per session.** An item is claimable when its ROADMAP row says `todo` and every
+   item in "Depends on" is `done`. Never pick a `blocked-owner` row and never decide an `OD-xx`.
+2. **One worktree per item**, with the ID lower-cased:
+
+   ```sh
+   git worktree add ~/Development/_branches/ai-4-snow-b-001 -b wp/b-001
+   ```
+
+3. Read the item, the "Context to read" sections it names and the lead resolutions in
+   [00-SUMMARY §4](docs/reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions).
+4. Keep the diff focused on the item. If it reveals a new owner question, finish what is safe and
+   report the question instead of widening the item.
+5. Run `npm run check`; the CI matrix must be green too.
+6. Commit:
+   - subject `<ID>: <summary>`, e.g. `B-005: Report unknown outcome after the POST`;
+   - body: one line `AC: 1-6 met` (name any AC that was split off, with the follow-up ID);
+   - a second commit `<ID>: mark done` sets the ROADMAP row to `done <sha>` (the short sha of
+     the implementation commit);
+   - no AI attribution (no `Co-Authored-By`, no "Generated with").
+7. Rebase on `main`, run the gate, fast-forward merge into `main`, push, then remove the
+   worktree and delete the branch.
+
+Never commit harness files (`CLAUDE.md`, `CLAUDE.local.md`, `WORKLOG.md`, `.claude/`,
+`docs/ai/`), `.env` files, passwords, tokens or real instance hosts. Check the staged diff for
+secrets before every commit.

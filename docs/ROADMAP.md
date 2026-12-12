@@ -68,7 +68,7 @@ How the table works:
 | B-002 | Exit-code contract and JSON error envelope | W0 | B-001 | done 1f24acb | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | B-002 | done c620c43 | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |
 | B-004 | Post-run local failures never change the outcome | W0 | B-003 | todo | [spec](BACKLOG.md#b-004--post-run-local-failures-never-change-the-outcome) |
-| B-005 | Phase-aware outcome: `ran`, unknown outcome, timeout limits | W0 | B-003 | todo | [spec](BACKLOG.md#b-005--phase-aware-outcome-ran-unknown-outcome-timeout-limits) |
+| B-005 | Phase-aware outcome: `ran`, unknown outcome, timeout limits | W0 | B-003 | done 3c42d53 | [spec](BACKLOG.md#b-005--phase-aware-outcome-ran-unknown-outcome-timeout-limits) |
 | B-006 | Diagnosable network errors | W0 | B-005 | todo | [spec](BACKLOG.md#b-006--diagnosable-network-errors) |
 | B-007 | Session cleanup: logout deadlines, signals, server-side cancel | W0 | B-005 | todo | [spec](BACKLOG.md#b-007--session-cleanup-logout-deadlines-signals-server-side-cancel) |
 | B-008 | Script input: stdin, encodings, CRLF, size cap | W0 | B-002 | todo | [spec](BACKLOG.md#b-008--script-input-stdin-encodings-crlf-size-cap) |

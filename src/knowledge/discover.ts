@@ -1,6 +1,7 @@
 // Builds (or rebuilds) an instance's knowledge base in one signed-in session.
 
 import type { InstanceProfile } from "../config.js";
+import type { NetworkCause } from "../net-errors.js";
 import { withExecutor, type FailureKind } from "../runner.js";
 import type { FetchLike } from "../session.js";
 import { DATASETS, extract, ExtractError, type DatasetSpec } from "./extract.js";
@@ -8,7 +9,7 @@ import { knowledgeDir, writeKnowledge, type KnowledgeMeta } from "./store.js";
 
 export type DiscoverResult =
   | { ok: true; dir: string; meta: KnowledgeMeta }
-  | { ok: false; failure: FailureKind | "extract"; message: string };
+  | { ok: false; failure: FailureKind | "extract"; message: string; cause?: NetworkCause };
 
 const DISCOVER_TIMEOUT_MS = 30 * 60_000;
 
@@ -32,7 +33,7 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
       throw error;
     }
   });
-  if (!outcome.ok) return { ok: false, failure: outcome.failure, message: outcome.message };
+  if (!outcome.ok) return { ok: false, failure: outcome.failure, message: outcome.message, ...(outcome.cause ? { cause: outcome.cause } : {}) };
   if ("error" in outcome.value) return { ok: false, failure: "extract", message: outcome.value.error ?? "" };
   const host = new URL(profile.baseUrl).host;
   try {

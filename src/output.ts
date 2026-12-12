@@ -6,6 +6,7 @@
 
 import type { InstanceSummary } from "./config.js";
 import type { ErrorEnvelope } from "./errors.js";
+import type { NetworkCause } from "./net-errors.js";
 import type { ScriptError } from "./protocol.js";
 import type { Ran } from "./runner.js";
 
@@ -28,6 +29,8 @@ export interface RunOutput extends VerboseFields {
   ok: boolean;
   failure?: string;
   message?: string;
+  /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
+  cause?: NetworkCause;
   instance: string;
   /** "no": proven not to have run; "yes": it ran; "unknown": sent, no result came back. */
   ran: Ran;
@@ -48,6 +51,8 @@ export interface ProbeOutput extends VerboseFields {
   ok: boolean;
   failure?: string;
   message?: string;
+  /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
+  cause?: NetworkCause;
   instance: string;
   /** Always "no": probe never posts a script. */
   ran: "no";
@@ -62,6 +67,8 @@ export interface DiscoverOutput extends VerboseFields {
   ok: boolean;
   failure?: string;
   message?: string;
+  /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
+  cause?: NetworkCause;
   instance: string;
   dir?: string;
   discoveredAt?: string;
@@ -113,7 +120,7 @@ export type Output = RunOutput | ProbeOutput | DiscoverOutput | InstancesOutput 
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "failure", "reason", "message", "hint", "instance", "status", "ran", "returned", "result", "error",
+  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "instance", "status", "ran", "returned", "result", "error",
   "platformError", "logs", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

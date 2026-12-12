@@ -27,6 +27,9 @@
     "message": {
       "type": "string"
     },
+    "cause": {
+      "$ref": "#/$defs/cause"
+    },
     "instance": {
       "type": "string"
     },
@@ -89,6 +92,23 @@
       ],
       "additionalProperties": false,
       "description": "Present only when the instance has no knowledge yet; hint asks the user to run discover."
+    },
+    "cause": {
+      "type": "object",
+      "description": "The network error code behind the failure (from the error's cause chain), with a hint on what to check.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "hint"
+      ],
+      "additionalProperties": false
     }
   }
 }

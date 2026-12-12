@@ -120,6 +120,9 @@ One compact JSON line (`--pretty` to indent; `--verbose` adds `host`, `scope`,
 | 64 | `usage` / `input` / `config` / `knowledge` | Usage, input or configuration problem — fix the command, `message`/`hint` say how |
 | 70 | `internal` | A bug in ai-4-snow — report it, do not retry |
 
+A network failure carries `cause: {code, hint}` (TLS certificate, DNS, refused connection,
+proxy). Report the `hint` to the user; retrying does not fix it.
+
 Every `run` output says whether the script ran: `ran` is `"yes"`, `"no"` or `"unknown"`.
 **On `ran: "unknown"` never re-run a write; check its effects first** (query the records it
 would have changed). A background script has no transaction: writes before the failure stay

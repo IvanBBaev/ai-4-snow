@@ -22,6 +22,7 @@ import { EXIT, isBrokenPipe, KnowledgeError, toEnvelope, UsageError } from "./er
 import { recordRun } from "./history.js";
 import { render, type KnowledgeReport, type Output, type RunOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
+import type { NetworkCause } from "./net-errors.js";
 import { knowledgeDir, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
@@ -177,6 +178,7 @@ interface KnowledgeBuild {
   ok: boolean;
   failure?: string;
   message?: string;
+  cause?: NetworkCause;
   dir?: string;
   discoveredAt?: string;
   build?: string;
@@ -194,7 +196,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     home: ctx.home,
   });
   stderr.write("\n");
-  if (!result.ok) return { ok: false, failure: result.failure, message: result.message };
+  if (!result.ok) return { ok: false, failure: result.failure, message: result.message, ...(result.cause ? { cause: result.cause } : {}) };
   return { ok: true, dir: result.dir, discoveredAt: result.meta.discoveredAt, build: result.meta.info.build, durationMs: result.meta.durationMs, counts: result.meta.counts, warnings: result.meta.warnings };
 }
 

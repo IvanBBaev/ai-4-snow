@@ -116,9 +116,13 @@ the Markdown views `kb table` / `kb search`. Each document starts with `"v": 1` 
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
 `kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
-failure, reason, message, instance, ran, returned, result, error, logs, warnings,
+failure, reason, message, cause, instance, ran, returned, result, error, logs, warnings,
 knowledge, hints, durationMs`. In `run`, `returned` tells "returned nothing"
 (`false`, no `result`) from "returned null" (`true`, `"result": null`).
+When a network error is behind a failure, `run`, `probe` and `discover` add
+`cause: {code, hint}`, e.g. `SELF_SIGNED_CERT_IN_CHAIN` with a hint to set
+`NODE_EXTRA_CA_CERTS`, or `ENOTFOUND` with a DNS/proxy hint. URLs in messages never carry a
+query string.
 
 Versioning: `v` is independent of the package version. Additive changes (new optional
 fields, new commands) keep `v`. Removing or renaming a field, changing its type, or

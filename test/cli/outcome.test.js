@@ -53,3 +53,21 @@ test("--timeout accepts 1-290 seconds and defaults to 110", async () => {
   const help = await runCli(["--help"]);
   assert.match(help.stdout, /default 110, 1-290/);
 });
+
+test("a TLS failure exits 2 with a schema-valid cause; a plain network error has none", async () => {
+  const tls = await run({
+    "POST login.do": () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("self-signed certificate in certificate chain"), { code: "SELF_SIGNED_CERT_IN_CHAIN" }) });
+    },
+  });
+  assert.equal(tls.exit, 2);
+  assert.deepEqual([tls.json.failure, tls.json.ran, tls.json.cause.code], ["transport", "no", "SELF_SIGNED_CERT_IN_CHAIN"]);
+  assert.match(tls.json.cause.hint, /NODE_EXTRA_CA_CERTS/);
+  const plain = await run({
+    "POST login.do": () => {
+      throw new Error("socket hang up");
+    },
+  });
+  assert.equal(plain.exit, 2);
+  assert.ok(!("cause" in plain.json));
+});

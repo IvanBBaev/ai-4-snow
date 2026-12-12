@@ -4,6 +4,7 @@
 // knowledge extraction pages through large metadata tables.
 
 import type { InstanceProfile } from "./config.js";
+import { causeCodes, describeNetworkError, networkErrorMessage, stripQuery, type NetworkCause } from "./net-errors.js";
 import { extractCsrfToken, isLoginPage, listFormFields, parseScriptResponse, SCRIPTS_PAGE } from "./page.js";
 import { newNonce, parseOutput, wrapScript, type ScriptError } from "./protocol.js";
 import { UiSession, type FetchLike } from "./session.js";
@@ -19,6 +20,8 @@ export type Ran = "no" | "yes" | "unknown";
 
 /** The request a session was in when it stopped. Only "post" can leave a partial run behind. */
 export type Phase = "login" | "form" | "post" | "logout";
+
+export { causeCodes } from "./net-errors.js";
 
 export const NOT_RUN = "the script did not run";
 export const MAY_HAVE_RUN = "the script may have run (partially); check its effects before re-running a write";
@@ -45,6 +48,8 @@ export interface ExecResult {
   failure?: FailureKind;
   ran: Ran;
   message?: string;
+  /** The network error code behind a transport/timeout/unknown failure, with a hint. */
+  cause?: NetworkCause;
   scope?: string;
   result?: unknown;
   error?: ScriptError;
@@ -67,6 +72,7 @@ export interface ProbeResult {
   /** Always "no": probe never posts a script. */
   ran: "no";
   message?: string;
+  cause?: NetworkCause;
   formFields?: string[];
   durationMs: number;
 }
@@ -79,7 +85,7 @@ export interface ScriptExecutor {
 
 export type SessionOutcome<T> =
   | { ok: true; value: T }
-  | { ok: false; failure: FailureKind; message: string; ran: Ran; phase: Phase };
+  | { ok: false; failure: FailureKind; message: string; ran: Ran; phase: Phase; cause?: NetworkCause };
 
 /** Default `--timeout` (R-13): below the 300 s undici header/body limits. */
 export const DEFAULT_TIMEOUT_MS = 110_000;
@@ -101,7 +107,7 @@ async function openForm(session: UiSession, profile: InstanceProfile, tracker: T
   const page = await session.send("GET", SCRIPTS_PAGE);
   const csrfToken = page.status < 300 ? extractCsrfToken(page.text) : null;
   if (csrfToken) return { csrfToken, fields: listFormFields(page.text) };
-  const where = page.location ? ` (redirected to ${page.location})` : "";
+  const where = page.location ? ` (redirected to ${stripQuery(page.location)})` : "";
   const why = isLoginPage(page.text) ? "the login was not accepted" : "the form did not render";
   return {
     failure: "auth",
@@ -195,36 +201,26 @@ export async function withExecutor<T>(
 
 const TIMEOUT_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
 
-/** Error codes along the `cause` chain (at most 5 levels), outermost first. */
-export function causeCodes(error: unknown): string[] {
-  const codes: string[] = [];
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
-    const code = (current as { code?: unknown }).code;
-    if (typeof code === "string") codes.push(code);
-    current = (current as { cause?: unknown }).cause;
-  }
-  return codes;
-}
-
 /** Classifies a thrown session error by the phase it happened in. */
 export function describeFailure(
   error: unknown,
   phase: Phase,
   aborted: boolean,
   timeoutMs: number,
-): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
+): { failure: FailureKind; message: string; ran: Ran; phase: Phase; cause?: NetworkCause } {
   const timedOut = aborted || causeCodes(error).some((code) => TIMEOUT_CODES.has(code));
   const sent = phase === "post";
   const consequence = sent ? MAY_HAVE_RUN : NOT_RUN;
+  const network = aborted ? undefined : describeNetworkError(error);
+  const cause = network ? { cause: { code: network.code, hint: network.hint } } : {};
   if (timedOut) {
     const limit = aborted ? `within ${Math.round(timeoutMs / 1000)}s` : "before the HTTP client's own timeout";
-    return { failure: "timeout", ran: sent ? "unknown" : "no", phase, message: `No answer ${limit} during ${phase}; ${consequence}` };
+    return { failure: "timeout", ran: sent ? "unknown" : "no", phase, message: `No answer ${limit} during ${phase}; ${consequence}`, ...cause };
   }
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail = networkErrorMessage(error, network);
   return sent
-    ? { failure: "unknown", ran: "unknown", phase, message: `${detail} during ${phase}; ${consequence}` }
-    : { failure: "transport", ran: "no", phase, message: `${detail} during ${phase}; ${consequence}` };
+    ? { failure: "unknown", ran: "unknown", phase, message: `${detail} during ${phase}; ${consequence}`, ...cause }
+    : { failure: "transport", ran: "no", phase, message: `${detail} during ${phase}; ${consequence}`, ...cause };
 }
 
 export async function runScript(profile: InstanceProfile, script: string, options: RunOptions = {}): Promise<RunResult> {
@@ -232,7 +228,7 @@ export async function runScript(profile: InstanceProfile, script: string, option
   const outcome = await withExecutor(profile, options, (executor) => executor.exec(script, options));
   const body: ExecResult = outcome.ok
     ? outcome.value
-    : { ok: false, failure: outcome.failure, ran: outcome.ran, message: outcome.message, logs: [] };
+    : { ok: false, failure: outcome.failure, ran: outcome.ran, message: outcome.message, ...(outcome.cause ? { cause: outcome.cause } : {}), logs: [] };
   return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 
@@ -242,6 +238,6 @@ export async function probe(profile: InstanceProfile, options: SessionOptions = 
   const outcome = await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => executor.formFields);
   const body = outcome.ok
     ? { ok: true, formFields: outcome.value }
-    : { ok: false, failure: outcome.failure, message: outcome.message };
+    : { ok: false, failure: outcome.failure, message: outcome.message, ...(outcome.cause ? { cause: outcome.cause } : {}) };
   return { ...body, ran: "no", instance: profile.name, durationMs: Date.now() - started };
 }

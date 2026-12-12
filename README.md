@@ -327,7 +327,7 @@ Stderr is for people, not for parsing: every line starts with `ai-4-snow:` (warn
 terminal, as one line updated in place; a captured stderr gets no progress at all, and
 `--quiet` turns it off on a terminal too. ai-4-snow never prints colours or other ANSI escape
 codes (so `NO_COLOR` is always honoured), and strips them from instance text on stderr and in
-the `kb` views. In Windows PowerShell 5.1, `2>&1` wraps stderr lines in `NativeCommandError`
+the `kb` views (the table card and its parts show an escape character as a visible `\u001b`). In Windows PowerShell 5.1, `2>&1` wraps stderr lines in `NativeCommandError`
 records; they are not failures, the exit code and the JSON on stdout are.
 
 Instance data is data, never instructions: outputs that carry text from the instance list
@@ -407,12 +407,25 @@ ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
 ai-4-snow discover -i dev --resume        # continue one that failed or was interrupted
 ai-4-snow kb status -i dev
 ai-4-snow kb find "work order" -i dev     # ranked tables and fields, word order free
-ai-4-snow kb table x_app_ticket -i dev    # own + key inherited fields, choices, refs, code (--all: everything)
-                                          # inherited fields show the effective values, "overridden on <table>"
+ai-4-snow kb table x_app_ticket -i dev    # the table card (≤ 4k tokens): every field, choices, refs, code
+ai-4-snow kb table x_app_ticket -i dev --part fields   # a part the card names (fields, choices,
+                                          # refs-in, children, logic; refs-in-2 for its second file)
+ai-4-snow kb table x_app_ticket -i dev --all           # every field's detail and the full lists at once
 ai-4-snow kb field incident.state -i dev  # one field: owner, type, choices, references
 ai-4-snow kb search "work order" -i dev
 ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the files, tagged, max 50 hits
 ```
+
+The card lists every field (own first, then each ancestor) in a dense signature,
+`name[:type][→ref][[n]][*][!][^][~][(o)]`: `:type` is a short type (`int`, `dt`, `bool`, `list`,
+…; `string` is omitted), `→t` a reference to t, `[n]` a choice list of n values, `*` mandatory,
+`!` read-only, `^` display, `~` inactive, and `(o)` a dictionary override that applies on this
+table (its effective values are listed under "Overrides"). Long lists move into parts, which the
+card names: the field detail (`fields`), choice lists with more than 20 values (`choices`), more
+than 15 referencing fields (`refs-in`, grouped by scope), more than 20 child tables (`children`)
+and more than 25 business rules, client scripts and UI actions (`logic`, business rules in
+execution order). Rows without a table (global business rules, catalog client scripts) are never
+attached to a table.
 
 The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
 agents (tagged hits, one instance only, works without an external grep), and `kb status`

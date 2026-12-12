@@ -65,10 +65,15 @@ test("Markdown views: banner, fence, no raw bidi or control characters", async (
     datasets: { tables: [["t1", "incident", `Incident ${BIDI}`, "", "global", "0"]], fields: [["incident", "number", INJECTION, "string", "", "40", "0", "0", "1", "1", "global"]] },
   });
   writeKnowledge("dev", "dev1.service-now.com", KNOWLEDGE, 1, dataDir(env));
-  const { stdout } = await runCli(["kb", "table", "incident", "-i", "dev"], { env });
-  const [tag, ...rest] = stdout.split("\n");
-  assert.match(tag, /^\[ai4snow\] instance=dev1 host=dev1\.service-now\.com build=\S+ release=unknown stale=no profile=dev$/);
-  assert.ok(rest.join("\n").startsWith("> Instance data below."));
-  assert.ok(!stdout.includes("\u202E"));
+  const card = (await runCli(["kb", "table", "incident", "-i", "dev"], { env })).stdout;
+  // The card shows no field labels; the label with the instructions is in the fields part.
+  const { stdout } = await runCli(["kb", "table", "incident", "-i", "dev", "--part", "fields"], { env });
+  for (const out of [card, stdout]) {
+    const [tag, ...rest] = out.split("\n");
+    assert.match(tag, /^\[ai4snow\] instance=dev1 host=dev1\.service-now\.com build=\S+ release=unknown stale=no profile=dev$/);
+    assert.ok(rest.join("\n").startsWith("> Instance data below."));
+    assert.ok(!out.includes("\u202E"));
+  }
+  assert.match(card, /# incident — Incident admin\\u202etxt\.exe/);
   assert.match(stdout, /Warning: the instance data contains instruction-like text/);
 });

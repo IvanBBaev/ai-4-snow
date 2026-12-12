@@ -90,15 +90,27 @@ test("kb field: one field within 300 tokens; unknown fields exit 64", async () =
   assert.equal((await runCli(["kb", "field", "nodot", "-i", "dev"], { env })).exit, 64);
 });
 
-test("kb table shows own and key inherited fields by default, everything with --all", async () => {
+test("kb table prints the card, --part one of its parts, --all every field's detail in one document", async () => {
   const env = setup();
-  const card = (await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev"], { env })).stdout;
-  assert.match(card, /\| u_vendor_ref \|/);
-  assert.match(card, /\| number \|/, "key inherited field");
-  assert.ok(!card.includes("u_task_extra_1 "), "other inherited fields are hidden");
-  assert.match(card, /\(\+\d+ more inherited fields: kb table x_acme_wo_order --all\)/);
+  const card = await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev"], { env });
+  assert.equal(card.exit, 0);
+  assert.match(card.stdout, /\nown: u_own · u_vendor_ref→core_company\ntask: number · short_description · state:int\[2\] · u_task_extra_0 ·/);
+  assert.match(card.stdout, /\nParts: fields · read one with: kb table x_acme_wo_order --part <part>\[-<n>\]\n/);
+  const fields = await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev", "--part", "fields"], { env });
+  assert.equal(fields.exit, 0);
+  assert.match(fields.stdout, /# x_acme_wo_order — fields\ncard: x_acme_wo_order\.md\n\n## Own fields \(2\)\n\n\| field \|[^\n]*\n\|---[^\n]*\n\| u_own \| Own field \|/);
   const full = (await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev", "--all"], { env })).stdout;
   assert.match(full, /\| u_task_extra_1 \|/);
+
+  const missing = await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev", "--part", "logic"], { env });
+  assert.equal(missing.exit, 64);
+  assert.equal(missing.json.failure, "knowledge");
+  assert.match(missing.json.hint, /--part <part> -i dev, where <part> is one of: fields$/);
+  for (const argv of [["--part", "tables"], ["--part", "fields-0"], ["--part", "fields", "--all"]]) {
+    const bad = await runCli(["kb", "table", "x_acme_wo_order", "-i", "dev", ...argv], { env });
+    assert.equal(bad.exit, 64, argv.join(" "));
+    assert.equal(bad.json.failure, "usage");
+  }
 });
 
 test("kb table incident on the synthetic snapshot stays within 4k tokens", async () => {

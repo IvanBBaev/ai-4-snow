@@ -58,6 +58,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- `kb table` prints the table card (≤ 4k tokens): every field in a dense signature with the
+  dictionary overrides applied, choices, references and logic, with long lists in parts read with
+  `kb table <table> --part <part>` (fields, choices, refs-in, children, logic) (B-603).
 - `run` and `probe` no longer build instance knowledge on first use; only an explicit
   `discover` does (B-010).
 - New profiles are protected by default; protected gating is fail-closed and steers to the

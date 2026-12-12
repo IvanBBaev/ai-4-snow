@@ -6,9 +6,10 @@
 //   node test/bench/op.mjs <home> <instance> <runs> schema <table,table,…>
 import { DISCOVERED_AT, HOST, generateExtracted } from "../../scripts/gen-snapshot.mjs";
 import { writeKnowledge } from "../../build/knowledge/store.js";
-import { loadKnowledge, search, tableView } from "../../build/knowledge/view.js";
+import { loadKnowledge, search } from "../../build/knowledge/view.js";
 import { openSchema } from "../../build/knowledge/schema.js";
 import { writeRowIndex } from "../../build/knowledge/row-index.js";
+import { tableCard } from "../../build/knowledge/pages/table.js";
 
 const [home, instance, runsArg, op, arg, scale] = process.argv.slice(2);
 const runs = Number(runsArg);
@@ -27,7 +28,7 @@ if (op === "write") {
 } else if (op === "load") {
   result.loadMs = Array.from({ length: runs }, () => timed(() => loadKnowledge(instance, home)).ms);
 } else if (op === "table" || op === "search") {
-  const view = op === "table" ? (kb) => tableView(kb, arg) : (kb) => search(kb, arg);
+  const view = op === "table" ? (kb) => tableCard(kb, arg)?.body : (kb) => search(kb, arg);
   result.totalMs = [];
   result.viewMs = [];
   for (let i = 0; i < runs; i++) {

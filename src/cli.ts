@@ -35,6 +35,7 @@ import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
 import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { instanceTag } from "./knowledge/pages/core.js";
+import { parsePartName, tableCard, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
@@ -115,6 +116,7 @@ const OPTIONS = {
   in: { type: "string" },
   kind: { type: "string" },
   all: { type: "boolean" },
+  part: { type: "string" },
   max: { type: "string" },
   before: { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -140,7 +142,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   resume: ["--resume", "Continue an interrupted discover from its last stored page"],
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
-  all: ["--all", "kb table: every inherited field and the full lists"],
+  all: ["--all", "kb table: every field with its detail and the full lists in one document"],
+  part: ["--part <part>[-<n>]", "kb table: one part of the card (fields, choices, refs-in, children, logic)"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
   max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
@@ -212,8 +215,9 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
                                      (Re)build the knowledge base of the instance;
                                      --resume continues an interrupted discover
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
-  ai-4-snow kb table <table> [-i name]
-                                     Table with inherited fields, choices, references, code
+  ai-4-snow kb table <table> [-i name] [--part <part>]
+                                     The table card: every field, choices, references,
+                                     code; --part reads a part the card names
   ai-4-snow kb find "<words>" [-i name]
                                      Ranked tables and fields for the words (any order)
   ai-4-snow kb field <table>.<field> [-i name]
@@ -970,10 +974,10 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
-    usage: "kb status | kb find \"<words>\" | kb table <table> [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]",
+    usage: "kb status | kb find \"<words>\" | kb table <table> [--part <part>|--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]",
     summary: "Read the local knowledge base",
     maxArgs: 2,
-    options: ["instance", "in", "max", "limit", "kind", "all"],
+    options: ["instance", "in", "max", "limit", "kind", "all", "part"],
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
@@ -1004,7 +1008,7 @@ const COMMANDS: readonly Command[] = [
         });
         return EXIT.ok;
       }
-      const usage = 'usage: kb status | kb find "<words>" | kb table <table> [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]';
+      const usage = 'usage: kb status | kb find "<words>" | kb table <table> [--part <part>|--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]';
       if (!(["table", "search", "grep", "find", "field"].includes(sub ?? "") && arg)) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
       if (stale && stale.reason === "identity") throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
@@ -1048,8 +1052,29 @@ const COMMANDS: readonly Command[] = [
         return EXIT.ok;
       }
       if (sub === "table") {
-        const view = tableView(loadKnowledge(name, ctx.home, build), arg, { all: Boolean(ctx.values.all) });
-        if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
+        const wanted = ctx.values.part === undefined ? undefined : parsePartName(ctx.values.part);
+        if (ctx.values.part !== undefined && !wanted) throw new UsageError(`--part takes ${TABLE_PARTS.join(", ")}, optionally with a part number (refs-in-2), not "${ctx.values.part}"`);
+        if (wanted && ctx.values.all) throw new UsageError("use either --part or --all");
+        const kb = loadKnowledge(name, ctx.home, build);
+        const notFound = (): KnowledgeError => new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
+        let view: string | undefined;
+        if (ctx.values.all) {
+          view = tableView(kb, arg, { all: true });
+        } else {
+          const card = tableCard(kb, arg);
+          if (!card) throw notFound();
+          if (wanted) {
+            view = card.parts.find((p) => p.part === wanted.part && p.n === wanted.n)?.body;
+            if (!view) {
+              const have = card.parts.map((p) => (p.n > 1 ? `${p.part}-${p.n}` : p.part));
+              const hint = have.length ? `ai-4-snow kb table ${arg} --part <part> -i ${name}, where <part> is one of: ${have.join(", ")}` : `the card holds everything: ai-4-snow kb table ${arg} -i ${name}`;
+              throw new KnowledgeError(`table "${arg}" has no part "${ctx.values.part}"`, hint);
+            }
+          } else {
+            view = card.body;
+          }
+        }
+        if (!view) throw notFound();
         write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
       }

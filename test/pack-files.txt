@@ -42,6 +42,7 @@ build/knowledge/find.js
 build/knowledge/grep.js
 build/knowledge/identity.js
 build/knowledge/pages/core.js
+build/knowledge/pages/table.js
 build/knowledge/paths.js
 build/knowledge/row-index.js
 build/knowledge/schema.js

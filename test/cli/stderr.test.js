@@ -143,7 +143,7 @@ test("with NO_COLOR=1 no output carries ANSI codes, even when the instance sends
   ];
   assert.equal(runs[0].exit, 1);
   assert.equal(runs[0].stderr.split("\n").length, 2, "one stderr line");
-  assert.match(runs[3].stdout, /Incident/);
+  assert.match(runs[3].stdout, /# incident — Inci\\u001b\[31mdent\\u001b\[0m\n/, "made visible on the card (B-214)");
   assert.match(runs[6].stderr, /^ai-4-snow: unknown command "nope second line" \(ai-4-snow --help\)\n$/);
   for (const { stdout, stderr } of runs) {
     assert.ok(!stdout.includes(ESC), `no ANSI codes on stdout: ${stdout}`);

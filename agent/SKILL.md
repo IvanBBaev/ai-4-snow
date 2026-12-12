@@ -41,10 +41,11 @@ on the instance. It works from any agent that can run a terminal command
    - `ai-4-snow kb find "<words>" -i <name>` — ranked tables and fields for the words
      (any order); then `kb table` on the top hit
    - `ai-4-snow kb field <table>.<field> -i <name>` — one field: type, choices, owner
-   - `ai-4-snow kb table <table> -i <name>` — own and key inherited fields (`--all` for every field), types,
-     reference targets, choice values (dictionary overrides applied, marked "overridden on <table>"), tables that reference it, business rules /
-     client scripts / UI actions on it; for a database view, its joined tables (fields
-     are `<prefix>_<field>`)
+   - `ai-4-snow kb table <table> -i <name>` — the table card: every field as `name[:type][→ref][[n]][*][!][^][~][(o)]`
+     (legend on the card; `(o)` = a dictionary override applies, its values under "Overrides"), choice values,
+     tables that reference it, business rules / client scripts / UI actions on it; for a database view, its
+     joined tables (fields are `<prefix>_<field>`). Long lists are in parts the card names: read one with
+     `--part <part>` (e.g. `--part fields` for labels and lengths, `--part refs-in-2`)
    - For anything else, `ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices]` —
      every hit is tagged with the instance; never grep or read the knowledge folders
      yourself (they hold several instances).
@@ -145,7 +146,7 @@ ai-4-snow guide                  # print this guide
 ai-4-snow discover -i <name>     # (re)build the instance knowledge [--resume]
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts
 ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]
-ai-4-snow kb table <table> -i <name> [--all]
+ai-4-snow kb table <table> -i <name> [--part <part>[-<n>] | --all]
 ai-4-snow kb field <table>.<field> -i <name>
 ai-4-snow kb search <term> -i <name>
 ```

@@ -75,5 +75,5 @@ test("kb output is byte-identical across LANG settings", () => {
   });
   for (const other of outputs.slice(1)) assert.deepEqual(other, outputs[0]);
   const table = outputs[0][0];
-  assert.ok(table.indexOf("| u_Zed |") < table.indexOf("| u_a |"), "code point order: Z before a, whatever the locale");
+  assert.match(table, /\nown: u_Zed · u_a · u_aa · u_ae · u_b · u_e · u_oe · u_z · u_zu\n/, "code point order: Z before a, whatever the locale");
 });

@@ -143,7 +143,7 @@ How the table works:
 | B-403 | Agent install | W4 | B-401, B-009 | todo | [spec](BACKLOG.md#b-403--agent-install) |
 | B-404 | docs/agents.md: recipes, supported environments, `agent recipe` | W4 | B-403 | todo | [spec](BACKLOG.md#b-404--docsagentsmd-recipes-supported-environments-agent-recipe) |
 | B-405 | `doctor` | W4 | B-104, B-105, B-108, B-403 | todo | [spec](BACKLOG.md#b-405--doctor) |
-| B-406 | Eval harness: PATH shim, mocks, graders | W4 | B-003, B-109 | todo | [spec](BACKLOG.md#b-406--eval-harness-path-shim-mocks-graders) |
+| B-406 | Eval harness: PATH shim, mocks, graders | W4 | B-003, B-109 | done 04e2e5c | [spec](BACKLOG.md#b-406--eval-harness-path-shim-mocks-graders) |
 | B-407 | Fake Glide runtime | W4 | B-109 | todo | [spec](BACKLOG.md#b-407--fake-glide-runtime) |
 | B-408 | Eval tasks T1–T20 and drivers | W4 | B-406, B-407 | todo | [spec](BACKLOG.md#b-408--eval-tasks-t1t20-and-drivers) |
 | B-409 | Run the eval matrix | W4 | OD-14, B-408, B-401 | blocked-owner | [spec](BACKLOG.md#b-409--run-the-eval-matrix) |

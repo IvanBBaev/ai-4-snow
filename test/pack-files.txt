@@ -22,10 +22,12 @@ build/knowledge/discover.js
 build/knowledge/extract.js
 build/knowledge/store.js
 build/knowledge/view.js
+build/lock.js
 build/net-errors.js
 build/node-guard.js
 build/output.js
 build/page.js
+build/paths.js
 build/protocol.js
 build/runner.js
 build/script-input.js
@@ -37,6 +39,7 @@ schemas/discover.v1.json
 schemas/error.v1.json
 schemas/instances.v1.json
 schemas/kb-status.v1.json
+schemas/migrate.v1.json
 schemas/probe.v1.json
 schemas/run.v1.json
 schemas/use.v1.json

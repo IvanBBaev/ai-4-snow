@@ -153,3 +153,8 @@ print it with `ai-4-snow guide`.
 ```sh
 npm run check    # typecheck + build + tests
 ```
+
+CI (`.github/workflows/ci.yml`) runs `npm ci --ignore-scripts`, `npm run check` and
+`npm audit signatures` on Linux, macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.
+Actions are pinned to commit SHAs. `.npmrc` sets `ignore-scripts=true`, and `.gitattributes`
+keeps LF line endings on every checkout.

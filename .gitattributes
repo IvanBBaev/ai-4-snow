@@ -1,0 +1,12 @@
+# LF everywhere, including Windows checkouts (tests compare files byte for byte).
+* text=auto eol=lf
+
+# Binary files and fixtures whose bytes must survive a checkout unchanged.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.gz binary
+*.tgz binary
+*.zip binary
+*.bin binary

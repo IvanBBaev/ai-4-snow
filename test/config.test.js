@@ -33,7 +33,9 @@ test("keeps several instances apart and needs an explicit choice", () => {
   addInstance("dev", "dev1.service-now.com", "admin", false);
   const prodFile = addInstance("prod", "prod1.service-now.com", "admin", true);
   assert.deepEqual(listInstanceNames(), ["dev", "prod"]);
-  assert.equal(statSync(prodFile).mode & 0o777, 0o600);
+  // Windows has no POSIX mode bits (owner-only ACLs come with B-104); there the file must exist.
+  if (process.platform === "win32") assert.ok(statSync(prodFile).isFile());
+  else assert.equal(statSync(prodFile).mode & 0o777, 0o600);
   assert.throws(() => resolveInstanceName(undefined), /No instance selected.*dev, prod/);
   assert.equal(resolveInstanceName("prod"), "prod");
   setDefaultInstance("dev");

@@ -6,3 +6,6 @@ build/
 !.env.example
 *.log
 .DS_Store
+
+# Local fixture-guard deny-list (never committed)
+test/fixtures/.deny-list

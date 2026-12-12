@@ -1,0 +1,30 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: a script that prints a line and returns a value.",
+  "run": {
+    "argv": [
+      "run",
+      "--no-discover",
+      "--no-history"
+    ],
+    "stdin": "gs.print('hi');\nreturn {n: 3};"
+  },
+  "expect": {
+    "exit": 0,
+    "json": {
+      "ok": true,
+      "host": "example.service-now.com",
+      "scope": "global",
+      "result": {
+        "n": 3
+      },
+      "logs": [
+        "hi"
+      ],
+      "historyId": "00000000000000000000000000000b09"
+    }
+  }
+}

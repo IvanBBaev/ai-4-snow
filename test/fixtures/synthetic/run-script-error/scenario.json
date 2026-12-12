@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: a script that throws; the wrapper reports the error.",
+  "run": {
+    "argv": [
+      "run",
+      "--no-discover",
+      "--no-history"
+    ],
+    "stdin": "var x = 1;\nthrow new Error('boom');"
+  },
+  "expect": {
+    "exit": 1,
+    "json": {
+      "ok": false,
+      "failure": "script",
+      "error": {
+        "message": "boom",
+        "line": 2
+      },
+      "logs": []
+    }
+  }
+}

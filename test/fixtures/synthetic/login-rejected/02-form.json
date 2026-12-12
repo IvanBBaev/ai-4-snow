@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/sys.scripts.do"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><body><form action=\"login.do\" method=\"post\" name=\"login\">\n<input type=\"text\" name=\"user_name\">\n<input type=\"password\" name=\"user_password\">\n<input type=\"submit\" value=\"Log in\">\n</form></body></html>\n"
+  }
+}

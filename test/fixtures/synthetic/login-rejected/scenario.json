@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic: the login is not accepted; the form request lands on the login page and no script is posted.",
+  "run": {
+    "argv": [
+      "run",
+      "--no-discover",
+      "--no-history"
+    ],
+    "stdin": "return 1;"
+  },
+  "expect": {
+    "exit": 2,
+    "json": {
+      "ok": false,
+      "failure": "auth"
+    }
+  }
+}

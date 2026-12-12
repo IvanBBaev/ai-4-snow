@@ -1,0 +1,114 @@
+# Platform fixtures
+
+Recorded answers of an instance, replayed offline by `test/support/replay.mjs`.
+Everything under `test/fixtures/` is scanned by the fixture guard
+(`test/fixtures-guard.test.js`) on every `npm test`.
+
+## Where fixtures come from
+
+- **Recorded** fixtures come from a personal developer instance (PDI) only, and only for the
+  families the owner approved (R-27, OD-06). The validation instance and any customer or
+  vendor instance are never recorded. They live under `platform/<family>/<build-short>/<scenario>/`.
+- **Synthetic** fixtures are hand-written and live under `synthetic/<scenario>/` only. Their
+  `scenario.json` says `"synthetic": true`. They stand in until real recordings exist (B-114) and
+  are never used to fill the case matrix of a family.
+
+A test checks that `"synthetic"` matches the folder.
+
+## Format
+
+A scenario is a folder holding an ordered list of exchanges plus `scenario.json`.
+
+- One JSON file per exchange, replayed in file-name order (`01-login.json`, `02-form.json`, …):
+
+  ```json
+  {
+    "request": { "method": "POST", "path": "/login.do", "form": { "user_name": "fixture.user" } },
+    "response": { "status": 302, "headers": { "location": "/welcome.do" }, "body": "" }
+  }
+  ```
+
+  - `request.method`: `GET` or `POST`. `request.path`: the absolute path, without a query.
+  - `request.form` (optional): the posted fields. The replay checks every listed field. Fields
+    the CLI sends on top of them are allowed. The values of `script` and `user_password` change
+    per run, so only their presence is checked.
+  - `response.headers`: lower-case names. A value is a string or an array of strings (use an
+    array for repeated `set-cookie`). Only `content-type`, `location`, `set-cookie` and
+    `x-is-logged-in` are kept by the sanitizer.
+  - `response.body`: the exact body as a JSON string. Because CR, LF, NBSP and the like are
+    escaped inside JSON strings, line-ending conversion cannot change them.
+  - An optional `note` string is allowed. Any other key is rejected.
+- `scenario.json`:
+
+  ```json
+  {
+    "synthetic": false,
+    "description": "What the scenario shows",
+    "family": "zurich",
+    "buildTag": "glide-zurich-…",
+    "recordedAt": "2026-01-01",
+    "sanitizerVersion": 1,
+    "run": { "argv": ["run", "--no-discover", "--no-history"], "stdin": "return 1;" },
+    "expect": { "exit": 0, "json": { "ok": true, "result": 1 } }
+  }
+  ```
+
+  `test/replay.test.js` replays every scenario: it runs `run.argv` (plus `-i fixture`, an
+  instance whose host and user are the placeholders below) with `run.stdin`. It then checks that
+  every exchange was used in order, that the exit code is `expect.exit`, and that each key of
+  `expect.json` matches the output. A changed fixture fails until its `expect` block is reviewed.
+
+Using the harness in a test:
+
+```js
+import { loadScenario, replayFetch } from "./support/replay.mjs";
+
+const replay = replayFetch(loadScenario(dir)); // or replayFetch([exchange, ...])
+await runCli([...], { fetchImpl: replay.fetchImpl });
+replay.assertComplete(); // throws on an out-of-order, unexpected or unused exchange
+```
+
+## Recording and sanitizing
+
+1. Record only on the PDI, under the live-tier rules, into a folder **outside** the repository.
+2. Sanitize:
+
+   ```sh
+   node scripts/sanitize-fixture.mjs <raw-scenario-dir> --out test/fixtures/platform/<family>/<build>/<scenario>
+   ```
+
+   Pass `--host <host>` for a custom instance domain and `--user <name>` for any other user name
+   that appears in the pages. The sanitizer is deterministic (`--salt` changes the sys_id
+   hashes). It applies these placeholders:
+
+   | What | Becomes |
+   |---|---|
+   | instance host / instance name | `example.service-now.com` / `example` |
+   | user name, display name | `fixture.user`, `Fixture User` |
+   | email addresses outside `example.com` | `fixture@example.com` |
+   | user and session sys_ids | a stable salted hash (same id → same replacement) |
+   | `sysparm_ck` / `g_ck` values | `FIXTURE_CSRF_TOKEN` |
+   | cookie values (all `set-cookie`, and session cookies in bodies) | `FIXTURE_COOKIE` |
+   | `user_password` and other password fields | `FIXTURE_PASSWORD` |
+   | IPv4 addresses | `192.0.2.1` |
+   | other response headers, all request headers | dropped |
+
+   The build tag is kept, because it is the point of the fixture. The summary lists each
+   category with its count and location, and never prints the original values.
+3. Read the sanitized files and the summary, then run `npm test` (the guard runs there), then
+   commit.
+
+## The guard
+
+`test/fixtures-guard.test.js` fails when any file under `test/fixtures/` contains:
+
+- an instance host other than `example.service-now.com`, or a URL host outside `example.com`
+  (XHTML namespaces on `www.w3.org` are allowed);
+- a session cookie value (`JSESSIONID`, `glide_session_store`, `glide_user_route`, BIG-IP pool
+  cookies, …) or a `sysparm_ck` / `g_ck` token that is not the placeholder;
+- a password value that is not the placeholder;
+- an email address outside `example.com`;
+- any string from `test/fixtures/.deny-list` (optional and git-ignored: one string per line, `#`
+  for comments, case-insensitive). Put the names you must never commit there, such as employer
+  or instance names;
+- a file larger than 2 MB.

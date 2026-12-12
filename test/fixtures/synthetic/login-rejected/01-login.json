@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/login.do",
+    "form": {
+      "user_name": "fixture.user",
+      "user_password": "FIXTURE_PASSWORD",
+      "sys_action": "sysverb_login",
+      "sysparm_login_url": "welcome.do"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><body><form action=\"login.do\" method=\"post\" name=\"login\">\n<input type=\"text\" name=\"user_name\">\n<input type=\"password\" name=\"user_password\">\n<input type=\"submit\" value=\"Log in\">\n</form></body></html>\n"
+  }
+}

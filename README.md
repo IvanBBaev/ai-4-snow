@@ -169,3 +169,6 @@ CI (`.github/workflows/ci.yml`) runs `npm ci --ignore-scripts`, `npm run check` 
 `npm audit signatures` on Linux, macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.
 Actions are pinned to commit SHAs. `.npmrc` sets `ignore-scripts=true`, and `.gitattributes`
 keeps LF line endings on every checkout.
+
+Platform fixtures (recorded instance answers replayed offline), the sanitizer and the fixture
+guard are described in [test/fixtures/README.md](test/fixtures/README.md).

@@ -291,6 +291,23 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 
 ---
 
+## Backlog item outcomes
+
+### B-112 — Credential-store spike outcome
+- **Status:** pending OD-12 (spike done; the owner decides)
+- **Decision:** none. The spike recommends zero-dependency OS tools: macOS `security -i` with a
+  base64-wrapped `-X` payload, a Windows DPAPI blob via `powershell.exe -Command -`, Linux
+  `secret-tool`, and the `.env` profile as the explicit, reported fallback. `@napi-rs/keyring`
+  as an optional dependency is the fallback option if Windows latency or PowerShell lockdown
+  turns out unacceptable.
+- **Reason:** measured on macOS: 25–40 ms per read; no prompt across Node upgrades, because the
+  ACL trusts `/usr/bin/security`; same-user exposure equal to the native module. The option keeps
+  zero runtime deps and installs from any mirror. Linux, Windows and WSL are still to verify.
+- **Source:** [spikes/credential-store.md](spikes/credential-store.md); ENG-28, SEC-R-15,
+  SEC-R-16.
+
+---
+
 ## Open owner decisions
 
 Not decided. Only Ivan decides these; options and recommendations are in

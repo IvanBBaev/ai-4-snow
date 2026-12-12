@@ -21,7 +21,7 @@ import {
   type PageAnswer,
   type PageVerdict,
 } from "./page.js";
-import { newNonce, parseOutput, wrapScript, type CaptureContext, type PlatformMessages, type ScriptError } from "./protocol.js";
+import { newNonce, parseOutput, withTrailer, wrapScript, type CaptureContext, type PlatformMessages, type ScriptError } from "./protocol.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike } from "./session.js";
 
 /**
@@ -91,6 +91,8 @@ export interface ExecOptions {
   rollback?: boolean;
   /** Post the script as written, without the result/error wrapper. */
   raw?: boolean;
+  /** The attribution comment appended after the script (B-215). */
+  trailer?: string;
 }
 
 export interface SessionOptions {
@@ -245,7 +247,7 @@ async function postScript(
 ): Promise<ExecResult> {
   const nonce = newNonce();
   const fields: Record<string, string> = {
-    script: options.raw ? script : wrapScript(script, nonce),
+    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, {}, options.trailer),
     runscript: "Run script",
     sysparm_ck: csrfToken,
     sys_scope: options.scope ?? "global",

@@ -9,11 +9,17 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { REQUEST_TIMEOUT } from "./http.js";
+import { packageVersion } from "./version.js";
 
 export interface PageResponse {
   status: number;
   location: string;
   text: string;
+}
+
+/** `ai-4-snow/<version> (node/<v>; <platform>)`: no user name, no host (B-215). */
+export function userAgent(): string {
+  return `ai-4-snow/${packageVersion()} (node/${process.versions.node}; ${process.platform})`;
 }
 
 export type FetchLike = typeof fetch;
@@ -39,7 +45,7 @@ export class UiSession {
   ): Promise<PageResponse> {
     const headers: Record<string, string> = {
       Accept: "text/html,application/xhtml+xml,text/plain",
-      "User-Agent": "ai-4-snow",
+      "User-Agent": userAgent(),
     };
     if (this.cookies.size > 0) {
       headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");

@@ -159,15 +159,16 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | `-i, --instance <name>` | Instance to use |
 | `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request |
 | `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)) |
-| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history) |
+| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the script trailer) |
+| `--ticket <id>` | The change or incident the run belongs to (optional; kept in history and in the script trailer) |
 | `--no-rollback` | With `--write`: do not record the run for rollback |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors) |
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
-| `--raw` | Post the script as written (no wrapper) |
+| `--raw` | Post the script as written (no wrapper; only the attribution trailer is added) |
 | `--timeout <seconds>` | Default 110; accepted range 1–3600 |
-| `--allow-protected` | Required for protected instances |
+| `--allow-protected` | Required for protected instances, with `--reason` |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file |
 | `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` |
@@ -306,6 +307,15 @@ than 90 days, or beyond 50 MB per instance, are pruned on write. `ai-4-snow hist
 <name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
 person at a terminal. The instance also records each run in `sys_script_execution_history`.
 
+Each posted script ends with one attribution comment after the script (line numbers are
+unchanged): `// ai-4-snow <version> run <historyId> reason: <reason> ticket: <ticket>`. The
+`run` id is the local history id, so an instance admin can tie a
+`sys_script_execution_history` row to the local record. The reason is flattened to one line of
+at most 120 characters with `*/` broken up; the trailer never holds the machine user name or the
+host. Requests carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`.
+`--allow-protected` without `--reason` exits 64 on `run`, `probe` and `discover`, before any
+request.
+
 ## Instance knowledge
 
 `ai-4-snow discover -i <name>` documents an instance into
@@ -316,7 +326,7 @@ code — script includes, business rules, client scripts, UI actions, scripted R
 flows, relationships. Metadata only: no business records. `run` and `probe` never build
 it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
-Protected instances are only scanned on an explicit `discover --allow-protected`.
+Protected instances are only scanned on an explicit `discover --allow-protected --reason "<why>"`.
 
 `kb` reads the profile too: knowledge built for another host than the profile now points to is
 refused (exit 64; run `discover` again). `kb table` and `kb search` start with one tag line,

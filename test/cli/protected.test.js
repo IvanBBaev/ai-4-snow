@@ -18,7 +18,7 @@ function setup(extraEnv = {}) {
 }
 
 // R-26: a confirmed run on a protected instance names its reason (run only).
-const reasonFor = (name) => (name === "run" ? ["--reason", "user confirmed in chat"] : []);
+const reasonFor = () => ["--reason", "user confirmed in chat"];
 
 const COMMANDS = {
   run: (script) => ["run", script, "-i", "prod"],

@@ -183,9 +183,36 @@ const WRAPPER_SUFFIX =
  * application, read after the script ran) and platform messages. `params` reaches
  * the script as `A4S.params`, through one JSON literal.
  */
-export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}): string {
+export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}, trailer?: string): string {
   const literal = scriptLiteral({ nonce, chunk: CHUNK_SIZE, params });
-  return `${WRAPPER_START}${PRELUDE}(${literal})${WRAPPER_INNER}${script}\n${WRAPPER_SUFFIX}`;
+  return `${WRAPPER_START}${PRELUDE}(${literal})${WRAPPER_INNER}${withTrailer(script, trailer)}\n${WRAPPER_SUFFIX}`;
+}
+
+/** Appends the attribution comment on its own line after the script, so line numbers stay. */
+export function withTrailer(script: string, trailer?: string): string {
+  return trailer ? `${script}\n${trailer}` : script;
+}
+
+const REASON_MAX = 120;
+
+/** One line, no comment terminator, at most 120 characters (PRD-07, SEC-R-06). */
+export function sanitiseReason(reason: string): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = reason.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\*\//g, "* /").replace(/\s+/g, " ").trim();
+  return flat.length > REASON_MAX ? `${flat.slice(0, REASON_MAX - 1)}…` : flat;
+}
+
+/**
+ * The attribution trailer: `// ai-4-snow <version> run <id> reason: <text> ticket: <id>`.
+ * It carries no machine user name and no host (OD-04).
+ */
+export function attributionTrailer(version: string, runId: string, reason?: string, ticket?: string): string {
+  const parts = [`// ai-4-snow ${version} run ${runId}`];
+  const why = reason ? sanitiseReason(reason) : "";
+  if (why) parts.push(`reason: ${why}`);
+  const tag = ticket ? sanitiseReason(ticket) : "";
+  if (tag) parts.push(`ticket: ${tag}`);
+  return parts.join(" ");
 }
 
 /**

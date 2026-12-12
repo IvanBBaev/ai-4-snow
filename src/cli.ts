@@ -40,7 +40,7 @@ import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
 import { judgeScript, type Verdict } from "./analyzer/verdict.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
-import { newNonce, wrapScript } from "./protocol.js";
+import { attributionTrailer, newNonce, sanitiseReason, withTrailer, wrapScript } from "./protocol.js";
 import { markdownBlock, markUntrusted } from "./untrusted.js";
 import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
@@ -102,6 +102,7 @@ const OPTIONS = {
   "max-stdout": { type: "string" },
   write: { type: "boolean" },
   reason: { type: "string" },
+  ticket: { type: "string" },
   allow: { type: "string" },
   force: { type: "boolean" },
   "dry-run": { type: "boolean" },
@@ -141,6 +142,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   write: ["--write", "The script may change data (the user approved it); needs --reason; records rollback"],
   reason: ["--reason <text>", "Why the run is needed (required with --write and on protected instances)"],
+  ticket: ["--ticket <id>", "The change or incident the run belongs to; kept in history and the script trailer"],
   allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them)"],
   force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes)"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
@@ -650,10 +652,20 @@ function startedLine(ctx: Context, profile: InstanceProfile, command: HistoryCom
     user: profile.user,
     cliVersion: packageVersion(),
     flags,
-    reason: null,
-    ticket: null,
+    reason: ctx.values.reason === undefined ? null : sanitiseReason(ctx.values.reason) || null,
+    ticket: ctx.values.ticket === undefined ? null : sanitiseReason(ctx.values.ticket) || null,
     ...(script !== undefined ? { scriptSha256: sha256(script), script } : {}),
   };
+}
+
+/**
+ * R-26: a confirmed run on a protected instance needs a reason, checked before anything is
+ * read or sent. The message names only --reason (B-011: no text names the protected flag).
+ */
+function requireReason(ctx: Context): void {
+  if (ctx.values["allow-protected"] && sanitiseReason(ctx.values.reason ?? "") === "") {
+    throw new UsageError('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
+  }
 }
 
 /** The policy flags from the command line (--write, --allow, --force, the protected confirmation, --reason). */
@@ -708,7 +720,7 @@ function recordBlocked(ctx: Context, profile: InstanceProfile, verdict: Verdict,
 }
 
 /** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
-function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, options: { rollback: boolean; raw: boolean }): RunOutput {
+function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, options: { rollback: boolean; raw: boolean; trailer: string }): RunOutput {
   return {
     v: 1,
     command: "run",
@@ -721,7 +733,7 @@ function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict
     mode: verdict.mode,
     target: { host: new URL(profile.baseUrl).host, scope: "global", es: verdict.target.es, protected: profile.protected, rollback: options.rollback },
     scriptHash: verdict.scriptHash,
-    wrapped: options.raw ? script : wrapScript(script, newNonce()),
+    wrapped: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, newNonce(), {}, options.trailer),
     analysis: analysisOutput(verdict),
     ...(verdict.next ? { next: verdict.next } : {}),
     logs: [],
@@ -845,9 +857,10 @@ const COMMANDS: readonly Command[] = [
     usage: "probe [-i name]",
     summary: "Sign in and open Scripts - Background; runs nothing",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "retry-auth", "no-discover"],
+    options: ["instance", "allow-protected", "reason", "retry-auth", "no-discover"],
     handler: async (ctx) => {
       warnNoDiscover(ctx);
+      requireReason(ctx);
       const profile = selectInstance(ctx);
       guardProtected(ctx, profile, "ai-4-snow may sign in to");
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
@@ -862,8 +875,9 @@ const COMMANDS: readonly Command[] = [
     usage: "discover [-i name] [--resume]",
     summary: "(Re)build the knowledge base of the instance (read-only metadata)",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "retry-auth", "resume"],
+    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "resume"],
     handler: async (ctx) => {
+      requireReason(ctx);
       const profile = selectInstance(ctx);
       const flags = { allowProtected: Boolean(ctx.values["allow-protected"]) };
       guardAndRecord(ctx, profile, "discover", "the read-only metadata scan may run on", flags);
@@ -1017,12 +1031,13 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "timeout", "write", "reason", "allow", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
+    options: ["instance", "scope", "rollback", "raw", "timeout", "write", "reason", "ticket", "allow", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
         throw new UsageError("scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
       }
+      requireReason(ctx);
       const profile = selectInstance(ctx);
       const policyFlags = policyFlagsOf(ctx);
       // With --write, data changes are recorded for rollback unless --no-rollback (ARCH-13, SEC-R-24).
@@ -1061,7 +1076,7 @@ const COMMANDS: readonly Command[] = [
       });
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       if (values["dry-run"]) {
-        print(ctx, dryRunOutput(profile, script, verdict, options));
+        print(ctx, dryRunOutput(profile, script, verdict, { ...options, trailer: attributionTrailer(packageVersion(), "<run id>", values.reason, values.ticket) }));
         return EXIT.ok;
       }
       if (verdict.decision === "block" || verdict.decision === "protected") {
@@ -1074,7 +1089,8 @@ const COMMANDS: readonly Command[] = [
       const runId = newRunId();
       const historyWarnings: string[] = [];
       const historyFile = values["no-history"] ? undefined : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
-      const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+      const trailer = attributionTrailer(packageVersion(), runId, values.reason, values.ticket);
+      const result = await runScript(profile, script, { ...options, trailer, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
       const output: RunOutput = {
         v: 1,
         command: "run",

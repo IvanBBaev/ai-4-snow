@@ -75,7 +75,7 @@ const CASES = [
     exit: EXIT.ok,
   },
   { name: "run: protected instance", argv: run(), profile: { protected: true }, answers: {}, exit: EXIT.notSent },
-  { name: "run: protected instance from CI", argv: run("--allow-protected"), profile: { protected: true }, env: { CI: "true" }, answers: {}, exit: EXIT.notSent },
+  { name: "run: protected instance from CI", argv: run("--allow-protected", "--reason", "user confirmed"), profile: { protected: true }, env: { CI: "true" }, answers: {}, exit: EXIT.notSent },
   { name: "run: --timeout out of range", argv: run("--timeout", "0"), answers: {}, exit: EXIT.usage },
   { name: "run: malformed SN_PROTECTED", argv: run(), profile: { protected: "maybe" }, answers: {}, exit: EXIT.usage },
   { name: "run: invalid host", argv: run(), profile: { host: "https://exa mple.com" }, answers: {}, exit: EXIT.usage },

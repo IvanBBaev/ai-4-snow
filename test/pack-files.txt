@@ -2,8 +2,7 @@
 # as any change to package.json "files" or to the set of source files.
 NOTICE
 README.md
-agent/SKILL.md
-agent/glide-reference.md
+build/agent-install.js
 build/analyzer/api.js
 build/analyzer/ast.js
 build/analyzer/attempts.js
@@ -66,6 +65,8 @@ build/untrusted.js
 build/version.js
 package.json
 schemas/add.v1.json
+schemas/agent-install.v1.json
+schemas/agent-uninstall.v1.json
 schemas/check.v1.json
 schemas/discover.v1.json
 schemas/error.v1.json
@@ -78,6 +79,8 @@ schemas/migrate.v1.json
 schemas/probe.v1.json
 schemas/run.v1.json
 schemas/use.v1.json
+skills/ai-4-snow/SKILL.md
+skills/ai-4-snow/glide-reference.md
 vendor/acorn/LICENSE
 vendor/acorn/SHA256SUMS
 vendor/acorn/VERSION

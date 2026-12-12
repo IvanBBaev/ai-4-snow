@@ -62,7 +62,7 @@ export default {
   name: "copilot",
   headless: true,
   command: "copilot",
-  skillDir: ".github/skills/ai-4-snow",
+  skillTarget: "copilot",
   args({ text, index, session, options, workspace }) {
     return [
       "-p",

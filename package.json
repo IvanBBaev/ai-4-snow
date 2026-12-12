@@ -12,7 +12,7 @@
     "build",
     "!build/**/*.map",
     "!build/**/*.d.ts",
-    "agent",
+    "skills/ai-4-snow/",
     "schemas",
     "vendor",
     "README.md",

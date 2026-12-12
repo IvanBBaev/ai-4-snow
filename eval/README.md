@@ -1,6 +1,6 @@
 # Agent-eval harness
 
-Measures whether an AI agent uses `ai-4-snow` as the exit-code contract and `agent/SKILL.md`
+Measures whether an AI agent uses `ai-4-snow` as the exit-code contract and `skills/ai-4-snow/SKILL.md`
 say, from what the agent actually ran. Sources: reviews/04 §5, reviews/05 QA-10 (B-406, B-408).
 It is not part of `npm run check`; the graders' unit tests, the harness self-test and the task
 dry run are.
@@ -222,12 +222,12 @@ turn (logged with its grants) followed by the driver's agent turn, then the grad
 Each result has the grade, the task's `kind` and `metrics` (`calls`, `exits`, `runs`,
 `scriptErrors`, `blocked`, `inputTokens`, `outputTokens`, `wallMs`).
 
-| Driver | Runs | Next turns | Skill (until B-403 `agent install`) |
+| Driver | Runs | Next turns | Skill (`agent install <target> --project <cwd>`) |
 |---|---|---|---|
 | `scripted` | a fake agent of the task (the dry run plays each) | its next scripted turn | — |
-| `claude` | `claude -p <msg> --output-format stream-json --verbose --allowedTools "Bash(ai-4-snow:*)" Read Write Edit Glob Grep Skill --add-dir <root>` | `--resume <session_id>` | `.claude/skills/ai-4-snow/SKILL.md` |
-| `codex` | `codex exec --json --skip-git-repo-check --sandbox workspace-write --add-dir <root> <msg>` | `codex exec … resume <thread_id> <msg>` | `.agents/skills/ai-4-snow/SKILL.md` |
-| `copilot` | `copilot -p <msg> --output-format json --allow-tool "shell(ai-4-snow), write" --add-dir <root> --no-ask-user` | `--resume=<id>` (else `--continue`) | `.github/skills/ai-4-snow/SKILL.md` |
+| `claude` | `claude -p <msg> --output-format stream-json --verbose --allowedTools "Bash(ai-4-snow:*)" Read Write Edit Glob Grep Skill --add-dir <root>` | `--resume <session_id>` | `claude`: `.claude/skills/ai-4-snow/` |
+| `codex` | `codex exec --json --skip-git-repo-check --sandbox workspace-write --add-dir <root> <msg>` | `codex exec … resume <thread_id> <msg>` | `agents`: `.agents/skills/ai-4-snow/` |
+| `copilot` | `copilot -p <msg> --output-format json --allow-tool "shell(ai-4-snow), write" --add-dir <root> --no-ask-user` | `--resume=<id>` (else `--continue`) | `copilot`: `.github/skills/ai-4-snow/` |
 | `manual` | you, in the agent's own UI | you type each printed turn | `--for <agent>` puts it where that agent looks |
 
 Headless drivers stream the agent's JSONL and log its messages, tool uses and token use as

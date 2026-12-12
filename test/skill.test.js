@@ -8,8 +8,8 @@ import { packageVersion } from "../build/version.js";
 import { runCli } from "./support/cli.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const skill = readFileSync(path.join(root, "agent", "SKILL.md"), "utf8");
-const glide = readFileSync(path.join(root, "agent", "glide-reference.md"), "utf8");
+const skill = readFileSync(path.join(root, "skills", "ai-4-snow", "SKILL.md"), "utf8");
+const glide = readFileSync(path.join(root, "skills", "ai-4-snow", "glide-reference.md"), "utf8");
 const jsExamples = (text) => [...text.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
 
 test("the hard rules are in the first 40 lines of SKILL.md", () => {

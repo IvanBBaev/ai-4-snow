@@ -13,7 +13,7 @@ const workflows = readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(nam
 test("source files are checked out with LF line endings on every OS", () => {
   const sources = readdirSync(path.join(root, "src"), { recursive: true }).filter((name) => name.endsWith(".ts"));
   assert.ok(sources.length > 0);
-  for (const file of [...sources.map((name) => path.join("src", name)), path.join("agent", "SKILL.md")]) {
+  for (const file of [...sources.map((name) => path.join("src", name)), path.join("skills", "ai-4-snow", "SKILL.md")]) {
     assert.equal(read(file).includes("\r"), false, `${file} contains CR`);
   }
   assert.match(read(".gitattributes"), /^\* text=auto eol=lf$/m);

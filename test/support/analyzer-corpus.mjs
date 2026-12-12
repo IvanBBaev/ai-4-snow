@@ -4,7 +4,7 @@
 // - Rule fixtures: test/analyzer/fixtures/<RULE>/{pos-*,neg-*}.js with inline expectations
 //   (format in test/analyzer/fixtures.test.js).
 // - Negative corpus: read-only scripts that must never be blocked. ai-4-snow's own server
-//   scripts, the `js` examples of agent/SKILL.md and the synthetic "typical agent queries"
+//   scripts, the `js` examples of skills/ai-4-snow/SKILL.md and the synthetic "typical agent queries"
 //   in test/analyzer/corpus/.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -71,7 +71,7 @@ export function jsBlocks(markdown) {
 export function negativeCorpus() {
   const scripts = [{ name: "own/wrapper-sample", text: SAMPLE_BODY }];
   for (const [name, text] of Object.entries(discoveryScripts())) scripts.push({ name: `own/${name}`, text });
-  jsBlocks(readFileSync(new URL("agent/SKILL.md", ROOT), "utf8")).forEach((text, i) => scripts.push({ name: `skill/example-${i + 1}`, text }));
+  jsBlocks(readFileSync(new URL("skills/ai-4-snow/SKILL.md", ROOT), "utf8")).forEach((text, i) => scripts.push({ name: `skill/example-${i + 1}`, text }));
   for (const file of readdirSync(CORPUS).filter((f) => f.endsWith(".js")).sort()) {
     scripts.push({ name: `agent/${file}`, text: readFileSync(new URL(file, CORPUS), "utf8") });
   }

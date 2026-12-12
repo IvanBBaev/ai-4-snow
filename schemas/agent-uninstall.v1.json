@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/agent-uninstall.v1.json",
+  "title": "ai-4-snow agent uninstall output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "agent uninstall"
+    },
+    "ok": {
+      "const": true
+    },
+    "next": {
+      "type": "string"
+    },
+    "level": {
+      "enum": [
+        "user",
+        "project"
+      ]
+    },
+    "root": {
+      "type": "string",
+      "description": "The home folder (user) or the project folder"
+    },
+    "version": {
+      "type": "string"
+    },
+    "dryRun": {
+      "type": "boolean"
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "agents",
+          "claude",
+          "copilot",
+          "agents-md"
+        ]
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "enum": [
+              "agents",
+              "claude",
+              "copilot",
+              "agents-md"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "update",
+              "remove"
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The hash in the marker of the written file or block"
+          },
+          "diff": {
+            "type": "string",
+            "description": "With --dry-run: a unified line diff of the change"
+          }
+        },
+        "required": [
+          "target",
+          "path",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "enum": [
+              "agents",
+              "claude",
+              "copilot",
+              "agents-md"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "path",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "level",
+    "root",
+    "version",
+    "dryRun",
+    "targets",
+    "changes",
+    "skipped"
+  ],
+  "additionalProperties": false
+}

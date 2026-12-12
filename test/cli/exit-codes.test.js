@@ -215,5 +215,5 @@ test("README and SKILL list exactly the codes of EXIT", () => {
   };
   const expected = Object.values(EXIT).sort((a, b) => a - b);
   assert.deepEqual(codes("README.md", "| Exit | Meaning |"), expected);
-  assert.deepEqual(codes("agent/SKILL.md", "| Exit | `failure` | `ran` | Do |"), expected);
+  assert.deepEqual(codes("skills/ai-4-snow/SKILL.md", "| Exit | `failure` | `ran` | Do |"), expected);
 });

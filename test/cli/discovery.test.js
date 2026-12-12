@@ -74,7 +74,7 @@ test("the knowledge hint never names a flag (the protected refusal is B-011's)",
 });
 
 test("README and SKILL no longer promise an automatic build on first use", () => {
-  for (const file of ["README.md", "agent/SKILL.md"]) {
+  for (const file of ["README.md", "skills/ai-4-snow/SKILL.md"]) {
     const text = readFileSync(path.join(root, file), "utf8");
     assert.doesNotMatch(text, /automatic(ally)? (knowledge )?build|built automatically|on first use/i, file);
   }

@@ -26,7 +26,7 @@ export default {
   name: "codex",
   headless: true,
   command: "codex",
-  skillDir: ".agents/skills/ai-4-snow",
+  skillTarget: "agents",
   args({ text, session, options, workspace }) {
     const common = ["exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write", "--add-dir", workspace.root, ...(options.model ? ["--model", options.model] : [])];
     return session.id ? [...common, "resume", session.id, text] : [...common, text];

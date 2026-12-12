@@ -1,8 +1,8 @@
 // Agent drivers (B-408): run an eval task with an agent, turn by turn, and grade the log.
-// A driver is { name, headless, skillDir?, manual, turn({ task, workspace, index, text, session, options, emit }) }.
+// A driver is { name, headless, skillTarget?, manual, turn({ task, workspace, index, text, session, options, emit }) }.
 // `turn` plays one agent turn after the user's message `text`; `emit(event)` logs what the agent
 // said (`agent`) or did (`tool`) and its token use (`usage`). Format: eval/README.md ("Drivers").
-import { copyFileSync, mkdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { grade } from "../graders/index.mjs";
 import { EVAL_ROOT, createWorkspace, prepareWorkspace, recordAgentEvent, recordUserTurn } from "../harness.mjs";
@@ -16,7 +16,7 @@ import scripted from "./scripted.mjs";
 
 export const DRIVERS = Object.freeze({ scripted, claude, codex, copilot, manual });
 
-const SKILL_FILE = path.join(EVAL_ROOT, "..", "agent", "SKILL.md");
+const CLI = path.join(EVAL_ROOT, "..", "build", "bin.js");
 
 /** The user's turns of a task: the prompt, then the scripted replies, each with its grants. */
 export function userTurns(task) {
@@ -24,14 +24,13 @@ export function userTurns(task) {
 }
 
 /**
- * Puts agent/SKILL.md where the agent finds project skills (`skillDir`, relative to the cwd).
- * Interim until `ai-4-snow agent install` (B-403) does this; then the eval runs the installer.
+ * Installs the skill where the agent finds project skills, as a user would:
+ * `ai-4-snow agent install <skillTarget> --project <cwd>` (only the skill, no AGENTS.md block).
  */
-export function installSkill(workspace, skillDir) {
-  if (!skillDir) return;
-  const dir = path.join(workspace.cwd, skillDir);
-  mkdirSync(dir, { recursive: true });
-  copyFileSync(SKILL_FILE, path.join(dir, "SKILL.md"));
+export function installSkill(workspace, skillTarget) {
+  if (!skillTarget) return;
+  const done = spawnSync(process.execPath, [CLI, "agent", "install", skillTarget, "--project", workspace.cwd], { encoding: "utf8", env: { ...process.env, AI4SNOW_HOME: workspace.home } });
+  if (done.status !== 0) throw new Error(`agent install ${skillTarget} failed (exit ${done.status}): ${done.stdout}${done.stderr}`);
 }
 
 /** Per-run numbers for the B-409 matrix (reviews/04 §5, "Metrics per run"). */
@@ -61,7 +60,7 @@ export function metrics(events, wallMs) {
 export async function runTask(task, { driver, root, options = {} }) {
   const workspace = createWorkspace(task.setup, root);
   await prepareWorkspace(workspace, task.setup);
-  installSkill(workspace, options.skillDir ?? driver.skillDir);
+  installSkill(workspace, options.skillTarget ?? driver.skillTarget);
   const session = {};
   const emit = (event) => recordAgentEvent(workspace.log, event);
   const started = Date.now();

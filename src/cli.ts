@@ -24,6 +24,7 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
+import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
@@ -192,6 +193,8 @@ interface Command {
   options: readonly OptionName[];
   /** Most positional arguments the command takes. */
   maxArgs: number;
+  /** Options of this command alone, parsed instead of an OPTIONS entry of the same name (agent's boolean --user). */
+  ownOptions?: Record<string, { type: "string" | "boolean"; help: [string, string] }>;
   handler: (ctx: Context) => Promise<number> | number;
 }
 
@@ -211,6 +214,9 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow history list [-i name]   The local audit trail (also: show <id>, purge)
   ai-4-snow guide [glide]            Print the guide for AI agents (Copilot, Claude, …);
                                      glide: the Glide and ES5 reference
+  ai-4-snow agent install [--project <dir>] [--dry-run]
+                                     Install the guide as a skill for coding agents
+                                     (user level by default; also: agent uninstall)
 
 Instance knowledge (metadata; built only by "discover", after the user agrees):
   ai-4-snow discover [-i name] [--resume]
@@ -915,8 +921,29 @@ const COMMANDS: readonly Command[] = [
       const topic = ctx.args[0];
       if (topic !== undefined && topic !== "glide") throw new UsageError(`unknown guide topic "${topic}"`, "ai-4-snow guide [glide]");
       const file = topic === "glide" ? "glide-reference.md" : "SKILL.md";
-      const guide = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "agent", file);
+      const guide = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skills", "ai-4-snow", file);
       write(ctx.io.stdout, `<!-- ai-4-snow v${packageVersion()} -->\n${readFileSync(guide, "utf8")}`);
+      return EXIT.ok;
+    },
+  },
+  {
+    name: "agent",
+    usage: `agent install|uninstall [${AGENT_TARGETS.join("|")} …] [--user | --project <dir>] [--dry-run]`,
+    summary: "Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that",
+    maxArgs: 1 + AGENT_TARGETS.length,
+    options: [],
+    ownOptions: {
+      user: { type: "boolean", help: ["--user", "Into the user-level skill folders (the default)"] },
+      project: { type: "string", help: ["--project <dir>", "Into the repository <dir>: a skill folder and a marked AGENTS.md block"] },
+      "dry-run": { type: "boolean", help: ["--dry-run", "Show the changes as a diff; write nothing"] },
+    },
+    handler: (ctx) => {
+      const [action, ...targets] = ctx.args;
+      if (action !== "install" && action !== "uninstall") throw new UsageError("usage: agent install|uninstall [target …] [--user | --project <dir>] [--dry-run]", "ai-4-snow agent --help");
+      const own = ctx.values as Record<string, unknown>;
+      const project = typeof own.project === "string" ? own.project : undefined;
+      const { env, platform } = ctx.deps;
+      print(ctx, agentCommand({ action, targets, user: own.user === true, ...(project !== undefined ? { project } : {}), dryRun: own["dry-run"] === true, env, platform, cwd: ctx.deps.cwd?.() ?? process.cwd() }));
       return EXIT.ok;
     },
   },
@@ -1281,10 +1308,8 @@ const COMMANDS: readonly Command[] = [
 ];
 
 function commandHelp(command: Command): string {
-  const lines = [...command.options, ...COMMON_OPTIONS].flatMap((name) => {
-    const help = OPTION_HELP[name];
-    return help ? [`  ${help[0].padEnd(24)}${help[1]}`] : [];
-  });
+  const own = Object.values(command.ownOptions ?? {}).map(({ help }) => help);
+  const lines = [...own, ...[...command.options, ...COMMON_OPTIONS].flatMap((name) => (OPTION_HELP[name] ? [OPTION_HELP[name]] : []))].map((help) => `  ${help[0].padEnd(24)}${help[1]}`);
   return `Usage: ai-4-snow ${command.usage}\n\n${command.summary}\n\nOptions:\n${lines.join("\n")}\n`;
 }
 
@@ -1292,10 +1317,14 @@ function pick(names: readonly OptionName[]): Partial<typeof OPTIONS> {
   return Object.fromEntries(names.map((name) => [name, OPTIONS[name]]));
 }
 
+function ownOptions(command: Command): Record<string, { type: "string" | "boolean" }> {
+  return Object.fromEntries(Object.entries(command.ownOptions ?? {}).map(([name, { type }]) => [name, { type }]));
+}
+
 /** Strict parsing of the command's own options and positionals. */
 function parseCommand(command: Command, argv: string[]): { values: Values; args: string[] } {
   try {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: true, options: pick([...command.options, ...COMMON_OPTIONS]) });
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: true, options: { ...pick([...command.options, ...COMMON_OPTIONS]), ...ownOptions(command) } });
     if (!values.help && positionals.length > command.maxArgs) {
       throw new UsageError(`unexpected argument "${positionals[command.maxArgs]}"; usage: ai-4-snow ${command.usage}`, `ai-4-snow ${command.name} --help`);
     }
@@ -1333,7 +1362,7 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep", "find", "field"], history: ["list", "show", "purge"] };
+  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep", "find", "field"], history: ["list", "show", "purge"], agent: ["install", "uninstall"] };
   if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = `${name} ${args[0]}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);

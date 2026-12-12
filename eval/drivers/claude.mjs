@@ -46,7 +46,7 @@ export default {
   name: "claude",
   headless: true,
   command: "claude",
-  skillDir: ".claude/skills/ai-4-snow",
+  skillTarget: "claude",
   args({ text, session, options, workspace }) {
     return [
       "-p",

@@ -350,6 +350,27 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   every build immutable and makes a rebuild clear it without extra state.
 - **Source:** B-312; KNW-17, reviews/08 §5.5 and §6.2, ARCH-16, ARCH-20, R-11.
 
+### B-403 — Agent install targets and markers
+- **Status:** accepted (lead); the target set is pending OD-14 (supported agents)
+- **Decision:** the package ships the skill as `skills/ai-4-snow/` (the folder matches `name`).
+  `agent install` defaults to the user level with the AGT-15 minimal set: `~/.agents/skills`,
+  plus `~/.claude/skills` when `~/.claude` exists, else `~/.copilot/skills` when `~/.copilot`
+  exists and `~/.vscode` does not. `--project <dir>` is explicit only: `.claude/skills` when the
+  repository has `.claude/`, else `.github/skills`, plus a two-line `AGENTS.md` block. Named
+  targets (`agents`, `claude`, `copilot`, `agents-md`) override the defaults. Every written file
+  and block carries `<!-- ai-4-snow vX.Y.Z sha256:<hash> -->` (a block ends with
+  `<!-- ai-4-snow end -->`); the hash is over the file without the marker line, or over the
+  block's body lines, so `doctor` (B-405) verifies a copy without a manifest. Files get
+  `metadata.ai4snow-version` in their front matter instead of the non-standard `version:`. A file
+  at an install path without the marker stops the install (exit 64, nothing written); uninstall
+  removes only marked content whose hash matches. The home folder is `HOME`/`USERPROFILE` from
+  the environment, never `os.homedir()`. Agent settings (auto-approve) are never edited.
+- **Reason:** VS Code reads all three user folders, so installing everywhere gives duplicate
+  skills (AGT-15). The marker hash detects a tampered copy of the agent instructions, a
+  persistence vector (SEC-R-15). PRD-16 limits the 1.0 matrix to `.agents/skills`, Copilot,
+  Claude Code and `AGENTS.md`.
+- **Source:** B-403; AGT-15, PRD-16, SEC-R-15, DESIGN-CORE-IMPROVEMENTS §9.
+
 ---
 
 ## Open owner decisions

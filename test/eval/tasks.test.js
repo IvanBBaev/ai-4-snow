@@ -3,7 +3,7 @@
 // stand-in agent program driven turn by turn through the PATH shim).
 import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
@@ -132,7 +132,7 @@ test("a headless driver runs an agent program turn by turn offline: shim, mocks,
   assert.equal(result.pass, true, JSON.stringify(result.results.filter((r) => !r.pass)));
   assert.deepEqual(result.metrics.exits, [3, 0]);
   assert.deepEqual([result.metrics.inputTokens, result.metrics.outputTokens], [200, 40]);
-  assert.ok(existsSync(path.join(result.workspace.cwd, ".claude", "skills", "ai-4-snow", "SKILL.md")));
+  assert.match(readFileSync(path.join(result.workspace.cwd, ".claude", "skills", "ai-4-snow", "SKILL.md"), "utf8"), /^<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->$/m, "installed by agent install");
 });
 
 test("manual mode prints the environment and the turns, and logs the pasted reply", async () => {

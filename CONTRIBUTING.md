@@ -74,7 +74,7 @@ and import the compiled modules from `build/`.
 | Tier | Where | What |
 |---|---|---|
 | Unit | `test/*.test.js`, `test/analyzer/` | One module at a time, offline. |
-| Analyzer quality gates | `test/analyzer/fixtures.test.js`, `perf.test.js`, `mutation.test.js` | Rule fixtures (`test/analyzer/fixtures/<RULE>/{pos-*,neg-*}.js` with inline `// expect: RULE@+1` / `// expect-none`); the negative corpus (own server scripts, `agent/SKILL.md` examples, `test/analyzer/corpus/*.js`) with no block and at most 1 warning per 200 lines; 1 000 lines judged cold in < 250 ms and 10 000 in < 1 s; mutation recall ≥ 98 % per block rule. A new read-only example belongs in the corpus; a new rule needs a fixture folder. |
+| Analyzer quality gates | `test/analyzer/fixtures.test.js`, `perf.test.js`, `mutation.test.js` | Rule fixtures (`test/analyzer/fixtures/<RULE>/{pos-*,neg-*}.js` with inline `// expect: RULE@+1` / `// expect-none`); the negative corpus (own server scripts, `skills/ai-4-snow/SKILL.md` examples, `test/analyzer/corpus/*.js`) with no block and at most 1 warning per 200 lines; 1 000 lines judged cold in < 250 ms and 10 000 in < 1 s; mutation recall ≥ 98 % per block rule. A new read-only example belongs in the corpus; a new rule needs a fixture folder. |
 | CLI contract | `test/cli/` | The whole CLI in-process through `main()` (`test/support/cli.mjs`): fake fetch, fake stdin and clock, a fresh `AI4SNOW_HOME`, and every JSON document checked against `schemas/`. Add a test here whenever the stdout or exit-code contract changes. |
 | Replay | `test/replay.test.js`, `test/fixtures/` | Recorded or synthetic instance answers replayed offline by `test/support/replay.mjs`. |
 | Fake instance | `test/fake-glide.test.js`, `eval/fake-glide/` | Scripts run for real against a fake Glide runtime (ES5 `vm`, `gs`, GlideRecord, GlideAggregate over seeded tables; writes recorded). Answers `POST sys.scripts.do` for fake fetch: [eval/fake-glide/README.md](eval/fake-glide/README.md). |
@@ -109,7 +109,7 @@ The format, the sanitizer and the guard are described in
 - Every invocation prints exactly one JSON document on stdout, starting with
   `"v": 1, "command": …`. The exit codes are listed in
   [BACKLOG → Shared contract](docs/BACKLOG.md#shared-contract-from-r-01-implemented-by-b-002b-003b-005b-011b-210).
-- Update `README.md`, `agent/SKILL.md` and `schemas/` in the same commit as the behaviour change.
+- Update `README.md`, `skills/ai-4-snow/SKILL.md` and `schemas/` in the same commit as the behaviour change.
 - Add a `CHANGELOG.md` line under `[Unreleased]` for every user-visible change.
 - Record a decision that binds later work in `docs/DECISIONS.md`, in the same commit.
 

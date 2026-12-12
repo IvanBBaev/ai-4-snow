@@ -50,7 +50,7 @@ test("the tarball ships the bin, the guide, every schema and the whole vendored 
   const files = packedFiles();
   const needed = [
     pkg.bin["ai-4-snow"].replace(/^\.\//, ""),
-    "agent/SKILL.md",
+    "skills/ai-4-snow/SKILL.md",
     ...readdirSync(path.join(root, "schemas")).map((name) => `schemas/${name}`),
     ...readdirSync(path.join(root, "vendor", "acorn")).map((name) => `vendor/acorn/${name}`),
   ];

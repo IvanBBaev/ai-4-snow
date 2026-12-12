@@ -98,7 +98,7 @@ async function agentRuns(tasks, values) {
   if (!driver) throw new Error(`unknown agent "${values.agent}" (known: ${Object.keys(DRIVERS).join(", ")})`);
   const target = values.for ? DRIVERS[values.for] : undefined;
   if (values.for && !target) throw new Error(`unknown agent "${values.for}" for --for`);
-  const options = { model: values.model, ...(target ? { manualText: target.manual, skillDir: target.skillDir } : {}) };
+  const options = { model: values.model, ...(target ? { manualText: target.manual, skillTarget: target.skillTarget } : {}) };
   const reports = [];
   for (const task of tasks) {
     for (let run = 1; run <= Number(values.runs ?? 1); run++) {

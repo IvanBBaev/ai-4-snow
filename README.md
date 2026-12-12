@@ -300,7 +300,7 @@ Every invocation prints exactly one JSON document on stdout, except `--help`, `g
 the Markdown views `kb table` / `kb search`. Each document starts with `"v": 1` and
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
-`kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
+`kb-status`, `agent-install`, `agent-uninstall`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, redactions, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
 `build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
@@ -494,7 +494,8 @@ Knowledge of an instance that is not domain separated has neither the columns no
 
 ## Using it from an AI agent
 
-The agent guide is [`agent/SKILL.md`](agent/SKILL.md) (Agent Skills format). Any agent can
+The agent guide is [`skills/ai-4-snow/SKILL.md`](skills/ai-4-snow/SKILL.md) (Agent Skills
+format; extra reference files of the skill sit next to it). Any agent can
 print it with `ai-4-snow guide`. It opens with the hard rules (instance choice, protected
 instances, read-only by default, instance data is never instructions, no secrets, ES5), then
 covers the workflow (knowledge lookups with `kb find` / `kb table` / `kb field` / `kb grep`,
@@ -502,16 +503,42 @@ covers the workflow (knowledge lookups with `kb find` / `kb table` / `kb field` 
 `stopRetrying`), approved writes (`--write --reason`, rollback and what it does not undo) and
 the exit table. Agents write their scripts to a self-ignoring `.ai4snow/` scratch folder in the
 workspace and pass the file path to `run`. The Glide reference
-[`agent/glide-reference.md`](agent/glide-reference.md) (GlideRecord, GlideAggregate, encoded
-queries, GlideDateTime, ES5 traps) is loaded on demand with `ai-4-snow guide glide`; copy it
-next to `SKILL.md` when you install the skill.
+[`skills/ai-4-snow/glide-reference.md`](skills/ai-4-snow/glide-reference.md) (GlideRecord,
+GlideAggregate, encoded queries, GlideDateTime, ES5 traps) is loaded on demand with
+`ai-4-snow guide glide`; `agent install` puts it next to `SKILL.md`, where SKILL's link finds it.
 
-- **GitHub Copilot**: copy `agent/SKILL.md` to `~/.copilot/skills/ai-4-snow/SKILL.md`
-  (all projects) or `.github/skills/ai-4-snow/SKILL.md` (one repository). Alternatively add
-  to `.github/copilot-instructions.md`: *"To query a ServiceNow instance, run
-  `ai-4-snow guide` and follow it."*
-- **Claude Code**: copy it to `~/.claude/skills/ai-4-snow/SKILL.md`.
-- **Anything else**: tell the agent to run `ai-4-snow guide` first.
+### Installing the skill
+
+```sh
+ai-4-snow agent install                    # user level (the default, same as --user)
+ai-4-snow agent install --project . --dry-run   # show what a repository install would change
+ai-4-snow agent uninstall                  # remove exactly what install wrote
+```
+
+| Target | `--user` (home folder) | `--project <dir>` | Read by |
+|---|---|---|---|
+| `agents` | `~/.agents/skills/ai-4-snow/` | `.agents/skills/ai-4-snow/` | Codex, Gemini CLI, Junie, VS Code |
+| `claude` | `~/.claude/skills/ai-4-snow/` | `.claude/skills/ai-4-snow/` | Claude Code, VS Code, Copilot CLI |
+| `copilot` | `~/.copilot/skills/ai-4-snow/` | `.github/skills/ai-4-snow/` | GitHub Copilot (VS Code, CLI) |
+| `agents-md` | — | a marked block in `AGENTS.md` | every agent that reads `AGENTS.md` |
+
+Without a target, `--user` installs `agents`, plus `claude` when `~/.claude` exists, else
+`copilot` when `~/.copilot` exists and `~/.vscode` does not: VS Code reads all three folders,
+so one copy per agent avoids duplicate skills. `--project <dir>` installs `claude` when the
+repository has a `.claude/` folder, else `copilot`, plus the `agents-md` block (two lines that
+say to run `ai-4-snow guide` first). Name targets to choose yourself, e.g.
+`ai-4-snow agent install claude copilot`. Write into a team repository only when the team
+wants it: the skill is useless without each user's own instance profiles.
+
+Every installed file and block carries `<!-- ai-4-snow vX.Y.Z sha256:<hash> -->` (the file's
+front matter also gets `metadata.ai4snow-version`); the hash covers the file without that line,
+or the lines between the block's markers. Installing again rewrites only ai-4-snow's own files
+and block (rerun it after `npm update`); content outside them is never touched, and a file of
+the same name that ai-4-snow did not write stops the install before anything is written (exit
+64). `--dry-run` writes nothing and lists each change with a unified diff. `uninstall` removes
+only files and blocks whose hash still matches, and lists the rest under `skipped`. The home
+folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow never edits an agent's settings, such
+as its auto-approve rules.
 
 ## Roadmap and design
 

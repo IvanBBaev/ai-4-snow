@@ -1,0 +1,412 @@
+// `agent install` / `agent uninstall` (B-403): copies the packaged skill (skills/ai-4-snow/, the
+// Agent Skills layout) to where coding agents look for skills, and, for a project, adds a short
+// marked block to its AGENTS.md. Every written file or block carries
+// `<!-- ai-4-snow vX.Y.Z sha256:<hash> -->`; the hash covers the file without that line (for a
+// block: the lines between its markers), so a changed copy can be told apart (B-405 doctor).
+// Install is idempotent and never touches content outside its files and markers; uninstall
+// removes only marked content whose hash still matches. Nothing is written with --dry-run.
+// The home folder comes from the injected env (HOME, USERPROFILE on Windows), never from
+// os.homedir(), so tests can point it at a temporary folder.
+
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { ConfigError, InputError, UsageError } from "./errors.js";
+import type { Env } from "./paths.js";
+import { packageVersion } from "./version.js";
+
+export const SKILL_NAME = "ai-4-snow";
+export const AGENT_TARGETS = ["agents", "claude", "copilot", "agents-md"] as const;
+export type AgentTarget = (typeof AGENT_TARGETS)[number];
+export type InstallScope = "user" | "project";
+type SkillTarget = Exclude<AgentTarget, "agents-md">;
+
+/** The skills folder of each target, under the home folder (user) or the project folder. */
+const SKILL_DIRS: Record<InstallScope, Record<SkillTarget, string[]>> = {
+  user: { agents: [".agents", "skills"], claude: [".claude", "skills"], copilot: [".copilot", "skills"] },
+  project: { agents: [".agents", "skills"], claude: [".claude", "skills"], copilot: [".github", "skills"] },
+};
+
+/** The AGENTS.md block: an always-on cost in every request of the repository, so it stays tiny (AGT-15). */
+export const BLOCK_BODY = ["## ServiceNow instances", "For questions about a ServiceNow instance, run `ai-4-snow guide` first and follow it."];
+const END_MARKER = "<!-- ai-4-snow end -->";
+const MARKER = /^<!-- ai-4-snow v(\S+) sha256:([0-9a-f]{64}) -->\r?$/;
+const BLOCK = /^<!-- ai-4-snow v\S+ sha256:[0-9a-f]{64} -->\r?\n(?:.*\r?\n)*?<!-- ai-4-snow end -->(?:\r?\n|$)/m;
+
+export type ChangeAction = "create" | "update" | "unchanged" | "remove";
+
+export interface AgentChange {
+  target: AgentTarget;
+  path: string;
+  action: ChangeAction;
+  /** The hash in the marker of the written file or block. */
+  sha256?: string;
+  /** With --dry-run: a unified line diff of the change. */
+  diff?: string;
+}
+
+export interface AgentOutput {
+  v: 1;
+  command: "agent install" | "agent uninstall";
+  ok: true;
+  level: InstallScope;
+  root: string;
+  version: string;
+  dryRun: boolean;
+  targets: AgentTarget[];
+  changes: AgentChange[];
+  skipped: { target: AgentTarget; path: string; reason: string }[];
+  next?: string;
+}
+
+export interface AgentRequest {
+  action: "install" | "uninstall";
+  targets: string[];
+  user: boolean;
+  project?: string;
+  dryRun: boolean;
+  env: Env;
+  platform: NodeJS.Platform;
+  cwd: string;
+}
+
+interface Planned {
+  target: AgentTarget;
+  path: string;
+  action: ChangeAction;
+  before?: string;
+  /** The new content; undefined removes the file. */
+  after?: string;
+  sha256?: string;
+}
+
+export function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function markerLine(version: string, hash: string): string {
+  return `<!-- ai-4-snow v${version} sha256:${hash} -->`;
+}
+
+/** Where the marker line of a Markdown file goes: after the front matter, else first. */
+function markerIndex(lines: string[]): number {
+  if (lines[0]?.replace(/\r$/, "") !== "---") return 0;
+  const close = lines.findIndex((line, i) => i > 0 && line.replace(/\r$/, "") === "---");
+  return close === -1 ? 0 : close + 1;
+}
+
+/**
+ * The installed form of a packaged Markdown file: `metadata.ai4snow-version` in its front matter
+ * (the Agent Skills field for extra data) and the marker line after the front matter.
+ */
+export function stampFile(text: string, version: string): { text: string; sha256: string } {
+  const lines = text.split("\n");
+  let at = markerIndex(lines);
+  if (at > 0 && !lines.slice(1, at - 1).some((line) => line.startsWith("metadata:"))) {
+    lines.splice(at - 1, 0, "metadata:", `  ai4snow-version: "${version}"`);
+    at += 2;
+  }
+  const hash = sha256(lines.join("\n"));
+  lines.splice(at, 0, markerLine(version, hash));
+  return { text: lines.join("\n"), sha256: hash };
+}
+
+/** The marker of an installed file and whether the content still matches its hash; undefined when unmarked. */
+export function inspectFile(text: string): { version: string; sha256: string; intact: boolean } | undefined {
+  const lines = text.split("\n");
+  const at = markerIndex(lines);
+  const found = MARKER.exec(lines[at] ?? "");
+  if (!found) return undefined;
+  lines.splice(at, 1);
+  return { version: found[1] as string, sha256: found[2] as string, intact: sha256(lines.join("\n")) === found[2] };
+}
+
+function blockText(version: string, eol: string): { text: string; sha256: string } {
+  const hash = sha256(`${BLOCK_BODY.join("\n")}\n`);
+  return { text: [markerLine(version, hash), ...BLOCK_BODY, END_MARKER].join(eol) + eol, sha256: hash };
+}
+
+/** The marked block of an AGENTS.md: its offsets, version, hash and whether the body still matches. */
+export function inspectBlock(text: string): { start: number; end: number; version: string; sha256: string; intact: boolean } | undefined {
+  const found = BLOCK.exec(text);
+  if (!found) {
+    if (text.split("\n").some((line) => MARKER.test(line))) {
+      throw new ConfigError("AGENTS.md has an ai-4-snow start marker without its end marker", `fix or remove the block by hand; it ends with ${END_MARKER}`);
+    }
+    return undefined;
+  }
+  const lines = found[0].split(/\r?\n/);
+  const [, version, hash] = MARKER.exec(lines[0] as string) as RegExpExecArray;
+  const body = lines.slice(1, lines.indexOf(END_MARKER)).join("\n") + "\n";
+  return { start: found.index, end: found.index + found[0].length, version: version as string, sha256: hash as string, intact: sha256(body) === hash };
+}
+
+/** AGENTS.md with the block put in place of the old one, or appended after a blank line. */
+export function withBlock(text: string, version: string): { text: string; sha256: string } {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const block = blockText(version, eol);
+  const old = inspectBlock(text);
+  if (old) return { text: text.slice(0, old.start) + block.text + text.slice(old.end), sha256: block.sha256 };
+  if (text === "") return block;
+  return { text: `${text}${text.endsWith("\n") ? "" : eol}${eol}${block.text}`, sha256: block.sha256 };
+}
+
+/** AGENTS.md without the block and the blank line install put before it; "" when nothing else is left. */
+export function withoutBlock(text: string, block: { start: number; end: number }): string {
+  const rest = text.slice(0, block.start).replace(/(\r?\n)\r?\n$/, "$1") + text.slice(block.end);
+  return rest.trim() === "" ? "" : rest;
+}
+
+function lines(text: string): string[] {
+  if (text === "") return [];
+  return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+}
+
+/** A unified line diff (2 lines of context) of two texts. */
+export function lineDiff(before: string, after: string, context = 2): string {
+  const a = lines(before);
+  const b = lines(after);
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+  const midA = a.slice(prefix, a.length - suffix);
+  const midB = b.slice(prefix, b.length - suffix);
+  const ops: [" " | "-" | "+", string][] = a.slice(0, prefix).map((line) => [" ", line]);
+  if (midA.length * midB.length <= 4_000_000) {
+    // Longest common subsequence of the differing middle.
+    const width = midB.length + 1;
+    const table = new Uint32Array((midA.length + 1) * width);
+    for (let i = midA.length - 1; i >= 0; i--) {
+      for (let j = midB.length - 1; j >= 0; j--) {
+        table[i * width + j] = midA[i] === midB[j] ? (table[(i + 1) * width + j + 1] as number) + 1 : Math.max(table[(i + 1) * width + j] as number, table[i * width + j + 1] as number);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < midA.length || j < midB.length) {
+      if (i < midA.length && j < midB.length && midA[i] === midB[j]) {
+        ops.push([" ", midA[i++] as string]);
+        j++;
+      } else if (j < midB.length && (i === midA.length || (table[i * width + j + 1] as number) >= (table[(i + 1) * width + j] as number))) {
+        ops.push(["+", midB[j++] as string]);
+      } else {
+        ops.push(["-", midA[i++] as string]);
+      }
+    }
+  } else {
+    ops.push(...midA.map((line): [" " | "-" | "+", string] => ["-", line]), ...midB.map((line): [" " | "-" | "+", string] => ["+", line]));
+  }
+  ops.push(...a.slice(a.length - suffix).map((line): [" ", string] => [" ", line]));
+  const changed = ops.flatMap(([op], index) => (op === " " ? [] : [index]));
+  const hunks: string[] = [];
+  let k = 0;
+  while (k < changed.length) {
+    let last = k;
+    while (last + 1 < changed.length && (changed[last + 1] as number) - (changed[last] as number) <= 2 * context) last++;
+    const from = Math.max(0, (changed[k] as number) - context);
+    const to = Math.min(ops.length, (changed[last] as number) + context + 1);
+    const oldStart = ops.slice(0, from).filter(([op]) => op !== "+").length;
+    const newStart = ops.slice(0, from).filter(([op]) => op !== "-").length;
+    const slice = ops.slice(from, to);
+    const oldCount = slice.filter(([op]) => op !== "+").length;
+    const newCount = slice.filter(([op]) => op !== "-").length;
+    hunks.push(`@@ -${oldCount ? oldStart + 1 : oldStart},${oldCount} +${newCount ? newStart + 1 : newStart},${newCount} @@`, ...slice.map(([op, line]) => op + line));
+    k = last + 1;
+  }
+  return hunks.length ? `${hunks.join("\n")}\n` : "";
+}
+
+/** The user's home folder from the env; never os.homedir(), so a test env cannot reach the real one. */
+export function userHome(env: Env, platform: NodeJS.Platform): string {
+  const home = platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME;
+  if (!home) throw new ConfigError("the home folder is unknown", platform === "win32" ? "set USERPROFILE" : "set HOME");
+  return home;
+}
+
+/** The packaged skill: every Markdown file under skills/ai-4-snow/, by relative path. */
+export function packagedSkill(): Map<string, string> {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skills", SKILL_NAME);
+  const files = new Map<string, string>();
+  for (const rel of markdownFiles(root)) files.set(rel, readFileSync(path.join(root, ...rel.split("/")), "utf8"));
+  return files;
+}
+
+/** Markdown files under a folder, as sorted "/"-separated relative paths. */
+function markdownFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return (readdirSync(dir, { recursive: true }) as string[])
+    .map((rel) => String(rel).split(path.sep).join("/"))
+    .filter((rel) => rel.endsWith(".md") && statSync(path.join(dir, rel)).isFile())
+    .sort();
+}
+
+/**
+ * The targets when none is named. User: ~/.agents/skills (Codex, Gemini CLI, Junie, VS Code),
+ * plus ~/.claude/skills when Claude Code is there (it also serves Copilot CLI and VS Code), else
+ * ~/.copilot/skills when Copilot CLI is there without VS Code; VS Code reads all three, so this
+ * avoids duplicate skills (AGT-15). Project: .claude/skills when the project has .claude/, else
+ * .github/skills, plus the AGENTS.md block for every other agent.
+ */
+export function defaultTargets(scope: InstallScope, root: string): AgentTarget[] {
+  const has = (...parts: string[]): boolean => existsSync(path.join(root, ...parts));
+  if (scope === "project") return [has(".claude") ? "claude" : "copilot", "agents-md"];
+  if (has(".claude")) return ["agents", "claude"];
+  return has(".copilot") && !has(".vscode") ? ["agents", "copilot"] : ["agents"];
+}
+
+function parseTargets(names: string[], scope: InstallScope): AgentTarget[] {
+  const targets = names.flatMap((name) => name.split(",")).filter(Boolean);
+  for (const name of targets) {
+    if (!(AGENT_TARGETS as readonly string[]).includes(name)) throw new UsageError(`unknown target "${name}" (known: ${AGENT_TARGETS.join(", ")})`, "ai-4-snow agent --help");
+    if (name === "agents-md" && scope === "user") throw new UsageError("agents-md is a project target", "ai-4-snow agent install agents-md --project <dir>");
+  }
+  return [...new Set(targets as AgentTarget[])];
+}
+
+function readText(file: string): string | undefined {
+  if (!existsSync(file)) return undefined;
+  if (!statSync(file).isFile()) throw new ConfigError(`${file} is not a file`, "move it away, then run the command again");
+  return readFileSync(file, "utf8");
+}
+
+function skillDir(scope: InstallScope, root: string, target: SkillTarget): string {
+  return path.join(root, ...SKILL_DIRS[scope][target], SKILL_NAME);
+}
+
+function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], version: string): Planned[] {
+  const planned: Planned[] = [];
+  const skill = [...packagedSkill()].map(([rel, text]) => ({ rel, ...stampFile(text, version) }));
+  for (const target of targets) {
+    if (target === "agents-md") {
+      const file = path.join(root, "AGENTS.md");
+      const before = readText(file);
+      const next = withBlock(before ?? "", version);
+      planned.push({ target, path: file, action: before === undefined ? "create" : before === next.text ? "unchanged" : "update", ...(before !== undefined ? { before } : {}), after: next.text, sha256: next.sha256 });
+      continue;
+    }
+    const dir = skillDir(scope, root, target);
+    for (const { rel, text, sha256: hash } of skill) {
+      const file = path.join(dir, ...rel.split("/"));
+      const before = readText(file);
+      if (before !== undefined && !inspectFile(before)) {
+        throw new ConfigError(`${file} exists and was not written by ai-4-snow; nothing was changed`, "move it away, then run agent install again");
+      }
+      planned.push({ target, path: file, action: before === undefined ? "create" : before === text ? "unchanged" : "update", ...(before !== undefined ? { before } : {}), after: text, sha256: hash });
+    }
+    // Files of an older version that the package no longer has.
+    for (const rel of markdownFiles(dir)) {
+      if (skill.some((file) => file.rel === rel)) continue;
+      const file = path.join(dir, ...rel.split("/"));
+      const before = readFileSync(file, "utf8");
+      if (inspectFile(before)) planned.push({ target, path: file, action: "remove", before });
+    }
+  }
+  return planned;
+}
+
+function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[]): { planned: Planned[]; skipped: AgentOutput["skipped"] } {
+  const planned: Planned[] = [];
+  const skipped: AgentOutput["skipped"] = [];
+  for (const target of targets) {
+    if (target === "agents-md") {
+      const file = path.join(root, "AGENTS.md");
+      const before = readText(file);
+      const block = before === undefined ? undefined : inspectBlock(before);
+      if (before === undefined || !block) continue;
+      if (!block.intact) {
+        skipped.push({ target, path: file, reason: "the ai-4-snow block was changed after it was installed; remove it by hand" });
+        continue;
+      }
+      const after = withoutBlock(before, block);
+      planned.push({ target, path: file, before, ...(after === "" ? { action: "remove" as const } : { action: "update" as const, after }) });
+      continue;
+    }
+    const dir = skillDir(scope, root, target);
+    for (const rel of markdownFiles(dir)) {
+      const file = path.join(dir, ...rel.split("/"));
+      const before = readFileSync(file, "utf8");
+      const mark = inspectFile(before);
+      if (!mark) skipped.push({ target, path: file, reason: "not written by ai-4-snow" });
+      else if (!mark.intact) skipped.push({ target, path: file, reason: "changed after it was installed; remove it by hand" });
+      else planned.push({ target, path: file, action: "remove", before });
+    }
+  }
+  return { planned, skipped };
+}
+
+/** Removes empty folders from `dir` down, `dir` included. */
+function removeEmptyDirs(dir: string): void {
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return;
+  for (const entry of readdirSync(dir)) removeEmptyDirs(path.join(dir, entry));
+  if (readdirSync(dir).length === 0) rmdirSync(dir);
+}
+
+function apply(planned: Planned[]): void {
+  for (const change of planned) {
+    if (change.action === "unchanged") continue;
+    if (change.after === undefined) {
+      rmSync(change.path, { force: true });
+      continue;
+    }
+    mkdirSync(path.dirname(change.path), { recursive: true });
+    const temp = `${change.path}.${process.pid}.tmp`;
+    writeFileSync(temp, change.after);
+    renameSync(temp, change.path);
+  }
+}
+
+/** Runs `agent install` or `agent uninstall` and returns its output document. */
+export function agentCommand(request: AgentRequest): AgentOutput {
+  if (request.user && request.project !== undefined) throw new UsageError("--user and --project exclude each other", "ai-4-snow agent --help");
+  const scope: InstallScope = request.project !== undefined ? "project" : "user";
+  let root: string;
+  if (scope === "project") {
+    root = path.resolve(request.cwd, request.project as string);
+    if (!existsSync(root) || !statSync(root).isDirectory()) throw new InputError(`the project folder ${root} does not exist`, "pass an existing folder to --project");
+  } else {
+    root = userHome(request.env, request.platform);
+  }
+  const version = packageVersion();
+  const named = parseTargets(request.targets, scope);
+  let targets: AgentTarget[];
+  let planned: Planned[];
+  let skipped: AgentOutput["skipped"] = [];
+  if (request.action === "install") {
+    targets = named.length ? named : defaultTargets(scope, root);
+    planned = planInstall(scope, root, targets, version);
+  } else {
+    targets = named.length ? named : AGENT_TARGETS.filter((target) => scope === "project" || target !== "agents-md");
+    ({ planned, skipped } = planUninstall(scope, root, targets));
+  }
+  if (!request.dryRun) {
+    apply(planned);
+    for (const target of targets) if (target !== "agents-md") removeEmptyDirs(skillDir(scope, root, target));
+  }
+  const changes = planned.map((change): AgentChange => ({
+    target: change.target,
+    path: change.path,
+    action: change.action,
+    ...(change.sha256 ? { sha256: change.sha256 } : {}),
+    ...(request.dryRun && change.action !== "unchanged" ? { diff: lineDiff(change.before ?? "", change.after ?? "") } : {}),
+  }));
+  const wrote = changes.some((change) => change.action !== "unchanged");
+  return {
+    v: 1,
+    command: `agent ${request.action}`,
+    ok: true,
+    level: scope,
+    root,
+    version,
+    dryRun: request.dryRun,
+    targets,
+    changes,
+    skipped,
+    ...(request.dryRun
+      ? { next: "Nothing was written. Run the same command without --dry-run to apply it." }
+      : request.action === "install" && wrote
+        ? { next: "Start a new agent session so the agent loads the skill." }
+        : {}),
+  };
+}

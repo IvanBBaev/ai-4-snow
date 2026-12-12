@@ -1,16 +1,16 @@
 // Integration pages (reviews/08 §3.8, KNW-16): `integrations/index.md` (the inbound and outbound
 // inventory), `integrations/inbound--<slug>--<sysid12>.md` per scripted REST API with its
 // resources, and `integrations/outbound--<slug>--<sysid12>.md` per REST message with its
-// functions. Outbound endpoints show their scheme and host only, never a path or a query
-// (analysis/01 §4 rule 3), even when a stored value holds more. Lists that do not fit the
+// functions. Outbound endpoints are shown whole (OD-17), their credentials masked again at render
+// time; one over PART_TEXT_MAX ends in … and `kb grep` prints it whole. Lists that do not fit the
 // page's token budget (§3.2) end with `+N more` and the `kb grep` that finds the rest.
 
 import type { Row } from "../store.js";
 import { byCodePoint } from "../view.js";
 import { renderPage, sanitize, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
-import { dateOf, fill, FRAME_TOKENS, hostOnly, ident, INTEGRATIONS_INDEX, sysIdOf, yesNo } from "./objects.js";
+import { dateOf, endpointCut, endpointText, fill, FRAME_TOKENS, ident, INTEGRATIONS_INDEX, sysIdOf, yesNo } from "./objects.js";
 
-export const INTEGRATION_TEMPLATE = "integration@1";
+export const INTEGRATION_TEMPLATE = "integration@2";
 
 const BODY_BUDGET = TOKEN_BUDGETS.integration.soft - FRAME_TOKENS;
 const CELL = 80;
@@ -47,6 +47,9 @@ const by = (...keys: string[]) => (a: Row, b: Row): number => {
   return 0;
 };
 
+/** The stored endpoint of a rest_messages or rest_functions row (`endpoint_host` in builds from before OD-17). */
+const endpointOf = (row: Row): string | undefined => row.endpoint ?? row.endpoint_host;
+
 /** The table lines that fit, then `+N more` with the command that lists the rest. */
 function table(header: string[], rows: string[], budget: number, more: (n: number) => string): string[] {
   const { shown, more: rest } = fill(rows, budget);
@@ -81,16 +84,17 @@ export function renderOutboundPage(context: PageContext, model: OutboundModel): 
   const r = model.message;
   const scope = r.scope || "global";
   const functions = [...model.functions].sort(by("name", "http_method", "sys_id"));
-  const rows = functions.map((fn) => `| ${cell(fn.name)} | ${cell(fn.http_method)} | ${fn.endpoint_host ? hostOnly(fn.endpoint_host) : "(the message's)"} |`);
+  const rows = functions.map((fn) => `| ${cell(fn.name)} | ${cell(fn.http_method)} | ${endpointOf(fn) ? endpointText(endpointOf(fn)) : "(the message's)"} |`);
   const lines = [
     `# Outbound: ${sanitize(r.name || "unnamed")} (${ident(scope)})`,
-    `REST message · host ${hostOnly(r.endpoint_host)} · authentication ${cell(r.authentication_type) || "none"} · updated ${dateOf(r.sys_updated_on)} · record sys_rest_message ${sanitize(r.sys_id ?? "")}`,
-    "Hosts only: the knowledge keeps no endpoint paths or queries.",
-    "",
-    `## Functions (${functions.length})`,
+    `REST message · endpoint ${endpointText(endpointOf(r))} · authentication ${cell(r.authentication_type) || "none"} · updated ${dateOf(r.sys_updated_on)} · record sys_rest_message ${sanitize(r.sys_id ?? "")}`,
   ];
+  if ([r, ...functions].some((row) => endpointCut(endpointOf(row)))) {
+    lines.push(`An endpoint ending in … is longer: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_messages,rest_functions\` prints it whole.`);
+  }
+  lines.push("", `## Functions (${functions.length})`);
   if (rows.length) {
-    lines.push(...table(["function", "method", "host"], rows, BODY_BUDGET - 150, (n) => `+${n} more: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_functions\``));
+    lines.push(...table(["function", "method", "endpoint"], rows, BODY_BUDGET - 150, (n) => `+${n} more: \`ai-4-snow kb grep "${sysIdOf(r.sys_id) ?? "<name>"}" --in rest_functions\``));
   } else {
     lines.push("None in the knowledge.");
   }
@@ -120,10 +124,10 @@ export function renderIntegrationIndex(context: PageContext, model: IntegrationI
   } else {
     lines.push("None in the knowledge.");
   }
-  lines.push("", "## Outbound (REST messages; hosts only)");
+  lines.push("", "## Outbound (REST messages)");
   if (outbound.length) {
-    const rows = outbound.map(({ row, id, functions }) => `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${hostOnly(row.endpoint_host)} | ${cell(row.authentication_type)} | ${functions} |`);
-    lines.push(...table(["page", "message", "scope", "host", "auth", "functions"], rows, half, (n) => `+${n} more: find one with \`ai-4-snow kb grep "<name>" --in rest_messages\`, then \`kb page integrations/outbound--<sys_id>\``));
+    const rows = outbound.map(({ row, id, functions }) => `| ${page(id)} | ${cell(row.name)} | ${ident(row.scope || "global")} | ${endpointText(endpointOf(row))} | ${cell(row.authentication_type)} | ${functions} |`);
+    lines.push(...table(["page", "message", "scope", "endpoint", "auth", "functions"], rows, half, (n) => `+${n} more: find one with \`ai-4-snow kb grep "<name>" --in rest_messages\`, then \`kb page integrations/outbound--<sys_id>\``));
   } else {
     lines.push("None in the knowledge.");
   }

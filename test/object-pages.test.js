@@ -1,6 +1,7 @@
 // Script include, flow and integration pages (src/knowledge/pages/{si,flow,integration,objects,
-// object-cache}.ts, reviews/08 §3.6–§3.8, KNW-16): N3 paths, §3.2 budgets, outbound hosts only,
-// flow triggers from trigger_inputs, served lazily through `kb page` and cached.
+// object-cache}.ts, reviews/08 §3.6–§3.8, KNW-16): N3 paths, §3.2 budgets, whole endpoints and
+// conditions with their secrets masked (OD-17), flow triggers from trigger_inputs, served lazily
+// through `kb page` and cached.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
@@ -37,7 +38,7 @@ function setup(extra = {}) {
     ],
     rest_apis: [[API, "Orders API", "/api/x_acme_wo/v1", "1", "s_wo"]],
     rest_resources: [[id(31), API, "Create order", "POST", "/orders", "/api/x_acme_wo/v1/orders", "1", "1", "1", "s_wo", "2026-11-30 10:00:00"]],
-    // Stored as given (the extractor reduces it); the page must still show scheme and host only.
+    // Stored unmasked (as a build from before OD-17 may hold them); the pages mask them again.
     rest_messages: [[MSG, "ERP Sync", "https://svc:pw@erp.example.com:8443/v2/orders?token=abc", "basic", "s_wo", "2026-11-30 10:00:00"]],
     rest_functions: [[id(41), MSG, "post", "POST", "https://erp.example.com/v2/orders?key=1"], [id(42), MSG, "get", "GET", ""]],
     ...extra,
@@ -72,7 +73,7 @@ test("page ids: N3 stems with the sys_id prefix, the full sys_id on a clash, and
   }
 });
 
-test("kb page integrations/index lists inbound APIs and outbound messages with their page ids; outbound pages show hosts only", async () => {
+test("kb page integrations/index lists inbound APIs and outbound messages with their page ids; outbound pages show endpoints with credentials masked", async () => {
   const env = setup();
   const index = await page(env, "integrations/index");
   assert.equal(index.exit, 0);
@@ -87,10 +88,10 @@ test("kb page integrations/index lists inbound APIs and outbound messages with t
   assert.match(inbound.stdout, /\| POST \| \/orders \| yes \| yes \| yes \| Create order \|/);
   const outbound = await page(env, outboundId);
   assert.equal(outbound.exit, 0);
-  assert.match(outbound.stdout, /host https:\/\/erp\.example\.com:8443 · authentication basic/);
-  assert.match(outbound.stdout, /\| post \| POST \| https:\/\/erp\.example\.com \|/);
+  assert.ok(outbound.stdout.includes("endpoint https://[REDACTED:secret]@erp.example.com:8443/v2/orders?token=[REDACTED:secret] · authentication basic"), outbound.stdout);
+  assert.ok(outbound.stdout.includes("| post | POST | https://erp.example.com/v2/orders?key=[REDACTED:secret] |"), outbound.stdout);
   assert.match(outbound.stdout, /\| get \| GET \| \(the message's\) \|/);
-  for (const leak of ["/v2", "token", "key=1", "svc", "pw@"]) assert.ok(!index.stdout.includes(leak) && !outbound.stdout.includes(leak), leak);
+  for (const leak of ["token=abc", "key=1", "svc:", "pw@"]) assert.ok(!index.stdout.includes(leak) && !outbound.stdout.includes(leak), leak);
 });
 
 test("script include and flow pages: call forms, triggers from trigger_inputs, masked secret conditions, no bodies", async () => {
@@ -107,9 +108,17 @@ test("script include and flow pages: call forms, triggers from trigger_inputs, m
   assert.equal(flow.exit, 0);
   assert.match(flow.stdout, /# Flow: Create Work Order \(`x_acme_wo`\)/);
   assert.match(flow.stdout, /- record created on `x_acme_wo_order`, condition: priority&lt;=2/);
-  assert.match(flow.stdout, /- record updated on `x_acme_wo_order`, condition: ‹masked: possible secret›/);
+  assert.ok(flow.stdout.includes("- record updated on `x_acme_wo_order`, condition: u_ref=1^password=[REDACTED:secret]\n"), flow.stdout);
   assert.ok(!flow.stdout.includes("Sup3rSecret"));
+  assert.ok(!flow.stdout.includes("kb grep"), "whole conditions need no pointer");
   assert.match(flow.stdout, /Steps and actions: not in the knowledge/);
+
+  // A condition longer than the page holds ends in … with the command that prints it whole.
+  const long = `active=true^${"u_x=1^".repeat(600)}`;
+  const big = setup({ flow_triggers: [[id(25), FLOW, "record_update", id(26), JSON.stringify({ table: "x_acme_wo_order", condition: long })]] });
+  const cut = await page(big, `flows/x_acme_wo/create-work-order--${FLOW.slice(0, 12)}`);
+  assert.equal(cut.exit, 0, cut.stdout);
+  assert.ok(cut.stdout.includes(`condition: ${long.slice(0, 3000)}… (whole: \`ai-4-snow kb grep "${id(25)}" --in flow_triggers\`)`), cut.stdout);
 });
 
 test("pages are cached under their canonical id; a sys_id-only id serves the same page; unknown ids fail cleanly", async () => {

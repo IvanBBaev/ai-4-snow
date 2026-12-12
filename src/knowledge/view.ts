@@ -1,6 +1,7 @@
 // Read-side views over a stored knowledge base, rendered as compact Markdown
 // for agents: one table with everything it inherits, and a name/label search.
 
+import { maskText } from "../redact.js";
 import { domainLabel, domainNames, GLOBAL_DOMAIN, groupVariants, type Variant } from "./domains.js";
 import { currentBuild, readTsv, type Row, type Snapshot } from "./store.js";
 
@@ -169,7 +170,8 @@ function describeOverrides(o: FieldOverrides): string {
   if (o.default) parts.push([`default ${o.default.value === "" ? "(empty)" : shortValue(o.default.value)}`, o.default]);
   if (o.mandatory) parts.push([`mandatory ${yesNo(o.mandatory.value)}`, o.mandatory]);
   if (o.read_only) parts.push([`read-only ${yesNo(o.read_only.value)}`, o.read_only]);
-  if (o.reference_qual) parts.push([`reference qualifier ${o.reference_qual.value === "" ? "(empty)" : shortValue(o.reference_qual.value)}`, o.reference_qual]);
+  // A qualifier is whole (OD-17), its credentials masked again (builds from before OD-17 stored them).
+  if (o.reference_qual) parts.push([`reference qualifier ${o.reference_qual.value === "" ? "(empty)" : maskText(o.reference_qual.value)}`, o.reference_qual]);
   const tables = new Set(parts.map(([, { on }]) => on));
   if (tables.size === 1) return `${parts.map(([text]) => text).join(" · ")} (overridden on ${[...tables][0]})`;
   return parts.map(([text, { on }]) => `${text} (overridden on ${on})`).join(" · ");

@@ -7,7 +7,8 @@
 // inside a longer string is replaced in place (text). Only `--allow DATA-SECRET-FIELD` turns it
 // off, for one run and never on a protected instance; history is always redacted.
 // This is an accident guard, not a boundary: a script can encode a secret past it.
-// PII redaction (`--redact pii`) is B-227.
+// PII redaction (`--redact pii`) is B-227. maskText and maskUrl apply the same patterns to the
+// conditions and endpoints of the instance knowledge before they are stored (OD-17).
 
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./analyzer/api.js";
 import { SECRET_REDACTION_RULE } from "./analyzer/policy/prerun.js";
@@ -92,6 +93,31 @@ export function redactLogs(lines: readonly string[]): Redacted<string[]> {
     return r.value;
   });
   return { value, redactions };
+}
+
+/**
+ * Free text of the knowledge (a condition, qualifier or join clause) with credentials masked in
+ * place, as in log lines (OD-17): the rest of the text stays whole.
+ */
+export function maskText(text: string): string {
+  return redactString(text, LOG_TEXT).value;
+}
+
+/** URL parameter names that carry credentials besides the secret field names (`?key=`, `&sig=`). */
+const SECRET_URL_PARAM = /^(key|sig|signature|auth|authorization|credentials?)$/i;
+
+/**
+ * An endpoint URL whole (OD-17) with its credentials masked: the user info (`user:pass@`), the
+ * values of query and fragment parameters whose names look secret (`api_key`, `token`, `sig`),
+ * and credentials anywhere in it (a bearer token, a JWT, `password=…`).
+ */
+export function maskUrl(url: string): string {
+  const masked = url
+    .replace(/^(\s*(?:[a-z][a-z0-9+.-]*:)?\/\/|\s*)([^/?#\\\s]*)@/i, (_all, start: string) => `${start}${REDACTED}@`)
+    .replace(/([?&#;])([^=&#;\s]+)=([^&#;\s]*)/g, (all, sep: string, name: string, value: string) =>
+      value && (isSecretFieldName(name) || SECRET_URL_PARAM.test(name)) ? `${sep}${name}=${REDACTED}` : all,
+    );
+  return maskText(masked);
 }
 
 /**

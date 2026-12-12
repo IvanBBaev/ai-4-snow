@@ -30,7 +30,7 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
 | A2 | Instance credentials (`SN_PASSWORD`) | Usually a local login exempt from MFA; reusable outside the tool. |
 | A3 | Session cookies and CSRF token | Equal to A1 until they expire. Held in memory for one command only; no session reuse in 1.0 (R-06). |
 | A4 | Business data returned by scripts | Personal and customer data; goes to stdout, the agent, its model provider, spill files and (as a hash and shape) history. |
-| A5 | Instance knowledge | Customer configuration metadata (no code bodies, no records). |
+| A5 | Instance knowledge | Customer configuration metadata: whole conditions, qualifiers and endpoints with secret-like values masked (OD-17); no code bodies yet, no records. |
 | A6 | Analysis findings and generated documentation | A vulnerability inventory of an instance. Not produced yet (Phase 6, B-701…B-706). |
 | A7 | Local run history | The only local audit trail. |
 | A8 | Agent instructions (`agent/SKILL.md`, `ai-4-snow guide`) | They steer what the agent believes is allowed. |

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wrapScript } from "../build/protocol.js";
 import { DATASETS } from "../build/knowledge/extract.js";
+import { isSecretFieldName } from "../build/analyzer/api.js";
 import { GOLDEN_NONCE, discoveryScripts, parseEs5, walkOwn as walk } from "./support/server-scripts.mjs";
 
 // Discovery reads metadata only, never business records (DESIGN-REVIEW S6). A new
@@ -94,20 +95,24 @@ test("an unlisted or dynamic table in a discovery script fails the allow-list", 
   assert.deepEqual(unlisted({ literal: "var ga = new GlideAggregate('sys_user'); ga.query();" }), ["literal: sys_user"]);
 });
 
-// Fields that hold script bodies or markup (OD-10: none is stored by default).
+// Fields that hold script bodies or markup: none is read until the iteration-1 decision panel
+// decides which code is fetched (OD-17).
 const BODY_FIELDS = new Set([
   "script", "operation_script", "client_script", "processing_script", "condition_script", "script_true", "script_false",
   "server_script", "html", "template", "css", "content", "payload", "xml", "trigger_outputs",
 ]);
 
-test("no dataset reads a script body, and every free-text condition is capped before it is stored", () => {
+test("no dataset reads a script body or a secret field, and every condition and endpoint is masked before it is stored", () => {
   for (const spec of DATASETS) {
     assert.deepEqual(spec.fields.filter((field) => BODY_FIELDS.has(field)), [], spec.file);
+    // OD-17: password2 and other encrypted values are never read.
+    assert.deepEqual(spec.fields.filter((field) => isSecretFieldName(field) || /password|encrypted/.test(field)), [], spec.file);
     for (const field of spec.fields.filter((name) => /(^|_)(condition|qual|clause)$/.test(name) && name !== "dynamic_ref_qual")) {
-      assert.equal(typeof spec.redact?.[field], "number", `${spec.file}.${field} is truncated`);
+      assert.equal(spec.redact?.[field], "text", `${spec.file}.${field} is masked`);
     }
     for (const field of spec.fields.filter((name) => /endpoint/.test(name))) {
-      assert.equal(spec.redact?.[field], "host", `${spec.file}.${field} keeps the host only (outbound URLs)`);
+      assert.equal(spec.redact?.[field], "url", `${spec.file}.${field} has its credentials masked (outbound URLs)`);
     }
   }
+  for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(script, /getDecryptedValue|password2/, name);
 });

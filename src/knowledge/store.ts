@@ -40,10 +40,9 @@ import {
   writeSync,
 } from "node:fs";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
 import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
-import { DOMAIN_SCOPED, ExtractError, truncate, type Extracted, type InstanceInfo } from "./extract.js";
+import { DOMAIN_SCOPED, ExtractError, triggerTarget, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { indexNotice, writeIndexDb } from "./index-db.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
@@ -412,41 +411,6 @@ export const DOMAINS_COLUMNS = ["sys_id", "name", "parent", "type", "active"];
 
 const bool = (value: string | undefined): string => (value === "1" || value === "true" ? "true" : "false");
 
-/** Longest stored flow trigger condition (analysis/01 §4 rule 5). */
-const TRIGGER_CONDITION_MAX = 500;
-/** Largest trigger_inputs decompressed for parsing. */
-const TRIGGER_INPUTS_MAX = 1 << 20;
-
-/**
- * The table and condition of a flow trigger from its trigger_inputs: JSON, possibly gzipped and
- * base64-encoded, either an object or a list of `{name, value}` inputs. Provisional: the stored
- * format is unverified (analysis/07 §1; verify with B-219); anything else gives empty values.
- */
-export function triggerTarget(inputs: string): { table: string; condition: string } {
-  const none = { table: "", condition: "" };
-  let text = inputs.trim();
-  if (!text) return none;
-  try {
-    if (text.startsWith("H4sI")) text = gunzipSync(Buffer.from(text, "base64"), { maxOutputLength: TRIGGER_INPUTS_MAX }).toString("utf8");
-    const parsed: unknown = JSON.parse(text);
-    const valueOf = (value: unknown): string => {
-      if (typeof value === "string") return value;
-      if (typeof value === "object" && value !== null && "value" in value) return valueOf((value as { value: unknown }).value);
-      return "";
-    };
-    const input = (name: string): string => {
-      if (Array.isArray(parsed)) {
-        const entry: unknown = parsed.find((item: unknown) => typeof item === "object" && item !== null && (item as { name?: unknown }).name === name);
-        return entry === undefined ? "" : valueOf(entry);
-      }
-      return typeof parsed === "object" && parsed !== null ? valueOf((parsed as Record<string, unknown>)[name]) : "";
-    };
-    return { table: input("table"), condition: truncate(input("condition"), TRIGGER_CONDITION_MAX) };
-  } catch {
-    return none;
-  }
-}
-
 /** Rows of the extracted datasets, from memory or from discover's staging files. */
 export interface KnowledgeSource {
   info: InstanceInfo;
@@ -621,8 +585,8 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
       ["sys_id", "api", "name", "http_method", "relative_path", "operation_uri", "requires_authentication", "requires_acl_authorization", "active", "scope", "sys_updated_on"],
       ["requires_authentication", "requires_acl_authorization", "active"],
     ],
-    ["rest_messages", ["sys_id", "name", "endpoint_host", "authentication_type", "scope", "sys_updated_on"], []],
-    ["rest_functions", ["sys_id", "rest_message", "name", "http_method", "endpoint_host"], []],
+    ["rest_messages", ["sys_id", "name", "endpoint", "authentication_type", "scope", "sys_updated_on"], []],
+    ["rest_functions", ["sys_id", "rest_message", "name", "http_method", "endpoint"], []],
     ["db_views", ["sys_id", "name", "label", "scope"], []],
   ];
   // A domain-separated instance's process records carry their domain columns (B-611).
@@ -695,14 +659,14 @@ longer matches the live instance: read it first.
 | plugins.tsv | ${c.plugins ?? 0} | id, name, version (active plugins) |
 | flow_triggers.tsv | ${c.flow_triggers ?? 0} | sys_id, flow, trigger_type, trigger_definition, table, condition |
 | rest_resources.tsv | ${c.rest_resources ?? 0} | sys_id, api, name, http_method, relative_path, operation_uri, requires_authentication, requires_acl_authorization, active, scope, sys_updated_on |
-| rest_messages.tsv | ${c.rest_messages ?? 0} | sys_id, name, endpoint_host (scheme and host only), authentication_type, scope, sys_updated_on |
-| rest_functions.tsv | ${c.rest_functions ?? 0} | sys_id, rest_message, name, http_method, endpoint_host |
+| rest_messages.tsv | ${c.rest_messages ?? 0} | sys_id, name, endpoint, authentication_type, scope, sys_updated_on |
+| rest_functions.tsv | ${c.rest_functions ?? 0} | sys_id, rest_message, name, http_method, endpoint |
 | db_views.tsv | ${c.db_views ?? 0} | sys_id, name, label, scope (database views) |
 | db_view_tables.tsv | ${c.db_view_tables ?? 0} | view, table, prefix, order, where_clause, left_join |
 | remote_tables.tsv | ${c.remote_tables ?? 0} | sys_id, table, active, scope (remote table definitions) |
 ${meta.domainSeparated === true ? domainIndex(c) : ""}
-No script bodies are stored. Conditions, qualifiers and join clauses are cut at 500 characters
-(ending in …), and URLs keep their scheme and host only.
+No script bodies are stored. Conditions, qualifiers, join clauses and endpoints are whole, with
+secret-like values (credentials in URLs, tokens, \`password=…\`) masked as \`[REDACTED:secret]\`.
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
 \`fields.idx.json\`, \`choices.idx.json\` and \`index.db\` (SQLite, when the Node.js that built them has it) are
 indexes the CLI reads, and \`raw/\` holds the rows an incremental refresh starts from; nothing to read there.

@@ -9,7 +9,7 @@ import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
-import { DATASETS, extract, pageScript, redactRows, urlHost } from "../build/knowledge/extract.js";
+import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
 import { STAGING_DIR } from "../build/knowledge/staging.js";
@@ -124,6 +124,10 @@ test("search matches names and labels of tables and fields", () => {
 // --- B-606: snapshot datasets v2 ---
 
 const LONG = "x".repeat(600);
+// Hostile values (OD-17): stored whole, their secrets masked by the extractor.
+const SECRETS = ["Pa55w0rd", "AKIA1234k3y", "abcdefghijklmnop1234", "Sup3rSecret"];
+const ENDPOINT = "https://svc:Pa55w0rd@api.vendor.example.com:8443/v2/orders?api_key=AKIA1234k3y&page=2";
+const CONDITION = `u_header=Bearer abcdefghijklmnop1234^${LONG}`;
 const v2 = plausible({
   ...extracted,
   datasets: {
@@ -137,15 +141,16 @@ const v2 = plausible({
       ["incident", "u_document", "Document", "document_id", "", "32", "0", "0", "1", "0", "global", "u_table", "simple", "", "", ""],
     ],
     business_rules: [["b1", "incident", "Set caller", "before", "100", "1", "1", "1", "0", "0", "global", "1", "active=true", "2026-01-02 03:04:05"]],
-    ui_actions: [["u1", "incident", "Resolve", "resolve", "1", "0", "1", "0", "global", "1", LONG, "2026-01-02 03:04:05"]],
+    ui_actions: [["u1", "incident", "Resolve", "resolve", "1", "0", "1", "0", "global", "1", CONDITION, "2026-01-02 03:04:05"]],
     flows: [["f1", "Order flow", "flow", "published", "1", "s1", "system", "2026-01-02 03:04:05"]],
     flow_triggers: [
       ["tr1", "f1", "record_create", "td1", JSON.stringify([{ name: "table", value: "incident" }, { name: "condition", value: { value: "active=true" } }])],
       ["tr2", "f1", "record_update", "td2", gzipSync(JSON.stringify({ table: "x_app_ticket", condition: "state=3" })).toString("base64")],
       ["tr3", "f1", "scheduled", "td3", "not json"],
+      ["tr4", "f1", "record_update", "td4", JSON.stringify({ table: "incident", condition: "u_ref=1^password=Sup3rSecret" })],
     ],
     rest_resources: [["op1", "api1", "Get order", "GET", "/orders/{id}", "/api/x_app/v1/orders/{id}", "1", "0", "1", "s1", "2026-01-02 03:04:05"]],
-    rest_messages: [["rm1", "Vendor API", "https://svc:secret@api.vendor.example.com:8443/v2/orders?token=abc", "basic", "s1", "2026-01-02 03:04:05"]],
+    rest_messages: [["rm1", "Vendor API", ENDPOINT, "basic", "s1", "2026-01-02 03:04:05"]],
     rest_functions: [["fn1", "rm1", "post", "POST", "${base}/orders?key=1"]],
     db_views: [["v1", "incident_sla_view", "Incident SLA", "global"]],
     db_view_tables: [
@@ -182,39 +187,39 @@ test("code, flow and REST datasets store metadata columns; a flow trigger's tabl
   const br = readTsv("dev", "business_rules")[0];
   assert.deepEqual([br.advanced, br.filter_condition, br.sys_updated_on, br.scope], ["true", "active=true", "2026-01-02 03:04:05", "global"]);
   const ua = readTsv("dev", "ui_actions")[0];
-  assert.deepEqual([ua.form_link, ua.condition.length, ua.scope], ["true", 600, "global"], "stored as extracted (the extractor truncates)");
+  assert.deepEqual([ua.form_link, ua.condition, ua.scope], ["true", CONDITION, "global"], "stored as extracted (the extractor masks)");
   assert.deepEqual(readTsv("dev", "flows")[0], { sys_id: "f1", name: "Order flow", type: "flow", status: "published", active: "true", scope: "x_app", run_as: "system", sys_updated_on: "2026-01-02 03:04:05" });
   assert.deepEqual(
     readTsv("dev", "flow_triggers").map((t) => [t.sys_id, t.trigger_type, t.table, t.condition]),
-    [["tr1", "record_create", "incident", "active=true"], ["tr2", "record_update", "x_app_ticket", "state=3"], ["tr3", "scheduled", "", ""]],
+    [["tr1", "record_create", "incident", "active=true"], ["tr2", "record_update", "x_app_ticket", "state=3"], ["tr3", "scheduled", "", ""], ["tr4", "record_update", "incident", "u_ref=1^password=[REDACTED:secret]"]],
   );
   const op = readTsv("dev", "rest_resources")[0];
   assert.deepEqual([op.api, op.http_method, op.operation_uri, op.requires_authentication, op.requires_acl_authorization, op.scope], ["api1", "GET", "/api/x_app/v1/orders/{id}", "true", "false", "x_app"]);
   assert.deepEqual(readTsv("dev", "rest_messages")[0].scope, "x_app");
-  assert.deepEqual(readTsv("dev", "rest_functions")[0], { sys_id: "fn1", rest_message: "rm1", name: "post", http_method: "POST", endpoint_host: "${base}/orders?key=1" });
+  assert.deepEqual(readTsv("dev", "rest_functions")[0], { sys_id: "fn1", rest_message: "rm1", name: "post", http_method: "POST", endpoint: "${base}/orders?key=1" });
   const meta = readMeta("dev");
   for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"]) assert.ok(meta.counts[file] >= 1, file);
   const index = readFileSync(path.join(currentBuild("dev").dir, "INDEX.md"), "utf8");
   for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"]) assert.match(index, new RegExp(`\\| ${file}\\.tsv \\| [1-9]`));
 });
 
-test("the extractor keeps only the scheme and host of REST endpoints and truncates conditions before a page is stored", () => {
+test("the extractor stores endpoints and conditions whole, with their secrets masked, before a page is stored", () => {
   const spec = (file) => DATASETS.find((d) => d.file === file);
   const [message] = redactRows(spec("rest_messages"), v2.datasets.rest_messages);
-  assert.equal(message[2], "https://api.vendor.example.com:8443");
-  assert.equal(v2.datasets.rest_messages[0][2].includes("secret"), true, "the input is not changed");
+  assert.equal(message[2], "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=2");
+  assert.equal(v2.datasets.rest_messages[0][2], ENDPOINT, "the input is not changed");
   const [action] = redactRows(spec("ui_actions"), v2.datasets.ui_actions);
-  assert.equal(action[10], `${"x".repeat(500)}…`);
-  const cases = {
-    "http://API.example.com/path#frag": "http://API.example.com",
-    "HTTPS://user@host.example.com": "https://host.example.com",
-    "user:pw@host.example.com/x?y=1": "host.example.com",
-    "${base_url}/v1?key=1": "${base_url}",
-    "//host.example.com/a": "host.example.com",
-    "": "",
-    "  ": "",
-  };
-  for (const [input, host] of Object.entries(cases)) assert.equal(urlHost(input), host, input);
+  assert.equal(action[10], `u_header=[REDACTED:secret]^${LONG}`, "whole, the bearer token masked");
+  const triggers = redactRows(spec("flow_triggers"), v2.datasets.flow_triggers).map((row) => row[4]);
+  assert.deepEqual(triggers, [
+    '{"table":"incident","condition":"active=true"}',
+    '{"table":"x_app_ticket","condition":"state=3"}',
+    "",
+    '{"table":"incident","condition":"u_ref=1^password=[REDACTED:secret]"}',
+  ], "only the table and the masked condition of a trigger are kept");
+  const [fn] = redactRows(spec("rest_functions"), [["fn1", "rm1", "get", "GET", "user:pw@host.example.com/x?token=abc&sig=s1&q=a@b.example.com#access_token=eyJhbGciOi.eyJzdWIi.c2ln"]]);
+  assert.equal(fn[4], "[REDACTED:secret]@host.example.com/x?token=[REDACTED:secret]&sig=[REDACTED:secret]&q=a@b.example.com#access_token=[REDACTED:secret]");
+  assert.deepEqual(redactRows(spec("rest_functions"), [["fn2", "rm1", "get", "GET", "${base_url}/v1/items?page=2"]])[0][4], "${base_url}/v1/items?page=2");
 });
 
 test("database views and remote tables are marked, a view missing from sys_db_object is added, and kb table shows a view's joins", async () => {
@@ -226,8 +231,23 @@ test("database views and remote tables are marked, a view missing from sys_db_ob
   assert.deepEqual(tables.get("incident_sla_view"), { name: "incident_sla_view", label: "Incident SLA", parent: "", scope: "global", extendable: "false", kind: "view" });
   assert.equal(tables.get("x_app_ticket").kind, "remote");
   assert.equal(tables.get("incident").kind, "table");
-  assert.equal(readTsv("dev", "rest_messages")[0].endpoint_host, "https://api.vendor.example.com:8443", "redacted on the way to the staging files");
-  assert.equal(readTsv("dev", "ui_actions")[0].condition, `${"x".repeat(500)}…`);
+  assert.equal(readTsv("dev", "rest_messages")[0].endpoint, "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=2", "masked on the way to the staging files");
+  assert.equal(readTsv("dev", "ui_actions")[0].condition, `u_header=[REDACTED:secret]^${LONG}`);
+  // Nothing secret is stored (datasets, raw rows, indexes) or printed.
+  const files = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+  for (const file of files(knowledgeDir("dev"))) {
+    const bytes = readFileSync(file, "latin1");
+    for (const secret of SECRETS) assert.ok(!bytes.includes(secret), `${secret} in ${file}`);
+  }
+  const shown = [
+    await runCli(["kb", "page", "integrations/index", "-i", "dev"], { env }),
+    await runCli(["kb", "grep", "vendor|u_header|password", "-i", "dev"], { env }),
+  ];
+  for (const out of shown) {
+    assert.equal(out.exit, 0, out.stdout);
+    assert.match(out.stdout, /\[REDACTED:secret\]/);
+    for (const secret of SECRETS) assert.ok(!out.stdout.includes(secret), `${secret} printed`);
+  }
   assert.deepEqual(readTsv("dev", "db_view_tables").map((j) => [j.view, j.table, j.prefix, j.left_join]), [["incident_sla_view", "task_sla", "tsla", "true"], ["incident_sla_view", "incident", "inc", "false"]]);
   const view = await runCli(["kb", "table", "incident_sla_view", "-i", "dev"], { env });
   assert.equal(view.exit, 0, view.stdout);

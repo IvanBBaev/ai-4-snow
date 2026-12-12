@@ -445,10 +445,12 @@ dictionary field (type, reference target, flags, reference qualifier), dictionar
 choice values, reference and `document_id` relations, database views (with their joined
 tables) and remote tables, application scopes (with their JavaScript level), active plugins,
 and an index of the code — script includes, business rules, client scripts, UI actions,
-scripted REST APIs and their resources, outbound REST messages (scheme and host only), flows
-and their triggers, relationships. Metadata only: no business records and no script bodies;
-conditions and qualifiers are cut at 500 characters. `run` and `probe` never build
-it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
+scripted REST APIs and their resources, outbound REST messages and their endpoints, flows and
+their triggers, relationships. Conditions, qualifiers and endpoints are kept whole; secret-like
+values in them (credentials in URLs, tokens, `password=…`) are masked as `[REDACTED:secret]`
+before anything is stored, and `password2` or other encrypted values are never read. No
+business records, and no script bodies yet (which code is fetched awaits a decision). `run` and
+`probe` never build it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
 Protected instances are only scanned on an explicit `discover --allow-protected --reason "<why>"`.
 
@@ -538,9 +540,9 @@ when client callable), `flows/<scope>/<name>--<sys_id12>` (type, status, run-as 
 trigger's table and condition, parsed from the trigger inputs), `integrations/index` (the
 inventory, custom applications first, with page ids), `integrations/inbound--<name>--<sys_id12>`
 (a scripted REST API and its resources: method, path, authentication and ACL flags) and
-`integrations/outbound--<name>--<sys_id12>` (a REST message and its functions). Outbound
-endpoints show scheme and host only, never a path or query; conditions that look like they hold
-a secret are masked. A full sys_id may replace `<name>--<sys_id12>` (find it with `kb grep
+`integrations/outbound--<name>--<sys_id12>` (a REST message and its functions, with their
+endpoints). Endpoints and conditions show whole with their credentials masked; one too long for
+the page ends in `…` with the `kb grep` that prints it whole. A full sys_id may replace `<name>--<sys_id12>` (find it with `kb grep
 "<name>" --in script_includes`, `flows`, `rest_apis` or `rest_messages`). The knowledge holds no
 script bodies, so methods, callers, REST handlers and flow steps are not on these pages. Long
 lists end with `+N more` and the `kb grep` that lists the rest.

@@ -3,10 +3,9 @@
 // `<slug>--<first 12 hex of the sys_id>`, the full sys_id when two stems in one folder clash;
 // the slug is capped so that the whole path stays within the N7 budget.
 
-import { urlHost } from "../extract.js";
 import { identifierName, PAGE_PATH_MAX, pagePath, SEGMENT_MAX, slug, SLUG_MAX } from "../paths.js";
-import { redactLogs } from "../../redact.js";
-import { estimateTokens, sanitize } from "./core.js";
+import { maskUrl } from "../../redact.js";
+import { estimateTokens, PART_TEXT_MAX, sanitize } from "./core.js";
 
 export type ObjectKind = "script-include" | "flow" | "inbound" | "outbound" | "integrations";
 
@@ -131,21 +130,17 @@ export function parseObjectPageId(text: string): ObjectPageRef | undefined {
 
 /** Tokens kept free for the front-matter, the instance tag and the banner of a page. */
 export const FRAME_TOKENS = 250;
-export const MASKED = "‹masked: possible secret›";
 
 export const yesNo = (value: string | undefined): string => (value === "true" ? "yes" : value === "false" ? "no" : "unknown");
 
 /** A platform identifier in a code span; anything else sanitised. */
 export const ident = (value: string | undefined): string => (value && /^[a-z0-9_]+$/.test(value) ? `\`${value}\`` : sanitize(value || "unknown"));
 
-/** A free-text condition: masked when it looks like it holds a secret (§8.2), else sanitised. */
-export function freeText(value: string | undefined, max: number): string {
-  if (!value) return "";
-  return redactLogs([value]).redactions > 0 ? MASKED : sanitize(value, max);
-}
+/** An endpoint whole up to PART_TEXT_MAX code points (OD-17), its credentials masked again, sanitised. */
+export const endpointText = (value: string | undefined): string => sanitize(maskUrl(value ?? ""), PART_TEXT_MAX) || "(none)";
 
-/** A URL as scheme and host only (analysis/01 §4 rule 3), whatever the stored value holds. */
-export const hostOnly = (value: string | undefined): string => sanitize(urlHost(value ?? "")) || "(none)";
+/** True when endpointText cuts the endpoint. */
+export const endpointCut = (value: string | undefined): boolean => [...maskUrl(value ?? "")].length > PART_TEXT_MAX;
 
 /** The date of a `sys_updated_on` value. */
 export const dateOf = (value: string | undefined): string => {

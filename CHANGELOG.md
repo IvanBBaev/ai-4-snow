@@ -199,6 +199,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   everything.
 - The history keeps every entry until a person changes or purges it: the automatic 90-day /
   50 MB pruning is gone (OD-15).
+- Instance knowledge keeps conditions, qualifiers, join clauses and outbound REST endpoints
+  whole (no 500-character cut, no scheme-and-host reduction); `rest_messages.tsv` and
+  `rest_functions.tsv` name the column `endpoint`. Credentials in them (URL user info,
+  secret-named parameters, bearer tokens, `password=…`) are masked as `[REDACTED:secret]`
+  before anything is stored, and flow and integration pages show them masked (OD-17).
 
 ### Fixed
 

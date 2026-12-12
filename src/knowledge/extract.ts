@@ -7,11 +7,15 @@
 // shape-checked, and paging is bounded by the table's row count and a check that each
 // page starts after the previous one. Only metadata is read: no business records.
 // Provisional: the platform's keyset behaviour (sys_id order and ">" on it) is unverified;
-// verify with B-219. Script bodies are never read (OD-10): code datasets hold metadata only,
-// URLs keep their scheme and host, and free-text conditions are truncated before storage.
+// verify with B-219. Script bodies are not read (which code is fetched awaits the iteration-1
+// decision panel, OD-17): code datasets hold metadata. Conditions, qualifiers and endpoints are
+// stored whole, with secret-like values masked before storage (OD-17); no dataset reads a
+// password2 or other encrypted field.
 // The first page also reports the query's row count and latest sys_updated_on, the watermark
 // an incremental refresh reads the changed rows from (`since`, B-802; incremental.ts).
 
+import { gunzipSync } from "node:zlib";
+import { maskText, maskUrl } from "../redact.js";
 import type { ScriptExecutor } from "../runner.js";
 
 export interface DatasetSpec {
@@ -23,10 +27,7 @@ export interface DatasetSpec {
   pageSize: number;
   /** A missing table or failing dataset only warns instead of failing the run. */
   optional?: boolean;
-  /**
-   * Applied to each row as it arrives, before anything is stored (analysis/01 §4): "host" keeps
-   * a URL's scheme and host only, a number truncates the value to that many characters.
-   */
+  /** Applied to each row as it arrives, before anything is stored (OD-17): see ColumnRule. */
   redact?: Record<string, ColumnRule>;
   /**
    * Domain separation (B-611): read the rows of every domain (queryNoDomain() where the platform
@@ -44,12 +45,13 @@ export interface DatasetSpec {
 /** A UTC date-time as the platform stores it (`YYYY-MM-DD HH:MM:SS`). */
 export const GLIDE_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
-export type ColumnRule = "host" | number;
-
-/** Truncated free text (conditions, qualifiers) ends with this mark. */
-export const TRUNCATED = "…";
-/** Longest stored condition, qualifier or join clause (analysis/01 §4 rule 5). */
-const FREE_TEXT = 500;
+/**
+ * How a column is stored: whole, with secret-like values masked (OD-17). "text": a condition,
+ * qualifier or clause, credentials inside it masked (maskText); "url": an endpoint, its user info,
+ * secret-named parameters and credentials masked (maskUrl); "trigger": a flow trigger's inputs
+ * reduced to their table and masked condition (triggerTarget), as compact JSON.
+ */
+export type ColumnRule = "text" | "url" | "trigger";
 
 // Rows per page: one page is the unit of memory (it is parsed, checked and streamed out whole).
 const PAGE = 10_000;
@@ -82,7 +84,7 @@ export const DATASETS: DatasetSpec[] = [
       "dependent_on_field", "use_reference_qualifier", "reference_qual", "reference_qual_condition", "dynamic_ref_qual", "sys_id",
     ],
     pageSize: PAGE,
-    redact: { reference_qual: FREE_TEXT, reference_qual_condition: FREE_TEXT },
+    redact: { reference_qual: "text", reference_qual_condition: "text" },
   },
   {
     // Dictionary overrides (DESIGN-REVIEW C6): `name` is the table the override applies on,
@@ -100,7 +102,7 @@ export const DATASETS: DatasetSpec[] = [
     ],
     pageSize: PAGE,
     optional: true,
-    redact: { reference_qual: FREE_TEXT },
+    redact: { reference_qual: "text" },
   },
   {
     file: "choices",
@@ -122,7 +124,7 @@ export const DATASETS: DatasetSpec[] = [
     query: "",
     fields: ["sys_id", "collection", "name", "when", "order", "active", "action_insert", "action_update", "action_delete", "action_query", "sys_scope", "advanced", "filter_condition", "sys_updated_on"],
     pageSize: PAGE,
-    redact: { filter_condition: FREE_TEXT },
+    redact: { filter_condition: "text" },
   },
   {
     file: "client_scripts",
@@ -137,7 +139,7 @@ export const DATASETS: DatasetSpec[] = [
     query: "",
     fields: ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "sys_scope", "form_link", "condition", "sys_updated_on"],
     pageSize: PAGE,
-    redact: { condition: FREE_TEXT },
+    redact: { condition: "text" },
   },
   {
     file: "rest_apis",
@@ -172,7 +174,7 @@ export const DATASETS: DatasetSpec[] = [
     optional: true,
   },
   // B-606 (snapshot datasets v2, analysis/01 §3). Table and condition of a flow trigger are
-  // parsed from trigger_inputs when stored (analysis/07 §1); its size is capped here.
+  // parsed from trigger_inputs as it arrives (analysis/07 §1); nothing else of it is stored.
   {
     file: "flow_triggers",
     table: "sys_hub_trigger_instance",
@@ -180,7 +182,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "flow", "trigger_type", "trigger_definition", "trigger_inputs"],
     pageSize: PAGE,
     optional: true,
-    redact: { trigger_inputs: 20_000 },
+    redact: { trigger_inputs: "trigger" },
   },
   {
     file: "rest_resources",
@@ -197,7 +199,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "name", "rest_endpoint", "authentication_type", "sys_scope", "sys_updated_on"],
     pageSize: PAGE,
     optional: true,
-    redact: { rest_endpoint: "host" },
+    redact: { rest_endpoint: "url" },
   },
   {
     file: "rest_functions",
@@ -206,7 +208,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "rest_message", "function_name", "http_method", "rest_endpoint"],
     pageSize: PAGE,
     optional: true,
-    redact: { rest_endpoint: "host" },
+    redact: { rest_endpoint: "url" },
   },
   {
     file: "db_views",
@@ -223,7 +225,7 @@ export const DATASETS: DatasetSpec[] = [
     fields: ["sys_id", "view", "table", "variable_prefix", "order", "where_clause", "left_join"],
     pageSize: PAGE,
     optional: true,
-    redact: { where_clause: FREE_TEXT },
+    redact: { where_clause: "text" },
   },
   // Remote table definitions (ARCH-23). Provisional: the table and its `table` field are
   // unverified; verify with B-219. A missing table only warns.
@@ -267,25 +269,49 @@ export function datasetsFor(info: Pick<InstanceInfo, "domainSeparated">, dataset
   return datasets.some((spec) => spec.file === DOMAINS_DATASET.file) ? scoped : [...scoped, DOMAINS_DATASET];
 }
 
-/** A URL reduced to scheme and host (no user info, path or query): analysis/01 §4 rule 3. */
-export function urlHost(value: string): string {
-  const text = value.trim();
-  const match = /^(?:([a-z][a-z0-9+.-]*):)?\/\/([^/?#\\]*)/i.exec(text) ?? /^()([^/?#\\]*)/.exec(text);
-  const scheme = match?.[1] ?? "";
-  const authority = match?.[2] ?? "";
-  const host = authority.slice(authority.lastIndexOf("@") + 1);
-  if (!host) return "";
-  return scheme ? `${scheme.toLowerCase()}://${host}` : host;
+/** Largest trigger_inputs decompressed for parsing. */
+const TRIGGER_INPUTS_MAX = 1 << 20;
+
+/**
+ * The table and condition of a flow trigger from its trigger_inputs: JSON, possibly gzipped and
+ * base64-encoded, either an object or a list of `{name, value}` inputs. The condition is whole,
+ * its credentials masked (OD-17). Provisional: the stored format is unverified (analysis/07 §1;
+ * verify with B-219); anything else gives empty values.
+ */
+export function triggerTarget(inputs: string): { table: string; condition: string } {
+  const none = { table: "", condition: "" };
+  let text = inputs.trim();
+  if (!text) return none;
+  try {
+    if (text.startsWith("H4sI")) text = gunzipSync(Buffer.from(text, "base64"), { maxOutputLength: TRIGGER_INPUTS_MAX }).toString("utf8");
+    const parsed: unknown = JSON.parse(text);
+    const valueOf = (value: unknown): string => {
+      if (typeof value === "string") return value;
+      if (typeof value === "object" && value !== null && "value" in value) return valueOf((value as { value: unknown }).value);
+      return "";
+    };
+    const input = (name: string): string => {
+      if (Array.isArray(parsed)) {
+        const entry: unknown = parsed.find((item: unknown) => typeof item === "object" && item !== null && (item as { name?: unknown }).name === name);
+        return entry === undefined ? "" : valueOf(entry);
+      }
+      return typeof parsed === "object" && parsed !== null ? valueOf((parsed as Record<string, unknown>)[name]) : "";
+    };
+    return { table: input("table"), condition: maskText(input("condition")) };
+  } catch {
+    return none;
+  }
 }
 
-/** At most `max` characters (code points), with TRUNCATED appended when cut. */
-export function truncate(value: string, max: number): string {
-  if (value.length <= max) return value;
-  const chars = Array.from(value);
-  return chars.length <= max ? value : `${chars.slice(0, max).join("")}${TRUNCATED}`;
+/** One stored value under its column rule. */
+function storedValue(rule: ColumnRule, value: string): string {
+  if (rule === "text") return maskText(value);
+  if (rule === "url") return maskUrl(value);
+  const { table, condition } = triggerTarget(value);
+  return table || condition ? JSON.stringify({ table, condition }) : "";
 }
 
-/** The spec's redaction rules applied to one page of rows (a copy; rows without rules pass as they are). */
+/** The spec's column rules applied to one page of rows (a copy; rows without rules pass as they are). */
 export function redactRows(spec: DatasetSpec, rows: string[][]): string[][] {
   const rules = Object.entries(spec.redact ?? {})
     .map(([field, rule]) => [spec.fields.indexOf(field), rule] as const)
@@ -293,10 +319,7 @@ export function redactRows(spec: DatasetSpec, rows: string[][]): string[][] {
   if (!rules.length) return rows;
   return rows.map((row) => {
     const out = [...row];
-    for (const [index, rule] of rules) {
-      const value = out[index] ?? "";
-      out[index] = rule === "host" ? urlHost(value) : truncate(value, rule);
-    }
+    for (const [index, rule] of rules) out[index] = storedValue(rule, out[index] ?? "");
     return out;
   });
 }

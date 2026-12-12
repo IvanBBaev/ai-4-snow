@@ -513,7 +513,9 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   and the capped marker on a large result go to B-219.
 - **Source:** B-613; SAN-18, SAN-20, reviews/07 §3.3, §4.5, §5.3, §12 Q5/Q8/Q13, R-19, R-22.
 ### B-607 — Script include, flow and integration page ids and content
-- **Status:** in effect; methods, callers, REST handlers and flow steps are pending OD-10
+- **Status:** in effect; the host-only endpoints and the whole-condition mask are superseded by
+  the OD-17 follow-up; methods, callers, REST handlers and flow steps wait for the code that the
+  iteration-1 decision panel decides to fetch (OD-17)
 - **Decision:** the page id is the path below `pages/` without `.md`, as for table pages (the
   §3.6 example `script-include/…` is not used): `script-includes/<scope>/<stem>`,
   `flows/<scope>/<stem>`, `integrations/index`, `integrations/{inbound|outbound}--<stem>`. The
@@ -670,6 +672,34 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   OD-16 allows is left to the iteration-1 decision panel.
 - **Reason:** OD-16: stale data leads to wrong code, but age alone does not mean it is wrong.
 - **Source:** OD-16; supersedes the `age` reason of B-312 and KB-STALE at 30 days in R-23.
+### OD-17 follow-up — Whole conditions and endpoints, secrets masked before storage
+- **Status:** in effect; which code bodies (script fields) are fetched by default awaits the
+  iteration-1 decision panel (OD-17): until then no dataset reads a script body
+- **Decision:** discover stores conditions, qualifiers, join clauses (`reference_qual`,
+  `reference_qual_condition`, `filter_condition`, `condition`, `where_clause`) and outbound REST
+  endpoints (`rest_endpoint`) whole: no 500-character cut, no scheme-and-host reduction. Each
+  column has a rule applied to every row as it arrives, before staging, raw rows or datasets
+  (`DatasetSpec.redact`): `text` masks credentials in place with the log-line patterns of B-216
+  (PEM, bearer, basic, JWT, and `password=…` pairs, which B-216 applies to logs only);
+  `url` also masks the user info and the values of query and fragment parameters whose names
+  are secret field names or `key`, `sig`, `signature`, `auth`, `authorization`, `credential(s)`;
+  `trigger` keeps only a flow trigger's table and masked condition, as compact JSON, instead of
+  the raw `trigger_inputs` (its 20,000-character cap is gone). A mask reads `[REDACTED:secret]`.
+  `rest_messages.tsv` and `rest_functions.tsv` name the column `endpoint` (pages read
+  `endpoint_host` from older builds). Flow and integration pages and `kb field` mask again at
+  render time (a build from before OD-17 holds unmasked values) and show the values whole within
+  the page budget: flow conditions share 3,000 code points per page, endpoints are capped at
+  500, and a cut value ends in `…` with the `kb grep` that prints it whole (templates `flow@2`,
+  `integration@2`). Table pages keep their §8.4 caps; `kb field` and `kb table --all` show a
+  qualifier whole. No dataset reads a secret-named, `password2` or encrypted field, and no
+  discovery script calls `getDecryptedValue` (test/dataset-allowlist.test.js).
+- **Reason:** OD-17: truncated conditions and missing endpoints make agents write wrong code or
+  probe the instance again; masking at storage keeps the secrets out of every later reader
+  (`kb grep`, pages, raw rows). The new rules change the spec hash of the datasets that have
+  them, so the next `discover --incremental` reads those in full once and no truncated or
+  unmasked row survives.
+- **Source:** OD-17; supersedes the B-606 storage rules (analysis/01 §4 rules 3 and 5) and the
+  B-607 render rules for endpoints and conditions; B-216.
 
 ---
 

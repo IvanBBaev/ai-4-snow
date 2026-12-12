@@ -1,14 +1,12 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript } from "../build/knowledge/extract.js";
 import { escapeTsv, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
 import { ancestry, loadKnowledge, search, tableView } from "../build/knowledge/view.js";
 
 beforeEach(() => {
-  process.env.AI4SNOW_HOME = mkdtempSync(path.join(tmpdir(), "ai4snow-kb-"));
+  process.env.AI4SNOW_HOME = tempDir("ai4snow-kb-");
 });
 
 const extracted = {

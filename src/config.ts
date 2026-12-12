@@ -21,14 +21,30 @@ export interface InstanceProfile {
 
 export class ConfigError extends Error {}
 
-const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+/** Environment variables; defaults to process.env so the CLI can inject its own. */
+export type Env = Record<string, string | undefined>;
 
-export function configHome(): string {
-  return process.env.AI4SNOW_HOME ?? path.join(homedir(), ".config", "ai-4-snow");
+export interface InstanceSummary {
+  name: string;
+  host: string;
+  user: string;
+  protected: boolean;
+  ready: boolean;
+  default: boolean;
 }
 
-export function instancesDir(): string {
-  return path.join(configHome(), "instances");
+const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+
+export function configHome(env: Env = process.env): string {
+  return env.AI4SNOW_HOME ?? path.join(homedir(), ".config", "ai-4-snow");
+}
+
+export function instancesDir(env: Env = process.env): string {
+  return path.join(configHome(env), "instances");
+}
+
+function protectedFlag(values: Record<string, string>): boolean {
+  return /^(1|true|yes)$/i.test(values.SN_PROTECTED ?? "");
 }
 
 export function parseEnvFile(text: string): Record<string, string> {
@@ -63,8 +79,8 @@ function assertName(name: string): void {
   }
 }
 
-export function listInstanceNames(): string[] {
-  const dir = instancesDir();
+export function listInstanceNames(env: Env = process.env): string[] {
+  const dir = instancesDir(env);
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((file) => file.endsWith(".env"))
@@ -73,28 +89,28 @@ export function listInstanceNames(): string[] {
     .sort();
 }
 
-export function defaultInstanceName(): string | undefined {
-  const fromEnv = process.env.AI4SNOW_INSTANCE?.trim();
+export function defaultInstanceName(env: Env = process.env): string | undefined {
+  const fromEnv = env.AI4SNOW_INSTANCE?.trim();
   if (fromEnv) return fromEnv;
-  const file = path.join(configHome(), "default");
+  const file = path.join(configHome(env), "default");
   if (!existsSync(file)) return undefined;
   return readFileSync(file, "utf8").trim() || undefined;
 }
 
-export function setDefaultInstance(name: string): void {
+export function setDefaultInstance(name: string, env: Env = process.env): void {
   assertName(name);
-  if (!existsSync(path.join(instancesDir(), `${name}.env`))) {
-    throw new ConfigError(`No instance "${name}" in ${instancesDir()}`);
+  if (!existsSync(path.join(instancesDir(env), `${name}.env`))) {
+    throw new ConfigError(`No instance "${name}" in ${instancesDir(env)}`);
   }
-  mkdirSync(configHome(), { recursive: true });
-  writeFileSync(path.join(configHome(), "default"), `${name}\n`);
+  mkdirSync(configHome(env), { recursive: true });
+  writeFileSync(path.join(configHome(env), "default"), `${name}\n`);
 }
 
 /** Resolves the instance to use: the explicit name, else the default. Never guesses. */
-export function resolveInstanceName(explicit: string | undefined): string {
-  const name = explicit ?? defaultInstanceName();
+export function resolveInstanceName(explicit: string | undefined, env: Env = process.env): string {
+  const name = explicit ?? defaultInstanceName(env);
   if (name) return name;
-  const known = listInstanceNames();
+  const known = listInstanceNames(env);
   throw new ConfigError(
     known.length
       ? `No instance selected. Pass -i <name> or set a default. Known: ${known.join(", ")}`
@@ -102,11 +118,11 @@ export function resolveInstanceName(explicit: string | undefined): string {
   );
 }
 
-export function loadInstance(name: string): InstanceProfile {
+export function loadInstance(name: string, env: Env = process.env): InstanceProfile {
   assertName(name);
-  const file = path.join(instancesDir(), `${name}.env`);
+  const file = path.join(instancesDir(env), `${name}.env`);
   if (!existsSync(file)) {
-    const known = listInstanceNames();
+    const known = listInstanceNames(env);
     throw new ConfigError(
       `Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""),
     );
@@ -119,18 +135,40 @@ export function loadInstance(name: string): InstanceProfile {
     baseUrl: normalizeBaseUrl(values.SN_INSTANCE ?? ""),
     user: values.SN_USER ?? "",
     password: values.SN_PASSWORD ?? "",
-    protected: /^(1|true|yes)$/i.test(values.SN_PROTECTED ?? ""),
+    protected: protectedFlag(values),
     file,
   };
 }
 
+/** Every configured instance without its secrets; an unparsable host is shown as written. */
+export function describeInstances(env: Env = process.env): InstanceSummary[] {
+  const fallback = defaultInstanceName(env);
+  return listInstanceNames(env).map((name) => {
+    const values = parseEnvFile(readFileSync(path.join(instancesDir(env), `${name}.env`), "utf8"));
+    let host = values.SN_INSTANCE ?? "";
+    try {
+      host = new URL(normalizeBaseUrl(host)).host;
+    } catch {
+      /* keep the raw value */
+    }
+    return {
+      name,
+      host,
+      user: values.SN_USER ?? "",
+      protected: protectedFlag(values),
+      ready: Boolean(values.SN_INSTANCE && values.SN_USER && values.SN_PASSWORD),
+      default: name === fallback,
+    };
+  });
+}
+
 /** Writes a new instance file (mode 0600) with an empty password for the owner to fill in. */
-export function addInstance(name: string, host: string, user: string, isProtected: boolean): string {
+export function addInstance(name: string, host: string, user: string, isProtected: boolean, env: Env = process.env): string {
   assertName(name);
   const baseUrl = normalizeBaseUrl(host);
-  const file = path.join(instancesDir(), `${name}.env`);
+  const file = path.join(instancesDir(env), `${name}.env`);
   if (existsSync(file)) throw new ConfigError(`${file} already exists`);
-  mkdirSync(instancesDir(), { recursive: true, mode: 0o700 });
+  mkdirSync(instancesDir(env), { recursive: true, mode: 0o700 });
   const body =
     `SN_INSTANCE=${new URL(baseUrl).host}\n` +
     `SN_USER=${user}\n` +

@@ -23,12 +23,12 @@ export interface KnowledgeMeta {
   warnings: string[];
 }
 
-export function knowledgeDir(instance: string): string {
-  return path.join(configHome(), "knowledge", instance);
+export function knowledgeDir(instance: string, home: string = configHome()): string {
+  return path.join(home, "knowledge", instance);
 }
 
-export function readMeta(instance: string): KnowledgeMeta | undefined {
-  const file = path.join(knowledgeDir(instance), "meta.json");
+export function readMeta(instance: string, home?: string): KnowledgeMeta | undefined {
+  const file = path.join(knowledgeDir(instance, home), "meta.json");
   if (!existsSync(file)) return undefined;
   try {
     const meta = JSON.parse(readFileSync(file, "utf8")) as KnowledgeMeta;
@@ -52,8 +52,8 @@ export function toTsv(header: string[], rows: string[][]): string {
 
 export type Row = Record<string, string>;
 
-export function readTsv(instance: string, file: string): Row[] {
-  const full = path.join(knowledgeDir(instance), `${file}.tsv`);
+export function readTsv(instance: string, file: string, home?: string): Row[] {
+  const full = path.join(knowledgeDir(instance, home), `${file}.tsv`);
   if (!existsSync(full)) return [];
   const lines = readFileSync(full, "utf8").split("\n").filter((line) => line.length > 0);
   const header = (lines.shift() ?? "").split("\t");
@@ -154,7 +154,13 @@ ${meta.warnings.length ? `\nWarnings:\n${meta.warnings.map((w) => `- ${w}`).join
 }
 
 /** Writes the knowledge base atomically (new folder, then swap). */
-export function writeKnowledge(instance: string, host: string, extracted: Extracted, durationMs: number): KnowledgeMeta {
+export function writeKnowledge(
+  instance: string,
+  host: string,
+  extracted: Extracted,
+  durationMs: number,
+  home?: string,
+): KnowledgeMeta {
   const files = buildFiles(extracted);
   const counts: Record<string, number> = {};
   for (const [name, body] of Object.entries(files)) counts[name] = Math.max(0, body.split("\n").length - 2);
@@ -168,7 +174,7 @@ export function writeKnowledge(instance: string, host: string, extracted: Extrac
     counts,
     warnings: extracted.warnings,
   };
-  const dir = knowledgeDir(instance);
+  const dir = knowledgeDir(instance, home);
   const staging = `${dir}.staging-${process.pid}`;
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true, mode: 0o700 });

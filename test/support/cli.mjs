@@ -1,0 +1,45 @@
+// Runs the CLI in-process through main() with captured output, an isolated config
+// folder and injected fetch/stdin/clock.
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { main } from "../../build/cli.js";
+import { tempDir } from "./tmp.mjs";
+
+export const FIXED_NOW = Date.parse("2026-01-02T03:04:05.000Z");
+
+/** A fresh env whose AI4SNOW_HOME is an empty temp folder. Never the user's real config. */
+export function testEnv(extra = {}) {
+  return { AI4SNOW_HOME: tempDir("ai4snow-cli-"), ...extra };
+}
+
+/** Writes a complete instance file into env.AI4SNOW_HOME. */
+export function writeInstance(env, name, { host = `${name}1.service-now.com`, user = "admin", password = "pw", protected: isProtected = false } = {}) {
+  const dir = path.join(env.AI4SNOW_HOME, "instances");
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.env`);
+  writeFileSync(file, `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n`);
+  return file;
+}
+
+export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform } = {}) {
+  let stdout = "";
+  let stderr = "";
+  const io = {
+    stdout: { write: (chunk) => ((stdout += chunk), true) },
+    stderr: { write: (chunk) => ((stderr += chunk), true) },
+    stdin: Readable.from(stdin === "" ? [] : [Buffer.from(stdin)]),
+    stdinIsTTY,
+    stdoutIsTTY: false,
+    stderrIsTTY: false,
+  };
+  const deps = { fetchImpl: fetchImpl ?? ((...args) => fetch(...args)), now, env, platform };
+  const exit = await main(argv, io, deps);
+  let json;
+  try {
+    json = JSON.parse(stdout);
+  } catch {
+    json = undefined;
+  }
+  return { exit, stdout, stderr, json, env };
+}

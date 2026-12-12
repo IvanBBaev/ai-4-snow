@@ -1,8 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { statSync, writeFileSync } from "node:fs";
+import { tempDir } from "./support/tmp.mjs";
 import {
   addInstance,
   ConfigError,
@@ -15,7 +14,7 @@ import {
 } from "../build/config.js";
 
 beforeEach(() => {
-  process.env.AI4SNOW_HOME = mkdtempSync(path.join(tmpdir(), "ai4snow-"));
+  process.env.AI4SNOW_HOME = tempDir("ai4snow-");
   delete process.env.AI4SNOW_INSTANCE;
 });
 

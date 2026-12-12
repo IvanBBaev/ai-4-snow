@@ -6,7 +6,7 @@
   "author": "Ivan Baev <ivanbbaev@gmail.com>",
   "type": "module",
   "bin": {
-    "ai-4-snow": "./build/cli.js"
+    "ai-4-snow": "./build/bin.js"
   },
   "files": [
     "build",
@@ -18,7 +18,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm run build && node --test \"test/**/*.test.js\"",
+    "test": "npm run build && node --import ./test/support/no-network.mjs --test \"test/**/*.test.js\"",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {

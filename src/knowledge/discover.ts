@@ -12,11 +12,15 @@ export type DiscoverResult =
 
 const DISCOVER_TIMEOUT_MS = 30 * 60_000;
 
-export async function discover(
-  profile: InstanceProfile,
-  progress: (line: string) => void = () => undefined,
-  fetchImpl?: FetchLike,
-): Promise<DiscoverResult> {
+export interface DiscoverOptions {
+  progress?: (line: string) => void;
+  fetchImpl?: FetchLike;
+  /** Config folder; defaults to configHome(). */
+  home?: string;
+}
+
+export async function discover(profile: InstanceProfile, options: DiscoverOptions = {}): Promise<DiscoverResult> {
+  const { progress = () => undefined, fetchImpl, home } = options;
   const started = Date.now();
   const outcome = await withExecutor(profile, { timeoutMs: DISCOVER_TIMEOUT_MS, ...(fetchImpl ? { fetchImpl } : {}) }, async (executor) => {
     try {
@@ -29,6 +33,6 @@ export async function discover(
   if (!outcome.ok) return { ok: false, failure: outcome.failure, message: outcome.message };
   if ("error" in outcome.value) return { ok: false, failure: "extract", message: outcome.value.error ?? "" };
   const host = new URL(profile.baseUrl).host;
-  const meta = writeKnowledge(profile.name, host, outcome.value.extracted, Date.now() - started);
-  return { ok: true, dir: knowledgeDir(profile.name), meta };
+  const meta = writeKnowledge(profile.name, host, outcome.value.extracted, Date.now() - started, home);
+  return { ok: true, dir: knowledgeDir(profile.name, home), meta };
 }

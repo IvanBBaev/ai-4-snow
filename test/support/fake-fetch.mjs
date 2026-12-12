@@ -1,0 +1,47 @@
+// A scripted fake instance. Answers are keyed by "METHOD page" (e.g. "POST login.do").
+// An answer is { status, body, headers }, a function (call) => answer, or an array
+// consumed one answer per request. Any other request is recorded in `unexpected`
+// and throws, so a test can assert the exact request log.
+
+import { RESULT_MARKER } from "../../build/protocol.js";
+
+export const LOGIN_OK = { status: 302, body: "", headers: { "set-cookie": "JSESSIONID=abc; Path=/; HttpOnly", location: "welcome.do" } };
+export const FORM =
+  '<form><textarea name="script"></textarea><input type="hidden" name="sysparm_ck" value="tok123">' +
+  '<input type="checkbox" name="record_for_rollback"></form>';
+
+/** The answer of sys.scripts.do to a script that returned `value` after printing `logs`. */
+export function scriptResult(value, logs = []) {
+  const lines = [...logs, `${RESULT_MARKER}${JSON.stringify(value)}`].map((line) => `*** Script: ${escapeHtml(line)}<BR/>`);
+  return { body: `Script completed in scope global: script<PRE>${lines.join("")}</PRE>` };
+}
+
+function escapeHtml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** Login, form, one script POST answered with `post`, logout. */
+export function scriptsBackground(post, extra = {}) {
+  return { "POST login.do": LOGIN_OK, "GET sys.scripts.do": { body: FORM }, "POST sys.scripts.do": post, "GET logout.do": { body: "" }, ...extra };
+}
+
+export function fakeFetch(answers) {
+  const calls = [];
+  const unexpected = [];
+  async function fetchImpl(url, init = {}) {
+    const method = init.method ?? "GET";
+    const page = new URL(url).pathname.slice(1);
+    const key = `${method} ${page}`;
+    const call = { key, method, page, cookie: init.headers?.Cookie, body: init.body ? new URLSearchParams(init.body) : undefined, signal: init.signal };
+    calls.push(call);
+    let answer = answers[key];
+    if (Array.isArray(answer)) answer = answer.shift();
+    if (typeof answer === "function") answer = await answer(call);
+    if (!answer) {
+      unexpected.push(key);
+      throw new Error(`unexpected request: ${key}`);
+    }
+    return new Response(answer.body ?? "", { status: answer.status ?? 200, headers: new Headers(answer.headers ?? {}) });
+  }
+  return { fetchImpl, calls, unexpected, log: () => calls.map((c) => c.key) };
+}

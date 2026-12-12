@@ -26,8 +26,9 @@ function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
   return map;
 }
 
-export function loadKnowledge(instance: string): Knowledge {
-  const tables = new Map(readTsv(instance, "tables").map((row) => [row.name ?? "", row]));
+export function loadKnowledge(instance: string, home?: string): Knowledge {
+  const read = (file: string): Row[] => readTsv(instance, file, home);
+  const tables = new Map(read("tables").map((row) => [row.name ?? "", row]));
   const children = new Map<string, string[]>();
   for (const row of tables.values()) {
     if (!row.parent) continue;
@@ -37,14 +38,14 @@ export function loadKnowledge(instance: string): Knowledge {
   }
   return {
     tables,
-    fieldsByTable: groupBy(readTsv(instance, "fields"), (row) => row.table ?? ""),
-    choices: groupBy(readTsv(instance, "choices"), (row) => `${row.table}.${row.field}`),
-    relations: readTsv(instance, "relations"),
+    fieldsByTable: groupBy(read("fields"), (row) => row.table ?? ""),
+    choices: groupBy(read("choices"), (row) => `${row.table}.${row.field}`),
+    relations: read("relations"),
     children,
     code: {
-      business_rules: readTsv(instance, "business_rules"),
-      client_scripts: readTsv(instance, "client_scripts"),
-      ui_actions: readTsv(instance, "ui_actions"),
+      business_rules: read("business_rules"),
+      client_scripts: read("client_scripts"),
+      ui_actions: read("ui_actions"),
     },
   };
 }

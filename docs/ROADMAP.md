@@ -72,7 +72,7 @@ How the table works:
 | B-006 | Diagnosable network errors | W0 | B-005 | done 89e45b9 | [spec](BACKLOG.md#b-006--diagnosable-network-errors) |
 | B-007 | Session cleanup: logout deadlines, signals, server-side cancel | W0 | B-005 | todo | [spec](BACKLOG.md#b-007--session-cleanup-logout-deadlines-signals-server-side-cancel) |
 | B-008 | Script input: stdin, encodings, CRLF, size cap | W0 | B-002 | done 7ed8cd9 | [spec](BACKLOG.md#b-008--script-input-stdin-encodings-crlf-size-cap) |
-| B-009 | `--version`, per-command options and help | W0 | B-001 | todo | [spec](BACKLOG.md#b-009----version-per-command-options-and-help) |
+| B-009 | `--version`, per-command options and help | W0 | B-001 | done c6a87e3 | [spec](BACKLOG.md#b-009----version-per-command-options-and-help) |
 | B-010 | No implicit discovery in `run` and `probe` | W0 | B-003 | done 8b8cb7c | [spec](BACKLOG.md#b-010--no-implicit-discovery-in-run-and-probe) |
 | B-011 | Protected gating: fail-closed, protected by default, steer to the human | W0 | B-003 | done 2350a22 | [spec](BACKLOG.md#b-011--protected-gating-fail-closed-protected-by-default-steer-to-the-human) |
 | B-012 | Input validation: hosts and instance names | W0 | — | done cf945e9 | [spec](BACKLOG.md#b-012--input-validation-hosts-and-instance-names) |

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { EXIT } from "../../build/errors.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { CLOSED_STDOUT, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -157,8 +157,10 @@ test("the real bin ignores EPIPE and maps escaped errors to 70", async () => {
   assert.equal(code, 0);
 
   const preload = path.join(tempDir("ai4snow-preload-"), "boom.mjs");
-  writeFileSync(preload, 'setImmediate(() => { throw new Error("escaped"); });\n');
-  const crashed = spawnSync(process.execPath, ["--import", preload, bin, "instances"], { env, encoding: "utf8" });
+  // Fires after main() has finished (the pending timer keeps the process alive), so the
+  // handlers in bin.ts are installed whatever the module-loading timing.
+  writeFileSync(preload, 'setTimeout(() => { throw new Error("escaped"); }, 500);\n');
+  const crashed = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, bin, "instances"], { env, encoding: "utf8" });
   assert.equal(crashed.status, 70);
   assert.deepEqual(JSON.parse(crashed.stdout.trim().split("\n").at(-1)), { v: 1, command: "cli", ok: false, failure: "internal", message: "escaped" });
 });

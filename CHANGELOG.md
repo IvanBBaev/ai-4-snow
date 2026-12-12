@@ -44,6 +44,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - Snapshot datasets v2: reference qualifiers and `document_id` fields, more code metadata
   (no script bodies), flow triggers, REST resources and messages (hosts only), database views
   and remote-table markers; `kb table` shows a view's joined tables (B-606).
+- Script include, flow and integration pages through `kb page`:
+  `script-includes/<scope>/<name>--<sys_id12>`, `flows/<scope>/<name>--<sys_id12>`,
+  `integrations/index` and `integrations/{inbound|outbound}--<name>--<sys_id12>` (or a full
+  sys_id), rendered lazily into the page cache; outbound endpoints show scheme and host only,
+  flow triggers name their table and condition, and secret-looking conditions are masked (B-607).
 - Development: CI matrix on Linux, macOS and Windows (B-101), pack smoke in every supported shell
   (B-103), replay fixtures with a sanitizer and a guard (B-109), static and contract guards
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark

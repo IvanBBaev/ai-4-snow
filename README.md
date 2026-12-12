@@ -485,6 +485,7 @@ ai-4-snow kb table x_app_ticket -i dev --part fields   # a part the card names (
                                           # refs-in, children, logic; refs-in-2 for its second file)
 ai-4-snow kb table x_app_ticket -i dev --all           # every field's detail and the full lists at once
 ai-4-snow kb page tables/x_app_ticket.fields -i dev    # one page by its id (tables/<table>[.<part>[-<n>]])
+ai-4-snow kb page integrations/index -i dev            # inbound REST APIs and outbound REST messages
 ai-4-snow kb path -i dev                  # JSON: root, current build and pages folders (absolute)
 ai-4-snow kb pages build -i dev [--all]   # render the custom tables' pages (x_*, u_*) ahead; --all: every table
 ai-4-snow kb field incident.state -i dev  # one field: owner, type, choices, references
@@ -513,6 +514,19 @@ renders a set ahead of time and reports how many tables it rendered or found cac
 the 4k-token cap of a table page (a table with about a thousand own fields) is never cached:
 `kb table` still shows it, and `kb pages build` counts it as `oversized`. `kb path` names the
 folders; read pages through `kb table` / `kb page`, which put the current staleness in the tag.
+
+`kb page` also renders a page per script include, flow and integration, cached the same way:
+`script-includes/<scope>/<name>--<sys_id12>` (how to call it: `new …()` per scope, `GlideAjax`
+when client callable), `flows/<scope>/<name>--<sys_id12>` (type, status, run-as and each
+trigger's table and condition, parsed from the trigger inputs), `integrations/index` (the
+inventory, custom applications first, with page ids), `integrations/inbound--<name>--<sys_id12>`
+(a scripted REST API and its resources: method, path, authentication and ACL flags) and
+`integrations/outbound--<name>--<sys_id12>` (a REST message and its functions). Outbound
+endpoints show scheme and host only, never a path or query; conditions that look like they hold
+a secret are masked. A full sys_id may replace `<name>--<sys_id12>` (find it with `kb grep
+"<name>" --in script_includes`, `flows`, `rest_apis` or `rest_messages`). The knowledge holds no
+script bodies, so methods, callers, REST handlers and flow steps are not on these pages. Long
+lists end with `+N more` and the `kb grep` that lists the rest.
 
 The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
 agents (tagged hits, one instance only, works without an external grep), and `kb status`

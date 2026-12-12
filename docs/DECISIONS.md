@@ -511,6 +511,26 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   behaviour is unverified: the probe's compile outcome, `isValid()`/`isValidField()` in global
   and the capped marker on a large result go to B-219.
 - **Source:** B-613; SAN-18, SAN-20, reviews/07 §3.3, §4.5, §5.3, §12 Q5/Q8/Q13, R-19, R-22.
+### B-607 — Script include, flow and integration page ids and content
+- **Status:** in effect; methods, callers, REST handlers and flow steps are pending OD-10
+- **Decision:** the page id is the path below `pages/` without `.md`, as for table pages (the
+  §3.6 example `script-include/…` is not used): `script-includes/<scope>/<stem>`,
+  `flows/<scope>/<stem>`, `integrations/index`, `integrations/{inbound|outbound}--<stem>`. The
+  stem is N3 `<slug>--<sys_id12>` (full sys_id for every object in a clash); the slug is capped
+  so the path stays within N7 (120 chars), and a scope folder is the scope name (N2, `global`
+  when empty) up to 40 chars, else its slug with a hash. `kb page` also accepts the full sys_id
+  or another slug in place of the stem and serves the canonical page. Objects without a valid
+  sys_id get no page. The pages are lazy only: `kb pages build` keeps rendering table pages (the
+  §7.2 core set does not list them). The pages render metadata only and say that methods,
+  callers, REST handlers and flow steps are not in the knowledge; outbound hosts go through the
+  scheme+host reduction again at render time, and conditions that match the secret patterns of
+  the run redaction are shown as `‹masked: possible secret›` (§8.2). The integration index lists
+  `x_` scopes first and ends lists that exceed the §3.2 budget with `+N more` and a `kb grep`.
+- **Reason:** one id rule for every page keeps the cache and `kb page` uniform; agents find an
+  object's sys_id with `kb grep`, so accepting it avoids computing a slug. Whether script bodies
+  are stored (and so whether pages can list methods and callers) is OD-10.
+- **Source:** B-607; KNW-16, reviews/08 §2.4, §3.2, §3.6–§3.8, §8.2, analysis/01 §4 rule 3,
+  analysis/07 §1.
 
 ---
 

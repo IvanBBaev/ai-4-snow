@@ -40,6 +40,8 @@ import { find } from "./knowledge/find.js";
 import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { instanceTag, pageContext, pagesDir } from "./knowledge/pages/core.js";
 import { buildPages, PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePageRef, type PageSource } from "./knowledge/pages/cache.js";
+import { serveObjectPage } from "./knowledge/pages/object-cache.js";
+import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objects.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
@@ -250,7 +252,8 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
                                      The table card: every field, choices, references,
                                      code; --part reads a part the card names
   ai-4-snow kb page <page_id> [-i name]
-                                     One page by its id, e.g. tables/incident.fields
+                                     One page by its id, e.g. tables/incident.fields,
+                                     integrations/index (script includes, flows: README)
   ai-4-snow kb pages build [-i name] [--all]
                                      Render and cache the custom tables' pages (--all: all)
   ai-4-snow kb find "<words>" [-i name]
@@ -1326,8 +1329,16 @@ const COMMANDS: readonly Command[] = [
         return EXIT.ok;
       }
       if (sub === "page") {
+        const object = parseObjectPageId(arg);
+        if (object) {
+          if (wanted) throw new UsageError(`page "${object.id}" has no parts`);
+          const served = serveObjectPage(pageSource, object);
+          if (!served.found) throw new KnowledgeError(`page "${object.id}" not found in the knowledge of "${name}"`, `ai-4-snow kb grep "<name>" --in ${served.dataset} -i ${name}, then kb page with its sys_id`);
+          write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(served.body))}`);
+          return EXIT.ok;
+        }
         const given = parsePageId(arg);
-        if (!given) throw new UsageError(`"${arg}" is not a page id; page ids are ${PAGE_ID_FORMS}`, `ai-4-snow kb find "<words>" -i ${name}`);
+        if (!given) throw new UsageError(`"${arg}" is not a page id; page ids are ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`, `ai-4-snow kb find "<words>" -i ${name}`);
         if (wanted && given.part) throw new UsageError("name the part either in the page id or with --part, not both");
         const ref = wanted ? parsePageId(`${given.id}.${ctx.values.part}`) : given;
         if (!ref) throw new UsageError(`"${arg}" with --part ${ctx.values.part} is not a page id; page ids are ${PAGE_ID_FORMS}`);

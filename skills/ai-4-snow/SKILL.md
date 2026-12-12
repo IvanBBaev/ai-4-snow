@@ -53,23 +53,23 @@ Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
 
 Look things up cheapest first; every `kb` command prints Markdown:
 - `ai-4-snow kb find "<words>" -i <name> [--kind table|field]`: ranked tables and fields for
-  the words (any order); then `kb table` on the top hit.
+  the words (any order); then `kb table` on the top hit (`kb field <table>.<field>`: one field).
 - `ai-4-snow kb table <table> -i <name>`: the table card: every field as
   `name[:type][→ref][[n]][*][!][^][~][(o)]` (legend on the card; `(o)`: a dictionary override
   applies, its effective values under "Overrides": use them, not the base field's), choice
   values, tables that reference it, business rules / client scripts / UI actions on it; for a
   database view, its joined tables (fields are `<prefix>_<field>`). Long lists are in parts the
   card names: read one with `--part <part>` (e.g. `--part fields`, `--part refs-in-2`).
-- `ai-4-snow kb field <table>.<field> -i <name>`: one field: type, choices, owner, overrides.
+- `kb page integrations/index`: REST APIs and messages; `kb page script-includes/<scope>/<sys_id>`
+  or `flows/<scope>/<sys_id>` (sys_id from `kb grep`): how to call it, its triggers. No code bodies.
 - Last resort: `ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices]`, every hit tagged
   with the instance. Never grep or open the knowledge folders yourself (they hold several
   instances) and never read `datasets/*.tsv` with a file tool.
 
 Every `kb` output starts with a tag line:
 `[ai4snow] instance=<key> host=<host> build=<build> release=<release> stale=<no|reason>`.
-- It must name the instance of your `-i`. If it says `source=default`, you forgot `-i`: stop
-  and ask the user which instance. After switching instance, look tables up again; never reuse
-  field lists from another instance.
+- It must name the instance of your `-i`. `source=default` means you forgot `-i`: stop and ask
+  the user which one. After switching instance, look up again; never reuse another's field lists.
 - Pass `build=` to `run --kb`. A build of another instance exits 64 and nothing is sent.
 - `stale=build`, `schema` or `age` (`kb.stale: {reason, detail}` in `run` and `kb status`):
   names may be outdated. Confirm critical fields live (`gr.isValidField('<f>')`) and tell the

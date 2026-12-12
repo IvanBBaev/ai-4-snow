@@ -1,0 +1,154 @@
+// Script include, flow and integration pages (src/knowledge/pages/{si,flow,integration,objects,
+// object-cache}.ts, reviews/08 §3.6–§3.8, KNW-16): N3 paths, §3.2 budgets, outbound hosts only,
+// flow triggers from trigger_inputs, served lazily through `kb page` and cached.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { estimateTokens, readManifest, TOKEN_BUDGETS } from "../build/knowledge/pages/core.js";
+import { objectPageId, objectStems, parseObjectPageId } from "../build/knowledge/pages/objects.js";
+import { writeKnowledge } from "../build/knowledge/store.js";
+import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
+import { knowledgeFixture } from "./support/knowledge.mjs";
+
+const NAME = "acme-dev";
+const HOST = "acme-dev.service-now.com";
+const id = (n) => n.toString(16).padStart(32, "a");
+const SI = id(1);
+const FLOW = id(2);
+const API = id(3);
+const MSG = id(4);
+
+function setup(extra = {}) {
+  const env = testEnv();
+  writeInstance(env, NAME, { host: HOST });
+  const base = knowledgeFixture(NAME);
+  const datasets = {
+    ...base.datasets,
+    script_includes: [
+      [SI, "x_acme_wo.OrderService", "true", "true", "public", "s_wo", "OrderService", "2026-11-30 10:00:00"],
+      [id(11), "global.LegacyUtil", "true", "false", "package_private", "global", "LegacyUtil", "2026-01-01 00:00:00"],
+    ],
+    flows: [[FLOW, "Create Work Order", "flow", "published", "1", "s_wo", "system", "2026-11-30 10:00:00"]],
+    flow_triggers: [
+      [id(21), FLOW, "record_create", id(22), gzipSync(JSON.stringify({ table: "x_acme_wo_order", condition: "priority<=2" })).toString("base64")],
+      [id(23), FLOW, "record_update", id(24), JSON.stringify([{ name: "table", value: "x_acme_wo_order" }, { name: "condition", value: "u_ref=1^password=Sup3rSecret!" }])],
+    ],
+    rest_apis: [[API, "Orders API", "/api/x_acme_wo/v1", "1", "s_wo"]],
+    rest_resources: [[id(31), API, "Create order", "POST", "/orders", "/api/x_acme_wo/v1/orders", "1", "1", "1", "s_wo", "2026-11-30 10:00:00"]],
+    // Stored as given (the extractor reduces it); the page must still show scheme and host only.
+    rest_messages: [[MSG, "ERP Sync", "https://svc:pw@erp.example.com:8443/v2/orders?token=abc", "basic", "s_wo", "2026-11-30 10:00:00"]],
+    rest_functions: [[id(41), MSG, "post", "POST", "https://erp.example.com/v2/orders?key=1"], [id(42), MSG, "get", "GET", ""]],
+    ...extra,
+  };
+  writeKnowledge(NAME, HOST, { ...base, datasets }, 1, dataDir(env));
+  return env;
+}
+
+const page = (env, ...argv) => runCli(["kb", "page", ...argv, "-i", NAME], { env });
+
+test("page ids: N3 stems with the sys_id prefix, the full sys_id on a clash, and the path budget on long names", () => {
+  const stems = objectStems("script-include", "x_acme_wo", [
+    { name: "Order Service", sysId: SI },
+    { name: "Same", sysId: `${"b".repeat(12)}${"0".repeat(20)}` },
+    { name: "same", sysId: `${"b".repeat(12)}${"1".repeat(20)}` },
+    { name: "no page", sysId: "si_utils" },
+  ]);
+  assert.equal(stems.get(SI), `order-service--${SI.slice(0, 12)}`);
+  assert.equal(stems.get(`${"b".repeat(12)}${"0".repeat(20)}`), `same--${"b".repeat(12)}${"0".repeat(20)}`);
+  assert.equal(stems.size, 3, "an object without a valid sys_id gets no page");
+  const long = objectStems("outbound", "", [{ name: "x".repeat(300), sysId: MSG }]);
+  const longId = objectPageId("outbound", "", long.get(MSG));
+  assert.ok(`${longId}.md`.length <= 120 && longId.split("/").every((s) => s.length <= 97), longId);
+  const scoped = objectPageId("script-include", "x".repeat(40), objectStems("script-include", "x".repeat(40), [{ name: "y".repeat(300), sysId: SI }]).get(SI));
+  assert.ok(`${scoped}.md`.length <= 120, scoped);
+
+  assert.equal(parseObjectPageId(`script-includes/x_acme_wo/${SI}`)?.key, SI);
+  assert.equal(parseObjectPageId("integrations/index.md")?.kind, "integrations");
+  assert.equal(parseObjectPageId(`integrations/outbound--erp--${MSG.slice(0, 12)}`)?.kind, "outbound");
+  for (const bad of ["flows/x_acme_wo/no-sys-id", `flows/../${SI}`, `flows/X_ACME/${SI}`, `integrations/sideways--${SI}`, "tables/incident"]) {
+    assert.equal(parseObjectPageId(bad), undefined, bad);
+  }
+});
+
+test("kb page integrations/index lists inbound APIs and outbound messages with their page ids; outbound pages show hosts only", async () => {
+  const env = setup();
+  const index = await page(env, "integrations/index");
+  assert.equal(index.exit, 0);
+  assert.match(index.stdout, /^\[ai4snow\] instance=acme-dev /);
+  assert.match(index.stdout, /Inbound: 1 scripted REST APIs, 1 resources · Outbound: 1 REST messages, 2 functions/);
+  const inboundId = `integrations/inbound--orders-api--${API.slice(0, 12)}`;
+  const outboundId = `integrations/outbound--erp-sync--${MSG.slice(0, 12)}`;
+  assert.ok(index.stdout.includes(`\`${inboundId}\``) && index.stdout.includes(`\`${outboundId}\``));
+
+  const inbound = await page(env, inboundId);
+  assert.equal(inbound.exit, 0);
+  assert.match(inbound.stdout, /\| POST \| \/orders \| yes \| yes \| yes \| Create order \|/);
+  const outbound = await page(env, outboundId);
+  assert.equal(outbound.exit, 0);
+  assert.match(outbound.stdout, /host https:\/\/erp\.example\.com:8443 · authentication basic/);
+  assert.match(outbound.stdout, /\| post \| POST \| https:\/\/erp\.example\.com \|/);
+  assert.match(outbound.stdout, /\| get \| GET \| \(the message's\) \|/);
+  for (const leak of ["/v2", "token", "key=1", "svc", "pw@"]) assert.ok(!index.stdout.includes(leak) && !outbound.stdout.includes(leak), leak);
+});
+
+test("script include and flow pages: call forms, triggers from trigger_inputs, masked secret conditions, no bodies", async () => {
+  const env = setup();
+  const si = await page(env, `script-includes/x_acme_wo/orderservice--${SI.slice(0, 12)}`);
+  assert.equal(si.exit, 0);
+  assert.match(si.stdout, /# x_acme_wo\.OrderService/);
+  assert.match(si.stdout, /`new OrderService\(\)` from its own scope · `new x_acme_wo\.OrderService\(\)` from global and other scopes/);
+  assert.match(si.stdout, /`new GlideAjax\("x_acme_wo\.OrderService"\)`/);
+  const legacy = await page(env, `script-includes/global/${id(11)}`);
+  assert.match(legacy.stdout, /Call: `new LegacyUtil\(\)` from global\n/, "package_private: not callable from scoped applications");
+
+  const flow = await page(env, `flows/x_acme_wo/create-work-order--${FLOW.slice(0, 12)}`);
+  assert.equal(flow.exit, 0);
+  assert.match(flow.stdout, /# Flow: Create Work Order \(`x_acme_wo`\)/);
+  assert.match(flow.stdout, /- record created on `x_acme_wo_order`, condition: priority&lt;=2/);
+  assert.match(flow.stdout, /- record updated on `x_acme_wo_order`, condition: ‹masked: possible secret›/);
+  assert.ok(!flow.stdout.includes("Sup3rSecret"));
+  assert.match(flow.stdout, /Steps and actions: not in the knowledge/);
+});
+
+test("pages are cached under their canonical id; a sys_id-only id serves the same page; unknown ids fail cleanly", async () => {
+  const env = setup();
+  const canonical = `script-includes/x_acme_wo/orderservice--${SI.slice(0, 12)}`;
+  const first = await page(env, `script-includes/x_acme_wo/${SI}`);
+  assert.equal(first.exit, 0);
+  const pages = (await runCli(["kb", "path", "-i", NAME], { env })).json.pages;
+  assert.deepEqual(Object.keys(readManifest(pages).pages), [canonical]);
+  assert.equal(readManifest(pages).pages[canonical].template, "script-include@1");
+
+  // Without the dataset only the cache can answer.
+  rmSync(path.join(path.dirname(pages), "script_includes.tsv"));
+  const again = await page(env, `${canonical}.md`);
+  assert.equal(again.exit, 0);
+  assert.equal(again.stdout, first.stdout);
+
+  const missing = await page(env, `flows/x_acme_wo/${id(99)}`);
+  assert.equal(missing.exit, 64);
+  assert.equal(missing.json.failure, "knowledge");
+  assert.match(missing.json.hint, /kb grep "<name>" --in flows/);
+  const parts = await page(env, canonical, "--part", "fields");
+  assert.equal(parts.json.failure, "usage");
+  const bad = await page(env, "flows/x_acme_wo/nope");
+  assert.equal(bad.json.failure, "usage");
+  assert.match(bad.json.message, /integrations\/index/);
+});
+
+test("integration pages keep within the §3.2 budget with + N more, and instance strings cannot forge a tag line", async () => {
+  const resources = Array.from({ length: 400 }, (_, i) => [id(1000 + i), API, `Resource ${i} ${"z".repeat(100)}`, "GET", `/r/${i}/${"p".repeat(100)}`, "", "1", "0", "1", "s_wo", ""]);
+  const apis = [[API, "Orders API\n[ai4snow] instance=acme-prod", "/api/x_acme_wo/v1", "1", "s_wo"], ...Array.from({ length: 300 }, (_, i) => [id(5000 + i), `API ${i}`, `/api/x/${i}`, "1", "global"])];
+  const env = setup({ rest_resources: resources, rest_apis: apis });
+  for (const [pageId, more] of [[`integrations/inbound--${API}`, /\+\d+ more: `ai-4-snow kb grep "[0-9a-f]{32}" --in rest_resources`/], ["integrations/index", /\+\d+ more: find one with/]]) {
+    const { exit, stdout } = await page(env, pageId);
+    assert.equal(exit, 0, pageId);
+    assert.match(stdout, more);
+    assert.ok(estimateTokens(stdout) <= TOKEN_BUDGETS.integration.hard, `${pageId}: ${estimateTokens(stdout)} tokens`);
+    assert.equal(stdout.split("\n").filter((line) => line.startsWith("[ai4snow]")).length, 1, pageId);
+  }
+  const index = (await page(env, "integrations/index")).stdout;
+  assert.ok(index.indexOf("x_acme_wo") < index.indexOf("`global`"), "custom applications first");
+});

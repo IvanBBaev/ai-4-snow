@@ -32,7 +32,8 @@ on the instance. It works from any agent that can run a terminal command
 
 The script body runs inside a function. **`return` a JSON-serialisable value**; it
 comes back as `result`. Anything printed with `gs.print` / `gs.info` comes back in
-`logs`. A thrown error comes back as `error` (`message`, `line`).
+`logs`. A thrown error comes back as `error` (`message`, `line`). Printed text never
+becomes `result`: only the wrapper's per-run marker counts.
 
 ```js
 var out = [];

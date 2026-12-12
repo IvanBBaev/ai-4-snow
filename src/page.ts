@@ -5,8 +5,11 @@
 
 export const SCRIPTS_PAGE = "sys.scripts.do";
 
+/** The prefix the platform puts on every gs.print / gs.info line. */
+export const PRINT_PREFIX = "*** Script: ";
+
 const COMPLETION_MARKER = /Script completed in scope ([^:<]+):/;
-const PLATFORM_ERROR = /^(Script compilation error|Script execution error|Evaluator:)[^\n]*/m;
+const PLATFORM_ERROR = /^(Script compilation error|Script execution error|Evaluator:)/;
 
 export interface PageOutput {
   /** Plain-text output, one printed line per line. */
@@ -25,7 +28,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   gt: ">",
   quot: '"',
   apos: "'",
-  nbsp: " ",
+  nbsp: "\u00a0",
 };
 
 export function decodeHtmlEntities(text: string): string {
@@ -78,9 +81,10 @@ export function parseScriptResponse(html: string): PageOutput | null {
   const completed = html.match(COMPLETION_MARKER);
   if (!completed?.[1]) return null;
   const pre = html.match(/<pre\b[^>]*>([\s\S]*?)<\/pre>/i);
+  // Trim only ASCII whitespace: a trailing U+00A0 is data.
   const output = pre?.[1]
     ? decodeHtmlEntities(pre[1].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")).replace(
-        /\s+$/,
+        /[ \t\r\n]+$/,
         "",
       )
     : "";
@@ -90,7 +94,10 @@ export function parseScriptResponse(html: string): PageOutput | null {
     historyId:
       html.match(/sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i)?.[1] ?? "",
   };
-  const failure = output.match(PLATFORM_ERROR);
-  if (failure) result.platformError = failure[0];
+  // A printed line ("*** Script: Evaluator: ...") is script output, not a platform error.
+  // verify: gs.print newline rendering (B-219). A gs.print of "a\nEvaluator: x" may still
+  // render its second line without the print prefix.
+  const failure = output.split("\n").find((line) => !line.startsWith(PRINT_PREFIX) && PLATFORM_ERROR.test(line));
+  if (failure) result.platformError = failure;
   return result;
 }

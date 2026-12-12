@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -47,7 +47,7 @@ test("run reads the script from the injected stdin", async () => {
 test("a script failure exits 1", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
-  const post = { body: 'Script completed in scope global: script<PRE>*** Script: @@AI4SNOW_ERROR@@{"message":"bad","line":2}</PRE>' };
+  const post = scriptError({ message: "bad", line: 2 });
   const { exit, json } = await runCli(["run", scriptFile("throw 1"), "-i", "dev", "--no-discover", "--no-history"], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
   assert.equal(exit, 1);
   assert.equal(json.failure, "script");

@@ -77,7 +77,9 @@ ai-4-snow run query.js -i dev
 
 The script runs inside a function: `return` a JSON-serialisable value to get it back as
 `result`; `gs.print` output comes back in `logs`; a thrown error comes back as `error`
-with its line number.
+with its line number. The wrapper's result and error markers carry a random nonce per run, so
+printed text (instance data, business-rule output) can never forge `result` or `error`;
+anomalies such as extra markers come back in `warnings`.
 
 | Option | |
 |---|---|

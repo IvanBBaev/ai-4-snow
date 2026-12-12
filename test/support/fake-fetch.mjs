@@ -3,17 +3,36 @@
 // consumed one answer per request. Any other request is recorded in `unexpected`
 // and throws, so a test can assert the exact request log.
 
-import { RESULT_MARKER } from "../../build/protocol.js";
+import { markersFor } from "../../build/protocol.js";
 
 export const LOGIN_OK = { status: 302, body: "", headers: { "set-cookie": "JSESSIONID=abc; Path=/; HttpOnly", location: "welcome.do" } };
 export const FORM =
   '<form><textarea name="script"></textarea><input type="hidden" name="sysparm_ck" value="tok123">' +
   '<input type="checkbox" name="record_for_rollback"></form>';
 
+/** The per-run nonce the runner put into the wrapped script it posted. */
+export function nonceOf(script) {
+  const nonce = script?.match(/@@A4S:([0-9a-f]+):R@@/)?.[1];
+  if (!nonce) throw new Error("the posted script carries no wrapper marker");
+  return nonce;
+}
+
+/** An answer of sys.scripts.do whose lines are built from the posted script's markers. */
+export function scriptOutput(build) {
+  return (call) => {
+    const lines = build(markersFor(nonceOf(call.body?.get("script")))).map((line) => `*** Script: ${escapeHtml(line)}<BR/>`);
+    return { body: `Script completed in scope global: script<PRE>${lines.join("")}</PRE>` };
+  };
+}
+
 /** The answer of sys.scripts.do to a script that returned `value` after printing `logs`. */
 export function scriptResult(value, logs = []) {
-  const lines = [...logs, `${RESULT_MARKER}${JSON.stringify(value)}`].map((line) => `*** Script: ${escapeHtml(line)}<BR/>`);
-  return { body: `Script completed in scope global: script<PRE>${lines.join("")}</PRE>` };
+  return scriptOutput((markers) => [...logs, `${markers.result}${JSON.stringify(value)}`]);
+}
+
+/** The answer of sys.scripts.do to a script that threw `error` (wrapper shape) after printing `logs`. */
+export function scriptError(error, logs = []) {
+  return scriptOutput((markers) => [...logs, `${markers.error}${JSON.stringify(error)}`]);
 }
 
 function escapeHtml(text) {

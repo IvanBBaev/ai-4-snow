@@ -5,7 +5,7 @@
 
 import type { InstanceProfile } from "./config.js";
 import { extractCsrfToken, isLoginPage, listFormFields, parseScriptResponse, SCRIPTS_PAGE } from "./page.js";
-import { parseOutput, wrapScript, type ScriptError } from "./protocol.js";
+import { newNonce, parseOutput, wrapScript, type ScriptError } from "./protocol.js";
 import { UiSession, type FetchLike } from "./session.js";
 
 /** Why a run did not produce a script result. "script" means it ran and failed. */
@@ -37,6 +37,8 @@ export interface ExecResult {
   error?: ScriptError;
   platformError?: string;
   logs: string[];
+  /** Anomalies in the output, e.g. ignored extra markers. */
+  warnings?: string[];
   historyId?: string;
 }
 
@@ -92,8 +94,9 @@ async function postScript(
   script: string,
   options: ExecOptions,
 ): Promise<ExecResult> {
+  const nonce = newNonce();
   const fields: Record<string, string> = {
-    script: options.raw ? script : wrapScript(script),
+    script: options.raw ? script : wrapScript(script, nonce),
     runscript: "Run script",
     sysparm_ck: csrfToken,
     sys_scope: options.scope ?? "global",
@@ -113,7 +116,7 @@ async function postScript(
       logs: [],
     };
   }
-  const parsed = parseOutput(page.output);
+  const parsed = parseOutput(page.output, nonce);
   const failed = Boolean(parsed.error || page.platformError);
   return {
     ok: !failed,
@@ -123,6 +126,7 @@ async function postScript(
     ...(parsed.error ? { error: parsed.error } : {}),
     ...(page.platformError ? { platformError: page.platformError } : {}),
     logs: parsed.logs,
+    ...(parsed.warnings ? { warnings: parsed.warnings } : {}),
     ...(page.historyId ? { historyId: page.historyId } : {}),
   };
 }

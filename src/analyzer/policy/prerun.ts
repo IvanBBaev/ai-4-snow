@@ -34,7 +34,7 @@ export interface PolicyFlags {
   allow: readonly string[];
   force: boolean;
   allowProtected: boolean;
-  /** `--reason`; required with `--write` and with `--allow-protected` (R-26). */
+  /** `--reason`; required with `--write` and with a confirmed protected run (R-26). */
   reason?: string;
 }
 
@@ -207,7 +207,7 @@ function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>): s
   const errors: string[] = [];
   const hasReason = (flags.reason ?? "").trim() !== "";
   if (flags.write && !hasReason) errors.push('--write needs --reason "<why the change is made>"');
-  if (flags.allowProtected && !hasReason) errors.push('--allow-protected needs --reason "<why the run is needed>"');
+  if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
   for (const id of flags.allow) {
     if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
   }

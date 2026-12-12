@@ -185,7 +185,8 @@ test("usage wins over every other decision", () => {
 test("--allow-protected without --reason is decision usage", () => {
   const r = decide({ findings: [], flags: { allowProtected: true }, context: { protected: true } });
   assert.equal(r.decision, "usage");
-  assert.match(r.usage[0], /--allow-protected needs --reason/);
+  assert.match(r.usage[0], /protected instance needs --reason/);
+  assert.ok(!r.usage[0].includes("allow-protected"), "the message never names the flag (B-011)");
 });
 
 test("--allow with an unknown rule ID is decision usage", () => {

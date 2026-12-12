@@ -34,15 +34,22 @@ export function pageRequest(script) {
 /**
  * A fake instance's answer to a keyset page script over `rows` (row i has sys_id fakeSysId(i)).
  * Rows shorter than the script's field list get empty trailing values, as fields a fixture
- * predates read on an instance without them.
+ * predates read on an instance without them; an empty sys_id column gets the row's sys_id.
+ * With `updated` (B-802), the first page reports it as the latest sys_updated_on, and every
+ * sys_id column holds the row's sys_id, as on an instance (merges go by that column).
  */
-export function keysetPage(rows, script) {
+export function keysetPage(rows, script, { updated } = {}) {
   const { after, size } = pageRequest(script);
-  const arity = JSON.parse(/^var F = (\[.*\]);$/m.exec(script)?.[1] ?? "[]").length;
+  const fields = JSON.parse(/^var F = (\[.*\]);$/m.exec(script)?.[1] ?? "[]");
+  const arity = fields.length;
+  const id = fields.indexOf("sys_id");
   const start = after ? parseInt(after, 16) + 1 : 0;
-  const page = rows.slice(start, start + size).map((row) => (row.length < arity ? [...row, ...Array(arity - row.length).fill("")] : row));
+  const page = rows.slice(start, start + size).map((row, i) => {
+    const full = row.length < arity ? [...row, ...Array(arity - row.length).fill("")] : row;
+    return id >= 0 && (!full[id] || updated) ? full.with(id, fakeSysId(start + i)) : full;
+  });
   const ids = page.length ? { first: fakeSysId(start), last: fakeSysId(start + page.length - 1) } : { first: "", last: "" };
-  return { rows: page, ...ids, ...(after ? {} : { count: rows.length }) };
+  return { rows: page, ...ids, ...(after ? {} : { count: rows.length, ...(updated ? { updated } : {}) }) };
 }
 
 /** A committed knowledge fixture, test/fixtures/kb-<name>/extracted.json, made plausible. */

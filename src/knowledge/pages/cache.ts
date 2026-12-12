@@ -10,6 +10,11 @@
 // `tables/<table>.<part>[-<n>]` (N10). Diagram and state-model pages (B-608: `diagrams/…`,
 // `processes/<table>--<field>`) are rendered by their modules and cached here with
 // serveRendered(). Other page types join with their templates (B-605+).
+//
+// A new build starts with the table pages of the build before it (carryPages, §6.3, KNW-13): a
+// page whose source_hash is unchanged is copied forward with its build stamp rewritten, and
+// only the tables whose card inputs changed are rendered again. Other pages are left to be
+// rendered when asked for.
 
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -19,10 +24,25 @@ import { RowIndex } from "../row-index.js";
 import { readTsv, type Row, type Snapshot } from "../store.js";
 import { closeKnowledge, IndexDb, openKnowledge } from "../index-db.js";
 import { ancestry, byCodePoint, type Knowledge } from "../view.js";
-import { MANIFEST_FORMAT, PageWriter, pagesDir, PageBudgetError, parsePage, readManifest, renderPage, storeManifest, type Manifest, type ManifestEntry, type PageContext, type PageInput, type RenderedPage } from "./core.js";
+import {
+  MANIFEST_FORMAT,
+  PageWriter,
+  pagesDir,
+  PageBudgetError,
+  parsePage,
+  readManifest,
+  renderPage,
+  restampPage,
+  storeManifest,
+  type Manifest,
+  type ManifestEntry,
+  type PageContext,
+  type PageInput,
+  type RenderedPage,
+} from "./core.js";
 import { ERD_TEMPLATE } from "./mermaid-erd.js";
 import { PROCESS_TEMPLATE } from "./process.js";
-import { fileBase, renderTablePages, tableCard, TABLE_PART_TEMPLATE, TABLE_PARTS, TABLE_TEMPLATE, type TablePart } from "./table.js";
+import { cardSourceHash, fileBase, renderTablePages, tableCard, TABLE_PART_TEMPLATE, TABLE_PARTS, TABLE_TEMPLATE, type TablePart } from "./table.js";
 
 /** One build of one instance, and the identity its pages are rendered with. */
 export interface PageSource {
@@ -181,17 +201,14 @@ function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
   return map;
 }
 
-/**
- * The knowledge one table card needs, and the table's name: everything a card reads, with the
- * fields and choices of its ancestry only, read through their row indexes (B-313) instead of
- * whole. Undefined when no table has the file base `base`.
- */
-export function cardKnowledge(source: PageSource, base: string, table?: string): { kb: Knowledge; name: string } | undefined {
+/** Knowledge whose fields and choices are added one table chain at a time (fillChain). */
+type ChainKnowledge = Knowledge & { fieldsByTable: Map<string, Row[]>; choices: Map<string, Row[]> };
+
+/** The knowledge every card reads, without fields and choices: fillChain adds those per table chain. */
+function sharedKnowledge(source: PageSource): ChainKnowledge {
   const { instance, home, build } = source;
   const read = (file: string): Row[] => readTsv(instance, file, home, build);
   const tables = new Map(read("tables").map((row) => [row.name ?? "", row]));
-  const name = tableNamed(tables, base, table);
-  if (name === undefined) return undefined;
   const children = new Map<string, string[]>();
   for (const row of tables.values()) {
     if (!row.parent) continue;
@@ -199,35 +216,53 @@ export function cardKnowledge(source: PageSource, base: string, table?: string):
     if (list) list.push(row.name ?? "");
     else children.set(row.parent, [row.name ?? ""]);
   }
-  const fieldsByTable = new Map<string, Row[]>();
-  const choiceMap = new Map<string, Row[]>();
-  const kb: Knowledge = {
+  return {
     tables,
     views: groupBy(read("db_view_tables"), (row) => row.view ?? ""),
-    fieldsByTable,
-    choices: choiceMap,
+    fieldsByTable: new Map(),
+    choices: new Map(),
     overrides: new Map(read("overrides").map((row) => [`${row.table}.${row.field}`, row])),
     relations: read("relations"),
     children,
     code: { business_rules: read("business_rules"), client_scripts: read("client_scripts"), ui_actions: read("ui_actions") },
     domains: domainNames(read("domains")),
   };
-  // A legacy flat layout is read where it is; its folder is not a build to add index files to.
-  const persist = build.id !== "legacy";
-  const fields = RowIndex.open(build.dir, "fields", persist);
-  const choices = RowIndex.open(build.dir, "choices", persist);
-  for (const table of ancestry(kb, name)) {
-    const own = fields?.rows(table) ?? [];
-    if (own.length) fieldsByTable.set(table, own);
-    for (const [key, rows] of groupBy(choices?.rows(table) ?? [], (row) => `${row.table}.${row.field}`)) choiceMap.set(key, rows);
-  }
-  return { kb, name };
 }
 
-/** The table with the file base `base` (or exactly `table`), if any. */
+/** The table with file base `base` (the exact `table` when given); undefined when there is none. */
 function tableNamed(tables: ReadonlyMap<string, Row>, base: string, table?: string): string | undefined {
   const candidates = table !== undefined ? [table] : [base, ...(base.startsWith("_") ? [base.slice(1)] : [])];
   return candidates.find((t) => tables.has(t) && fileBase(t) === base) ?? (table === undefined ? [...tables.keys()].find((t) => fileBase(t) === base) : undefined);
+}
+
+/** Adds the fields and choices of `name`'s ancestry, read through their row indexes (B-313), unless `filled` has them. */
+function fillChain(kb: ChainKnowledge, name: string, indexes: { fields?: RowIndex | undefined; choices?: RowIndex | undefined }, filled = new Set<string>()): void {
+  for (const table of ancestry(kb, name)) {
+    if (filled.has(table)) continue;
+    filled.add(table);
+    const own = indexes.fields?.rows(table) ?? [];
+    if (own.length) kb.fieldsByTable.set(table, own);
+    for (const [key, rows] of groupBy(indexes.choices?.rows(table) ?? [], (row) => `${row.table}.${row.field}`)) kb.choices.set(key, rows);
+  }
+}
+
+/** The fields and choices row indexes of a build; a legacy flat layout is not a build to add index files to. */
+function rowIndexes(build: Snapshot): { fields?: RowIndex | undefined; choices?: RowIndex | undefined } {
+  const persist = build.id !== "legacy";
+  return { fields: RowIndex.open(build.dir, "fields", persist), choices: RowIndex.open(build.dir, "choices", persist) };
+}
+
+/**
+ * The knowledge one table card needs, and the table's name: everything a card reads, with the
+ * fields and choices of its ancestry only, read through their row indexes (B-313) instead of
+ * whole. Undefined when no table has the file base `base`.
+ */
+export function cardKnowledge(source: PageSource, base: string, table?: string): { kb: Knowledge; name: string } | undefined {
+  const kb = sharedKnowledge(source);
+  const name = tableNamed(kb.tables, base, table);
+  if (name === undefined) return undefined;
+  fillChain(kb, name, rowIndexes(source.build));
+  return { kb, name };
 }
 
 /**
@@ -415,4 +450,112 @@ export function serveRendered(source: PageSource, id: string, render: () => Page
   const page = pages.find((p) => p.id === id);
   const body = page ? parsePage(page.text)?.body : undefined;
   return body === undefined ? { found: false, pages: ids } : { found: true, id, body, cached: false };
+}
+
+/** What carryPages did with the pages of the previous build, by page id. */
+export interface CarriedPages {
+  /** Copied forward unchanged, with the new build stamp. */
+  copied: string[];
+  /** Rendered again: their inputs changed, or they are new pages of a table that was cached. */
+  rendered: string[];
+  /**
+   * Not carried: their table is gone, its card is over the hard cap, the page no longer exists,
+   * or it is not a table page (diagrams, state models, script include, flow and integration
+   * pages): those are rendered again when asked for.
+   */
+  dropped: string[];
+}
+
+/**
+ * Starts the page cache of build `next` from the pages cached in `previous` (§6.3, KNW-13).
+ * For each table with cached pages, its card's new source_hash is computed without rendering:
+ * when it is unchanged, every page of the table is copied forward (its parts' inputs are part
+ * of the card's); otherwise the table is rendered, and each page whose own source_hash is
+ * unchanged is still copied rather than rewritten. Copied pages differ from the previous build
+ * in their build stamp only. Undefined when `previous` has no cached pages. Throws when `next`
+ * cannot be written.
+ */
+export function carryPages(previous: PageSource, next: PageSource): CarriedPages | undefined {
+  if (previous.build.id === "legacy" || next.build.id === "legacy") return undefined;
+  const fromDir = pagesDir(previous.build.dir);
+  const old = manifestOf(fromDir, previous.context.buildId);
+  if (!old || !Object.keys(old.pages).length) return undefined;
+  const result: CarriedPages = { copied: [], rendered: [], dropped: [] };
+  const byBase = new Map<string, string[]>();
+  for (const id of Object.keys(old.pages).sort(byCodePoint)) {
+    const table = tableOf(id);
+    if (!table) {
+      result.dropped.push(id);
+      continue;
+    }
+    const list = byBase.get(table.base);
+    if (list) list.push(id);
+    else byBase.set(table.base, [id]);
+  }
+  /** The previous page `id` re-stamped for `next`, when its file is intact and agrees with its manifest entry. */
+  const restamped = (id: string): RenderedPage | undefined => {
+    const entry = old.pages[id];
+    const expected = templateOf(id);
+    if (!entry || entry.path !== pagePath(`${id}.md`) || entry.template !== expected) return undefined;
+    let text: string;
+    try {
+      text = readFileSync(path.join(fromDir, ...entry.path.split("/")), "utf8");
+    } catch {
+      return undefined;
+    }
+    const fields = parsePage(text)?.fields;
+    if (fields?.page_id !== id || fields.content_hash !== entry.content_hash || fields.source_hash !== entry.source_hash) return undefined;
+    const copy = restampPage(text, next.context);
+    return copy === undefined ? undefined : { id, path: entry.path, template: entry.template, sourceHash: entry.source_hash, contentHash: entry.content_hash, text: copy, tokens: 0 };
+  };
+
+  // Through the new build's index.db when it is usable (B-602), else its TSVs, one table chain at a time.
+  const db = IndexDb.open(next.build.dir);
+  const chains = db ? undefined : sharedKnowledge(next);
+  const kb = db?.knowledge() ?? (chains as ChainKnowledge);
+  const indexes = db ? {} : rowIndexes(next.build);
+  const filled = new Set<string>();
+  try {
+    const dir = pagesDir(next.build.dir);
+    const writer = new PageWriter(dir, next.context.buildId);
+    const bases = new Set<string>();
+    for (const [base, ids] of byBase) {
+      const name = tableNamed(kb.tables, base);
+      if (name === undefined) {
+        result.dropped.push(...ids);
+        continue;
+      }
+      if (chains) fillChain(chains, name, indexes, filled);
+      const card = cardId(base);
+      if (ids.includes(card) && old.pages[card]?.source_hash === cardSourceHash(kb, name)) {
+        const copies = ids.map(restamped);
+        if (copies.every((page) => page !== undefined)) {
+          for (const page of copies as RenderedPage[]) writer.write(page);
+          result.copied.push(...ids);
+          bases.add(base);
+          continue;
+        }
+      }
+      let pages: RenderedPage[];
+      try {
+        pages = renderTablePages(next.context, kb, name) ?? [];
+      } catch (error) {
+        if (!(error instanceof PageBudgetError)) throw error;
+        result.dropped.push(...ids);
+        continue;
+      }
+      for (const page of pages) {
+        const copy = old.pages[page.id]?.source_hash === page.sourceHash ? restamped(page.id) : undefined;
+        writer.write(copy ?? page);
+        (copy ? result.copied : result.rendered).push(page.id);
+      }
+      const fresh = new Set(pages.map((page) => page.id));
+      result.dropped.push(...ids.filter((id) => !fresh.has(id)));
+      bases.add(base);
+    }
+    if (bases.size) recordPages(dir, next.context.buildId, bases, writer.manifest().pages);
+    return result;
+  } finally {
+    db?.close();
+  }
 }

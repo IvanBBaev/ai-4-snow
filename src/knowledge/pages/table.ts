@@ -7,7 +7,7 @@ import { domainLabel, GLOBAL_DOMAIN, groupVariants } from "../domains.js";
 import type { Row } from "../store.js";
 import { identifierName, pageFileName, slug, type Part } from "../paths.js";
 import { ancestry, byCodePoint, overridesOf, rowsWhere, type FieldOverrides, type IndexedDataset, type Knowledge, type Overridden } from "../view.js";
-import { CARD_TEXT_MAX, estimateTokens, PART_TEXT_MAX, renderPage, sanitize, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
+import { CARD_TEXT_MAX, estimateTokens, PART_TEXT_MAX, renderPage, sanitize, sourceHash, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
 
 export const TABLE_TEMPLATE = "table@1";
 export const TABLE_PART_TEMPLATE = "table-part@1";
@@ -301,14 +301,25 @@ export interface TablePartPage {
   body: string;
 }
 
+/**
+ * The canonical inputs of a card and of each of its part types (source_hash, §6.3): exactly
+ * what each page is rendered from, so a page whose inputs did not change between two builds
+ * is copied forward instead of rendered (KNW-13). Ancestors enter a card as their field
+ * signatures only, and part files are independent of each other: a field added to `task`
+ * changes the cards of task's chain and task's fields part, nothing else.
+ */
+export interface TableSources {
+  card: unknown;
+  parts: Partial<Record<TablePart, unknown>>;
+}
+
 export interface TableCard {
   table: string;
   scope: string;
   /** The card's Markdown body, without the tag line and banner. */
   body: string;
   parts: TablePartPage[];
-  /** The canonical inputs of the card and its parts (source_hash, §6.3). */
-  source: unknown;
+  sources: TableSources;
 }
 
 /** The T7 key fields of a truncated ancestor signature. */
@@ -318,28 +329,55 @@ function isKeyField(entry: FieldEntry): boolean {
   return Boolean(s.display || s.mandatory || s.ref || s.choices !== undefined || (name.startsWith("sys_") && !T7_DROP.has(name)));
 }
 
-/**
- * The card of `name` and its part files, or undefined when the table is not in the knowledge.
- * Deterministic: the same knowledge gives the same bytes.
- */
-export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
+/** Where a field's choice list comes from, as the card and the choices part show it. */
+function choiceNote(chain: string[], name: string, f: FieldEntry): string {
+  const on = f.choices?.on ?? "";
+  // A list on a table below the field's owner replaces the owner's list there.
+  if (chain.indexOf(on) < chain.indexOf(f.owner)) return ` (overridden on ${ident(on)})`;
+  return on === name ? "" : ` (on ${ident(on)})`;
+}
+
+interface IncomingRef {
+  text: string;
+  scope: string;
+  children: number;
+  direct: boolean;
+}
+
+/** Everything the card of a table and its parts are built from, with their source sets. */
+interface TableModel {
+  table: Row;
+  chain: string[];
+  scope: string;
+  fields: FieldEntry[];
+  own: FieldEntry[];
+  overridden: FieldEntry[];
+  /** Own field → the tables below this one that override it. */
+  overridesByField: Map<string, string[]>;
+  withChoices: FieldEntry[];
+  splitChoices: boolean;
+  incoming: IncomingRef[];
+  kids: string[];
+  /** T5: the descendant tree and the number of descendants; empty without a children part. */
+  tree: string[];
+  descendants: number;
+  logic: ReturnType<typeof logicVariants>;
+  joins: Row[];
+  sources: TableSources;
+}
+
+const withoutUpdated = ({ sys_updated_on: _updated, ...row }: Row): Row => row;
+const byJson = (a: unknown, b: unknown): number => byCodePoint(JSON.stringify(a), JSON.stringify(b));
+
+function tableModel(kb: Knowledge, name: string): TableModel | undefined {
   const table = kb.tables.get(name);
   if (!table) return undefined;
   const chain = ancestry(kb, name);
-  const base = fileBase(name);
-  const file = (part?: Part): string => pageFileName(base, part);
-  const fileOf = (t: string, part: Part): string => pageFileName(fileBase(t), part);
   const scope = table.scope || "global";
   const fields = collectFields(kb, chain);
   const own = fields.filter((f) => f.owner === name);
   const overridden = fields.filter((f) => f.signature.overridden);
-  const parts: TablePartPage[] = [];
-  const addParts = (part: TablePart, title: string, sections: Section[], maxRows?: number): void => {
-    const bodies = paginate((n, total) => `# ${name} — ${title}${total > 1 ? ` (part ${n} of ${total})` : ""}\ncard: ${file()}`, sections, PART_BUDGET, maxRows);
-    bodies.forEach((body, i) => parts.push({ part, n: i + 1, total: bodies.length, body }));
-  };
 
-  // T2: own field detail, and the overrides seen from this table, in <t>.fields.md.
   const overridesByField = new Map<string, string[]>();
   for (const key of kb.overrides.keys()) {
     const dot = key.lastIndexOf(".");
@@ -350,6 +388,113 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     if (list) list.push(on);
     else overridesByField.set(field, [on]);
   }
+
+  const withChoices = fields.filter((f) => f.choices);
+  const choiceLines = withChoices.reduce((n, f) => n + (f.choices?.values.length ?? 0), 0);
+  const splitChoices = withChoices.some((f) => (f.choices?.values.length ?? 0) > CHOICES_PER_FIELD) || choiceLines > CHOICE_LINES;
+
+  const targets = new Set(chain);
+  const scopeOf = (t: string): string => kb.tables.get(t)?.scope || "global";
+  const incoming = rowsWhere(kb, "relations", "target", targets)
+    .filter((r) => r.table)
+    .map((r) => {
+      const from = r.table ?? "";
+      return {
+        text: `${ident(from)}.${ident(r.field ?? "")}${r.target === name ? "" : `(→${ident(r.target ?? "")})`}`,
+        scope: scopeOf(from),
+        children: kb.children.get(from)?.length ?? 0,
+        direct: r.target === name,
+      };
+    });
+
+  const kids = [...(kb.children.get(name) ?? [])].sort(byCodePoint);
+  const below = new Map<string, number>();
+  const countBelow = (t: string, path: Set<string>): number => {
+    const known = below.get(t);
+    if (known !== undefined) return known;
+    let n = 0;
+    for (const child of kb.children.get(t) ?? []) if (!path.has(child)) n += 1 + countBelow(child, new Set([...path, child]));
+    below.set(t, n);
+    return n;
+  };
+  const tree: string[] = [];
+  if (kids.length > CHILDREN) {
+    const walk = (t: string, depth: number, path: Set<string>): void => {
+      for (const child of [...(kb.children.get(t) ?? [])].sort(byCodePoint)) {
+        if (path.has(child)) continue;
+        const under = countBelow(child, new Set([...path, child]));
+        const more = depth === TREE_DEPTH && under ? ` (+${under})` : "";
+        tree.push(`${"  ".repeat(depth - 1)}- ${ident(child)} — ${sanitize(kb.tables.get(child)?.label ?? "", PART_TEXT_MAX)}${more}`);
+        if (depth < TREE_DEPTH) walk(child, depth + 1, new Set([...path, child]));
+      }
+    };
+    walk(name, 1, new Set([name]));
+  }
+  const descendants = tree.length ? countBelow(name, new Set([name])) : 0;
+
+  const logic = logicVariants(kb, chain);
+  const joins = table.kind === "view" ? [...(kb.views.get(name) ?? [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0) || byCodePoint(a.prefix ?? "", b.prefix ?? "")) : [];
+
+  // Source sets (§6.3): what each page shows, in a canonical order.
+  const choiceSet = withChoices.map((f) => ({ field: f.signature.name, note: choiceNote(chain, name, f), values: (f.choices?.values ?? []).map((c) => [c.value ?? "", c.label ?? ""]) }));
+  const code = logicRows(kb, chain);
+  const domainIds = [...new Set([...code.brs, ...code.cs, ...code.ua].map((r) => r.domain ?? "").filter(Boolean))].sort(byCodePoint);
+  // A script edit only moves sys_updated_on, which no page shows.
+  const logicSet = { brs: code.brs.map(withoutUpdated), cs: code.cs.map(withoutUpdated), ua: code.ua.map(withoutUpdated), domains: domainIds.map((id) => [id, domainLabel(kb.domains, id)]) };
+  const parts: TableSources["parts"] = {};
+  if (own.length || overridden.length) {
+    parts.fields = {
+      table: name,
+      own: own.map((f) => f.row),
+      below: own.map((f) => [f.row.field ?? "", [...(overridesByField.get(f.row.field ?? "") ?? [])].sort(byCodePoint)]),
+      overridden: overridden.map((f) => ({ field: f.signature.name, owner: f.owner, overrides: f.overrides })),
+    };
+  }
+  if (splitChoices) parts.choices = { table: name, choices: choiceSet };
+  if (incoming.length > REFS_IN) parts["refs-in"] = { table: name, incoming: incoming.map((r) => [r.text, r.scope]).sort(byJson) };
+  if (tree.length) parts.children = { table: name, tree, descendants };
+  if (logic.brs.length + logic.cs.length + logic.ua.length + logic.overrides > LOGIC_ROWS) parts.logic = { table: name, chain, logic: logicSet };
+  const card = {
+    table: name,
+    row: table,
+    chain,
+    kids,
+    joins,
+    signatures: chain.map((owner) => [owner, fields.filter((f) => f.owner === owner).map((f) => formatSignature(f.signature))]),
+    overridden: overridden.map((f) => [f.signature.name, f.overrides]),
+    choices: choiceSet,
+    incoming: incoming.map((r) => [r.text, r.scope, r.children, r.direct]).sort(byJson),
+    logic: logicSet,
+    // A part's page count and file names show on the card.
+    parts: Object.fromEntries(Object.entries(parts).map(([part, source]) => [part, sourceHash(source, TABLE_PART_TEMPLATE)])),
+  };
+  return { table, chain, scope, fields, own, overridden, overridesByField, withChoices, splitChoices, incoming, kids, tree, descendants, logic, joins, sources: { card, parts } };
+}
+
+/** The source_hash of a table's card (§6.3) without rendering it; undefined when the table is not in the knowledge. */
+export function cardSourceHash(kb: Knowledge, name: string): string | undefined {
+  const model = tableModel(kb, name);
+  return model ? sourceHash(model.sources.card, TABLE_TEMPLATE) : undefined;
+}
+
+/**
+ * The card of `name` and its part files, or undefined when the table is not in the knowledge.
+ * Deterministic: the same knowledge gives the same bytes.
+ */
+export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
+  const model = tableModel(kb, name);
+  if (!model) return undefined;
+  const { table, chain, scope, fields, own, overridden, overridesByField, withChoices, splitChoices, incoming, kids, tree, descendants, joins, sources } = model;
+  const base = fileBase(name);
+  const file = (part?: Part): string => pageFileName(base, part);
+  const fileOf = (t: string, part: Part): string => pageFileName(fileBase(t), part);
+  const parts: TablePartPage[] = [];
+  const addParts = (part: TablePart, title: string, sections: Section[], maxRows?: number): void => {
+    const bodies = paginate((n, total) => `# ${name} — ${title}${total > 1 ? ` (part ${n} of ${total})` : ""}\ncard: ${file()}`, sections, PART_BUDGET, maxRows);
+    bodies.forEach((body, i) => parts.push({ part, n: i + 1, total: bodies.length, body }));
+  };
+
+  // T2: own field detail, and the overrides seen from this table, in <t>.fields.md.
   if (own.length || overridden.length) {
     const sections: Section[] = [];
     if (own.length) {
@@ -370,15 +515,7 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
   }
 
   // T3: choices.
-  const withChoices = fields.filter((f) => f.choices);
-  const choiceLines = withChoices.reduce((n, f) => n + (f.choices?.values.length ?? 0), 0);
-  const splitChoices = withChoices.some((f) => (f.choices?.values.length ?? 0) > CHOICES_PER_FIELD) || choiceLines > CHOICE_LINES;
-  const choiceOn = (f: FieldEntry): string => {
-    const on = f.choices?.on ?? "";
-    // A list on a table below the field's owner replaces the owner's list there.
-    if (chain.indexOf(on) < chain.indexOf(f.owner)) return ` (overridden on ${ident(on)})`;
-    return on === name ? "" : ` (on ${ident(on)})`;
-  };
+  const choiceOn = (f: FieldEntry): string => choiceNote(chain, name, f);
   const choicePairs = (values: Row[], max: number): string[] => values.map((c) => `${sanitize(c.value ?? "", max)}=${sanitize(c.label ?? "", max)}`);
   if (splitChoices) {
     addParts(
@@ -392,19 +529,6 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
   }
 
   // T4: referenced by (fields referencing this table or an ancestor).
-  const targets = new Set(chain);
-  const scopeOf = (t: string): string => kb.tables.get(t)?.scope || "global";
-  const incoming = rowsWhere(kb, "relations", "target", targets)
-    .filter((r) => r.table)
-    .map((r) => {
-      const from = r.table ?? "";
-      return {
-        text: `${ident(from)}.${ident(r.field ?? "")}${r.target === name ? "" : `(→${ident(r.target ?? "")})`}`,
-        scope: scopeOf(from),
-        children: kb.children.get(from)?.length ?? 0,
-        direct: r.target === name,
-      };
-    });
   // Direct references first; then the §3.4 order: same scope, custom scopes, most children.
   const ranked = [...incoming].sort(
     (a, b) =>
@@ -432,33 +556,10 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
   }
 
   // T5: children.
-  const kids = [...(kb.children.get(name) ?? [])].sort(byCodePoint);
-  const descendants = new Map<string, number>();
-  const countBelow = (t: string, path: Set<string>): number => {
-    const known = descendants.get(t);
-    if (known !== undefined) return known;
-    let n = 0;
-    for (const child of kb.children.get(t) ?? []) if (!path.has(child)) n += 1 + countBelow(child, new Set([...path, child]));
-    descendants.set(t, n);
-    return n;
-  };
-  if (kids.length > CHILDREN) {
-    const lines: string[] = [];
-    const walk = (t: string, depth: number, path: Set<string>): void => {
-      for (const child of [...(kb.children.get(t) ?? [])].sort(byCodePoint)) {
-        if (path.has(child)) continue;
-        const below = countBelow(child, new Set([...path, child]));
-        const more = depth === TREE_DEPTH && below ? ` (+${below})` : "";
-        lines.push(`${"  ".repeat(depth - 1)}- ${ident(child)} — ${sanitize(kb.tables.get(child)?.label ?? "", PART_TEXT_MAX)}${more}`);
-        if (depth < TREE_DEPTH) walk(child, depth + 1, new Set([...path, child]));
-      }
-    };
-    walk(name, 1, new Set([name]));
-    addParts("children", "children", [{ head: [`## Descendants (${countBelow(name, new Set([name]))}; depth ≤ ${TREE_DEPTH}, then +N)`, ""], lines }]);
-  }
+  if (tree.length) addParts("children", "children", [{ head: [`## Descendants (${descendants}; depth ≤ ${TREE_DEPTH}, then +N)`, ""], lines: tree }]);
 
   // T6: logic. Counts are of records; domain overrides (B-611) are listed under the record they override.
-  const { brs, cs, ua, under, overrides: overrideTotal } = logicVariants(kb, chain);
+  const { brs, cs, ua, under, overrides: overrideTotal } = model.logic;
   const onText = [...chain, "global"].map(ident).join(" + ");
   const tableNote = (t: string | undefined): string => ` (${ident(t ?? "")})`;
   const domainNote = (r: Row): string => (r.domain && r.domain !== GLOBAL_DOMAIN ? ` · domain ${sanitize(domainLabel(kb.domains, r.domain))}` : "");
@@ -538,7 +639,6 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       : table.kind === "view"
         ? ["kind: database view (read-only join; its fields are <prefix>_<field> of the joined tables)"]
         : [];
-  const joins = table.kind === "view" ? [...(kb.views.get(name) ?? [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0) || byCodePoint(a.prefix ?? "", b.prefix ?? "")) : [];
 
   const partFiles = (part: TablePart): string => {
     const total = parts.filter((p) => p.part === part).length;
@@ -675,16 +775,7 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
     body = render(truncated);
   }
 
-  const source = {
-    table: name,
-    chain: chain.map((t) => kb.tables.get(t)),
-    fields: fields.map((f) => ({ owner: f.owner, row: f.row, overrides: f.overrides, choices: f.choices })),
-    joins,
-    children: kids,
-    refsIn: incoming.map((r) => r.text),
-    logic: logicRows(kb, chain),
-  };
-  return { table: name, scope, body, parts, source };
+  return { table: name, scope, body, parts, sources };
 }
 
 /** The card page and its part pages of `name`, rendered through the page core. */
@@ -693,11 +784,10 @@ export function renderTablePages(context: PageContext, kb: Knowledge, name: stri
   if (!card) return undefined;
   const base = fileBase(name);
   const names = TABLE_PARTS.filter((part) => card.parts.some((p) => p.part === part));
-  const pages = [renderPage(context, { type: "table", template: TABLE_TEMPLATE, id: `tables/${base}`, source: card.source, body: card.body, scope: card.scope, parts: names })];
-  // Parts come from the same inputs: they carry the card's source hash, not a copy of its inputs.
-  const cardHash = pages[0]?.sourceHash;
+  const pages = [renderPage(context, { type: "table", template: TABLE_TEMPLATE, id: `tables/${base}`, source: card.sources.card, body: card.body, scope: card.scope, parts: names })];
   for (const p of card.parts) {
-    pages.push(renderPage(context, { type: "table-part", template: TABLE_PART_TEMPLATE, id: `tables/${pageFileName(base, p.part, p.n).slice(0, -3)}`, source: { part: p.part, n: p.n, card: cardHash }, body: p.body, scope: card.scope }));
+    const source = { part: p.part, n: p.n, source: card.sources.parts[p.part] };
+    pages.push(renderPage(context, { type: "table-part", template: TABLE_PART_TEMPLATE, id: `tables/${pageFileName(base, p.part, p.n).slice(0, -3)}`, source, body: p.body, scope: card.scope }));
   }
   return pages;
 }

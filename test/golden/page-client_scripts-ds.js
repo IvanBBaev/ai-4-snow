@@ -4,7 +4,7 @@ var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 var V = [];
 for (var k = 0; k < F.length; k++) V.push(gr.isValidField(F[k]));
-var count = -1;
+var count = -1, updated = '';
 if (Q) gr.addEncodedQuery(Q);
 if (A) gr.addQuery('sys_id', '>', A);
 gr.orderBy('sys_id');
@@ -18,4 +18,4 @@ while (gr.next()) {
   last = String(gr.getUniqueValue());
   if (!first) first = last;
 }
-return { rows: rows, first: first, last: last, count: count };
+return { rows: rows, first: first, last: last, count: count, updated: updated };

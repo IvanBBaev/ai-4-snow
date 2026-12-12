@@ -8,6 +8,8 @@
 // resume each file is cut back to the length the checkpoint recorded, which drops a page
 // appended after the last checkpoint. A checkpoint resumes only for the same host, the same
 // instance build tag and the same dataset specs; anything else starts over.
+// An incremental refresh (B-802) stages the changed rows only, records the build it started
+// from, and merges them into that build's raw rows by sys_id (merge()) once every page is in.
 
 import { createHash } from "node:crypto";
 import {
@@ -126,6 +128,8 @@ interface Checkpoint {
   host: string;
   build: string;
   specs: string;
+  /** The build an incremental refresh merges into; absent for a full discover. */
+  base?: string;
   startedAt: string;
   datasets: Record<string, StagedDataset>;
 }
@@ -142,6 +146,8 @@ export interface OpenStagingOptions {
   datasets: DatasetSpec[];
   /** Continue from the checkpoint if it matches; otherwise (and by default) start over. */
   resume?: boolean;
+  /** Incremental refresh: the build the changed rows are merged into (B-802). */
+  base?: string;
   now?: () => Date;
 }
 
@@ -166,6 +172,9 @@ function readCheckpoint(dir: string): Checkpoint | undefined {
 
 /** The raw rows of a discover in progress; a PageTarget that survives an interruption. */
 export class Staging implements PageTarget {
+  /** Datasets merged into a base build's raw rows: the merged file. */
+  private readonly merged = new Map<string, string>();
+
   private constructor(
     readonly dir: string,
     private readonly checkpoint: Checkpoint,
@@ -186,9 +195,13 @@ export class Staging implements PageTarget {
           ? `the checkpoint is of host ${found.host}`
           : found.build !== options.info.build
             ? `the instance build changed since the checkpoint (${found.build} → ${options.info.build})`
-            : found.specs !== specs
-              ? "the checkpoint is of another version of the discovery"
-              : undefined;
+            : found.base !== options.base
+              ? found.base
+                ? `the checkpoint is of an incremental refresh of build ${found.base}`
+                : "the checkpoint is of a full discover"
+              : found.specs !== specs
+                ? "the checkpoint is of another version of the discovery"
+                : undefined;
       if (!why && found) {
         const staging = new Staging(dir, found);
         if (staging.trim()) {
@@ -210,6 +223,7 @@ export class Staging implements PageTarget {
       host: options.host,
       build: options.info.build,
       specs,
+      ...(options.base ? { base: options.base } : {}),
       startedAt: (options.now?.() ?? new Date()).toISOString(),
       datasets: {},
     });
@@ -277,17 +291,67 @@ export class Staging implements PageTarget {
     this.save();
   }
 
-  /** The staged rows of a dataset; undefined when it was skipped or never paged. */
+  /** The staged rows of a dataset (merged, after merge()); undefined when it was skipped or never paged. */
   rows(file: string): Iterable<string[]> | undefined {
-    const state = this.checkpoint.datasets[file];
-    if (!state || state.skipped) return undefined;
-    const name = this.file(file);
+    const name = this.rawFile(file);
+    if (name === undefined) return undefined;
     return {
       *[Symbol.iterator]() {
-        if (state.bytes === 0) return;
-        for (const line of readLines(name)) yield line.split("\t").map(unescapeTsv);
+        for (const line of readLines(name)) if (line) yield line.split("\t").map(unescapeTsv);
       },
     };
+  }
+
+  /** The file of a dataset's rows (escaped TSV lines, merged after merge()); undefined when it was skipped or never paged. */
+  rawFile(file: string): string | undefined {
+    const state = this.checkpoint.datasets[file];
+    if (!state || state.skipped) return undefined;
+    const merged = this.merged.get(file);
+    if (merged) return merged;
+    const name = this.file(file);
+    if (!existsSync(name)) writeFileSync(name, "", { mode: 0o600 });
+    return name;
+  }
+
+  /**
+   * Merges the staged changed rows of `file` into the rows of `base` (a raw/ file of the
+   * previous build): both are in sys_id order (column `id` of each row), so one pass keeps that
+   * order and a changed row replaces the row with its sys_id. Returns the merged row count;
+   * rows() and rawFile() then give the merged rows.
+   */
+  merge(file: string, base: string, id: number): number {
+    const staged = this.rawFile(file);
+    if (staged === undefined) return 0;
+    const target = path.join(this.dir, `${file}.merged.tsv`);
+    const idOf = (line: string): string => unescapeTsv(line.split("\t", id + 1)[id] ?? "");
+    const out = new FileWriter(target);
+    let rows = 0;
+    const write = (line: string): void => {
+      out.write(`${line}\n`);
+      rows++;
+    };
+    const changed = readLines(staged)[Symbol.iterator]();
+    try {
+      let next = changed.next();
+      for (const line of readLines(base)) {
+        if (!line) continue;
+        const key = idOf(line);
+        let replaced = false;
+        for (; !next.done; next = changed.next()) {
+          const changedKey = idOf(next.value);
+          if (changedKey > key) break;
+          if (next.value) write(next.value);
+          if (changedKey === key) replaced = true;
+        }
+        if (!replaced) write(line);
+      }
+      for (; !next.done; next = changed.next()) if (next.value) write(next.value);
+    } finally {
+      changed.return(undefined);
+      out.close();
+    }
+    this.merged.set(file, target);
+    return rows;
   }
 
   remove(): void {

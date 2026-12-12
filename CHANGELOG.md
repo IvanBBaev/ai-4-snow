@@ -85,6 +85,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (tampered, outdated or foreign), the default instance, each profile, the auth backoff and the
   knowledge's staleness; exit 64 when a check fails. Offline by default; `--online -i <name>`
   adds a probe through the usual protected confirmation (B-405).
+- `discover --incremental`: reads only the rows updated since the current build and merges them
+  into the rows that build kept (`raw/`), so the new build equals a full discover; it reads
+  everything instead when a build tag, identity, domain separation, application or plugin
+  change, a deleted row (count check) or an old full discover makes that unsafe, and says why in
+  `refresh.reason`. Every build records each dataset's row count and latest `sys_updated_on`;
+  the dictionary, override and choice datasets now read `sys_id` (B-802).
+- A new build starts its page cache from the previous build's table pages: a page whose `source_hash`
+  is unchanged is copied forward with only its build stamp rewritten, and each part file has
+  its own source set, so a field added to `task` re-renders the cards of task's chain and
+  `task.fields` only; `discover` reports `pages: {copied, rendered, dropped}` (B-802).
 
 - CLI seam: a testable `main()` behind the bin entry and a Node version guard (B-001).
 - Analyzer ES rules for the instance's ES level (ES5 by default), Rhino-only syntax and reserved

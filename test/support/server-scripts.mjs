@@ -22,7 +22,8 @@ const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "re
 
 /**
  * Unwrapped discovery scripts by name: the instance info and each dataset's first and next page,
- * then (as `page-<file>-ds`) the pages that differ on a domain-separated instance (B-611).
+ * then (as `page-<file>-ds`) the pages that differ on a domain-separated instance (B-611), and
+ * (as `page-fields-since`) a first page of an incremental refresh (B-802).
  */
 export function discoveryScripts(datasets = DATASETS) {
   const scripts = { instance: INSTANCE_SCRIPT };
@@ -35,6 +36,8 @@ export function discoveryScripts(datasets = DATASETS) {
     scripts[`page-${spec.file}-ds`] = pageScript(spec, "");
     scripts[`page-${spec.file}-ds-next`] = pageScript(spec, NEXT_CURSOR);
   }
+  const fields = datasets.find((spec) => spec.file === "fields");
+  if (fields) scripts["page-fields-since"] = pageScript({ ...fields, since: "2026-12-01 10:00:00" }, "");
   return scripts;
 }
 

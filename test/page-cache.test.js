@@ -1,13 +1,15 @@
 // Lazy page cache (src/knowledge/pages/cache.ts, reviews/08 §7.2, KNW-09): the first `kb table`
 // renders the card and its parts into the current build's pages/ with hashed manifest entries,
 // later calls read them from there; `kb page` reads a page by id, `kb path` names the folders,
-// `kb pages build` renders a set eagerly.
+// `kb pages build` renders a set eagerly. A new build starts from the previous build's pages (B-802).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pageContext, parsePage, readManifest } from "../build/knowledge/pages/core.js";
-import { buildPages, isCoreTable, servePage, tablePageRef } from "../build/knowledge/pages/cache.js";
+import { buildPages, carryPages, isCoreTable, servePage, serveRendered, tablePageRef } from "../build/knowledge/pages/cache.js";
+import { diagramInput, inheritancePage, tableErdPage } from "../build/knowledge/pages/mermaid-erd.js";
+import { renderTablePages } from "../build/knowledge/pages/table.js";
 import { currentBuild, readMeta, writeKnowledge } from "../build/knowledge/store.js";
 import { loadKnowledge } from "../build/knowledge/view.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -160,4 +162,110 @@ test("a card over its hard token cap is still shown, never cached, and counted b
   }
   assert.equal(readManifest(path.join(build.dir, "pages"))?.pages["tables/u_wide"], undefined);
   assert.equal(buildPages(source, "core").oversized, 1);
+});
+
+// --- B-802 (KNW-13): a new build starts from the previous build's pages ---
+
+const CHAIN_INFO = { instanceName: "acme1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" };
+const field = (table, name, extra = {}) => [table, name, extra.label ?? name, extra.type ?? "string", extra.ref ?? "", "40", extra.mandatory ?? "0", "0", "1", "0", "global"];
+const CHAIN = {
+  scopes: [["s1", "x_acme", "Acme", "1.0", "Acme", "sys_app", "es_latest", "1"]],
+  tables: [
+    ["t_task", "task", "Task", "", "global", "1"],
+    ["t_inc", "incident", "Incident", "t_task", "global", "0"],
+    ["t_prb", "problem", "Problem", "t_task", "global", "0"],
+    ["t_wo", "x_acme_wo_order", "Work Order", "t_task", "s1", "0"],
+    ["t_user", "sys_user", "User", "", "global", "0"],
+  ],
+  fields: [
+    field("task", "number", { mandatory: "1" }),
+    field("task", "state", { type: "integer" }),
+    field("task", "assigned_to", { type: "reference", ref: "sys_user" }),
+    field("task", "short_description"),
+    field("incident", "caller_id", { type: "reference", ref: "sys_user" }),
+    field("incident", "category"),
+    field("problem", "known_error", { type: "boolean" }),
+    field("x_acme_wo_order", "x_acme_site"),
+    field("sys_user", "user_name"),
+  ],
+  choices: [["task", "state", "1", "Open", "1"], ["task", "state", "3", "Closed", "3"], ["incident", "category", "network", "Network", "1"]],
+  business_rules: [
+    ["b1", "incident", "Set caller", "before", "100", "1", "1", "1", "0", "0", "global", "0", "", "2026-01-01 00:00:00"],
+    ["b2", "task", "Task audit", "after", "200", "1", "0", "1", "0", "0", "global", "0", "", "2026-01-01 00:00:00"],
+  ],
+};
+
+/** Writes `datasets` as a new build of "acme" and returns its page source. */
+function chainBuild(home, datasets) {
+  writeKnowledge("acme", "acme1.service-now.com", plausible({ info: CHAIN_INFO, warnings: [], datasets: structuredClone(datasets) }), 1, home);
+  const build = currentBuild("acme", home);
+  return { instance: "acme", home, build, context: pageContext(readMeta("acme", home, build)) };
+}
+
+/** Every page cached in `source` is the page a fresh render of its build gives. */
+function assertFresh(source) {
+  const kb = loadKnowledge(source.instance, source.home, source.build);
+  const dir = path.join(source.build.dir, "pages");
+  const manifest = readManifest(dir);
+  assert.equal(manifest.build_id, source.build.id);
+  const fresh = new Map();
+  for (const name of kb.tables.keys()) for (const page of renderTablePages(source.context, kb, name) ?? []) fresh.set(page.id, page);
+  for (const [id, entry] of Object.entries(manifest.pages)) {
+    assert.equal(readFileSync(path.join(dir, entry.path), "utf8"), fresh.get(id)?.text, id);
+    assert.equal(entry.source_hash, fresh.get(id).sourceHash, id);
+  }
+}
+
+/** Carries the pages of a build of CHAIN into a build of `change(CHAIN)` and checks the result against fresh renders. */
+function carryChange(change, prepare = () => undefined) {
+  const home = tempDir("ai4snow-carry-");
+  const previous = chainBuild(home, CHAIN);
+  buildPages(previous, "all");
+  prepare(previous);
+  const datasets = structuredClone(CHAIN);
+  change(datasets);
+  const next = chainBuild(home, datasets);
+  const carried = carryPages(previous, next);
+  assertFresh(next);
+  return { previous, next, carried };
+}
+
+test("after one field is added to task, only the cards of task's chain and task's fields part are rendered again (KNW-13)", () => {
+  // A diagram page's inputs are not tracked: it is not carried, and is rendered again when asked for.
+  const diagram = (source) => {
+    const kb = loadKnowledge(source.instance, source.home, source.build);
+    serveRendered(source, "diagrams/task.inheritance", () => [diagramInput(inheritancePage(kb, "task")), diagramInput(tableErdPage(kb, "task"))]);
+  };
+  const { previous, next, carried } = carryChange((d) => d.fields.push(field("task", "u_reason")), diagram);
+  assert.deepEqual(carried.rendered.sort(), ["tables/incident", "tables/problem", "tables/task", "tables/task.fields", "tables/x_acme_wo_order"]);
+  assert.deepEqual(carried.dropped, ["diagrams/task.inheritance", "diagrams/task.table-erd"]);
+  const before = Object.fromEntries(Object.entries(readManifest(path.join(previous.build.dir, "pages")).pages).filter(([id]) => id.startsWith("tables/")));
+  assert.deepEqual(Object.keys(readManifest(path.join(next.build.dir, "pages")).pages), Object.keys(before));
+  assert.equal(carried.copied.length, Object.keys(before).length - carried.rendered.length);
+  // A copied page differs only in the lines `git diff -I '^(build_id|generated_at|release):' -I '^\[ai4snow\]'` ignores.
+  const ignored = /^(build_id|generated_at|release): |^\[ai4snow\] /;
+  for (const id of carried.copied) {
+    const [a, b] = [previous, next].map((s) => readFileSync(path.join(s.build.dir, "pages", `${id}.md`), "utf8").split("\n"));
+    assert.equal(a.length, b.length, id);
+    const changed = a.flatMap((line, i) => (line === b[i] ? [] : [line, b[i]]));
+    assert.ok(changed.length > 0 && changed.every((line) => ignored.test(line)), `${id}: ${changed.join(" | ")}`);
+  }
+});
+
+test("carried pages equal fresh renders whatever changed; a script edit alone renders nothing", () => {
+  const changes = {
+    label: (d) => (d.fields.find((f) => f[1] === "short_description")[2] = "Short description"),
+    override: (d) => (d.overrides = [["incident", "number", "task", "0", "", "1", "0", "0", "0", "0", ""]]),
+    choice: (d) => d.choices.push(["task", "state", "2", "Work in progress", "2"]),
+    rule: (d) => d.business_rules.push(["b3", "task", "Close children", "after", "300", "1", "0", "1", "0", "0", "global", "0", "", "2026-02-01 00:00:00"]),
+    child: (d) => d.tables.push(["t_chg", "change_request", "Change", "t_task", "global", "0"]),
+    reference: (d) => d.fields.push(field("problem", "u_user", { type: "reference", ref: "sys_user" })),
+    gone: (d) => (d.tables = d.tables.filter((t) => t[1] !== "problem")),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const { carried } = carryChange(change);
+    assert.ok(carried.rendered.length > 0, name);
+  }
+  assert.deepEqual(carryChange((d) => d.business_rules.forEach((r) => (r[13] = "2026-03-01 00:00:00"))).carried.rendered, []);
+  assert.deepEqual(carryChange(changes.gone).carried.dropped.filter((id) => id.startsWith("tables/problem")), ["tables/problem", "tables/problem.fields"]);
 });

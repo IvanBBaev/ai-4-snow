@@ -224,6 +224,10 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   resumable?: true;
   /** Success with --resume: where the run picked up the interrupted discover. */
   resumedAt?: { dataset: string; page: number };
+  /** Success: how the rows were read (B-802); with --incremental, why a full discover was needed. */
+  refresh?: { mode: "full" | "incremental"; base?: string; changed?: number; reason?: string };
+  /** Success: what became of the previous build's cached pages (KNW-13). */
+  pages?: { copied: number; rendered: number; dropped: number };
   dir?: string;
   discoveredAt?: string;
   build?: string;

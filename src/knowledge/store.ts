@@ -12,7 +12,9 @@
 //       rest_messages.tsv, rest_functions.tsv, db_views.tsv, db_view_tables.tsv, remote_tables.tsv,
 //       domains.tsv on a domain-separated instance (B-611),
 //       fields.idx.json, choices.idx.json (byte offsets per table: src/knowledge/row-index.ts),
-//       index.db (SQLite query index built from the TSVs when node:sqlite is available: index-db.ts)
+//       index.db (SQLite query index built from the TSVs when node:sqlite is available: index-db.ts),
+//       raw/<dataset>.tsv: the rows as discover read them, which `discover --incremental`
+//       merges the changed rows into (B-802; src/knowledge/incremental.ts)
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
 // The flat layout of older versions (files directly in <instance>/) moves into a build on
@@ -85,8 +87,31 @@ export interface KnowledgeMeta {
   counts: Record<string, number>;
   /** sha256 of each stored TSV file, by file name. Absent in v1 knowledge. */
   datasetHashes?: Record<string, string>;
+  /** How discover read the rows, and each dataset's watermark (B-802); absent before B-802 and without raw/ rows. */
+  refresh?: RefreshMeta;
   warnings: string[];
 }
+
+/** Row count and latest sys_updated_on of a dataset's query when it was read, and the hash of its spec. */
+export interface Watermark {
+  count: number;
+  /** `YYYY-MM-DD HH:MM:SS` UTC; "" when the dataset was empty. */
+  updated: string;
+  spec: string;
+}
+
+export interface RefreshMeta {
+  mode: "full" | "incremental";
+  /** The build an incremental refresh started from. */
+  base?: string;
+  /** discoveredAt of the full discover an incremental chain started from; absent on a full discover (its own). */
+  fullAt?: string;
+  /** Datasets whose raw/ rows a later incremental refresh can merge changes into. */
+  datasets: Record<string, Watermark>;
+}
+
+/** The raw rows of the datasets a build was made from (B-802). */
+export const RAW_DIR = "raw";
 
 /** The instance's knowledge root (current.txt, lock, builds/); the files live in a build below it. */
 export function knowledgeDir(instance: string, home: string = dataHome()): string {
@@ -428,6 +453,9 @@ export interface KnowledgeSource {
   warnings: string[];
   /** Raw rows of a dataset in page-script column order; undefined when it was not extracted. */
   rows(file: string): Iterable<string[]> | undefined;
+  /** Files of raw rows (escaped TSV, no header) to keep in the build's raw/ folder, by dataset. */
+  raw?: Record<string, string>;
+  refresh?: RefreshMeta;
 }
 
 /** A TSV file written row by row: header first, rows counted. */
@@ -568,7 +596,7 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   if (overrides) {
     write("overrides", OVERRIDE_COLUMNS, overrides, (r) => [r[0] ?? "", r[1] ?? "", r[2] ?? "", bool(r[3]), r[4] ?? "", bool(r[5]), bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), r[10] ?? ""]);
   }
-  write("choices", ["table", "field", "value", "label", "sequence"], source.rows("choices") ?? []);
+  write("choices", ["table", "field", "value", "label", "sequence"], source.rows("choices") ?? [], (r) => r.slice(0, 5));
 
   // Stored columns in page-script order: "scope" resolves a scope sys_id, the listed booleans
   // become true/false. Columns added in B-606 follow the older ones.
@@ -645,7 +673,7 @@ function indexMarkdown(meta: KnowledgeMeta): string {
 Build \`${meta.buildId}\` · discovered ${meta.discoveredAt} · platform build \`${meta.platformBuild}\`${meta.release ? ` (${meta.release})` : ""}
 Time zone ${meta.info.timeZone || "?"} · date format ${meta.info.dateFormat || "?"} · domain separated: ${ds}
 
-Metadata only (no business records). Refresh with \`ai-4-snow discover -i ${meta.instance}\`.
+Metadata only (no business records). Refresh with \`ai-4-snow discover -i ${meta.instance}\` (\`--incremental\`: changed rows only).
 If \`${STALE_FILE}\` exists in the instance folder (next to \`current.txt\`, two levels up), this build no
 longer matches the live instance: read it first.
 
@@ -677,7 +705,7 @@ No script bodies are stored. Conditions, qualifiers and join clauses are cut at 
 (ending in …), and URLs keep their scheme and host only.
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
 \`fields.idx.json\`, \`choices.idx.json\` and \`index.db\` (SQLite, when the Node.js that built them has it) are
-indexes the CLI reads; nothing to read there.
+indexes the CLI reads, and \`raw/\` holds the rows an incremental refresh starts from; nothing to read there.
 Fields are stored on the table that defines them; a table also has its parents' fields, with
 the overrides on it or its parents applied.
 \`ai-4-snow kb table <name> -i ${meta.instance}\` shows the full picture (inherited fields,
@@ -736,6 +764,10 @@ export function writeKnowledgeFrom(
     rmSync(staging, RM);
     mkdirSync(staging, { recursive: true, mode: 0o700 });
     const { counts, hashes, tableNames } = writeFiles(source, staging);
+    if (source.raw) {
+      mkdirSync(path.join(staging, RAW_DIR), { mode: 0o700 });
+      for (const [name, file] of Object.entries(source.raw)) copyFileSync(file, path.join(staging, RAW_DIR, `${name}.tsv`));
+    }
     const { info } = source;
     const violations = invariantViolations(info, counts, tableNames);
     if (violations.length) throw new ExtractError(`the extracted knowledge is implausible: ${violations.join("; ")}`);
@@ -760,6 +792,7 @@ export function writeKnowledgeFrom(
       info,
       counts,
       datasetHashes: Object.fromEntries(names.map((name) => [name, hashes[name] ?? ""])),
+      ...(source.refresh ? { refresh: source.refresh } : {}),
       warnings: source.warnings,
     };
     // The id hashes the build's content (meta includes each file's sha256); meta.json then records it.

@@ -1,8 +1,8 @@
 var T = "sys_dictionary", Q = "internal_type!=collection^nameISNOTEMPTY^elementISNOTEMPTY", A = "", N = 10000;
-var F = ["name","element","column_label","internal_type","reference","max_length","mandatory","read_only","active","display","sys_scope","dependent_on_field","use_reference_qualifier","reference_qual","reference_qual_condition","dynamic_ref_qual"];
+var F = ["name","element","column_label","internal_type","reference","max_length","mandatory","read_only","active","display","sys_scope","dependent_on_field","use_reference_qualifier","reference_qual","reference_qual_condition","dynamic_ref_qual","sys_id"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
-var count = -1;
+var count = -1, updated = '';
 try {
   var ga = new GlideAggregate(T);
   if (Q) ga.addEncodedQuery(Q);
@@ -10,6 +10,14 @@ try {
   ga.query();
   if (ga.next()) count = parseInt(ga.getAggregate('COUNT'), 10);
 } catch (e) { count = -1; }
+try {
+  var gm = new GlideAggregate(T);
+  if (Q) gm.addEncodedQuery(Q);
+  gm.addAggregate('MAX', 'sys_updated_on');
+  gm.setGroup(false);
+  gm.query();
+  if (gm.next()) updated = String(gm.getAggregate('MAX', 'sys_updated_on') || '');
+} catch (e) { updated = ''; }
 if (Q) gr.addEncodedQuery(Q);
 if (A) gr.addQuery('sys_id', '>', A);
 gr.orderBy('sys_id');
@@ -23,4 +31,4 @@ while (gr.next()) {
   last = String(gr.getUniqueValue());
   if (!first) first = last;
 }
-return { rows: rows, first: first, last: last, count: count };
+return { rows: rows, first: first, last: last, count: count, updated: updated };

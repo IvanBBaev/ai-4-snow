@@ -9,6 +9,8 @@
 // Provisional: the platform's keyset behaviour (sys_id order and ">" on it) is unverified;
 // verify with B-219. Script bodies are never read (OD-10): code datasets hold metadata only,
 // URLs keep their scheme and host, and free-text conditions are truncated before storage.
+// The first page also reports the query's row count and latest sys_updated_on, the watermark
+// an incremental refresh reads the changed rows from (`since`, B-802; incremental.ts).
 
 import type { ScriptExecutor } from "../runner.js";
 
@@ -32,7 +34,15 @@ export interface DatasetSpec {
    * no row count, since a count would see the session's domain only.
    */
   allDomains?: boolean;
+  /**
+   * Incremental refresh (B-802): read only the rows with sys_updated_on at or after this UTC
+   * value (`YYYY-MM-DD HH:MM:SS`); the first page still counts the rows of the whole query.
+   */
+  since?: string;
 }
+
+/** A UTC date-time as the platform stores it (`YYYY-MM-DD HH:MM:SS`). */
+export const GLIDE_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
 export type ColumnRule = "host" | number;
 
@@ -69,7 +79,7 @@ export const DATASETS: DatasetSpec[] = [
     query: "internal_type!=collection^nameISNOTEMPTY^elementISNOTEMPTY",
     fields: [
       "name", "element", "column_label", "internal_type", "reference", "max_length", "mandatory", "read_only", "active", "display", "sys_scope",
-      "dependent_on_field", "use_reference_qualifier", "reference_qual", "reference_qual_condition", "dynamic_ref_qual",
+      "dependent_on_field", "use_reference_qualifier", "reference_qual", "reference_qual_condition", "dynamic_ref_qual", "sys_id",
     ],
     pageSize: PAGE,
     redact: { reference_qual: FREE_TEXT, reference_qual_condition: FREE_TEXT },
@@ -86,7 +96,7 @@ export const DATASETS: DatasetSpec[] = [
       "default_value_override", "default_value",
       "mandatory_override", "mandatory",
       "read_only_override", "read_only",
-      "reference_qual_override", "reference_qual",
+      "reference_qual_override", "reference_qual", "sys_id",
     ],
     pageSize: PAGE,
     optional: true,
@@ -96,7 +106,7 @@ export const DATASETS: DatasetSpec[] = [
     file: "choices",
     table: "sys_choice",
     query: "inactive=false^language=en",
-    fields: ["name", "element", "value", "label", "sequence"],
+    fields: ["name", "element", "value", "label", "sequence", "sys_id"],
     pageSize: PAGE,
   },
   {
@@ -297,15 +307,19 @@ const es5String = (value: string): string => JSON.stringify(value).replace(/\u20
 /**
  * ES5 page script: up to `pageSize` rows after sys_id `after` (all rows from the start when
  * empty), in sys_id order, as arrays in `fields` order, with the sys_ids of the first and
- * last row. The first page also carries the table's row count (GlideAggregate), or -1 when
- * the count is unavailable (always for an `allDomains` dataset), for the page guard.
+ * last row. The first page also carries the table's row count and latest sys_updated_on
+ * (GlideAggregate over the whole query, also with `since`), or -1 and "" when unavailable
+ * (always for an `allDomains` dataset): the page guard and the incremental refresh use them.
+ * With `since`, only rows updated at or after it are read. Provisional: MAX on sys_updated_on
+ * and the string comparison of addQuery are in UTC; verify with B-219.
  */
 export function pageScript(spec: DatasetSpec, after: string): string {
   const first = after === "";
   const all = spec.allDomains === true;
+  const since = spec.since !== undefined && GLIDE_DATE_TIME.test(spec.since) ? spec.since : "";
   const count = first && !all
     ? [
-        "var count = -1;",
+        "var count = -1, updated = '';",
         "try {",
         "  var ga = new GlideAggregate(T);",
         "  if (Q) ga.addEncodedQuery(Q);",
@@ -313,18 +327,28 @@ export function pageScript(spec: DatasetSpec, after: string): string {
         "  ga.query();",
         "  if (ga.next()) count = parseInt(ga.getAggregate('COUNT'), 10);",
         "} catch (e) { count = -1; }",
+        "try {",
+        "  var gm = new GlideAggregate(T);",
+        "  if (Q) gm.addEncodedQuery(Q);",
+        "  gm.addAggregate('MAX', 'sys_updated_on');",
+        "  gm.setGroup(false);",
+        "  gm.query();",
+        "  if (gm.next()) updated = String(gm.getAggregate('MAX', 'sys_updated_on') || '');",
+        "} catch (e) { updated = ''; }",
       ]
     : first
-      ? ["var count = -1;"]
+      ? ["var count = -1, updated = '';"]
       : [];
   return [
     `var T = ${es5String(spec.table)}, Q = ${es5String(spec.query)}, A = ${es5String(after)}, N = ${spec.pageSize};`,
+    ...(since ? [`var S = ${es5String(since)};`] : []),
     `var F = ${JSON.stringify(spec.fields)};`,
     "var gr = new GlideRecord(T);",
     "if (!gr.isValid()) return { missing: true, rows: [] };",
     ...(all ? ["var V = [];", "for (var k = 0; k < F.length; k++) V.push(gr.isValidField(F[k]));"] : []),
     ...count,
     "if (Q) gr.addEncodedQuery(Q);",
+    ...(since ? ["gr.addQuery('sys_updated_on', '>=', S);"] : []),
     "if (A) gr.addQuery('sys_id', '>', A);",
     "gr.orderBy('sys_id');",
     "gr.setLimit(N);",
@@ -339,7 +363,7 @@ export function pageScript(spec: DatasetSpec, after: string): string {
     "  last = String(gr.getUniqueValue());",
     "  if (!first) first = last;",
     "}",
-    first ? "return { rows: rows, first: first, last: last, count: count };" : "return { rows: rows, first: first, last: last };",
+    first ? "return { rows: rows, first: first, last: last, count: count, updated: updated };" : "return { rows: rows, first: first, last: last };",
   ].join("\n");
 }
 
@@ -451,7 +475,7 @@ export function checkInfo(value: unknown): InstanceInfo | string {
 
 type Page =
   | { missing: true }
-  | { rows: string[][]; first: string; last: string; count?: number }
+  | { rows: string[][]; first: string; last: string; count?: number; updated?: string }
   | { malformed: string };
 
 /**
@@ -473,7 +497,12 @@ export function checkPage(value: unknown, spec: DatasetSpec): Page {
   if (rows.length > 0 && (typeof first !== "string" || typeof last !== "string" || !first || !last)) return { malformed: "first or last sys_id missing" };
   const page = { rows: rows as string[][], first: typeof first === "string" ? first : "", last: typeof last === "string" ? last : "" };
   const count = value.count;
-  return typeof count === "number" && Number.isInteger(count) && count >= 0 ? { ...page, count } : page;
+  const updated = value.updated;
+  return {
+    ...page,
+    ...(typeof count === "number" && Number.isInteger(count) && count >= 0 ? { count } : {}),
+    ...(typeof updated === "string" && GLIDE_DATE_TIME.test(updated) ? { updated } : {}),
+  };
 }
 
 /** Pages allowed for a table of `count` rows: the count plus growth, and the closing short page. */
@@ -491,6 +520,8 @@ export interface DatasetState {
   cursor: string;
   /** The table's row count from the first page, when it had one; bounds the paging. */
   count?: number;
+  /** The latest sys_updated_on of the whole query from the first page, when it had one (B-802). */
+  updated?: string;
   /** Every page is stored. */
   done?: true;
   /** An optional dataset that failed: why. Its rows are dropped. */
@@ -534,11 +565,13 @@ async function extractDataset(
     }
     const done = page.rows.length < spec.pageSize;
     const count = state.pages === 0 ? page.count : state.count;
+    const updated = state.pages === 0 ? page.updated : state.updated;
     state = {
       pages: number,
       rows: state.rows + page.rows.length,
       cursor: page.rows.length > 0 ? page.last : state.cursor,
       ...(count !== undefined ? { count } : {}),
+      ...(updated !== undefined ? { updated } : {}),
       ...(done ? { done: true as const } : {}),
     };
     target.page(spec.file, redactRows(spec, page.rows), state);

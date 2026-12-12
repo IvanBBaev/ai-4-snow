@@ -1,5 +1,5 @@
 var T = "sys_dictionary_override", Q = "", A = "0123456789abcdef0123456789abcdef", N = 10000;
-var F = ["name","element","base_table","default_value_override","default_value","mandatory_override","mandatory","read_only_override","read_only","reference_qual_override","reference_qual"];
+var F = ["name","element","base_table","default_value_override","default_value","mandatory_override","mandatory","read_only_override","read_only","reference_qual_override","reference_qual","sys_id"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 if (Q) gr.addEncodedQuery(Q);

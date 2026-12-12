@@ -1,0 +1,160 @@
+// Incremental refresh (B-802; DESIGN-REVIEW P8, reviews/01 ARCH-12): `discover --incremental`
+// reads only the rows updated since the current build and merges them into that build's raw
+// rows (builds/<id>/raw/), so the result is a new complete build, the same as a full discover
+// of the instance would give. Every build records each dataset's watermark: its row count and
+// latest sys_updated_on when it was read.
+//
+// sys_updated_on misses what plugin and store-app loads and most deletions do (ARCH-12), so
+// the refresh falls back to a full discover when:
+// - the instance's build tag, name or id (a clone or reset), or its domain separation changed;
+// - the applications (sys_scope) or the active plugins changed: both are read in full every
+//   time, and loads bring records with package timestamps;
+// - a dataset has fewer rows on the instance than after the merge: rows were deleted;
+// - the last full discover is older than the knowledge age limit, which bounds silent drift.
+// Datasets without a sys_id column or read in every domain are read in full every time.
+
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { GLIDE_DATE_TIME, type DatasetSpec, type InstanceInfo } from "./extract.js";
+import { readLines, type Staging } from "./staging.js";
+import { RAW_DIR, type KnowledgeMeta, type RefreshMeta, type Snapshot, type Watermark } from "./store.js";
+
+/** Read in full by every refresh; any change means an application or plugin load, so everything is read again. */
+export const GUARD_DATASETS: Readonly<Record<string, string>> = {
+  scopes: "the applications (sys_scope) changed",
+  plugins: "the active plugins changed",
+};
+/** Rows updated up to this long before the previous watermark are read again (clock skew between nodes). */
+export const OVERLAP_SECONDS = 300;
+const DAY_MS = 24 * 60 * 60_000;
+
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+/** The hash of a dataset's spec, without `since`: raw rows merge only into rows read the same way. */
+export function specHash(spec: DatasetSpec): string {
+  const { since: _since, ...rest } = spec;
+  return sha256(JSON.stringify(rest)).slice(0, 16);
+}
+
+/** The raw rows of dataset `file` in a build. */
+export const rawRows = (build: Snapshot, file: string): string => path.join(build.dir, RAW_DIR, `${file}.tsv`);
+
+/** `updated` minus OVERLAP_SECONDS, in the same `YYYY-MM-DD HH:MM:SS` UTC form. */
+export function sinceOf(updated: string): string {
+  const at = Date.parse(`${updated.replace(" ", "T")}Z`) - OVERLAP_SECONDS * 1000;
+  return new Date(at).toISOString().replace("T", " ").replace(/\.\d+Z$/, "");
+}
+
+export interface IncrementalPlan {
+  base: Snapshot;
+  meta: KnowledgeMeta;
+  /** Datasets read from a point in time, by file; the others are read in full. */
+  since: Record<string, string>;
+}
+
+export interface PlanInput {
+  base: Snapshot | undefined;
+  meta: KnowledgeMeta | undefined;
+  host: string;
+  info: InstanceInfo;
+  specs: DatasetSpec[];
+  now: number;
+  /** The knowledge age limit (AI4SNOW_KB_MAX_AGE_DAYS): an older full discover is not built on. */
+  maxAgeDays: number;
+}
+
+const differs = (now: string, before: string | undefined): boolean => Boolean(now && before && now.trim().toLowerCase() !== before.trim().toLowerCase());
+
+/** The incremental refresh of the current build, or why a full discover is needed. */
+export function planIncremental({ base, meta, host, info, specs, now, maxAgeDays }: PlanInput): IncrementalPlan | { reason: string } {
+  if (!base || !meta) return { reason: "there is no knowledge to refresh yet" };
+  const refresh = meta.refresh;
+  if (base.id === "legacy" || !refresh) return { reason: "the current build keeps no rows to merge into (built by an older version)" };
+  if (meta.host.toLowerCase() !== host.toLowerCase()) return { reason: `the current build is of host ${meta.host}` };
+  if (meta.platformBuild !== info.build) return { reason: `the instance build changed (${meta.platformBuild} → ${info.build})` };
+  if (differs(info.instanceName, meta.identity?.instanceName) || differs(info.instanceId, meta.identity?.instanceId)) {
+    return { reason: "the instance name or id changed since the current build (a clone or reset is suspected)" };
+  }
+  if ((meta.domainSeparated ?? null) !== info.domainSeparated) return { reason: "domain separation changed since the current build" };
+  const fullAt = Date.parse(refresh.fullAt ?? meta.discoveredAt);
+  if (!Number.isNaN(fullAt) && now - fullAt > maxAgeDays * DAY_MS) {
+    return { reason: `the last full discover was ${Math.floor((now - fullAt) / DAY_MS)} days ago (limit ${maxAgeDays}, AI4SNOW_KB_MAX_AGE_DAYS)` };
+  }
+  const since: Record<string, string> = {};
+  for (const spec of specs) {
+    if (Object.hasOwn(GUARD_DATASETS, spec.file) || spec.allDomains || !spec.fields.includes("sys_id")) continue;
+    const mark = Object.hasOwn(refresh.datasets, spec.file) ? refresh.datasets[spec.file] : undefined;
+    if (!mark || mark.spec !== specHash(spec) || !GLIDE_DATE_TIME.test(mark.updated) || !existsSync(rawRows(base, spec.file))) continue;
+    since[spec.file] = sinceOf(mark.updated);
+  }
+  if (!Object.keys(since).length) return { reason: "no dataset of the current build records when it was last updated" };
+  return { base, meta, since };
+}
+
+/** The specs to read for `plan`: the datasets it reads from a point in time carry `since`. */
+export function incrementalSpecs(specs: DatasetSpec[], plan: IncrementalPlan): DatasetSpec[] {
+  return specs.map((spec) => (Object.hasOwn(plan.since, spec.file) ? { ...spec, since: plan.since[spec.file] as string } : spec));
+}
+
+/** sha256 of a raw rows file's lines in code-point order ("" for no file): row order does not matter. */
+function linesHash(file: string | undefined): string {
+  if (file === undefined || !existsSync(file)) return "";
+  const lines = [...readLines(file)].filter(Boolean).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return sha256(lines.join("\n"));
+}
+
+/**
+ * Checks the guards and merges each dataset read from a point in time into the base build's
+ * raw rows. Returns the number of changed rows read, or why the refresh must read everything.
+ */
+export function mergeIncremental(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan): { changed: number } | { reason: string } {
+  for (const [file, reason] of Object.entries(GUARD_DATASETS)) {
+    if (!specs.some((spec) => spec.file === file)) continue;
+    const before = rawRows(plan.base, file);
+    if (linesHash(staging.rawFile(file)) !== linesHash(existsSync(before) ? before : undefined)) return { reason };
+  }
+  let changed = 0;
+  for (const spec of specs) {
+    if (spec.since === undefined) continue;
+    const state = staging.state(spec.file);
+    if (!state || state.skipped) continue;
+    changed += state.rows;
+    if (state.count === undefined) return { reason: `the rows of ${spec.file} could not be counted` };
+    const merged = staging.merge(spec.file, rawRows(plan.base, spec.file), spec.fields.indexOf("sys_id"));
+    if (merged !== state.count) {
+      return { reason: `${spec.file} has ${state.count} rows on the instance and ${merged} after merging the changed ones: rows were deleted (or loaded with older timestamps)` };
+    }
+  }
+  return { changed };
+}
+
+/** The watermark of every dataset staged with a row count and, unless it is empty, a latest update. */
+export function watermarks(staging: Staging, specs: DatasetSpec[]): Record<string, Watermark> {
+  const marks: Record<string, Watermark> = {};
+  for (const spec of specs) {
+    const state = staging.state(spec.file);
+    if (!state || state.skipped || state.count === undefined) continue;
+    const updated = state.updated ?? "";
+    if (!updated && state.count > 0) continue;
+    marks[spec.file] = { count: state.count, updated, spec: specHash(spec) };
+  }
+  return marks;
+}
+
+/** The raw rows files of the staged datasets, to keep in the new build. */
+export function rawFiles(staging: Staging, specs: DatasetSpec[]): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const spec of specs) {
+    const file = staging.rawFile(spec.file);
+    if (file !== undefined) files[spec.file] = file;
+  }
+  return files;
+}
+
+/** The refresh record of a new build. */
+export function refreshMeta(staging: Staging, specs: DatasetSpec[], plan: IncrementalPlan | undefined): RefreshMeta {
+  const datasets = watermarks(staging, specs);
+  if (!plan) return { mode: "full", datasets };
+  return { mode: "incremental", base: plan.base.id, fullAt: plan.meta.refresh?.fullAt ?? plan.meta.discoveredAt, datasets };
+}

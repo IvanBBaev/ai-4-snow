@@ -2,6 +2,9 @@
 // instance lock so two discovers never build the same instance at once. Pages stream to the
 // staging folder with a checkpoint after each one (staging.ts): an interrupted discover can
 // be continued with `resume`, as long as the instance build and the dataset specs are the same.
+// With `incremental`, only the rows changed since the current build are read and merged into
+// it (incremental.ts); anything that a timestamp cannot show makes it a full discover. Every
+// new build starts its page cache from the previous build's pages (carryPages, KNW-13).
 
 import type { InstanceProfile } from "../config.js";
 import { acquireLock, LockBusyError, type Lock, type LockOptions } from "../lock.js";
@@ -10,8 +13,30 @@ import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type
 import type { FetchLike } from "../session.js";
 import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec } from "./extract.js";
 import type { InstanceIdentity } from "./identity.js";
+import { DEFAULT_KB_MAX_AGE_DAYS } from "./identity.js";
+import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
+import { carryPages } from "./pages/cache.js";
+import { pageContext } from "./pages/core.js";
 import { hasCheckpoint, Staging, type ResumePoint } from "./staging.js";
-import { currentBuild, knowledgeDir, lockFile, readIdentity, writeKnowledgeFrom, type KnowledgeMeta, type WriteHooks } from "./store.js";
+import { currentBuild, knowledgeDir, lockFile, readIdentity, readMeta, writeKnowledgeFrom, type KnowledgeMeta, type Snapshot, type WriteHooks } from "./store.js";
+
+/** How the rows of a new build were read. */
+export interface RefreshResult {
+  mode: "full" | "incremental";
+  /** incremental: the build the changed rows were merged into. */
+  base?: string;
+  /** incremental: the changed rows read. */
+  changed?: number;
+  /** full after --incremental: why the refresh read everything. */
+  reason?: string;
+}
+
+/** Pages of the previous build carried into the new one (pages/cache.ts carryPages), as counts. */
+export interface PagesResult {
+  copied: number;
+  rendered: number;
+  dropped: number;
+}
 
 export type DiscoverResult =
   | {
@@ -21,6 +46,9 @@ export type DiscoverResult =
       identity?: InstanceIdentity;
       /** Set when the run continued an interrupted discover: where it picked up. */
       resumedAt?: ResumePoint;
+      refresh: RefreshResult;
+      /** Set when the previous build had cached pages. */
+      pages?: PagesResult;
       warnings?: string[];
     }
   | {
@@ -55,6 +83,10 @@ export interface DiscoverOptions {
   now?: () => number;
   /** Continue an interrupted discover from its checkpoint (same host, build and specs). */
   resume?: boolean;
+  /** Read only the rows changed since the current build, when that is safe (B-802). */
+  incremental?: boolean;
+  /** The knowledge age limit in days (default 30): an incremental refresh never builds on an older full discover. */
+  maxAgeDays?: number;
   /** Opens the signed-in session (default withExecutor); tests hand in a fake executor. */
   session?: <T>(work: (executor: ScriptExecutor) => Promise<T>) => Promise<SessionOutcome<T>>;
 }
@@ -86,7 +118,7 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
 }
 
 async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions): Promise<DiscoverResult> {
-  const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume } = options;
+  const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume, incremental } = options;
   const started = Date.now();
   const root = knowledgeDir(profile.name, home);
   const host = new URL(profile.baseUrl).host;
@@ -98,6 +130,9 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     ...(retryAuth ? { retryAuth } : {}),
     ...(now ? { now } : {}),
   };
+  // Resolved once: the lock keeps another discover from publishing meanwhile.
+  const previous = currentBuild(profile.name, home);
+  const previousMeta = previous ? readMeta(profile.name, home, previous) : undefined;
   const notes: string[] = [];
   const open = options.session ?? (<T>(work: (executor: ScriptExecutor) => Promise<T>) => withExecutor(profile, session, work));
   const outcome = await open(async (executor) => {
@@ -105,11 +140,35 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       const info = await instanceInfo(executor);
       // A domain-separated instance reads every domain and the domain columns (B-611).
       const specs = datasetsFor(info, datasets);
-      const opened = Staging.open(root, { host, info, datasets: specs, resume: Boolean(resume) });
+      let refresh: RefreshResult = { mode: "full" };
+      let plan: IncrementalPlan | undefined;
+      if (incremental) {
+        const planned = planIncremental({ base: previous, meta: previousMeta, host, info, specs, now: (now ?? Date.now)(), maxAgeDays: options.maxAgeDays ?? DEFAULT_KB_MAX_AGE_DAYS });
+        if ("reason" in planned) {
+          refresh = { mode: "full", reason: planned.reason };
+          progress(`reading everything: ${planned.reason}`);
+        } else plan = planned;
+      }
+      let read = plan ? incrementalSpecs(specs, plan) : specs;
+      const opened = Staging.open(root, { host, info, datasets: read, resume: Boolean(resume), ...(plan ? { base: plan.base.id } : {}) });
       if (opened.notice) notes.push(opened.notice);
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
-      const warnings = await extractInto(executor, opened.staging, progress, specs);
-      return { info, staging: opened.staging, resumedAt: opened.resumed, warnings };
+      let staging = opened.staging;
+      let resumedAt = opened.resumed;
+      let warnings = await extractInto(executor, staging, progress, read);
+      if (plan) {
+        const merged = mergeIncremental(staging, read, plan);
+        if ("reason" in merged) {
+          progress(`reading everything: ${merged.reason}`);
+          refresh = { mode: "full", reason: merged.reason };
+          plan = undefined;
+          resumedAt = undefined;
+          read = specs;
+          staging = Staging.open(root, { host, info, datasets: read }).staging;
+          warnings = await extractInto(executor, staging, progress, read);
+        } else refresh = { mode: "incremental", base: plan.base.id, changed: merged.changed };
+      }
+      return { info, staging, read, plan, refresh, resumedAt, warnings };
     } catch (error) {
       if (error instanceof ExtractError) return { error: error.message };
       throw error;
@@ -118,13 +177,15 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const withNotes = (result: DiscoverResult): DiscoverResult => (notes.length ? { ...result, warnings: [...notes, ...(result.warnings ?? [])] } : result);
   const failed = (result: Extract<DiscoverResult, { ok: false }>): DiscoverResult => {
     if (!hasCheckpoint(root)) return withNotes(result);
-    return withNotes({ ...result, resumable: true, ...(result.hint ? {} : { hint: `ai-4-snow discover -i ${profile.name} --resume` }) });
+    return withNotes({ ...result, resumable: true, ...(result.hint ? {} : { hint: `ai-4-snow discover -i ${profile.name} --resume${incremental ? " --incremental" : ""}` }) });
   };
   if (!outcome.ok) return failed({ ok: false, failure: outcome.failure, message: outcome.message, ...failureDetail(outcome), ...(outcome.cause ? { cause: outcome.cause } : {}) });
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
-  const { info, staging, resumedAt, warnings } = outcome.value;
+  const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;
+  let meta: KnowledgeMeta;
   try {
-    const meta = writeKnowledgeFrom(profile.name, host, { info, warnings, rows: (file) => staging.rows(file) }, Date.now() - started, home, {
+    const source = { info, warnings, rows: (file: string) => staging.rows(file), raw: rawFiles(staging, read), refresh: refreshMeta(staging, read, plan) };
+    meta = writeKnowledgeFrom(profile.name, host, source, Date.now() - started, home, {
       ...hooks,
       notice: (message) => {
         notes.push(message);
@@ -132,13 +193,26 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       },
     });
     staging.remove();
-    const build = currentBuild(profile.name, home);
-    const identity = readIdentity(profile.name, home, build);
-    return withNotes({ ok: true, dir: build?.dir ?? knowledgeDir(profile.name, home), meta, ...(identity ? { identity } : {}), ...(resumedAt ? { resumedAt } : {}) });
   } catch (error) {
     if (!(error instanceof ExtractError)) throw error;
     // Implausible knowledge: resuming the complete extraction would only rebuild it.
     staging.remove();
     return withNotes({ ok: false, failure: "extract", message: error.message });
+  }
+  const build = currentBuild(profile.name, home);
+  const identity = readIdentity(profile.name, home, build);
+  const carried = build && previous && previousMeta ? carryForward(profile.name, home, { build: previous, meta: previousMeta }, { build, meta }, notes) : undefined;
+  return withNotes({ ok: true, dir: build?.dir ?? knowledgeDir(profile.name, home), meta, ...(identity ? { identity } : {}), ...(resumedAt ? { resumedAt } : {}), refresh, ...(carried ? { pages: carried } : {}) });
+}
+
+/** Carries the previous build's cached pages into the new build; best effort: a failure is a note, never a failed discover. */
+function carryForward(instance: string, home: string | undefined, previous: { build: Snapshot; meta: KnowledgeMeta }, next: { build: Snapshot; meta: KnowledgeMeta }, notes: string[]): PagesResult | undefined {
+  try {
+    const source = (build: Snapshot, meta: KnowledgeMeta) => ({ instance, home, build, context: pageContext(meta, readIdentity(instance, home, build)) });
+    const carried = carryPages(source(previous.build, previous.meta), source(next.build, next.meta));
+    return carried && { copied: carried.copied.length, rendered: carried.rendered.length, dropped: carried.dropped.length };
+  } catch (error) {
+    notes.push(`the cached pages of build ${previous.build.id} were not carried forward: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
   }
 }

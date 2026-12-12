@@ -88,6 +88,57 @@
       ],
       "additionalProperties": false
     },
+    "refresh": {
+      "type": "object",
+      "description": "Success only (B-802): how the rows were read. incremental: only the rows changed since build `base` were read (`changed` of them) and merged into its rows. full after --incremental: `reason` says why everything was read (no knowledge yet, a build, identity or domain separation change, an application or plugin change, deleted rows, or a full discover older than the knowledge age limit).",
+      "properties": {
+        "mode": {
+          "enum": [
+            "full",
+            "incremental"
+          ]
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^\\d{8}T\\d{6}Z-[0-9a-f]{6}$"
+        },
+        "changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "pages": {
+      "type": "object",
+      "description": "Success only, when the previous build had cached pages (KNW-13): pages copied forward unchanged (only their build stamp differs), rendered again because their inputs changed, and dropped (table gone, over the token cap, or not a table page: rendered again when asked for).",
+      "properties": {
+        "copied": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rendered": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dropped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "copied",
+        "rendered",
+        "dropped"
+      ],
+      "additionalProperties": false
+    },
     "dir": {
       "type": "string"
     },

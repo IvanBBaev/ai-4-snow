@@ -82,7 +82,7 @@ test("README and SKILL no longer promise an automatic build on first use", () =>
 });
 
 /** A fake instance that pages through KNOWLEDGE; `fail(file, start)` may answer a page with garbage. */
-function pagingInstance(fail = () => false) {
+function pagingInstance(fail = () => false, page = {}) {
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
@@ -90,7 +90,7 @@ function pagingInstance(fail = () => false) {
       const { table, after } = pageRequest(script);
       const { file } = DATASETS.find((d) => d.table === table);
       const rows = KNOWLEDGE.datasets[file] ?? [];
-      return scriptResult(fail(file, after) ? "not a page" : keysetPage(rows, script))(call);
+      return scriptResult(fail(file, after) ? "not a page" : keysetPage(rows, script, page))(call);
     }),
   );
 }
@@ -129,4 +129,24 @@ test("discover --resume continues an interrupted discover; progress goes to stde
 
   const help = await runCli(["discover", "--help"], { env });
   assert.match(help.stdout, /--resume\s+Continue an interrupted discover/);
+});
+
+test("discover --incremental reports how the rows were read and what became of the cached pages", async () => {
+  const { env } = setup();
+  const live = () => pagingInstance(undefined, { updated: "2026-11-01 10:00:00" }).fetchImpl;
+  const first = await runCli(["discover", "-i", "dev", "--incremental"], { env, fetchImpl: live() });
+  assert.equal(first.exit, 0, first.stdout);
+  assert.deepEqual(first.json.refresh, { mode: "full", reason: "there is no knowledge to refresh yet" });
+  assert.equal(first.json.pages, undefined);
+  assert.equal((await runCli(["kb", "table", "incident", "-i", "dev"], { env })).exit, 0);
+
+  const next = await runCli(["discover", "-i", "dev", "--incremental"], { env, fetchImpl: live() });
+  assert.equal(next.exit, 0, next.stdout);
+  assert.equal(next.json.refresh.mode, "incremental");
+  assert.equal(next.json.refresh.base, first.json.buildId);
+  assert.deepEqual(next.json.pages, { copied: 2, rendered: 0, dropped: 0 });
+  assert.deepEqual(next.json.counts, first.json.counts);
+
+  const help = await runCli(["discover", "--help"], { env });
+  assert.match(help.stdout, /--incremental\s+Read only the rows changed since the current build/);
 });

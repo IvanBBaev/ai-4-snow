@@ -587,6 +587,36 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   in-process at a fifth of the memory.
 - **Source:** B-602; DESIGN-REVIEW P3, analysis/01 §8, reviews/07 §5.3 (SAN-15), B-309.
 
+### B-802 — Incremental refresh: merge by sys_id, fall back to full, carry pages forward
+- **Status:** accepted (lead)
+- **Decision:** `discover --incremental` is opt-in; a plain `discover` stays full. Every build
+  keeps the rows as read (`builds/<id>/raw/<dataset>.tsv`, escaped TSV in `sys_id` order) and
+  records per dataset `{count, updated, spec}` (`meta.json` `refresh`), read on each dataset's
+  first page (`COUNT` and `MAX(sys_updated_on)` over the whole query). A refresh reads the rows
+  with `sys_updated_on >= updated − 5 min` and merges them into the base build's raw rows by
+  `sys_id` in one ordered pass, so its files equal a full discover's; for this the `fields`,
+  `overrides` and `choices` datasets now read `sys_id` (one more 32-character column). It falls back to a full read in the same session, giving the reason, when the
+  base is missing or older than B-802, the host, build tag, `instance_name`/`instance_id` or
+  domain separation differ, the applications (`sys_scope`) or the active plugins (`v_plugin`;
+  both read in full every time) differ in any row, a merged dataset's row count differs from the
+  instance's (deletions; also rows inserted during the read), or the last full discover is older
+  than `AI4SNOW_KB_MAX_AGE_DAYS` (default 30). Datasets without `sys_id` or read in every domain
+  are read in full. Every new build (full or incremental) starts its page cache from the previous
+  build's table pages: a page with an unchanged `source_hash` is copied with its build stamp
+  rewritten; a card's source holds its ancestors' field signatures, not their rows, and each part
+  type has its own source set (rows minus `sys_updated_on`). Diagram, state-model, script
+  include, flow and integration pages are not carried (their sources are not tracked here) and
+  are rendered again when asked for. An incremental build writes the same TSVs, `.idx.json` and
+  `index.db` as a full one, since all are written from the merged rows. Resuming needs the same
+  mode and base build.
+- **Reason:** ARCH-12: timestamps miss plugin and store-app loads (package timestamps), clones
+  and deletions; per-dataset counts, the application and plugin rows and a periodic full read
+  catch them or bound the drift. A merge by `sys_id` keeps the files byte-identical to a full
+  read (Git determinism, §6.4), and KNW-13 needs part files independent of the card.
+  A `sys_metadata_delete`/`sys_update_xml` reading of deletions (P8) is not used: it misses table
+  drops and plugin deactivation (ARCH-12), and the count check covers them.
+- **Source:** B-802; DESIGN-REVIEW P8, ARCH-12, KNW-13, reviews/08 §6.3.
+
 ---
 
 ## Open owner decisions

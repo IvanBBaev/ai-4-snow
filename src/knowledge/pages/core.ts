@@ -315,6 +315,41 @@ export function parsePage(text: string): ParsedPage | undefined {
   return { fields, tag, content, contentHash: sha1(content), body: content.slice(split + 2) };
 }
 
+/** The front-matter fields that name the build a page belongs to (§6.3: re-stamped when a page is copied forward). */
+const STAMP_FIELDS = ["instance", "instance_host", "build_id", "generated_at", "release"] as const;
+
+/**
+ * A page of an earlier build, copied forward to the build of `context` (§6.3): the build
+ * stamp in the front-matter and the instance tag line are rewritten; the content below the
+ * tag, and so content_hash, stay byte for byte. Undefined when `text` is not an intact page.
+ */
+export function restampPage(text: string, context: PageContext): string | undefined {
+  const page = parsePage(text);
+  if (!page || page.fields.content_hash !== page.contentHash) return undefined;
+  const values: Record<(typeof STAMP_FIELDS)[number], string> = {
+    instance: context.instance,
+    instance_host: context.host,
+    build_id: context.buildId,
+    generated_at: context.generatedAt,
+    release: context.release || "unknown",
+  };
+  const lines = text.split("\n");
+  const end = lines.indexOf("---", 1);
+  for (let i = 1; i < end; i++) {
+    const key = /^([a-z0-9_]+): /.exec(lines[i] ?? "")?.[1];
+    if (key && Object.hasOwn(values, key)) lines[i] = `${key}: ${yamlScalar(values[key as keyof typeof values])}`;
+  }
+  lines[end + 1] = instanceTag({
+    instance: context.instance,
+    host: context.host,
+    build: context.buildId,
+    release: context.release || "unknown",
+    stale: context.stale ?? "unknown",
+    profile: context.profile,
+  });
+  return lines.join("\n");
+}
+
 // --- atomic, deterministic writer and manifest ---
 
 export interface ManifestEntry {

@@ -1,5 +1,5 @@
 var T = "sys_choice", Q = "inactive=false^language=en", A = "0123456789abcdef0123456789abcdef", N = 10000;
-var F = ["name","element","value","label","sequence"];
+var F = ["name","element","value","label","sequence","sys_id"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 if (Q) gr.addEncodedQuery(Q);

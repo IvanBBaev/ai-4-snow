@@ -218,6 +218,7 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--no-history` | Skip the local history file |
 | `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` and is the build the analyzer's KB rules check the script against |
 | `--resume` | `discover` only: continue an interrupted discover from its last stored page |
+| `--incremental` | `discover` only: read only the rows changed since the current build (a full discover when that is not safe) |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
 | `--verbose` | Add `host`, `scope`, `historyId`, `historyFile` |
@@ -478,6 +479,7 @@ CLI see it too); the next run that finds it current again, or a `discover`, remo
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
 ai-4-snow discover -i dev --resume        # continue one that failed or was interrupted
+ai-4-snow discover -i dev --incremental   # read only the rows changed since the last build
 ai-4-snow kb status -i dev
 ai-4-snow kb find "work order" -i dev     # ranked tables and fields, word order free
 ai-4-snow kb table x_app_ticket -i dev    # the table card (≤ 4k tokens): every field, choices, refs, code
@@ -513,8 +515,13 @@ Pages are rendered lazily: the first `kb table` or `kb page` of a table renders 
 into the current build's `pages/` folder (`tables/<table>.md`, `tables/<table>.<part>[-<n>].md`,
 each with front-matter and the instance tag) and records them in `pages/manifest.json` with their
 `source_hash`, `content_hash` and template; later calls read the files. A build never changes, so
-its pages stay valid until the next `discover` publishes a new build (with an empty cache). A page
-whose file, front-matter or hash disagrees with the manifest is rendered again. `kb pages build`
+its pages stay valid for that build. A new build starts with the table pages of the one before it
+(other pages are rendered again when asked for): a page whose inputs (`source_hash`) did not
+change is copied forward with only its build stamp
+(`build_id`, `generated_at`, `release`, the tag line) rewritten, and only the others are
+rendered again (after a field is added to `task`: the cards of `task` and its descendants, and
+`task`'s fields part). `discover` reports the counts as `pages: {copied, rendered, dropped}`. A
+page whose file, front-matter or hash disagrees with the manifest is rendered again. `kb pages build`
 renders a set ahead of time and reports how many tables it rendered or found cached; a card over
 the 4k-token cap of a table page (a table with about a thousand own fields) is never cached:
 `kb table` still shows it, and `kb pages build` counts it as `oversized`. `kb path` names the
@@ -582,6 +589,19 @@ stopped. It resumes only for the same host, instance build tag and discovery ver
 otherwise it warns and starts over. A plain `discover` always starts over. Progress lines go
 to stderr only when it is a terminal; the JSON summary comes at the end. The keyset relies on
 platform behaviour that is still provisional until it is checked on live instances (B-219).
+
+`discover --incremental` reads only the rows updated since the current build (by
+`sys_updated_on`, five minutes back for clock skew) and merges them by `sys_id` into the rows
+that build kept (`raw/` in the build folder), so the new build is the one a full discover would
+write. The applications (`sys_scope`) and the active plugins are read in full each time. It
+reads everything instead, and says why in `refresh.reason`, when there is no knowledge yet or
+it is from an older version, the build tag, `instance_name`/`instance_id` (a clone or reset) or
+domain separation changed, an application or plugin changed (loads bring records with old
+timestamps), a dataset has fewer rows on the instance than after the merge (rows were deleted),
+or the last full discover is older than `AI4SNOW_KB_MAX_AGE_DAYS` (default 30). The output
+says `refresh: {mode: "incremental", base, changed}` or `{mode: "full", reason}`. Each build
+records every dataset's row count and latest `sys_updated_on` (`meta.json` `refresh`); reading
+them is provisional until B-219 checks the platform's aggregates on a live instance.
 
 Each `discover` writes a new build and publishes it only when it is complete, by replacing
 `current.txt` (the `build_id` of the current build). Until then, and after a failed or

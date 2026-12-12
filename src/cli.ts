@@ -30,7 +30,7 @@ import { runDoctor } from "./doctor.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KbRef, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
-import { discover } from "./knowledge/discover.js";
+import { discover, type PagesResult, type RefreshResult } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { assessStaleness, identityHint, instanceKey, kbMaxAgeDays, liveRecord, readLive, recordLive, staleAdvice, staleMarkdown, type InstanceIdentity, type LiveRecord, type Staleness } from "./knowledge/identity.js";
 import { BUILD_ID, buildOwners, currentBuild, findBuild, knowledgeDir, metaHint, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
@@ -112,6 +112,7 @@ const OPTIONS = {
   "no-discover": { type: "boolean" },
   kb: { type: "string" },
   resume: { type: "boolean" },
+  incremental: { type: "boolean" },
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
@@ -162,6 +163,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
   resume: ["--resume", "Continue an interrupted discover from its last stored page"],
+  incremental: ["--incremental", "Read only the rows changed since the current build (a full discover when that is not safe)"],
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
   all: ["--all", "kb table: every field with its detail and the full lists in one document; kb pages build: every table"],
@@ -247,9 +249,10 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
                                      (user level by default; also: agent uninstall)
 
 Instance knowledge (metadata; built only by "discover", after the user agrees):
-  ai-4-snow discover [-i name] [--resume]
+  ai-4-snow discover [-i name] [--resume] [--incremental]
                                      (Re)build the knowledge base of the instance;
-                                     --resume continues an interrupted discover
+                                     --resume continues an interrupted discover,
+                                     --incremental reads only the changed rows
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
   ai-4-snow kb path [-i name]        The knowledge folders (JSON): root, current build, pages
   ai-4-snow kb table <table> [-i name] [--part <part>]
@@ -378,6 +381,8 @@ interface KnowledgeBuild extends FailureDetail {
   startedAt?: string;
   resumable?: true;
   resumedAt?: { dataset: string; page: number };
+  refresh?: RefreshResult;
+  pages?: PagesResult;
   dir?: string;
   discoveredAt?: string;
   build?: string;
@@ -401,6 +406,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     fetchImpl: ctx.deps.fetchImpl,
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...(ctx.values.resume ? { resume: true } : {}),
+    ...(ctx.values.incremental ? { incremental: true, maxAgeDays: kbMaxAgeDays(ctx.deps.env) } : {}),
     ...authBackoff(ctx),
   });
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
@@ -428,6 +434,8 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     counts: meta.counts,
     ...(identity ? { identity: identityOutput(identity) } : {}),
     ...(result.resumedAt ? { resumedAt: result.resumedAt } : {}),
+    refresh: result.refresh,
+    ...(result.pages ? { pages: result.pages } : {}),
     warnings: [...(result.warnings ?? []), ...meta.warnings],
   };
 }
@@ -1223,10 +1231,10 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "discover",
-    usage: "discover [-i name] [--resume]",
+    usage: "discover [-i name] [--resume] [--incremental]",
     summary: "(Re)build the knowledge base of the instance (read-only metadata)",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "resume"],
+    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "resume", "incremental"],
     handler: async (ctx) => {
       requireReason(ctx);
       const profile = selectInstance(ctx);

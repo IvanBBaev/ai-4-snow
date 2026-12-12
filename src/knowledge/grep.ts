@@ -1,19 +1,25 @@
 // `kb grep`: a regex over one instance's current knowledge build, in JavaScript (no external
 // grep, so it works the same on Windows). It never reads outside that build folder, prefixes
-// every hit with the instance key and file, and stops at a cap (KNW-12, AGT-13).
+// every hit with the instance key and file, and stops at a cap (KNW-12, AGT-13). Each line is
+// masked again by its columns' rules (STORED_RULES) before it is matched and printed, so a build
+// made by an older version shows no less masked value and the pattern never sees one (B-250).
+// The pattern sees the whole line; a hit over HIT_MAX code points is cut, with a pointer.
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { Snapshot } from "./store.js";
+import { maskColumn, type MaskRule } from "../mask.js";
+import { escapeTsv, STORED_RULES, unescapeTsv, type Snapshot } from "./store.js";
 
 export const DEFAULT_MAX_HITS = 50;
-/** Longer lines are matched on their first part only, so a bad regex cannot stall on one line. */
-const MAX_LINE = 4_000;
+/** Code points of one hit before it is cut; with `--max 1` the one hit is printed whole. */
+export const HIT_MAX = 2_000;
 
 export interface GrepOptions {
   /** Dataset names (file names without .tsv) to search; all when empty. */
   in?: readonly string[];
   max?: number;
+  /** The profile name the pointer of a cut hit names. */
+  instance?: string;
 }
 
 export interface GrepResult {
@@ -31,6 +37,16 @@ export function datasets(build: Snapshot): string[] {
     .sort();
 }
 
+/** One stored line with its masked columns masked again. */
+function maskLine(line: string, rules: ReadonlyArray<readonly [number, MaskRule]>): string {
+  const cells = line.split("\t");
+  for (const [at, rule] of rules) {
+    const value = unescapeTsv(cells[at] ?? "");
+    if (value) cells[at] = escapeTsv(maskColumn(rule, value));
+  }
+  return cells.join("\t");
+}
+
 export function grepKnowledge(build: Snapshot, key: string, pattern: RegExp, options: GrepOptions = {}): GrepResult {
   const available = datasets(build);
   const unknown = (options.in ?? []).filter((name) => !available.includes(name));
@@ -41,12 +57,32 @@ export function grepKnowledge(build: Snapshot, key: string, pattern: RegExp, opt
   let more = 0;
   for (const name of searched) {
     const lines = readFileSync(path.join(build.dir, `${name}.tsv`), "utf8").split("\n");
+    const header = (lines[0] ?? "").split("\t");
+    const rules = Object.entries(STORED_RULES[name] ?? {})
+      .map(([column, rule]) => [header.indexOf(column), rule] as const)
+      .filter(([at]) => at >= 0);
+    const id = header.indexOf("sys_id");
     // Line 1 is the header; numbers are file line numbers.
     for (let index = 1; index < lines.length; index++) {
-      const line = lines[index] ?? "";
-      if (!line || !pattern.test(line.slice(0, MAX_LINE))) continue;
-      if (hits.length < max) hits.push(`[${key}] ${name}.tsv:${index + 1}: ${line.replace(/\t/g, " | ")}`);
-      else more++;
+      const stored = lines[index] ?? "";
+      if (!stored) continue;
+      const line = rules.length ? maskLine(stored, rules) : stored;
+      if (!pattern.test(line)) continue;
+      if (hits.length >= max) {
+        more++;
+        continue;
+      }
+      const text = line.replace(/\t/g, " | ");
+      const points = [...text];
+      if (max === 1 || points.length <= HIT_MAX) {
+        hits.push(`[${key}] ${name}.tsv:${index + 1}: ${text}`);
+        continue;
+      }
+      const sysId = id >= 0 ? (line.split("\t")[id] ?? "") : "";
+      const whole = /^[0-9a-f]{32}$/.test(sysId)
+        ? `ai-4-snow kb grep "${sysId}" --in ${name} --max 1${options.instance ? ` -i ${options.instance}` : ""} prints it whole`
+        : "narrow the pattern to this row and add --max 1 to print it whole";
+      hits.push(`[${key}] ${name}.tsv:${index + 1}: ${points.slice(0, HIT_MAX).join("")}… [cut: ${points.length - HIT_MAX} more characters; ${whole}]`);
     }
   }
   return { hits, more, searched };

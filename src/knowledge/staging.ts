@@ -7,7 +7,9 @@
 // A page is appended first, then the checkpoint is replaced atomically (temp + rename). On
 // resume each file is cut back to the length the checkpoint recorded, which drops a page
 // appended after the last checkpoint. A checkpoint resumes only for the same host, the same
-// instance build tag and the same dataset specs; anything else starts over.
+// instance build tag, the same dataset specs and masking version; anything else starts over.
+// Rows staged by another masking version are deleted before a discover reads anything
+// (purgeStaleStaging, B-250, OD-36).
 // An incremental refresh (B-802) stages the changed rows only, records the build it started
 // from, and merges them into that build's raw rows by sys_id (merge()) once every page is in.
 
@@ -29,6 +31,7 @@ import {
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { retryFs } from "../lock.js";
+import { MASK_VERSION } from "../mask.js";
 import type { DatasetSpec, DatasetState, InstanceInfo, PageTarget } from "./extract.js";
 
 export const STAGING_DIR = "staging";
@@ -128,6 +131,8 @@ interface Checkpoint {
   host: string;
   build: string;
   specs: string;
+  /** The masking version the staged rows were masked with (B-250); absent before it. */
+  masking?: number;
   /** The build an incremental refresh merges into; absent for a full discover. */
   base?: string;
   startedAt: string;
@@ -151,7 +156,12 @@ export interface OpenStagingOptions {
   now?: () => Date;
 }
 
-const specsHash = (datasets: DatasetSpec[]): string => createHash("sha256").update(JSON.stringify(datasets)).digest("hex").slice(0, 16);
+/** The specs and the masking version (B-250): rows staged by another version are never resumed. */
+const specsHash = (datasets: DatasetSpec[]): string =>
+  createHash("sha256")
+    .update(JSON.stringify({ masking: MASK_VERSION, datasets }))
+    .digest("hex")
+    .slice(0, 16);
 
 /** The staging folder of an instance's knowledge root. */
 export const stagingDir = (root: string): string => path.join(root, STAGING_DIR);
@@ -168,6 +178,39 @@ function readCheckpoint(dir: string): Checkpoint | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Why rows masked by masking version `masking` are not resumed (B-250): an older version's are
+ * deleted; a newer version's are left to the newer ai-4-snow. Undefined for this version's.
+ */
+export function maskingReason(masking: number): string | undefined {
+  if (masking === MASK_VERSION) return undefined;
+  return masking < MASK_VERSION
+    ? `the staged rows were masked by an older version (masking ${masking}, now ${MASK_VERSION})`
+    : `the staged rows were masked by a newer ai-4-snow (masking ${masking}, this one has ${MASK_VERSION})`;
+}
+
+/** The masking version of the rows staged under `root` (1 before B-250 recorded it); undefined without a readable checkpoint. */
+export function stagedMasking(root: string): number | undefined {
+  const found = readCheckpoint(stagingDir(root));
+  return found ? (found.masking ?? 1) : undefined;
+}
+
+/**
+ * Deletes the staging area under `root` when an older masking version staged its rows, before a
+ * discover reads anything (B-250, OD-36): such rows are never resumed, nor kept. A newer
+ * version's rows are left alone. Returns why, or undefined when nothing was deleted.
+ */
+export function purgeStaleStaging(root: string): string | undefined {
+  const masking = stagedMasking(root);
+  if (masking === undefined || masking >= MASK_VERSION) return undefined;
+  try {
+    rmSync(stagingDir(root), RM);
+  } catch {
+    /* an open handle (Windows): Staging.open refuses the rows and starts over */
+  }
+  return maskingReason(masking);
 }
 
 /** The raw rows of a discover in progress; a PageTarget that survives an interruption. */
@@ -191,17 +234,18 @@ export class Staging implements PageTarget {
       const found = readCheckpoint(dir);
       const why = !found
         ? "nothing to resume"
-        : found.host !== options.host
-          ? `the checkpoint is of host ${found.host}`
-          : found.build !== options.info.build
-            ? `the instance build changed since the checkpoint (${found.build} → ${options.info.build})`
-            : found.base !== options.base
-              ? found.base
-                ? `the checkpoint is of an incremental refresh of build ${found.base}`
-                : "the checkpoint is of a full discover"
-              : found.specs !== specs
-                ? "the checkpoint is of another version of the discovery"
-                : undefined;
+        : (maskingReason(found.masking ?? 1) ??
+          (found.host !== options.host
+            ? `the checkpoint is of host ${found.host}`
+            : found.build !== options.info.build
+              ? `the instance build changed since the checkpoint (${found.build} → ${options.info.build})`
+              : found.base !== options.base
+                ? found.base
+                  ? `the checkpoint is of an incremental refresh of build ${found.base}`
+                  : "the checkpoint is of a full discover"
+                : found.specs !== specs
+                  ? "the checkpoint is of another version of the discovery"
+                  : undefined));
       if (!why && found) {
         const staging = new Staging(dir, found);
         if (staging.trim()) {
@@ -223,6 +267,7 @@ export class Staging implements PageTarget {
       host: options.host,
       build: options.info.build,
       specs,
+      masking: MASK_VERSION,
       ...(options.base ? { base: options.base } : {}),
       startedAt: (options.now?.() ?? new Date()).toISOString(),
       datasets: {},

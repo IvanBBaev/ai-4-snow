@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { retryFs } from "../../lock.js";
+import { MASK_VERSION } from "../../mask.js";
 import { looksLikeInstructions, UNTRUSTED_BANNER, visibleText } from "../../untrusted.js";
 import type { InstanceIdentity, StaleReason } from "../identity.js";
 import { pagePath, PathRegistry, type Part } from "../paths.js";
@@ -203,9 +204,12 @@ function sortKeys(value: unknown): unknown {
 
 const sha1 = (text: string): string => `sha1:${createHash("sha1").update(text, "utf8").digest("hex")}`;
 
-/** §6.3: sha1 of the canonical JSON of the page's inputs and its template id. */
+/**
+ * §6.3: sha1 of the canonical JSON of the page's inputs, its template id and the masking version
+ * (B-250: a page shows values masked again, so a masking change renders it again).
+ */
 export function sourceHash(source: unknown, template: string): string {
-  return sha1(canonicalJson({ source, template }));
+  return sha1(canonicalJson({ masking: MASK_VERSION, source, template }));
 }
 
 /** LF, no BOM, no trailing spaces, no blank lines at either end, exactly one final newline. */
@@ -351,6 +355,11 @@ export interface ManifestEntry {
 export interface Manifest {
   format: number;
   build_id: string;
+  /**
+   * The masking version the pages were rendered with (B-250); storeManifest writes the current
+   * one, and readManifest ignores a manifest of another, so its pages render again.
+   */
+  masking?: number;
   /** page_id → entry, page ids in code-point order. */
   pages: Record<string, ManifestEntry>;
 }
@@ -401,7 +410,12 @@ export class PageWriter {
   /** The manifest of the pages written so far. */
   manifest(): Manifest {
     const ids = [...this.entries.keys()].sort(byCodePoint);
-    return { format: MANIFEST_FORMAT, build_id: this.buildId, pages: Object.fromEntries(ids.map((id) => [id, this.entries.get(id) as ManifestEntry])) };
+    return {
+      format: MANIFEST_FORMAT,
+      build_id: this.buildId,
+      masking: MASK_VERSION,
+      pages: Object.fromEntries(ids.map((id) => [id, this.entries.get(id) as ManifestEntry])),
+    };
   }
 
   /** Writes manifest.json atomically and returns it. */
@@ -410,12 +424,13 @@ export class PageWriter {
   }
 }
 
-/** Writes `manifest` (page ids put in code-point order) to the pages folder `dir` atomically and returns it. */
+/** Writes `manifest` (page ids put in code-point order, the current masking version) to the pages folder `dir` atomically and returns it. */
 export function storeManifest(dir: string, manifest: Manifest): Manifest {
   const ids = Object.keys(manifest.pages).sort(byCodePoint);
   const sorted: Manifest = {
     format: manifest.format,
     build_id: manifest.build_id,
+    masking: MASK_VERSION,
     pages: Object.fromEntries(ids.map((id) => [id, manifest.pages[id] as ManifestEntry])),
   };
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -423,11 +438,14 @@ export function storeManifest(dir: string, manifest: Manifest): Manifest {
   return sorted;
 }
 
-/** The manifest in a pages folder, or undefined when it is missing or not one this version reads. */
+/**
+ * The manifest in a pages folder, or undefined when it is missing, not one this version reads, or
+ * of pages rendered with another masking version (B-250): those render again.
+ */
 export function readManifest(dir: string): Manifest | undefined {
   try {
     const value = JSON.parse(readFileSync(path.join(dir, MANIFEST_FILE), "utf8")) as Partial<Manifest> | null;
-    if (!value || value.format !== MANIFEST_FORMAT || typeof value.build_id !== "string") return undefined;
+    if (!value || value.format !== MANIFEST_FORMAT || typeof value.build_id !== "string" || value.masking !== MASK_VERSION) return undefined;
     if (typeof value.pages !== "object" || value.pages === null || Array.isArray(value.pages)) return undefined;
     return value as Manifest;
   } catch {

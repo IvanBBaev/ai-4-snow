@@ -7,7 +7,7 @@
 import type { Row } from "../store.js";
 import { byCodePoint } from "../view.js";
 import { renderPage, sanitize, type PageContext, type RenderedPage } from "./core.js";
-import { maskText } from "../../redact.js";
+import { maskText } from "../../mask.js";
 import { dateOf, ident, yesNo } from "./objects.js";
 
 export const FLOW_TEMPLATE = "flow@2";
@@ -37,8 +37,8 @@ function triggerLine(t: Row, max: number): string {
   const type = t.trigger_type ?? "";
   let line = `- ${TRIGGER_TEXT[type] ?? (type ? `trigger ${sanitize(type, 60)}` : "trigger of unknown type")}`;
   if (t.table) line += ` on ${ident(t.table)}`;
-  // Masked again whatever the stored value holds: a build from before OD-17 stored it unmasked.
-  const condition = maskText(t.condition ?? "");
+  // Masked again whatever the stored value holds: a build from before OD-17 stored it unmasked, one from before B-250 less masked.
+  const condition = maskText(t.condition ?? "", "query");
   if (condition) line += `, condition: ${sanitize(condition, max)}`;
   if ([...condition].length > max) line += ` (whole: \`ai-4-snow kb grep "${sanitize(t.sys_id ?? "", 32)}" --in flow_triggers\`)`;
   return line;

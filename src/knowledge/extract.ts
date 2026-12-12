@@ -9,13 +9,13 @@
 // Provisional: the platform's keyset behaviour (sys_id order and ">" on it) is unverified;
 // verify with B-219. Script bodies are not read (which code is fetched awaits the iteration-1
 // decision panel, OD-17): code datasets hold metadata. Conditions, qualifiers and endpoints are
-// stored whole, with secret-like values masked before storage (OD-17); no dataset reads a
-// password2 or other encrypted field.
+// stored whole, with secret-like values masked before storage (OD-17; the rules of src/mask.ts,
+// B-250); no dataset reads a password2 or other encrypted field.
 // The first page also reports the query's row count and latest sys_updated_on, the watermark
 // an incremental refresh reads the changed rows from (`since`, B-802; incremental.ts).
 
 import { gunzipSync } from "node:zlib";
-import { maskText, maskUrl } from "../redact.js";
+import { maskColumn, maskLogLine, type MaskRule } from "../mask.js";
 import type { ScriptExecutor } from "../runner.js";
 import { attributionTrailer, freshAttribution, type Attribution } from "../protocol.js";
 
@@ -47,12 +47,15 @@ export interface DatasetSpec {
 export const GLIDE_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
 
 /**
- * How a column is stored: whole, with secret-like values masked (OD-17). "text": a condition,
- * qualifier or clause, credentials inside it masked (maskText); "url": an endpoint, its user info,
- * secret-named parameters and credentials masked (maskUrl); "trigger": a flow trigger's inputs
- * reduced to their table and masked condition (triggerTarget), as compact JSON.
+ * How a column is stored: whole, with secret-like values masked (OD-17, src/mask.ts, B-250).
+ * "text": free text (a UI action condition, a join clause), the literal after a secret-named
+ * identifier and credentials masked; "query": an encoded query (a condition or qualifier), each
+ * masked value ending at its term's `^`; "url": an endpoint, keeping scheme, host, port and path,
+ * without user info, query values and fragment, its secret path segments masked (OD-21 P9);
+ * "trigger": a flow trigger's inputs reduced to their table and masked condition
+ * (triggerTarget), as compact JSON.
  */
-export type ColumnRule = "text" | "url" | "trigger";
+export type ColumnRule = MaskRule | "trigger";
 
 // Rows per page: one page is the unit of memory (it is parsed, checked and streamed out whole).
 const PAGE = 10_000;
@@ -100,7 +103,7 @@ export const DATASETS: DatasetSpec[] = [
       "sys_id",
     ],
     pageSize: PAGE,
-    redact: { reference_qual: "text", reference_qual_condition: "text" },
+    redact: { reference_qual: "query", reference_qual_condition: "query" },
   },
   {
     // Dictionary overrides (DESIGN-REVIEW C6): `name` is the table the override applies on,
@@ -125,7 +128,7 @@ export const DATASETS: DatasetSpec[] = [
     ],
     pageSize: PAGE,
     optional: true,
-    redact: { reference_qual: "text" },
+    redact: { reference_qual: "query" },
   },
   {
     file: "choices",
@@ -162,7 +165,7 @@ export const DATASETS: DatasetSpec[] = [
       "sys_updated_on",
     ],
     pageSize: PAGE,
-    redact: { filter_condition: "text" },
+    redact: { filter_condition: "query" },
   },
   {
     file: "client_scripts",
@@ -338,7 +341,7 @@ const TRIGGER_INPUTS_MAX = 1 << 20;
 /**
  * The table and condition of a flow trigger from its trigger_inputs: JSON, possibly gzipped and
  * base64-encoded, either an object or a list of `{name, value}` inputs. The condition is whole,
- * its credentials masked (OD-17). Provisional: the stored format is unverified (analysis/07 §1;
+ * its secrets masked as an encoded query (OD-17, B-250). Provisional: the stored format is unverified (analysis/07 §1;
  * verify with B-219); anything else gives empty values.
  */
 export function triggerTarget(inputs: string): { table: string; condition: string } {
@@ -360,7 +363,7 @@ export function triggerTarget(inputs: string): { table: string; condition: strin
       }
       return typeof parsed === "object" && parsed !== null ? valueOf((parsed as Record<string, unknown>)[name]) : "";
     };
-    return { table: input("table"), condition: maskText(input("condition")) };
+    return { table: input("table"), condition: maskColumn("query", input("condition")) };
   } catch {
     return none;
   }
@@ -368,8 +371,7 @@ export function triggerTarget(inputs: string): { table: string; condition: strin
 
 /** One stored value under its column rule. */
 function storedValue(rule: ColumnRule, value: string): string {
-  if (rule === "text") return maskText(value);
-  if (rule === "url") return maskUrl(value);
+  if (rule !== "trigger") return maskColumn(rule, value);
   const { table, condition } = triggerTarget(value);
   return table || condition ? JSON.stringify({ table, condition }) : "";
 }
@@ -526,8 +528,10 @@ export interface Extracted {
 
 export class ExtractError extends Error {}
 
+/** Why a script failed. The platform's error line and a script error are instance output: masked as log lines, since a skipped dataset keeps its reason (B-250). */
 function describe(result: Awaited<ReturnType<ScriptExecutor["exec"]>>): string {
-  return result.error?.message ?? result.platformError ?? result.message ?? "unknown failure";
+  const output = result.error?.message ?? result.platformError;
+  return output !== undefined ? maskLogLine(output).value : (result.message ?? "unknown failure");
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

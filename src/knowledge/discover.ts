@@ -8,6 +8,7 @@
 
 import type { InstanceProfile } from "../config.js";
 import { acquireLock, LockBusyError, type Lock, type LockOptions } from "../lock.js";
+import { MASK_VERSION } from "../mask.js";
 import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution } from "../protocol.js";
 import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type ScriptExecutor, type SessionOutcome } from "../runner.js";
@@ -18,11 +19,12 @@ import { DEFAULT_KB_MAX_AGE_DAYS } from "./identity.js";
 import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
-import { hasCheckpoint, Staging, type ResumePoint } from "./staging.js";
+import { hasCheckpoint, maskingReason, purgeStaleStaging, Staging, stagedMasking, type ResumePoint } from "./staging.js";
 import {
   currentBuild,
   knowledgeDir,
   lockFile,
+  purgeOtherMasking,
   readIdentity,
   readMeta,
   writeKnowledgeFrom,
@@ -147,10 +149,25 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     ...(retryAuth ? { retryAuth } : {}),
     ...(now ? { now } : {}),
   };
+  // B-250, OD-36: rows an older masking left go before anything is read, also when this
+  // discover fails: staged rows (never resumed) and every build but the current one, which
+  // stays until this discover replaces it. A newer version's are left alone; resuming its rows
+  // is refused before anything is sent (a plain discover starts over, as always).
+  const staged = stagedMasking(root);
+  if (resume && staged !== undefined && staged > MASK_VERSION) {
+    return {
+      ok: false,
+      failure: "extract",
+      message: `cannot resume: ${maskingReason(staged)}. Nothing was sent and the staged rows are kept: update ai-4-snow to resume them, or run discover without --resume to start over`,
+    };
+  }
+  const stale = purgeStaleStaging(root);
+  const purged = purgeOtherMasking(profile.name, home);
+  if (purged.length) progress(`deleted ${purged.length} build(s) masked by an older version`);
   // Resolved once: the lock keeps another discover from publishing meanwhile.
   const previous = currentBuild(profile.name, home);
   const previousMeta = previous ? readMeta(profile.name, home, previous) : undefined;
-  const notes: string[] = [];
+  const notes: string[] = stale && resume ? [`cannot resume: ${stale}, and they were deleted; starting from the first page`] : [];
   const open = options.session ?? (<T>(work: (executor: ScriptExecutor) => Promise<T>) => withExecutor(profile, session, work));
   const outcome = await open(async (executor) => {
     try {
@@ -175,7 +192,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
         } else plan = planned;
       }
       let read = plan ? incrementalSpecs(specs, plan) : specs;
-      const opened = Staging.open(root, { host, info, datasets: read, resume: Boolean(resume), ...(plan ? { base: plan.base.id } : {}) });
+      const opened = Staging.open(root, { host, info, datasets: read, resume: Boolean(resume) && !stale, ...(plan ? { base: plan.base.id } : {}) });
       if (opened.notice) notes.push(opened.notice);
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
       let staging = opened.staging;

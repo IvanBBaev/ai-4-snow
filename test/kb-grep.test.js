@@ -78,3 +78,35 @@ test("grep never reads outside the one instance's build", async () => {
   const dev = await runCli(["kb", "grep", "vendor_ref", "-i", "dev"], { env });
   assert.equal(hits(dev.stdout).length, 1);
 });
+
+// B-250: the whole line is matched, a long hit is cut with a pointer, and --max 1 prints it whole.
+test("grep matches the whole line; a hit over 2,000 characters is cut with the command that prints it whole", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev", { host: "acme-dev.service-now.com" });
+  const sysId = "b".repeat(32);
+  const condition = `active=true^${"u_x=1^".repeat(1_000)}u_needle=1`;
+  const rule = [sysId, "x_acme_wo_order", "Long", "before", "100", "1", "1", "1", "0", "0", "global", "1", condition, "2026-01-02 03:04:05"];
+  writeKnowledge(
+    "dev",
+    "acme-dev.service-now.com",
+    plausible({
+      info: info("acme-dev"),
+      warnings: [],
+      datasets: {
+        tables: [["t1", "x_acme_wo_order", "Work Order", "", "global", "0"]],
+        fields: [field("x_acme_wo_order", "u_number", "Number")],
+        business_rules: [rule],
+      },
+    }),
+    1,
+    dataDir(env),
+  );
+  const line = `${sysId} | x_acme_wo_order | Long | before | 100 | true | true | true | false | false | global | true | ${condition} | 2026-01-02 03:04:05`;
+  const cut = await runCli(["kb", "grep", "u_needle", "-i", "dev"], { env });
+  assert.equal(cut.exit, 0);
+  assert.deepEqual(hits(cut.stdout), [
+    `[acme-dev] business_rules.tsv:2: ${line.slice(0, 2_000)}… [cut: ${line.length - 2_000} more characters; ai-4-snow kb grep "${sysId}" --in business_rules --max 1 -i dev prints it whole]`,
+  ]);
+  const whole = await runCli(["kb", "grep", sysId, "--in", "business_rules", "--max", "1", "-i", "dev"], { env });
+  assert.deepEqual(hits(whole.stdout), [`[acme-dev] business_rules.tsv:2: ${line}`], "--max 1 prints the hit whole");
+});

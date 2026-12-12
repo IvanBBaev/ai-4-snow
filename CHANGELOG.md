@@ -44,13 +44,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `STALE.md` sit in the instance's knowledge folder. A suspected clone makes `kb` exit 64
   until a rebuild (B-312).
 - Snapshot datasets v2: reference qualifiers and `document_id` fields, more code metadata
-  (no script bodies), flow triggers, REST resources and messages (hosts only), database views
+  (no script bodies), flow triggers, REST resources and messages, database views
   and remote-table markers; `kb table` shows a view's joined tables (B-606).
 - Script include, flow and integration pages through `kb page`:
   `script-includes/<scope>/<name>--<sys_id12>`, `flows/<scope>/<name>--<sys_id12>`,
   `integrations/index` and `integrations/{inbound|outbound}--<name>--<sys_id12>` (or a full
-  sys_id), rendered lazily into the page cache; outbound endpoints show scheme and host only,
-  flow triggers name their table and condition, and secret-looking conditions are masked (B-607).
+  sys_id), rendered lazily into the page cache; flow triggers name their table and condition,
+  and endpoints and conditions are shown masked (B-607).
 - Mermaid diagrams within the reviews/08 §4.2 caps: `kb erd <table|scope>` (inheritance with
   collapsed children, erDiagram with honest cardinality, hub stubs, clusters above 20 tables,
   dropped edges listed as text), `kb process <table>[.<field>]` (state model from choices and
@@ -288,6 +288,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   guide and the skill now teach for `MAX`, `MIN`, `SUM` and `AVG`. They also keep `Number(...)` to
   `COUNT`, `SUM` and `AVG`: a `MAX` or `MIN` of a date is UTC text. The fake Glide runtime of the
   tests and evals groups the same way (B-278).
+- A command that paused while a `discover` published two builds no longer reports the knowledge
+  as missing when the build it had resolved is half deleted (`meta.json` gone, its folder not
+  yet): `kb`, `doctor`, `run` and `check` read a build and its `meta.json` as one snapshot and,
+  when that `meta.json` is gone and `current.txt` has moved, read the build it names now. The
+  race predates B-250; B-250's CI found it (B-250).
 
 ### Security
 
@@ -295,6 +300,29 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   folder (a linked `AGENTS.md`, skill folder or parent) before anything changes, write through
   exclusively created temp files, and count a CRLF copy of the skill as unchanged (B-254).
 - Instance hosts and profile names are validated (B-012).
+- Masking v2, first part: knowledge endpoints keep scheme, host, port and path only (user info,
+  query values and fragments dropped; webhook, token, `name=value`, e-mail and high-entropy path
+  segments masked; sys_ids, GUIDs and `${…}` kept), and the value compared with a secret-named
+  field is masked by a tokenizer (`token == "…"`, `!=`, `setBasicAuth`, also across line breaks,
+  in escaped JSON, after `.toString()` or `+ ''`, with the literals joined to it and a
+  `getProperty` default; in a condition a value that is code, such as `previous.u_token`, stays,
+  while in a log line a value is data whatever its shape), in an encoded query only up to its
+  term's `^`. Vendor tokens (AWS, Slack, Stripe, GitHub, …) are masked in the knowledge and
+  redacted in run output, as are URL credentials and webhook paths. The masking version enters
+  every dataset's spec hash, page `source_hash` and the page manifest, so the next discover reads
+  everything again and pages render again; before it reads anything, it deletes any staging area
+  of an older masking (a `--resume` of its rows starts over) and, once the current build has been
+  current for an hour, every other build of an older masking; the build a discover replaces stays
+  for readers in flight and goes at the next discover (OD-36); `kb` masks every value again when
+  it shows one, also the compared value the released masking left after the marker it put on `==`
+  (`a =[REDACTED:secret] "…"`), and warns once while the build predates the masking. `kb grep`
+  matches the masked whole line and cuts a hit over 2,000 characters with a pointer (`--max 1`
+  prints it whole) (B-250).
+- `platformError` (B-255), the platform's error line that decides a run when no wrapper marker
+  came back (`--raw`, an exception that escaped the wrapper), the `message` and `stack` of a
+  script error (a compile error's, or a result marker's excerpt) and the session messages
+  (`platformMessages`) are redacted like `logs` on stdout and in spill files; they came back raw.
+  The reason `discover` keeps for a dataset it skipped is masked the same way (B-250).
 - Installs never run package scripts (`.npmrc`), and CI actions are pinned to commit SHAs
   (B-101).
 - Every script the CLI posts now carries the attribution trailer, not only a `run`: each

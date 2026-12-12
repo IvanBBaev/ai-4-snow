@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wrapScript } from "../build/protocol.js";
 import { DATASETS } from "../build/knowledge/extract.js";
+import { STORED_RULES } from "../build/knowledge/store.js";
 import { isSecretFieldName } from "../build/analyzer/api.js";
 import { GOLDEN_NONCE, discoveryScripts, parseEs5, walkOwn as walk } from "./support/server-scripts.mjs";
 
@@ -133,11 +134,13 @@ test("no dataset reads a script body or a secret field, and every condition and 
       spec.file,
     );
     for (const field of spec.fields.filter((name) => /(^|_)(condition|qual|clause)$/.test(name) && name !== "dynamic_ref_qual")) {
-      assert.equal(spec.redact?.[field], "text", `${spec.file}.${field} is masked`);
+      assert.match(spec.redact?.[field] ?? "", /^(query|text)$/, `${spec.file}.${field} is masked`);
     }
     for (const field of spec.fields.filter((name) => /endpoint/.test(name))) {
       assert.equal(spec.redact?.[field], "url", `${spec.file}.${field} has its credentials masked (outbound URLs)`);
     }
+    // B-250: kb grep masks the stored column again, whatever version stored it.
+    if (spec.redact) assert.ok(STORED_RULES[spec.file], `${spec.file} has stored rules`);
   }
   for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(script, /getDecryptedValue|password2/, name);
 });

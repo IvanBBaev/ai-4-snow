@@ -1,7 +1,7 @@
 // Read-side views over a stored knowledge base, rendered as compact Markdown
 // for agents: one table with everything it inherits, and a name/label search.
 
-import { maskText } from "../redact.js";
+import { maskText } from "../mask.js";
 import { domainLabel, domainNames, GLOBAL_DOMAIN, groupVariants, type Variant } from "./domains.js";
 import { currentBuild, readTsv, type Row, type Snapshot } from "./store.js";
 
@@ -169,8 +169,9 @@ function describeOverrides(o: FieldOverrides): string {
   if (o.default) parts.push([`default ${o.default.value === "" ? "(empty)" : shortValue(o.default.value)}`, o.default]);
   if (o.mandatory) parts.push([`mandatory ${yesNo(o.mandatory.value)}`, o.mandatory]);
   if (o.read_only) parts.push([`read-only ${yesNo(o.read_only.value)}`, o.read_only]);
-  // A qualifier is whole (OD-17), its credentials masked again (builds from before OD-17 stored them).
-  if (o.reference_qual) parts.push([`reference qualifier ${o.reference_qual.value === "" ? "(empty)" : maskText(o.reference_qual.value)}`, o.reference_qual]);
+  // A qualifier is whole (OD-17), masked again (builds from before OD-17 or B-250 hold less masked values).
+  if (o.reference_qual)
+    parts.push([`reference qualifier ${o.reference_qual.value === "" ? "(empty)" : maskText(o.reference_qual.value, "query")}`, o.reference_qual]);
   const tables = new Set(parts.map(([, { on }]) => on));
   if (tables.size === 1) return `${parts.map(([text]) => text).join(" · ")} (overridden on ${[...tables][0]})`;
   return parts.map(([text, { on }]) => `${text} (overridden on ${on})`).join(" · ");
@@ -337,7 +338,9 @@ function kindLines(kb: Knowledge, name: string, table: Row): string[] {
   if (joins.length) {
     lines.push("", "## Joined tables", "", "| prefix | table | order | left join | where |", "|---|---|---|---|---|");
     for (const j of joins)
-      lines.push(`| ${cell(j.prefix)} | ${cell(j.table)} | ${cell(j.order)} | ${j.left_join === "true" ? "yes" : "no"} | ${cell(j.where_clause)} |`);
+      lines.push(
+        `| ${cell(j.prefix)} | ${cell(j.table)} | ${cell(j.order)} | ${j.left_join === "true" ? "yes" : "no"} | ${cell(maskText(j.where_clause ?? ""))} |`,
+      );
   }
   return lines;
 }

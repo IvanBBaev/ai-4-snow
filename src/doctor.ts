@@ -38,7 +38,7 @@ import {
 import { CliError } from "./errors.js";
 import { insecureTlsProblem } from "./http.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
-import { BUILDS_DIR, currentBuild, knowledgeDir, readIdentity, readMeta } from "./knowledge/store.js";
+import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import type { ProbeResult } from "./runner.js";
@@ -488,13 +488,14 @@ function authCheck(name: string, home: string, now: () => number): DoctorCheck {
 function knowledgeCheck(name: string, host: string | undefined, env: Env, home: string, now: () => number): DoctorCheck {
   const at = { instance: name };
   try {
-    // currentBuild would convert a pre-generations flat layout; doctor only reads.
+    // Resolving the current build would convert a pre-generations flat layout; doctor only reads.
     const root = knowledgeDir(name, home);
     if (!existsSync(path.join(root, BUILDS_DIR)) && existsSync(path.join(root, "meta.json"))) {
       return warn("knowledge", "knowledge in the old flat layout", `ai-4-snow kb status -i ${name} converts it`, at);
     }
-    const build = currentBuild(name, home);
-    const meta = build && readMeta(name, home, build);
+    const current = readCurrent(name, home);
+    const build = current?.build;
+    const meta = current?.meta;
     if (!build || !meta) return ok("knowledge", "no knowledge yet (discover builds it, with the user's consent)", at);
     let stored = meta.host;
     try {

@@ -69,9 +69,11 @@ import {
   BUILD_ID,
   buildOwners,
   currentBuild,
+  deletedForMasking,
   findBuild,
   knowledgeDir,
   metaHint,
+  readCurrent,
   readIdentity,
   readMeta,
   readTsv,
@@ -99,6 +101,7 @@ import { createSource } from "./analyzer/source.js";
 import type { Edit, Finding } from "./analyzer/types.js";
 import { openSchema, type Schema } from "./knowledge/schema.js";
 import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsAllowed, type SecretSpans } from "./redact.js";
+import { MASK_VERSION } from "./mask.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, sanitiseReason, withTrailer, wrapScript, type Attribution, type WrapHooks } from "./protocol.js";
@@ -218,7 +221,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   part: ["--part <part>[-<n>]", "kb table, kb page: one part of the card (fields, choices, refs-in, children, logic); kb erd: a cluster"],
   diagrams: ["--diagrams", "kb logic: add a flowchart per operation (for people)"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
-  max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
+  max: ["--max <n>", "kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   write: ["--write", "The script may change data (the user approved it); needs --reason; records rollback"],
@@ -533,6 +536,15 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
   const hint = `pass the buildId that "ai-4-snow kb status -i ${name}" prints`;
   if (!BUILD_ID.test(id)) throw new UsageError(`--kb takes a knowledge build id such as 20260102T030405Z-3f9a1c, not "${id}"`, hint);
   const build = findBuild(name, id, ctx.home);
+  const masking = build ? undefined : deletedForMasking(name, id, ctx.home);
+  if (masking !== undefined) {
+    const current = currentBuild(name, ctx.home);
+    throw new KnowledgeError(
+      `knowledge build ${id} of instance "${name}" was deleted because an older version of the masking masked it (masking ${masking}, now ${MASK_VERSION}). Nothing was sent: ` +
+        (current ? `look the schema up in the current build and pass --kb ${current.id}` : `rebuild the knowledge: ai-4-snow discover -i ${name}`),
+      current ? `the current build is ${current.id}` : hint,
+    );
+  }
   if (!build) {
     const owners = buildOwners(id, ctx.home).filter((owner) => owner !== name);
     const of = owners.length ? `; it is a build of ${owners.map((owner) => `"${owner}"`).join(", ")}` : "";
@@ -621,8 +633,9 @@ function markLive(
   output: RunOutput,
 ): void {
   const name = profile.name;
-  const current = currentBuild(name, ctx.home);
-  const meta = current && readMeta(name, ctx.home, current);
+  const known = readCurrent(name, ctx.home);
+  const current = known?.build;
+  const meta = known?.meta;
   if (!current || !meta) return;
   const host = new URL(profile.baseUrl).host;
   const root = knowledgeDir(name, ctx.home);
@@ -717,6 +730,21 @@ function ageField(discoveredAt: string, now: number): { ageDays?: number } {
   return days === undefined ? {} : { ageDays: days };
 }
 
+/**
+ * B-250: the warning for a build masked by an older version (none for a current one). `kb`
+ * masks its values again before it shows them, but its files may still hold what the current
+ * masking hides; a discover rewrites them.
+ */
+function maskingWarnings(name: string, meta: KnowledgeMeta): string[] {
+  if (meta.masking !== undefined && meta.masking > MASK_VERSION) {
+    return [`the knowledge of "${name}" was built by a newer ai-4-snow (masking ${meta.masking}, this one has ${MASK_VERSION}): update ai-4-snow`];
+  }
+  if (meta.masking === MASK_VERSION) return [];
+  return [
+    `the knowledge of "${name}" was built before the current masking of secrets (version ${MASK_VERSION}): kb masks its values again when it shows them, but its files may still hold secrets; rebuild it: ai-4-snow discover -i ${name}`,
+  ];
+}
+
 function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta, stale: Staleness): string {
   const key = readIdentity(name, ctx.home, build)?.key ?? name;
   const tag = instanceTag({
@@ -729,7 +757,8 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
     source: source === "default" ? "default" : undefined,
   });
   const advice = stale ? `[ai4snow] ${staleAdvice(stale.reason, name).replace(/[^\x20-\x7e]/g, "_")}\n` : "";
-  return `${tag}\n${advice}`;
+  const masking = maskingWarnings(name, meta).map((warning) => `[ai4snow] ${warning.replace(/[^\x20-\x7e]/g, "_")}\n`);
+  return `${tag}\n${advice}${masking.join("")}`;
 }
 
 /** Run fields whose text comes from the instance (B-214). */
@@ -1367,7 +1396,7 @@ const COMMANDS: readonly Command[] = [
       // `check -i <name>` (or the default instance): that instance's current knowledge, if any.
       // R-09 (OD-37): check may be auto-approved, so it writes nothing outside `.ai4snow/`: an old
       // layout is read where it is, not moved into a build, and no row index is written.
-      const build = name ? currentBuild(name, ctx.home, { migrate: false }) : undefined;
+      const build = name ? readCurrent(name, ctx.home, { migrate: false })?.build : undefined;
       const target = judgeTarget(ctx, name, host, build, READ_ONLY);
       const verdict = judgeWith(name && host ? analyzerKnowledge(ctx, name, host, build, READ_ONLY) : undefined, (knowledge) =>
         judgeScript(script, {
@@ -1635,8 +1664,9 @@ const COMMANDS: readonly Command[] = [
       // The profile, not just the name: knowledge must belong to the host it points to (KNW-03).
       const host = profileHost(name, ctx.deps.env);
       // Resolved once, so a discover finishing meanwhile cannot mix two builds in one answer.
-      const build = currentBuild(name, ctx.home);
-      const meta = readMeta(name, ctx.home, build);
+      const known = readCurrent(name, ctx.home);
+      const build = known?.build;
+      const meta = known?.meta;
       if (meta && sameHost(meta.host) !== host) {
         throw new ConfigError(`knowledge for ${name} belongs to host ${meta.host}, the profile now points to host ${host}`, `ai-4-snow discover -i ${name}`);
       }
@@ -1685,7 +1715,7 @@ const COMMANDS: readonly Command[] = [
           ...sessionDomainField(ctx, name, build, meta),
           counts: meta.counts,
           ...(identity ? { identity: identityOutput(identity) } : {}),
-          warnings: [...sourceWarnings, ...meta.warnings],
+          warnings: [...sourceWarnings, ...maskingWarnings(name, meta), ...meta.warnings],
           ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;
@@ -1697,7 +1727,8 @@ const COMMANDS: readonly Command[] = [
         throw new KnowledgeError(`the knowledge of "${name}" no longer matches the instance: ${stale.detail}`, staleAdvice("identity", name));
       const identity = readIdentity(name, ctx.home, build);
       const pageSource: PageSource = { instance: name, home: ctx.home, build, context: pageContext(meta, identity) };
-      const warned = sourceWarnings.length ? { warnings: sourceWarnings } : {};
+      const kbWarnings = [...sourceWarnings, ...maskingWarnings(name, meta)];
+      const warned = kbWarnings.length ? { warnings: kbWarnings } : {};
       if (sub === "path") {
         print(ctx, {
           v: 1,
@@ -1746,7 +1777,7 @@ const COMMANDS: readonly Command[] = [
           .filter(Boolean);
         let found: ReturnType<typeof grepKnowledge>;
         try {
-          found = grepKnowledge(build, readIdentity(name, ctx.home, build)?.key ?? name, pattern, { max, ...(only ? { in: only } : {}) });
+          found = grepKnowledge(build, readIdentity(name, ctx.home, build)?.key ?? name, pattern, { max, instance: name, ...(only ? { in: only } : {}) });
         } catch (error) {
           if (error instanceof RangeError) throw new UsageError(error.message);
           throw error;
@@ -1978,7 +2009,7 @@ const COMMANDS: readonly Command[] = [
         timeoutMs: timeoutSec * 1000,
         ...(fileParams ? { params: fileParams.params } : {}),
       };
-      const knowledgeBuild = kb ? findBuild(profile.name, kb.check.checked, ctx.home) : currentBuild(profile.name, ctx.home);
+      const knowledgeBuild = kb ? findBuild(profile.name, kb.check.checked, ctx.home) : readCurrent(profile.name, ctx.home)?.build;
       const target = judgeTarget(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
       const verdict = judgeWith(analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild), (schemaKnowledge) =>
         judgeScript(script, {
@@ -2040,7 +2071,15 @@ const COMMANDS: readonly Command[] = [
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
       const returned = result.result !== undefined;
-      const redacted = redactRun({ returned, result: result.result, logs: result.logs, platformLog: result.platformLog });
+      const redacted = redactRun({
+        returned,
+        result: result.result,
+        logs: result.logs,
+        platformLog: result.platformLog,
+        platformError: result.platformError,
+        error: result.error,
+        platformMessages: result.platformMessages,
+      });
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const runMeta = kb ? kb.meta : readMeta(profile.name, ctx.home);
       const domain = runDomain(ctx, profile.name, kb, runMeta, result);
@@ -2062,6 +2101,9 @@ const COMMANDS: readonly Command[] = [
               ...(returned ? { result: redacted.result } : {}),
               logs: redacted.logs,
               ...(redacted.platformLog ? { platformLog: redacted.platformLog } : {}),
+              ...(redacted.platformError !== undefined ? { platformError: redacted.platformError } : {}),
+              ...(redacted.error ? { error: redacted.error } : {}),
+              ...(redacted.platformMessages ? { platformMessages: redacted.platformMessages } : {}),
               ...(redacted.redactions ? { redactions: redacted.redactions } : {}),
             }),
         ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(result.rollbackContext, rollback) } : {}),

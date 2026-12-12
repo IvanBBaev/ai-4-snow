@@ -6,6 +6,7 @@
 //
 // sys_updated_on misses what plugin and store-app loads and most deletions do (ARCH-12), so
 // the refresh falls back to a full discover when:
+// - the current build was masked by another masking version (B-250): no row keeps older masking;
 // - the instance's build tag, name or id (a clone or reset), or its domain separation changed;
 // - the applications (sys_scope) or the active plugins changed: both are read in full every
 //   time, and loads bring records with package timestamps;
@@ -16,6 +17,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { MASK_VERSION } from "../mask.js";
 import { GLIDE_DATE_TIME, type DatasetSpec, type InstanceInfo } from "./extract.js";
 import { readLines, type Staging } from "./staging.js";
 import { RAW_DIR, type KnowledgeMeta, type RefreshMeta, type Snapshot, type Watermark } from "./store.js";
@@ -31,10 +33,13 @@ const DAY_MS = 24 * 60 * 60_000;
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
-/** The hash of a dataset's spec, without `since`: raw rows merge only into rows read the same way. */
+/**
+ * The hash of a dataset's spec, without `since`, and of the masking version (B-250): raw rows
+ * merge only into rows read and masked the same way.
+ */
 export function specHash(spec: DatasetSpec): string {
   const { since: _since, ...rest } = spec;
-  return sha256(JSON.stringify(rest)).slice(0, 16);
+  return sha256(JSON.stringify({ ...rest, masking: MASK_VERSION })).slice(0, 16);
 }
 
 /** The raw rows of dataset `file` in a build. */
@@ -75,6 +80,12 @@ export function planIncremental({ base, meta, host, info, specs, now, maxAgeDays
   const refresh = meta.refresh;
   if (base.id === "legacy" || !refresh) return { reason: "the current build keeps no rows to merge into (built by an older version)" };
   if (meta.host.toLowerCase() !== host.toLowerCase()) return { reason: `the current build is of host ${meta.host}` };
+  if (meta.masking !== MASK_VERSION) {
+    const older = meta.masking === undefined || meta.masking < MASK_VERSION;
+    return {
+      reason: `the current build was masked by ${older ? `an older version (masking ${meta.masking ?? 1}, now ${MASK_VERSION})` : `a newer ai-4-snow (masking ${meta.masking}, this one has ${MASK_VERSION})`}: every row is read and masked again`,
+    };
+  }
   if (meta.platformBuild !== info.build) return { reason: `the instance build changed (${meta.platformBuild} → ${info.build})` };
   if (differs(info.instanceName, meta.identity?.instanceName) || differs(info.instanceId, meta.identity?.instanceId)) {
     return { reason: "the instance name or id changed since the current build (a clone or reset is suspected)" };

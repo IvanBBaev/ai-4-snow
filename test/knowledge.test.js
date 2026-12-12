@@ -1,6 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
 import { runCli, writeInstance } from "./support/cli.mjs";
@@ -10,7 +11,8 @@ import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
-import { STAGING_DIR } from "../build/knowledge/staging.js";
+import { CHECKPOINT_FILE, Staging, STAGING_DIR } from "../build/knowledge/staging.js";
+import { MASK_VERSION } from "../build/mask.js";
 import {
   BUILDS_DIR,
   CURRENT_FILE,
@@ -306,7 +308,7 @@ test("code, flow and REST datasets store metadata columns; a flow trigger's tabl
 test("the extractor stores endpoints and conditions whole, with their secrets masked, before a page is stored", () => {
   const spec = (file) => DATASETS.find((d) => d.file === file);
   const [message] = redactRows(spec("rest_messages"), v2.datasets.rest_messages);
-  assert.equal(message[2], "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=2");
+  assert.equal(message[2], "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=[REDACTED:secret]");
   assert.equal(v2.datasets.rest_messages[0][2], ENDPOINT, "the input is not changed");
   const [action] = redactRows(spec("ui_actions"), v2.datasets.ui_actions);
   assert.equal(action[10], `u_header=[REDACTED:secret]^${LONG}`, "whole, the bearer token masked");
@@ -324,8 +326,15 @@ test("the extractor stores endpoints and conditions whole, with their secrets ma
   const [fn] = redactRows(spec("rest_functions"), [
     ["fn1", "rm1", "get", "GET", "user:pw@host.example.com/x?token=abc&sig=s1&q=a@b.example.com#access_token=eyJhbGciOi.eyJzdWIi.c2ln"],
   ]);
-  assert.equal(fn[4], "[REDACTED:secret]@host.example.com/x?token=[REDACTED:secret]&sig=[REDACTED:secret]&q=a@b.example.com#access_token=[REDACTED:secret]");
-  assert.deepEqual(redactRows(spec("rest_functions"), [["fn2", "rm1", "get", "GET", "${base_url}/v1/items?page=2"]])[0][4], "${base_url}/v1/items?page=2");
+  // OD-21 P9: user info, every query value (names stay) and the fragment go; placeholders stay.
+  assert.equal(fn[4], "[REDACTED:secret]@host.example.com/x?token=[REDACTED:secret]&sig=[REDACTED:secret]&q=[REDACTED:secret]#[REDACTED:secret]");
+  assert.deepEqual(
+    redactRows(spec("rest_functions"), [
+      ["fn2", "rm1", "get", "GET", "${base_url}/v1/items?page=2"],
+      ["fn3", "rm1", "get", "GET", "${base_url}/v1/items/${id}?page=${page}"],
+    ]).map((row) => row[4]),
+    ["${base_url}/v1/items?page=[REDACTED:secret]", "${base_url}/v1/items/${id}?page=${page}"],
+  );
 });
 
 test("database views and remote tables are marked, a view missing from sys_db_object is added, and kb table shows a view's joins", async () => {
@@ -346,7 +355,7 @@ test("database views and remote tables are marked, a view missing from sys_db_ob
   assert.equal(tables.get("incident").kind, "table");
   assert.equal(
     readTsv("dev", "rest_messages")[0].endpoint,
-    "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=2",
+    "https://[REDACTED:secret]@api.vendor.example.com:8443/v2/orders?api_key=[REDACTED:secret]&page=[REDACTED:secret]",
     "masked on the way to the staging files",
   );
   assert.equal(readTsv("dev", "ui_actions")[0].condition, `u_header=[REDACTED:secret]^${LONG}`);
@@ -426,6 +435,18 @@ test("extract pages until a short page and tolerates optional datasets", async (
   assert.equal(out.datasets.opt, undefined);
   assert.match(out.warnings[0], /opt skipped: table opt_table does not exist/);
   assert.equal(posted.length, 4);
+});
+
+test("a skipped dataset keeps its reason with the platform's error line masked as a log line (B-250)", async () => {
+  const executor = {
+    formFields: [],
+    async exec(script) {
+      if (script.includes("glide.sys.default.tz")) return { ok: true, result: extracted.info, logs: [] };
+      return { ok: false, failure: "script", ran: "yes", platformError: "Evaluator: login failed, password=hunter2", logs: [] };
+    },
+  };
+  const out = await extract(executor, () => undefined, [{ file: "opt", table: "opt_table", query: "", fields: ["x"], pageSize: 2, optional: true }]);
+  assert.deepEqual(out.warnings, ["opt skipped: Evaluator: login failed, password=[REDACTED:secret]"]);
 });
 
 test("a failing required dataset stops the extraction", async () => {
@@ -889,6 +910,235 @@ test("an incremental refresh reads everything when a timestamp cannot show the c
   assert.match(older.refresh.reason, /keeps no rows to merge into/);
 });
 
+test("a build masked before B-250 is read in full by --incremental; its pages are not carried, the build stays for readers in flight", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const live = liveInstance(extracted);
+  const first = await discover(PROFILE, { session: live.session, datasets: small(25) });
+  assert.equal(first.ok, true, first.message);
+  assert.equal((await runCli(["kb", "table", "incident", "-i", "dev"], { env })).exit, 0, "a cached page to carry");
+  // As a version before B-250 left it: no masking version in meta.json or the page manifest.
+  for (const file of [path.join(currentBuild("dev").dir, "meta.json"), path.join(currentBuild("dev").dir, "pages", "manifest.json")]) {
+    const { masking: _masking, ...older } = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify(older));
+  }
+
+  const refreshed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
+  assert.equal(refreshed.ok, true, refreshed.message);
+  assert.deepEqual(refreshed.refresh, {
+    mode: "full",
+    reason: `the current build was masked by an older version (masking 1, now ${refreshed.meta.masking}): every row is read and masked again`,
+  });
+  assert.ok(live.changed.length === 0, "no dataset is read from a point in time");
+  assert.equal(refreshed.pages, undefined, "no page is carried");
+  assert.ok(builds().includes(refreshed.meta.buildId) && builds().length === 2, "the older build stays as the build before, until the next discover");
+  sameKnowledge(refreshed, await discover({ ...PROFILE, name: "full" }, { session: live.session, datasets: small(25) }));
+});
+
+/** Drops the masking version from a meta.json or checkpoint.json, as a version before B-250 wrote them. */
+function unstamp(file) {
+  const { masking: _masking, ...older } = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify(older));
+}
+
+const filesUnder = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? filesUnder(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
+
+test("a reader in flight keeps a build of an older masking that a discover replaces; it goes at the next discover once replaced for an hour", async () => {
+  const live = liveInstance(extracted);
+  assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).ok, true);
+  const older = currentBuild("dev");
+  unstamp(path.join(older.dir, "meta.json"));
+  // A reader resolved the current build just before a discover replaced it, and reads it after.
+  const replaced = await discover(PROFILE, { session: live.session, datasets: small(25) });
+  assert.equal(replaced.ok, true, replaced.message);
+  assert.equal(readMeta("dev", undefined, older)?.buildId, older.id, "the replaced build is still there");
+  // A discover soon after keeps it too: a reader may still be in flight.
+  const signedOut = async () => ({ ok: false, failure: "auth", message: "the sign-in was refused", ran: "no", phase: "login" });
+  assert.equal((await discover(PROFILE, { session: signedOut, datasets: small(25) })).failure, "auth");
+  assert.ok(existsSync(older.dir));
+  // An hour after the replacement, the next discover deletes it before it reads anything.
+  const past = new Date(Date.now() - 61 * 60_000);
+  utimesSync(path.join(knowledgeDir("dev"), CURRENT_FILE), past, past);
+  assert.equal((await discover(PROFILE, { session: signedOut, datasets: small(25) })).failure, "auth");
+  assert.equal(existsSync(older.dir), false);
+  assert.deepEqual(builds(), [replaced.meta.buildId]);
+});
+
+// OD-36 (C8) ratifies B-250's full re-read: it deletes every build and staging area from before the fix.
+test("every build and staging area masked before B-250 goes at the next discover, even a failed one; their rows are never resumed", async () => {
+  const live = liveInstance(extracted);
+  for (let n = 0; n < 2; n++) assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).ok, true);
+  const failing = (file, start, value) => (file === "fields" && start === 25 ? scriptResult("not a page") : scriptResult(value));
+  assert.equal((await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) })).resumable, true);
+  const root = knowledgeDir("dev");
+  const current = currentBuild("dev").id;
+  const [before] = builds().filter((id) => id !== current);
+  assert.equal(builds().length, 2, "the build before is kept while it has the current masking");
+  // As versions before B-250 left them, a secret in each: the two builds, one more an older version kept, the
+  // staged rows of an interrupted discover, a build writer's leftover and flat files that a build replaced.
+  const planted = "Zq7PlantedBeforeB250x9";
+  cpSync(path.join(root, BUILDS_DIR, current), path.join(root, BUILDS_DIR, "20200101T000000Z-00aa11"), { recursive: true });
+  for (const id of builds()) {
+    unstamp(path.join(root, BUILDS_DIR, id, "meta.json"));
+    writeFileSync(path.join(root, BUILDS_DIR, id, "fields.tsv"), `${planted}\n`, { flag: "a" });
+  }
+  unstamp(path.join(root, STAGING_DIR, CHECKPOINT_FILE));
+  writeFileSync(path.join(root, STAGING_DIR, "fields.tsv"), `${planted}\n`, { flag: "a" });
+  const leftover = path.join(root, BUILDS_DIR, "pending.staging-99999");
+  mkdirSync(leftover);
+  writeFileSync(path.join(leftover, "fields.tsv"), planted);
+  const threeHoursAgo = new Date(Date.now() - 3 * 3_600_000);
+  utimesSync(leftover, threeHoursAgo, threeHoursAgo);
+  // A writer that lost its lock less than the lock's stale time ago may still be writing: its folder stays.
+  const writing = path.join(root, BUILDS_DIR, "pending.staging-88888");
+  mkdirSync(writing);
+  writeFileSync(path.join(root, "fields.tsv"), planted);
+  const holders = () => filesUnder(root).filter((file) => readFileSync(file, "latin1").includes(planted));
+  // The current build was published over an hour ago: no reader is still in flight on the one it replaced.
+  const settle = () => {
+    const past = new Date(Date.now() - 61 * 60_000);
+    utimesSync(path.join(root, CURRENT_FILE), past, past);
+  };
+  settle();
+
+  // A discover that fails before it reads anything: all but the current build go, and the staged rows are not resumed.
+  const signedOut = async () => ({ ok: false, failure: "auth", message: "the sign-in was refused", ran: "no", phase: "login" });
+  const refused = await discover(PROFILE, { session: signedOut, datasets: small(25), resume: true });
+  assert.deepEqual([refused.ok, refused.failure, refused.resumable], [false, "auth", undefined]);
+  assert.deepEqual(refused.warnings, [
+    `cannot resume: the staged rows were masked by an older version (masking 1, now ${MASK_VERSION}), and they were deleted; starting from the first page`,
+  ]);
+  assert.deepEqual(builds(), [current, "pending.staging-88888"].sort());
+  assert.deepEqual(holders(), [path.join(root, BUILDS_DIR, current, "fields.tsv")], "the current build stays until it is replaced");
+  assert.equal(readMeta("dev").buildId, current, "kb still reads it");
+  rmSync(writing, { recursive: true });
+  // A script pinned to a deleted build is told why, and which build to use.
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const script = path.join(tempDir("ai4snow-kb-"), "q.js");
+  writeFileSync(script, "return 1;");
+  const pinned = await runCli(["run", script, "-i", "dev", "--kb", before], { env });
+  assert.deepEqual([pinned.exit, pinned.json.failure], [64, "knowledge"]);
+  assert.equal(
+    pinned.json.message,
+    `knowledge build ${before} of instance "dev" was deleted because an older version of the masking masked it (masking 1, now ${MASK_VERSION}). Nothing was sent: look the schema up in the current build and pass --kb ${current}`,
+  );
+
+  // The re-read keeps the build it replaced for readers in flight; the next discover deletes it.
+  const rebuilt = await discover(PROFILE, { session: live.session, datasets: small(25) });
+  assert.equal(rebuilt.ok, true, rebuilt.message);
+  assert.deepEqual(builds(), [current, rebuilt.meta.buildId].sort());
+  settle();
+  assert.equal((await discover(PROFILE, { session: signedOut, datasets: small(25) })).failure, "auth");
+  assert.deepEqual(builds(), [rebuilt.meta.buildId]);
+  assert.deepEqual(holders(), []);
+
+  // Staged rows of another masking version are refused by Staging.open too, should they outlive the purge.
+  const options = { host: "dev1.service-now.com", info: extracted.info, datasets: small(25) };
+  Staging.open(root, options);
+  unstamp(path.join(root, STAGING_DIR, CHECKPOINT_FILE));
+  const reopened = Staging.open(root, { ...options, resume: true });
+  assert.equal(
+    reopened.notice,
+    `cannot resume: the staged rows were masked by an older version (masking 1, now ${MASK_VERSION}); starting from the first page`,
+  );
+  reopened.staging.remove();
+});
+
+test("a newer ai-4-snow's builds and staged rows are left alone: kb warns, and resuming its rows is refused before anything is sent", async () => {
+  const live = liveInstance(extracted);
+  for (let n = 0; n < 2; n++) assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).ok, true);
+  const failing = (file, start, value) => (file === "fields" && start === 25 ? scriptResult("not a page") : scriptResult(value));
+  await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) });
+  // As a newer ai-4-snow left them: a higher masking version.
+  const root = knowledgeDir("dev");
+  const newer = MASK_VERSION + 1;
+  const restamp = (file) => writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), masking: newer }));
+  const kept = builds();
+  for (const id of kept) restamp(path.join(root, BUILDS_DIR, id, "meta.json"));
+  restamp(path.join(root, STAGING_DIR, CHECKPOINT_FILE));
+
+  let sessions = 0;
+  const counted = async (work) => {
+    sessions++;
+    return live.session(work);
+  };
+  const refused = await discover(PROFILE, { session: counted, datasets: small(25), resume: true });
+  assert.deepEqual([refused.ok, refused.failure, sessions], [false, "extract", 0]);
+  assert.equal(
+    refused.message,
+    `cannot resume: the staged rows were masked by a newer ai-4-snow (masking ${newer}, this one has ${MASK_VERSION}). Nothing was sent and the staged rows are kept: update ai-4-snow to resume them, or run discover without --resume to start over`,
+  );
+  assert.ok(existsSync(path.join(root, STAGING_DIR, CHECKPOINT_FILE)));
+  assert.deepEqual(builds(), kept);
+  // A discover that fails before it reads anything deletes nothing of a newer version.
+  const signedOut = async () => ({ ok: false, failure: "auth", message: "the sign-in was refused", ran: "no", phase: "login" });
+  assert.equal((await discover(PROFILE, { session: signedOut, datasets: small(25) })).failure, "auth");
+  assert.ok(existsSync(path.join(root, STAGING_DIR, CHECKPOINT_FILE)));
+  assert.deepEqual(builds(), kept);
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const status = await runCli(["kb", "status", "-i", "dev"], { env });
+  assert.deepEqual(
+    status.json.warnings.filter((warning) => /masking/.test(warning)),
+    [`the knowledge of "dev" was built by a newer ai-4-snow (masking ${newer}, this one has ${MASK_VERSION}): update ai-4-snow`],
+  );
+
+  // A plain discover starts over, as always, and keeps the newer build before it.
+  const current = currentBuild("dev").id;
+  const plain = await discover(PROFILE, { session: live.session, datasets: small(25) });
+  assert.equal(plain.ok, true, plain.message);
+  assert.deepEqual(builds(), [current, plain.meta.buildId].sort());
+});
+
+test(
+  "the FTS tables of index.db are rebuilt from masked rows: a word planted in a build from before B-250 is gone after the re-read and the next discover",
+  { skip: !sqliteStatus().sqlite && "node:sqlite is not usable here" },
+  async () => {
+    const { sqlite } = sqliteStatus();
+    const live = liveInstance(extracted);
+    assert.equal((await discover(PROFILE, { session: live.session, datasets: small(25) })).ok, true);
+    const before = currentBuild("dev");
+    unstamp(path.join(before.dir, "meta.json"));
+    const word = "zq7plantedftsword250";
+    const ftsTables = (db) =>
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE name LIKE 'find\\_%' ESCAPE '\\' AND sql LIKE '%fts5%'")
+        .all()
+        .map((row) => row.name);
+    const count = (db, table, term) => db.prepare(`SELECT count(*) AS n FROM "${table}" WHERE "${table}" MATCH ?`).get(`"${term}"`).n;
+    const old = new sqlite.DatabaseSync(path.join(before.dir, "index.db"));
+    try {
+      for (const table of ftsTables(old)) {
+        old.prepare(`INSERT INTO "${table}" (rowid, words) VALUES (?, ?)`).run(1_000_000, word);
+        assert.equal(count(old, table, word), 1, `${table}: planted`);
+      }
+    } finally {
+      old.close();
+    }
+
+    const refreshed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
+    assert.equal(refreshed.ok, true, refreshed.message);
+    assert.equal(refreshed.refresh.mode, "full");
+    // The build it replaced stays for readers in flight; the next discover, an hour on, deletes it with its index.db.
+    const past = new Date(Date.now() - 61 * 60_000);
+    utimesSync(path.join(knowledgeDir("dev"), CURRENT_FILE), past, past);
+    const signedOut = async () => ({ ok: false, failure: "auth", message: "the sign-in was refused", ran: "no", phase: "login" });
+    assert.equal((await discover(PROFILE, { session: signedOut, datasets: small(25) })).failure, "auth");
+    assert.equal(existsSync(before.dir), false, "the build from before B-250 is deleted");
+    const db = new sqlite.DatabaseSync(path.join(currentBuild("dev").dir, "index.db"));
+    try {
+      const tables = ftsTables(db);
+      assert.deepEqual(tables.sort(), ["find_fields", "find_tables"]);
+      for (const table of tables) assert.equal(count(db, table, word), 0, table);
+      assert.ok(count(db, "find_tables", "incident") > 0, "rebuilt from the rows just read");
+    } finally {
+      db.close();
+    }
+  },
+);
+
 test("knowledge that is implausible after a complete extraction leaves no checkpoint", async () => {
   const noUser = { ...extracted, datasets: { ...extracted.datasets, tables: extracted.datasets.tables.filter((r) => r[1] !== "sys_user") } };
   const result = await discover(PROFILE, { fetchImpl: fakeInstance(noUser).fetchImpl, datasets: small(25) });
@@ -1061,6 +1311,55 @@ for (let i = 0; i < 30; i++) writeKnowledge("dev", "dev1", x, i);`;
   assert.equal(await exited, 0, stderr);
   assert.equal(readMeta("dev").info.build, "glide-next");
   assert.equal(builds().length, 2);
+});
+
+/**
+ * Calls `read` with the reader paused at its read of build `paused`'s meta.json while a discover
+ * publishes two newer builds. The second one's prune of `paused` is caught midway, as a reader
+ * sees it while rmSync runs: meta.json deleted, the folder still there.
+ */
+async function pausedAcrossTwoSwaps(paused, read) {
+  const meta = path.join(paused.dir, "meta.json");
+  const { readFileSync: realRead, rmSync: realRm } = fs;
+  let swapped = false;
+  fs.readFileSync = function (file, ...rest) {
+    if (!swapped && file === meta) {
+      swapped = true;
+      writeKnowledge("dev", "dev1", next, 11);
+      writeKnowledge("dev", "dev1", next, 12);
+    }
+    return realRead.call(this, file, ...rest);
+  };
+  fs.rmSync = function (file, ...rest) {
+    return file === paused.dir ? realRm.call(this, meta) : realRm.call(this, file, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    return await read();
+  } finally {
+    fs.readFileSync = realRead;
+    fs.rmSync = realRm;
+    syncBuiltinESMExports();
+    assert.ok(swapped, "the reader read the paused build's meta.json");
+    rmSync(paused.dir, { recursive: true, force: true });
+  }
+}
+
+test("a reader paused between resolving the current build and reading its meta.json while two builds are published reads the new one", async () => {
+  writeKnowledge("dev", "dev1", extracted, 10);
+  const meta = await pausedAcrossTwoSwaps(currentBuild("dev"), () => readMeta("dev"));
+  assert.ok(meta, "the knowledge was reported missing");
+  assert.equal(meta.buildId, pointer());
+  assert.equal(meta.info.build, "glide-next");
+
+  // A command reads the build and its meta as one snapshot, the new build's.
+  writeInstance({ AI4SNOW_HOME: process.env.AI4SNOW_HOME }, "dev");
+  const paused = currentBuild("dev");
+  const { exit, json } = await pausedAcrossTwoSwaps(paused, () => runCli(["kb", "status", "-i", "dev"], { env: { AI4SNOW_HOME: process.env.AI4SNOW_HOME } }));
+  assert.equal(exit, 0);
+  assert.equal(json.status, "ready");
+  assert.equal(json.dir, currentBuild("dev").dir);
+  assert.notEqual(json.dir, paused.dir);
 });
 
 test("kb status points at the current build's folder", async () => {

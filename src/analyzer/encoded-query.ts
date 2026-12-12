@@ -113,7 +113,16 @@ export const ENCODED_QUERY_OPERATORS: readonly string[] = [
 const OPERATORS_LONGEST_FIRST = [...ENCODED_QUERY_OPERATORS].sort((a, b) => b.length - a.length);
 
 // Operators whose value (up to the first `@`) names another field of the same record.
-const FIELD_VALUE_OPERATORS = new Set(["SAMEAS", "NSAMEAS", "GT_FIELD", "LT_FIELD", "GT_OR_EQUALS_FIELD", "LT_OR_EQUALS_FIELD", "MORETHAN", "LESSTHAN"]);
+export const FIELD_VALUE_OPERATORS: ReadonlySet<string> = new Set([
+  "SAMEAS",
+  "NSAMEAS",
+  "GT_FIELD",
+  "LT_FIELD",
+  "GT_OR_EQUALS_FIELD",
+  "LT_OR_EQUALS_FIELD",
+  "MORETHAN",
+  "LESSTHAN",
+]);
 
 const FIELD = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
 const FIELD_RUN = /^[a-z0-9_.]*/;

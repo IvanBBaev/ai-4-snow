@@ -1,0 +1,60 @@
+{
+  "$comment": [
+    "Masking patterns (B-250; OD-21 P9, the first part of masking v2), read by src/mask.ts. Patterns are JavaScript regular expressions; `flags` are their flags.",
+    "version: the masking version. It enters every dataset's spec hash (so `discover --incremental` reads everything again), every page's source_hash and the page manifest (so cached pages render again), and meta.json (`masking`). Bump it with every change to this file, to the `values`, `text` and `fieldNames` patterns of src/analyzer/data/secret-patterns.json (fieldNames also names the secrets the masking looks for), or to the masking rules in src/mask.ts; test/masking.test.js pins the data of each version.",
+    "secretName: an identifier whose end names a secret (`u_api_key`, `current.u_token`, `X-API-Key`, `x_acme.api.key`, `u_pass`, `AccountKey`); the literal compared with it or assigned to it is masked in conditions and log lines. A name is secret when this pattern or secret-patterns.json fieldNames (which the analyzer rules use) matches it: the pattern only adds names, since masking a little too much is safe and an analyzer block is not.",
+    "credentialCalls: calls whose argument (1-based) is a credential (`setBasicAuth(\"user\", \"password\")`).",
+    "tokens: vendor credentials recognised by their own shape, anywhere in text, results, logs and URLs. Never commit a real-looking token: tests build their samples at run time.",
+    "url.webhookHosts: hosts whose path after the first `keep` segments is a credential. url.hookSegments: a path segment after which every further segment is masked (`/hooks/<token>`, `/api/webhooks/<id>/<token>`). url.secretSegments: a path segment whose next segment is masked when it looks like a value (`/key/<key>`, `/token/<token>`; `/token/refresh` stays).",
+    "url.highEntropy: a path segment of at least minLength base62 / base64url / hex characters is masked when its words are short (mean length below maxMeanWordLength) or it holds at least minDigitRuns runs of digits with minDigits digits in all. 32-hex sys_ids, GUIDs and plain numbers are never masked by this rule."
+  ],
+  "version": 6,
+  "secretName": {
+    "pattern": "(?:pass(?:word|wd|phrase)|(?:^|[^A-Za-z0-9])pass|pwd|secret|token|(?:api|private|access|secret|client|signing|encryption|account)[_.-]?key|credentials?)\\d*(?:[_.-]?(?:value|hash|encrypted|clear|plain))?$",
+    "flags": "i"
+  },
+  "credentialCalls": [{ "name": "setBasicAuth", "argument": 2 }],
+  "tokens": [
+    { "id": "aws-access-key", "pattern": "\\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\\b", "flags": "" },
+    { "id": "stripe-key", "pattern": "\\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{10,}", "flags": "" },
+    { "id": "openai-key", "pattern": "\\bsk-(?:proj-|svcacct-|admin-|ant-)?[0-9A-Za-z_-]{20,}", "flags": "" },
+    { "id": "slack-token", "pattern": "\\bx(?:ox[abposr]|app)-[0-9A-Za-z-]{10,}", "flags": "" },
+    { "id": "github-token", "pattern": "\\b(?:gh[pousr]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{22,})", "flags": "" },
+    { "id": "gitlab-token", "pattern": "\\bglpat-[0-9A-Za-z_-]{20,}", "flags": "" },
+    { "id": "google-api-key", "pattern": "\\bAIza[0-9A-Za-z_-]{35}", "flags": "" },
+    { "id": "npm-token", "pattern": "\\bnpm_[0-9A-Za-z]{36}", "flags": "" },
+    { "id": "sendgrid-key", "pattern": "\\bSG\\.[0-9A-Za-z_-]{16,}\\.[0-9A-Za-z_-]{16,}", "flags": "" },
+    { "id": "mailgun-key", "pattern": "\\bkey-[0-9A-Za-z]{32}\\b", "flags": "" },
+    { "id": "twilio-key", "pattern": "\\bSK[0-9a-fA-F]{32}\\b", "flags": "" },
+    { "id": "telegram-bot-token", "pattern": "\\b(?:bot)?[0-9]{6,12}:[0-9A-Za-z_-]{30,}", "flags": "" }
+  ],
+  "url": {
+    "webhookHosts": [
+      { "id": "slack", "host": "hooks.slack.com", "keep": 1 },
+      { "id": "pagerduty-events", "host": "events.pagerduty.com", "keep": 1 },
+      { "id": "datadog-intake", "host": "http-intake.logs.datadoghq.com", "keep": 2 },
+      { "id": "datadog-intake-eu", "host": "http-intake.logs.datadoghq.eu", "keep": 2 }
+    ],
+    "hookSegments": ["hook", "hooks", "webhook", "webhooks", "webhookb2"],
+    "secretSegments": [
+      "key",
+      "keys",
+      "apikey",
+      "api-key",
+      "api_key",
+      "token",
+      "tokens",
+      "access_token",
+      "secret",
+      "secrets",
+      "password",
+      "passwd",
+      "pwd",
+      "sig",
+      "signature",
+      "credential",
+      "credentials"
+    ],
+    "highEntropy": { "minLength": 20, "maxMeanWordLength": 3, "minDigitRuns": 3, "minDigits": 4 }
+  }
+}

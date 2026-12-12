@@ -9,7 +9,7 @@
 import { assessStaleness, readLive, type Staleness } from "./identity.js";
 import { IndexDb } from "./index-db.js";
 import { RowIndex, type IndexedRow } from "./row-index.js";
-import { currentBuild, knowledgeDir, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Row, type Snapshot } from "./store.js";
+import { knowledgeDir, readCurrent, readIdentity, readMeta, readTsv, type KnowledgeMeta, type Row, type Snapshot } from "./store.js";
 
 export interface TableDef {
   name: string;
@@ -43,7 +43,7 @@ export interface FieldDef {
   dependentOnField: string;
   /** simple / dynamic / advanced when a reference qualifier is set, else "" (also in builds before B-606). */
   qualifierKind: string;
-  /** The qualifier (condition or script, cut at 500 characters by discover). */
+  /** The qualifier (condition or script), whole and masked by discover (OD-17, B-250). */
   referenceQual: string;
   dynamicRefQual: string;
 }
@@ -350,17 +350,11 @@ export class Schema {
 }
 
 /**
- * The current build of `instance` (or `build`, resolved earlier in the same command); undefined
- * without usable knowledge. `persist: false` for a command that writes nothing: a missing row
- * index is rebuilt in memory only.
+ * The current build of `instance`, read with its meta as one snapshot (readCurrent), or `build`,
+ * resolved earlier in the same command; undefined without usable knowledge. `persist: false` for
+ * a command that writes nothing: a missing row index is rebuilt in memory only.
  */
-export function openSchema(
-  instance: string,
-  home?: string,
-  build: Snapshot | undefined = currentBuild(instance, home),
-  { persist = true }: { persist?: boolean } = {},
-): Schema | undefined {
-  if (!build) return undefined;
-  const meta = readMeta(instance, home, build);
-  return meta ? new Schema(instance, build, meta, home, IndexDb.open(build.dir), persist) : undefined;
+export function openSchema(instance: string, home?: string, build?: Snapshot, { persist = true }: { persist?: boolean } = {}): Schema | undefined {
+  const known = build ? { build, meta: readMeta(instance, home, build) } : readCurrent(instance, home);
+  return known?.meta ? new Schema(instance, known.build, known.meta, home, IndexDb.open(known.build.dir), persist) : undefined;
 }

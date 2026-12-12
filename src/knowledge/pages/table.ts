@@ -7,6 +7,7 @@ import { domainLabel, GLOBAL_DOMAIN, groupVariants } from "../domains.js";
 import type { Row } from "../store.js";
 import { identifierName, pageFileName, slug, type Part } from "../paths.js";
 import { ancestry, byCodePoint, overridesOf, rowsWhere, type FieldOverrides, type IndexedDataset, type Knowledge, type Overridden } from "../view.js";
+import { maskText } from "../../mask.js";
 import { CARD_TEXT_MAX, estimateTokens, PART_TEXT_MAX, renderPage, sanitize, sourceHash, TOKEN_BUDGETS, type PageContext, type RenderedPage } from "./core.js";
 
 export const TABLE_TEMPLATE = "table@1";
@@ -232,7 +233,8 @@ function overrideText(o: FieldOverrides, max: number): string {
   if (o.default) parts.push([`default ${shown(o.default.value)}`, o.default]);
   if (o.mandatory) parts.push([`mandatory ${yesNo(o.mandatory.value)}`, o.mandatory]);
   if (o.read_only) parts.push([`read-only ${yesNo(o.read_only.value)}`, o.read_only]);
-  if (o.reference_qual) parts.push([`reference qualifier ${shown(o.reference_qual.value)}`, o.reference_qual]);
+  // Masked again: a build from before OD-17 or B-250 holds less masked qualifiers.
+  if (o.reference_qual) parts.push([`reference qualifier ${shown(maskText(o.reference_qual.value, "query"))}`, o.reference_qual]);
   const tables = new Set(parts.map(([, { on }]) => on));
   if (tables.size === 1) return `${parts.map(([text]) => text).join(" · ")} (overridden on ${ident([...tables][0] ?? "")})`;
   return parts.map(([text, { on }]) => `${text} (overridden on ${ident(on)})`).join(" · ");
@@ -737,7 +739,7 @@ export function tableCard(kb: Knowledge, name: string): TableCard | undefined {
       lines.push("", "## Joined tables", "| prefix | table | order | left join | where |", "|---|---|---|---|---|");
       for (const j of joins)
         lines.push(
-          `| ${sanitize(j.prefix ?? "")} | ${ident(j.table ?? "")} | ${sanitize(j.order ?? "")} | ${isTrue(j.left_join) ? "yes" : "no"} | ${sanitize(j.where_clause ?? "")} |`,
+          `| ${sanitize(j.prefix ?? "")} | ${ident(j.table ?? "")} | ${sanitize(j.order ?? "")} | ${isTrue(j.left_join) ? "yes" : "no"} | ${sanitize(maskText(j.where_clause ?? ""))} |`,
         );
     }
 

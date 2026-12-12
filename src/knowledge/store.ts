@@ -4,7 +4,8 @@
 //     live.json, STALE.md    the last live identity a run reported, and the staleness notice
 //                            while the knowledge does not match it (identity.ts, B-312)
 //     lock                   {pid, host, startedAt} while a discover runs (src/lock.ts)
-//     builds/<build_id>/     one immutable build; the current one and the one before it are kept
+//     builds/<build_id>/     one immutable build; the current one and the one before it are kept,
+//                            the one before only with the current masking version (B-250)
 //       meta.json, instance.json (identity: src/knowledge/identity.ts), INDEX.md, scopes.tsv,
 //       tables.tsv, fields.tsv, overrides.tsv, choices.tsv, relations.tsv, script_includes.tsv,
 //       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
@@ -28,6 +29,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -41,7 +43,8 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "../config.js";
-import { retryFs } from "../lock.js";
+import { retryFs, STALE_LOCK_MS } from "../lock.js";
+import { MASK_VERSION, type MaskRule } from "../mask.js";
 import { DOMAIN_SCOPED, ExtractError, triggerTarget, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { indexNotice, writeIndexDb } from "./index-db.js";
@@ -86,6 +89,11 @@ export interface KnowledgeMeta {
   counts: Record<string, number>;
   /** sha256 of each stored TSV file, by file name. Absent in v1 knowledge. */
   datasetHashes?: Record<string, string>;
+  /**
+   * The masking version (src/masking.json) the rows were masked with before storage (B-250);
+   * absent in builds made before it. `kb` masks an older build again when it shows a value.
+   */
+  masking?: number;
   /** How discover read the rows, and each dataset's watermark (B-802); absent before B-802 and without raw/ rows. */
   refresh?: RefreshMeta;
   warnings: string[];
@@ -303,6 +311,115 @@ function prune(root: string, keep: string[], now = Date.now()): void {
   for (const name of safeReaddir(parent)) if (name.startsWith(prefix) && old(path.join(parent, name))) remove(path.join(parent, name));
 }
 
+/** The masking version of the build in `dir` (1 before B-250 recorded it), read whatever its meta format; undefined without a readable meta.json. */
+function buildMasking(dir: string): number | undefined {
+  try {
+    const masking = (JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { masking?: unknown }).masking;
+    return typeof masking === "number" ? masking : 1;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when the build in `dir` was masked by an older masking version than this one; a newer version's build is left alone. */
+const olderMasking = (dir: string): boolean => (buildMasking(dir) ?? 1) < MASK_VERSION;
+
+/** Builds deleted because an older masking version masked them, by id, with that version: `run --kb` names the reason (B-250). */
+const DELETED_FILE = "deleted-builds.json";
+const DELETED_MAX = 50;
+
+function readDeleted(root: string): Record<string, number> {
+  try {
+    const value = JSON.parse(readFileSync(path.join(root, DELETED_FILE), "utf8")) as unknown;
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Records builds deleted for their masking version; best effort. */
+function recordDeleted(root: string, deleted: Record<string, number>): void {
+  if (!Object.keys(deleted).length) return;
+  try {
+    const all = Object.entries({ ...readDeleted(root), ...deleted }).slice(-DELETED_MAX);
+    writeFileSync(path.join(root, DELETED_FILE), `${JSON.stringify(Object.fromEntries(all))}\n`, { mode: 0o600 });
+  } catch {
+    /* the reason is only a better message */
+  }
+}
+
+/** The masking version build `id` of the instance had when it was deleted for it (B-250); undefined when it was not. */
+export function deletedForMasking(instance: string, id: string, home?: string): number | undefined {
+  const masking = readDeleted(knowledgeDir(instance, home))[id];
+  return typeof masking === "number" ? masking : undefined;
+}
+
+/**
+ * What an older masking left behind and nothing reads, deleted before a discover reads anything
+ * (B-250, OD-36): every build but the current one that an older masking version masked (a newer
+ * version's builds are left alone), once the current build has been current for an hour, the
+ * build writer's leftovers older than a lock that may be taken over (a writer that lost its lock
+ * may still write), and flat files that a build has replaced. A build that stopped being current
+ * less than an hour ago may still have readers in flight, which resolved it before the pointer
+ * moved: it stays, and the rotation of this discover's publish or the next discover deletes it.
+ * The current build stays until a discover replaces it; until then kb masks what it shows again.
+ * Best effort, like prune(). Returns the ids of the builds deleted.
+ */
+export function purgeOtherMasking(instance: string, home?: string, now = Date.now()): string[] {
+  const root = knowledgeDir(instance, home);
+  const current = currentBuild(instance, home)?.id;
+  const builds = path.join(root, BUILDS_DIR);
+  /** When the current build was published, as the pointer's write time; readers in flight may hold the build it replaced. */
+  let published = now;
+  try {
+    published = statSync(path.join(root, CURRENT_FILE)).mtimeMs;
+  } catch {
+    /* no pointer: the newest build is read; keep the others for readers in flight */
+  }
+  const settled = now - published > LEFTOVER_AGE_MS;
+  const deleted: Record<string, number> = {};
+  const remove = (file: string): boolean => {
+    try {
+      rmSync(file, RM);
+      return true;
+    } catch {
+      return false; /* an open handle (Windows): prune() retries */
+    }
+  };
+  const old = (file: string): boolean => {
+    try {
+      return now - statSync(file).mtimeMs > STALE_LOCK_MS;
+    } catch {
+      return false;
+    }
+  };
+  for (const name of safeReaddir(builds)) {
+    const dir = path.join(builds, name);
+    if (BUILD_ID.test(name)) {
+      if (name === current || !settled || !olderMasking(dir)) continue;
+      const masking = buildMasking(dir);
+      if (remove(dir) && masking !== undefined) deleted[name] = masking;
+    } else if (name.startsWith("pending.staging-") && old(dir)) remove(dir);
+  }
+  recordDeleted(root, deleted);
+  // Flat files a build has replaced are never read again (a move into a build that failed halfway).
+  if (current && current !== "legacy") {
+    for (const name of safeReaddir(root)) {
+      const file = path.join(root, name);
+      if (FLAT_FILE.test(name) && isFile(file)) remove(file);
+    }
+  }
+  return Object.keys(deleted);
+}
+
+function isFile(file: string): boolean {
+  try {
+    return lstatSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function safeReaddir(dir: string): string[] {
   try {
     return readdirSync(dir);
@@ -311,16 +428,37 @@ function safeReaddir(dir: string): string[] {
   }
 }
 
-/** Meta of the current build (or of `build`, resolved earlier in the same command). */
+/** Meta of the current build (see readCurrent), or of `build`, resolved earlier in the same command. */
 export function readMeta(instance: string, home?: string, build?: Snapshot): KnowledgeMeta | undefined {
-  if (build) return readBuildMeta(build);
-  // A concurrent discover may publish newer builds and prune the one just resolved before its
-  // meta.json is read: resolve again rather than report the knowledge as missing.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const current = currentBuild(instance, home);
-    if (!current) return undefined;
-    const meta = readBuildMeta(current);
-    if (meta || existsSync(current.dir)) return meta;
+  return build ? readBuildMeta(build) : readCurrent(instance, home)?.meta;
+}
+
+/** A build and its meta, read together (readCurrent). */
+export interface CurrentKnowledge {
+  build: Snapshot;
+  /** undefined when the build's meta.json is unusable: of an unknown format or breaking the invariants. */
+  meta: KnowledgeMeta | undefined;
+}
+
+/** How many builds a reader tries when the current one moves on while it reads (readCurrent). */
+const READ_ATTEMPTS = 3;
+
+/**
+ * The current build (see currentBuild) and its meta, read as one snapshot. Prune keeps the build
+ * before the current one for readers in flight, but a reader paused between resolving the build
+ * and reading its meta.json can miss two publishes: the build it resolved is then deleted, or
+ * half deleted (meta.json gone, the folder not yet). When meta.json cannot be read and
+ * current.txt has moved, the build it names now is read instead, a few times at most. undefined
+ * only without a current build.
+ */
+export function readCurrent(instance: string, home?: string, options: { migrate?: boolean } = {}): CurrentKnowledge | undefined {
+  let build = currentBuild(instance, home, options);
+  for (let attempt = 1; build; attempt++) {
+    const meta = readBuildMeta(build);
+    if (meta || attempt === READ_ATTEMPTS) return { build, meta };
+    const now = currentBuild(instance, home, options);
+    if (now?.id === build.id) return { build, meta };
+    build = now;
   }
   return undefined;
 }
@@ -435,6 +573,23 @@ export const OVERRIDE_COLUMNS = [
   "ref_qual_override",
   "reference_qual",
 ];
+
+/**
+ * How the masked columns of the stored files are masked, by their stored names (B-250): the
+ * extractor's rules (DATASETS `redact`). `kb grep` masks every hit again by these rules before it
+ * prints it, whatever version stored the row; `endpoint_host` is the endpoint of builds from
+ * before OD-17.
+ */
+export const STORED_RULES: Readonly<Record<string, Readonly<Record<string, MaskRule>>>> = {
+  fields: { reference_qual: "query" },
+  overrides: { reference_qual: "query" },
+  business_rules: { filter_condition: "query" },
+  ui_actions: { condition: "text" },
+  flow_triggers: { condition: "query" },
+  rest_messages: { endpoint: "url", endpoint_host: "url" },
+  rest_functions: { endpoint: "url", endpoint_host: "url" },
+  db_view_tables: { where_clause: "text" },
+};
 
 /** Columns the DOMAIN_SCOPED files gain on a domain-separated instance (sys_domain, sys_overrides, sys_domain_path). */
 export const DOMAIN_COLUMNS = ["domain", "overrides", "domain_path"];
@@ -767,8 +922,10 @@ longer matches the live instance: read it first.
 | db_view_tables.tsv | ${c.db_view_tables ?? 0} | view, table, prefix, order, where_clause, left_join |
 | remote_tables.tsv | ${c.remote_tables ?? 0} | sys_id, table, active, scope (remote table definitions) |
 ${meta.domainSeparated === true ? domainIndex(c) : ""}
-No script bodies are stored. Conditions, qualifiers, join clauses and endpoints are whole, with
-secret-like values (credentials in URLs, tokens, \`password=…\`) masked as \`[REDACTED:secret]\`.
+No script bodies are stored. Conditions, qualifiers and join clauses are whole, the value compared
+with a secret-named field, tokens and credentials masked as \`[REDACTED:secret]\`. Endpoints keep
+scheme, host, port and path; user info, query values and fragments are dropped, and webhook, token
+and high-entropy path segments masked (masking version ${meta.masking ?? 1}).
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
 \`fields.idx.json\`, \`choices.idx.json\` and \`index.db\` (SQLite, when the Node.js that built them has it) are
 indexes the CLI reads, and \`raw/\` holds the rows an incremental refresh starts from; nothing to read there.
@@ -851,6 +1008,7 @@ export function writeKnowledgeFrom(
       info,
       counts,
       datasetHashes: Object.fromEntries(names.map((name) => [name, hashes[name] ?? ""])),
+      masking: MASK_VERSION,
       ...(source.refresh ? { refresh: source.refresh } : {}),
       warnings: source.warnings,
     };
@@ -886,6 +1044,8 @@ export function writeKnowledgeFrom(
     }
     throw error;
   }
+  // The build before stays for readers in flight, also one of an older masking version (B-250): the next discover
+  // deletes that one, at its start once it has been replaced for an hour (purgeOtherMasking), else by this rotation.
   prune(root, previous && previous.id !== "legacy" ? [id, previous.id] : [id]);
   // A fresh build matches the instance it was just read from; the next run re-checks it.
   try {

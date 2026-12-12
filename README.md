@@ -411,14 +411,20 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
 ## Secret redaction
 
 Every `run` redacts secrets before anything is printed or saved: stdout and the `--out` file or
-spill file (the history keeps no result values). A value becomes
-`"[REDACTED:secret]"` when its key names a secret (`password`, `token`, `api_key`,
-`clientSecret`, … as the last part of the name; `password_needs_reset` is kept) or when it
-looks like a credential (a PEM private key, `Bearer …`, `Basic …`, a JWT), also inside longer
-strings; in `logs`, `password=…` and `token: …` pairs are redacted too. The output then carries
-`redactions: n`. Redaction never changes the exit code. Only `--allow DATA-SECRET-FIELD` turns it
-off, for that run's stdout and spill file; on a protected instance nothing turns it off. It is an
-accident guard, not a boundary: a script can still encode a secret past it.
+spill file (the history keeps no result values). A value becomes `"[REDACTED:secret]"` when its
+key names a secret (`password`, `token`, `api_key`, `clientSecret`, … as the last part of the
+name; `password_needs_reset` is kept) or when it looks like a credential (a PEM private key,
+`Bearer …`, `Basic …`, a JWT), also inside longer strings, as are vendor tokens (AWS, Slack,
+Stripe, GitHub, …) and the user info and webhook paths of URLs. In `logs` and every other text
+the instance sends back (`platformLog`, `platformError`, `platformMessages`, an `error`'s
+`message` and `stack`), the value compared with or assigned to a secret-named identifier is
+redacted too (`password=…`, `token: …`, `token == "…"`, `api_key != …`), up to white space, a
+quote or one of `,;&`: a value there is data, whatever its shape; only a member of a script
+object (`current.u_x`) and a count of up to three digits after a bare `pass` (`pass: 5`) stay.
+The output then carries `redactions: n`. Redaction never changes the exit code. Only
+`--allow DATA-SECRET-FIELD` turns it off, for that run's stdout and spill file; on a protected
+instance nothing turns it off. It is an accident guard, not a boundary: a script can still
+encode a secret past it.
 
 Analyzer findings quote the script, so their text is masked too, always (B-251). In a
 `snippet` and a suppression's `reason` (script text), the whole value after a secret-named key
@@ -570,9 +576,22 @@ choice values, reference and `document_id` relations, database views (with their
 tables) and remote tables, application scopes (with their JavaScript level), active plugins,
 and an index of the code — script includes, business rules, client scripts, UI actions,
 scripted REST APIs and their resources, outbound REST messages and their endpoints, flows and
-their triggers, relationships. Conditions, qualifiers and endpoints are kept whole; secret-like
-values in them (credentials in URLs, tokens, `password=…`) are masked as `[REDACTED:secret]`
-before anything is stored, and `password2` or other encrypted values are never read. No
+their triggers, relationships. Conditions, qualifiers and endpoints are kept whole and masked
+as `[REDACTED:secret]` before anything is stored. An endpoint keeps its scheme, host, port and
+path; its user info, every query value (the names stay) and its fragment are dropped, and
+webhook paths (Slack, Teams, Discord, Telegram, Zapier, `/hooks/…`), vendor keys, the segment
+after `/key/` or `/token/`, `name=value` segments, e-mail addresses and random-looking segments
+of 20 or more characters are masked; 32-hex sys_ids, GUIDs and `${…}` placeholders stay. In a
+condition, qualifier or join clause, the value compared with or assigned to a secret-named
+field is masked (`u_token=…`, `current.u_api_key != "…"`, `setBasicAuth("u", "…")`), in an
+encoded query only up to its term's `^`, so `u_token=x^state=1` keeps `^state=1`; vendor tokens,
+credentials and the URLs in it are masked too; a value that is code (`previous.u_token`,
+`gs.getProperty(…)`) stays. A masked condition is not reusable verbatim.
+`password2` or other encrypted values are never read. `kb` masks every value again when it
+shows one, so a build made by an older version shows masked too (also the compared value the
+released masking left after the marker it put on `==`: `a =[REDACTED:secret] "…"`); while the
+current build predates the current masking, `kb` adds one warning (a second `[ai4snow]` line, or
+`warnings` in JSON) until a `discover` rewrites it. No
 business records, and no script bodies yet (which code is fetched awaits a decision). `run` and
 `probe` never build it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
@@ -673,7 +692,7 @@ trigger's table and condition, parsed from the trigger inputs), `integrations/in
 inventory, custom applications first, with page ids), `integrations/inbound--<name>--<sys_id12>`
 (a scripted REST API and its resources: method, path, authentication and ACL flags) and
 `integrations/outbound--<name>--<sys_id12>` (a REST message and its functions, with their
-endpoints). Endpoints and conditions show whole with their credentials masked; one too long for
+endpoints). Endpoints and conditions show whole, masked as above; one too long for
 the page ends in `…` with the `kb grep` that prints it whole. A full sys_id may replace `<name>--<sys_id12>` (find it with `kb grep
 "<name>" --in script_includes`, `flows`, `rest_apis` or `rest_messages`). The knowledge holds no
 script bodies, so methods, callers, REST handlers and flow steps are not on these pages. Long
@@ -721,7 +740,9 @@ counts; a second run rewrites nothing. An entry page over its token cap (instanc
 escape to far more than their length) is cut at its soft target with a note.
 
 The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
-agents (tagged hits, one instance only, works without an external grep), and `kb status`
+agents (tagged hits, one instance only, works without an external grep): it masks each line
+again by its columns' rules before it matches and prints it, matches the whole line, and cuts
+a hit over 2,000 characters with the command that prints it whole (`--max 1`). `kb status`
 prints the folder of the current build (`dir`). A large
 instance (11k tables, 285k fields) takes about two minutes and ~40 MB. Rows are in `sys_id`
 order in the files. `fields.idx.json` and `choices.idx.json` hold each table's byte offsets in
@@ -743,8 +764,8 @@ page is written to `<data>/knowledge/<instance>/staging/` as soon as it arrives,
 checkpoint after it, so memory stays bounded by one page (under 150 MB for 300k rows). When a
 discover fails or is interrupted (network, Ctrl+C, a bad page), the output says
 `resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it
-stopped. It resumes only for the same host, instance build tag and discovery version;
-otherwise it warns and starts over. A plain `discover` always starts over. Progress lines go
+stopped. It resumes only for the same host, instance build tag, discovery version and
+masking version; otherwise it warns and starts over. A plain `discover` always starts over. Progress lines go
 to stderr only when it is a terminal; the JSON summary comes at the end. The keyset relies on
 platform behaviour that is still provisional until it is checked on live instances (B-219).
 
@@ -753,7 +774,8 @@ platform behaviour that is still provisional until it is checked on live instanc
 that build kept (`raw/` in the build folder), so the new build is the one a full discover would
 write. The applications (`sys_scope`) and the active plugins are read in full each time. It
 reads everything instead, and says why in `refresh.reason`, when there is no knowledge yet or
-it is from an older version, the build tag, `instance_name`/`instance_id` (a clone or reset) or
+it is from an older version or was masked by one, the build tag,
+`instance_name`/`instance_id` (a clone or reset) or
 domain separation changed, an application or plugin changed (loads bring records with old
 timestamps), a dataset has fewer rows on the instance than after the merge (rows were deleted),
 or the last full discover is older than `AI4SNOW_KB_MAX_AGE_DAYS` (default 30). The output
@@ -763,13 +785,19 @@ them is provisional until B-219 checks the platform's aggregates on a live insta
 
 Each `discover` writes a new build and publishes it only when it is complete, by replacing
 `current.txt` (the `build_id` of the current build). Until then, and after a failed or
-interrupted discover, every command keeps reading the previous build. The current build and
-the one before it are kept; older ones are removed. A discover holds the instance's `lock`
-file: a second `discover` of the same instance exits 2 with `failure: "busy"` and the
-`startedAt` of the running one, and sends nothing. A lock left behind by a discover that
-died (its process is gone, or it is older than 2 hours) is taken over with a warning. A
-knowledge folder of an older version (files directly in `<instance>/`) moves into a build on
-first use.
+interrupted discover, every command keeps reading the previous build. The current build and the
+one before it are kept; older ones are removed. What an older version of the masking left is
+deleted at the next `discover` before it reads anything, also when it then fails: the staged
+rows of an interrupted discover (`--resume` starts over and says why) and, once the current
+build has been current for an hour, every other build; the build a discover replaces stays for
+readers in flight and goes at the next discover, and `run --kb` with a deleted build says why
+and names the current one (B-250, OD-36). A newer ai-4-snow's builds and staged rows are left
+alone: `kb` warns, and `--resume` of its rows exits 2 before anything is sent. A discover holds
+the instance's `lock` file: a second `discover` of the same instance exits 2 with
+`failure: "busy"` and the `startedAt` of the running one, and sends nothing. A lock left behind
+by a discover that died (its process is gone, or it is older than 2 hours) is taken over with a
+warning. A knowledge folder of an older version (files directly in `<instance>/`) moves into a
+build the first time it is read.
 
 Each build also holds `instance.json`, the instance's identity: the host, the instance key
 derived from it (`acme-dev.service-now.com` → `acme-dev`; a custom domain such as

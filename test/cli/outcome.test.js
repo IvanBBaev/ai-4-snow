@@ -88,6 +88,44 @@ test("a finished run with business-rule noise exits 0; the line comes back in pl
   assert.doesNotMatch(JSON.stringify(json), /hunter2/);
 });
 
+// B-250: with no marker the platform's error line is the outcome (B-255); it is redacted like the log line it also is.
+test("with no marker the platform's error line is redacted in platformError, and a compile error's message too", async () => {
+  const line = "Evaluator: com.glide.script.RhinoEcmaError: login failed, password=hunter2";
+  const escaped = await run(scriptsBackground(scriptOutput(() => [platformLine(line)])));
+  assert.equal(escaped.exit, 1, escaped.stderr);
+  const masked = "Evaluator: com.glide.script.RhinoEcmaError: login failed, password=[REDACTED:secret]";
+  assert.deepEqual([escaped.json.failure, escaped.json.platformError, escaped.json.logs, escaped.json.redactions], ["script", masked, [masked], 2]);
+  const compileLine = "Script compilation error: token = 'hunter2' (null.null.script; line 1)";
+  const compile = await run(scriptsBackground(scriptOutput(() => [platformLine(compileLine), platformLine("return 1;")])));
+  assert.equal(compile.exit, 1, compile.stderr);
+  assert.deepEqual(
+    [compile.json.error.kind, compile.json.error.message, compile.json.redactions],
+    ["compile", "Script compilation error: token = '[REDACTED:secret]' (null.null.script; line 1)", 1],
+  );
+  for (const { json } of [escaped, compile]) assert.doesNotMatch(JSON.stringify(json), /hunter2/);
+});
+
+test("a script error's message and stack, the session messages and a bad result marker's excerpt are redacted like logs", async () => {
+  const secret = "Zq7SecretAbc123";
+  const thrown = await run(
+    scriptsBackground(scriptError({ message: `auth failed token=${secret}`, line: 3, stack: `Error: auth failed token=${secret}\n    at line 3` })),
+  );
+  assert.equal(thrown.exit, 1, thrown.stderr);
+  assert.deepEqual(
+    [thrown.json.error.message, thrown.json.error.stack, thrown.json.error.line, thrown.json.redactions],
+    ["auth failed token=[REDACTED:secret]", "Error: auth failed token=[REDACTED:secret]\n    at line 3", 3, 2],
+  );
+  const messages = await run(
+    scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}{"messages":{"error":["login failed, password=hunter2"],"info":["token: ${secret}"]}}`])),
+  );
+  assert.equal(messages.exit, 0, messages.stderr);
+  assert.deepEqual(messages.json.platformMessages, { error: ["login failed, password=[REDACTED:secret]"], info: ["token: [REDACTED:secret]"] });
+  // An unreadable result's excerpt is the result's text: the key-based redaction of a result cannot reach it.
+  const bad = await run(scriptsBackground(scriptOutput((m) => [`${m.result}{"password":"hunter2","rows":[`])));
+  assert.equal(bad.json.error.message, 'Result marker carried invalid JSON: {"password":"[REDACTED:secret]","rows":[');
+  for (const { json } of [thrown, messages, bad]) assert.doesNotMatch(JSON.stringify(json), new RegExp(`hunter2|${secret}`));
+});
+
 // B-255 (I2-DEV-04): a failed write is never "fix and retry": its earlier writes stay committed.
 const CONTEXT = "c".repeat(32);
 const [FORGED_HISTORY, FORGED_CONTEXT] = ["e".repeat(32), "f".repeat(32)];

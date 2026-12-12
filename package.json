@@ -10,7 +10,8 @@
   },
   "files": [
     "build",
-    "agent"
+    "agent",
+    "vendor"
   ],
   "engines": {
     "node": ">=22.12"
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "acorn": "8.19.2",
     "typescript": "^5.9.3"
   }
 }

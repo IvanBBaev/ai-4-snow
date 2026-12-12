@@ -1,0 +1,6 @@
+ai-4-snow includes third-party code under the following licences.
+
+acorn — vendor/acorn/
+  Version: see vendor/acorn/VERSION
+  Licence: MIT, full text in vendor/acorn/LICENSE
+  Source: https://github.com/acornjs/acorn

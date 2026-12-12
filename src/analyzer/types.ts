@@ -1,0 +1,73 @@
+// Shared types of the pre-run script analyzer (reviews/07 §2.2). Pure: no I/O.
+//
+// Positions in findings are 1-based lines and 1-based columns. Columns count UTF-16
+// code units, as acorn and most editors do. Offsets are 0-based UTF-16 offsets into the
+// normalised source text (see source.ts).
+
+/** `block` stops the run, `warn` runs and reports, `info` is shown only by `check`/`--verbose`. */
+export type Action = "block" | "warn" | "info";
+
+/** `fix`: the agent rewrites the script. `approve`: only the user can unlock it (see `unlock`). */
+export type Resolve = "fix" | "approve";
+
+/** Target ES level. ES5 everywhere unless a capability probe proved otherwise (R-22). */
+export type EsLevel = "es5" | "es2021";
+
+export const DEFAULT_ES_LEVEL: EsLevel = "es5";
+
+/** Version of the rule engine, reported as `analysis.engine`. */
+export const ENGINE_VERSION = "0.1.0";
+
+export interface Position {
+  /** 1-based. */
+  line: number;
+  /** 1-based, in UTF-16 code units. */
+  column: number;
+}
+
+export interface Edit {
+  line: number;
+  column: number;
+  /** Number of UTF-16 code units replaced. */
+  length: number;
+  text: string;
+  /** True when the edit cannot change behaviour and may be applied by `--fix`. */
+  safe: boolean;
+}
+
+export interface Finding {
+  /** Rule ID, e.g. `ES-SYNTAX`, `WRITE-DML`. */
+  rule: string;
+  action: Action;
+  resolve: Resolve;
+  line: number;
+  column: number;
+  /** Every line of a grouped finding, when the rule fired more than once. */
+  lines?: number[];
+  /** The source line of `line`, trimmed. */
+  snippet: string;
+  message: string;
+  fix?: string;
+  edits?: Edit[];
+  /** The flag that unlocks an `approve` finding, e.g. `--write`. */
+  unlock?: string;
+  suggestions?: string[];
+}
+
+export interface AnalyzeOptions {
+  /**
+   * The script is sent unwrapped (`--raw`): a top-level `return` is a syntax error.
+   * Otherwise the script is parsed as the body of the wrapper's function.
+   */
+  raw?: boolean;
+  /** Target ES level; defaults to {@link DEFAULT_ES_LEVEL}. */
+  es?: EsLevel;
+}
+
+export interface Analysis {
+  engine: string;
+  target: { es: EsLevel };
+  /** False when the script did not parse; only an `ES-SYNTAX` finding is reported then. */
+  parsed: boolean;
+  findings: Finding[];
+}

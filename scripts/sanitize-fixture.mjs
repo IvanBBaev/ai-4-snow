@@ -140,6 +140,8 @@ function makeRules(identities, salt) {
   const personalUsers = byLength([...identities.users].filter((u) => !GENERIC_ACCOUNTS.has(u.toLowerCase())));
   const ids = byLength(identities.sysIds);
   const rules = [
+    // The per-run wrapper nonce (B-013) becomes the placeholder that replay substitutes.
+    ["run nonce", /@@A4S:[0-9a-f]+:([RE])@@/g, (m, kind) => `@@A4S:{{NONCE}}:${kind}@@`],
     ["email", EMAIL, (m) => (m.toLowerCase().endsWith("@example.com") ? m : PLACEHOLDER.email)],
     ["host", tokenPattern(byLength(identities.hosts), "gi"), () => PLACEHOLDER.host],
     ["host", SN_HOST, () => PLACEHOLDER.host],

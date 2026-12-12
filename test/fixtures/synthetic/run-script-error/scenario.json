@@ -21,7 +21,8 @@
         "message": "boom",
         "line": 2
       },
-      "logs": []
+      "logs": [],
+      "ran": "yes"
     }
   }
 }

@@ -8,7 +8,8 @@
     "argv": [
       "run",
       "--no-discover",
-      "--no-history"
+      "--no-history",
+      "--verbose"
     ],
     "stdin": "gs.print('hi');\nreturn {n: 3};"
   },
@@ -24,7 +25,8 @@
       "logs": [
         "hi"
       ],
-      "historyId": "00000000000000000000000000000b09"
+      "historyId": "00000000000000000000000000000b09",
+      "ran": "yes"
     }
   }
 }

@@ -112,3 +112,7 @@ replay.assertComplete(); // throws on an out-of-order, unexpected or unused exch
   for comments, case-insensitive). Put the names you must never commit there, such as employer
   or instance names;
 - a file larger than 2 MB.
+
+Script answers store the wrapper markers as `@@A4S:{{NONCE}}:R@@` / `@@A4S:{{NONCE}}:E@@`: the
+sanitizer replaces the recording's random per-run nonce with `{{NONCE}}`, and the replay
+harness substitutes the nonce of the script the CLI posts, so recorded answers stay valid.

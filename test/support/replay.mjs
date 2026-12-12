@@ -9,7 +9,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeFetch } from "./fake-fetch.mjs";
+import { fakeFetch, nonceOf } from "./fake-fetch.mjs";
 
 export const FIXTURES_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 
@@ -117,6 +117,12 @@ function formMismatches(expected, actual, volatile) {
  * Returns the fakeFetch handle plus `mismatches`, `remaining()` and
  * `assertComplete()`.
  */
+/**
+ * Recorded script answers carry the wrapper markers with this placeholder instead of the
+ * recording's random nonce (B-013); replay substitutes the nonce of the script the CLI posts.
+ */
+export const NONCE_PLACEHOLDER = "{{NONCE}}";
+
 export function replayFetch(scenario, { volatile = VOLATILE_FIELDS } = {}) {
   const exchanges = Array.isArray(scenario) ? scenario : scenario.exchanges;
   exchanges.forEach((e, i) => validateExchange({ request: e.request, response: e.response }, e.file ?? `exchange ${i + 1}`));
@@ -139,7 +145,8 @@ export function replayFetch(scenario, { volatile = VOLATILE_FIELDS } = {}) {
       return undefined;
     }
     cursor += 1;
-    return { status: next.response.status, headers: headerPairs(next.response.headers), body: next.response.body };
+    const body = next.response.body.includes(NONCE_PLACEHOLDER) ? next.response.body.split(NONCE_PLACEHOLDER).join(nonceOf(call.body?.get("script"))) : next.response.body;
+    return { status: next.response.status, headers: headerPairs(next.response.headers), body };
   };
   const answers = Object.fromEntries(exchanges.map((e) => [requestKey(e.request), answer]));
   const fake = fakeFetch(answers);

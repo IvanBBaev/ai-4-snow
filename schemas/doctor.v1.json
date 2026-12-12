@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/doctor.v1.json",
+  "title": "ai-4-snow doctor output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "doctor"
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "False when any check failed (exit 64)"
+    },
+    "instance": {
+      "type": "string",
+      "description": "The instance named with -i"
+    },
+    "version": {
+      "type": "string"
+    },
+    "online": {
+      "type": "boolean",
+      "description": "True when --online signed in to the instance"
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "enum": [
+              "node",
+              "node-options",
+              "folders",
+              "layout",
+              "permissions",
+              "tls",
+              "ca",
+              "proxy",
+              "transport",
+              "shadowing",
+              "skill",
+              "default",
+              "profile",
+              "auth",
+              "knowledge",
+              "probe"
+            ]
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "fail"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "check",
+          "status",
+          "detail"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "version",
+    "online",
+    "checks"
+  ],
+  "additionalProperties": false
+}

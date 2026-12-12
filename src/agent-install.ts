@@ -20,7 +20,7 @@ export const SKILL_NAME = "ai-4-snow";
 export const AGENT_TARGETS = ["agents", "claude", "copilot", "agents-md"] as const;
 export type AgentTarget = (typeof AGENT_TARGETS)[number];
 export type InstallScope = "user" | "project";
-type SkillTarget = Exclude<AgentTarget, "agents-md">;
+export type SkillTarget = Exclude<AgentTarget, "agents-md">;
 
 /** The skills folder of each target, under the home folder (user) or the project folder. */
 const SKILL_DIRS: Record<InstallScope, Record<SkillTarget, string[]>> = {
@@ -234,7 +234,7 @@ export function packagedSkill(): Map<string, string> {
 }
 
 /** Markdown files under a folder, as sorted "/"-separated relative paths. */
-function markdownFiles(dir: string): string[] {
+export function markdownFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return (readdirSync(dir, { recursive: true }) as string[])
     .map((rel) => String(rel).split(path.sep).join("/"))
@@ -271,7 +271,7 @@ function readText(file: string): string | undefined {
   return readFileSync(file, "utf8");
 }
 
-function skillDir(scope: InstallScope, root: string, target: SkillTarget): string {
+export function skillDir(scope: InstallScope, root: string, target: SkillTarget): string {
   return path.join(root, ...SKILL_DIRS[scope][target], SKILL_NAME);
 }
 

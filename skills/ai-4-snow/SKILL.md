@@ -190,6 +190,7 @@ ai-4-snow run [file|-] -i <name> [--kb <build>] [--timeout <s>] [--dry-run]
 ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # offline
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # name, host, protected, ready, default
+ai-4-snow doctor [-i <name>]     # setup check (offline); show the user what fails
 ai-4-snow discover -i <name>     # (re)build the knowledge [--resume]; ask first
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts, stale
 ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]

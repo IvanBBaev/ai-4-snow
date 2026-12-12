@@ -77,6 +77,26 @@ read in the ACL, checked with `icacls`).
 
 Requirements on the instance side: see [Authentication](#authentication).
 
+### Checking the setup
+
+```sh
+ai-4-snow doctor                 # every profile; contacts nothing
+ai-4-snow doctor -i dev --online # also signs in to dev (a probe; runs nothing)
+```
+
+`doctor` prints `{"v":1,"command":"doctor","ok":…,"checks":[{"check","status","detail","hint"}]}`
+with `status` `ok`, `warn` or `fail`, and exits 64 when any check fails. It checks the Node
+version, the config and data folders (relocated into the working folder, under `%APPDATA%`),
+files of the old layout, who can read the profiles, `NODE_TLS_REJECT_UNAUTHORIZED`,
+`NODE_EXTRA_CA_CERTS` and `--use-system-ca`, the proxy (its credentials are never shown),
+`AI4SNOW_TRANSPORT`, code-loading `NODE_OPTIONS` flags (names only), an `ai-4-snow` program in
+the working folder that a shell would run instead, the installed skill copies (user level and
+the working folder, with its `AGENTS.md` block: changed after install, a recomputed hash, or not
+written by ai-4-snow fails; an older version warns), the default instance, and per profile the
+host, protection and credentials (present or empty, never the value), a recent failed sign-in
+and the knowledge's staleness. It writes nothing and sends nothing unless `--online` is given
+with `-i`; a protected instance then asks for the user's confirmation like `probe`.
+
 ## Authentication
 
 ai-4-snow signs in through `login.do` like a browser, so it needs a **local login** (user name
@@ -310,7 +330,7 @@ Every invocation prints exactly one JSON document on stdout, except `--help`, `g
 the Markdown views `kb table` / `kb page` / `kb search`. Each document starts with `"v": 1` and
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
-`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
+`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, `doctor`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, redactions, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
 `build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"

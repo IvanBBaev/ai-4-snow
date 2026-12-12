@@ -371,6 +371,22 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   Claude Code and `AGENTS.md`.
 - **Source:** B-403; AGT-15, PRD-16, SEC-R-15, DESIGN-CORE-IMPROVEMENTS §9.
 
+### B-405 — `doctor` checks, exit and the online probe
+- **Status:** accepted (lead)
+- **Decision:** `doctor` prints `checks: [{check, status: ok|warn|fail, detail, hint}]` and exits
+  0 without a `fail`, else 64 (no `failure` field: the document is the report). It reads and
+  never writes, and never shows a password, proxy credentials or `NODE_OPTIONS` values. It is
+  offline by default (`--offline` is accepted, for the R-09 recipe); `--online` needs an explicit
+  `-i` and runs `probe` through the usual protected confirmation, so an unconfirmed protected
+  instance gets the exit-3 envelope with nothing sent. A skill copy fails when its marker hash
+  does not match, when its version is the current one but its content differs from the package
+  (a recomputed hash is no signature), or when it is unmarked and differs from the package; an
+  older intact copy warns. Credential exposure (POSIX modes, Windows ACL) and disabled TLS
+  verification fail; a relocation of the folders into the working folder warns.
+- **Reason:** an agent may auto-approve `doctor` (R-09), so it must contact nothing and leak
+  nothing; the failures are the states in which a command would refuse or a secret is exposed.
+- **Source:** B-405; X3, SEC-R-10, SEC-R-14, ENG-06, AGT-15.
+
 ---
 
 ## Open owner decisions

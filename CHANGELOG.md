@@ -66,6 +66,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `agent recipe <agent>`, which prints an agent's recipe as JSON with the snippet in its native
   format; recipes approve only `kb`, `instances`, `guide` and (where write flags can be
   excluded) `check`, never `run`, and are marked untested (B-404).
+- `doctor [-i <name>] [--online]`: checks Node, the folders and profile permissions, the old
+  layout, TLS, CA and proxy settings, `NODE_OPTIONS`, cwd shadowing, installed skill copies
+  (tampered, outdated or foreign), the default instance, each profile, the auth backoff and the
+  knowledge's staleness; exit 64 when a check fails. Offline by default; `--online -i <name>`
+  adds a probe through the usual protected confirmation (B-405).
 
 ### Changed
 

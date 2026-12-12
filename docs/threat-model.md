@@ -67,7 +67,7 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
 | | Main threat | Mitigations on `main` | Open |
 |---|---|---|---|
 | Spoofing | Credentials posted to an attacker-chosen host; forged result markers | Host validation and custom-domain flag (B-012); nonce markers, single result marker (B-013); no redirects followed | Host bound to the credential record (B-226) |
-| Tampering | Agent flips `SN_PROTECTED`, relocates the config, edits history; a repository overrides the guide | Fail-closed `SN_PROTECTED`, protected by default (B-011); write-ahead history (B-211) | Protection bound to the credential (B-226); `doctor` detects relocated config and diverging skill copies (B-405) |
+| Tampering | Agent flips `SN_PROTECTED`, relocates the config, edits history; a repository overrides the guide | Fail-closed `SN_PROTECTED`, protected by default (B-011); write-ahead history (B-211); `doctor` reports relocated folders and changed or diverging skill copies (B-405) | Protection bound to the credential (B-226) |
 | Repudiation | Shared admin account, no correlation id, skippable history | History with host, user, flags, script sha256, CLI version, run id (B-211) and sanitised `--reason`/`--ticket`; attribution trailer with the run id in every posted script; versioned User-Agent (B-215); `sys_script_execution_history` on the instance | `--no-history` is still accepted on protected instances; the history file is not tamper-evident (no backlog item) |
 | Information disclosure | Plain-text password readable by the agent; records to the model provider; findings committed to git; roaming profile | No password in output, argv, history or knowledge (canary test, B-110); results not kept in history by default (B-211); stdout cap with spill (B-014); `%LOCALAPPDATA%` (B-104) | Credential store (B-225); redaction (B-216); data policy (B-227); analysis handling (B-704) |
 | Denial of service | Account lockout; orphaned sessions; runaway scripts | 15-minute auth backoff (B-108); sign-out on timeout and signals, server-side cancel (B-007); 110 s default timeout; `quota_managed_transaction` | Instance-side result cap (B-613) |
@@ -119,11 +119,11 @@ items that address them ([BACKLOG traceability](BACKLOG.md)) and their state on 
 | SEC-R-07 | high (blocker for Phase 6) | Analysis output without handling rules | open, not reachable today: OD-10, B-610, B-704 |
 | SEC-R-08 | high (blocker for Phase 6) | No authorisation guardrails for analysis | open, not reachable today: B-704; acceptable-use statement in SECURITY.md |
 | SEC-R-09 | high | Requires an MFA-exempt local admin | open: OD-05, B-223 (owner), B-224, B-228; browser-cookie import never (R-21) |
-| SEC-R-10 | medium | Workspace and environment redirect trust (TLS, proxy, config dir, skill copies) | partly mitigated (B-105: insecure TLS refused); open: `doctor` reports proxy, CA, `NODE_OPTIONS`, shadowing and skill copies (B-405) |
+| SEC-R-10 | medium | Workspace and environment redirect trust (TLS, proxy, config dir, skill copies) | mostly mitigated (B-105: insecure TLS refused; B-405: `doctor` reports proxy, CA, `NODE_OPTIONS`, cwd shadowing and skill copies); open: the environment is reported, not refused |
 | SEC-R-11 | medium | Forged result markers | mitigated (B-013) |
 | SEC-R-12 | medium | Terminal and markup injection in `kb` output | mitigated (B-214) |
 | SEC-R-13 | medium | Host normalisation accepts arbitrary hosts and ports | mitigated (B-012); host binding with B-226 |
-| SEC-R-14 | high | Windows storage roams; POSIX modes are no-ops | mostly mitigated (B-104); open: refusal instead of warning, DACL at creation, `doctor` (B-405) |
+| SEC-R-14 | high | Windows storage roams; POSIX modes are no-ops | mostly mitigated (B-104; `doctor` fails on exposed profiles, B-405); open: refusal instead of warning, DACL at creation |
 | SEC-R-15 | medium | Supply chain for the npm CLI | partly mitigated (B-101; B-112 spike keeps zero runtime deps); open: B-403 (agent install hashes), B-506 (trusted publishing, provenance) |
 | SEC-R-16 | medium | Session reuse stores bearer admin sessions | not reachable: no session reuse in 1.0 (R-06); B-228, B-801 |
 | SEC-R-17 | high | Business data to the model provider and unbounded history | partly mitigated (B-211, B-014, B-016); open: B-216, B-227 (OD-11); spill files not pruned |

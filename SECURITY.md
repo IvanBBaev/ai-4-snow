@@ -205,7 +205,7 @@ sys_ids rather than records; the agent guide says the same.
 Folders per OS are in the [README](README.md#where-files-live). On Windows everything lives
 under `%LOCALAPPDATA%`, so nothing roams (B-104). `instances` and `run` warn when a profile is
 readable by other users (POSIX modes, Windows `icacls`); they do not refuse, and no explicit
-Windows DACL is set at creation (`doctor`, B-405, is planned).
+Windows DACL is set at creation; `ai-4-snow doctor` reports such a profile as a failed check (B-405).
 
 Not implemented yet: secret redaction and data-exposure rules for results (B-216), and a
 per-instance data policy with PII redaction for protected instances (B-227, OD-11).
@@ -261,5 +261,5 @@ Blocker and high findings of the senior security review
 | SEC-R-07 | high (blocker for Phase 6) | Analysis output has no handling rules | open, not reachable today (no analysis or `document` command exists): OD-10, B-610, B-704 |
 | SEC-R-08 | high (blocker for Phase 6) | No authorisation guardrails for analysing instances you do not own | open, not reachable today: B-704. Acceptable-use statement above |
 | SEC-R-09 | high | Requires an MFA-exempt local admin | open: OD-05, B-223 (owner), B-224, B-228. Browser-cookie import: never (R-21). B-108 classifies MFA and SSO answers |
-| SEC-R-14 | high | Windows storage roams; POSIX modes are no-ops | mostly mitigated by B-104 (`%LOCALAPPDATA%`, nothing roams, permission warnings with `icacls`). Open: warnings do not refuse, no explicit DACL at creation, `doctor` (B-405) |
+| SEC-R-14 | high | Windows storage roams; POSIX modes are no-ops | mostly mitigated by B-104 (`%LOCALAPPDATA%`, nothing roams, permission warnings with `icacls`). `doctor` fails on an exposed profile (B-405). Open: warnings do not refuse, no explicit DACL at creation |
 | SEC-R-17 | high | Business data flows to the model provider and unbounded history | partly mitigated: B-211 (no result values in history by default, never on protected; retention; purge), B-014 (16 KB stdout cap, 0600 spill), B-016 (minimise-data rule). Open: B-216 (secret redaction), B-227 (data policy, PII, OD-11); spill files are not pruned |

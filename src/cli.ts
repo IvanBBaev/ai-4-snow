@@ -26,6 +26,7 @@ import {
 } from "./config.js";
 import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
+import { runDoctor } from "./doctor.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KbRef, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
@@ -215,6 +216,8 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
                                      --custom-domain allows a host outside *.service-now.com
   ai-4-snow use <name>               Make <name> the default instance
   ai-4-snow migrate                  Move files of the old single-folder layout
+  ai-4-snow doctor [-i name] [--online]
+                                     Check the local setup (offline unless --online)
   ai-4-snow history list [-i name]   The local audit trail (also: show <id>, purge)
   ai-4-snow guide [glide]            Print the guide for AI agents (Copilot, Claude, …);
                                      glide: the Glide and ES5 reference
@@ -936,6 +939,37 @@ const COMMANDS: readonly Command[] = [
       }
       print(ctx, { v: 1, command: "migrate", ok: true, configDir, dataDir, moved, skipped });
       return EXIT.ok;
+    },
+  },
+  {
+    name: "doctor",
+    usage: "doctor [-i name] [--online]",
+    summary: "Check Node, folders and permissions, TLS, proxy and CA settings, installed skills and profiles; contacts nothing unless --online",
+    maxArgs: 0,
+    options: ["instance", "allow-protected", "reason", "retry-auth"],
+    ownOptions: {
+      online: { type: "boolean", help: ["--online", "With -i: also sign in to the instance (a probe; runs nothing)"] },
+      offline: { type: "boolean", help: ["--offline", "Contact nothing (the default)"] },
+    },
+    handler: async (ctx) => {
+      const own = ctx.values as Record<string, unknown>;
+      const online = own.online === true;
+      if (online && own.offline === true) throw new UsageError("--online and --offline exclude each other");
+      if (online && ctx.values.instance === undefined) throw new UsageError("--online needs -i <name>: doctor signs in only to an instance named explicitly");
+      if (online) requireReason(ctx);
+      const { env, platform, fetchImpl, signal } = ctx.deps;
+      const report = await runDoctor({
+        env, platform, cwd: ctx.deps.cwd?.() ?? process.cwd(), nodeVersion: process.versions.node, now: ctx.deps.now, home: ctx.home,
+        ...(ctx.values.instance !== undefined ? { instance: ctx.values.instance } : {}),
+        ...(online ? { probe: (profile: InstanceProfile) => {
+          guardProtected(ctx, profile, "ai-4-snow may sign in to");
+          return probe(profile, { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) });
+        } } : {}),
+      });
+      print(ctx, report);
+      const failed = report.checks.filter((check) => check.status === "fail").map((check) => check.check);
+      if (failed.length) write(ctx.io.stderr, `ai-4-snow: doctor: ${failed.length} check(s) failed: ${[...new Set(failed)].join(", ")}\n`);
+      return report.ok ? EXIT.ok : EXIT.usage;
     },
   },
   {

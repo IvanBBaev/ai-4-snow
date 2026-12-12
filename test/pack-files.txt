@@ -36,6 +36,7 @@ build/analyzer/walk.js
 build/bin.js
 build/cli.js
 build/config.js
+build/doctor.js
 build/errors.js
 build/history.js
 build/http.js
@@ -74,6 +75,7 @@ schemas/agent-recipe.v1.json
 schemas/agent-uninstall.v1.json
 schemas/check.v1.json
 schemas/discover.v1.json
+schemas/doctor.v1.json
 schemas/error.v1.json
 schemas/history-list.v1.json
 schemas/history-purge.v1.json

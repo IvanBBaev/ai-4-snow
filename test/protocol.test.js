@@ -46,6 +46,10 @@ test("the source echoed on a compilation error is not read as a marker", () => {
   assert.deepEqual(parsed.logs.slice(1), ["var a = ;", "return a;"]);
 });
 
+test("a truncated wrapper echo is hidden from logs", () => {
+  assert.deepEqual(parseOutput("var a = ;\n})(); if (typeof __ai4snowResult ...").logs, ["var a = ;"]);
+});
+
 test("Rhino's zero lineNumber falls back to the stack frame", () => {
   const parsed = parseOutput(`*** Script: ${ERROR_MARKER}{"message":"x","line":0,"stack":"\\tat null.null.script:3\\n\\tat null.null.script:1"}`);
   assert.deepEqual(parsed.error, { message: "x", line: 3, stack: "\tat null.null.script:3\n\tat null.null.script:1" });

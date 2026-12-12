@@ -99,7 +99,8 @@ export function parseOutput(output: string): ParsedOutput {
       };
       continue;
     }
-    if (raw.startsWith(WRAPPER_SUFFIX_START)) continue; // echoed wrapper, not the script's output
+    // The echoed wrapper (the platform may truncate it) is not the script's output.
+    if (raw.startsWith(WRAPPER_SUFFIX_START.slice(0, 30))) continue;
     if (raw.trim().length > 0) parsed.logs.push(cleanLine(raw));
   }
   return parsed;

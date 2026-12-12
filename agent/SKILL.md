@@ -42,7 +42,8 @@ return { count: out.length, rows: out };
 Rules for the script:
 
 - **ES5 syntax** (`var`, `function`, no arrow functions / `let` / template literals) —
-  the global scope may run in ES5 compatibility mode.
+  the global scope runs in ES5 mode ("Script ES Level: 0"). Quote reserved words used
+  as object keys: `{ 'class': x }`, not `{ class: x }` (a compilation error in ES5).
 - Convert every field to a primitive: `String(gr.field)`, `gr.getValue('field')`,
   `gr.getDisplayValue('field')`. Never return a GlideRecord or GlideElement.
 - Always bound queries: `setLimit(...)`, or use `GlideAggregate` for counts.

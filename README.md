@@ -98,7 +98,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | Option | |
 |---|---|
 | `-i, --instance <name>` | Instance to use |
-| `--scope <sys_id>` | Application scope (default `global`) |
+| `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request |
 | `--rollback` | Record data changes for rollback |
 | `--raw` | Post the script as written (no wrapper) |
 | `--timeout <seconds>` | Default 110; accepted range 1–290 |
@@ -115,7 +115,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | 2 | the script did not run, proven before execution (auth, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
 | 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
-| 64 | usage, configuration or input error (bad flag, missing, empty or non-UTF-8 script, unknown instance) |
+| 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
 Every failing exit prints one JSON document on stdout,

@@ -516,11 +516,11 @@ const COMMANDS: readonly Command[] = [
     options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "no-history", "no-discover", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
+      if (values.scope && values.scope !== "global") {
+        throw new UsageError("scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
+      }
       const profile = selectInstance(ctx);
       guardProtected(ctx, profile, "this read-only script may run on");
-      if (values.scope && values.scope !== "global" && !/^[0-9a-f]{32}$/.test(values.scope)) {
-        throw new UsageError("--scope must be \"global\" or a 32-character scope sys_id");
-      }
       const timeoutSec = values.timeout ? Number(values.timeout) : DEFAULT_TIMEOUT_MS / 1000;
       if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
         throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);

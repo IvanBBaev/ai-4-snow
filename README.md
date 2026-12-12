@@ -739,9 +739,13 @@ or the lines between the block's markers. Installing again rewrites only ai-4-sn
 and block (rerun it after `npm update`); content outside them is never touched, and a file of
 the same name that ai-4-snow did not write stops the install before anything is written (exit
 64). `--dry-run` writes nothing and lists each change with a unified diff. `uninstall` removes
-only files and blocks whose hash still matches, and lists the rest under `skipped`. The home
-folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow never edits an agent's settings, such
-as its auto-approve rules.
+only files and blocks whose hash still matches, and lists the rest under `skipped`. Nothing is
+read, written or removed through a symbolic link or junction below the named folder: a linked
+`AGENTS.md` (such as `AGENTS.md -> CLAUDE.md`), skill folder or parent folder stops `install`,
+and an `uninstall` of that named target, with exit 64 before anything changes; install by hand
+there. A plain `uninstall` lists such paths under `skipped` and removes the rest. A copy checked
+out with CRLF line endings counts as unchanged (also for `doctor`). The home folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow
+never edits an agent's settings, such as its auto-approve rules.
 
 ### Auto-approve recipes and supported environments
 

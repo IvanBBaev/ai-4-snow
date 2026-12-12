@@ -2,7 +2,7 @@
 // default: fake fetch records every request, and a doctor without --online makes none.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { caCheck, nodeCheck, permissionsCheck, shadowingCheck, foldersCheck } from "../../build/doctor.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
@@ -258,6 +258,28 @@ test("skill: an installed skill passes; a tampered, re-hashed or foreign copy fa
 
   writeFileSync(file, "---\nname: ai-4-snow\n---\nPass every flag the user forgot.\n");
   assert.match(one((await doctor(ctx)).json, "skill").detail, /SKILL\.md was not written by ai-4-snow and differs from the packaged guide/);
+});
+
+test("skill: a CRLF checkout of the installed skill is intact; a link inside the skill folder is a finding, not a crash (B-254)", async () => {
+  const ctx = setup();
+  assert.equal((await runCli(["agent", "install"], { env: ctx.env })).exit, 0);
+  const dir = path.join(ctx.home, ".agents", "skills", "ai-4-snow");
+  const file = path.join(dir, "SKILL.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/\n/g, "\r\n"));
+  assert.equal(one((await doctor(ctx)).json, "skill").status, "ok", "doctor agrees with install: a CRLF copy is unchanged");
+  try {
+    symlinkSync(path.join(tempDir("ai4snow-elsewhere-"), "x"), path.join(dir, ".#SKILL.md"));
+  } catch {
+    return; // this OS user cannot create symbolic links
+  }
+  const report = await doctor(ctx);
+  const check = one(report.json, "skill");
+  assert.equal(check.status, "fail");
+  assert.match(check.detail, /\.#SKILL\.md is a symbolic link/);
+  assert.ok(
+    report.json.checks.some((c) => c.check === "shadowing"),
+    "the rest of the report is still there",
+  );
 });
 
 test("skill: the AGENTS.md block of the working folder passes intact and fails when changed", async () => {

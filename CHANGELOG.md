@@ -227,6 +227,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- `agent install` and `agent uninstall` refuse a symbolic link or junction below the named
+  folder (a linked `AGENTS.md`, skill folder or parent) before anything changes, write through
+  exclusively created temp files, and count a CRLF copy of the skill as unchanged (B-254).
 - Instance hosts and profile names are validated (B-012).
 - Installs never run package scripts (`.npmrc`), and CI actions are pinned to commit SHAs
   (B-101).

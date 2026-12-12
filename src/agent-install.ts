@@ -5,14 +5,30 @@
 // block: the lines between its markers), so a changed copy can be told apart (B-405 doctor).
 // Install is idempotent and never touches content outside its files and markers; uninstall
 // removes only marked content whose hash still matches. Nothing is written with --dry-run.
+// Nothing is read, written or removed through a symbolic link or junction below the folder the
+// user named (B-254): a linked AGENTS.md, skill folder or parent folder stops the command.
 // The home folder comes from the injected env (HOME, USERPROFILE on Windows), never from
 // os.homedir(), so tests can point it at a temporary folder.
 
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, InputError, UsageError } from "./errors.js";
+import { retryFs } from "./lock.js";
 import type { Env } from "./paths.js";
 import { packageVersion } from "./version.js";
 
@@ -114,12 +130,45 @@ export function stampFile(text: string, version: string): { text: string; sha256
 
 /** The marker of an installed file and whether the content still matches its hash; undefined when unmarked. */
 export function inspectFile(text: string): { version: string; sha256: string; intact: boolean } | undefined {
-  const lines = text.split("\n");
+  // Hashed as LF text: a copy checked out with CRLF line endings (core.autocrlf) is unchanged.
+  const lines = lf(text).split("\n");
   const at = markerIndex(lines);
   const found = MARKER.exec(lines[at] ?? "");
   if (!found) return undefined;
   lines.splice(at, 1);
   return { version: found[1] as string, sha256: found[2] as string, intact: sha256(lines.join("\n")) === found[2] };
+}
+
+/** The text with CRLF line endings turned into LF. */
+export function lf(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
+/**
+ * Refuses a symbolic link or Windows junction at any existing path component from below `root`
+ * down to `target` (B-254): ai-4-snow never writes, reads or deletes through a link, so a linked
+ * AGENTS.md, skill folder or parent cannot redirect it outside the folder the user named.
+ */
+function assertNoLinks(root: string, target: string): void {
+  const rel = path.relative(root, target);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) throw new ConfigError(`${target} is outside ${root}`, "pass the folder that holds it");
+  let current = root;
+  for (const part of rel.split(path.sep)) {
+    current = path.join(current, part);
+    let isLink = false;
+    try {
+      isLink = lstatSync(current).isSymbolicLink();
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT") return;
+      throw error;
+    }
+    if (isLink) {
+      throw new ConfigError(
+        `${current} is a symbolic link or junction; ai-4-snow never writes, reads or removes through a link, so nothing was changed`,
+        "install the skill by hand where the link points, or replace the link with a folder or file",
+      );
+    }
+  }
 }
 
 function blockText(version: string, eol: string): { text: string; sha256: string } {
@@ -242,10 +291,28 @@ export function packagedSkill(): Map<string, string> {
 /** Markdown files under a folder, as sorted "/"-separated relative paths. */
 export function markdownFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
-  return (readdirSync(dir, { recursive: true }) as string[])
-    .map((rel) => String(rel).split(path.sep).join("/"))
-    .filter((rel) => rel.endsWith(".md") && statSync(path.join(dir, rel)).isFile())
-    .sort();
+  const found: string[] = [];
+  // Walked by hand: readdirSync's recursive mode descends through linked folders before any
+  // check could see them, and a folder that links to itself never ends. Each entry's type comes
+  // from lstat, not from the directory listing: on Windows the listing marks every reparse point
+  // as a link, including OneDrive placeholders, while lstat reports only real links.
+  const walk = (folder: string, prefix: string): void => {
+    for (const name of readdirSync(folder)) {
+      const full = path.join(folder, name);
+      const rel = prefix ? `${prefix}/${name}` : name;
+      const entry = lstatSync(full);
+      if (entry.isSymbolicLink()) {
+        throw new ConfigError(
+          `${full} is a symbolic link; ai-4-snow never reads or removes through a link, so nothing was changed`,
+          "replace the link with a file, or remove it by hand",
+        );
+      }
+      if (entry.isDirectory()) walk(full, rel);
+      else if (entry.isFile() && rel.endsWith(".md")) found.push(rel);
+    }
+  };
+  walk(dir, "");
+  return found.sort();
 }
 
 /**
@@ -273,8 +340,14 @@ function parseTargets(names: string[], scope: InstallScope): AgentTarget[] {
 }
 
 function readText(file: string): string | undefined {
-  if (!existsSync(file)) return undefined;
-  if (!statSync(file).isFile()) throw new ConfigError(`${file} is not a file`, "move it away, then run the command again");
+  let entry;
+  try {
+    entry = lstatSync(file);
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (!entry.isFile()) throw new ConfigError(`${file} is not a file`, "move it away, then run the command again");
   return readFileSync(file, "utf8");
 }
 
@@ -288,6 +361,7 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
   for (const target of targets) {
     if (target === "agents-md") {
       const file = path.join(root, "AGENTS.md");
+      assertNoLinks(root, file);
       const before = readText(file);
       const next = withBlock(before ?? "", version);
       planned.push({
@@ -301,8 +375,10 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
       continue;
     }
     const dir = skillDir(scope, root, target);
+    assertNoLinks(root, dir);
     for (const { rel, text, sha256: hash } of skill) {
       const file = path.join(dir, ...rel.split("/"));
+      assertNoLinks(root, file);
       const before = readText(file);
       if (before !== undefined && !inspectFile(before)) {
         throw new ConfigError(`${file} exists and was not written by ai-4-snow; nothing was changed`, "move it away, then run agent install again");
@@ -310,7 +386,7 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
       planned.push({
         target,
         path: file,
-        action: before === undefined ? "create" : before === text ? "unchanged" : "update",
+        action: before === undefined ? "create" : lf(before) === text ? "unchanged" : "update",
         ...(before !== undefined ? { before } : {}),
         after: text,
         sha256: hash,
@@ -327,12 +403,25 @@ function planInstall(scope: InstallScope, root: string, targets: AgentTarget[], 
   return planned;
 }
 
-function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[]): { planned: Planned[]; skipped: AgentOutput["skipped"] } {
+function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[], named: boolean): { planned: Planned[]; skipped: AgentOutput["skipped"] } {
   const planned: Planned[] = [];
   const skipped: AgentOutput["skipped"] = [];
+  // A target the user did not name that sits behind a link is skipped, not an error: plain
+  // `agent uninstall` must work in a layout that links folders ai-4-snow never installed into.
+  const unlinked = (target: AgentTarget, file: string): boolean => {
+    try {
+      assertNoLinks(root, file);
+      return true;
+    } catch (error) {
+      if (named) throw error;
+      skipped.push({ target, path: file, reason: "behind a symbolic link or junction; ai-4-snow never removes through a link: remove it by hand" });
+      return false;
+    }
+  };
   for (const target of targets) {
     if (target === "agents-md") {
       const file = path.join(root, "AGENTS.md");
+      if (!unlinked(target, file)) continue;
       const before = readText(file);
       const block = before === undefined ? undefined : inspectBlock(before);
       if (before === undefined || !block) continue;
@@ -345,6 +434,7 @@ function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[]
       continue;
     }
     const dir = skillDir(scope, root, target);
+    if (!unlinked(target, dir)) continue;
     for (const rel of markdownFiles(dir)) {
       const file = path.join(dir, ...rel.split("/"));
       const before = readFileSync(file, "utf8");
@@ -357,11 +447,56 @@ function planUninstall(scope: InstallScope, root: string, targets: AgentTarget[]
   return { planned, skipped };
 }
 
-/** Removes empty folders from `dir` down, `dir` included. */
-function removeEmptyDirs(dir: string): void {
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) return;
-  for (const entry of readdirSync(dir)) removeEmptyDirs(path.join(dir, entry));
-  if (readdirSync(dir).length === 0) rmdirSync(dir);
+/** Whether any existing component from below `root` down to `target` is a link (non-throwing assertNoLinks). */
+function behindLink(root: string, target: string): boolean {
+  try {
+    assertNoLinks(root, target);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Removes empty folders from the skill folder `dir` down, `dir` included; never through a link:
+ * nothing is removed when any folder from below `root` down to `dir` is a link.
+ */
+function removeEmptyDirs(root: string, dir: string): void {
+  if (behindLink(root, dir)) return;
+  const clear = (folder: string): void => {
+    let entry;
+    try {
+      entry = lstatSync(folder);
+    } catch {
+      return;
+    }
+    if (!entry.isDirectory()) return;
+    for (const name of readdirSync(folder)) clear(path.join(folder, name));
+    if (readdirSync(folder).length === 0) rmdirSync(folder);
+  };
+  clear(dir);
+}
+
+/**
+ * Writes `text` to `file` through a temp file in the same folder: created exclusively (`wx`)
+ * under a random name, renamed over the target (retried on Windows), removed on failure.
+ */
+function writeAtomic(file: string, text: string): void {
+  const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  // Created exclusively: an existing file of that name is never touched or removed.
+  const fd = openSync(temp, "wx", 0o644);
+  try {
+    try {
+      // writeFileSync on a descriptor keeps writing until all of it is written, or throws.
+      writeFileSync(fd, text);
+    } finally {
+      closeSync(fd);
+    }
+    retryFs(() => renameSync(temp, file));
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 function apply(planned: Planned[]): void {
@@ -372,9 +507,7 @@ function apply(planned: Planned[]): void {
       continue;
     }
     mkdirSync(path.dirname(change.path), { recursive: true });
-    const temp = `${change.path}.${process.pid}.tmp`;
-    writeFileSync(temp, change.after);
-    renameSync(temp, change.path);
+    writeAtomic(change.path, change.after);
   }
 }
 
@@ -400,11 +533,11 @@ export function agentCommand(request: AgentRequest): AgentOutput {
     planned = planInstall(scope, root, targets, version);
   } else {
     targets = named.length ? named : AGENT_TARGETS.filter((target) => scope === "project" || target !== "agents-md");
-    ({ planned, skipped } = planUninstall(scope, root, targets));
+    ({ planned, skipped } = planUninstall(scope, root, targets, named.length > 0));
   }
   if (!request.dryRun) {
     apply(planned);
-    for (const target of targets) if (target !== "agents-md") removeEmptyDirs(skillDir(scope, root, target));
+    for (const target of targets) if (target !== "agents-md") removeEmptyDirs(root, skillDir(scope, root, target));
   }
   const changes = planned.map((change): AgentChange => ({
     target: change.target,

@@ -11,6 +11,7 @@ import {
   BLOCK_BODY,
   inspectBlock,
   inspectFile,
+  lf,
   markdownFiles,
   packagedSkill,
   sha256,
@@ -328,14 +329,20 @@ interface Finding {
 /** The files of one installed skill folder against the packaged skill. */
 function inspectSkillDir(dir: string, packaged: Map<string, string>, version: string): Finding[] {
   const findings: Finding[] = [];
-  const installed = markdownFiles(dir);
+  let installed: string[];
+  try {
+    installed = markdownFiles(dir);
+  } catch (error) {
+    // A link inside the skill folder is reported, never followed, and never stops the report.
+    return [{ status: "fail", text: message(error) }];
+  }
   for (const rel of installed) {
     const text = readFileSync(path.join(dir, ...rel.split("/")), "utf8");
     const mark = inspectFile(text);
     const source = packaged.get(rel);
     if (!mark) {
       findings.push(
-        source !== undefined && text === source
+        source !== undefined && lf(text) === source
           ? { status: "warn", text: `${rel} is an unmarked copy of the packaged guide` }
           : { status: "fail", text: `${rel} was not written by ai-4-snow and differs from the packaged guide` },
       );
@@ -343,7 +350,7 @@ function inspectSkillDir(dir: string, packaged: Map<string, string>, version: st
       findings.push({ status: "fail", text: `${rel} was changed after it was installed (v${mark.version})` });
     } else if (mark.version !== version) {
       findings.push({ status: "warn", text: `${rel} is from v${mark.version}` });
-    } else if (source === undefined || stampFile(source, version).text !== text) {
+    } else if (source === undefined || stampFile(source, version).text !== lf(text)) {
       findings.push({ status: "fail", text: `${rel} differs from the packaged guide of v${version}` });
     }
   }

@@ -737,6 +737,23 @@ status. D1–D4 continue as owner decisions in the review's OD list.
     22.7 s under coverage.
 - **Source:** B-102; QA-01, reviews/05 §2, ROADMAP 1.10, R-25.
 
+### B-254 — `agent install` refuses links instead of writing through them
+- **Status:** in effect
+- **Decision:** every path component below the folder the user named (`--project <dir>` or the
+  home folder) is checked with `lstat`; a symbolic link or junction there (a linked `AGENTS.md`,
+  skill folder, parent folder or a file inside the skill folder) stops install, and an
+  uninstall of a named target, with exit 64 before anything is read for the diff, written or
+  removed; a plain uninstall lists such a path under `skipped` and removes the rest. Folders
+  are walked entry by entry and never entered through a link. `doctor` reports a link inside a
+  skill folder as a `fail` and carries on. Links above the named folder are the user's choice
+  and are followed. Files are written through a temp file created
+  exclusively under a random name and renamed (retried on Windows). Installed files are hashed
+  as LF text, so a CRLF checkout of the same skill is unchanged.
+- **Reason:** writing through a link could fork a repository's shared rules (`AGENTS.md ->
+  CLAUDE.md`), copy a linked secret into the working tree, or delete empty folders wherever a
+  link points; refusing is the predictable choice, and the hint says how to install by hand.
+- **Source:** B-254; I2-SEC-03, I2-ENG-03.
+
 ---
 
 ## Owner decisions

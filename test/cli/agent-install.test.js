@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli, testEnv } from "../support/cli.mjs";
@@ -237,3 +237,116 @@ test("agent usage and config errors exit 64; without HOME nothing is written any
   assert.match(help.stdout, /--user +Into the user-level skill folders/);
   assert.match(help.stdout, /--dry-run +Show the changes as a diff/);
 });
+
+// B-254: a link below the named folder stops install and uninstall before anything changes.
+const canLink = (() => {
+  const dir = tempDir("ai4snow-linkcheck-");
+  try {
+    writeFileSync(path.join(dir, "t"), "");
+    symlinkSync(path.join(dir, "t"), path.join(dir, "l"));
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test(
+  "a symlinked AGENTS.md, skill folder or parent folder stops install and uninstall; nothing changes",
+  { skip: canLink ? false : "this OS user cannot create symbolic links" },
+  async () => {
+    const { env } = homeEnv();
+    // AGENTS.md -> CLAUDE.md: the shared-rules pattern stays a link and CLAUDE.md is untouched.
+    const shared = tempDir("ai4snow-project-");
+    writeFileSync(path.join(shared, "CLAUDE.md"), "# rules\n");
+    symlinkSync("CLAUDE.md", path.join(shared, "AGENTS.md"));
+    // A linked skills folder and a linked parent folder point outside the project.
+    const outside = tempDir("ai4snow-outside-");
+    const linkedSkills = tempDir("ai4snow-project-");
+    mkdirSync(path.join(linkedSkills, ".github"));
+    symlinkSync(outside, path.join(linkedSkills, ".github", "skills"), "dir");
+    const linkedParent = tempDir("ai4snow-project-");
+    symlinkSync(outside, path.join(linkedParent, ".github"), "dir");
+    for (const project of [shared, linkedSkills, linkedParent]) {
+      const before = snapshot(project);
+      // Install and a named uninstall stop; a plain uninstall skips the linked path.
+      for (const argv of [["install"], ["uninstall", project === shared ? "agents-md" : "copilot"]]) {
+        const { exit, json, stdout } = await runCli(["agent", ...argv, "--project", project], { env });
+        assert.equal(exit, 64, `${argv.join(" ")} ${project}`);
+        assert.equal(json.failure, "config");
+        assert.match(json.message, /is a symbolic link or junction; ai-4-snow never writes, reads or removes through a link, so nothing was changed/);
+        assert.doesNotMatch(stdout, /# rules/);
+      }
+      // Empty folders where the links point survive a plain uninstall (it skipped those targets).
+      mkdirSync(path.join(outside, "ai-4-snow", "x"), { recursive: true });
+      mkdirSync(path.join(outside, "skills", "ai-4-snow"), { recursive: true });
+      const plain = await runCli(["agent", "uninstall", "--project", project], { env });
+      assert.ok(existsSync(path.join(outside, "ai-4-snow", "x")), "nothing removed through a skills link");
+      assert.ok(existsSync(path.join(outside, "skills", "ai-4-snow")), "nothing removed through a parent link");
+      assert.equal(plain.exit, 0);
+      assert.ok(plain.json.skipped.some((s) => /behind a symbolic link or junction/.test(s.reason)));
+      assert.deepEqual(snapshot(project), before);
+    }
+    assert.ok(lstatSync(path.join(shared, "AGENTS.md")).isSymbolicLink(), "the link stays a link");
+    assert.deepEqual(snapshot(outside), {}, "nothing was written where the links point");
+  },
+);
+
+test(
+  "a file inside the skill folder that is a link stops uninstall; a CRLF copy reads as unchanged",
+  { skip: canLink ? false : "this OS user cannot create symbolic links" },
+  async () => {
+    const { env, home } = homeEnv();
+    assert.equal((await runCli(["agent", "install"], { env })).exit, 0);
+    const dir = path.join(home, ".agents", "skills", "ai-4-snow");
+    const skill = path.join(dir, "SKILL.md");
+    writeFileSync(skill, readFileSync(skill, "utf8").replace(/\n/g, "\r\n"));
+    const again = await runCli(["agent", "install"], { env });
+    assert.deepEqual(
+      again.json.changes.map((c) => c.action),
+      ["unchanged", "unchanged"],
+      "a CRLF checkout of the same skill is unchanged",
+    );
+    const secret = path.join(tempDir("ai4snow-secret-"), "id_rsa.md");
+    writeFileSync(secret, "PRIVATE\n");
+    symlinkSync(secret, path.join(dir, "extra.md"));
+    const { exit, json } = await runCli(["agent", "uninstall"], { env });
+    assert.equal(exit, 64);
+    assert.match(json.message, /extra\.md is a symbolic link/);
+    assert.ok(existsSync(skill) && existsSync(secret), "nothing was removed");
+  },
+);
+
+test(
+  "a named install in a linked layout can be undone by a plain uninstall; a self-linking folder does not hang (B-254)",
+  { skip: canLink ? false : "this OS user cannot create symbolic links" },
+  async () => {
+    const { env } = homeEnv();
+    const project = tempDir("ai4snow-project-");
+    writeFileSync(path.join(project, "CLAUDE.md"), "# rules\n");
+    symlinkSync("CLAUDE.md", path.join(project, "AGENTS.md"));
+    mkdirSync(path.join(project, ".claude"));
+    assert.equal((await runCli(["agent", "install", "claude", "--project", project], { env })).exit, 0);
+    const removed = await runCli(["agent", "uninstall", "--project", project], { env });
+    assert.equal(removed.exit, 0);
+    assert.deepEqual(
+      removed.json.changes.map((c) => [c.target, c.action]),
+      [
+        ["claude", "remove"],
+        ["claude", "remove"],
+      ],
+    );
+    assert.ok(lstatSync(path.join(project, "AGENTS.md")).isSymbolicLink());
+    assert.equal(readFileSync(path.join(project, "CLAUDE.md"), "utf8"), "# rules\n");
+
+    const loop = tempDir("ai4snow-project-");
+    const skill = path.join(loop, ".github", "skills", "ai-4-snow");
+    mkdirSync(skill, { recursive: true });
+    symlinkSync(".", path.join(skill, "a"), "dir");
+    symlinkSync(".", path.join(skill, "b"), "dir");
+    for (const action of ["install", "uninstall"]) {
+      const { exit, json } = await runCli(["agent", action, "copilot", "--project", loop], { env });
+      assert.equal(exit, 64, action);
+      assert.match(json.message, /[\\/][ab] is a symbolic link/);
+    }
+  },
+);

@@ -34,8 +34,10 @@ on the instance. It works from any agent that can run a terminal command
    `ready`, `default`). Always pass `-i <name>` explicitly; never guess.
 2. Look up the schema in the instance knowledge **before** writing the script — never
    guess table or field names (custom and scoped apps differ per instance):
-   - `ai-4-snow kb search "<words>" -i <name>` — tables and fields by name or label
-   - `ai-4-snow kb table <table> -i <name>` — every field incl. inherited ones, types,
+   - `ai-4-snow kb find "<words>" -i <name>` — ranked tables and fields for the words
+     (any order); then `kb table` on the top hit
+   - `ai-4-snow kb field <table>.<field> -i <name>` — one field: type, choices, owner
+   - `ai-4-snow kb table <table> -i <name>` — own and key inherited fields (`--all` for every field), types,
      reference targets, choice values, tables that reference it, business rules /
      client scripts / UI actions on it
    - For anything else, `ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices]` —
@@ -111,7 +113,9 @@ ai-4-snow use <name>             # set the default instance
 ai-4-snow guide                  # print this guide
 ai-4-snow discover -i <name>     # (re)build the instance knowledge
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts
-ai-4-snow kb table <table> -i <name>
+ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]
+ai-4-snow kb table <table> -i <name> [--all]
+ai-4-snow kb field <table>.<field> -i <name>
 ai-4-snow kb search <term> -i <name>
 ```
 

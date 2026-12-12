@@ -80,7 +80,21 @@ function capped(items: string[], max = MAX_LIST): string {
   return items.length > max ? `${items.slice(0, max).join(", ")}, … (+${items.length - max})` : items.join(", ");
 }
 
-export function tableView(kb: Knowledge, name: string): string | undefined {
+/** Inherited fields worth showing by default (besides mandatory and display ones). */
+const KEY_FIELDS = new Set([
+  "sys_id", "number", "name", "short_description", "description", "state", "active", "priority", "category",
+  "assigned_to", "assignment_group", "opened_by", "opened_at", "closed_at", "sys_created_on", "sys_updated_on",
+]);
+const DEFAULT_REFS = 15;
+const DEFAULT_CODE = 10;
+
+export interface TableViewOptions {
+  /** Every inherited field and the long lists (the pre-B-310 card). */
+  all?: boolean;
+}
+
+export function tableView(kb: Knowledge, name: string, options: TableViewOptions = {}): string | undefined {
+  const all = Boolean(options.all);
   const table = kb.tables.get(name);
   if (!table) return undefined;
   const chain = ancestry(kb, name);
@@ -94,6 +108,7 @@ export function tableView(kb: Knowledge, name: string): string | undefined {
 
   // Closest definition of each field wins (a child may redefine a parent's field).
   const seen = new Set<string>();
+  let hidden = 0;
   const withChoices: Array<{ field: string; values: Row[] }> = [];
   lines.push("", "## Fields", "", "| field | label | type | reference | flags | defined on |", "|---|---|---|---|---|---|");
   for (const owner of chain) {
@@ -102,6 +117,11 @@ export function tableView(kb: Knowledge, name: string): string | undefined {
       const field = f.field ?? "";
       if (seen.has(field)) continue;
       seen.add(field);
+      // By default: own fields, plus inherited fields an agent nearly always needs.
+      if (!all && owner !== name && !KEY_FIELDS.has(field) && f.mandatory !== "true" && f.display !== "true") {
+        hidden++;
+        continue;
+      }
       const flags = [
         f.mandatory === "true" ? "mandatory" : "",
         f.read_only === "true" ? "read-only" : "",
@@ -119,6 +139,8 @@ export function tableView(kb: Knowledge, name: string): string | undefined {
     }
   }
 
+  if (hidden) lines.push(`(+${hidden} more inherited fields: kb table ${name} --all)`);
+
   if (withChoices.length) {
     lines.push("", "## Choices", "");
     for (const { field, values } of withChoices) {
@@ -130,28 +152,28 @@ export function tableView(kb: Knowledge, name: string): string | undefined {
 
   const targets = new Set(chain);
   const incoming = kb.relations.filter((r) => targets.has(r.target ?? "")).map((r) => `${r.table}.${r.field}${r.target === name ? "" : ` (→${r.target})`}`);
-  if (incoming.length) lines.push("", `## Referenced by (${incoming.length})`, "", capped(incoming.sort(byCodePoint)));
+  if (incoming.length) lines.push("", `## Referenced by (${incoming.length})`, "", capped(incoming.sort(byCodePoint), all ? MAX_LIST : DEFAULT_REFS));
 
   const onTable = (rows: Row[] | undefined): Row[] => (rows ?? []).filter((r) => targets.has(r.table ?? ""));
   const brs = onTable(kb.code.business_rules);
   if (brs.length) {
     lines.push("", `## Business rules (${brs.length}, incl. parents)`, "");
-    for (const r of brs.slice(0, MAX_LIST)) {
+    for (const r of brs.slice(0, all ? MAX_LIST : DEFAULT_CODE)) {
       const ops = ["insert", "update", "delete", "query"].filter((op) => r[op] === "true").join("/");
       lines.push(`- ${r.when} ${r.order} ${r.name} [${ops}]${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.scope} · ${r.sys_id}`);
     }
-    if (brs.length > MAX_LIST) lines.push(`- … (+${brs.length - MAX_LIST})`);
+    if (brs.length > (all ? MAX_LIST : DEFAULT_CODE)) lines.push(`- … (+${brs.length - (all ? MAX_LIST : DEFAULT_CODE)})`);
   }
   const cs = onTable(kb.code.client_scripts);
   if (cs.length) {
     lines.push("", `## Client scripts (${cs.length})`, "");
-    for (const r of cs.slice(0, MAX_LIST)) lines.push(`- ${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`);
-    if (cs.length > MAX_LIST) lines.push(`- … (+${cs.length - MAX_LIST})`);
+    for (const r of cs.slice(0, all ? MAX_LIST : DEFAULT_CODE)) lines.push(`- ${r.type}${r.field ? `(${r.field})` : ""} ${r.name}${r.table === name ? "" : ` (on ${r.table})`}${r.active === "true" ? "" : " inactive"} · ${r.sys_id}`);
+    if (cs.length > (all ? MAX_LIST : DEFAULT_CODE)) lines.push(`- … (+${cs.length - (all ? MAX_LIST : DEFAULT_CODE)})`);
   }
   const ua = onTable(kb.code.ui_actions);
   if (ua.length) {
     lines.push("", `## UI actions (${ua.length})`, "");
-    lines.push(capped(ua.map((r) => `${r.name}${r.active === "true" ? "" : " (inactive)"}`)));
+    lines.push(capped(ua.map((r) => `${r.name}${r.active === "true" ? "" : " (inactive)"}`), all ? MAX_LIST : DEFAULT_CODE));
   }
   return `${lines.join("\n")}\n`;
 }
@@ -168,5 +190,41 @@ export function search(kb: Knowledge, term: string): string {
   lines.push("", `## Fields (${fields.length})`, "");
   for (const f of fields.slice(0, MAX_LIST * 2)) lines.push(`- ${f.table}.${f.field} — ${f.label} · ${f.type}${f.reference ? `→${f.reference}` : ""}`);
   if (fields.length > MAX_LIST * 2) lines.push(`- … (+${fields.length - MAX_LIST * 2})`);
+  return `${lines.join("\n")}\n`;
+}
+
+/** One field (≤ 300 tokens): where it is defined, its type, flags, choices and its references. */
+export function fieldView(kb: Knowledge, table: string, field: string): string | undefined {
+  if (!kb.tables.has(table)) return undefined;
+  const chain = ancestry(kb, table);
+  let row: Row | undefined;
+  let owner = "";
+  for (const candidate of chain) {
+    row = kb.fieldsByTable.get(candidate)?.find((f) => f.field === field);
+    if (row) {
+      owner = candidate;
+      break;
+    }
+  }
+  if (!row) return undefined;
+  const flags = [row.mandatory === "true" ? "mandatory" : "", row.read_only === "true" ? "read-only" : "", row.display === "true" ? "display" : "", row.active === "false" ? "inactive" : ""].filter(Boolean);
+  const lines = [`# ${table}.${field} — ${row.label}`];
+  lines.push(`type: ${row.type}${row.reference ? ` → ${row.reference}` : ""}${row.max_length ? ` · max ${row.max_length}` : ""}${flags.length ? ` · ${flags.join(" ")}` : ""}`);
+  lines.push(`defined on: ${owner}${owner === table ? "" : " (inherited)"} · scope: ${row.scope || "global"}`);
+  const redefined = chain.filter((t) => t !== owner && kb.fieldsByTable.get(t)?.some((f) => f.field === field));
+  if (redefined.length) lines.push(`also defined on: ${redefined.join(", ")}`);
+  for (const source of chain) {
+    const values = kb.choices.get(`${source}.${field}`);
+    if (values?.length) {
+      const shown = values.slice(0, MAX_CHOICES_PER_FIELD).map((c) => `${c.value}=${c.label}`);
+      lines.push(`choices (${values.length}${source === table ? "" : `, on ${source}`}): ${shown.join(", ")}${values.length > MAX_CHOICES_PER_FIELD ? ", …" : ""}`);
+      break;
+    }
+  }
+  if (row.reference) {
+    const back = kb.relations.filter((r) => r.target === row?.reference && !(r.table === owner && r.field === field)).length;
+    lines.push(`${back} other field(s) also reference ${row.reference}`);
+  }
+  lines.push(`table card: ai-4-snow kb table ${table}`);
   return `${lines.join("\n")}\n`;
 }

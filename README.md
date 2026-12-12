@@ -300,7 +300,9 @@ same whatever the locale.
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
 ai-4-snow kb status -i dev
-ai-4-snow kb table x_app_ticket -i dev    # fields incl. inherited, choices, refs in/out, code
+ai-4-snow kb find "work order" -i dev     # ranked tables and fields, word order free
+ai-4-snow kb table x_app_ticket -i dev    # own + key inherited fields, choices, refs, code (--all: everything)
+ai-4-snow kb field incident.state -i dev  # one field: owner, type, choices, references
 ai-4-snow kb search "work order" -i dev
 ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the files, tagged, max 50 hits
 ```

@@ -30,7 +30,8 @@ import type { NetworkCause } from "./net-errors.js";
 import { identityHint, instanceKey, type InstanceIdentity } from "./knowledge/identity.js";
 import { BUILD_ID, buildOwners, currentBuild, findBuild, metaHint, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
-import { loadKnowledge, search, tableView } from "./knowledge/view.js";
+import { find } from "./knowledge/find.js";
+import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
@@ -94,6 +95,8 @@ const OPTIONS = {
   "max-stdout": { type: "string" },
   limit: { type: "string" },
   in: { type: "string" },
+  kind: { type: "string" },
+  all: { type: "boolean" },
   max: { type: "string" },
   before: { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -116,9 +119,11 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
+  kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
+  all: ["--all", "kb table: every inherited field and the full lists"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
   max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
-  limit: ["--limit <n>", "Show the newest <n> runs (default 20)"],
+  limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
@@ -180,6 +185,10 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
   ai-4-snow kb table <table> [-i name]
                                      Table with inherited fields, choices, references, code
+  ai-4-snow kb find "<words>" [-i name]
+                                     Ranked tables and fields for the words (any order)
+  ai-4-snow kb field <table>.<field> [-i name]
+                                     One field: definition, type, choices, references
   ai-4-snow kb grep <regex> [-i name]  Regex over the knowledge files (--in fields,choices)
   ai-4-snow kb search <term> [-i name]
                                      Tables and fields whose name or label contains <term>
@@ -731,10 +740,10 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
-    usage: "kb status | kb table <table> | kb search <term> | kb grep <regex> [--in a,b] [--max n]  [-i name]",
+    usage: "kb status | kb find \"<words>\" | kb table <table> [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]",
     summary: "Read the local knowledge base",
     maxArgs: 2,
-    options: ["instance", "in", "max"],
+    options: ["instance", "in", "max", "limit", "kind", "all"],
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
@@ -764,8 +773,8 @@ const COMMANDS: readonly Command[] = [
         });
         return EXIT.ok;
       }
-      const usage = "usage: kb status | kb table <table> | kb search <term> | kb grep <regex>  [-i name]";
-      if (!((sub === "table" || sub === "search" || sub === "grep") && arg)) throw new UsageError(usage);
+      const usage = 'usage: kb status | kb find "<words>" | kb table <table> [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex>  [-i name]';
+      if (!(["table", "search", "grep", "find", "field"].includes(sub ?? "") && arg)) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
       if (sub === "grep") {
         let pattern: RegExp;
@@ -789,8 +798,25 @@ const COMMANDS: readonly Command[] = [
         write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(lines.join("\n")))}`);
         return EXIT.ok;
       }
+      const tag = (): string => tagLine(ctx, name, host, source, build, meta);
+      if (sub === "find") {
+        const limit = ctx.values.limit === undefined ? 10 : Number(ctx.values.limit);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError("--limit must be a whole number from 1 to 100");
+        const kind = ctx.values.kind ?? "any";
+        if (kind !== "table" && kind !== "field" && kind !== "any") throw new UsageError("--kind must be table, field or any");
+        write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(find(loadKnowledge(name, ctx.home, build), arg, { limit, kind }, name)))}`);
+        return EXIT.ok;
+      }
+      if (sub === "field") {
+        const dot = arg.lastIndexOf(".");
+        if (dot <= 0 || dot === arg.length - 1) throw new UsageError("usage: kb field <table>.<field>  [-i name]");
+        const view = fieldView(loadKnowledge(name, ctx.home, build), arg.slice(0, dot), arg.slice(dot + 1));
+        if (!view) throw new KnowledgeError(`field "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb find "${arg.slice(dot + 1)}" --kind field -i ${name}`);
+        write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(view))}`);
+        return EXIT.ok;
+      }
       if (sub === "table") {
-        const view = tableView(loadKnowledge(name, ctx.home, build), arg);
+        const view = tableView(loadKnowledge(name, ctx.home, build), arg, { all: Boolean(ctx.values.all) });
         if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
         write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
@@ -979,7 +1005,7 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep"], history: ["list", "show", "purge"] };
+  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep", "find", "field"], history: ["list", "show", "purge"] };
   if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = `${name} ${args[0]}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);

@@ -32,6 +32,7 @@ build/history.js
 build/http.js
 build/knowledge/discover.js
 build/knowledge/extract.js
+build/knowledge/find.js
 build/knowledge/grep.js
 build/knowledge/identity.js
 build/knowledge/store.js

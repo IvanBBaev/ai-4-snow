@@ -130,6 +130,13 @@ print it with `ai-4-snow guide`.
 - **Claude Code**: copy it to `~/.claude/skills/ai-4-snow/SKILL.md`.
 - **Anything else**: tell the agent to run `ai-4-snow guide` first.
 
+## Roadmap and design
+
+- [docs/ROADMAP.md](docs/ROADMAP.md) — productization plan (npm, Windows, AI agents)
+- [docs/DESIGN-REVIEW.md](docs/DESIGN-REVIEW.md) — review of the current design
+- [docs/DESIGN-CORE-IMPROVEMENTS.md](docs/DESIGN-CORE-IMPROVEMENTS.md) — detailed core designs
+- [docs/DESIGN-INSTANCE-ANALYSIS.md](docs/DESIGN-INSTANCE-ANALYSIS.md) — instance analysis and documentation ([details](docs/analysis/))
+
 ## Development
 
 ```sh

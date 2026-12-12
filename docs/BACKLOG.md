@@ -1483,21 +1483,59 @@ R-xx resolutions.
   3. A protected profile without `protectedApproved` refuses (exit 3).
 - **Tests to add:** the cases above.
 
-### B-227 — Protected-instance policy: data policy, PII, approval hash, X tier
-- **Wave:** W2 · **Depends on:** OD-11, B-216, B-210, B-226 · **Effort:** L · **Needs owner / live instance:** no
-- **Sources:** SAN-19 (PII part), SEC-R-17, PRD-20, S5, ARCH-10 (data class)
-- **Files:** `src/analyzer/policy/prerun.ts`, `src/redact.ts`, `src/cli.ts`, tests, `README.md`
-- **Context to read:** the OD-11 answer; reviews/02 §4.10; reviews/07 §7.5.
+### B-227 — Protected profiles are read-only, with a ticket
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-210, B-215, B-216, B-257 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-11 (Q13); I1-SEC-06, I1-SEC-12, I1-OPS-12; I2-SEC (OQ-5, action 4), I2-OPS-02,
+  I2-OPS-07, I2-OPS-11, I2-AGT (OD-11 review), I2-ENG (Q2), I2-QA (OD-11 review), I2-PRD-02
+- **Files:** `src/analyzer/policy/prerun.ts`, `src/cli.ts` (run, check, discover, probe, the protected
+  guard, `historyWrite`), `src/config.ts`, `src/protocol.ts` (trailer), `src/errors.ts`, schemas,
+  tests, `skills/ai-4-snow/SKILL.md`, README, SECURITY.md, `docs/threat-model.md`
+- **Context to read:** OD-11, R-26 and the B-612 outcome in DECISIONS.md; B-011, B-215.
 - **What to do:**
-  1. Implement the protected stance OD-11 selects, e.g.:
-     - `--redact pii` default on protected;
-     - result size caps;
-     - an approval hash flow: the human approves the script hash out of band;
-     - tier X stays refused or needs the approval hash.
+  1. Writes are refused on a protected profile: `--write`, or any W or X finding, exits 3
+     `failure: "protected"` with `needsUserConfirmation: false` and a `next` that says no flag
+     unlocks it (use an unprotected development instance). `check -i <protected>` gives the same
+     verdict.
+  2. A ticket is required for every command that posts a script to a protected profile (`run`,
+     `discover`, `probe`, `probe --capabilities`): without `--ticket` it exits 64 before any
+     request, like the missing `--reason` (R-26). Only a person waives it, by writing
+     `SN_TICKET_WAIVER="<who, why>"` into the profile; no flag or command sets it. The waiver
+     shows in `instances`, `doctor`, the command's `target`, the history line and the trailer
+     (`ticket: waived`).
+  3. `--no-history`, `--raw` and `--allow-heavy` exit 64 on a protected profile. Protected PERF
+     escalations are neither forceable nor suppressible by inline comments: they are the load
+     guard `--allow-heavy` no longer lifts.
+  4. Write-ahead must succeed on a protected profile: if the `started` line cannot be written,
+     the command stops before the POST with exit 2, `ran: "no"`, `failure: "io"` (errno and the
+     path relative to the data folder). Unprotected profiles keep today's warning.
+  5. SKILL: one consent turn asks for both the confirmation and the ticket; never invent a
+     ticket; the discover consent line names the ticket; a refused write is not retried with
+     flags. README, SECURITY.md ("Protected is a guard") and the threat model describe
+     read-only as an analyzer-based accident guard: calls with unknown effects (a script
+     include method, `gs.include`) pass as reads.
+  6. The personal-data part of the old B-227 moves to B-231; its approval hash is superseded
+     (no write path is left on protected profiles): correct the code comments and the
+     SECURITY.md and threat-model lines that still promise it.
 - **Acceptance criteria:**
-  1. Each OD-11 rule has a table-driven test.
-  2. PII redaction covers email, phone and user name fields from knowledge.
-- **Tests to add:** as stated.
+  1. A table-driven matrix over `run`, `check`, `discover` and `probe` × {`--write`, W finding,
+     X finding, `--no-history`, `--raw`, `--allow-heavy`, `--force` or a comment on a PERF
+     block, no ticket, waiver} gives the expected exit and `failure`, with zero requests
+     wherever the command is refused.
+  2. A protected run with an unwritable history folder exits 2 `failure: "io"`, `ran: "no"`, and
+     the fake fetch saw no request; the same on an unprotected profile runs and warns
+     (`test/cli/post-run.test.js` unchanged).
+  3. A waived profile runs without `--ticket`; `instances`, the run's `target` and the trailer
+     show the waiver.
+  4. No output names `--allow-protected` (B-011) or suggests a flag for a refused write.
+  5. The unknown-effect cases (`new x_acme_app.Cleanup().purgeAll()`, `gs.include(…)`) are in the
+     protected matrix with their current outcome, documented.
+- **Tests to add:** the matrix in `test/cli/`, the history I/O case, the waiver and trailer
+  cases, schema updates (`instances`, `run`, error).
+- **Open points:** refusing `AI4SNOW_ALLOW_INSECURE_TLS` on protected profiles (I2-SEC; not in
+  OD-11's text); blocking unknown-effect calls on protected profiles (I2-OPS-11; it would also
+  block many reads); `failure: "io"` with exit 2 follows I2-ENG Q2 and extends R-01 additively:
+  record it as an item outcome unless the iteration-2 panel answers otherwise.
 
 ### B-228 — Protected profiles without stored passwords (human MFA session)
 - **Wave:** W2 · **Depends on:** OD-05, OD-11, B-226, B-224 · **Effort:** L · **Needs owner / live instance:** no
@@ -1514,6 +1552,100 @@ R-xx resolutions.
   2. An expired session gives `failure:"auth"`, `reason:"session_expired"` and zero script
      POSTs.
 - **Tests to add:** as stated.
+
+### B-229 — Data class per profile
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-011, B-104, B-252, B-312 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-19 (P1); I1-GRC-06, ARCH-10; I2-GRC (OD-19 review, action 6), I2-DEL (OD-19 review),
+  I2-QA (action 6)
+- **Files:** `src/config.ts`, `src/cli.ts` (`add`, `instances`, the target of every command),
+  `src/doctor.ts`, `src/history.ts`, `src/protocol.ts` (meta marker), `src/knowledge/identity.ts`,
+  `src/knowledge/` (tag line, `kb status`), schemas, tests, SKILL, README, SECURITY.md
+- **Context to read:** OD-19 and OD-15 in DECISIONS.md; B-301, B-312.
+- **What to do:**
+  1. A profile key `SN_DATA_CLASS=synthetic|internal|confidential`, separate from
+     `SN_PROTECTED` and parsed fail-closed like it. Missing means `confidential`, existing
+     profiles included, except a host matching the strict PDI pattern
+     (`^dev\d{4,6}\.service-now\.com$`), which is `synthetic`. `add --data-class <class>` sets
+     it at creation; afterwards only a person changes it, by editing the profile.
+  2. Clone fallback: a changed `instance_name` or `instance_id` (B-312), or a host in
+     `glide.servlet.uri` other than the profile's (read in the meta marker; provisional until
+     B-219), makes the effective class `confidential`. A marker in the instance's data folder
+     keeps it so until a person sets `SN_DATA_CLASS_CONFIRMED=<YYYY-MM-DD>` on or after the
+     marker's date.
+  3. Raising the effective class deletes the values the new class does not keep, in every value
+     store (a registry each store joins; today the spill files and any history values), and
+     writes a receipt line to the history with the counts.
+  4. The class is shown everywhere: `instances`, `doctor`, the `target` of `run`, `check`,
+     `probe` and `discover`, history `started` lines, the `kb` tag line and `kb status`.
+  5. One pure policy function maps (class, protected) to the behaviours later items read
+     (B-230, B-231, the history values, the result store, code); this item fills only what OD-19
+     P1 fixes.
+- **Acceptance criteria:**
+  1. Unit table: missing key → `confidential`; a PDI host → `synthetic`; a look-alike host
+     (`dev12345.service-now.com.example.com`, `xdev12345…`) → `confidential`; a bad value → a
+     config error naming the file.
+  2. A simulated clone (changed `instance_id`, or a `glide.servlet.uri` host change) makes the
+     next run report `confidential` until the confirmation key is set.
+  3. Raising the class removes a planted spill file and history value and writes the receipt;
+     lowering it removes nothing.
+  4. Every listed output carries `dataClass`; the schemas validate.
+- **Tests to add:** the unit table, clone fallback, raise sweep, CLI contract tests.
+- **Open points:** a domain-separated instance defaulting to `confidential` whatever its host
+  (I2-GRC-04); an erase command (`forget`) for offboarding (I2-GRC-12).
+
+### B-230 — Authorisation record for confidential profiles
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-229 · **Effort:** M ·
+  **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-19 (Q16); SEC-R-08, I1-GRC-08; I2-GRC-07, I2-GRC-10, I2-SEC (OD-13 review)
+- **Files:** `src/config.ts`, `src/cli.ts` (`add`, `instances`, `discover`, `run`, `probe`),
+  `src/doctor.ts`, `src/history.ts`, schemas, tests, SKILL, README, SECURITY.md
+- **Context to read:** OD-19 (Q16) and OD-13 in DECISIONS.md; the iteration-1 SEC panel answer
+  to Q16 summarised here.
+- **What to do:**
+  1. A record a person writes into a `confidential` profile: `SN_AUTH_OWNER` (organisation),
+     `SN_AUTH_APPROVAL` (reference, and who approved the AI processing), `SN_AUTH_PURPOSE`,
+     `SN_AUTH_DATE` and `SN_AUTH_EXPIRES` (dates, at most 12 months apart). `add` takes the same
+     fields as flags; no other command writes them. Its id is a short hash of the fields.
+  2. Valid means complete, not expired and not voided by a clone fallback (B-229).
+  3. Checked before network commands on `confidential` profiles: every `discover` mode exits 64
+     `failure: "config"` without a valid record, before any request, with a hint addressed to
+     the person; `run` and `probe` warn and record `authId` (or `null`) in the history. Later
+     opt-ins (values, code) refuse without a valid record (their items).
+  4. Expiry blocks new access in the same way and deletes nothing. `instances` and `doctor`
+     show the record's state (`valid`, `missing`, `expired`, `void`), id and expiry.
+  5. SECURITY.md's acceptable-use section points to the record; it no longer refers to B-704.
+- **Acceptance criteria:**
+  1. On a `confidential` profile without a valid record, `discover` exits 64 with zero
+     requests; with a valid one it runs and the history line carries `authId`.
+  2. An expiry more than 12 months after the date is a config error; an expired record refuses
+     `discover` and deletes nothing.
+  3. A simulated clone voids the record.
+  4. `synthetic` and `internal` profiles never need a record.
+- **Tests to add:** unit cases for validity, CLI contract tests for `discover`, `run` and
+  `instances`.
+- **Open points:** whether a missing or expired record also refuses `run` (OD-19 says it "blocks
+  new access"; the panel answer it rests on refuses `discover` and the opt-ins and warns on
+  `run`; built as the panel answer).
+
+### B-231 — Personal data on protected and confidential profiles
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 1.0 · **Depends on:** B-216, B-227, B-229 ·
+  **Effort:** M · **Review:** security · **Stability:** volatile · **Needs owner / live instance:** no
+- **Sources:** SAN-19 (PII part), SEC-R-17, PRD-20, S5 (from the old B-227); I2-GRC (OD-22 review:
+  DATA-PII-BULK unbuilt)
+- **Files:** `src/analyzer/rules/`, `src/analyzer/policy/prerun.ts`, `src/redact.ts`, `src/cli.ts`,
+  tests, README, SECURITY.md
+- **Context to read:** reviews/02 §4.10; reviews/07 §7.5; OD-11, OD-19 in DECISIONS.md.
+- **What to do:**
+  1. DATA-PII-BULK: a bulk read of personal-data fields (e-mail, phone and user name fields
+     known from knowledge) is flagged.
+  2. `--redact pii` is the default on protected and `confidential` profiles.
+  3. Result size caps on protected profiles.
+- **Acceptance criteria:**
+  1. Each rule has a table-driven test over protected × class.
+  2. PII redaction covers e-mail, phone and user name fields from knowledge.
+- **Tests to add:** as stated.
+- **Open points:** how output redaction maps to the data classes (iteration 3 may revise).
 
 ---
 
@@ -2573,7 +2705,7 @@ critical and high findings map to at least one item or OD.
 | ARCH-07 | high | B-217, B-219, B-220 |
 | ARCH-08 | medium | B-220 |
 | ARCH-09 | high | B-305, B-312, B-611 |
-| ARCH-10 | high | B-010, B-011, B-227, B-312 |
+| ARCH-10 | high | B-010, B-011, B-229, B-312 |
 | ARCH-11 | medium | B-308; parallel discovery sessions deferred (after B-602) |
 | ARCH-12 | medium | B-802 |
 | ARCH-13 | medium | B-210, B-218 |
@@ -2604,7 +2736,7 @@ critical and high findings map to at least one item or OD.
 | SEC-R-14 | high | B-104, B-405 |
 | SEC-R-15 | medium | B-101, B-112, B-403, B-506 |
 | SEC-R-16 | medium | B-112, B-228, B-801 |
-| SEC-R-17 | high | B-014, B-211, B-216, B-227 |
+| SEC-R-17 | high | B-014, B-211, B-216, B-231 |
 | SEC-R-18 | low | B-012 |
 | SEC-R-19 | low | B-108 |
 | SEC-R-20 | low (design) | B-217 |
@@ -2707,7 +2839,7 @@ critical and high findings map to at least one item or OD.
 | PRD-17 | medium | OD-03, B-501 |
 | PRD-18 | medium | B-011 |
 | PRD-19 | low | B-501 |
-| PRD-20 | medium | B-210, B-227 |
+| PRD-20 | medium | B-210, B-227, B-231 |
 | PRD-21 | medium | B-408, B-409 |
 | PRD-22 | medium | B-704 |
 | PRD-23 | low | B-215, B-502 |
@@ -2719,7 +2851,7 @@ critical and high findings map to at least one item or OD.
 | SAN-16 | work item | B-314 |
 | SAN-17 | work item | B-315 (merged with KNW-19, R-16) |
 | SAN-18, SAN-20 | work item | B-613 |
-| SAN-19 | work item | B-216 (secrets), B-227 (PII) |
+| SAN-19 | work item | B-216 (secrets), B-231 (PII) |
 | SAN-21, SAN-25 | work item | B-213 |
 | SAN-22 | work item | B-213 (mutation recall), B-705 (precision corpus) |
 | SAN-23 | work item | B-701 |
@@ -2763,7 +2895,7 @@ critical and high findings map to at least one item or OD.
 | S1 | design review | B-210, B-222 |
 | S2 | design review | B-225, B-226 |
 | S3 | design review | B-211 |
-| S5 | design review | B-016, B-214, B-216, B-227 |
+| S5 | design review | B-016, B-214, B-216, B-231 |
 | S6 | design review | B-110, B-218 |
 | X1 | design review | B-614 |
 | X2 | design review | B-220 |

@@ -139,8 +139,11 @@ How the table works:
 | B-224 | Supported MFA and auth setups | W2 | OD-05, B-223, B-225 | todo | [spec](BACKLOG.md#b-224--supported-mfa-and-auth-setups) |
 | B-225 | Credential store backend and resolution order | W2 | OD-12, B-104 | todo | [spec](BACKLOG.md#b-225--credential-store-backend-and-resolution-order) |
 | B-226 | Human-only login/logout and credential record binding | W2 | B-225, B-011, B-012 | todo | [spec](BACKLOG.md#b-226--human-only-loginlogout-and-credential-record-binding) |
-| B-227 | Protected-instance policy: data policy, PII, approval hash, X tier | W2 | OD-11, B-216, B-210, B-226 | todo | [spec](BACKLOG.md#b-227--protected-instance-policy-data-policy-pii-approval-hash-x-tier) |
+| B-227 | Protected profiles are read-only, with a ticket | W2 | B-210, B-215, B-216, B-257 | todo | [spec](BACKLOG.md#b-227--protected-profiles-are-read-only-with-a-ticket) |
 | B-228 | Protected profiles without stored passwords (human MFA session) | W2 | OD-05, OD-11, B-226, B-224 | todo | [spec](BACKLOG.md#b-228--protected-profiles-without-stored-passwords-human-mfa-session) |
+| B-229 | Data class per profile | W2 | B-011, B-104, B-252, B-312 | todo | [spec](BACKLOG.md#b-229--data-class-per-profile) |
+| B-230 | Authorisation record for confidential profiles | W2 | B-229 | todo | [spec](BACKLOG.md#b-230--authorisation-record-for-confidential-profiles) |
+| B-231 | Personal data on protected and confidential profiles | W2 | B-216, B-227, B-229 | todo | [spec](BACKLOG.md#b-231--personal-data-on-protected-and-confidential-profiles) |
 | B-301 | Identity module and instance.json | W3 | B-107, B-012 | done f3d6cc9 | [spec](BACKLOG.md#b-301--identity-module-and-instancejson) |
 | B-302 | Host binding, instance tag line, code-point ordering | W3 | B-301, B-214 | done e268cf4 | [spec](BACKLOG.md#b-302--host-binding-instance-tag-line-code-point-ordering) |
 | B-303 | Re-key knowledge by instance key, with migration | W3 | OD-08, B-302 | todo | [spec](BACKLOG.md#b-303--re-key-knowledge-by-instance-key-with-migration) |

@@ -6,6 +6,7 @@
 
 import { escapeHiddenInJson } from "./untrusted.js";
 import type { AgentOutput } from "./agent-install.js";
+import type { RecipeOutput } from "./agent-recipe.js";
 import type { InstanceSummary } from "./config.js";
 import { isBrokenPipe, type ErrorEnvelope } from "./errors.js";
 import type { HistoryRecord } from "./history.js";
@@ -332,7 +333,7 @@ export interface KbStatusOutput {
   hints?: string[];
 }
 
-export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | AgentOutput | ErrorEnvelope;
+export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | AgentOutput | RecipeOutput | ErrorEnvelope;
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [

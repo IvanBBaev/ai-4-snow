@@ -25,6 +25,7 @@ import {
   type InstanceProfile,
 } from "./config.js";
 import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
+import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
@@ -961,8 +962,8 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "agent",
-    usage: `agent install|uninstall [${AGENT_TARGETS.join("|")} …] [--user | --project <dir>] [--dry-run]`,
-    summary: "Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that",
+    usage: `agent install|uninstall [${AGENT_TARGETS.join("|")} …] [--user | --project <dir>] [--dry-run]; agent recipe <${RECIPE_AGENTS.join("|")}>`,
+    summary: "Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that; recipe prints an agent's auto-approve settings snippet",
     maxArgs: 1 + AGENT_TARGETS.length,
     options: [],
     ownOptions: {
@@ -972,8 +973,12 @@ const COMMANDS: readonly Command[] = [
     },
     handler: (ctx) => {
       const [action, ...targets] = ctx.args;
-      if (action !== "install" && action !== "uninstall") throw new UsageError("usage: agent install|uninstall [target …] [--user | --project <dir>] [--dry-run]", "ai-4-snow agent --help");
       const own = ctx.values as Record<string, unknown>;
+      if (action === "recipe") {
+        print(ctx, recipeCommand(targets, own));
+        return EXIT.ok;
+      }
+      if (action !== "install" && action !== "uninstall") throw new UsageError("usage: agent install|uninstall [target …] [--user | --project <dir>] [--dry-run], or agent recipe <agent>", "ai-4-snow agent --help");
       const project = typeof own.project === "string" ? own.project : undefined;
       const { env, platform } = ctx.deps;
       print(ctx, agentCommand({ action, targets, user: own.user === true, ...(project !== undefined ? { project } : {}), dryRun: own["dry-run"] === true, env, platform, cwd: ctx.deps.cwd?.() ?? process.cwd() }));
@@ -1398,7 +1403,7 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep", "find", "field"], history: ["list", "show", "purge"], agent: ["install", "uninstall"] };
+  const SUBCOMMANDS: Record<string, string[]> = { kb: ["status", "table", "search", "grep", "find", "field"], history: ["list", "show", "purge"], agent: ["install", "uninstall", "recipe"] };
   if (SUBCOMMANDS[name]?.includes(args[0] ?? "")) called.command = `${name} ${args[0]}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);

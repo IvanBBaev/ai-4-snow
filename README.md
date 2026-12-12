@@ -550,9 +550,22 @@ only files and blocks whose hash still matches, and lists the rest under `skippe
 folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow never edits an agent's settings, such
 as its auto-approve rules.
 
+### Auto-approve recipes and supported environments
+
+[docs/agents.md](docs/agents.md) covers each agent (Claude Code, Copilot in VS Code, Copilot
+CLI, the Copilot coding agent, Codex, Cursor, Gemini CLI): how to install the skill, which
+environments work (cloud and unattended agents: PDIs and disposable development instances only;
+the Copilot coding agent is unsupported) and the auto-approve recipe to paste into the agent's
+settings. `ai-4-snow agent recipe <agent>` prints that recipe as JSON, with the snippet in the
+agent's own format under `snippet`. Every recipe auto-approves only `kb`, `instances`, `guide`
+and, where the harness can exclude write flags, `check`; `run`, `probe` and `discover` always
+ask. Every recipe is marked untested until the agent passes the eval matrix, and the list of
+supported agents is still open.
+
 ## Roadmap and design
 
 - [SECURITY.md](SECURITY.md) — vulnerability reporting, what the tool does and does not protect against, data handling ([threat model](docs/threat-model.md))
+- [docs/agents.md](docs/agents.md) — supported agent environments and auto-approve recipes
 - [docs/ROADMAP.md](docs/ROADMAP.md) — productization plan (npm, Windows, AI agents)
 - [docs/DESIGN-REVIEW.md](docs/DESIGN-REVIEW.md) — review of the current design
 - [docs/DESIGN-CORE-IMPROVEMENTS.md](docs/DESIGN-CORE-IMPROVEMENTS.md) — detailed core designs

@@ -224,7 +224,8 @@ protected profile (R-24):
   secrets, and never for an instance with real data.
 - Do not let an agent harness auto-approve `run`, `probe`, `discover`, `add` or `use`, or reads
   of the `instances/` and `history/` folders. Safe to auto-approve: `kb`, `instances`, `guide`
-  and `check` (R-09). Agent recipes per harness are planned (B-404).
+  and `check` (R-09). The recipes per harness are in [docs/agents.md](docs/agents.md) and
+  printed by `ai-4-snow agent recipe <agent>`.
 
 ## For instance owners
 
@@ -254,8 +255,8 @@ Blocker and high findings of the senior security review
 |---|---|---|---|
 | SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated: B-016 (guide hard rules), B-214 (untrusted marking, tripwire, character hygiene), B-011 (no bypass hints), B-210 (writes need visible flags). Open: B-401 (guide rewrite), B-409 (eval matrix, owner), server-side read-only (B-221, OD-07, B-222) |
 | SEC-R-02 | blocker | Protected gating is agent-operated and fail-open | partly mitigated by B-011 (fail-closed parsing, protected by default, no bypass hints, literal flag only, refused in CI) B-210 (tier X refused) and B-215 (`--reason` required with the confirmation on `run`, `probe` and `discover`). Open: B-226 (bind protection to the credential record); a guard until then |
-| SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated: B-011/B-108 (messages never ask for the password in chat), B-012 (host validation), B-104 (permission warnings), B-110 (credential canary). Open: plain-text profiles readable by same-user processes; B-225 (credential store, OD-12), B-226 (human-only login, host binding), B-404 (agent recipes) |
-| SEC-R-04 | blocker | Read-only guard is bypassable | partly mitigated: B-208 (fail-closed analyzer, bypass suite, known gaps above), B-210 (run gate); the analyzer stays an accident guard and never makes `run` auto-approvable. Open: B-221 (owner), OD-07, B-222, B-404 |
+| SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated: B-011/B-108 (messages never ask for the password in chat), B-012 (host validation), B-104 (permission warnings), B-110 (credential canary), B-404 (agent recipes deny reads of the profile folder where the harness can). Open: plain-text profiles readable by same-user processes; B-225 (credential store, OD-12), B-226 (human-only login, host binding) |
+| SEC-R-04 | blocker | Read-only guard is bypassable | partly mitigated: B-208 (fail-closed analyzer, bypass suite, known gaps above), B-210 (run gate); the analyzer stays an accident guard and never makes `run` auto-approvable; B-404 (no agent recipe approves `run`). Open: B-221 (owner), OD-07, B-222 |
 | SEC-R-05 | high | Logout and audit not crash-safe | mitigated: B-005 (phase-aware outcome), B-007 (sign-out deadlines, signal handlers, server-side cancel), B-211 (write-ahead history), 110 s default timeout. Residual: `taskkill /F` or closing a Windows console skips the sign-out |
 | SEC-R-07 | high (blocker for Phase 6) | Analysis output has no handling rules | open, not reachable today (no analysis or `document` command exists): OD-10, B-610, B-704 |
 | SEC-R-08 | high (blocker for Phase 6) | No authorisation guardrails for analysing instances you do not own | open, not reachable today: B-704. Acceptable-use statement above |

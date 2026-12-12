@@ -97,7 +97,8 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
    exit 4 tells the agent never to re-run the write.
 6. **Cloud agent steered through an issue comment.** Today: the protected confirmation is
    refused under `CI`/`GITHUB_ACTIONS`; SECURITY.md limits such agents to PDIs and disposable
-   development instances (R-24). Planned: harness recipes (B-404).
+   development instances (R-24); [agents.md](agents.md) documents the Copilot coding agent as
+   unsupported, and no harness recipe auto-approves `run` (B-404).
 7. **Evasive script.** `gr['dele'+'teRecord']()`, `eval`, evaluators, aliasing. Today: blocked
    (fail closed, B-208). Known gaps (script includes, business rules, flows, `javascript:` in
    queries, …) are listed in [SECURITY.md](../SECURITY.md#analyzer-limits).
@@ -111,8 +112,8 @@ items that address them ([BACKLOG traceability](BACKLOG.md)) and their state on 
 |---|---|---|---|
 | SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated (B-016, B-214, B-011, B-210); open: B-401, B-409, B-221/OD-07/B-222 |
 | SEC-R-02 | blocker | Protected gating agent-operated and fail-open | partly mitigated (B-011, B-210, B-215); open: B-226 |
-| SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated (B-011, B-012, B-104, B-108, B-110); open: B-225 (OD-12), B-226, B-404 |
-| SEC-R-04 | blocker | Read-only guard bypassable | partly mitigated (B-208, B-210; known gaps in SECURITY.md); open: B-221 (owner), OD-07, B-222, B-404 |
+| SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated (B-011, B-012, B-104, B-108, B-110, B-404); open: B-225 (OD-12), B-226 |
+| SEC-R-04 | blocker | Read-only guard bypassable | partly mitigated (B-208, B-210; known gaps in SECURITY.md; B-404: no recipe approves `run`); open: B-221 (owner), OD-07, B-222 |
 | SEC-R-05 | high | Logout and audit not crash-safe | mitigated (B-005, B-007, B-211); residual: forced kill on Windows skips the sign-out |
 | SEC-R-06 | medium | Weak attribution and non-repudiation | mitigated (B-211: host, user, flags, sha256, CLI version, run id; B-215: `--reason`/`--ticket` in history, script trailer, versioned User-Agent); residual, not tracked by a backlog item: `--no-history` accepted on protected instances, no hash-chained history |
 | SEC-R-07 | high (blocker for Phase 6) | Analysis output without handling rules | open, not reachable today: OD-10, B-610, B-704 |
@@ -130,7 +131,7 @@ items that address them ([BACKLOG traceability](BACKLOG.md)) and their state on 
 | SEC-R-19 | low | No backoff after an auth failure | mitigated (B-108) |
 | SEC-R-20 | low (design) | CLI parameters concatenated into scripts and queries | mitigated for the wrapper (B-217: one JSON literal for `A4S.params`); applies again to B-614 helpers |
 | SEC-R-21 | medium | Committed docs identify a specific instance | open: OD-04, B-504 (identifier gate), B-505 |
-| SEC-R-22 | medium | Cloud and autonomous agents without a threat model | partly mitigated (B-011: refused in CI; this document and SECURITY.md); open: B-404 |
+| SEC-R-22 | medium | Cloud and autonomous agents without a threat model | mitigated (B-011: refused in CI; this document, SECURITY.md and docs/agents.md, B-404: PDI-only, the Copilot coding agent unsupported) |
 | SEC-R-23 | medium | AI-proposed custom live checks | not reachable today: B-704 |
 | SEC-R-24 | low | Writes without rollback by default | mitigated (B-210: `--write` records rollback unless `--no-rollback`); limits in SECURITY.md |
 | SEC-R-25 | low | Secret hygiene in memory, env and messages | partly mitigated (B-006: no query strings in echoed URLs; B-108: redacted page excerpts; no environment-variable password exists); open: B-225 |

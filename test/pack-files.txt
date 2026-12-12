@@ -3,6 +3,7 @@
 NOTICE
 README.md
 build/agent-install.js
+build/agent-recipe.js
 build/analyzer/api.js
 build/analyzer/ast.js
 build/analyzer/attempts.js
@@ -68,6 +69,7 @@ build/version.js
 package.json
 schemas/add.v1.json
 schemas/agent-install.v1.json
+schemas/agent-recipe.v1.json
 schemas/agent-uninstall.v1.json
 schemas/check.v1.json
 schemas/discover.v1.json

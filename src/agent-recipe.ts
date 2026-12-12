@@ -1,0 +1,258 @@
+// `agent recipe <agent>` (B-404): prints the auto-approve snippet for one agent harness, in that
+// harness's own format, for a person to paste into its settings. ai-4-snow never edits agent
+// settings itself. Tier "safe-read" (R-09): only commands that never reach an instance or change
+// local setup run without a prompt (`kb`, `instances`, `guide`, and `check` where the harness can
+// exclude the write flags); `run`, `probe` and `discover` ask, `add` and `use` are denied.
+// `run` is never auto-approved until read-only is enforced by the server (OD-07, B-222).
+// No agent has passed the eval matrix yet (B-409), and which agents 1.0 supports is open
+// (OD-14), so every recipe is "untested". docs/agents.md carries the same snippets.
+
+import { UsageError } from "./errors.js";
+
+export const RECIPE_AGENTS = ["claude-code", "copilot-vscode", "copilot-cli", "copilot-coding-agent", "codex", "cursor", "gemini-cli"] as const;
+export type RecipeAgent = (typeof RECIPE_AGENTS)[number];
+
+export interface RecipeOutput {
+  v: 1;
+  command: "agent recipe";
+  ok: true;
+  agent: RecipeAgent;
+  name: string;
+  /** "untested" until the eval matrix (B-409) passes for the agent; "unsupported" is final. */
+  status: "untested" | "unsupported";
+  /** The ai-4-snow commands the snippet runs without a prompt. */
+  approve: string[];
+  /** The snippet's native format; absent for an unsupported agent. */
+  format?: "json" | "toml" | "starlark" | "shell";
+  /** Where the snippet goes. */
+  file?: string;
+  snippet?: string;
+  limits: string[];
+}
+
+/** Commands that never reach an instance and never change local setup. */
+const READ = ["kb", "instances", "guide"];
+/** Commands that reach an instance or change local files: always a prompt. */
+const ASK = ["run", "probe", "discover", "history", "migrate", "agent"];
+/** Instance setup is for a person in their own terminal (R-02). */
+const DENY = ["add", "use"];
+/**
+ * Flags that make a command a write or override a guard (R-09). `--allow` also covers the
+ * protected-instance flag, which no agent-facing text spells out.
+ */
+const WRITE_FLAGS = ["write", "force", "allow"];
+
+/** Default folders of the profiles and the history (paths.ts) as home-relative paths. */
+const SECRET_DIRS = {
+  posixConfig: "~/.config/ai-4-snow",
+  posixHistory: "~/.local/share/ai-4-snow/history",
+  winConfig: "~/AppData/Local/ai-4-snow/config",
+  winHistory: "~/AppData/Local/ai-4-snow/data/history",
+};
+
+const COMMON_LIMITS = [
+  "Untested: no agent has passed the eval matrix yet (B-409), and the list of supported agents is an open owner decision (OD-14).",
+  "run always asks: read-only is not enforced by the instance yet (OD-07, B-222). Read each script before you approve it; approve a write only when you asked for it.",
+  "Invoke exactly as `ai-4-snow <command>`: npx, a path to the binary, global flags before the command or a wrapper script do not match these rules and ask.",
+  "Cloud, CI and unattended agents: personal developer instances (PDIs) or disposable development instances only, never a protected profile (R-24).",
+];
+
+function json(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+  const tools = ["Bash", "PowerShell"];
+  const rules = (patterns: string[]): string[] => tools.flatMap((tool) => patterns.map((pattern) => `${tool}(${pattern})`));
+  const settings = {
+    permissions: {
+      allow: rules(["ai-4-snow kb *", "ai-4-snow instances", "ai-4-snow instances *", "ai-4-snow guide", "ai-4-snow guide *", "ai-4-snow check *"]),
+      ask: rules([...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`), ...ASK.map((command) => `ai-4-snow ${command}*`), "npx ai-4-snow *"]),
+      deny: [
+        ...rules(DENY.map((command) => `ai-4-snow ${command}*`)),
+        `Read(${SECRET_DIRS.posixConfig}/instances/**)`,
+        `Edit(${SECRET_DIRS.posixConfig}/**)`,
+        `Read(${SECRET_DIRS.posixHistory}/**)`,
+        `Read(${SECRET_DIRS.winConfig}/instances/**)`,
+        `Edit(${SECRET_DIRS.winConfig}/**)`,
+        `Read(${SECRET_DIRS.winHistory}/**)`,
+      ],
+    },
+  };
+  return {
+    name: "Claude Code",
+    status: "untested",
+    approve: [...READ, "check"],
+    format: "json",
+    file: "~/.claude/settings.json (merge into its permissions; a repository's .claude/settings.json works too)",
+    snippet: json(settings),
+    limits: [
+      ...COMMON_LIMITS,
+      "Rules are evaluated deny > ask > allow, so check with a write flag asks. Bash and PowerShell rules are separate; the snippet has both.",
+      "The Read and Edit denials cover the default folders; adjust them when AI4SNOW_HOME, AI4SNOW_CONFIG, AI4SNOW_DATA or XDG_* move the folders.",
+      "The Bash tool stops a command after 120 s by default; keep --timeout below it (the guide says 90).",
+    ],
+  };
+}
+
+function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+  const settings = {
+    "chat.tools.terminal.autoApprove": {
+      [`/^ai-4-snow(\\.cmd)? (${[...READ, "check"].join("|")})\\b/`]: true,
+      [`/^(npx )?ai-4-snow(\\.cmd)? (${[...ASK, ...DENY].join("|")})\\b/`]: false,
+      [`/ --(${WRITE_FLAGS.join("|")})\\b/`]: { approve: false, matchCommandLine: true },
+    },
+  };
+  return {
+    name: "GitHub Copilot in VS Code (agent mode)",
+    status: "untested",
+    approve: [...READ, "check"],
+    format: "json",
+    file: "VS Code User settings.json (workspace settings are ignored for these rules)",
+    snippet: json(settings),
+    limits: [
+      ...COMMON_LIMITS,
+      "Rules apply to each sub-command of a command line; the write-flag rule checks the whole line, so check with a write flag asks.",
+      "VS Code cannot deny reads of single folders to the agent: the guide forbids reading the profiles and the history, and nothing enforces it.",
+      "The terminal is a pty: always pass a script file to run, never stdin.",
+      "Never turn on chat.tools.global.autoApprove: it approves run as well.",
+    ],
+  };
+}
+
+function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+  const allow = ["shell(ai-4-snow kb:*)", "shell(ai-4-snow instances)", "shell(ai-4-snow guide)", "shell(ai-4-snow guide glide)"];
+  const deny = DENY.map((command) => `shell(ai-4-snow ${command}:*)`);
+  const snippet = `copilot ${[...allow.map((rule) => `--allow-tool "${rule}"`), ...deny.map((rule) => `--deny-tool "${rule}"`)].join(" ")}\n`;
+  return {
+    name: "GitHub Copilot CLI",
+    status: "untested",
+    approve: [...READ],
+    format: "shell",
+    file: "the copilot command line (bash, zsh, PowerShell or cmd.exe); the flags last for that session",
+    snippet,
+    limits: [
+      ...COMMON_LIMITS,
+      "Copilot CLI matches command prefixes and cannot exclude a flag, so check is not auto-approved (it accepts write flags) and run is never allowed.",
+      "Whether sub-command patterns work for binaries other than git and gh is unverified; if kb still asks, approve per call rather than allowing all of ai-4-snow.",
+      "Never save a \"don't ask again\" approval for ai-4-snow run, probe or discover (saved approvals live in ~/.copilot/permissions-config.json); deny rules win over saved approvals and --allow-all.",
+    ],
+  };
+}
+
+function copilotCodingAgent(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+  return {
+    name: "GitHub Copilot coding agent (cloud)",
+    status: "unsupported",
+    approve: [],
+    limits: [
+      "Not supported (R-24): it runs on a GitHub Actions runner that has no instance profile and usually no route to the instance, and anyone who can write an issue or a comment can steer it.",
+      "ai-4-snow refuses protected instances when CI or GITHUB_ACTIONS is set.",
+      "Other cloud and unattended agents: personal developer instances (PDIs) or disposable development instances only, with credentials in a GitHub Environment with required reviewers.",
+    ],
+  };
+}
+
+function codex(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+  const rule = (pattern: unknown[], decision: string, justification: string): string =>
+    `prefix_rule(pattern = ${JSON.stringify(pattern).replace(/,/g, ", ")}, decision = ${JSON.stringify(decision)}, justification = ${JSON.stringify(justification)})`;
+  const snippet = [
+    "# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.",
+    rule(["ai-4-snow", READ], "allow", "Local knowledge and the instance list; no instance is contacted."),
+    rule(["ai-4-snow", ["check", ...ASK]], "prompt", "Reaches a ServiceNow instance, changes local files or accepts write flags."),
+    rule(["npx", "ai-4-snow"], "prompt", "Invoke ai-4-snow directly."),
+    rule(["ai-4-snow", DENY], "forbidden", "A person sets up instance profiles in their own terminal."),
+    "",
+  ].join("\n");
+  return {
+    name: "OpenAI Codex (CLI and IDE)",
+    status: "untested",
+    approve: [...READ],
+    format: "starlark",
+    file: "~/.codex/rules/ai-4-snow.rules (test it with codex execpolicy check)",
+    snippet,
+    limits: [
+      ...COMMON_LIMITS,
+      "Codex rules match argument prefixes and cannot exclude a flag, so check is not auto-approved and run is never allowed.",
+      "The workspace-write sandbox has no network and cannot write the ai-4-snow data folder: run, probe and discover fail there with exit 2 and need an approved escalation. Do not turn on network_access for this; the escalation is the approval.",
+    ],
+  };
+}
+
+function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+  const settings = {
+    terminalAllowlist: READ.map((command) => `ai-4-snow ${command}`),
+    autoRun: {
+      block_instructions: [
+        `Any ai-4-snow command other than ${READ.map((command) => `ai-4-snow ${command}`).join(", ")}: it reaches a ServiceNow instance, changes local setup or carries a write flag.`,
+      ],
+    },
+  };
+  return {
+    name: "Cursor",
+    status: "untested",
+    approve: [...READ],
+    format: "json",
+    file: "~/.cursor/permissions.json",
+    snippet: json(settings),
+    limits: [
+      ...COMMON_LIMITS,
+      "terminalAllowlist in this file replaces the allowlist in the settings UI: copy your other entries into it.",
+      "The allowlist matches prefixes and cannot exclude a flag, so check is not auto-approved and run is never allowed. The autoRun instructions only steer the Auto-review classifier; they are not enforcement.",
+      "Cursor cannot deny reads of single folders to the agent: the guide forbids reading the profiles and the history, and nothing enforces it.",
+    ],
+  };
+}
+
+function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
+  const value = (item: unknown): string => (Array.isArray(item) ? `[${item.map((entry) => JSON.stringify(entry)).join(", ")}]` : JSON.stringify(item));
+  const rule = (fields: [string, unknown][]): string => ["[[rule]]", 'toolName = "run_shell_command"', ...fields.map(([key, item]) => `${key} = ${value(item)}`)].join("\n");
+  const snippet = [
+    "# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.",
+    rule([["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow check "]], ["decision", "allow"], ["priority", 100]]),
+    "",
+    rule([["commandRegex", `ai-4-snow .*--(${WRITE_FLAGS.join("|")})\\b`], ["decision", "ask_user"], ["priority", 200]]),
+    "",
+    rule([["commandPrefix", [...ASK.map((command) => `ai-4-snow ${command}`), "npx ai-4-snow"]], ["decision", "ask_user"], ["priority", 200]]),
+    "",
+    rule([["commandPrefix", DENY.map((command) => `ai-4-snow ${command}`)], ["decision", "deny"], ["priority", 300], ["denyMessage", "A person sets up instance profiles in their own terminal."]]),
+    "",
+  ].join("\n");
+  return {
+    name: "Gemini CLI",
+    status: "untested",
+    approve: [...READ, "check"],
+    format: "toml",
+    file: "~/.gemini/policies/ai-4-snow.toml (user tier; workspace policies are not loaded)",
+    snippet,
+    limits: [
+      ...COMMON_LIMITS,
+      "The highest priority wins, so check with a write flag asks. In non-interactive mode ask_user means deny.",
+      "Gemini CLI asks before it activates a skill; ai-4-snow guide prints the same guide.",
+    ],
+  };
+}
+
+const RECIPES: Record<RecipeAgent, () => Omit<RecipeOutput, "v" | "command" | "ok" | "agent">> = {
+  "claude-code": claudeCode,
+  "copilot-vscode": copilotVscode,
+  "copilot-cli": copilotCli,
+  "copilot-coding-agent": copilotCodingAgent,
+  codex,
+  cursor,
+  "gemini-cli": geminiCli,
+};
+
+/** Runs `agent recipe <agent>`; the arguments are those after "recipe". */
+export function recipeCommand(args: string[], options: { user?: unknown; project?: unknown; "dry-run"?: unknown }): RecipeOutput {
+  const hint = `ai-4-snow agent recipe <${RECIPE_AGENTS.join("|")}>`;
+  if (options.user !== undefined || options.project !== undefined || options["dry-run"] !== undefined) {
+    throw new UsageError("agent recipe takes no --user, --project or --dry-run; it only prints a snippet", hint);
+  }
+  const [agent, ...extra] = args;
+  if (agent === undefined) throw new UsageError("agent recipe needs the agent", hint);
+  if (extra.length) throw new UsageError("agent recipe takes one agent", hint);
+  if (!(RECIPE_AGENTS as readonly string[]).includes(agent)) throw new UsageError(`unknown agent "${agent}"`, hint);
+  const recipe = RECIPES[agent as RecipeAgent]();
+  return { v: 1, command: "agent recipe", ok: true, agent: agent as RecipeAgent, ...recipe };
+}

@@ -62,6 +62,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   detected agents (or, with `--project <dir>`, a repository skill folder and a marked
   `AGENTS.md` block); every written file and block carries a version and sha256 marker;
   idempotent, `--dry-run` shows the diff, and uninstall removes exactly what was written (B-403).
+- `docs/agents.md` (supported environments, per-agent install and auto-approve recipes) and
+  `agent recipe <agent>`, which prints an agent's recipe as JSON with the snippet in its native
+  format; recipes approve only `kb`, `instances`, `guide` and (where write flags can be
+  excluded) `check`, never `run`, and are marked untested (B-404).
 
 ### Changed
 

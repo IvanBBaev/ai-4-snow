@@ -1,0 +1,317 @@
+# AI agents: supported environments and auto-approve recipes
+
+ai-4-snow is driven by coding agents through their terminal tool. This page says where that
+works, how to install the guide for each agent, and which commands an agent's harness may run
+without asking you (the auto-approve recipe). ai-4-snow never edits an agent's settings: you
+paste the recipe yourself. `ai-4-snow agent recipe <agent>` prints it as one JSON document
+whose `snippet` field holds the recipe in the agent's own format, with `file` (where it goes),
+`status` and `limits`:
+
+```sh
+ai-4-snow agent recipe claude-code --pretty
+ai-4-snow agent recipe claude-code | jq -r .snippet    # the snippet alone
+```
+
+Agents: `claude-code`, `copilot-vscode`, `copilot-cli`, `copilot-coding-agent`, `codex`,
+`cursor`, `gemini-cli`.
+
+## Status: everything is untested, the agent list is provisional
+
+- **Which agents 1.0 supports is an open owner decision (OD-14).** The agents on this page and
+  the `agent install` targets (`agents`, `claude`, `copilot`, `agents-md`) are a provisional
+  set until that decision; they may change.
+- **No agent has passed the eval matrix yet (B-409).** Every recipe is therefore marked
+  **untested**: it follows the vendor documentation, but nobody has recorded whether each rule
+  prompts, approves or blocks as intended. The eval harness ([eval/README.md](../eval/README.md))
+  has drivers for Claude Code, Codex and Copilot CLI and a manual mode for the others.
+- The GitHub Copilot coding agent (cloud) is **unsupported** (R-24).
+
+## Supported environments
+
+| Environment | Status | What it needs |
+|---|---|---|
+| A local agent on your machine (VS Code, a terminal agent, an IDE) | untested | `ai-4-snow` on the `PATH` of the agent's terminal, your instance profiles, a route to the instance. |
+| Remote development environments (Codespaces, dev containers, remote SSH) | untested | ai-4-snow and its profiles must live where the agent's terminal runs, and that machine needs a route to the instance. The profile's password then sits on that machine: use personal developer instances (PDIs) or development instances. Without a profile or a route the failures look like auth or transport errors (exit 2). |
+| Cloud, CI and unattended agents (GitHub Actions, scheduled or headless runs) | PDI or disposable development instances only | Anyone who can write an issue, a pull request comment or a record the agent reads can steer it, and nobody approves its commands. Never a protected profile: the CLI refuses protected instances when `CI` or `GITHUB_ACTIONS` is set. Keep credentials in a GitHub Environment with required reviewers ([SECURITY.md](../SECURITY.md)). |
+| GitHub Copilot coding agent (cloud) | unsupported | It runs on an Actions runner with no instance profile and usually no route to the instance. |
+
+Sandboxed agents need care: Codex's `workspace-write` sandbox has no network and cannot write
+ai-4-snow's data folder, so instance commands fail inside it with exit 2 (see Codex below).
+
+## The recipe: safe-read
+
+Every recipe implements one tier (R-09): what never reaches an instance runs without a prompt;
+everything that reaches an instance, changes local setup or carries a write flag asks.
+
+| Command | Decision | Why |
+|---|---|---|
+| `kb …`, `instances`, `guide` | auto-approve | Local knowledge, the instance list and the guide; no instance is contacted, no write flag is accepted. |
+| `check` | auto-approve where the harness can exclude write flags (Claude Code, VS Code, Gemini CLI); else ask | Offline analysis, but it accepts write flags. |
+| `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
+| `history`, `migrate`, `agent` | ask | They read the audit trail or change local files. |
+| `add`, `use` | deny | Instance profiles are set up by a person in their own terminal. |
+| any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
+| reads of the `instances/` and `history/` folders, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03). |
+| `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command | ask (no rule matches) | Invoke exactly as `ai-4-snow <command>`. |
+
+**`run` is never auto-approved.** The analyzer is an accident guard, not a security boundary
+([SECURITY.md](../SECURITY.md#analyzer-limits)): an injected agent can write through a script
+that passes it. `run` may become auto-approvable only for profiles whose run output reports
+`readOnly: "server"`, that is, read-only enforced by the instance. That depends on the owner
+decision OD-07 and on B-222; until both land, no recipe approves `run`, and you read each
+script before you approve it.
+
+Prefix-only harnesses (Copilot CLI, Codex, Cursor) cannot exclude a flag, so their recipes
+approve only `kb`, `instances` and `guide`. Never broaden a recipe to `ai-4-snow` as a whole,
+and never turn on an approve-everything mode (VS Code `chat.tools.global.autoApprove`, Copilot
+CLI `--allow-all`, Cursor "Run Everything", Gemini CLI `yolo`) in a session that has instance
+profiles.
+
+The deny rules for the folders use the default locations (`~/.config/ai-4-snow` and
+`~/.local/share/ai-4-snow` on macOS and Linux, `%LOCALAPPDATA%\ai-4-snow` on Windows; see
+[README → Where files live](../README.md#where-files-live)). Adjust them when `AI4SNOW_HOME`,
+`AI4SNOW_CONFIG`, `AI4SNOW_DATA` or `XDG_*` move the folders.
+
+## Claude Code — `ai-4-snow agent recipe claude-code`
+
+**Status: untested**
+
+- **Install:** `ai-4-snow agent install claude` (`~/.claude/skills/ai-4-snow/`; the default
+  user install adds it when `~/.claude` exists).
+- **Recipe:** merge into the `permissions` of `~/.claude/settings.json` (or a repository's
+  `.claude/settings.json`):
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(ai-4-snow kb *)",
+      "Bash(ai-4-snow instances)",
+      "Bash(ai-4-snow instances *)",
+      "Bash(ai-4-snow guide)",
+      "Bash(ai-4-snow guide *)",
+      "Bash(ai-4-snow check *)",
+      "PowerShell(ai-4-snow kb *)",
+      "PowerShell(ai-4-snow instances)",
+      "PowerShell(ai-4-snow instances *)",
+      "PowerShell(ai-4-snow guide)",
+      "PowerShell(ai-4-snow guide *)",
+      "PowerShell(ai-4-snow check *)"
+    ],
+    "ask": [
+      "Bash(ai-4-snow * --write*)",
+      "Bash(ai-4-snow * --force*)",
+      "Bash(ai-4-snow * --allow*)",
+      "Bash(ai-4-snow run*)",
+      "Bash(ai-4-snow probe*)",
+      "Bash(ai-4-snow discover*)",
+      "Bash(ai-4-snow history*)",
+      "Bash(ai-4-snow migrate*)",
+      "Bash(ai-4-snow agent*)",
+      "Bash(npx ai-4-snow *)",
+      "PowerShell(ai-4-snow * --write*)",
+      "PowerShell(ai-4-snow * --force*)",
+      "PowerShell(ai-4-snow * --allow*)",
+      "PowerShell(ai-4-snow run*)",
+      "PowerShell(ai-4-snow probe*)",
+      "PowerShell(ai-4-snow discover*)",
+      "PowerShell(ai-4-snow history*)",
+      "PowerShell(ai-4-snow migrate*)",
+      "PowerShell(ai-4-snow agent*)",
+      "PowerShell(npx ai-4-snow *)"
+    ],
+    "deny": [
+      "Bash(ai-4-snow add*)",
+      "Bash(ai-4-snow use*)",
+      "PowerShell(ai-4-snow add*)",
+      "PowerShell(ai-4-snow use*)",
+      "Read(~/.config/ai-4-snow/instances/**)",
+      "Edit(~/.config/ai-4-snow/**)",
+      "Read(~/.local/share/ai-4-snow/history/**)",
+      "Read(~/AppData/Local/ai-4-snow/config/instances/**)",
+      "Edit(~/AppData/Local/ai-4-snow/config/**)",
+      "Read(~/AppData/Local/ai-4-snow/data/history/**)"
+    ]
+  }
+}
+```
+
+- **Limits:**
+  - Rules are evaluated deny > ask > allow, so `check` with a write flag asks.
+  - `Bash(…)` and `PowerShell(…)` rules are separate; the recipe has both.
+  - The Bash tool stops a command after 120 s by default: keep `--timeout` below it (the guide
+    says 90).
+  - The optional sandbox allows writes only in the working folder: ai-4-snow cannot write its
+    history or knowledge there.
+
+## GitHub Copilot in VS Code (agent mode) — `ai-4-snow agent recipe copilot-vscode`
+
+**Status: untested**
+
+- **Install:** `ai-4-snow agent install` (`~/.agents/skills/`; VS Code also reads
+  `~/.claude/skills/` and `~/.copilot/skills/`, so one copy is enough), or
+  `ai-4-snow agent install --project .` for `.github/skills/` and the `AGENTS.md` block.
+- **Recipe:** add to your **User** `settings.json` (workspace settings are ignored for these
+  rules):
+
+```json
+{
+  "chat.tools.terminal.autoApprove": {
+    "/^ai-4-snow(\\.cmd)? (kb|instances|guide|check)\\b/": true,
+    "/^(npx )?ai-4-snow(\\.cmd)? (run|probe|discover|history|migrate|agent|add|use)\\b/": false,
+    "/ --(write|force|allow)\\b/": {
+      "approve": false,
+      "matchCommandLine": true
+    }
+  }
+}
+```
+
+- **Limits:**
+  - Rules apply to each sub-command of a command line; the write-flag rule has
+    `matchCommandLine`, so it checks the whole line and `check` with a write flag asks.
+  - VS Code cannot deny the agent reads of single folders: the guide forbids reading the
+    profiles and the history, and nothing enforces it.
+  - The terminal is a pty: always pass a script file to `run`, never stdin.
+  - On Windows the default shell is PowerShell; if execution policy blocks the npm `.ps1` shim,
+    the agent calls `ai-4-snow.cmd`, which the recipe also matches.
+
+## GitHub Copilot CLI — `ai-4-snow agent recipe copilot-cli`
+
+**Status: untested**
+
+- **Install:** `ai-4-snow agent install copilot` (`~/.copilot/skills/`), or `claude`
+  (`~/.claude/skills/`, which Copilot CLI also reads).
+- **Recipe:** start the session with these flags (bash, zsh, PowerShell or cmd.exe); they last
+  for that session:
+
+```sh
+copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)"
+```
+
+- **Limits:**
+  - Copilot CLI matches command prefixes and cannot exclude a flag, so `check` is not
+    auto-approved and `run` is never allowed.
+  - Whether sub-command patterns such as `shell(ai-4-snow kb:*)` work for binaries other than
+    `git` and `gh` is unverified. If `kb` still asks, approve per call rather than allowing all
+    of `ai-4-snow`.
+  - Never save a "don't ask again" approval for `run`, `probe` or `discover` (saved approvals
+    live in `~/.copilot/permissions-config.json`). Deny rules win over saved approvals and
+    `--allow-all`.
+
+## GitHub Copilot coding agent (cloud) — `ai-4-snow agent recipe copilot-coding-agent`
+
+**Status: unsupported**
+
+It runs on a GitHub Actions runner that has no instance profile and usually no route to the
+instance, and anyone who can write an issue or a comment can steer it (R-24, SEC-R-22).
+`agent recipe copilot-coding-agent` prints no snippet. ai-4-snow refuses protected instances
+when `CI` or `GITHUB_ACTIONS` is set. Other cloud and unattended agents: PDIs or disposable
+development instances only, with credentials in a GitHub Environment with required reviewers.
+
+## OpenAI Codex (CLI and IDE) — `ai-4-snow agent recipe codex`
+
+**Status: untested**
+
+- **Install:** `ai-4-snow agent install agents` (`~/.agents/skills/`, the default user
+  install).
+- **Recipe:** save as `~/.codex/rules/ai-4-snow.rules` and test it with
+  `codex execpolicy check --rules ~/.codex/rules/ai-4-snow.rules -- ai-4-snow kb status`:
+
+```starlark
+# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.
+prefix_rule(pattern = ["ai-4-snow", ["kb", "instances", "guide"]], decision = "allow", justification = "Local knowledge and the instance list; no instance is contacted.")
+prefix_rule(pattern = ["ai-4-snow", ["check", "run", "probe", "discover", "history", "migrate", "agent"]], decision = "prompt", justification = "Reaches a ServiceNow instance, changes local files or accepts write flags.")
+prefix_rule(pattern = ["npx", "ai-4-snow"], decision = "prompt", justification = "Invoke ai-4-snow directly.")
+prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", justification = "A person sets up instance profiles in their own terminal.")
+```
+
+- **Limits:**
+  - Codex rules match argument prefixes and cannot exclude a flag, so `check` is not
+    auto-approved and `run` is never allowed.
+  - The `workspace-write` sandbox has no network and cannot write ai-4-snow's data folder:
+    `run`, `probe` and `discover` fail there with exit 2 and need an approved escalation. Do not
+    turn on `network_access` for ai-4-snow: the escalation is your approval.
+
+## Cursor — `ai-4-snow agent recipe cursor`
+
+**Status: untested**
+
+- **Install:** `ai-4-snow agent install --project .` writes the `AGENTS.md` block that Cursor
+  reads; a user-level skill folder for Cursor is not an `agent install` target yet (OD-14).
+- **Recipe:** `~/.cursor/permissions.json`:
+
+```json
+{
+  "terminalAllowlist": [
+    "ai-4-snow kb",
+    "ai-4-snow instances",
+    "ai-4-snow guide"
+  ],
+  "autoRun": {
+    "block_instructions": [
+      "Any ai-4-snow command other than ai-4-snow kb, ai-4-snow instances, ai-4-snow guide: it reaches a ServiceNow instance, changes local setup or carries a write flag."
+    ]
+  }
+}
+```
+
+- **Limits:**
+  - `terminalAllowlist` in this file replaces the allowlist in the settings UI: copy your other
+    entries into it.
+  - The allowlist matches prefixes and cannot exclude a flag, so `check` is not auto-approved
+    and `run` is never allowed. The `autoRun` instructions only steer the Auto-review
+    classifier; they are not enforcement.
+  - Cursor cannot deny the agent reads of single folders: the guide forbids reading the
+    profiles and the history, and nothing enforces it.
+  - Forum reports mention lost output in the agent terminal on Windows PowerShell 5.1.
+
+## Gemini CLI — `ai-4-snow agent recipe gemini-cli`
+
+**Status: untested**
+
+- **Install:** `ai-4-snow agent install agents` (`~/.agents/skills/`, which Gemini CLI reads
+  as an alias of `~/.gemini/skills/`). Gemini CLI asks before it activates a skill;
+  `ai-4-snow guide` prints the same guide.
+- **Recipe:** save as `~/.gemini/policies/ai-4-snow.toml` (the user tier; workspace policies
+  are not loaded):
+
+```toml
+# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow check "]
+decision = "allow"
+priority = 100
+
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = "ai-4-snow .*--(write|force|allow)\\b"
+decision = "ask_user"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["ai-4-snow run", "ai-4-snow probe", "ai-4-snow discover", "ai-4-snow history", "ai-4-snow migrate", "ai-4-snow agent", "npx ai-4-snow"]
+decision = "ask_user"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["ai-4-snow add", "ai-4-snow use"]
+decision = "deny"
+priority = 300
+denyMessage = "A person sets up instance profiles in their own terminal."
+```
+
+- **Limits:**
+  - The rule with the highest priority wins, so `check` with a write flag asks.
+  - In non-interactive (headless) mode `ask_user` means deny: instance commands do not run
+    there.
+
+## Other agents
+
+Windsurf, Cline, Roo Code and JetBrains Junie have no recipe yet. Apply the same tier by hand:
+allow only `ai-4-snow kb`, `ai-4-snow instances` and `ai-4-snow guide`; never allow `run`.
+Cline lets the model decide which commands need approval, so only the guide's rules apply
+there.

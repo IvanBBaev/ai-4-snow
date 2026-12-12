@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/agent-recipe.v1.json",
+  "title": "ai-4-snow agent recipe output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "agent recipe"
+    },
+    "ok": {
+      "const": true
+    },
+    "agent": {
+      "enum": [
+        "claude-code",
+        "copilot-vscode",
+        "copilot-cli",
+        "copilot-coding-agent",
+        "codex",
+        "cursor",
+        "gemini-cli"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "untested",
+        "unsupported"
+      ],
+      "description": "untested until the agent passes the eval matrix; unsupported agents have no snippet"
+    },
+    "approve": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The ai-4-snow commands the snippet runs without a prompt"
+    },
+    "format": {
+      "enum": [
+        "json",
+        "toml",
+        "starlark",
+        "shell"
+      ],
+      "description": "The snippet's native format"
+    },
+    "file": {
+      "type": "string",
+      "description": "Where the snippet goes"
+    },
+    "snippet": {
+      "type": "string"
+    },
+    "limits": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "agent",
+    "name",
+    "status",
+    "approve",
+    "limits"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "status": {
+        "const": "untested"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "format",
+      "file",
+      "snippet"
+    ]
+  }
+}

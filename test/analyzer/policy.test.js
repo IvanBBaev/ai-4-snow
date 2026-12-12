@@ -1,0 +1,397 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+
+const RULES = new Map(
+  [
+    ["ES-SYNTAX", "R", false],
+    ["ES-LEVEL", "R", true],
+    ["ANALYZER-INTERNAL", "R", false],
+    ["PERF-UNBOUNDED-QUERY", "R", true],
+    ["PERF-GR-IN-LOOP", "R", true],
+    ["CORR-UNDEFINED-VAR", "R", true],
+    ["CORR-EMPTY-CATCH", "R", true],
+    ["KB-UNKNOWN-FIELD", "R", true],
+    ["KB-CHOICE-VALUE", "R", true],
+    ["DATA-SECRET-FIELD", "X", true],
+    ["WRITE-DML", "W", true],
+    ["WRITE-BULK", "W", false],
+    ["WRITE-NO-ROLLBACK", "R", false],
+    ["SEC-IMPERSONATE", "X", false],
+    ["WRITE-PROPERTY", "X", false],
+  ].map(([id, tier, suppressible]) => [id, { id, tier, suppressible }]),
+);
+
+const DEFAULTS = {
+  "ES-SYNTAX": ["block", "fix"],
+  "ES-LEVEL": ["block", "fix"],
+  "ANALYZER-INTERNAL": ["block", "approve"],
+  "PERF-UNBOUNDED-QUERY": ["warn", "fix"],
+  "PERF-GR-IN-LOOP": ["warn", "fix"],
+  "CORR-UNDEFINED-VAR": ["warn", "fix"],
+  "CORR-EMPTY-CATCH": ["warn", "fix"],
+  "KB-UNKNOWN-FIELD": ["block", "fix"],
+  "KB-CHOICE-VALUE": ["warn", "fix"],
+  "DATA-SECRET-FIELD": ["block", "approve"],
+  "WRITE-DML": ["block", "approve"],
+  "WRITE-BULK": ["block", "approve"],
+  "WRITE-NO-ROLLBACK": ["warn", "fix"],
+  "SEC-IMPERSONATE": ["block", "approve"],
+  "WRITE-PROPERTY": ["block", "approve"],
+};
+
+let nextLine = 1;
+const finding = (rule, extra = {}) => {
+  const [action, resolve] = DEFAULTS[rule];
+  const line = nextLine++;
+  return { rule, action, resolve, line, column: 1, snippet: `line ${line}`, message: rule, ...extra };
+};
+
+const flagsOf = (f = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...f });
+
+const decide = ({ findings, flags, context = {}, ...rest }) =>
+  decidePrerun({ findings, rules: RULES, flags: flagsOf(flags), context: { protected: false, ...context }, ...rest });
+
+const byRule = (r, rule) => r.findings.find((f) => f.rule === rule);
+const rulesOf = (r) => r.findings.map((f) => f.rule);
+
+// --- SAN-05 matrix: R/W/X × --write/--allow/--force × protected -------------------------
+
+const TIER_FINDING = { R: "PERF-UNBOUNDED-QUERY", W: "WRITE-DML", X: "SEC-IMPERSONATE" };
+const FLAG_SETS = {
+  none: {},
+  write: { write: true },
+  allow: { allow: ["SEC-IMPERSONATE"] },
+  "write+allow": { write: true, allow: ["SEC-IMPERSONATE"] },
+  force: { force: true },
+  "write+allow+force": { write: true, allow: ["SEC-IMPERSONATE"], force: true },
+};
+const INSTANCES = {
+  open: { context: { protected: false }, flags: {} },
+  protected: { context: { protected: true }, flags: { allowProtected: true } },
+  "protected, no --allow-protected": { context: { protected: true }, flags: {} },
+};
+// Columns follow FLAG_SETS: none, write, allow, write+allow, force, write+allow+force.
+const MATRIX = {
+  open: {
+    R: ["warn", "warn", "warn", "warn", "warn", "warn"],
+    W: ["block", "pass", "block", "pass", "block", "pass"],
+    X: ["block", "block", "pass", "pass", "block", "pass"],
+  },
+  protected: {
+    R: ["block", "block", "block", "block", "warn", "warn"],
+    W: ["block", "pass", "block", "pass", "block", "pass"],
+    X: ["protected", "protected", "protected", "protected", "protected", "protected"],
+  },
+  "protected, no --allow-protected": {
+    R: ["protected", "protected", "protected", "protected", "protected", "protected"],
+    W: ["protected", "protected", "protected", "protected", "protected", "protected"],
+    X: ["protected", "protected", "protected", "protected", "protected", "protected"],
+  },
+};
+
+for (const [instance, setup] of Object.entries(INSTANCES)) {
+  for (const [tier, rule] of Object.entries(TIER_FINDING)) {
+    Object.entries(FLAG_SETS).forEach(([flagName, flags], i) => {
+      const expected = MATRIX[instance][tier][i];
+      test(`matrix: ${instance} × tier ${tier} × ${flagName} → ${expected}`, () => {
+        const r = decide({
+          findings: [finding(rule)],
+          flags: { reason: "ticket 42", ...setup.flags, ...flags },
+          context: setup.context,
+        });
+        assert.equal(r.decision, expected);
+        assert.deepEqual(r.usage, []);
+      });
+    });
+  }
+}
+
+test("tier W/X findings carry resolve approve and their unlock flag until unlocked", () => {
+  const r = decide({ findings: [finding("WRITE-DML"), finding("SEC-IMPERSONATE")], flags: {} });
+  assert.deepEqual(
+    r.findings.map((f) => [f.rule, f.action, f.resolve, f.unlock]),
+    [
+      ["WRITE-DML", "block", "approve", "--write"],
+      ["SEC-IMPERSONATE", "block", "approve", "--allow SEC-IMPERSONATE"],
+    ],
+  );
+  const unlocked = decide({
+    findings: [finding("WRITE-DML"), finding("SEC-IMPERSONATE")],
+    flags: { write: true, reason: "r", allow: ["SEC-IMPERSONATE"] },
+  });
+  assert.deepEqual(unlocked.findings.map((f) => f.action), ["info", "info"]);
+  assert.equal(unlocked.decision, "pass");
+});
+
+test("--write never unlocks X and --allow never unlocks another rule", () => {
+  const r = decide({
+    findings: [finding("SEC-IMPERSONATE"), finding("WRITE-PROPERTY")],
+    flags: { write: true, reason: "r", allow: ["SEC-IMPERSONATE"] },
+  });
+  assert.equal(byRule(r, "SEC-IMPERSONATE").action, "info");
+  assert.equal(byRule(r, "WRITE-PROPERTY").action, "block");
+  assert.equal(r.decision, "block");
+});
+
+test("protected × X is refused even with --allow, --write and --force, with no unlock offered", () => {
+  const r = decide({
+    findings: [finding("SEC-IMPERSONATE"), finding("PERF-GR-IN-LOOP")],
+    flags: { allowProtected: true, write: true, force: true, reason: "r", allow: ["SEC-IMPERSONATE"] },
+    context: { protected: true },
+  });
+  assert.equal(r.decision, "protected");
+  assert.deepEqual(r.refused, ["SEC-IMPERSONATE"]);
+  const x = byRule(r, "SEC-IMPERSONATE");
+  assert.equal(x.action, "block");
+  assert.equal(x.unlock, undefined);
+  assert.deepEqual(r.forced, []);
+  assert.ok(!rulesOf(r).includes("META-UNUSED-ALLOW"));
+});
+
+test("protectedTierX 'allow-flag' applies the --allow rule on a protected instance", () => {
+  const run = (allow) =>
+    decide({
+      findings: [finding("SEC-IMPERSONATE")],
+      flags: { allowProtected: true, reason: "r", allow },
+      context: { protected: true },
+      options: { protectedTierX: "allow-flag" },
+    });
+  assert.equal(run([]).decision, "block");
+  assert.equal(run(["SEC-IMPERSONATE"]).decision, "pass");
+  assert.deepEqual(run(["SEC-IMPERSONATE"]).refused, []);
+});
+
+// --- Usage: --reason (R-26) and --allow validation -------------------------------------
+
+test("--write without --reason is decision usage", () => {
+  for (const reason of [undefined, "", "   "]) {
+    const r = decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason } });
+    assert.equal(r.decision, "usage");
+    assert.match(r.usage[0], /--write needs --reason/);
+  }
+  assert.equal(decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason: "fix INC1" } }).decision, "pass");
+});
+
+test("usage wins over every other decision", () => {
+  const r = decide({
+    findings: [finding("SEC-IMPERSONATE"), finding("ES-SYNTAX")],
+    flags: { write: true },
+    context: { protected: true },
+  });
+  assert.equal(r.decision, "usage");
+});
+
+test("--allow-protected without --reason is decision usage", () => {
+  const r = decide({ findings: [], flags: { allowProtected: true }, context: { protected: true } });
+  assert.equal(r.decision, "usage");
+  assert.match(r.usage[0], /--allow-protected needs --reason/);
+});
+
+test("--allow with an unknown rule ID is decision usage", () => {
+  const r = decide({ findings: [], flags: { allow: ["WRITE-NOPE"] } });
+  assert.equal(r.decision, "usage");
+  assert.deepEqual(r.usage, ["--allow WRITE-NOPE: unknown rule ID"]);
+});
+
+test("--reason without --write or --allow-protected is fine", () => {
+  assert.equal(decide({ findings: [], flags: { reason: "r" } }).decision, "pass");
+});
+
+// --- META-UNUSED-* ------------------------------------------------------------------------
+
+test("--write with no W/X finding gives META-UNUSED-WRITE info", () => {
+  const r = decide({ findings: [finding("PERF-GR-IN-LOOP")], flags: { write: true, reason: "r" } });
+  const meta = byRule(r, "META-UNUSED-WRITE");
+  assert.equal(meta.action, "info");
+  assert.equal(r.decision, "warn");
+  assert.ok(!rulesOf(decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason: "r" } })).includes("META-UNUSED-WRITE"));
+});
+
+test("--allow for a rule with no finding gives META-UNUSED-ALLOW info, once per rule", () => {
+  const r = decide({
+    findings: [finding("SEC-IMPERSONATE")],
+    flags: { allow: ["SEC-IMPERSONATE", "WRITE-PROPERTY", "WRITE-PROPERTY"] },
+  });
+  const metas = r.findings.filter((f) => f.rule === "META-UNUSED-ALLOW");
+  assert.equal(metas.length, 1);
+  assert.match(metas[0].message, /--allow WRITE-PROPERTY unlocked nothing/);
+  assert.equal(r.decision, "pass");
+});
+
+test("no flags, no META notices", () => {
+  assert.deepEqual(rulesOf(decide({ findings: [finding("WRITE-DML")], flags: {} })), ["WRITE-DML"]);
+});
+
+// --- Escalations ------------------------------------------------------------------------
+
+test("protected escalates the listed PERF rules to block fix, but not others", () => {
+  const r = decide({
+    findings: [finding("PERF-UNBOUNDED-QUERY"), finding("PERF-GR-IN-LOOP")],
+    flags: { allowProtected: true, reason: "r" },
+    context: { protected: true },
+  });
+  assert.deepEqual(r.findings.map((f) => [f.rule, f.action, f.resolve]), [
+    ["PERF-UNBOUNDED-QUERY", "block", "fix"],
+    ["PERF-GR-IN-LOOP", "warn", "fix"],
+  ]);
+});
+
+test("runtime-failure CORR escalates to block when the script has a W/X finding, even unlocked", () => {
+  const withWrite = decide({
+    findings: [finding("CORR-UNDEFINED-VAR"), finding("CORR-EMPTY-CATCH"), finding("WRITE-DML")],
+    flags: { write: true, reason: "r" },
+  });
+  assert.equal(byRule(withWrite, "CORR-UNDEFINED-VAR").action, "block");
+  assert.equal(byRule(withWrite, "CORR-EMPTY-CATCH").action, "warn");
+  assert.equal(withWrite.decision, "block");
+  const readOnly = decide({ findings: [finding("CORR-UNDEFINED-VAR")], flags: {} });
+  assert.equal(readOnly.decision, "warn");
+});
+
+test("KB-UNKNOWN-FIELD on a bulk-write binding adds WRITE-UNVERIFIED-FILTER (tier X)", () => {
+  const findings = [finding("KB-UNKNOWN-FIELD", { binding: 1 }), finding("WRITE-BULK", { binding: 1 })];
+  const r = decide({ findings, flags: { write: true, reason: "r" } });
+  const x = byRule(r, "WRITE-UNVERIFIED-FILTER");
+  assert.equal(x.line, findings[1].line);
+  assert.equal(x.unlock, "--allow WRITE-UNVERIFIED-FILTER");
+  assert.equal(x.action, "block");
+  assert.equal(r.decision, "block");
+  const allowed = decide({
+    findings,
+    flags: { write: true, reason: "r", allow: ["WRITE-UNVERIFIED-FILTER"] },
+    context: { kbUnverified: true },
+  });
+  assert.equal(byRule(allowed, "WRITE-UNVERIFIED-FILTER").action, "info");
+  assert.equal(allowed.decision, "warn");
+});
+
+test("no WRITE-UNVERIFIED-FILTER for another binding or without a binding", () => {
+  const r = decide({
+    findings: [finding("KB-UNKNOWN-FIELD", { binding: 1 }), finding("WRITE-BULK", { binding: 2 }), finding("WRITE-BULK")],
+    flags: { write: true, reason: "r" },
+  });
+  assert.ok(!rulesOf(r).includes("WRITE-UNVERIFIED-FILTER"));
+});
+
+test("WRITE-NO-ROLLBACK blocks on a protected instance and --force does not lift it", () => {
+  const r = decide({
+    findings: [finding("WRITE-DML"), finding("WRITE-NO-ROLLBACK")],
+    flags: { allowProtected: true, write: true, force: true, reason: "r" },
+    context: { protected: true },
+  });
+  const f = byRule(r, "WRITE-NO-ROLLBACK");
+  assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "approve", "--rollback"]);
+  assert.equal(r.decision, "block");
+  const open = decide({ findings: [finding("WRITE-DML"), finding("WRITE-NO-ROLLBACK")], flags: { write: true, reason: "r" } });
+  assert.equal(open.decision, "warn");
+});
+
+// --- Downgrades -------------------------------------------------------------------------
+
+test("stale knowledge or --kb-unverified downgrades KB blocks to warn, not on protected", () => {
+  for (const context of [{ knowledgeStale: true }, { kbUnverified: true }]) {
+    const r = decide({ findings: [finding("KB-UNKNOWN-FIELD")], flags: {}, context });
+    assert.equal(r.decision, "warn");
+  }
+  const p = decide({
+    findings: [finding("KB-UNKNOWN-FIELD")],
+    flags: { allowProtected: true, reason: "r" },
+    context: { protected: true, kbUnverified: true },
+  });
+  assert.equal(p.decision, "block");
+});
+
+// --- Suppressions -----------------------------------------------------------------------
+
+test("suppressions apply to suppressible tier-R rules by line or file-wide", () => {
+  const a = finding("PERF-GR-IN-LOOP");
+  const b = finding("PERF-GR-IN-LOOP");
+  const c = finding("ES-LEVEL");
+  const r = decide({
+    findings: [a, b, c],
+    flags: {},
+    suppressions: [
+      { rule: "PERF-GR-IN-LOOP", line: b.line, reason: "12 parents" },
+      { rule: "ES-LEVEL", reason: "es2021 probed" },
+    ],
+  });
+  assert.deepEqual(r.findings.map((f) => f.line), [a.line]);
+  assert.deepEqual(r.suppressed, [
+    { rule: "PERF-GR-IN-LOOP", line: b.line, reason: "12 parents" },
+    { rule: "ES-LEVEL", line: c.line, reason: "es2021 probed" },
+  ]);
+  assert.equal(r.decision, "warn");
+});
+
+test("suppressions never lower tier W/X, DATA-SECRET-*, ES-SYNTAX or non-suppressible rules", () => {
+  const findings = [finding("WRITE-DML"), finding("DATA-SECRET-FIELD"), finding("ES-SYNTAX"), finding("WRITE-NO-ROLLBACK")];
+  const r = decide({
+    findings,
+    flags: {},
+    suppressions: findings.map((f) => ({ rule: f.rule, reason: "trust me" })),
+  });
+  assert.deepEqual(rulesOf(r), findings.map((f) => f.rule));
+  assert.deepEqual(r.suppressed, []);
+  assert.equal(r.decision, "block");
+});
+
+test("a suppression applies after escalation, so a protected PERF block can be suppressed", () => {
+  const f = finding("PERF-UNBOUNDED-QUERY");
+  const r = decide({
+    findings: [f],
+    flags: { allowProtected: true, reason: "r" },
+    context: { protected: true },
+    suppressions: [{ rule: f.rule, line: f.line, reason: "40 rows" }],
+  });
+  assert.equal(r.decision, "pass");
+});
+
+// --- --force (§7.3) ---------------------------------------------------------------------
+
+test("--force turns fix blocks into warnings and records them in forced", () => {
+  const r = decide({ findings: [finding("ES-LEVEL"), finding("KB-UNKNOWN-FIELD"), finding("ES-LEVEL")], flags: { force: true } });
+  assert.equal(r.decision, "warn");
+  assert.deepEqual(r.forced, ["ES-LEVEL", "KB-UNKNOWN-FIELD"]);
+});
+
+test("--force never overrides ES-SYNTAX", () => {
+  const r = decide({ findings: [finding("ES-SYNTAX")], flags: { force: true } });
+  assert.equal(r.decision, "block");
+  assert.deepEqual(r.forced, []);
+});
+
+test("--force never overrides KB-UNKNOWN-* on a protected instance", () => {
+  const r = decide({
+    findings: [finding("KB-UNKNOWN-FIELD")],
+    flags: { force: true, allowProtected: true, reason: "r" },
+    context: { protected: true },
+  });
+  assert.equal(r.decision, "block");
+});
+
+test("--force overrides ANALYZER-INTERNAL only together with --write", () => {
+  assert.equal(decide({ findings: [finding("ANALYZER-INTERNAL")], flags: { force: true } }).decision, "block");
+  const r = decide({ findings: [finding("ANALYZER-INTERNAL")], flags: { force: true, write: true, reason: "r" } });
+  assert.equal(r.decision, "warn");
+  assert.deepEqual(r.forced, ["ANALYZER-INTERNAL"]);
+});
+
+// --- Decision and robustness ------------------------------------------------------------
+
+test("no findings pass; info only passes; any block blocks", () => {
+  assert.equal(decide({ findings: [], flags: {} }).decision, "pass");
+  assert.equal(decide({ findings: [finding("PERF-GR-IN-LOOP", { action: "info" })], flags: {} }).decision, "pass");
+  assert.equal(decide({ findings: [finding("PERF-GR-IN-LOOP"), finding("ES-LEVEL")], flags: {} }).decision, "block");
+});
+
+test("the input findings are not mutated", () => {
+  const f = finding("WRITE-DML");
+  const before = structuredClone(f);
+  decide({ findings: [f], flags: { write: true, reason: "r" } });
+  assert.deepEqual(f, before);
+});
+
+test("a finding for an unregistered rule is an internal error, never silently tier R", () => {
+  assert.throws(() => decide({ findings: [{ ...finding("WRITE-DML"), rule: "WRITE-MYSTERY" }], flags: {} }), /unregistered rule WRITE-MYSTERY/);
+});

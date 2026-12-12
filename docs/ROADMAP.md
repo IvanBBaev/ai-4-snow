@@ -82,7 +82,7 @@ How the table works:
 | B-016 | Interim honesty: global-only scope, ES5, SKILL hard rules | W0 | B-002, B-005, B-011 | done 296b696 | [spec](BACKLOG.md#b-016--interim-honesty-global-only-scope-es5-skill-hard-rules) |
 | B-101 | CI matrix, line endings, supply-chain basics | W1 | — | done 6b49add | [spec](BACKLOG.md#b-101--ci-matrix-line-endings-supply-chain-basics) |
 | B-102 | Lint, format and coverage thresholds | W1 | B-101 | todo | [spec](BACKLOG.md#b-102--lint-format-and-coverage-thresholds) |
-| B-103 | Packaging hygiene and pack smoke in four shells | W1 | B-101, B-009 | todo | [spec](BACKLOG.md#b-103--packaging-hygiene-and-pack-smoke-in-four-shells) |
+| B-103 | Packaging hygiene and pack smoke in four shells | W1 | B-101, B-009 | done 077558f | [spec](BACKLOG.md#b-103--packaging-hygiene-and-pack-smoke-in-four-shells) |
 | B-104 | Config and data roots per OS, migration, permission checks | W1 | B-012 | done 80190b2 | [spec](BACKLOG.md#b-104--config-and-data-roots-per-os-migration-permission-checks) |
 | B-105 | Own HTTPS transport: per-request timeouts, proxy, CA, TLS-env guard | W1 | B-005, B-006 | todo | [spec](BACKLOG.md#b-105--own-https-transport-per-request-timeouts-proxy-ca-tls-env-guard) |
 | B-106 | Windows console encoding and agent-facing stderr | W1 | B-003, B-101 | todo | [spec](BACKLOG.md#b-106--windows-console-encoding-and-agent-facing-stderr) |

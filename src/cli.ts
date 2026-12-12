@@ -13,8 +13,10 @@ import {
   describeInstances,
   instancesDir,
   loadInstance,
+  normalizeBaseUrl,
   pathsFor,
   permissionWarnings,
+  profileHost,
   resolveInstanceName,
   setDefaultInstance,
   type Env,
@@ -26,7 +28,7 @@ import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAsc
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { identityHint, type InstanceIdentity } from "./knowledge/identity.js";
-import { currentBuild, readIdentity, readMeta } from "./knowledge/store.js";
+import { currentBuild, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
@@ -322,6 +324,34 @@ function warnNoDiscover(ctx: Context): void {
   if (ctx.values["no-discover"]) {
     write(ctx.io.stderr, "ai-4-snow: warning: --no-discover is deprecated and has no effect; run and probe never build the knowledge\n");
   }
+}
+
+/** A stored host in the profile's normal form (older knowledge may hold a bare instance name). */
+function sameHost(stored: string): string {
+  try {
+    return new URL(normalizeBaseUrl(stored, { customDomain: true })).host;
+  } catch {
+    return stored;
+  }
+}
+
+/** Where the instance name came from: -i, AI4SNOW_INSTANCE, or the default set with `use`. */
+function instanceSource(ctx: Context): "flag" | "env" | "default" {
+  if (ctx.values.instance) return "flag";
+  return ctx.deps.env.AI4SNOW_INSTANCE?.trim() ? "env" : "default";
+}
+
+/**
+ * The §5.2 instance tag: one ASCII line first in every Markdown output, so an agent always
+ * sees which instance and which build it is reading. Staleness is unknown until B-312.
+ */
+function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta): string {
+  const key = readIdentity(name, ctx.home, build)?.key ?? name;
+  const safe = (value: string): string => value.replace(/[^\x21-\x7e]/g, "_");
+  const parts = [`instance=${safe(key)}`, `host=${safe(host)}`, `build=${safe(build?.id ?? "unknown")}`, `release=${safe(meta.info.build || "unknown")}`, "stale=unknown"];
+  if (key !== name) parts.push(`profile=${safe(name)}`);
+  if (source === "default") parts.push("source=default");
+  return `[ai4snow] ${parts.join(" ")}\n`;
 }
 
 /** Run fields whose text comes from the instance (B-214). */
@@ -648,19 +678,28 @@ const COMMANDS: readonly Command[] = [
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
+      const source = instanceSource(ctx);
+      // The profile, not just the name: knowledge must belong to the host it points to (KNW-03).
+      const host = profileHost(name, ctx.deps.env);
       // Resolved once, so a discover finishing meanwhile cannot mix two builds in one answer.
       const build = currentBuild(name, ctx.home);
       const meta = readMeta(name, ctx.home, build);
+      if (meta && sameHost(meta.host) !== host) {
+        throw new ConfigError(`knowledge for ${name} belongs to host ${meta.host}, the profile now points to host ${host}`, `ai-4-snow discover -i ${name}`);
+      }
+      const sourceWarnings = source === "default" ? [`no -i given: "${name}" is the default instance; pass -i to be sure which instance you read`] : [];
       if (sub === "status") {
         if (!(meta && build)) {
-          print(ctx, { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`] });
+          print(ctx, { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`], ...(sourceWarnings.length ? { warnings: sourceWarnings } : {}) });
           return EXIT.ok;
         }
         // Knowledge without instance.json (built by an older version) stays usable, with a rebuild hint.
         const identity = readIdentity(name, ctx.home, build);
         print(ctx, {
-          v: 1, command: "kb status", ok: true, instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts,
-          ...(identity ? { identity: identityOutput(identity) } : {}), warnings: meta.warnings, ...(identity ? {} : { hints: [identityHint(name)] }),
+          v: 1, command: "kb status", ok: true,
+          kb: { instance: identity?.key ?? name, host, build_id: build.id, release: meta.info.build, instanceSource: source },
+          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts,
+          ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(identity ? {} : { hints: [identityHint(name)] }),
         });
         return EXIT.ok;
       }
@@ -670,10 +709,10 @@ const COMMANDS: readonly Command[] = [
       if (sub === "table") {
         const view = tableView(loadKnowledge(name, ctx.home, build), arg);
         if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
-        write(ctx.io.stdout, markdownBlock(stripAnsi(view)));
+        write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
       }
-      write(ctx.io.stdout, markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg))));
+      write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta)}${markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)))}`);
       return EXIT.ok;
     },
   },

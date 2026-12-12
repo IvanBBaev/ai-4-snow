@@ -244,6 +244,8 @@ export interface KbStatusOutput {
   v: 1;
   command: "kb status";
   ok: true;
+  /** Which instance, host and build this answer comes from (KNW §5.2). */
+  kb?: { instance: string; host: string; build_id: string; release: string; instanceSource: "flag" | "env" | "default" };
   instance: string;
   status: "ready" | "missing";
   dir?: string;
@@ -260,7 +262,7 @@ export type Output = RunOutput | RunSummaryOutput | MigrateOutput | HistoryListO
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error",
+  "v", "command", "ok", "kb", "failure", "reason", "message", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error",
   "platformError", "platformMessages", "logs", "untrusted", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

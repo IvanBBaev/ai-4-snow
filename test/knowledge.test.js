@@ -279,6 +279,7 @@ test("kb status reports a knowledge base of another format, or an implausible on
   ];
   for (const variant of stale) {
     writeFileSync(file, JSON.stringify(variant));
+    writeInstance(env, "dev");
     const { exit, json } = await runCli(["kb", "status", "-i", "dev"], { env });
     assert.equal(exit, 0);
     assert.equal(json.status, "missing");
@@ -384,6 +385,7 @@ test("the old flat layout moves into a build on first read", async () => {
   assert.match(pointer(), /^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
   assert.deepEqual(readdirSync(currentBuild("dev").dir).sort(), files.sort());
   assert.deepEqual(readdirSync(root).sort(), [BUILDS_DIR, CURRENT_FILE], "the flat files are gone");
+  writeInstance({ AI4SNOW_HOME: process.env.AI4SNOW_HOME }, "dev");
   const { exit, stdout } = await runCli(["kb", "table", "incident", "-i", "dev"], { env: { AI4SNOW_HOME: process.env.AI4SNOW_HOME } });
   assert.equal(exit, 0);
   assert.match(stdout, /caller_id/);
@@ -420,6 +422,7 @@ for (let i = 0; i < 30; i++) writeKnowledge("dev", "dev1", x, i);`;
 
 test("kb status points at the current build's folder", async () => {
   writeKnowledge("dev", "dev1", extracted, 10);
+  writeInstance({ AI4SNOW_HOME: process.env.AI4SNOW_HOME }, "dev");
   const { json } = await runCli(["kb", "status", "-i", "dev"], { env: { AI4SNOW_HOME: process.env.AI4SNOW_HOME } });
   assert.equal(json.dir, currentBuild("dev").dir);
   assert.ok(existsSync(path.join(json.dir, "fields.tsv")));

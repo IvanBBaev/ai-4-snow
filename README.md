@@ -288,6 +288,13 @@ it: while it is missing their output carries `knowledge: {status: "missing", hin
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
 Protected instances are only scanned on an explicit `discover --allow-protected`.
 
+`kb` reads the profile too: knowledge built for another host than the profile now points to is
+refused (exit 64; run `discover` again). `kb table` and `kb search` start with one tag line,
+e.g. `[ai4snow] instance=acme1 host=acme1.service-now.com build=20261212T010134Z-3f9a1c
+release=glide-… stale=unknown profile=dev`, plus `source=default` when no `-i` was given; `kb
+status` carries the same as a `kb` object. Lists are sorted by code point, so output is the
+same whatever the locale.
+
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
 ai-4-snow kb status -i dev

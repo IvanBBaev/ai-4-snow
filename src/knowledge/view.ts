@@ -6,6 +6,18 @@ import { currentBuild, readTsv, type Row, type Snapshot } from "./store.js";
 const MAX_CHOICES_PER_FIELD = 20;
 const MAX_LIST = 40;
 
+
+/** Code-point order (never localeCompare): the same bytes whatever LANG is (KNW G8). */
+export function byCodePoint(a: string, b: string): number {
+  const left = [...a];
+  const right = [...b];
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const diff = (left[i]?.codePointAt(0) ?? 0) - (right[i]?.codePointAt(0) ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return left.length - right.length;
+}
+
 export interface Knowledge {
   tables: Map<string, Row>;
   fieldsByTable: Map<string, Row[]>;
@@ -77,7 +89,7 @@ export function tableView(kb: Knowledge, name: string): string | undefined {
   lines.push(
     `scope: ${table.scope || "global"} · extends: ${chain.length > 1 ? chain.slice(1).join(" → ") : "(none)"} · extendable: ${table.extendable === "true" ? "yes" : "no"}`,
   );
-  const kids = (kb.children.get(name) ?? []).sort();
+  const kids = (kb.children.get(name) ?? []).sort(byCodePoint);
   if (kids.length) lines.push(`children (${kids.length}): ${capped(kids)}`);
 
   // Closest definition of each field wins (a child may redefine a parent's field).
@@ -85,7 +97,7 @@ export function tableView(kb: Knowledge, name: string): string | undefined {
   const withChoices: Array<{ field: string; values: Row[] }> = [];
   lines.push("", "## Fields", "", "| field | label | type | reference | flags | defined on |", "|---|---|---|---|---|---|");
   for (const owner of chain) {
-    const fields = [...(kb.fieldsByTable.get(owner) ?? [])].sort((a, b) => (a.field ?? "").localeCompare(b.field ?? ""));
+    const fields = [...(kb.fieldsByTable.get(owner) ?? [])].sort((a, b) => byCodePoint(a.field ?? "", b.field ?? ""));
     for (const f of fields) {
       const field = f.field ?? "";
       if (seen.has(field)) continue;
@@ -118,7 +130,7 @@ export function tableView(kb: Knowledge, name: string): string | undefined {
 
   const targets = new Set(chain);
   const incoming = kb.relations.filter((r) => targets.has(r.target ?? "")).map((r) => `${r.table}.${r.field}${r.target === name ? "" : ` (→${r.target})`}`);
-  if (incoming.length) lines.push("", `## Referenced by (${incoming.length})`, "", capped(incoming.sort()));
+  if (incoming.length) lines.push("", `## Referenced by (${incoming.length})`, "", capped(incoming.sort(byCodePoint)));
 
   const onTable = (rows: Row[] | undefined): Row[] => (rows ?? []).filter((r) => targets.has(r.table ?? ""));
   const brs = onTable(kb.code.business_rules);

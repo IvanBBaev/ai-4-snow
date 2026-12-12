@@ -338,3 +338,14 @@ export function permissionWarnings(
   }
   return warnings;
 }
+
+/** The host a profile points to, read without needing its password (for `kb`). */
+export function profileHost(name: string, env: Env = process.env): string {
+  const file = path.join(instancesDir(env), `${name}.env`);
+  if (!existsSync(file)) {
+    const known = listInstanceNames(env);
+    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
+  }
+  const values = readInstanceFile(file);
+  return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
+}

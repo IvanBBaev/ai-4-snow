@@ -13,6 +13,39 @@
     "ok": {
       "const": true
     },
+    "kb": {
+      "type": "object",
+      "description": "Which instance, host and build the answer comes from.",
+      "properties": {
+        "instance": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "build_id": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        },
+        "instanceSource": {
+          "enum": [
+            "flag",
+            "env",
+            "default"
+          ]
+        }
+      },
+      "required": [
+        "instance",
+        "host",
+        "build_id",
+        "release",
+        "instanceSource"
+      ],
+      "additionalProperties": false
+    },
     "instance": {
       "type": "string"
     },

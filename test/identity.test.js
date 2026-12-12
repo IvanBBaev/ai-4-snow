@@ -164,6 +164,7 @@ test("a missing, corrupt or unknown-format instance.json reads as no identity", 
 test("kb status of old knowledge without instance.json is ready, with a rebuild hint", async () => {
   writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
   rmSync(path.join(currentBuild("dev").dir, IDENTITY_FILE));
+  writeInstance(env(), "dev", { host: "acme-dev.service-now.com" });
   const { exit, json } = await runCli(["kb", "status", "-i", "dev"], { env: env() });
   assert.equal(exit, 0);
   assert.equal(json.status, "ready");
@@ -181,6 +182,7 @@ test("old flat knowledge moved into a build is tolerated without instance.json",
   for (const name of readdirSync(build).filter((n) => n !== IDENTITY_FILE)) copyFileSync(path.join(build, name), path.join(root, name));
   rmSync(path.join(root, BUILDS_DIR), { recursive: true });
   rmSync(path.join(root, CURRENT_FILE));
+  writeInstance(env(), "dev", { host: "acme-dev.service-now.com" });
   const { exit, json } = await runCli(["kb", "status", "-i", "dev"], { env: env() });
   assert.equal(exit, 0);
   assert.equal(json.status, "ready");
@@ -189,6 +191,7 @@ test("old flat knowledge moved into a build is tolerated without instance.json",
 
 test("kb status reports the identity of the current build", async () => {
   writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  writeInstance(env(), "dev", { host: "acme-dev.service-now.com" });
   const { exit, json } = await runCli(["kb", "status", "-i", "dev"], { env: env() });
   assert.equal(exit, 0);
   const { format, ...identity } = identityOf();

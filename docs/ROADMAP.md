@@ -175,7 +175,7 @@ How the table works:
 | B-705 | Precision corpus | W7 | B-701 | todo | [spec](BACKLOG.md#b-705--precision-corpus) |
 | B-706 | `document` command and AI sidecars | W7 | OD-10, B-701, B-605 | todo | [spec](BACKLOG.md#b-706--document-command-and-ai-sidecars) |
 | B-801 | Session reuse | W8 | OD-11, OD-12, B-226, B-107 | todo | [spec](BACKLOG.md#b-801--session-reuse) |
-| B-802 | Incremental refresh and incremental pages | W8 | B-305, B-604, B-308 | todo | [spec](BACKLOG.md#b-802--incremental-refresh-and-incremental-pages) |
+| B-802 | Incremental refresh and incremental pages | W8 | B-305, B-604, B-308 | done 5cce909 | [spec](BACKLOG.md#b-802--incremental-refresh-and-incremental-pages) |
 
 ---
 

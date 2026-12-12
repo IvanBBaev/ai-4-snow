@@ -157,7 +157,7 @@ How the table works:
 | B-601 | Safe paths and page core | W6 | B-305, B-214 | done 5ca202e | [spec](BACKLOG.md#b-601--safe-paths-and-page-core) |
 | B-602 | SQLite index | W6 | B-308, B-313 | todo | [spec](BACKLOG.md#b-602--sqlite-index) |
 | B-603 | Table card | W6 | B-601, B-311 | done 4918183 | [spec](BACKLOG.md#b-603--table-card) |
-| B-604 | Lazy page cache, `kb path`, `kb page` | W6 | B-603, B-107 | todo | [spec](BACKLOG.md#b-604--lazy-page-cache-kb-path-kb-page) |
+| B-604 | Lazy page cache, `kb path`, `kb page` | W6 | B-603, B-107 | done 6bcd1fe | [spec](BACKLOG.md#b-604--lazy-page-cache-kb-path-kb-page) |
 | B-605 | Overview, scope, domain and glossary pages | W6 | B-604 | todo | [spec](BACKLOG.md#b-605--overview-scope-domain-and-glossary-pages) |
 | B-606 | Snapshot datasets v2 | W6 | B-308, B-015 | done d4518ee | [spec](BACKLOG.md#b-606--snapshot-datasets-v2) |
 | B-607 | SI, flow and integration pages | W6 | B-604, B-606 | todo | [spec](BACKLOG.md#b-607--si-flow-and-integration-pages) |

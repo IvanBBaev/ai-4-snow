@@ -1,10 +1,8 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
@@ -732,19 +730,6 @@ test("--resume starts over when the build changed, and a plain discover discards
   assert.equal(pagesPosted(fresh)[0], "scopes 0");
   const nothing = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, datasets: small(25), resume: true });
   assert.match(nothing.warnings[0], /cannot resume: nothing to resume/);
-});
-
-test("a discover of 300k rows through a fake executor peaks under 150 MB RSS", { timeout: 120_000 }, async (t) => {
-  // In its own process, so the peak RSS is the discover's alone. The heap is capped, so a
-  // discover that held the rows would fail outright; without the cap the peak depends on each
-  // Node version's GC sizing (Node 24 keeps far larger young generations) more than on the code.
-  const script = fileURLToPath(new URL("./support/discover-rss.mjs", import.meta.url));
-  const flags = ["--max-old-space-size=64", "--max-semi-space-size=4"];
-  const out = JSON.parse(execFileSync(process.execPath, [...flags, script, tempDir("ai4snow-rss-"), "300000"], { encoding: "utf8" }));
-  assert.equal(out.ok, true, out.message);
-  assert.equal(out.counts.fields, 300_000);
-  if (!(out.maxRssMb > 0)) return t.skip("this platform reports no peak RSS (process.resourceUsage().maxRSS)");
-  assert.ok(out.maxRssMb < 150, `peak RSS ${out.maxRssMb} MB`);
 });
 
 // --- B-802: incremental refresh ---

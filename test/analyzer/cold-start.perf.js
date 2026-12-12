@@ -3,7 +3,9 @@
 // that loads the analyzer (acorn included) and judges the script once. The time excludes
 // Node's own start-up. A busy machine (other test files run in parallel) only slows some
 // runs, so the best run is compared: at least MIN_RUNS, and more, up to MAX_RUNS, until one
-// is within the budget. Every timing is printed in the test output. On a shared Windows CI
+// is within the budget. Every timing is printed in the test output.
+// It runs alone, one file at a time, after the main suite (`npm run test:perf`), so other test
+// files do not compete for the machine while it is timed. On a shared Windows CI
 // runner the budgets double (test/support/timing.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";

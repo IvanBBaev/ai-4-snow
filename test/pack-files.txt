@@ -12,6 +12,7 @@ build/analyzer/data/secret-patterns.json
 build/analyzer/data/server-globals.json
 build/analyzer/data/update-capture.json
 build/analyzer/encoded-query.js
+build/analyzer/fallback.js
 build/analyzer/index.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js

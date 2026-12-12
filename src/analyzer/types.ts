@@ -52,7 +52,11 @@ export interface Finding {
   /** The flag that unlocks an `approve` finding, e.g. `--write`. */
   unlock?: string;
   suggestions?: string[];
+  /** How sure the rule is; absent means high. The fallback scan of an unparseable script reports `medium`. */
+  confidence?: Confidence;
 }
+
+export type Confidence = "high" | "medium" | "low";
 
 export interface AnalyzeOptions {
   /**
@@ -67,7 +71,12 @@ export interface AnalyzeOptions {
 export interface Analysis {
   engine: string;
   target: { es: EsLevel };
-  /** False when the script did not parse; only an `ES-SYNTAX` finding is reported then. */
+  /**
+   * False when the script did not parse or the analyzer failed. The findings are then
+   * `ES-SYNTAX` or `ANALYZER-INTERNAL` plus the fallback scan's safety findings (fallback.ts).
+   */
   parsed: boolean;
   findings: Finding[];
+  /** Set when the analyzer threw (ANALYZER-INTERNAL); the stack goes to the history entry. */
+  internalError?: { message: string; stack?: string };
 }

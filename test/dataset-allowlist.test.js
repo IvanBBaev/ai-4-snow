@@ -1,0 +1,76 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { wrapScript } from "../build/protocol.js";
+import { DATASETS } from "../build/knowledge/extract.js";
+import { GOLDEN_NONCE, discoveryScripts, parseEs5, walk } from "./support/server-scripts.mjs";
+
+// Discovery reads metadata only, never business records (DESIGN-REVIEW S6). A new
+// table here needs a review that it holds no record data.
+const ALLOWED_TABLES = new Set([
+  "sys_scope",
+  "sys_db_object",
+  "sys_dictionary",
+  "sys_choice",
+  "sys_script_include",
+  "sys_script",
+  "sys_script_client",
+  "sys_ui_action",
+  "sys_ws_definition",
+  "sys_hub_flow",
+  "sys_relationship",
+  "v_plugin",
+]);
+
+const TABLE_APIS = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate", "GlideQuery", "GlideMultipleUpdate", "GlideMultipleDelete"]);
+
+/**
+ * The tables a script opens with a Glide table API. A table name must be a string
+ * literal or a variable initialised with one; anything else is reported as dynamic.
+ */
+function tablesOf(script) {
+  const program = parseEs5(wrapScript(script, GOLDEN_NONCE));
+  // name -> its string literal; null when it is declared twice, reassigned or not a literal.
+  const strings = new Map();
+  const bind = (name, value) => strings.set(name, strings.has(name) ? null : value);
+  walk(program, (node) => {
+    if (node.type === "VariableDeclarator") {
+      bind(node.id.name, node.init?.type === "Literal" && typeof node.init.value === "string" ? node.init.value : null);
+    } else if (node.type === "AssignmentExpression" && node.left.type === "Identifier") {
+      strings.set(node.left.name, null);
+    }
+  });
+  const tables = new Set();
+  walk(program, (node) => {
+    if ((node.type !== "NewExpression" && node.type !== "CallExpression") || node.callee.type !== "Identifier" || !TABLE_APIS.has(node.callee.name)) return;
+    const [arg] = node.arguments;
+    if (arg?.type === "Literal" && typeof arg.value === "string") tables.add(arg.value);
+    else if (arg?.type === "Identifier" && typeof strings.get(arg.name) === "string") tables.add(strings.get(arg.name));
+    else tables.add(`<dynamic ${node.callee.name} argument>`);
+  });
+  return tables;
+}
+
+function unlisted(scripts) {
+  return Object.entries(scripts).flatMap(([name, script]) => [...tablesOf(script)].filter((table) => !ALLOWED_TABLES.has(table)).map((table) => `${name}: ${table}`));
+}
+
+test("discovery scripts query only allow-listed metadata tables", () => {
+  assert.deepEqual(unlisted(discoveryScripts()), []);
+});
+
+test("the extraction sees each dataset's table in its page scripts", () => {
+  const scripts = discoveryScripts();
+  assert.deepEqual([...tablesOf(scripts.instance)], [], "the instance info reads properties only");
+  for (const spec of DATASETS) {
+    assert.deepEqual([...tablesOf(scripts[`page-${spec.file}`])], [spec.table], spec.file);
+    assert.deepEqual([...tablesOf(scripts[`page-${spec.file}-next`])], [spec.table], `${spec.file} next page`);
+  }
+});
+
+test("an unlisted or dynamic table in a discovery script fails the allow-list", () => {
+  const added = { file: "incidents", table: "incident", query: "", fields: ["sys_id", "number"], order: ["number"], pageSize: 100 };
+  assert.deepEqual(unlisted(discoveryScripts([added])), ["page-incidents: incident", "page-incidents-next: incident"]);
+  assert.deepEqual(unlisted({ dynamic: "var t = 'sys_' + 'user'; var gr = new GlideRecord(t); gr.query();" }), ["dynamic: <dynamic GlideRecord argument>"]);
+  assert.deepEqual(unlisted({ reassigned: "var T = 'sys_scope'; T = 'sys_user'; var gr = new GlideRecord(T);" }), ["reassigned: <dynamic GlideRecord argument>"]);
+  assert.deepEqual(unlisted({ literal: "var ga = new GlideAggregate('sys_user'); ga.query();" }), ["literal: sys_user"]);
+});

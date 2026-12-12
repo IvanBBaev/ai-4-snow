@@ -22,7 +22,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run build && node --import ./test/support/no-network.mjs --test \"test/**/*.test.js\"",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "golden:update": "npm run build && node test/golden/update.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

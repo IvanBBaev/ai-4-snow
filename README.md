@@ -202,8 +202,14 @@ print it with `ai-4-snow guide`.
 ## Development
 
 ```sh
-npm run check    # typecheck + build + tests
+npm run check          # typecheck + build + tests
+npm run golden:update  # rewrite test/golden/ after an intended change to a posted script
 ```
+
+Static guards: every generated server-side script (the wrapper, the discovery scripts) must
+parse as ES5 and match its golden file in `test/golden/`; discovery may query only the
+allow-listed metadata tables; a credential canary checks that the password never reaches
+stdout, stderr, history or knowledge on any failure path.
 
 CI (`.github/workflows/ci.yml`) runs `npm ci --ignore-scripts`, `npm run check` and
 `npm audit signatures` on Linux, macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.

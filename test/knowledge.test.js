@@ -84,7 +84,7 @@ test("search matches names and labels of tables and fields", () => {
   assert.match(search(loadKnowledge("dev"), "ticket"), /x_app_ticket — Ticket \(extends task\)/);
 });
 
-test("the page script is ES5 and windows the query; only the first page counts rows", () => {
+test("the page script windows the query; only the first page counts rows", () => {
   const spec = DATASETS.find((d) => d.file === "fields");
   const script = pageScript(spec, 50000);
   assert.match(script, /chooseWindow\(50000, 75000\)/);
@@ -92,10 +92,6 @@ test("the page script is ES5 and windows the query; only the first page counts r
   const first = pageScript(spec, 0);
   assert.match(first, /new GlideAggregate\(T\)/);
   assert.match(first, /return \{ rows: rows, count: count \};/);
-  for (const each of [script, first]) {
-    assert.ok(!/=>|\blet\b|\bconst\b|`/.test(each));
-    assert.doesNotThrow(() => new Function(each));
-  }
 });
 
 test("extract pages until a short page and tolerates optional datasets", async () => {

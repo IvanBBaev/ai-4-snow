@@ -1,0 +1,62 @@
+// Every server-side script the CLI generates, as posted, and the ES5 parse the
+// global scope's Rhino accepts (B-110). Shared by the ES5, golden and dataset
+// allow-list guards.
+import { parse } from "../../vendor/acorn/acorn.mjs";
+import { wrapScript } from "../../build/protocol.js";
+import { DATASETS, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
+
+export const GOLDEN_NONCE = "00112233445566778899aabbccddeeff";
+
+/** A small ES5 body that exercises the wrapper: a query, a branch, a return. */
+export const SAMPLE_BODY = [
+  "var gr = new GlideRecord('incident');",
+  "gr.setLimit(1);",
+  "gr.query();",
+  "return gr.next() ? gr.getValue('number') : null;",
+].join("\n");
+
+/** The bodies the wrapper must stay valid around: empty, a trailing line comment, no return. */
+const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "return 1; // done", "no return": "gs.print('x');" };
+
+/** Unwrapped discovery scripts by name: the instance info and each dataset's first and next page. */
+export function discoveryScripts(datasets = DATASETS) {
+  const scripts = { instance: INSTANCE_SCRIPT };
+  for (const spec of datasets) {
+    scripts[`page-${spec.file}`] = pageScript(spec, 0);
+    scripts[`page-${spec.file}-next`] = pageScript(spec, spec.pageSize);
+  }
+  return scripts;
+}
+
+/** Every generated script exactly as it is posted to sys.scripts.do (the runner wraps them). */
+export function postedScripts() {
+  const posted = {};
+  for (const [name, body] of Object.entries(WRAPPER_BODIES)) posted[`wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE);
+  for (const [name, body] of Object.entries(discoveryScripts())) posted[name] = wrapScript(body, GOLDEN_NONCE);
+  return posted;
+}
+
+/** The committed golden files (test/golden/*.js) by file name: the wrapper and the discovery scripts. */
+export function goldenFiles() {
+  const files = { "wrapper-v1.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE)}\n` };
+  for (const [name, body] of Object.entries(discoveryScripts())) files[`${name}.js`] = `${body}\n`;
+  return files;
+}
+
+/** Parses as Rhino's ES5 mode does: no ES2015+ syntax, no reserved words even as property names. */
+export function parseEs5(script) {
+  return parse(script, { ecmaVersion: 5, allowReserved: "never", sourceType: "script" });
+}
+
+/** Calls `visit` on every AST node below `node`. */
+export function walk(node, visit) {
+  if (Array.isArray(node)) {
+    for (const child of node) walk(child, visit);
+    return;
+  }
+  if (!node || typeof node !== "object" || typeof node.type !== "string") return;
+  visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== "loc" && value && typeof value === "object") walk(value, visit);
+  }
+}

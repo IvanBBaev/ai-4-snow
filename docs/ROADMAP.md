@@ -79,7 +79,7 @@ How the table works:
 | B-013 | Result parsing integrity: nonce markers, single result, nbsp | W0 | — | done a1ee9b5 | [spec](BACKLOG.md#b-013--result-parsing-integrity-nonce-markers-single-result-nbsp) |
 | B-014 | Token economy: stdout cap with spill, `--out`, compile-error trim | W0 | B-003, B-004 | done 045ae37 | [spec](BACKLOG.md#b-014--token-economy-stdout-cap-with-spill---out-compile-error-trim) |
 | B-015 | Discovery integrity: shape validation, invariants, pager guard | W0 | B-003 | done 094cf6c | [spec](BACKLOG.md#b-015--discovery-integrity-shape-validation-invariants-pager-guard) |
-| B-016 | Interim honesty: global-only scope, ES5, SKILL hard rules | W0 | B-002, B-005, B-011 | todo | [spec](BACKLOG.md#b-016--interim-honesty-global-only-scope-es5-skill-hard-rules) |
+| B-016 | Interim honesty: global-only scope, ES5, SKILL hard rules | W0 | B-002, B-005, B-011 | done 296b696 | [spec](BACKLOG.md#b-016--interim-honesty-global-only-scope-es5-skill-hard-rules) |
 | B-101 | CI matrix, line endings, supply-chain basics | W1 | — | done 6b49add | [spec](BACKLOG.md#b-101--ci-matrix-line-endings-supply-chain-basics) |
 | B-102 | Lint, format and coverage thresholds | W1 | B-101 | todo | [spec](BACKLOG.md#b-102--lint-format-and-coverage-thresholds) |
 | B-103 | Packaging hygiene and pack smoke in four shells | W1 | B-101, B-009 | todo | [spec](BACKLOG.md#b-103--packaging-hygiene-and-pack-smoke-in-four-shells) |

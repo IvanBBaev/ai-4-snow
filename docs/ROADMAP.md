@@ -130,7 +130,7 @@ How the table works:
 | B-305 | Meta v2: identity, domain separation detection, build_id, `run --kb` | W3 | B-301, B-015, B-107 | done 88203e2 | [spec](BACKLOG.md#b-305--meta-v2-identity-domain-separation-detection-build_id-run---kb) |
 | B-306 | `kb grep` | W3 | B-302 | done eb0810b | [spec](BACKLOG.md#b-306--kb-grep) |
 | B-307 | Two-instance isolation fixtures and tests | W3 | B-302, B-305, B-306 | todo | [spec](BACKLOG.md#b-307--two-instance-isolation-fixtures-and-tests) |
-| B-308 | Streaming discovery, keyset paging, resumable | W3 | B-107 | todo | [spec](BACKLOG.md#b-308--streaming-discovery-keyset-paging-resumable) |
+| B-308 | Streaming discovery, keyset paging, resumable | W3 | B-107 | done d903015 | [spec](BACKLOG.md#b-308--streaming-discovery-keyset-paging-resumable) |
 | B-309 | Synthetic snapshot and benchmark | W3 | B-107 | done 8b86f83 | [spec](BACKLOG.md#b-309--synthetic-snapshot-and-benchmark) |
 | B-310 | `kb find`, `kb field` and trimmed `kb table` | W3 | B-302, B-309 | done b5bf721 | [spec](BACKLOG.md#b-310--kb-find-kb-field-and-trimmed-kb-table) |
 | B-311 | Dictionary overrides | W3 | B-308 | todo | [spec](BACKLOG.md#b-311--dictionary-overrides) |

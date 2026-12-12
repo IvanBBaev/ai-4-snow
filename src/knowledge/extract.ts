@@ -180,27 +180,65 @@ export function pageScript(spec: DatasetSpec, start: number): string {
   ].join("\n");
 }
 
+/**
+ * ES5 instance info, read once per discover (R-11: the dictionary fingerprint is not read per
+ * run). Provisional until B-219 verifies them on a PDI: the `instance_id` property, and the
+ * domain separation check (plugin `com.glide.domain.msp_extensions` or `com.glide.domain`
+ * active, then the session's domain).
+ */
 export const INSTANCE_SCRIPT = [
   "var p = function (n) { return String(gs.getProperty(n, '') || ''); };",
+  "var dictCount = -1, dictUpdated = '';",
+  "try {",
+  "  var ga = new GlideAggregate('sys_dictionary');",
+  "  ga.addAggregate('COUNT');",
+  "  ga.addAggregate('MAX', 'sys_updated_on');",
+  "  ga.setGroup(false);",
+  "  ga.query();",
+  "  if (ga.next()) {",
+  "    dictCount = parseInt(ga.getAggregate('COUNT'), 10);",
+  "    dictUpdated = String(ga.getAggregate('MAX', 'sys_updated_on') || '');",
+  "  }",
+  "} catch (e) { dictCount = -1; dictUpdated = ''; }",
+  "if (isNaN(dictCount)) dictCount = -1;",
+  "var ds = null, domain = '';",
+  "try {",
+  "  var plugins = typeof pm !== 'undefined' && pm ? pm : new GlidePluginManager();",
+  "  ds = String(plugins.isActive('com.glide.domain.msp_extensions')) === 'true' || String(plugins.isActive('com.glide.domain')) === 'true';",
+  "} catch (e) { ds = null; }",
+  "if (ds) { try { domain = String(gs.getSession().getCurrentDomainID() || ''); } catch (e) { domain = ''; } }",
   "return {",
   "  instanceName: p('instance_name'),",
+  "  instanceId: p('instance_id'),",
   "  build: p('glide.buildtag'),",
   "  war: p('glide.war'),",
   "  timeZone: p('glide.sys.default.tz'),",
   "  dateFormat: p('glide.sys.date_format'),",
   "  timeFormat: p('glide.sys.time_format'),",
-  "  discoveredBy: gs.getUserName()",
+  "  dictCount: dictCount,",
+  "  dictUpdated: dictUpdated,",
+  "  domainSeparated: ds,",
+  "  sessionDomain: domain",
   "};",
 ].join("\n");
 
 export interface InstanceInfo {
   instanceName: string;
+  /** The instance's sys_id (property instance_id; provisional, verify with B-219); "" when unset. */
+  instanceId: string;
   build: string;
   war: string;
   timeZone: string;
   dateFormat: string;
   timeFormat: string;
-  discoveredBy: string;
+  /** sys_dictionary rows at discover time; -1 when they could not be counted. */
+  dictCount: number;
+  /** Latest sys_updated_on in sys_dictionary; "" when unknown. */
+  dictUpdated: string;
+  /** Domain separation is active; null when the check failed (detection provisional, verify with B-219). */
+  domainSeparated: boolean | null;
+  /** The discovering session's domain sys_id when domain separated, else "". */
+  sessionDomain: string;
 }
 
 export interface Extracted {
@@ -218,15 +256,34 @@ function describe(result: Awaited<ReturnType<ScriptExecutor["exec"]>>): string {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const INFO_KEYS: Array<keyof InstanceInfo> = ["instanceName", "build", "war", "timeZone", "dateFormat", "timeFormat", "discoveredBy"];
+const INFO_KEYS = ["instanceName", "build", "war", "timeZone", "dateFormat", "timeFormat"] as const;
+
+/**
+ * The B-305 fields: each is checked when present and defaults when absent (a provisional
+ * property the platform does not answer must not fail the discover).
+ */
+const INFO_EXTRA: { [K in Exclude<keyof InstanceInfo, (typeof INFO_KEYS)[number]>]: [(value: unknown) => boolean, InstanceInfo[K]] } = {
+  instanceId: [(v) => typeof v === "string", ""],
+  dictCount: [(v) => typeof v === "number" && Number.isInteger(v) && v >= -1, -1],
+  dictUpdated: [(v) => typeof v === "string", ""],
+  domainSeparated: [(v) => typeof v === "boolean" || v === null, null],
+  sessionDomain: [(v) => typeof v === "string", ""],
+};
 
 /** The instance info, or why its shape is wrong. */
 export function checkInfo(value: unknown): InstanceInfo | string {
   if (!isRecord(value)) return `expected an object, got ${value === undefined ? "no result" : Array.isArray(value) ? "an array" : typeof value}`;
-  const wrong = INFO_KEYS.filter((key) => typeof value[key] !== "string");
+  const wrong: string[] = INFO_KEYS.filter((key) => typeof value[key] !== "string");
   if (wrong.length) return `${wrong.join(", ")} missing or not a string`;
   if (!(value.build as string).trim()) return "build is empty";
-  return Object.fromEntries(INFO_KEYS.map((key) => [key, value[key]])) as unknown as InstanceInfo;
+  const info: Record<string, unknown> = Object.fromEntries(INFO_KEYS.map((key) => [key, value[key]]));
+  for (const [key, [valid, fallback]] of Object.entries(INFO_EXTRA) as Array<[string, [(value: unknown) => boolean, unknown]]>) {
+    if (value[key] === undefined) info[key] = fallback;
+    else if (valid(value[key])) info[key] = value[key];
+    else wrong.push(key);
+  }
+  if (wrong.length) return `${wrong.join(", ")} of the wrong type`;
+  return info as unknown as InstanceInfo;
 }
 
 type Page = { missing: true } | { rows: string[][]; count?: number } | { malformed: string };

@@ -64,7 +64,7 @@ test("the extraction sees each dataset's table in its page scripts", () => {
   const scripts = discoveryScripts();
   assert.deepEqual([...tablesOf("")], ["sys_update_set", "sys_scope"], "the wrapper reads its capture context");
   const own = (script) => [...tablesOf(script, (body) => `(function () {${body}\n})();`)];
-  assert.deepEqual(own(scripts.instance), [], "the instance info reads properties only");
+  assert.deepEqual(own(scripts.instance), ["sys_dictionary"], "the instance info reads properties and counts the dictionary");
   for (const spec of DATASETS) {
     assert.deepEqual(own(scripts[`page-${spec.file}`]), [spec.table], spec.file);
     assert.deepEqual(own(scripts[`page-${spec.file}-next`]), [spec.table], `${spec.file} next page`);

@@ -32,21 +32,44 @@ import path from "node:path";
 import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
 import { ExtractError, type Extracted, type InstanceInfo } from "./extract.js";
-import { buildIdentity, IDENTITY_FILE, parseIdentity, type InstanceIdentity } from "./identity.js";
+import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, type InstanceIdentity } from "./identity.js";
 
-export const FORMAT_VERSION = 1;
+/** meta.json v2 (B-305); v1 knowledge still loads, normalised by readMeta, with a rebuild hint. */
+export const FORMAT_VERSION = 2;
+const READABLE_FORMATS = [1, FORMAT_VERSION];
 /** Every real instance has far more tables than this; fewer means a broken extraction. */
 export const MIN_TABLES = 100;
 export const REQUIRED_TABLES = ["sys_user", "task"];
 
+/** The instance a build describes, as meta.json records it (the full record is instance.json). */
+export interface MetaIdentity {
+  /** The instance key derived from the host (B-301); absent in v1 knowledge. */
+  key?: string;
+  instanceName: string;
+  /** The instance's sys_id; provisional (verify with B-219), absent when unknown. */
+  instanceId?: string;
+}
+
 export interface KnowledgeMeta {
+  /** 2 for builds written now; 1 for older knowledge (readMeta fills the v2 fields it can). */
   format: number;
+  /** The build's id: its folder name under builds/, and what `run --kb` checks. */
+  buildId: string;
   instance: string;
   host: string;
   discoveredAt: string;
   durationMs: number;
+  /** glide.buildtag. */
+  platformBuild: string;
+  /** Family and patch, e.g. "xanadu-patch1-hotfix1"; "" when the build tag does not parse. */
+  release: string;
+  identity: MetaIdentity;
+  /** Domain separation was active at discover time; null when unknown (detection provisional). */
+  domainSeparated: boolean | null;
   info: InstanceInfo;
   counts: Record<string, number>;
+  /** sha256 of each stored TSV file, by file name. Absent in v1 knowledge. */
+  datasetHashes?: Record<string, string>;
   warnings: string[];
 }
 
@@ -61,7 +84,7 @@ export function lockFile(instance: string, home?: string): string {
 
 export const CURRENT_FILE = "current.txt";
 export const BUILDS_DIR = "builds";
-const BUILD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
+export const BUILD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const FLAT_FILE = /^(meta\.json|INDEX\.md|[a-z_]+\.tsv)$/;
 /** Leftovers of a crashed writer (staging folders, pointer temp files) are removed after this. */
 const LEFTOVER_AGE_MS = 60 * 60_000;
@@ -119,6 +142,19 @@ export function currentBuild(instance: string, home?: string): Snapshot | undefi
   if (newest) return { id: newest, dir: path.join(root, BUILDS_DIR, newest) };
   if (complete(root)) return migrateFlat(root);
   return undefined;
+}
+
+/** The complete build `id` of the instance, if it has one (current or kept). */
+export function findBuild(instance: string, id: string, home?: string): Snapshot | undefined {
+  if (!BUILD_ID.test(id)) return undefined;
+  const dir = path.join(knowledgeDir(instance, home), BUILDS_DIR, id);
+  return complete(dir) ? { id, dir } : undefined;
+}
+
+/** The other instances whose knowledge holds build `id` (a build id names one instance's build). */
+export function buildOwners(id: string, home: string = dataHome()): string[] {
+  if (!BUILD_ID.test(id)) return [];
+  return safeReaddir(path.join(home, "knowledge")).filter((name) => complete(path.join(home, "knowledge", name, BUILDS_DIR, id))).sort();
 }
 
 /**
@@ -234,10 +270,30 @@ export function readMeta(instance: string, home?: string, build: Snapshot | unde
   if (!existsSync(file)) return undefined;
   try {
     const meta = JSON.parse(readFileSync(file, "utf8")) as KnowledgeMeta;
-    return meta.format === FORMAT_VERSION && usableMeta(meta) ? meta : undefined;
+    if (!READABLE_FORMATS.includes(meta.format) || !usableMeta(meta)) return undefined;
+    return meta.format === 1 ? fromV1(meta, build) : meta;
   } catch {
     return undefined;
   }
+}
+
+/** A v1 meta.json with the v2 fields it allows: the folder's build id, the release from its tag, nothing guessed. */
+function fromV1(meta: KnowledgeMeta, build: Snapshot): KnowledgeMeta {
+  const { discoveredBy: _discoveredBy, ...info } = meta.info as Partial<InstanceInfo> & Pick<InstanceInfo, "build"> & { discoveredBy?: unknown };
+  return {
+    ...meta,
+    buildId: build.id,
+    platformBuild: info.build,
+    release: releaseOf(info.build, info.war ?? ""),
+    identity: { instanceName: info.instanceName ?? "" },
+    domainSeparated: null,
+    info: { instanceName: "", war: "", timeZone: "", dateFormat: "", timeFormat: "", instanceId: "", dictCount: -1, dictUpdated: "", domainSeparated: null, sessionDomain: "", ...info } as InstanceInfo,
+  };
+}
+
+/** Shown while the current build has a v1 meta.json (written before B-305). */
+export function metaHint(instance: string): string {
+  return `The knowledge of ${instance} was built by an older version (no release or domain separation data); rebuild it to record them: ai-4-snow discover -i ${instance}`;
 }
 
 /**
@@ -361,10 +417,11 @@ export function buildFiles(extracted: Extracted): Record<string, string> {
 
 function indexMarkdown(meta: KnowledgeMeta): string {
   const c = meta.counts;
+  const ds = meta.domainSeparated === null ? "unknown" : meta.domainSeparated ? "yes (results depend on the session's domain)" : "no";
   return `# Instance knowledge: ${meta.instance} (${meta.host})
 
-Discovered ${meta.discoveredAt} by ${meta.info.discoveredBy} · build \`${meta.info.build}\`
-Time zone ${meta.info.timeZone || "?"} · date format ${meta.info.dateFormat || "?"}
+Build \`${meta.buildId}\` · discovered ${meta.discoveredAt} · platform build \`${meta.platformBuild}\`${meta.release ? ` (${meta.release})` : ""}
+Time zone ${meta.info.timeZone || "?"} · date format ${meta.info.dateFormat || "?"} · domain separated: ${ds}
 
 Metadata only (no business records). Refresh with \`ai-4-snow discover -i ${meta.instance}\`.
 
@@ -418,26 +475,37 @@ export function writeKnowledge(
   for (const [name, body] of Object.entries(files)) counts[name] = Math.max(0, body.split("\n").length - 2);
   const violations = invariantViolations(extracted.info, counts, (extracted.datasets.tables ?? []).map((row) => row[1] ?? ""));
   if (violations.length) throw new ExtractError(`the extracted knowledge is implausible: ${violations.join("; ")}`);
-  const meta: KnowledgeMeta = {
-    format: FORMAT_VERSION,
-    instance,
-    host,
-    discoveredAt: (hooks.now?.() ?? new Date()).toISOString(),
-    durationMs,
-    info: extracted.info,
-    counts,
-    warnings: extracted.warnings,
-  };
-  const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
-  const index = indexMarkdown(meta);
+  const { info } = extracted;
+  const discoveredAt = (hooks.now?.() ?? new Date()).toISOString();
   const root = knowledgeDir(instance, home);
   const previous = currentBuild(instance, home);
-  const identity = buildIdentity({ profile: instance, host, info: extracted.info, counts, now: meta.discoveredAt, previous: readIdentity(instance, home, previous) });
+  const identity = buildIdentity({ profile: instance, host, info, counts, now: discoveredAt, previous: readIdentity(instance, home, previous) });
+  const names = Object.keys(files).sort();
+  const meta: KnowledgeMeta = {
+    format: FORMAT_VERSION,
+    buildId: "",
+    instance,
+    host,
+    discoveredAt,
+    durationMs,
+    platformBuild: info.build,
+    release: releaseOf(info.build, info.war),
+    identity: { key: identity.key, instanceName: info.instanceName, ...(info.instanceId ? { instanceId: info.instanceId } : {}) },
+    domainSeparated: typeof info.domainSeparated === "boolean" ? info.domainSeparated : null,
+    info,
+    counts,
+    datasetHashes: Object.fromEntries(names.map((name) => [name, sha256(files[name] ?? "")])),
+    warnings: extracted.warnings,
+  };
   const builds = path.join(root, BUILDS_DIR);
   mkdirSync(builds, { recursive: true, mode: 0o700 });
-  const names = Object.keys(files).sort();
-  let id = buildId(meta.discoveredAt, sha256(metaJson, ...names.flatMap((name) => [name, files[name] ?? ""])));
-  for (let n = 1; existsSync(path.join(builds, id)) || id === previous?.id; n++) id = buildId(meta.discoveredAt, sha256(metaJson, id, String(n)));
+  // The id hashes the build's content; meta.json then records it.
+  const content = JSON.stringify(meta);
+  let id = buildId(discoveredAt, sha256(content, ...names.flatMap((name) => [name, files[name] ?? ""])));
+  for (let n = 1; existsSync(path.join(builds, id)) || id === previous?.id; n++) id = buildId(discoveredAt, sha256(content, id, String(n)));
+  meta.buildId = id;
+  const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
+  const index = indexMarkdown(meta);
   const dir = path.join(builds, id);
   const staging = `${dir}.staging-${process.pid}`;
   try {

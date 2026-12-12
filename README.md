@@ -164,6 +164,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | `--allow-protected` | Required for protected instances |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file |
+| `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
 | `--verbose` | Add `host`, `scope`, `historyId`, `historyFile` |
@@ -227,7 +228,7 @@ Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`
 `kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
-`build`, `capture`). In `run`, `returned` tells "returned nothing"
+`build`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
 (`false`, no `result`) from "returned null" (`true`, `"result": null`).
 When a network error is behind a failure, `run`, `probe` and `discover` add
 `cause: {code, hint}`, e.g. `SELF_SIGNED_CERT_IN_CHAIN` with a hint to set
@@ -291,7 +292,8 @@ Protected instances are only scanned on an explicit `discover --allow-protected`
 `kb` reads the profile too: knowledge built for another host than the profile now points to is
 refused (exit 64; run `discover` again). `kb table` and `kb search` start with one tag line,
 e.g. `[ai4snow] instance=acme1 host=acme1.service-now.com build=20261212T010134Z-3f9a1c
-release=glide-… stale=unknown profile=dev`, plus `source=default` when no `-i` was given; `kb
+release=xanadu-patch1 stale=unknown profile=dev` (`release` from `meta.json`, `unknown` when the
+build tag does not parse), plus `source=default` when no `-i` was given; `kb
 status` carries the same as a `kb` object. Lists are sorted by code point, so output is the
 same whatever the locale.
 
@@ -325,6 +327,22 @@ last built, and a fingerprint (`instance_name`, build tag, dictionary row count)
 and `kb status` report it as `identity`. Knowledge built by an older version has no
 `instance.json`; it stays usable, and `kb status` adds a hint to rebuild it. The knowledge
 folder is still named by profile.
+
+`meta.json` (format 2) records the build's `buildId`, the raw build tag (`platformBuild`), the
+`release` parsed from it (`glide-xanadu-07-02-2024__patch1-hotfix1-…` → `xanadu-patch1-hotfix1`),
+the identity (instance key, `instance_name`, the instance's sys_id), whether domain separation
+was active (`domainSeparated`; `null` when it could not be detected) and a sha256 per TSV
+file (`datasetHashes`). `discover` also records the dictionary's row count and last update in
+the fingerprint. The instance id and the domain separation check are provisional until they
+are verified on a live instance. `discover` and `kb status` report `buildId`, `release` and
+`domainSeparated`; knowledge of an older version (format 1) still loads, and `kb status` adds
+a hint to rebuild it.
+
+`run --kb <build_id>` names the knowledge build the script was written from. A build of
+another instance (or of the host the profile pointed at before) exits 64 with
+`failure: "knowledge"` before any request; a match adds `kb: {checked, current}`, with a
+warning when a newer build exists or when the run's build tag differs from the build's. On a
+domain-separated instance every run warns that results depend on the session's domain.
 
 ## Using it from an AI agent
 

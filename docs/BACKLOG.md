@@ -1293,6 +1293,8 @@ R-xx resolutions.
      - capture context fields;
      - elevation and role pages;
      - the build tag;
+     - the `instance_id` property and the domain separation check of `INSTANCE_SCRIPT`
+       (B-305);
      - the `gs.print` newline rendering.
   2. Update the code markers (`provisional` → `verified <family> <date>`).
   3. Record the outcomes per family. Never record hosts.

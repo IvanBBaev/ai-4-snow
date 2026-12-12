@@ -182,6 +182,25 @@
     "knowledge": {
       "$ref": "#/$defs/knowledge"
     },
+    "kb": {
+      "type": "object",
+      "description": "With --kb: the knowledge build the script was written from, checked against the selected instance before anything was sent.",
+      "properties": {
+        "checked": {
+          "type": "string",
+          "pattern": "^\\d{8}T\\d{6}Z-[0-9a-f]{6}$"
+        },
+        "current": {
+          "type": "boolean",
+          "description": "False when a newer build of the instance has been published since."
+        }
+      },
+      "required": [
+        "checked",
+        "current"
+      ],
+      "additionalProperties": false
+    },
     "durationMs": {
       "type": "number",
       "minimum": 0

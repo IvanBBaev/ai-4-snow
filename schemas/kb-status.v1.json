@@ -64,6 +64,19 @@
     "build": {
       "type": "string"
     },
+    "buildId": {
+      "type": "string",
+      "pattern": "^\\d{8}T\\d{6}Z-[0-9a-f]{6}$",
+      "description": "The knowledge build's id (its folder under builds/); pass it to run --kb."
+    },
+    "release": {
+      "type": "string",
+      "description": "Family and patch parsed from the build tag, e.g. xanadu-patch1-hotfix1."
+    },
+    "domainSeparated": {
+      "type": "boolean",
+      "description": "Domain separation was active at discover time (detection provisional until B-219); absent when unknown."
+    },
     "counts": {
       "type": "object",
       "additionalProperties": {

@@ -93,10 +93,28 @@ export function buildIdentity({ profile, host, info, counts, now, previous }: Id
     updated: now,
     fingerprint: {
       instanceName: info.instanceName,
+      ...(info.instanceId ? { instanceId: info.instanceId } : {}),
       build: info.build,
-      dictionaryCount: counts.fields ?? 0,
+      // The instance's own count (B-305) when it answered; else the extracted field rows.
+      dictionaryCount: typeof info.dictCount === "number" && info.dictCount >= 0 ? info.dictCount : (counts.fields ?? 0),
+      ...(info.dictUpdated ? { dictionaryUpdated: info.dictUpdated } : {}),
     },
   };
+}
+
+const BUILD_TAG = /^glide-([a-z]+)-\d{2}-\d{2}-\d{4}(?:__(patch\d+[a-z]?)(?:-(hotfix\d+[a-z]?))?(?:[-_].*)?)?(?:\.zip)?$/i;
+
+/**
+ * The release (reviews/08 §6.1) from glide.buildtag, or glide.war when the tag does not
+ * parse: `glide-xanadu-07-02-2024__patch1-hotfix1-09-25-2024` → `xanadu-patch1-hotfix1`,
+ * `glide-zurich-07-01-2025` → `zurich`; "" when neither has the platform's shape.
+ */
+export function releaseOf(build: string, war = ""): string {
+  for (const tag of [build, war]) {
+    const match = BUILD_TAG.exec(tag.trim());
+    if (match) return [match[1], match[2], match[3]].filter(Boolean).join("-").toLowerCase();
+  }
+  return "";
 }
 
 const isString = (value: unknown): value is string => typeof value === "string";

@@ -44,7 +44,9 @@ on the instance. It works from any agent that can run a terminal command
 3. Write the script to a file (e.g. `query.js`) with your file tool, as UTF-8 — avoids
    shell-quoting and encoding problems on every OS (never pipe it on Windows). Prefer
    read-only scripts.
-4. Run it: `ai-4-snow run query.js -i <name>`
+4. Run it: `ai-4-snow run query.js -i <name> --kb <buildId>`, with the `buildId` that
+   `kb status` printed for that instance. A build of another instance exits 64 and nothing is
+   sent: look the schema up again in the right instance's knowledge.
 5. Read the JSON. On `"failure": "script"` fix the script using `error.message` /
    `error.line` and run again. On any other failure, stop and report `message`.
 
@@ -92,13 +94,15 @@ carries `knowledge: {status: "missing", hint}`: ask the user whether to build it
 (metadata only, no business records; about 2 minutes of read-only load on a large
 instance), and only then run `ai-4-snow discover -i <name>`. Rebuild the same way after an
 upgrade or after large configuration changes; `kb status` shows when it
-was built and for which build tag. The knowledge reflects the instance at that time:
+was built (`buildId`, build tag, `release`). The knowledge reflects the instance at that time:
 when a field is missing from it, check the live instance before concluding it does not exist.
+On a domain-separated instance (`domainSeparated: true` in `kb status`) a run warns that
+results and counts depend on the session's domain: say so when you report them.
 
 ## Command reference
 
 ```
-ai-4-snow run [file|-] -i <name> [--rollback] [--raw]
+ai-4-snow run [file|-] -i <name> [--kb <buildId>] [--rollback] [--raw]
                                  [--timeout <seconds>] [--allow-protected]
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # configured instances (no secrets)
@@ -106,7 +110,7 @@ ai-4-snow add <name> --host <host> --user <user> [--unprotected] [--custom-domai
 ai-4-snow use <name>             # set the default instance
 ai-4-snow guide                  # print this guide
 ai-4-snow discover -i <name>     # (re)build the instance knowledge
-ai-4-snow kb status -i <name>    # knowledge folder, build tag, counts
+ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts
 ai-4-snow kb table <table> -i <name>
 ai-4-snow kb search <term> -i <name>
 ```

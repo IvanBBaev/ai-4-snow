@@ -24,11 +24,11 @@ import {
 } from "./config.js";
 import { ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
-import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
+import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
-import { identityHint, type InstanceIdentity } from "./knowledge/identity.js";
-import { currentBuild, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
+import { identityHint, instanceKey, type InstanceIdentity } from "./knowledge/identity.js";
+import { BUILD_ID, buildOwners, currentBuild, findBuild, metaHint, readIdentity, readMeta, type KnowledgeMeta, type Snapshot } from "./knowledge/store.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
@@ -80,6 +80,7 @@ const OPTIONS = {
   "retry-auth": { type: "boolean" },
   "no-history": { type: "boolean" },
   "no-discover": { type: "boolean" },
+  kb: { type: "string" },
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
@@ -114,6 +115,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
+  kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
   max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
   limit: ["--limit <n>", "Show the newest <n> runs (default 20)"],
@@ -191,6 +193,7 @@ Run options:
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --retry-auth            Sign in even within 15 minutes of a failed sign-in
   --no-history            Do not append the run to the local history
+  --kb <build_id>         The knowledge build the script was written from; checked first
 
 Output options (every JSON command):
   --pretty                Indent the JSON (default: one compact line)
@@ -284,6 +287,9 @@ interface KnowledgeBuild extends FailureDetail {
   dir?: string;
   discoveredAt?: string;
   build?: string;
+  buildId?: string;
+  release?: string;
+  domainSeparated?: boolean;
   durationMs?: number;
   counts?: Record<string, number>;
   identity?: IdentityOutput;
@@ -314,7 +320,54 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     };
   }
   const { meta, identity } = result;
-  return { ok: true, dir: result.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, durationMs: meta.durationMs, counts: meta.counts, ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...(result.warnings ?? []), ...meta.warnings] };
+  return { ok: true, dir: result.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), durationMs: meta.durationMs, counts: meta.counts, ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...(result.warnings ?? []), ...meta.warnings] };
+}
+
+/** The B-305 fields of a build's meta as discover and kb status report them. */
+function metaFields(meta: KnowledgeMeta): { buildId?: string; release?: string; domainSeparated?: boolean } {
+  return {
+    ...(meta.buildId && BUILD_ID.test(meta.buildId) ? { buildId: meta.buildId } : {}),
+    ...(meta.release ? { release: meta.release } : {}),
+    ...(typeof meta.domainSeparated === "boolean" ? { domainSeparated: meta.domainSeparated } : {}),
+  };
+}
+
+/**
+ * `run --kb <build_id>` (KNW-18): the knowledge build the script was written from must be a
+ * build of the selected instance. Checked locally, before anything is sent.
+ */
+function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: KbCheck; meta: KnowledgeMeta | undefined } {
+  const name = profile.name;
+  const hint = `pass the buildId that "ai-4-snow kb status -i ${name}" prints`;
+  if (!BUILD_ID.test(id)) throw new UsageError(`--kb takes a knowledge build id such as 20260102T030405Z-3f9a1c, not "${id}"`, hint);
+  const build = findBuild(name, id, ctx.home);
+  if (!build) {
+    const owners = buildOwners(id, ctx.home).filter((owner) => owner !== name);
+    const of = owners.length ? `; it is a build of ${owners.map((owner) => `"${owner}"`).join(", ")}` : "";
+    throw new KnowledgeError(`knowledge build ${id} is not a build of instance "${name}"${of}. Nothing was sent: look the schema up in the knowledge of the instance the script runs on`, hint);
+  }
+  const host = new URL(profile.baseUrl).host;
+  const identity = readIdentity(name, ctx.home, build);
+  if (identity && identity.key !== instanceKey(host)) {
+    throw new KnowledgeError(
+      `knowledge build ${id} describes ${identity.host}, but instance "${name}" now points at ${host.toLowerCase()}. Nothing was sent`,
+      `ask the user whether to rebuild the knowledge: ai-4-snow discover -i ${name}`,
+    );
+  }
+  return { check: { checked: id, current: currentBuild(name, ctx.home)?.id === id }, meta: readMeta(name, ctx.home, build) };
+}
+
+/** Run warnings from the stored knowledge and the run's meta marker; no extra request. */
+function knowledgeWarnings(profile: InstanceProfile, kb: ReturnType<typeof checkKb> | undefined, meta: KnowledgeMeta | undefined, result: { ran: string; build?: string }): string[] {
+  const warnings: string[] = [];
+  if (kb && !kb.check.current) warnings.push(`knowledge build ${kb.check.checked} is no longer the current one of "${profile.name}"; re-read the knowledge before relying on it`);
+  if (kb && meta && result.build && meta.platformBuild && result.build !== meta.platformBuild) {
+    warnings.push(`the instance build is ${result.build}, knowledge build ${kb.check.checked} was taken on ${meta.platformBuild}; verify critical fields live`);
+  }
+  if (meta?.domainSeparated === true && result.ran !== "no") {
+    warnings.push(`instance "${profile.name}" is domain separated: results and counts depend on the session's domain; say so when reporting them`);
+  }
+  return warnings;
 }
 
 /** Knowledge is built only by an explicit `discover` (R-05); run and probe just report it missing. */
@@ -354,7 +407,7 @@ function instanceSource(ctx: Context): "flag" | "env" | "default" {
 function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta): string {
   const key = readIdentity(name, ctx.home, build)?.key ?? name;
   const safe = (value: string): string => value.replace(/[^\x21-\x7e]/g, "_");
-  const parts = [`instance=${safe(key)}`, `host=${safe(host)}`, `build=${safe(build?.id ?? "unknown")}`, `release=${safe(meta.info.build || "unknown")}`, "stale=unknown"];
+  const parts = [`instance=${safe(key)}`, `host=${safe(host)}`, `build=${safe(meta.buildId || build?.id || "unknown")}`, `release=${safe(meta.release || "unknown")}`, "stale=unknown"];
   if (key !== name) parts.push(`profile=${safe(name)}`);
   if (source === "default") parts.push("source=default");
   return `[ai4snow] ${parts.join(" ")}\n`;
@@ -452,6 +505,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.warnings || warnings.length ? { warnings: [...(output.warnings ?? []), ...warnings] } : {}),
     ...(output.build ? { build: output.build } : {}),
     ...(output.capture ? { capture: output.capture } : {}),
+    ...(output.kb ? { kb: output.kb } : {}),
     durationMs: output.durationMs,
     ...(output.host ? { host: output.host } : {}),
   };
@@ -699,13 +753,14 @@ const COMMANDS: readonly Command[] = [
           print(ctx, { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`], ...(sourceWarnings.length ? { warnings: sourceWarnings } : {}) });
           return EXIT.ok;
         }
-        // Knowledge without instance.json (built by an older version) stays usable, with a rebuild hint.
+        // Knowledge of an older version (meta v1, no instance.json) stays usable, with rebuild hints.
         const identity = readIdentity(name, ctx.home, build);
+        const hints = [...(meta.format < 2 ? [metaHint(name)] : []), ...(identity ? [] : [identityHint(name)])];
         print(ctx, {
           v: 1, command: "kb status", ok: true,
-          kb: { instance: identity?.key ?? name, host, build_id: build.id, release: meta.info.build, instanceSource: source },
-          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts,
-          ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(identity ? {} : { hints: [identityHint(name)] }),
+          kb: { instance: identity?.key ?? name, host, build_id: meta.buildId || build.id, release: meta.release || "unknown", instanceSource: source },
+          instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), counts: meta.counts,
+          ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...sourceWarnings, ...meta.warnings], ...(hints.length ? { hints } : {}),
         });
         return EXIT.ok;
       }
@@ -790,7 +845,7 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "retry-auth", "no-history", "no-discover", "out", "max-stdout"],
+    options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
@@ -809,6 +864,7 @@ const COMMANDS: readonly Command[] = [
       if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
         throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
       }
+      const kb = values.kb === undefined ? undefined : checkKb(ctx, profile, values.kb);
       const stdoutLimit = maxStdout(ctx);
       const script = await readScript(ctx.args[0], ctx.io);
       const options = {
@@ -830,8 +886,11 @@ const COMMANDS: readonly Command[] = [
         ...result,
         returned: result.result !== undefined,
         ...(knowledge ? { knowledge } : {}),
+        ...(kb ? { kb: kb.check } : {}),
         host: new URL(profile.baseUrl).host,
       };
+      const fromKnowledge = knowledgeWarnings(profile, kb, kb ? kb.meta : readMeta(profile.name, ctx.home), result);
+      if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];
       const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
       if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.

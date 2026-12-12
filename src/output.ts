@@ -18,6 +18,13 @@ export const OUTPUT_VERSION = 1;
 /** Knowledge state reported by run and probe: present only when the knowledge is missing. */
 export type KnowledgeReport = { status: "missing"; hint: string };
 
+/** `run --kb <build_id>`: the knowledge build the agent read, checked against the selected instance. */
+export interface KbCheck {
+  checked: string;
+  /** False when a newer build of the instance has been published since. */
+  current: boolean;
+}
+
 /** Instance identity as reported by discover and kb status. */
 export type IdentityOutput = Omit<InstanceIdentity, "format">;
 
@@ -58,6 +65,7 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   /** Current update set and application after the run: where metadata writes were captured. */
   capture?: CaptureContext;
   knowledge?: KnowledgeReport;
+  kb?: KbCheck;
   durationMs: number;
 }
 
@@ -85,6 +93,7 @@ export interface RunSummaryOutput extends VerboseFields {
   warnings?: string[];
   build?: string;
   capture?: CaptureContext;
+  kb?: KbCheck;
   durationMs: number;
 }
 
@@ -172,6 +181,11 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   dir?: string;
   discoveredAt?: string;
   build?: string;
+  /** The knowledge build's id; `run --kb` takes it. */
+  buildId?: string;
+  release?: string;
+  /** Present when known: domain separation was active at discover time. */
+  domainSeparated?: boolean;
   counts?: Record<string, number>;
   /** The build's instance.json without its format field. */
   identity?: IdentityOutput;
@@ -251,6 +265,11 @@ export interface KbStatusOutput {
   dir?: string;
   discoveredAt?: string;
   build?: string;
+  /** The knowledge build's id; `run --kb` takes it. */
+  buildId?: string;
+  release?: string;
+  /** Present when known: domain separation was active at discover time. */
+  domainSeparated?: boolean;
   counts?: Record<string, number>;
   /** Absent for knowledge built before instance.json existed; a rebuild hint is in `hints`. */
   identity?: IdentityOutput;

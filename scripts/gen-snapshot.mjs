@@ -355,12 +355,16 @@ export function generateExtracted({ seed = 1, scale = 1 } = {}) {
   return {
     info: {
       instanceName: "acme-synthetic",
+      instanceId: "",
       build: `glide-synthetic-seed${seed}-scale${scale}`,
       war: "glide-synthetic.zip",
       timeZone: "UTC",
       dateFormat: "yyyy-MM-dd",
       timeFormat: "HH:mm:ss",
-      discoveredBy: "synthetic.generator",
+      dictCount: -1,
+      dictUpdated: "",
+      domainSeparated: false,
+      sessionDomain: "",
     },
     warnings: [],
     datasets: {

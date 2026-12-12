@@ -158,7 +158,7 @@ How the table works:
 | B-602 | SQLite index | W6 | B-308, B-313 | done 7771cbd | [spec](BACKLOG.md#b-602--sqlite-index) |
 | B-603 | Table card | W6 | B-601, B-311 | done 4918183 | [spec](BACKLOG.md#b-603--table-card) |
 | B-604 | Lazy page cache, `kb path`, `kb page` | W6 | B-603, B-107 | done 6bcd1fe | [spec](BACKLOG.md#b-604--lazy-page-cache-kb-path-kb-page) |
-| B-605 | Overview, scope, domain and glossary pages | W6 | B-604 | todo | [spec](BACKLOG.md#b-605--overview-scope-domain-and-glossary-pages) |
+| B-605 | Overview, scope, domain and glossary pages | W6 | B-604 | done 44dcedc | [spec](BACKLOG.md#b-605--overview-scope-domain-and-glossary-pages) |
 | B-606 | Snapshot datasets v2 | W6 | B-308, B-015 | done d4518ee | [spec](BACKLOG.md#b-606--snapshot-datasets-v2) |
 | B-607 | SI, flow and integration pages | W6 | B-604, B-606 | done d2baae3 | [spec](BACKLOG.md#b-607--si-flow-and-integration-pages) |
 | B-608 | Mermaid diagrams | W6 | B-603 | done 7b96138 | [spec](BACKLOG.md#b-608--mermaid-diagrams) |

@@ -106,3 +106,24 @@ test("the schemas are strict: an unknown field or a missing v fails validation",
   assert.equal(SCHEMAS.use({ ...ok, v: undefined }), false);
   assert.equal(SCHEMAS.run({ v: 1, command: "run", ok: true, instance: "d", returned: false, result: 1, logs: [], durationMs: 1 }), false, "result without returned");
 });
+
+// B-613 (SAN-20, R-19): the instance-side result cap.
+test("run --max-result: a larger result stays on the instance; its shape comes back, exit 0", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const runtime = createRuntime();
+  const script = "var rows = [];\nfor (var i = 0; i < 2000; i++) { rows.push({ number: 'INC' + i, note: 'xxxxxxxxxxxxxxxxxxxx' }); }\nreturn { rows: rows };\n";
+  const fetchImpl = () => fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const capped = await runCli(["run", "-", "-i", "dev", "--no-history", "--max-result", "16"], { env, stdin: script, fetchImpl: fetchImpl() });
+  assert.equal(capped.exit, 0, capped.stderr);
+  assert.deepEqual([capped.json.ok, capped.json.returned, capped.json.result], [true, false, undefined]);
+  assert.deepEqual(capped.json.resultCapped, { chars: capped.json.resultCapped.chars, limit: 16 * 1024, shape: { rows: "array(2000) of {number,note}" } });
+  assert.ok(capped.json.resultCapped.chars > 16 * 1024);
+  assert.match(capped.json.warnings.at(-1), /above the --max-result cap of 16 KB and stayed on the instance/);
+  assert.doesNotMatch(capped.stdout, /INC1999/);
+  const whole = await runCli(["run", "-", "-i", "dev", "--no-history", "--out", path.join(tempDir("ai4snow-out-"), "r.json")], { env, stdin: script, fetchImpl: fetchImpl() });
+  assert.equal(whole.json.returned, true, "the 1 MB default lets it through");
+  const bad = await runCli(["run", "-", "-i", "dev", "--max-result", "0"], { env, stdin: script });
+  assert.equal(bad.exit, 64);
+});

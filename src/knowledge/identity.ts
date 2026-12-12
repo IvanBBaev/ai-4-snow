@@ -299,7 +299,7 @@ knowledge current again) clears the staleness. live.json next to it holds the la
 `;
 }
 
-function writeAtomic(file: string, text: string): void {
+export function writeAtomic(file: string, text: string): void {
   const temp = `${file}.tmp-${process.pid}`;
   writeFileSync(temp, text, { mode: 0o600 });
   try {

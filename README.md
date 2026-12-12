@@ -31,6 +31,7 @@ ai-4-snow add dev  --host dev12345.service-now.com --user admin --unprotected
 ai-4-snow add prod --host acme.service-now.com     --user admin     # protected (default)
 # fill in SN_PASSWORD yourself, in your own editor; never paste it into an AI chat
 ai-4-snow probe -i dev          # sign-in check, runs nothing
+ai-4-snow probe -i dev --capabilities   # optional: does global accept ES2021? (one compile test)
 ai-4-snow instances             # list (no secrets)
 ai-4-snow use dev               # optional default
 ```
@@ -167,7 +168,7 @@ writes were captured) and
 `platformMessages: {error, info}` (session messages such as a business rule aborting a
 write). Each of these is best effort: a platform call that fails only drops its field.
 
-The script can call four helpers on `A4S` (ES5, part of the wrapper):
+The script can call these helpers on `A4S` (ES5, part of the wrapper):
 
 | Helper | |
 |---|---|
@@ -175,6 +176,13 @@ The script can call four helpers on `A4S` (ES5, part of the wrapper):
 | `A4S.count(table, encodedQuery)` | The number of matching records (a `GlideAggregate` COUNT) |
 | `A4S.mustInsert(gr)` | `gr.insert()`, returning the sys_id; throws when the insert returns nothing, with the record's and the session's error messages (business rule abort, data policy, ACL) |
 | `A4S.mustUpdate(gr)` | The same for `gr.update()` |
+| `A4S.assertSchema({table: [fields]})` | Throws `A4S_SCHEMA: <table>.<field> does not exist on this instance` for each missing table or field (`isValid()` / `isValidField()`) |
+
+While the knowledge is stale (the `KB-*` findings no longer block), `run` puts the tables and
+fields the knowledge could not confirm into the wrapper's parameter literal and the prelude
+checks them **before the script's first line**: a missing one fails the run (exit 1) with
+`A4S_SCHEMA: … (checked before the script, so none of it ran; …)` and no line number. The names
+are listed in `analysis.asserted`; `--raw` posts no wrapper and so asserts nothing.
 
 The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table.
 
@@ -190,7 +198,9 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | Option | |
 |---|---|
 | `-i, --instance <name>` | Instance to use |
-| `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request |
+| `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request. `check --scope <sys_id\|namespace>` judges a script for that scope ([Analyzer gate](#analyzer-gate)) |
+| `--es es5\|es2021` | Target ES level of the analysis (`run`, `check`); `es2021` in the global scope is refused (exit 64) unless `probe --capabilities` proved it on this instance |
+| `--max-result <KB>` | A result whose JSON is longer stays on the instance (default 1024); see [Large results](#large-results-and-compile-errors) |
 | `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)) |
 | `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the script trailer) |
 | `--ticket <id>` | The change or incident the run belongs to (optional; kept in history and in the script trailer) |
@@ -290,6 +300,16 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
 - `ai-4-snow check [file|-]` runs the same analysis offline, with no credentials (`-i <name>`
   adds that instance's protection and knowledge): exit 0 for pass or warn, 3 for block, 64 for
   usage errors.
+- Target: `analysis.target` is `{scope, es}` plus `source` when not the default es5. First
+  match wins: `--es`; for `check --scope <sys_id|namespace>`, the scope's `js_level` in the
+  instance's knowledge (`es_latest` → es2021, `helsinki_es5`, `traditional` or empty → es5; a
+  scope the current knowledge does not list is `KB-UNKNOWN-SCOPE`, exit 64); in the global scope,
+  the result of `probe --capabilities` while the instance still runs the build tag it was taken
+  on; else es5. `probe --capabilities` posts one compile test with ES2015+ syntax and no table
+  (it needs the user's consent like any run, and is kept in history): a compilation error
+  records `es5`, a clean run records `es2021` in `<data>/knowledge/<instance>/capabilities.json`
+  (`capabilities` in its output). Even at es2021, `let`/`const` stay `ES-LEVEL` in the global
+  scope: Rhino compiles them there function-scoped, without the temporal dead zone.
 - `run --dry-run` never contacts the instance and prints the target (host, scope, protected,
   rollback), the mode (`read` / `write`), the verdict, the exact wrapped script and
   `scriptHash` (SHA-256 of the decoded script; identical input, identical hash).
@@ -330,6 +350,12 @@ Ctrl+C ends the process at once. On Windows, Ctrl+C in a console works the same 
 window or `taskkill /F` ends the process without a sign-out.
 
 ## Large results and compile errors
+
+A returned value whose JSON is longer than `--max-result` (default 1024 KB, counted in
+characters) never leaves the instance: the wrapper prints only its length and shape, and `run`
+exits 0 with `returned: false`, `resultCapped: {chars, limit, shape}` and a warning. Return less
+(aggregate, `setLimit`, fewer fields); raise `--max-result` only for a read-only script, since a
+rerun repeats its writes.
 
 A `run` document larger than 16 KB (`--max-stdout <bytes>` or `AI4SNOW_MAX_STDOUT` to change
 it), or any run with `--out <file>`, is written in full to a file (mode 0600): `--out`, else

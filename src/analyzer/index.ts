@@ -25,6 +25,7 @@ export * from "./types.js";
 export { groupFindings } from "./group.js";
 export { esRule, ES_RULE_DEFS, rhinoExtensionFindings, unparsedFindings } from "./rules/es.js";
 export { kbRule, KB_RULES, type AnalyzerKnowledge, type KnowledgeSchema } from "./rules/kb.js";
+export * from "./target.js";
 
 export function analyzeScript(script: string, options: AnalyzeOptions = {}): Analysis {
   return analyzeWithComments(script, options).analysis;
@@ -47,12 +48,12 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
         ? walk(
             parsed.program,
             [
-              esRule({ es, source }),
+              esRule({ es, source, global: options.scope === "global" }),
               writeRule({ rollback: options.rollback }),
               dangerousRule(),
               dataRule(),
               ...(options.knowledge ? [kbRule(options.knowledge)] : []),
-              correctnessRule({ raw: options.raw, scoped: options.scoped, ...hooks }),
+              correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),
               perfRule(hooks),
             ],
             { source },

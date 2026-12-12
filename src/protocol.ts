@@ -13,6 +13,11 @@
 // a meta marker after the result with the build tag, capture context and
 // platform messages. B-312 adds the instance's identity to the marker: cheap
 // property and session reads only, never a database query (R-11, ARCH-20).
+//
+// B-613 (SAN-20) adds two hooks, both off unless the caller sets them: a result cap (a result
+// whose JSON is longer than `maxResult` is replaced by a capped marker with its shape, so the
+// data never crosses the wire) and a schema assertion (tables and fields the knowledge could
+// not confirm, checked before the script's first line: a missing one throws A4S_SCHEMA).
 
 import { randomBytes } from "node:crypto";
 import { PRINT_PREFIX } from "./page.js";
@@ -58,9 +63,19 @@ export interface PlatformMessages {
   info?: string[];
 }
 
+/** A result above the cap: not transferred; its length and shape instead (B-613). */
+export interface CappedResult {
+  /** Length of the result's JSON in characters (UTF-16 code units). */
+  chars: number;
+  /** The result's shape, as resultShape describes it (two levels). */
+  shape: unknown;
+}
+
 export interface ParsedOutput {
   /** Value the script returned, when it returned one. */
   result?: unknown;
+  /** The script returned a value longer than the cap; it stayed on the instance. */
+  capped?: CappedResult;
   /** Error the script threw, caught by the wrapper. */
   error?: ScriptError;
   /** Every other printed line (gs.print / gs.info / gs.log echo). */
@@ -79,6 +94,7 @@ export interface Markers {
   result: string;
   error: string;
   meta: string;
+  capped: string;
 }
 
 /** A 128-bit random nonce, hex-encoded. One per run. */
@@ -87,11 +103,22 @@ export function newNonce(): string {
 }
 
 export function markersFor(nonce: string): Markers {
-  return { result: `@@A4S:${nonce}:R@@`, error: `@@A4S:${nonce}:E@@`, meta: `@@A4S:${nonce}:M@@` };
+  return { result: `@@A4S:${nonce}:R@@`, error: `@@A4S:${nonce}:E@@`, meta: `@@A4S:${nonce}:M@@`, capped: `@@A4S:${nonce}:T@@` };
 }
 
 /** Results longer than this (UTF-16 code units, 500 KB) are printed as numbered chunks. */
 export const CHUNK_SIZE = 500 * 1024;
+
+/** `run --max-result` default, in KB (1024 characters) of the result's JSON (R-19). */
+export const DEFAULT_MAX_RESULT_KB = 1024;
+
+/** Optional prelude hooks (B-613). */
+export interface WrapHooks {
+  /** Cap on the result's JSON length in characters; above it only the capped marker is printed. */
+  maxResult?: number;
+  /** table → fields asserted to exist before the script runs (A4S.assertSchema). */
+  schema?: Record<string, string[]>;
+}
 
 /**
  * An ES5 literal for a JSON value: JSON plus escaped U+2028/U+2029, which are
@@ -130,6 +157,18 @@ const PRELUDE = [
   "} catch (e) { converted++; return str(x); }",
   "return x;",
   "}",
+  "var TAG = Object.prototype.toString, OWN = Object.prototype.hasOwnProperty;",
+  "function isArray(x) { return TAG.call(x) === '[object Array]'; }",
+  "function isPlain(x) { return x !== null && typeof x === 'object' && TAG.call(x) === '[object Object]'; }",
+  "function plain(x) { var c = converted, v = replacer('', x); converted = c; return v; }",
+  "function kindOf(x) { if (x === null) { return 'null'; } if (isArray(x)) { return 'array(' + x.length + ')'; } return TAG.call(x) === '[object Date]' ? 'string' : typeof x; }",
+  "function keyList(o) { var k = [], n = 0, p; for (p in o) { if (OWN.call(o, p)) { n++; if (k.length < 30) { k.push(p); } } } return '{' + k.join(',') + (n > 30 ? ',\\u2026' : '') + '}'; }",
+  "function describe(x) {",
+  "x = plain(x);",
+  "if (isArray(x)) { if (!x.length) { return 'array(0)'; } var f = plain(x[0]); return 'array(' + x.length + ') of ' + (isPlain(f) ? keyList(f) : kindOf(f)); }",
+  "return isPlain(x) ? 'object ' + keyList(x) : kindOf(x);",
+  "}",
+  "function shape(x) { x = plain(x); if (!isPlain(x)) { return describe(x); } var out = {}, n = 0, p; for (p in x) { if (OWN.call(x, p)) { if (n < 30) { out[p] = describe(x[p]); } n++; } } if (n > 30) { out['\\u2026'] = (n - 30) + ' more keys'; } return out; }",
   "function marker(kind, part) { return '@@A4S:' + P.nonce + ':' + kind + part + '@@'; }",
   "function emit(kind, value) {",
   "var s;",
@@ -138,6 +177,7 @@ const PRELUDE = [
   "kind = 'E'; s = JSON.stringify({ message: 'The returned value is not JSON-serialisable: ' + str((e && e.message) || e) });",
   "}",
   "if (typeof s !== 'string') { s = 'null'; }",
+  "if (kind === 'R' && P.max && s.length > P.max) { var sh; try { sh = shape(value); } catch (e) { sh = 'unknown'; } kind = 'T'; s = JSON.stringify({ truncated: true, chars: s.length, shape: sh }); }",
   "if (s.length <= P.chunk) { gs.print(marker(kind, '') + s); return; }",
   "var parts = [], i = 0, end, c;",
   "while (i < s.length) {",
@@ -147,7 +187,7 @@ const PRELUDE = [
   "}",
   "for (var n = 0; n < parts.length; n++) { gs.print(marker(kind, '#' + (n + 1) + '/' + parts.length) + parts[n]); }",
   "}",
-  "function err(e) { return { message: str((e && e.message) || e), line: e && e.lineNumber, stack: e && e.stack ? str(e.stack) : '' }; }",
+  "function err(e) { if (e && e.a4sSchema) { return { message: str(e.message) }; } return { message: str((e && e.message) || e), line: e && e.lineNumber, stack: e && e.stack ? str(e.stack) : '' }; }",
   "function messages(name) {",
   "var out = [];",
   "try {",
@@ -203,14 +243,28 @@ const PRELUDE = [
   "ga.addAggregate('COUNT'); ga.query();",
   "return ga.next() ? Number(ga.getAggregate('COUNT')) : 0;",
   "}",
-  "return { emit: emit, err: err, meta: meta, api: { version: 2, params: P.params, mustInsert: mustInsert, mustUpdate: mustUpdate, table: table, count: count } };",
+  "function missingSchema(spec) {",
+  "var missing = [], t, f, i, gr;",
+  "for (t in spec) {",
+  "if (!OWN.call(spec, t)) { continue; }",
+  "gr = new GlideRecord(t);",
+  "if (!gr.isValid()) { missing.push(t); continue; }",
+  "f = spec[t] || [];",
+  "for (i = 0; i < f.length; i++) { if (!gr.isValidField(f[i])) { missing.push(t + '.' + f[i]); } }",
+  "}",
+  "return missing;",
+  "}",
+  "function schemaError(missing, note) { var e = new Error('A4S_SCHEMA: ' + missing.join(', ') + (missing.length > 1 ? ' do' : ' does') + ' not exist on this instance' + note); e.a4sSchema = true; return e; }",
+  "function assertSchema(spec) { var m = missingSchema(spec); if (m.length) { throw schemaError(m, ''); } }",
+  "function before() { if (P.schema) { var m = missingSchema(P.schema); if (m.length) { throw schemaError(m, ' (checked before the script, so none of it ran; the knowledge is stale)'); } } }",
+  "return { emit: emit, err: err, meta: meta, before: before, api: { version: 2, params: P.params, mustInsert: mustInsert, mustUpdate: mustUpdate, table: table, count: count, assertSchema: assertSchema } };",
   "})",
 ].join(" ");
 
 // The user's script sits between WRAPPER_INNER and the epilogue, inside its own
 // function: a `var A4S` or `__a4s` in the script cannot reach the epilogue's copy.
 const WRAPPER_START = "(function () { var __a4s = ";
-const WRAPPER_INNER = "; var A4S = __a4s.api; try { var __ai4snowResult = (function () {";
+const WRAPPER_INNER = "; var A4S = __a4s.api; try { __a4s.before(); var __ai4snowResult = (function () {";
 const WRAPPER_SUFFIX_START = "})(); if (typeof __ai4snowResult !== 'undefined')";
 const WRAPPER_SUFFIX =
   WRAPPER_SUFFIX_START +
@@ -225,8 +279,9 @@ const WRAPPER_SUFFIX =
  * application, read after the script ran) and platform messages. `params` reaches
  * the script as `A4S.params`, through one JSON literal.
  */
-export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}, trailer?: string): string {
-  const literal = scriptLiteral({ nonce, chunk: CHUNK_SIZE, params });
+export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}, trailer?: string, hooks: WrapHooks = {}): string {
+  const schema = hooks.schema && Object.keys(hooks.schema).length ? hooks.schema : undefined;
+  const literal = scriptLiteral({ nonce, chunk: CHUNK_SIZE, ...(hooks.maxResult ? { max: hooks.maxResult } : {}), ...(schema ? { schema } : {}), params });
   return `${WRAPPER_START}${PRELUDE}(${literal})${WRAPPER_INNER}${withTrailer(script, trailer)}\n${WRAPPER_SUFFIX}`;
 }
 
@@ -268,8 +323,8 @@ function cleanLine(line: string): string {
   return inner === -1 ? printed : printed.slice(inner + WRAPPER_INNER.length);
 }
 
-type Kind = "result" | "error" | "meta";
-const KINDS: Record<string, Kind> = { R: "result", E: "error", M: "meta" };
+type Kind = "result" | "error" | "meta" | "capped";
+const KINDS: Record<string, Kind> = { R: "result", E: "error", M: "meta", T: "capped" };
 
 /** An accepted marker: its JSON value, the raw text when it is not JSON, or why its chunks did not add up. */
 type Marked = { kind: Kind; value?: unknown; bad?: string; incomplete?: string };
@@ -282,7 +337,7 @@ type Marked = { kind: Kind; value?: unknown; bad?: string; incomplete?: string }
 function readMarker(line: string, nonce: string): { kind: Kind; part?: [number, number]; payload: string } | null {
   const start = `${PRINT_PREFIX}@@A4S:${nonce}:`;
   if (!line.startsWith(start)) return null;
-  const head = /^([REM])(?:#(\d{1,6})\/(\d{1,6}))?@@/.exec(line.slice(start.length));
+  const head = /^([REMT])(?:#(\d{1,6})\/(\d{1,6}))?@@/.exec(line.slice(start.length));
   const kind = head?.[1] ? KINDS[head[1]] : undefined;
   if (!head || !kind) return null;
   const payload = line.slice(start.length + head[0].length);
@@ -352,6 +407,15 @@ function applyMarked(parsed: ParsedOutput, marked: Marked): void {
   if (marked.incomplete) {
     const what = marked.kind === "result" ? "result" : "error report";
     parsed.error = { message: `The ${what} was cut short: ${marked.incomplete}` };
+    return;
+  }
+  if (marked.kind === "capped") {
+    const value = marked.value;
+    if (isObject(value) && value.truncated === true && typeof value.chars === "number" && value.chars >= 0) {
+      parsed.capped = { chars: value.chars, shape: value.shape ?? "unknown" };
+    } else {
+      parsed.error = { message: `Capped-result marker carried unexpected content: ${String(marked.bad ?? JSON.stringify(value)).slice(0, 200)}` };
+    }
     return;
   }
   if (marked.kind === "result") {

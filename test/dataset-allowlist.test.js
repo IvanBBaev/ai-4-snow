@@ -70,8 +70,9 @@ function unlisted(scripts) {
 
 test("discovery scripts query only allow-listed metadata tables", () => {
   assert.deepEqual(unlisted(discoveryScripts()), []);
-  // The A4S table helpers are skipped above: discovery never calls them.
-  for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(script, /A4S\.(table|count)\(/, name);
+  // The A4S table helpers are skipped above: discovery never calls them, and its wrapper asserts no schema.
+  for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(script, /A4S\.(table|count|assertSchema)\(/, name);
+  for (const [name, script] of Object.entries(discoveryScripts())) assert.doesNotMatch(wrapScript(script, GOLDEN_NONCE), /"schema":/, name);
 });
 
 test("the extraction sees each dataset's table in its page scripts", () => {

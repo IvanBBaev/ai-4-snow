@@ -1302,6 +1302,9 @@ R-xx resolutions.
      - the `gs.print` newline rendering;
      - discovery's `sys_id` keyset paging (B-308): `sys_id>X^ORDERBYsys_id` with `setLimit` on
        each dataset table (incl. `v_plugin`), and that the database orders `sys_id` as code points.
+     - B-613: the capability probe's outcome in global (compilation error wording, or a clean
+       run), `isValid()`/`isValidField()` behind `A4S.assertSchema`, and the capped-result
+       marker on a result over 1 MB.
   2. Update the code markers (`provisional` → `verified <family> <date>`).
   3. Record the outcomes per family. Never record hosts.
 - **Acceptance criteria:**

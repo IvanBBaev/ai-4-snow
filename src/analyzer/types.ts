@@ -68,6 +68,8 @@ export interface AnalyzeOptions {
   raw?: boolean;
   /** Target ES level; defaults to {@link DEFAULT_ES_LEVEL}. */
   es?: EsLevel;
+  /** The scope the script is judged for (target.ts): "global" adds the global-only checks; absent: not known. */
+  scope?: string;
   /** The run records data changes for rollback: WRITE-NO-ROLLBACK is not reported. */
   rollback?: boolean;
   /** The knowledge build of the target instance: the KB-* rules run only with it (B-315). */

@@ -251,3 +251,48 @@ test("A4S.mustInsert returns the new sys_id; A4S.table and A4S.count read the in
 test("the helpers are ES5 like the rest of the prelude", () => {
   assert.doesNotThrow(() => parseEs5(wrapScript("return A4S.count('incident');", newNonce())));
 });
+
+// B-613 (SAN-20): the result cap and the schema assertion.
+test("a result above the cap stays on the instance: a capped marker with its length and shape comes back", () => {
+  const rows = Array.from({ length: 300 }, (_, i) => ({ number: `INC${i}`, state: "2" }));
+  const wrapped = wrapScript("return { rows: rows, n: 300 };", NONCE, {}, undefined, { maxResult: 1024 });
+  assert.doesNotThrow(() => parseEs5(wrapped));
+  const printed = [];
+  vm.runInNewContext(wrapped, { rows, gs: { print: (text) => printed.push(`*** Script: ${text}`) } }, { filename: "script" });
+  assert.ok(!printed.some((line) => line.includes("INC1")), "no row crossed the wire");
+  const parsed = parseOutput(printed.join("\n"), NONCE);
+  assert.equal(parsed.result, undefined);
+  assert.equal(parsed.capped.chars, JSON.stringify({ rows, n: 300 }).length);
+  assert.deepEqual(parsed.capped.shape, { rows: "array(300) of {number,state}", n: "number" });
+  const small = runWrappedHooks("return 'ok';", { maxResult: 1024 });
+  assert.equal(parseOutput(small.join("\n"), NONCE).result, "ok");
+});
+
+test("a capped marker is only accepted in its own shape", () => {
+  const { capped } = markersFor(NONCE);
+  assert.match(parseOutput(`*** Script: ${capped}{"rows":[1,2]}`, NONCE).error.message, /^Capped-result marker carried unexpected content/);
+});
+
+function runWrappedHooks(script, hooks, globals = {}) {
+  const printed = [];
+  vm.runInNewContext(wrapScript(script, NONCE, {}, undefined, hooks), { ...globals, gs: { print: (text) => printed.push(`*** Script: ${text}`) } }, { filename: "script" });
+  return printed;
+}
+
+test("A4S.assertSchema throws before the script's first line; line numbers stay", () => {
+  const schema = { incident: ["short_description", "u_missing"], no_such_table: [] };
+  const wrapped = wrapScript("gs.print('ran');\nA4S.mustInsert(A4S.table('incident'));", NONCE, {}, undefined, { schema });
+  assert.doesNotThrow(() => parseEs5(wrapped));
+  assert.ok(wrapped.split("\n")[0].endsWith("gs.print('ran');"));
+  const before = helperRuntime.writes.length;
+  const out = helperRuntime.run(wrapped);
+  const parsed = parseOutput(out.output, NONCE);
+  assert.equal(parsed.error.message, "A4S_SCHEMA: incident.u_missing, no_such_table do not exist on this instance (checked before the script, so none of it ran; the knowledge is stale)");
+  assert.equal(parsed.error.line, undefined);
+  assert.deepEqual(parsed.logs, []);
+  assert.equal(helperRuntime.writes.length, before);
+  // Every name exists: the script runs, and its own error keeps its own line.
+  const ok = parseOutput(helperRuntime.run(wrapScript("var a = 1;\nthrow new Error('line two');", NONCE, {}, undefined, { schema: { incident: ["short_description"] } })).output, NONCE);
+  assert.deepEqual([ok.error.message, ok.error.line], ["line two", 2]);
+  assert.equal(runHelpers("A4S.assertSchema({ incident: ['u_nope'] });").error.message, "A4S_SCHEMA: incident.u_nope does not exist on this instance");
+});

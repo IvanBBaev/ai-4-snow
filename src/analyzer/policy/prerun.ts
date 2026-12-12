@@ -25,6 +25,8 @@ export type RuleCatalog = ReadonlyMap<string, RuleDef>;
 /** A finding as a rule emits it. `binding` identifies the record binding it is about. */
 export interface PolicyFinding extends Finding {
   binding?: number | string;
+  /** KB-UNKNOWN-*: the table (and field) the knowledge does not know, for the runtime schema assertion (B-613). */
+  schemaRef?: { table: string; field?: string };
 }
 
 /** The flags that unlock capabilities; the same shape is recorded in history (§7.4). */

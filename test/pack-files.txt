@@ -32,6 +32,7 @@ build/analyzer/scope.js
 build/analyzer/source.js
 build/analyzer/suggest.js
 build/analyzer/suppress.js
+build/analyzer/target.js
 build/analyzer/types.js
 build/analyzer/values.js
 build/analyzer/verdict.js
@@ -43,6 +44,7 @@ build/doctor.js
 build/errors.js
 build/history.js
 build/http.js
+build/knowledge/capabilities.js
 build/knowledge/discover.js
 build/knowledge/domains.js
 build/knowledge/extract.js

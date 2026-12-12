@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { FALLBACK_RULES } from "./fallback.js";
 import { groupFindings } from "./group.js";
 import { analyzeWithComments } from "./index.js";
-import { decidePrerun, type AppliedSuppression, type Decision, type PolicyContext, type PolicyFlags, type RuleCatalog, type RuleDef } from "./policy/prerun.js";
+import { decidePrerun, type AppliedSuppression, type Decision, type PolicyContext, type PolicyFinding, type PolicyFlags, type RuleCatalog, type RuleDef } from "./policy/prerun.js";
 import { CORRECTNESS_RULES } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES } from "./rules/data.js";
@@ -46,6 +46,12 @@ export interface Verdict {
   scriptHash: string;
   /** The knowledge build the KB rules checked the script against; absent when they did not run. */
   knowledge?: { build: string; stale: boolean };
+  /**
+   * The runtime schema assertion (§5.3, SAN-20): table → fields the knowledge could not confirm,
+   * checked by the wrapper before the script's first line. Only while the knowledge is stale
+   * or unverified, when the KB findings no longer block.
+   */
+  schemaAssertions?: Record<string, string[]>;
 }
 
 export interface JudgeOptions {
@@ -59,6 +65,8 @@ export interface JudgeOptions {
   all?: boolean;
   /** The knowledge build of the target instance, for the KB rules (B-315). Stale knowledge sets `context.knowledgeStale`. */
   knowledge?: AnalyzerKnowledge;
+  /** The resolved target (target.ts); es5 in the global scope when absent. */
+  target?: { es: EsLevel; scope: string };
 }
 
 export function scriptHash(script: string): string {
@@ -89,9 +97,30 @@ export function nextStep(findings: readonly Finding[], refused: readonly string[
   return parts.join(" ") || "Do not send this script; report the findings to the user.";
 }
 
+const SCHEMA_NAME = /^[A-Za-z0-9_]+$/;
+
+/** table → fields of the KB-UNKNOWN-* findings (suppressed ones too: the platform decides). */
+export function schemaAssertions(findings: readonly PolicyFinding[]): Record<string, string[]> | undefined {
+  const out = new Map<string, Set<string>>();
+  for (const f of findings) {
+    const ref = f.schemaRef;
+    if (!ref || !SCHEMA_NAME.test(ref.table) || (ref.field !== undefined && !SCHEMA_NAME.test(ref.field))) continue;
+    const fields = out.get(ref.table) ?? new Set<string>();
+    if (ref.field !== undefined) fields.add(ref.field);
+    out.set(ref.table, fields);
+  }
+  if (!out.size) return undefined;
+  return Object.fromEntries([...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([table, fields]) => [table, [...fields].sort()]));
+}
+
 export function judgeScript(script: string, options: JudgeOptions): Verdict {
-  const { knowledge } = options;
-  const { analysis, comments, source } = analyzeWithComments(script, { ...(options.raw ? { raw: true } : {}), ...(options.rollback ? { rollback: true } : {}), ...(knowledge ? { knowledge } : {}) });
+  const { knowledge, target } = options;
+  const { analysis, comments, source } = analyzeWithComments(script, {
+    ...(options.raw ? { raw: true } : {}),
+    ...(options.rollback ? { rollback: true } : {}),
+    ...(knowledge ? { knowledge } : {}),
+    ...(target ? { es: target.es, scope: target.scope } : {}),
+  });
   const inline = parseSuppressions(comments, source, RULE_CATALOG);
   const policy = decidePrerun({
     findings: [...analysis.findings, ...inline.findings],
@@ -103,11 +132,13 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
   const mode = analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
-  const grouped = groupFindings(visible.map(({ binding: _binding, ...finding }) => finding)).sort(
+  const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, ...finding }) => finding)).sort(
     (a, b) => (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) || a.line - b.line || a.column - b.column,
   );
   const shown = options.all ? grouped : grouped.slice(0, MAX_SHOWN_FINDINGS);
   const next = nextStep(policy.findings, policy.refused, policy.decision);
+  // --raw posts no wrapper, so nothing can assert.
+  const assertions = !options.raw && (knowledge?.stale || options.context.kbUnverified) ? schemaAssertions(analysis.findings) : undefined;
   return {
     decision: policy.decision,
     engine: analysis.engine,
@@ -122,5 +153,6 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     ...(next ? { next } : {}),
     scriptHash: scriptHash(script),
     ...(knowledge ? { knowledge: { build: knowledge.build, stale: Boolean(knowledge.stale) } } : {}),
+    ...(assertions ? { schemaAssertions: assertions } : {}),
   };
 }

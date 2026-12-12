@@ -132,6 +132,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `sys_email` or `ecc_queue` without a `sys_created_on` window (on `sys_audit`: or `tablename`
   and `documentkey`) is refused (exit 3, `resolve: "fix"`); only the new `--allow-heavy` flag of
   `run` and `check` sends it, as a warning — never `--force` or a suppression comment (B-612).
+- Target resolution for the analyzer: `--es es5|es2021` on `run` and `check`, `check --scope`
+  judged by the scope's `js_level` in the knowledge (`KB-UNKNOWN-SCOPE`, exit 64, for a scope it
+  does not list), and `probe --capabilities`, a compile test that records whether the global
+  scope accepts ES2021 (bound to the build tag; `--es es2021` in global is refused without it);
+  `analysis.target.source` says where the level came from (B-613).
+- `run --max-result <KB>` (default 1024): a longer result stays on the instance and only
+  `resultCapped: {chars, limit, shape}` comes back; while the knowledge is stale the wrapper
+  asserts the names the knowledge could not confirm before the script's first line
+  (`A4S_SCHEMA`, `analysis.asserted`, `A4S.assertSchema`) (B-613).
 
 ### Changed
 
@@ -143,6 +152,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - New profiles are protected by default; protected gating is fail-closed and steers to the
   human (B-011).
 - Non-global `--scope` runs are refused for now, and scripts are ES5 everywhere (B-016).
+- In the global scope `let`/`const` stay `ES-LEVEL` findings even at an es2021 target (Rhino's
+  legacy semantics), and a result over 1 MB is no longer transferred by default (B-613).
 - The default timeout is 110 s instead of 300 s (B-005).
 - `agent/SKILL.md` rewritten for the current CLI: hard rules first, knowledge lookups and
   staleness, the analyzer gate, approved writes, an `.ai4snow/` scratch folder; a test keeps its

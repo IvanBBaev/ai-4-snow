@@ -28,7 +28,9 @@ test("the golden wrapper adds no database query: properties and session reads on
   const text = readFileSync(path.join(dir, "wrapper-v2.js"), "utf8");
   const created = [];
   const props = [];
-  // The A4S table helpers (B-614) run only when the script calls them.
+  // The A4S table helpers (B-614) run only when the script calls them; the schema assertion
+  // (B-613) only when the parameter literal carries a "schema", which this wrapper's does not.
+  assert.doesNotMatch(text, /"schema":/);
   walkOwn(parseEs5(text), (node) => {
     if (node.type === "NewExpression" && node.callee.name !== "Error") created.push(`${node.callee.name}(${node.arguments.map((a) => a.value ?? "").join(",")})`);
     if (node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "prop") props.push(node.arguments[0]?.value);

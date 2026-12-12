@@ -109,3 +109,23 @@ test("stale knowledge turns KB findings into information, except on a protected 
   assert.equal(refused.exit, 3);
   assert.equal(kbFinding(refused.json).action, "block");
 });
+
+// B-613 (SAN-20): stale knowledge no longer blocks, so the wrapper asserts the unconfirmed names first.
+test("stale knowledge: the run asserts the names the knowledge does not know before the script's first line", async () => {
+  const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const { env } = setup();
+  const later = () => TAKEN + 45 * DAY;
+  const dry = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: READ, now: later });
+  assert.deepEqual(dry.json.analysis.asserted, ["incident.u_missing"]);
+  assert.match(dry.json.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
+  const runtime = createRuntime();
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin: READ, fetchImpl: fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl, now: later });
+  assert.equal(exit, 1);
+  assert.equal(json.failure, "script");
+  assert.match(json.error.message, /^A4S_SCHEMA: incident\.u_missing does not exist on this instance \(checked before the script, so none of it ran/);
+  assert.equal(json.error.line, undefined);
+  // Current knowledge: the finding is a warning and nothing is asserted.
+  const current = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: READ, now: () => TAKEN + DAY });
+  assert.equal(current.json.analysis.asserted, undefined);
+  assert.doesNotMatch(current.json.wrapped, /"schema":/);
+});

@@ -37,6 +37,11 @@ export interface EsRuleOptions {
   /** The target level; ES5 unless a capability probe proved otherwise. */
   es: EsLevel;
   source: Source;
+  /**
+   * The script runs in the global scope: `let`/`const` stay reported above ES5 too, because
+   * Rhino compiles them there with its legacy semantics (function-scoped, no TDZ) (§3.3).
+   */
+  global?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -159,6 +164,20 @@ export function esRule(options: EsRuleOptions): WalkRule {
     });
   };
 
+  const legacyLetConst = (offset: number, edits?: RawEdit[]): void => {
+    occurrences.push({
+      offset,
+      finding: {
+        rule: "ES-LEVEL",
+        action: "block",
+        resolve: "fix",
+        message: "let/const in the global scope compile with Rhino's legacy semantics (function-scoped, no temporal dead zone), not as in ES2015, even where ES2021 syntax is accepted.",
+        fix: FEATURE_FIX["let-const"] ?? "Use var.",
+      },
+      edits,
+    });
+  };
+
   const api = (kind: EsApi["kind"], name: string, offset: number): boolean => {
     let found = false;
     for (const { rule, byKind } of tables) {
@@ -234,7 +253,8 @@ export function esRule(options: EsRuleOptions): WalkRule {
       VariableDeclaration(node, ctx) {
         if (node.kind === "var") return;
         const edit = letConstIsSafe(node, ctx) ? [{ start: node.start, end: node.start + node.kind.length, text: "var" }] : undefined;
-        level("let-const", node.start, edit);
+        if (options.global && targetRank > esRank("es5")) legacyLetConst(node.start, edit);
+        else level("let-const", node.start, edit);
       },
       ArrowFunctionExpression(node, ctx) {
         level("arrow", node.start, arrowEdits(node, ctx, text));

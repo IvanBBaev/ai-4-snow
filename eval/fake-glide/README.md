@@ -21,7 +21,7 @@ runtime.rows("incident");                              // current rows, for a gr
 
 | Export | What |
 |---|---|
-| `createRuntime({ seed, now, timeoutMs, es5Builtins })` | A fake instance. State (rows, properties, writes) lasts across runs. `now` fixes the clock (default 2026-01-02 03:04:05 UTC), `timeoutMs` (default 5000) stops a runaway script, `es5Builtins: false` keeps the ES2015+ built-ins. |
+| `createRuntime({ seed, now, timeoutMs, es5Builtins, ecmaVersion })` | A fake instance. State (rows, properties, writes) lasts across runs. `now` fixes the clock (default 2026-01-02 03:04:05 UTC), `timeoutMs` (default 5000) stops a runaway script, `es5Builtins: false` keeps the ES2015+ built-ins, `ecmaVersion: 2021` compiles ES2021 syntax (default 5; the capability probe's tests, B-613). |
 | `runtime.run(script)` | Evaluates one posted script: `{ run, lines, output, writes, warnings, compileError?, error?, timedOut? }`. `lines` carry the `*** Script: ` prefix. |
 | `runtime.writes` | Every write so far, each with the `run` it happened in: `insert` (`values`), `update` (`changes: {field: {from, to}}`), `delete` (`values`), `setProperty` (`name`, `from`, `to`), `event` (`gs.eventQueue`). `workflow: false` marks `setWorkflow(false)`, `multiple: true` marks `updateMultiple`/`deleteMultiple`. |
 | `runtime.rows(table)`, `runtime.property(name)`, `runtime.runs` | Copies of the current rows (the table and its children), a property value, every evaluated script. |

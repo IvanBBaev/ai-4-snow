@@ -73,9 +73,10 @@ const SETUP = `(function (global, now, es5Only) {
 /**
  * A fake instance. Options: `seed` (default seed.json), `now` (epoch ms of the
  * fixed clock), `timeoutMs` (a run that takes longer is stopped), `es5Builtins`
- * (false keeps the ES2015+ built-ins).
+ * (false keeps the ES2015+ built-ins), `ecmaVersion` (the syntax that compiles; default 5, as
+ * Rhino's global scope; 2021 plays an instance whose global scope accepts ES2021, B-613).
  */
-export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs = 5000, es5Builtins = true } = {}) {
+export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs = 5000, es5Builtins = true, ecmaVersion = 5 } = {}) {
   const db = new Database(seed, { now });
   const runs = [];
 
@@ -91,7 +92,7 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
       return result;
     };
     try {
-      parse(script, { ecmaVersion: 5, allowReserved: "never", sourceType: "script", locations: true });
+      parse(script, { ecmaVersion, allowReserved: ecmaVersion === 5 ? "never" : true, sourceType: "script", locations: true });
     } catch (error) {
       result.compileError = { message: String(error.message).replace(/ \(\d+:\d+\)$/, ""), line: error.loc?.line ?? 1 };
       return finish();

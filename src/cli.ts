@@ -50,7 +50,10 @@ import { openSchema } from "./knowledge/schema.js";
 import { redactRun, secretsAllowed } from "./redact.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
-import { attributionTrailer, newNonce, sanitiseReason, withTrailer, wrapScript } from "./protocol.js";
+import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, sanitiseReason, withTrailer, wrapScript, type WrapHooks } from "./protocol.js";
+import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
+import { suggest } from "./analyzer/suggest.js";
+import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
 import { markdownBlock, markUntrusted } from "./untrusted.js";
 import type { LiveIdentity } from "./protocol.js";
 import { packageVersion } from "./version.js";
@@ -84,6 +87,9 @@ export interface CliDeps {
 
 export { EXIT };
 
+/** `--max-result` upper bound in KB; larger results belong in an export, not a background script. */
+const MAX_RESULT_KB = 64 * 1024;
+
 /** `--timeout` bounds (R-13); the HTTP client gives up at 300 s whatever we ask (B-105 lifts this). */
 const MIN_TIMEOUT_SEC = 1;
 const MAX_TIMEOUT_SEC = 3600;
@@ -113,6 +119,9 @@ const OPTIONS = {
   quiet: { type: "boolean" },
   out: { type: "string" },
   "max-stdout": { type: "string" },
+  "max-result": { type: "string" },
+  es: { type: "string" },
+  capabilities: { type: "boolean" },
   write: { type: "boolean" },
   reason: { type: "string" },
   ticket: { type: "string" },
@@ -166,6 +175,9 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "no-rollback": ["--no-rollback", "With --write: do not record data changes for rollback"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
+  "max-result": ["--max-result <KB>", `A result whose JSON is longer stays on the instance; only its shape comes back (default ${DEFAULT_MAX_RESULT_KB})`],
+  es: ["--es <es5|es2021>", "Target ES level of the analysis; es2021 in global needs probe --capabilities (default: resolved, es5)"],
+  capabilities: ["--capabilities", "Also post a compile test that tells whether the global scope accepts ES2021 syntax; records it"],
   host: ["--host <host>", "Instance host, e.g. dev12345.service-now.com"],
   user: ["--user <user>", "User name of a local admin login"],
   unprotected: ["--unprotected", "Do not mark the instance protected (new profiles are protected)"],
@@ -212,6 +224,7 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow --version                Print the version
   ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
   ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
+                                     (--capabilities: one compile test of the global ES level)
   ai-4-snow instances                List configured instances
   ai-4-snow add <name> --host <host> --user <user> [--unprotected] [--custom-domain]
                                      Create an instance file (fill in SN_PASSWORD yourself);
@@ -800,18 +813,55 @@ function policyFlagsOf(ctx: Context): PolicyFlags {
 }
 
 /** The `analysis` object of the output: decision, the shown findings, counts (reviews/07 §2.2). */
-function analysisOutput(verdict: Verdict): Record<string, unknown> {
+function analysisOutput(verdict: Verdict, target: Target): Record<string, unknown> {
   return {
     decision: verdict.decision === "protected" ? "block" : verdict.decision,
     engine: verdict.engine,
-    target: { scope: "global", ...verdict.target },
+    target: { scope: target.scope, ...verdict.target, ...(target.source !== "default" ? { source: target.source } : {}) },
     findings: verdict.findings,
     omitted: verdict.omitted,
     ...(verdict.forced.length ? { forced: verdict.forced } : {}),
     ...(verdict.refused.length ? { refused: verdict.refused } : {}),
     ...(verdict.suppressed.length ? { suppressed: verdict.suppressed } : {}),
     ...(verdict.knowledge ? { knowledge: verdict.knowledge } : {}),
+    ...(verdict.schemaAssertions ? { asserted: Object.entries(verdict.schemaAssertions).flatMap(([table, fields]) => (fields.length ? fields.map((field) => `${table}.${field}`) : [table])) } : {}),
   };
+}
+
+/**
+ * SAN-18: the scope and ES level a script is judged for (target.ts). The instance's knowledge
+ * answers a scope's js_level, its capability record the global ES level; both only for the
+ * host the profile points to. Refusals are usage errors (exit 64).
+ */
+function judgeTarget(ctx: Context, name: string | undefined, host: string | undefined, build: Snapshot | undefined): Target {
+  const scope = ctx.values.scope;
+  let lookup: ScopeLookup;
+  if (!isGlobalScope(scope) && name && host && build) {
+    try {
+      const schema = openSchema(name, ctx.home, build);
+      if (schema && sameHost(schema.meta.host) === host.toLowerCase()) {
+        const found = schema.scope(scope!);
+        const stale = Boolean(staleness(ctx, name, build, schema.meta));
+        const suggestions = found ? [] : suggest(scope!, schema.scopes().map((s) => ({ name: s.scope, label: s.name })));
+        lookup = found ? { known: true, jsLevel: found.jsLevel } : { known: false, stale, suggestions, built: schema.describe() };
+      }
+    } catch {
+      lookup = undefined;
+    }
+  }
+  const capability = name && host ? globalCapability(knowledgeDir(name, ctx.home), host) : undefined;
+  const resolved = resolveTarget({ ...(ctx.values.es !== undefined ? { es: ctx.values.es } : {}), ...(scope !== undefined ? { scope } : {}), lookup, ...(capability ? { capability } : {}) });
+  if (!resolved.ok) throw new UsageError(resolved.message, resolved.hint?.replace("<name>", name ?? "<name>"));
+  return resolved.target;
+}
+
+/** `--max-result <KB>`: the result cap in characters of JSON. */
+function maxResult(ctx: Context): number {
+  const raw = ctx.values["max-result"];
+  if (raw === undefined) return DEFAULT_MAX_RESULT_KB * 1024;
+  const kb = Number(raw);
+  if (!Number.isInteger(kb) || kb < 1 || kb > MAX_RESULT_KB) throw new UsageError(`--max-result must be a whole number of KB between 1 and ${MAX_RESULT_KB}`);
+  return kb * 1024;
 }
 
 function blockedMessage(verdict: Verdict): string {
@@ -866,7 +916,7 @@ function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
 }
 
 /** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
-function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown> }): RunOutput {
+function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, target: Target, options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown>; hooks: WrapHooks }): RunOutput {
   return {
     v: 1,
     command: "run",
@@ -877,28 +927,77 @@ function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict
     returned: false,
     dryRun: true,
     mode: verdict.mode,
-    target: { host: new URL(profile.baseUrl).host, scope: "global", es: verdict.target.es, protected: profile.protected, rollback: options.rollback },
+    target: { host: new URL(profile.baseUrl).host, scope: target.scope, es: verdict.target.es, protected: profile.protected, rollback: options.rollback },
     scriptHash: verdict.scriptHash,
-    wrapped: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, newNonce(), options.params ?? {}, options.trailer),
-    analysis: analysisOutput(verdict),
+    wrapped: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, newNonce(), options.params ?? {}, options.trailer, options.hooks),
+    analysis: analysisOutput(verdict, target),
     ...(verdict.next ? { next: verdict.next } : {}),
     logs: [],
     durationMs: 0,
   };
 }
 
+/**
+ * `probe --capabilities` (SAN-18, §3.3): signs in and posts ES_PROBE_SCRIPT, a compile test with
+ * no table and no write, in the global scope. Compiled and returned → es2021, a compilation
+ * error → es5; either is kept in capabilities.json with the run's build tag. Run only when the
+ * user asks (whether it may run automatically is open: SAN Q8). Platform wording: verify with B-219.
+ */
+async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promise<number> {
+  const flags = { capabilities: true, allowProtected: Boolean(ctx.values["allow-protected"]) };
+  guardAndRecord(ctx, profile, "probe", "the read-only capability probe may run on", flags);
+  const id = newRunId();
+  if (!ctx.values["no-history"]) historyWrite(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT));
+  const { exec, ...result } = await probe(profile, { script: ES_PROBE_SCRIPT, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+  const host = new URL(profile.baseUrl).host;
+  const probed: ProbeOutput = { v: 1, command: "probe", ...result, host };
+  if (exec && exec.failure && exec.failure !== "script") {
+    // The POST itself failed (CSRF, signed out, no answer): the probe proved nothing.
+    Object.assign(probed, { ok: false, failure: exec.failure, ran: exec.ran, message: exec.message ?? "the capability probe got no answer", ...failureDetail(exec), ...(exec.cause ? { cause: exec.cause } : {}) });
+  } else if (exec) {
+    const judged = judgeProbe(exec);
+    const root = knowledgeDir(profile.name, ctx.home);
+    const build = exec.build ?? readLive(root)?.build ?? "";
+    // A compilation error means none of the test ran.
+    probed.ran = exec.error?.kind === "compile" ? "no" : exec.ran;
+    probed.capabilities = { globalEs: judged.globalEs, ...(build ? { build } : {}), recorded: false, detail: judged.detail };
+    if (judged.globalEs !== "unknown") {
+      afterRun(ctx, probed, "capabilities not recorded", () => {
+        recordCapabilities(root, { at: new Date(ctx.deps.now()).toISOString(), host: host.toLowerCase(), build, globalEs: judged.globalEs as "es5" | "es2021" });
+        probed.capabilities!.recorded = true;
+      });
+    }
+  }
+  if (!ctx.values["no-history"]) {
+    historyWrite(ctx, profile, () => ({
+      v: 2,
+      kind: "finished",
+      id,
+      at: new Date(ctx.deps.now()).toISOString(),
+      outcome: { ok: probed.ok, ...(probed.failure ? { failure: probed.failure } : {}), ran: probed.ran },
+      durationMs: probed.durationMs,
+    }));
+  }
+  print(ctx, markUntrusted(probed, ["excerpt", "capabilities"]));
+  return outcome(ctx, probed);
+}
+
 const COMMANDS: readonly Command[] = [
   {
     name: "check",
-    usage: "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw]",
+    usage: "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>]",
     summary: "Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked",
     maxArgs: 1,
-    options: ["instance", "raw", "write", "allow", "allow-heavy", "force", "reason", "allow-protected", "all"],
+    options: ["instance", "raw", "write", "allow", "allow-heavy", "force", "reason", "allow-protected", "all", "scope", "es"],
     handler: async (ctx) => {
       const script = await readScript(ctx.args[0], ctx.io);
       const isProtected = checkTargetProtected(ctx);
       const knowledge = checkKnowledge(ctx);
+      const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
+      const host = name ? profileHost(name, ctx.deps.env) : undefined;
+      const target = judgeTarget(ctx, name, host, name ? currentBuild(name, ctx.home) : undefined);
       const verdict = judgeScript(script, {
+        target,
         raw: Boolean(ctx.values.raw),
         rollback: Boolean(ctx.values.write),
         flags: policyFlagsOf(ctx),
@@ -917,7 +1016,7 @@ const COMMANDS: readonly Command[] = [
         mode: verdict.mode,
         scriptHash: verdict.scriptHash,
         ...(verdict.next ? { next: verdict.next } : {}),
-        analysis: analysisOutput(verdict),
+        analysis: analysisOutput(verdict, target),
       });
       return sendable ? EXIT.ok : EXIT.notSent;
     },
@@ -1061,14 +1160,15 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "probe",
-    usage: "probe [-i name]",
-    summary: "Sign in and open Scripts - Background; runs nothing",
+    usage: "probe [-i name] [--capabilities]",
+    summary: "Sign in and open Scripts - Background; runs nothing (--capabilities: one compile test)",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "reason", "retry-auth", "no-discover"],
+    options: ["instance", "allow-protected", "reason", "retry-auth", "no-discover", "capabilities", "no-history"],
     handler: async (ctx) => {
       warnNoDiscover(ctx);
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      if (ctx.values.capabilities) return probeCapabilities(ctx, profile);
       guardProtected(ctx, profile, "ai-4-snow may sign in to");
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
@@ -1289,7 +1389,7 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "file", "timeout", "write", "reason", "ticket", "allow", "allow-heavy", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
+    options: ["instance", "scope", "rollback", "raw", "file", "timeout", "write", "reason", "ticket", "allow", "allow-heavy", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout", "max-result", "es"],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
@@ -1319,6 +1419,7 @@ const COMMANDS: readonly Command[] = [
       }
       const kb = values.kb === undefined ? undefined : checkKb(ctx, profile, values.kb);
       const stdoutLimit = maxStdout(ctx);
+      const resultLimit = maxResult(ctx);
       const script = await readScript(ctx.args[0], ctx.io);
       if (values.file?.length && values.raw) throw new UsageError("--file needs the wrapper (A4S.params); drop --raw");
       const fileParams = values.file?.length ? readParamFiles(values.file) : undefined;
@@ -1332,7 +1433,9 @@ const COMMANDS: readonly Command[] = [
       };
       const knowledgeBuild = kb ? findBuild(profile.name, kb.check.checked, ctx.home) : currentBuild(profile.name, ctx.home);
       const schemaKnowledge = analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
+      const target = judgeTarget(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
       const verdict = judgeScript(script, {
+        target,
         raw: Boolean(values.raw),
         rollback,
         flags: policyFlags,
@@ -1341,14 +1444,15 @@ const COMMANDS: readonly Command[] = [
         includeInfo: Boolean(values.verbose),
       });
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
+      const hooks: WrapHooks = { maxResult: resultLimit, ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}) };
       if (values["dry-run"]) {
-        print(ctx, dryRunOutput(profile, script, verdict, { ...options, trailer: attributionTrailer(packageVersion(), "<run id>", values.reason, values.ticket) }));
+        print(ctx, dryRunOutput(profile, script, verdict, target, { ...options, hooks, trailer: attributionTrailer(packageVersion(), "<run id>", values.reason, values.ticket) }));
         return EXIT.ok;
       }
       if (verdict.decision === "block" || verdict.decision === "protected") {
         const attempt = blockedAttempt(ctx, profile, verdict);
         recordBlocked(ctx, profile, verdict, flags, attempt);
-        throw new BlockedError(blockedMessage(verdict), { instance: profile.name, next: attemptNext(verdict, attempt), analysis: analysisOutput(verdict), ...(attempt ? { attempt } : {}) });
+        throw new BlockedError(blockedMessage(verdict), { instance: profile.name, next: attemptNext(verdict, attempt), analysis: analysisOutput(verdict, target), ...(attempt ? { attempt } : {}) });
       }
       try {
         resetAttempts(ctx.home, attemptKey(profile.name, ctx.args[0]), ctx.deps.now());
@@ -1362,7 +1466,7 @@ const COMMANDS: readonly Command[] = [
       const historyWarnings: string[] = [];
       const historyFile = values["no-history"] ? undefined : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
       const trailer = attributionTrailer(packageVersion(), runId, values.reason, values.ticket);
-      const result = await runScript(profile, script, { ...options, trailer, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+      const result = await runScript(profile, script, { ...options, hooks, trailer, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
       const returned = result.result !== undefined;
@@ -1370,18 +1474,27 @@ const COMMANDS: readonly Command[] = [
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const runMeta = kb ? kb.meta : readMeta(profile.name, ctx.home);
       const domain = runDomain(ctx, profile.name, kb, runMeta, result);
+      const { capped, ...answer } = result;
       const output: RunOutput = {
         v: 1,
         command: "run",
-        ...result,
+        ...answer,
+        ...(capped ? { resultCapped: { ...capped, limit: resultLimit } } : {}),
         ...(showSecrets ? {} : { ...(returned ? { result: redacted.result } : {}), logs: redacted.logs, ...(redacted.redactions ? { redactions: redacted.redactions } : {}) }),
         ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),
         ...(kb ? { kb: kb.check } : {}),
-        ...(verdict.findings.length ? { analysis: analysisOutput(verdict) } : {}),
+        ...(verdict.findings.length || verdict.schemaAssertions ? { analysis: analysisOutput(verdict, target) } : {}),
         host: new URL(profile.baseUrl).host,
       };
+      if (capped) {
+        output.warnings = [
+          ...(output.warnings ?? []),
+          `the result's JSON (${capped.chars} characters) is above the --max-result cap of ${resultLimit / 1024} KB and stayed on the instance; resultCapped.shape shows what it held. ` +
+            "Return less (aggregate, setLimit, fewer fields), or rerun with a larger --max-result only if the script is read-only: a rerun repeats its writes",
+        ];
+      }
       const fromKnowledge = knowledgeWarnings(profile, kb, runMeta, result);
       if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];
       const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);

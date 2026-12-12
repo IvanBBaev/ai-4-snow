@@ -241,3 +241,39 @@ test("no edit where the rewrite could change behaviour", () => {
   // A method using super.
   assert.deepEqual(editsOf("var o = { m() { return super.m(); } };", "method definitions"), [null]);
 });
+
+// B-613 (SAN-18): target resolution, §3.3 order: --es, the scope's js_level, the global probe, es5.
+test("the target ES level resolves in order: --es, the scope's js_level, the global capability probe, es5", async () => {
+  const { resolveTarget, esForJsLevel } = await import("../../build/analyzer/target.js");
+  const probe = { globalEs: "es2021", build: "glide-x" };
+  const es = (input) => {
+    const r = resolveTarget(input);
+    return r.ok ? `${r.target.es}/${r.target.source}` : `refused${r.rule ? ` ${r.rule}` : ""}`;
+  };
+  assert.deepEqual(["es_latest", "helsinki_es5", "traditional", "", "ES_LATEST", "es_next"].map(esForJsLevel), ["es2021", "es5", "es5", "es5", "es2021", "es5"]);
+  assert.equal(es({}), "es5/default");
+  assert.equal(es({ capability: probe }), "es2021/probe");
+  assert.equal(es({ capability: { globalEs: "es5", build: "" } }), "es5/probe");
+  assert.equal(es({ es: "es5", capability: probe }), "es5/flag");
+  assert.equal(es({ es: "es2021" }), "refused", "R-22: es2021 in global needs a probe");
+  assert.equal(es({ es: "es2021", capability: probe }), "es2021/flag");
+  assert.equal(es({ es: "es2015" }), "refused");
+  assert.equal(es({ scope: "x_acme_wo", lookup: { known: true, jsLevel: "es_latest" } }), "es2021/scope");
+  assert.equal(es({ scope: "x_acme_wo", lookup: { known: true, jsLevel: "helsinki_es5" }, capability: probe }), "es5/scope");
+  assert.equal(es({ scope: "x_acme_wo", es: "es2021" }), "es2021/flag", "the probe binds the global scope only");
+  assert.equal(es({ scope: "x_nope", lookup: { known: false, stale: false, built: "knowledge built 2026-01-01" } }), "refused KB-UNKNOWN-SCOPE");
+  assert.equal(es({ scope: "x_nope", lookup: { known: false, stale: true, built: "" } }), "es5/default");
+  assert.equal(es({ scope: "x_nope" }), "es5/default", "no knowledge: nothing to check against");
+});
+
+test("let/const stay reported in the global scope at es2021; the capability probe script is tier R", async () => {
+  const { ES_PROBE_SCRIPT } = await import("../../build/analyzer/target.js");
+  const { judgeScript, RULE_CATALOG } = await import("../../build/analyzer/verdict.js");
+  const script = "const n = 1;\nvar f = () => `${n}`;\nreturn f();";
+  assert.deepEqual(summary(findings(script, { es: "es2021", scope: "global" })), ["ES-LEVEL@1:1"]);
+  assert.match(findings(script, { es: "es2021", scope: "global" })[0].message, /legacy semantics/);
+  assert.deepEqual(findings(script, { es: "es2021", scope: "x_acme_wo" }), []);
+  const verdict = judgeScript(ES_PROBE_SCRIPT, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false }, target: { es: "es2021", scope: "global" }, all: true });
+  assert.equal(verdict.mode, "read");
+  assert.ok(verdict.findings.every((f) => RULE_CATALOG.get(f.rule)?.tier === "R"), JSON.stringify(verdict.findings));
+});

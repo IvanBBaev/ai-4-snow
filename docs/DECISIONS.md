@@ -485,6 +485,33 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   flag the user sees, as for the other unlocks (§7.2). Protected-instance policy is OD-11's.
 - **Source:** B-612; SAN-13, SAN-14, ARCH-19, reviews/07 §4.3, §4.4, §5.3, R-23.
 
+### B-613 — Target resolution, capability probe and wrapper hooks
+- **Status:** in effect; automatic probing (SAN Q8) stays open
+- **Decision:**
+  - Target: the reviews/07 §3.3 order (`--es`, the scope's `js_level`, the global capability
+    probe, es5). `--scope` other than global only feeds `check` (scoped runs wait for B-220). A
+    scope the current knowledge does not list is `KB-UNKNOWN-SCOPE` (exit 64); with stale or no
+    knowledge the target stays es5. In global, `let`/`const` stay `ES-LEVEL` at es2021.
+  - The probe runs only on request (`probe --capabilities`; consent and history like a run). Its
+    result lives in `<data>/knowledge/<instance>/capabilities.json` next to `live.json`, not in a
+    build's `meta.json` (builds are immutable and the probe needs no discover). It holds host and
+    build tag; a newer live marker with another build tag, or another host, voids it. A
+    compilation error is recorded as es5 too; an es2021 result without a build tag, or any other
+    outcome, is not recorded.
+  - Result cap (SAN Q5): default 1024 KB, measured as the result's JSON length in characters
+    (UTF-16 code units, which Rhino gives for free), reported as `chars`. It is sent as its own
+    marker kind (`T`), so a script returning `{truncated: true}` cannot pose as a capped result.
+    `run` exits 0 with `returned: false` and `resultCapped`. Discovery and other internal
+    scripts are not capped.
+  - Schema assertion: injected only while the knowledge is stale (or `kbUnverified`), for the
+    `KB-UNKNOWN-TABLE`/`-FIELD`/`KB-FIELD-ON-CHILD` names (suppressed ones too). The error has no
+    line, so it never points at the user's line 1. No `--kb-unverified` flag was added.
+- **Reason:** the platform stays authoritative without an extra round trip, nothing unverified
+  raises the ES level (R-22), and the probe or cap never read or move instance data. Rhino's
+  behaviour is unverified: the probe's compile outcome, `isValid()`/`isValidField()` in global
+  and the capped marker on a large result go to B-219.
+- **Source:** B-613; SAN-18, SAN-20, reviews/07 §3.3, §4.5, §5.3, §12 Q5/Q8/Q13, R-19, R-22.
+
 ---
 
 ## Open owner decisions

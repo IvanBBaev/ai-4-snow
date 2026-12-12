@@ -15,7 +15,7 @@ export const HISTORY_VERSION = 2;
 export const RETENTION_DAYS = 90;
 export const RETENTION_BYTES = 50 * 1024 * 1024;
 
-export type HistoryCommand = "run" | "discover";
+export type HistoryCommand = "run" | "discover" | "probe";
 
 export interface StartedEntry {
   v: 2;

@@ -320,7 +320,7 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
     },
     finish(ctx) {
       const reported = new Set<string>();
-      const report = (rule: string, use: Use, message: string, more: { suggestions?: string[]; fix?: string; confidence?: Confidence; binding?: number | string } = {}): void => {
+      const report = (rule: string, use: Use, message: string, more: { suggestions?: string[]; fix?: string; confidence?: Confidence; binding?: number | string; schemaRef?: PolicyFinding["schemaRef"] } = {}): void => {
         const line = use.node.loc!.start.line;
         const column = use.node.loc!.start.column + 1;
         const key = `${rule}\u0000${line}\u0000${message}`;
@@ -331,6 +331,7 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
         if (more.suggestions?.length) finding.suggestions = more.suggestions;
         if (more.confidence) finding.confidence = more.confidence;
         if (more.binding !== undefined) finding.binding = more.binding;
+        if (more.schemaRef) finding.schemaRef = more.schemaRef;
         ctx.report(finding);
       };
       const built = schema.describe();
@@ -416,6 +417,7 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
             suggestions: miss.below.slice(0, 3),
             fix: miss.at === 0 ? `Query ${miss.below[0]} instead of ${miss.table}.` : `Dot-walk to a field that ${miss.table} has.`,
             ...(use.binding !== undefined ? { binding: use.binding } : {}),
+            schemaRef: { table: miss.table, field: miss.segment },
           });
           return;
         }
@@ -426,6 +428,7 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
           ...(suggestions.length ? { suggestions } : {}),
           fix: suggestions.length ? `Did you mean ${suggestions.join(" or ")}? Check with ai-4-snow kb table ${miss.table}.` : `Check the field names with ai-4-snow kb table ${miss.table}.`,
           ...(use.binding !== undefined ? { binding: use.binding } : {}),
+          schemaRef: { table: miss.table, field: miss.segment },
         });
       };
 
@@ -439,6 +442,7 @@ export function kbRule(knowledge: AnalyzerKnowledge): WalkRule {
           report("KB-UNKNOWN-TABLE", use, `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).`, {
             ...(names.length ? { suggestions: names } : {}),
             fix: names.length ? `Did you mean ${names.join(" or ")}? Look tables up with ai-4-snow kb find.` : "Look the table up with ai-4-snow kb find.",
+            schemaRef: { table: use.table },
           });
         }
         for (const use of queryUses) {

@@ -21,7 +21,7 @@ import {
   type PageAnswer,
   type PageVerdict,
 } from "./page.js";
-import { newNonce, parseOutput, withTrailer, wrapScript, type CaptureContext, type LiveIdentity, type PlatformMessages, type ScriptError } from "./protocol.js";
+import { newNonce, parseOutput, withTrailer, wrapScript, type CappedResult, type CaptureContext, type LiveIdentity, type PlatformMessages, type ScriptError, type WrapHooks } from "./protocol.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike } from "./session.js";
 
 /**
@@ -95,6 +95,8 @@ export interface ExecOptions {
   trailer?: string;
   /** Reach the script as `A4S.params` (`--file name=path`, B-614). */
   params?: Record<string, unknown>;
+  /** The wrapper's result cap and schema assertion (B-613). */
+  hooks?: WrapHooks;
 }
 
 export interface SessionOptions {
@@ -140,6 +142,8 @@ export interface ExecResult extends FailureDetail {
   cause?: NetworkCause;
   scope?: string;
   result?: unknown;
+  /** The result was longer than the cap and stayed on the instance (B-613). */
+  capped?: CappedResult;
   error?: ScriptError;
   platformError?: string;
   logs: string[];
@@ -167,8 +171,8 @@ export interface ProbeResult extends FailureDetail {
   ok: boolean;
   instance: string;
   failure?: FailureKind;
-  /** Always "no": probe never posts a script. */
-  ran: "no";
+  /** "no" unless a script was posted (`probe --capabilities`). */
+  ran: Ran;
   message?: string;
   cause?: NetworkCause;
   formFields?: string[];
@@ -251,7 +255,7 @@ async function postScript(
 ): Promise<ExecResult> {
   const nonce = newNonce();
   const fields: Record<string, string> = {
-    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer),
+    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer, options.hooks),
     runscript: "Run script",
     sysparm_ck: csrfToken,
     sys_scope: options.scope ?? "global",
@@ -303,6 +307,7 @@ async function postScript(
     ran: "yes",
     scope: page.scope,
     ...(parsed.result !== undefined ? { result: parsed.result } : {}),
+    ...(parsed.capped ? { capped: parsed.capped } : {}),
     ...(parsed.error ? { error: parsed.error } : {}),
     ...(platformError ? { platformError } : {}),
     ...(parsed.platformMessages ? { platformMessages: parsed.platformMessages } : {}),
@@ -418,14 +423,22 @@ export async function runScript(profile: InstanceProfile, script: string, option
   return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 
-/** Signs in and renders the form; runs nothing. Lists the form's field names. */
-export async function probe(profile: InstanceProfile, options: SessionOptions = {}): Promise<ProbeResult> {
+/**
+ * Signs in and renders the form; runs nothing. Lists the form's field names. With `script`
+ * (the capability probe, B-613) it also posts that one script in the same session and hands
+ * its answer back as `exec`; the caller judges it.
+ */
+export async function probe(profile: InstanceProfile, options: SessionOptions & { script?: string } = {}): Promise<ProbeResult & { exec?: ExecResult }> {
   const started = Date.now();
-  const outcome = await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => executor.formFields);
+  const { script } = options;
+  const outcome = await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => ({
+    formFields: executor.formFields,
+    exec: script === undefined ? undefined : await executor.exec(script),
+  }));
   const body = outcome.ok
-    ? { ok: true, formFields: outcome.value }
-    : { ok: false, failure: outcome.failure, message: outcome.message, ...failureDetail(outcome), ...(outcome.cause ? { cause: outcome.cause } : {}) };
-  return { ...body, ran: "no", instance: profile.name, durationMs: Date.now() - started };
+    ? { ok: true, formFields: outcome.value.formFields, ran: outcome.value.exec?.ran ?? ("no" as Ran), ...(outcome.value.exec ? { exec: outcome.value.exec } : {}) }
+    : { ok: false, failure: outcome.failure, message: outcome.message, ran: outcome.ran, ...failureDetail(outcome), ...(outcome.cause ? { cause: outcome.cause } : {}) };
+  return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 
 /** The reason, hint and excerpt of a failure, without undefined keys. */

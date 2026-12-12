@@ -81,6 +81,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   /** True when the script returned a value (`result` is then present, possibly null). */
   returned: boolean;
   result?: unknown;
+  /** The returned value's JSON was longer than `limit` (--max-result) and stayed on the instance (B-613). */
+  resultCapped?: { chars: number; limit: number; shape: unknown };
   /** Secrets replaced by "[REDACTED:secret]" in `result` and `logs` (B-216); absent when none. */
   redactions?: number;
   error?: ScriptError;
@@ -195,8 +197,11 @@ export interface ProbeOutput extends VerboseFields, FailureDetail {
   /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
   cause?: NetworkCause;
   instance: string;
-  /** Always "no": probe never posts a script. */
-  ran: "no";
+  /** "no" unless `--capabilities` posted its compile test (a compilation error: "no" too). */
+  ran: Ran;
+  /** `probe --capabilities` (B-613): what the compile test proved about the global scope. */
+  capabilities?: { globalEs: "es5" | "es2021" | "unknown"; build?: string; recorded: boolean; detail: string };
+  warnings?: string[];
   formFields?: string[];
   knowledge?: KnowledgeReport;
   durationMs: number;

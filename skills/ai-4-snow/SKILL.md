@@ -128,16 +128,15 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   GlideRecord or GlideElement. `getAggregate('COUNT')` is a string: `Number(...)`.
 - An unknown field in `addQuery` / `addEncodedQuery` is silently ignored and matches **every**
   record: check names with `kb` first.
-- `getValue` on date/time fields is UTC (`yyyy-MM-dd HH:mm:ss`); `getDisplayValue` is in the
-  user's time zone and format.
-- Bound every query (`setLimit`, at most ~200 rows) or aggregate.
+- `getValue` on date/time is UTC (`yyyy-MM-dd HH:mm:ss`); `getDisplayValue` is the user's zone.
+- Bound every query (`setLimit`, at most ~200 rows) or aggregate. A result over 1 MB stays on
+  the instance (`resultCapped` shows its shape): return less, do not rerun a write.
 - Before an unfamiliar Glide API, encoded query or date filter, run `ai-4-snow guide glide`
   ([glide-reference.md](glide-reference.md)): GlideRecord, GlideAggregate, GlideDateTime, ES5 traps.
 - `A4S` is the wrapper's object; never define it. `A4S.count(table, encodedQuery)` counts;
   `A4S.table(name)` is a GlideRecord that throws on an unknown table; for approved writes use
-  `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)`, which throw with the platform's messages
-  instead of failing silently. `--file name=path` passes a local text file (≤ 1 MB in total)
-  as `A4S.params.name`.
+  `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` (they throw with the platform's messages).
+  `--file name=path` passes a local text file (≤ 1 MB in total) as `A4S.params.name`.
 
 ## The analyzer gate
 
@@ -152,6 +151,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   sent the same script again unchanged. `stopRetrying: true` (3 blocks in 15 minutes): stop,
   report the findings to the user and ask how to proceed.
 - `KB-*` findings check names and choice values against the knowledge: use `suggestions`.
+  `error` `A4S_SCHEMA: <table.field> does not exist` (stale knowledge): none of the script ran.
 - `--force` turns fixable findings into warnings (never a write, a call-out or `PERF-HUGE-TABLE`). Use it only when
   the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a `sys_created_on` window; `--allow-heavy` only if the user asks.
 - `run --dry-run` contacts nothing and prints the target, `mode` (`read` / `write`), the

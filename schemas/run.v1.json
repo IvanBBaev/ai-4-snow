@@ -100,6 +100,31 @@
     "result": {
       "description": "The value the script returned."
     },
+    "resultCapped": {
+      "type": "object",
+      "description": "B-613: the script returned a value whose JSON was longer than --max-result; it stayed on the instance (returned is false) and only its shape came back.",
+      "properties": {
+        "chars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Length of the result's JSON in characters."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The cap in characters (--max-result KB x 1024)."
+        },
+        "shape": {
+          "description": "Deterministic two-level summary of the result, as resultShape."
+        }
+      },
+      "required": [
+        "chars",
+        "limit",
+        "shape"
+      ],
+      "additionalProperties": false
+    },
     "redactions": {
       "type": "integer",
       "minimum": 1,
@@ -526,9 +551,18 @@
             },
             "es": {
               "type": "string"
+            },
+            "source": {
+              "enum": [
+                "flag",
+                "scope",
+                "probe"
+              ],
+              "description": "B-613: where the ES level came from: --es, the scope's js_level in the knowledge, or the instance's capability probe (probe --capabilities). Absent: the default, es5."
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "The scope the script was judged for and its ES level (reviews/07 §3.3): es5 unless --es, a scope's js_level or a capability probe of the global scope raised it."
         },
         "findings": {
           "type": "array",
@@ -667,6 +701,13 @@
             "stale"
           ],
           "additionalProperties": false
+        },
+        "asserted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "B-613: tables and table.field names the stale knowledge could not confirm. The wrapper checks them before the script's first line; a missing one fails the run with A4S_SCHEMA and none of the script runs."
         }
       },
       "required": [

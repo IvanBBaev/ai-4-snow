@@ -5,14 +5,15 @@ import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
+import { DATA_RULES, dataRule } from "../../build/analyzer/rules/data.js";
 
-const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES].map((r) => [r.id, r]));
+const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES].map((r) => [r.id, r]));
 
 function analyze(script, options = {}) {
   const source = createSource(script);
   const parsed = parseSource(source);
   assert.ok(parsed.ok, `the script must parse: ${script}`);
-  return walk(parsed.program, [writeRule({ rollback: true }), dangerousRule(options)], { source }).findings;
+  return walk(parsed.program, [writeRule({ rollback: true }), dangerousRule(options), dataRule()], { source }).findings;
 }
 
 const rulesOf = (findings) => findings.map((f) => f.rule);

@@ -50,6 +50,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (B-309), a fake Glide runtime for tests and agent evals (B-407), and a committed decisions
   log (B-113).
 
+- Data-exposure rules `DATA-SECRET-FIELD` (secret-named fields, `getDecryptedValue()`),
+  `DATA-SECRET-PROPERTY` and `DATA-CREDENTIAL-TABLE` (tier X), and secret redaction of `result`
+  and `logs` on stdout, spill files and history, reported as `redactions: n`; only
+  `--allow DATA-SECRET-FIELD` turns it off for one run, never on a protected instance or in
+  history (B-216).
+
 ### Changed
 
 - `run` and `probe` no longer build instance knowledge on first use; only an explicit

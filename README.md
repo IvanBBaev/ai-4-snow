@@ -219,6 +219,11 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need
   `--allow RULE` as well. On a protected instance the `--allow` tier is refused whatever the
   flags; a confirmed write still needs `--write --reason`.
+- Secrets: reading a field whose name says it holds a secret (`password`, `api_key`,
+  `client_secret`, …), `getDecryptedValue()`, a secret-looking system property or a credential
+  table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:
+  `DATA-SECRET-FIELD`, `DATA-SECRET-PROPERTY` and `DATA-CREDENTIAL-TABLE` need the user's
+  `--allow` and are never suppressible by a comment.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
   given; the output carries `rollbackContext` when the page exposes it. Rollback does **not**
   undo outbound calls (REST/SOAP, e-mails sent), events and the work they trigger, flows and
@@ -241,6 +246,19 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
 - `run --dry-run` never contacts the instance and prints the target (host, scope, protected,
   rollback), the mode (`read` / `write`), the verdict, the exact wrapped script and
   `scriptHash` (SHA-256 of the decoded script; identical input, identical hash).
+
+## Secret redaction
+
+Every `run` redacts secrets before anything is printed or saved: stdout, the `--out` file or
+spill file, and history (with `AI4SNOW_HISTORY_RESULTS=full`). A value becomes
+`"[REDACTED:secret]"` when its key names a secret (`password`, `token`, `api_key`,
+`clientSecret`, … as the last part of the name; `password_needs_reset` is kept) or when it
+looks like a credential (a PEM private key, `Bearer …`, `Basic …`, a JWT), also inside longer
+strings; in `logs`, `password=…` and `token: …` pairs are redacted too. The output then carries
+`redactions: n`. Redaction never changes the exit code. Only `--allow DATA-SECRET-FIELD` turns it
+off, for that run's stdout and spill file; history stays redacted, and on a protected instance
+nothing turns it off. It is an accident guard, not a boundary: a script can still encode a
+secret past it.
 
 ## Network: proxy, certificates
 
@@ -283,7 +301,7 @@ the Markdown views `kb table` / `kb search`. Each document starts with `"v": 1` 
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
 `kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
-failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, error,
+failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, redactions, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
 `build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
 (`false`, no `result`) from "returned null" (`true`, `"result": null`).
@@ -329,7 +347,8 @@ folder 0700): a `started` line before anything is sent (script, its sha256, flag
 user, CLI version; never credentials) and a `finished` line with the outcome and `ran`. A run
 with no `finished` line (the CLI was killed) reads back as `ran: "unknown"`; a refusal on a
 protected instance is a `blocked` line. Result values are not kept: only their shape, size and
-sha256, unless `AI4SNOW_HISTORY_RESULTS=full` (never for protected instances). Entries older
+sha256, unless `AI4SNOW_HISTORY_RESULTS=full` (never for protected instances; the values kept
+are redacted, see [Secret redaction](#secret-redaction)). Entries older
 than 90 days, or beyond 50 MB per instance, are pruned on write. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
 person at a terminal. The instance also records each run in `sys_script_execution_history`.

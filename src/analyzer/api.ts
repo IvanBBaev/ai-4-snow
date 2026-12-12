@@ -498,11 +498,17 @@ export interface PatternEntry {
   readonly verified: boolean;
 }
 
+export interface TextPatternEntry extends PatternEntry {
+  /** Applies to log lines only, not to the strings of a result. */
+  readonly logsOnly?: boolean;
+}
+
 interface SecretPatterns {
   fieldNames: PatternEntry[];
   fieldTypes: Array<{ type: string; verified: boolean }>;
   credentialTables: Array<{ table: string; verified: boolean }>;
   values: PatternEntry[];
+  text: TextPatternEntry[];
   piiFields: PatternEntry[];
 }
 
@@ -514,9 +520,18 @@ const secretNames = compile(SECRET_PATTERNS.fieldNames);
 const secretValues = compile(SECRET_PATTERNS.values);
 const piiNames = compile(SECRET_PATTERNS.piiFields);
 
-/** True when a field or key name looks like it holds a secret. */
+/** `clientSecret` → `client_secret`, `glide.smtp.password` → `glide_smtp_password`: the form fieldNames match. */
+export function normalizeName(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .toLowerCase();
+}
+
+/** True when a field, key or property name looks like it holds a secret. */
 export function isSecretFieldName(name: string): boolean {
-  return secretNames.some((p) => p.regex.test(name));
+  const normalized = normalizeName(name);
+  return secretNames.some((p) => p.regex.test(normalized));
 }
 
 /** True for dictionary types that hold secrets (`password`, `password2`). */
@@ -532,6 +547,13 @@ export function isCredentialTable(table: string): boolean {
 /** The id of the value pattern a string matches (`bearer`, `jwt`, …), if it looks like a credential. */
 export function secretValueKind(value: string): string | undefined {
   return secretValues.find((p) => p.regex.test(value))?.id;
+}
+
+/** Patterns that find credentials inside free text, as global regular expressions. */
+export function secretTextPatterns(where: "result" | "logs"): Array<{ id: string; regex: RegExp }> {
+  return SECRET_PATTERNS.text
+    .filter((e) => where === "logs" || !e.logsOnly)
+    .map((e) => ({ id: e.id, regex: new RegExp(e.pattern, e.flags.includes("g") ? e.flags : `${e.flags}g`) }));
 }
 
 /** True when a field name holds personal data. */

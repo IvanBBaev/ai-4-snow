@@ -47,7 +47,7 @@ test("by default history keeps the result's shape and hash, never its values", a
 
 test("AI4SNOW_HISTORY_RESULTS=full keeps values, but never for a protected instance", async () => {
   const { env, script } = setup({ AI4SNOW_HISTORY_RESULTS: "full" });
-  const answers = () => fakeFetch(scriptsBackground(scriptResult({ secret: CANARY }))).fetchImpl;
+  const answers = () => fakeFetch(scriptsBackground(scriptResult({ note: CANARY }))).fetchImpl;
   await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers() });
   assert.ok(readFileSync(historyFile("dev", dataDir(env)), "utf8").includes(CANARY));
   await runCli(["run", script, "-i", "prod", "--allow-protected", "--reason", "user confirmed"], { env, fetchImpl: answers() });

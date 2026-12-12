@@ -39,6 +39,7 @@ import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
 import { judgeScript, type Verdict } from "./analyzer/verdict.js";
+import { redactRun, secretsAllowed } from "./redact.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { attributionTrailer, newNonce, sanitiseReason, withTrailer, wrapScript } from "./protocol.js";
@@ -593,6 +594,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     out: file,
     bytes: Buffer.byteLength(full),
     ...(output.returned ? { resultShape: resultShape(output.result) } : {}),
+    ...(output.redactions ? { redactions: output.redactions } : {}),
     hint: SPILL_HINT,
     ...(output.platformMessages ? { platformMessages: output.platformMessages } : {}),
     ...(output.warnings || warnings.length ? { warnings: [...(output.warnings ?? []), ...warnings] } : {}),
@@ -1171,11 +1173,17 @@ const COMMANDS: readonly Command[] = [
       const historyFile = values["no-history"] ? undefined : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
       const trailer = attributionTrailer(packageVersion(), runId, values.reason, values.ticket);
       const result = await runScript(profile, script, { ...options, trailer, fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+      // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
+      // this run; history always. It never changes the outcome.
+      const returned = result.result !== undefined;
+      const redacted = redactRun({ returned, result: result.result, logs: result.logs });
+      const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const output: RunOutput = {
         v: 1,
         command: "run",
         ...result,
-        returned: result.result !== undefined,
+        ...(showSecrets ? {} : { ...(returned ? { result: redacted.result } : {}), logs: redacted.logs, ...(redacted.redactions ? { redactions: redacted.redactions } : {}) }),
+        returned,
         ...(knowledge ? { knowledge } : {}),
         ...(kb ? { kb: kb.check } : {}),
         ...(verdict.findings.length ? { analysis: analysisOutput(verdict) } : {}),
@@ -1204,7 +1212,7 @@ const COMMANDS: readonly Command[] = [
                 ...(result.cancel ? { cancel: result.cancel } : {}),
                 ...(result.message ? { message: result.message } : {}),
               },
-              result: recordResult(output.returned, result.result, { env: ctx.deps.env, protected: profile.protected }),
+              result: recordResult(returned, redacted.result, { env: ctx.deps.env, protected: profile.protected }),
               durationMs: result.durationMs,
               ...(result.historyId ? { historyId: result.historyId } : {}),
             },

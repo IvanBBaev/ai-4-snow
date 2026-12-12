@@ -1,0 +1,147 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { historyFile } from "../build/history.js";
+import { REDACTED, redactLogs, redactRun, redactValue, secretsAllowed } from "../build/redact.js";
+import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
+import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { tempDir } from "./support/tmp.mjs";
+
+const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl";
+const PASSWORD = "pw-canary-4711";
+
+// ---------------------------------------------------------------------------------------
+// Unit
+
+test("values under secret keys are redacted at any depth; the input is not changed", () => {
+  const input = { password: PASSWORD, token: JWT, rows: [{ number: "INC1", clientSecret: "s3", user: { api_key: "k" } }], count: 2 };
+  const { value, redactions } = redactValue(input);
+  assert.deepEqual(value, { password: REDACTED, token: REDACTED, rows: [{ number: "INC1", clientSecret: REDACTED, user: { api_key: REDACTED } }], count: 2 });
+  assert.equal(redactions, 4);
+  assert.equal(input.password, PASSWORD);
+});
+
+test("keys that only contain a secret word, and empty or boolean values, are kept", () => {
+  const input = { password_needs_reset: true, token_type: "bearer", passed: 3, bypass: "x", password: "", secret: null, has_token: false, tokens: 2 };
+  assert.deepEqual(redactValue(input), { value: input, redactions: 0 });
+});
+
+test("a secret key hides a whole object or array; a __proto__ key stays a plain key", () => {
+  const input = JSON.parse('{"token":{"value":"x","expires":1},"keys":[],"__proto__":{"password":"p"}}');
+  const { value, redactions } = redactValue(input);
+  assert.equal(redactions, 2);
+  assert.equal(value.token, REDACTED);
+  assert.equal(Object.getPrototypeOf(value), Object.prototype);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(value, "__proto__").value, { password: REDACTED });
+});
+
+test("credential-like values are redacted whatever their key, also inside text", () => {
+  const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----";
+  const { value, redactions } = redactValue({ header: "Bearer abc.def", note: `sent ${JWT} to the API`, cert: `key: ${pem} end`, list: ["Basic Zm9vOmJhcg=="] });
+  assert.deepEqual(value, { header: REDACTED, note: `sent ${REDACTED} to the API`, cert: REDACTED, list: [REDACTED] });
+  assert.equal(redactions, 4);
+  assert.deepEqual(redactValue(JWT), { value: REDACTED, redactions: 1 });
+});
+
+test("ordinary text is kept: key-value pairs are redacted in logs only", () => {
+  const text = "Reset password: done for the Bearer of the ticket";
+  assert.deepEqual(redactValue({ short_description: text }).value, { short_description: text });
+  const logs = redactLogs(["password=hunter2x", 'cfg {"api_key": "k1"}', "token: abc, user: bob", "3 tokens=5", text]);
+  assert.deepEqual(logs.value, [`password=${REDACTED}`, `cfg {"api_key": "${REDACTED}"}`, `token: ${REDACTED}, user: bob`, "3 tokens=5", `Reset password: ${REDACTED} for the Bearer of the ticket`]);
+  assert.equal(logs.redactions, 4);
+});
+
+test("a result nested deeper than the walk limit is redacted whole (fail closed)", () => {
+  let deep = { leaf: "x" };
+  for (let i = 0; i < 300; i++) deep = { next: deep };
+  const { value, redactions } = redactValue(deep);
+  let node = value;
+  while (typeof node === "object") node = node.next;
+  assert.equal(node, REDACTED);
+  assert.equal(redactions, 1);
+});
+
+test("redactRun keeps a missing result missing; secrets are allowed only off protected instances", () => {
+  assert.deepEqual(redactRun({ returned: false, logs: [`Bearer ${JWT}`] }), { logs: [REDACTED], redactions: 1 });
+  assert.equal(secretsAllowed(["DATA-SECRET-FIELD"], false), true);
+  assert.equal(secretsAllowed(["DATA-SECRET-FIELD"], true), false);
+  assert.equal(secretsAllowed(["SIDE-OUTBOUND"], false), false);
+});
+
+// ---------------------------------------------------------------------------------------
+// CLI: stdout, spill files and history
+
+function setup(extra = {}) {
+  const env = testEnv({ AI4SNOW_HISTORY_RESULTS: "full", ...extra });
+  writeInstance(env, "dev");
+  writeInstance(env, "prod", { protected: true });
+  const dir = tempDir("ai4snow-redact-");
+  const script = path.join(dir, "q.js");
+  writeFileSync(script, "return 1;");
+  return { env, script, dir };
+}
+
+const SECRET_RESULT = { password: PASSWORD, token: JWT, number: "INC0001" };
+const answers = (post = scriptResult(SECRET_RESULT, [`password=${PASSWORD}`])) => fakeFetch(scriptsBackground(post)).fetchImpl;
+const history = (env, name = "dev") => readFileSync(historyFile(name, dataDir(env)), "utf8");
+
+test("a result with {password, token} is redacted on stdout and in history, and the run still exits 0", async () => {
+  const { env, script } = setup();
+  const { exit, json, stdout } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers() });
+  assert.equal(exit, 0);
+  assert.equal(json.ok, true);
+  assert.deepEqual(json.result, { password: REDACTED, token: REDACTED, number: "INC0001" });
+  assert.deepEqual(json.logs, [`password=${REDACTED}`]);
+  assert.equal(json.redactions, 3);
+  assert.ok(!stdout.includes(PASSWORD) && !stdout.includes(JWT));
+  const text = history(env);
+  assert.ok(!text.includes(PASSWORD) && !text.includes(JWT));
+  assert.ok(text.includes("INC0001"), "history keeps the redacted value");
+});
+
+test("--out and the truncated spill hold the redacted document", async () => {
+  const { env, script, dir } = setup();
+  const out = path.join(dir, "full.json");
+  const viaOut = await runCli(["run", script, "-i", "dev", "--out", out], { env, fetchImpl: answers() });
+  assert.equal(viaOut.exit, 0);
+  assert.equal(viaOut.json.truncated, true);
+  assert.equal(viaOut.json.redactions, 3);
+  const file = readFileSync(out, "utf8");
+  assert.ok(!file.includes(PASSWORD) && !file.includes(JWT));
+  assert.equal(JSON.parse(file).result.password, REDACTED);
+
+  const rows = Array.from({ length: 400 }, (_, i) => ({ number: `INC${i}`, password: PASSWORD }));
+  const spilled = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers(scriptResult({ rows })) });
+  assert.equal(spilled.json.truncated, true);
+  assert.equal(spilled.json.redactions, 400);
+  assert.ok(!spilled.stdout.includes(PASSWORD));
+  assert.ok(!readFileSync(spilled.json.out, "utf8").includes(PASSWORD));
+});
+
+test("redaction never changes the exit code of a failed script", async () => {
+  const { env, script } = setup();
+  const failed = answers(scriptError({ message: "boom" }, [`token: ${PASSWORD}`]));
+  const { exit, json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: failed });
+  assert.equal(exit, 1);
+  assert.equal(json.failure, "script");
+  assert.deepEqual(json.logs, [`token: ${REDACTED}`]);
+  assert.equal(json.redactions, 1);
+});
+
+test("--allow DATA-SECRET-FIELD shows secrets for that run only; history and protected instances stay redacted", async () => {
+  const { env, script } = setup();
+  const allowed = await runCli(["run", script, "-i", "dev", "--allow", "DATA-SECRET-FIELD"], { env, fetchImpl: answers() });
+  assert.equal(allowed.exit, 0);
+  assert.deepEqual(allowed.json.result, SECRET_RESULT);
+  assert.equal(allowed.json.redactions, undefined);
+  assert.ok(!history(env).includes(PASSWORD), "history is always redacted");
+
+  const again = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers() });
+  assert.equal(again.json.result.password, REDACTED);
+
+  const prod = await runCli(["run", script, "-i", "prod", "--allow", "DATA-SECRET-FIELD", "--allow-protected", "--reason", "user confirmed"], { env, fetchImpl: answers() });
+  assert.equal(prod.exit, 0);
+  assert.equal(prod.json.result.password, REDACTED);
+  assert.ok(!prod.stdout.includes(PASSWORD));
+});

@@ -220,6 +220,12 @@ test("--allow for a rule with no finding gives META-UNUSED-ALLOW info, once per 
   assert.equal(r.decision, "pass");
 });
 
+test("an unused --allow DATA-SECRET-FIELD says it only turns off secret redaction", () => {
+  const [meta] = decide({ findings: [], flags: { allow: ["DATA-SECRET-FIELD"] } }).findings;
+  assert.equal(meta.rule, "META-UNUSED-ALLOW");
+  assert.match(meta.message, /only turns off the secret redaction of this run's output/);
+});
+
 test("no flags, no META notices", () => {
   assert.deepEqual(rulesOf(decide({ findings: [finding("WRITE-DML")], flags: {} })), ["WRITE-DML"]);
 });

@@ -77,6 +77,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   /** True when the script returned a value (`result` is then present, possibly null). */
   returned: boolean;
   result?: unknown;
+  /** Secrets replaced by "[REDACTED:secret]" in `result` and `logs` (B-216); absent when none. */
+  redactions?: number;
   error?: ScriptError;
   platformError?: string;
   /** Session messages the platform queued during the run, e.g. why a write was aborted. */
@@ -113,6 +115,8 @@ export interface RunSummaryOutput extends VerboseFields {
   bytes: number;
   resultShape?: unknown;
   preview?: unknown;
+  /** Secrets redacted in the full document (B-216). */
+  redactions?: number;
   hint: string;
   platformMessages?: PlatformMessages;
   warnings?: string[];
@@ -323,7 +327,7 @@ export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput 
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "kb", "failure", "reason", "message", "next", "stopRetrying", "repeat", "attempt", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error", "analysis",
+  "v", "command", "ok", "kb", "failure", "reason", "message", "next", "stopRetrying", "repeat", "attempt", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "redactions", "error", "analysis",
   "platformError", "platformMessages", "logs", "untrusted", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

@@ -6,6 +6,7 @@
 import { analyzeFailClosed, fallbackFindings } from "./fallback.js";
 import { parseSource } from "./parse.js";
 import { dangerousRule } from "./rules/dangerous.js";
+import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
@@ -37,7 +38,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
       target: { es },
       parsed: parsed.ok,
       findings: parsed.ok
-        ? walk(parsed.program, [esRule({ es, source }), writeRule({ rollback: options.rollback }), dangerousRule()], { source }).findings
+        ? walk(parsed.program, [esRule({ es, source }), writeRule({ rollback: options.rollback }), dangerousRule(), dataRule()], { source }).findings
         : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
     };
   });

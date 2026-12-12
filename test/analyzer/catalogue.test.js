@@ -266,7 +266,7 @@ function entriesOf(file, data) {
     case "es-features":
       return [...data.syntax, ...data.reservedWords, ...Object.values(data.targets).flatMap((t) => [...t.missing, ...t.unsupported])];
     case "secret-patterns":
-      return [...data.fieldNames, ...data.fieldTypes, ...data.credentialTables, ...data.values, ...data.piiFields];
+      return [...data.fieldNames, ...data.fieldTypes, ...data.credentialTables, ...data.values, ...data.text, ...data.piiFields];
   }
 }
 
@@ -374,10 +374,12 @@ test("es features: syntax groups, reserved words, missing and unsupported APIs k
 });
 
 test("secret patterns: names, types, credential tables, credential-like values, PII", () => {
-  for (const name of ["user_password", "password", "client_secret", "api_key", "apikey", "token", "private_key"]) {
+  for (const name of ["user_password", "password", "client_secret", "api_key", "apikey", "token", "private_key", "clientSecret", "accessToken", "glide.email.password", "password2", "token_value"]) {
     assert.equal(isSecretFieldName(name), true, name);
   }
-  assert.equal(isSecretFieldName("short_description"), false);
+  for (const name of ["short_description", "password_needs_reset", "token_type", "passed", "bypass", "keys", "secretary"]) {
+    assert.equal(isSecretFieldName(name), false, name);
+  }
   assert.equal(isSecretFieldType("password2"), true);
   assert.equal(isSecretFieldType("string"), false);
   assert.equal(isCredentialTable("oauth_entity_profile"), true);
@@ -392,7 +394,7 @@ test("secret patterns: names, types, credential tables, credential-like values, 
   assert.equal(isPiiField("email"), true);
   assert.equal(isPiiField("u_employee_ssn"), true);
   assert.equal(isPiiField("email_template"), false);
-  for (const entry of [...SECRET_PATTERNS.fieldNames, ...SECRET_PATTERNS.values, ...SECRET_PATTERNS.piiFields]) {
+  for (const entry of [...SECRET_PATTERNS.fieldNames, ...SECRET_PATTERNS.values, ...SECRET_PATTERNS.text, ...SECRET_PATTERNS.piiFields]) {
     assert.doesNotThrow(() => new RegExp(entry.pattern, entry.flags), entry.id);
   }
 });

@@ -120,6 +120,9 @@ export const POLICY_RULES: readonly RuleDef[] = [
 
 const BULK_WRITE_RULES: ReadonlySet<string> = new Set(["WRITE-BULK", "WRITE-UNFILTERED-BULK"]);
 
+/** `--allow` of this rule also turns off the CLI's secret redaction for the run (reviews/07 §4.5). */
+export const SECRET_REDACTION_RULE = "DATA-SECRET-FIELD";
+
 export function decidePrerun(input: PolicyInput): PolicyResult {
   const { flags, context } = input;
   const rules = new Map<string, RuleDef>(POLICY_RULES.map((r) => [r.id, r]));
@@ -277,7 +280,12 @@ function unusedFlagFindings(
   }
   for (const id of new Set(flags.allow)) {
     if (!rules.has(id) || findings.some((f) => f.rule === id)) continue;
-    out.push(notice("META-UNUSED-ALLOW", `--allow ${id} unlocked nothing: the script has no ${id} finding. Drop it.`));
+    // B-216: this one also turns off the secret redaction of the run's output.
+    const message =
+      id === SECRET_REDACTION_RULE
+        ? `--allow ${id} unlocked no finding; it only turns off the secret redaction of this run's output.`
+        : `--allow ${id} unlocked nothing: the script has no ${id} finding. Drop it.`;
+    out.push(notice("META-UNUSED-ALLOW", message));
   }
   return out;
 }

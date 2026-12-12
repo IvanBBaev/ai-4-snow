@@ -100,6 +100,11 @@
     "result": {
       "description": "The value the script returned."
     },
+    "redactions": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "How many secrets were replaced by \"[REDACTED:secret]\" in result and logs (B-216): values under secret-looking keys (password, token, api_key, …) and credential-like values (PEM keys, Bearer/Basic credentials, JWTs). Absent when nothing was redacted. Only --allow DATA-SECRET-FIELD turns redaction off, for that run and never on a protected instance; history is always redacted."
+    },
     "error": {
       "type": "object",
       "properties": {

@@ -9,6 +9,7 @@ import { groupFindings } from "./group.js";
 import { analyzeWithComments } from "./index.js";
 import { decidePrerun, type AppliedSuppression, type Decision, type PolicyContext, type PolicyFlags, type RuleCatalog, type RuleDef } from "./policy/prerun.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
+import { DATA_RULES } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
@@ -16,7 +17,7 @@ import type { EsLevel, Finding } from "./types.js";
 
 /** Every rule the run-time analyzer can report, with its tier. */
 export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
-  [...ES_RULE_DEFS, ...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...FALLBACK_RULES, ...SUPPRESS_RULES].map((rule) => [rule.id, rule]),
+  [...ES_RULE_DEFS, ...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES, ...FALLBACK_RULES, ...SUPPRESS_RULES].map((rule) => [rule.id, rule]),
 );
 
 export const MAX_SHOWN_FINDINGS = 10;

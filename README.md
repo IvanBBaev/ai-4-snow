@@ -165,6 +165,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file |
 | `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` |
+| `--resume` | `discover` only: continue an interrupted discover from its last stored page |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
 | `--verbose` | Add `host`, `scope`, `historyId`, `historyFile` |
@@ -299,6 +300,7 @@ same whatever the locale.
 
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade
+ai-4-snow discover -i dev --resume        # continue one that failed or was interrupted
 ai-4-snow kb status -i dev
 ai-4-snow kb find "work order" -i dev     # ranked tables and fields, word order free
 ai-4-snow kb table x_app_ticket -i dev    # own + key inherited fields, choices, refs, code (--all: everything)
@@ -310,7 +312,19 @@ ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the fi
 The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
 agents (tagged hits, one instance only, works without an external grep), and `kb status`
 prints the folder of the current build (`dir`). A large
-instance (11k tables, 285k fields) takes about two minutes and ~40 MB.
+instance (11k tables, 285k fields) takes about two minutes and ~40 MB. Rows are in `sys_id`
+order in the files.
+
+Discovery pages each table with a keyset on `sys_id` (`ORDERBYsys_id^sys_id>last`, 10,000
+rows a page), so records added or removed during the scan never repeat or shift a page. Each
+page is written to `<data>/knowledge/<instance>/staging/` as soon as it arrives, with a
+checkpoint after it, so memory stays bounded by one page (under 150 MB for 300k rows). When a
+discover fails or is interrupted (network, Ctrl+C, a bad page), the output says
+`resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it
+stopped. It resumes only for the same host, instance build tag and discovery version;
+otherwise it warns and starts over. A plain `discover` always starts over. Progress lines go
+to stderr only when it is a terminal; the JSON summary comes at the end. The keyset relies on
+platform behaviour that is still provisional until it is checked on live instances (B-219).
 
 Each `discover` writes a new build and publishes it only when it is complete, by replacing
 `current.txt` (the `build_id` of the current build). Until then, and after a failed or

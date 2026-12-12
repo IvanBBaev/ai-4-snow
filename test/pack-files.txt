@@ -37,6 +37,7 @@ build/knowledge/extract.js
 build/knowledge/find.js
 build/knowledge/grep.js
 build/knowledge/identity.js
+build/knowledge/staging.js
 build/knowledge/store.js
 build/knowledge/view.js
 build/lock.js

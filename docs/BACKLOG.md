@@ -1295,7 +1295,9 @@ R-xx resolutions.
      - the build tag;
      - the `instance_id` property and the domain separation check of `INSTANCE_SCRIPT`
        (B-305);
-     - the `gs.print` newline rendering.
+     - the `gs.print` newline rendering;
+     - discovery's `sys_id` keyset paging (B-308): `sys_id>X^ORDERBYsys_id` with `setLimit` on
+       each dataset table (incl. `v_plugin`), and that the database orders `sys_id` as code points.
   2. Update the code markers (`provisional` → `verified <family> <date>`).
   3. Record the outcomes per family. Never record hosts.
 - **Acceptance criteria:**

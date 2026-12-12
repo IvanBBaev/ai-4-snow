@@ -11,7 +11,9 @@
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
 // The flat layout of older versions (files directly in <instance>/) moves into a build on
 // first read.
-// TSV with a header row; tabs, newlines and backslashes inside values are escaped.
+// TSV with a header row; tabs, newlines and backslashes inside values are escaped. The files
+// are written as a stream from the extracted rows (in memory, or staged by discover), so a
+// large instance never needs its files in memory at once.
 
 import { createHash } from "node:crypto";
 import {
@@ -23,6 +25,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -33,6 +36,9 @@ import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
 import { ExtractError, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, type InstanceIdentity } from "./identity.js";
+import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
+
+export { escapeTsv, unescapeTsv };
 
 /** meta.json v2 (B-305); v1 knowledge still loads, normalised by readMeta, with a rebuild hint. */
 export const FORMAT_VERSION = 2;
@@ -330,18 +336,6 @@ export function invariantViolations(info: InstanceInfo, counts: Record<string, n
   return violations;
 }
 
-export function escapeTsv(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\n/g, "\\n").replace(/\r/g, "\\r");
-}
-
-export function unescapeTsv(value: string): string {
-  return value.replace(/\\(\\|t|n|r)/g, (_, c: string) => (c === "t" ? "\t" : c === "n" ? "\n" : c === "r" ? "\r" : "\\"));
-}
-
-export function toTsv(header: string[], rows: string[][]): string {
-  return [header, ...rows].map((row) => row.map(escapeTsv).join("\t")).join("\n") + "\n";
-}
-
 export type Row = Record<string, string>;
 
 /** Rows of one TSV file of the current build (or of `build`, resolved earlier in the same command). */
@@ -361,37 +355,90 @@ export function readTsv(instance: string, file: string, home?: string, build: Sn
 
 const bool = (value: string | undefined): string => (value === "1" || value === "true" ? "true" : "false");
 
-/** Turns raw extracted rows into the stored files (scope sys_ids → scope names, etc.). */
-export function buildFiles(extracted: Extracted): Record<string, string> {
-  const d = extracted.datasets;
+/** Rows of the extracted datasets, from memory or from discover's staging files. */
+export interface KnowledgeSource {
+  info: InstanceInfo;
+  warnings: string[];
+  /** Raw rows of a dataset in page-script column order; undefined when it was not extracted. */
+  rows(file: string): Iterable<string[]> | undefined;
+}
+
+/** A TSV file written row by row: header first, rows counted. */
+class TsvFile {
+  private readonly out: FileWriter;
+  rows = 0;
+
+  constructor(dir: string, name: string, header: string[]) {
+    this.out = new FileWriter(path.join(dir, `${name}.tsv`));
+    this.out.write(tsvLine(header));
+  }
+
+  add(row: string[]): void {
+    this.out.write(tsvLine(row));
+    this.rows++;
+  }
+
+  close(): string {
+    this.out.close();
+    return this.out.hash;
+  }
+}
+
+interface WrittenFiles {
+  counts: Record<string, number>;
+  /** SHA-256 per file name, for the build id. */
+  hashes: Record<string, string>;
+  tableNames: string[];
+}
+
+/**
+ * Turns raw extracted rows into the stored files in `dir` (scope sys_ids → scope names,
+ * etc.). Scopes and tables are held in memory for the name lookups; every other dataset
+ * streams through one row at a time.
+ */
+function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
+  const counts: Record<string, number> = {};
+  const hashes: Record<string, string> = {};
+  const open = (name: string, header: string[]): TsvFile => new TsvFile(dir, name, header);
+  const close = (name: string, file: TsvFile): void => {
+    hashes[name] = file.close();
+    counts[name] = file.rows;
+  };
+  const write = (name: string, header: string[], rows: Iterable<string[]>, map: (row: string[]) => string[] = (row) => row): void => {
+    const file = open(name, header);
+    try {
+      for (const row of rows) file.add(map(row));
+    } finally {
+      close(name, file);
+    }
+  };
+
+  const scopes = [...(source.rows("scopes") ?? [])];
+  const tables = [...(source.rows("tables") ?? [])];
   const scopeName = new Map<string, string>([["global", "global"]]);
-  for (const [sysId = "", scope = ""] of d.scopes ?? []) scopeName.set(sysId, scope);
+  for (const [sysId = "", scope = ""] of scopes) scopeName.set(sysId, scope);
   const scopeOf = (sysId: string | undefined): string => scopeName.get(sysId ?? "") ?? (sysId || "");
   const tableName = new Map<string, string>();
-  for (const [sysId = "", name = ""] of d.tables ?? []) tableName.set(sysId, name);
+  for (const [sysId = "", name = ""] of tables) tableName.set(sysId, name);
 
-  const files: Record<string, string> = {};
-  files.scopes = toTsv(
-    ["sys_id", "scope", "name", "version", "vendor", "class", "js_level", "active"],
-    (d.scopes ?? []).map((r) => [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", r[6] ?? "", bool(r[7])]),
-  );
-  files.tables = toTsv(
-    ["name", "label", "parent", "scope", "extendable"],
-    (d.tables ?? []).map((r) => [r[1] ?? "", r[2] ?? "", tableName.get(r[3] ?? "") ?? "", scopeOf(r[4]), bool(r[5])]),
-  );
-  const fieldRows = (d.fields ?? []).map((r) => [
-    r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "",
-    bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), scopeOf(r[10]),
+  write("scopes", ["sys_id", "scope", "name", "version", "vendor", "class", "js_level", "active"], scopes, (r) => [
+    r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", r[6] ?? "", bool(r[7]),
   ]);
-  files.fields = toTsv(
-    ["table", "field", "label", "type", "reference", "max_length", "mandatory", "read_only", "active", "display", "scope"],
-    fieldRows,
-  );
-  files.relations = toTsv(
-    ["table", "field", "type", "target"],
-    fieldRows.filter((r) => r[4] && (r[3] === "reference" || r[3] === "glide_list")).map((r) => [r[0] ?? "", r[1] ?? "", r[3] ?? "", r[4] ?? ""]),
-  );
-  files.choices = toTsv(["table", "field", "value", "label", "sequence"], d.choices ?? []);
+  write("tables", ["name", "label", "parent", "scope", "extendable"], tables, (r) => [r[1] ?? "", r[2] ?? "", tableName.get(r[3] ?? "") ?? "", scopeOf(r[4]), bool(r[5])]);
+
+  const fields = open("fields", ["table", "field", "label", "type", "reference", "max_length", "mandatory", "read_only", "active", "display", "scope"]);
+  const relations = open("relations", ["table", "field", "type", "target"]);
+  try {
+    for (const r of source.rows("fields") ?? []) {
+      const row = [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), scopeOf(r[10])];
+      fields.add(row);
+      if (row[4] && (row[3] === "reference" || row[3] === "glide_list")) relations.add([row[0] ?? "", row[1] ?? "", row[3] ?? "", row[4] ?? ""]);
+    }
+  } finally {
+    close("fields", fields);
+    close("relations", relations);
+  }
+  write("choices", ["table", "field", "value", "label", "sequence"], source.rows("choices") ?? []);
 
   const code: Array<[string, string[], number[]]> = [
     ["script_includes", ["sys_id", "api_name", "active", "client_callable", "access", "scope"], [2, 3]],
@@ -403,16 +450,14 @@ export function buildFiles(extracted: Extracted): Record<string, string> {
     ["relationships", ["sys_id", "name", "applies_to", "queries_from", "advanced", "scope"], [4]],
   ];
   for (const [file, header, boolColumns] of code) {
-    const rows = d[file];
+    const rows = source.rows(file);
     if (!rows) continue;
     const scopeColumn = header.length - 1;
-    files[file] = toTsv(
-      header,
-      rows.map((r) => r.map((v, i) => (i === scopeColumn ? scopeOf(v) : boolColumns.includes(i) ? bool(v) : v))),
-    );
+    write(file, header, rows, (r) => r.map((v, i) => (i === scopeColumn ? scopeOf(v) : boolColumns.includes(i) ? bool(v) : v)));
   }
-  if (d.plugins) files.plugins = toTsv(["id", "name", "version"], d.plugins);
-  return files;
+  const plugins = source.rows("plugins");
+  if (plugins) write("plugins", ["id", "name", "version"], plugins);
+  return { counts, hashes, tableNames: tables.map((row) => row[1] ?? "") };
 }
 
 function indexMarkdown(meta: KnowledgeMeta): string {
@@ -470,61 +515,84 @@ export function writeKnowledge(
   home?: string,
   hooks: WriteHooks = {},
 ): KnowledgeMeta {
-  const files = buildFiles(extracted);
-  const counts: Record<string, number> = {};
-  for (const [name, body] of Object.entries(files)) counts[name] = Math.max(0, body.split("\n").length - 2);
-  const violations = invariantViolations(extracted.info, counts, (extracted.datasets.tables ?? []).map((row) => row[1] ?? ""));
-  if (violations.length) throw new ExtractError(`the extracted knowledge is implausible: ${violations.join("; ")}`);
-  const { info } = extracted;
-  const discoveredAt = (hooks.now?.() ?? new Date()).toISOString();
+  const source: KnowledgeSource = { info: extracted.info, warnings: extracted.warnings, rows: (file) => extracted.datasets[file] };
+  return writeKnowledgeFrom(instance, host, source, durationMs, home, hooks);
+}
+
+/** writeKnowledge() from rows that stream in (discover's staging files); same guarantees. */
+export function writeKnowledgeFrom(
+  instance: string,
+  host: string,
+  source: KnowledgeSource,
+  durationMs: number,
+  home?: string,
+  hooks: WriteHooks = {},
+): KnowledgeMeta {
   const root = knowledgeDir(instance, home);
-  const previous = currentBuild(instance, home);
-  const identity = buildIdentity({ profile: instance, host, info, counts, now: discoveredAt, previous: readIdentity(instance, home, previous) });
-  const names = Object.keys(files).sort();
-  const meta: KnowledgeMeta = {
-    format: FORMAT_VERSION,
-    buildId: "",
-    instance,
-    host,
-    discoveredAt,
-    durationMs,
-    platformBuild: info.build,
-    release: releaseOf(info.build, info.war),
-    identity: { key: identity.key, instanceName: info.instanceName, ...(info.instanceId ? { instanceId: info.instanceId } : {}) },
-    domainSeparated: typeof info.domainSeparated === "boolean" ? info.domainSeparated : null,
-    info,
-    counts,
-    datasetHashes: Object.fromEntries(names.map((name) => [name, sha256(files[name] ?? "")])),
-    warnings: extracted.warnings,
-  };
   const builds = path.join(root, BUILDS_DIR);
+  const created = [root, builds].filter((dir) => !existsSync(dir));
   mkdirSync(builds, { recursive: true, mode: 0o700 });
-  // The id hashes the build's content; meta.json then records it.
-  const content = JSON.stringify(meta);
-  let id = buildId(discoveredAt, sha256(content, ...names.flatMap((name) => [name, files[name] ?? ""])));
-  for (let n = 1; existsSync(path.join(builds, id)) || id === previous?.id; n++) id = buildId(discoveredAt, sha256(content, id, String(n)));
-  meta.buildId = id;
-  const metaJson = `${JSON.stringify(meta, null, 2)}\n`;
-  const index = indexMarkdown(meta);
-  const dir = path.join(builds, id);
-  const staging = `${dir}.staging-${process.pid}`;
+  // Named before its id is known (the id hashes the files); prune() clears leftovers.
+  const staging = path.join(builds, `pending.staging-${process.pid}`);
+  let dir: string | undefined;
+  let previous: Snapshot | undefined;
+  let id = "";
+  let meta: KnowledgeMeta;
   try {
     rmSync(staging, RM);
     mkdirSync(staging, { recursive: true, mode: 0o700 });
-    for (const name of names) writeFileSync(path.join(staging, `${name}.tsv`), files[name] ?? "", { mode: 0o600 });
-    writeFileSync(path.join(staging, "INDEX.md"), index, { mode: 0o600 });
+    const { counts, hashes, tableNames } = writeFiles(source, staging);
+    const { info } = source;
+    const violations = invariantViolations(info, counts, tableNames);
+    if (violations.length) throw new ExtractError(`the extracted knowledge is implausible: ${violations.join("; ")}`);
+    const discoveredAt = (hooks.now?.() ?? new Date()).toISOString();
+    previous = currentBuild(instance, home);
+    const identity = buildIdentity({ profile: instance, host, info, counts, now: discoveredAt, previous: readIdentity(instance, home, previous) });
+    const names = Object.keys(hashes).sort();
+    meta = {
+      format: FORMAT_VERSION,
+      buildId: "",
+      instance,
+      host,
+      discoveredAt,
+      durationMs,
+      platformBuild: info.build,
+      release: releaseOf(info.build, info.war),
+      identity: { key: identity.key, instanceName: info.instanceName, ...(info.instanceId ? { instanceId: info.instanceId } : {}) },
+      domainSeparated: typeof info.domainSeparated === "boolean" ? info.domainSeparated : null,
+      info,
+      counts,
+      datasetHashes: Object.fromEntries(names.map((name) => [name, hashes[name] ?? ""])),
+      warnings: source.warnings,
+    };
+    // The id hashes the build's content (meta includes each file's sha256); meta.json then records it.
+    const content = JSON.stringify(meta);
+    id = buildId(discoveredAt, sha256(content));
+    for (let n = 1; existsSync(path.join(builds, id)) || id === previous?.id; n++) id = buildId(discoveredAt, sha256(content, id, String(n)));
+    meta.buildId = id;
+    writeFileSync(path.join(staging, "INDEX.md"), indexMarkdown(meta), { mode: 0o600 });
     // Inside the build, so it is published atomically with the build by current.txt.
     writeFileSync(path.join(staging, IDENTITY_FILE), `${JSON.stringify(identity, null, 2)}\n`, { mode: 0o600 });
-    writeFileSync(path.join(staging, "meta.json"), metaJson, { mode: 0o600 });
-    retryFs(() => renameSync(staging, dir));
+    writeFileSync(path.join(staging, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600 });
+    const target = path.join(builds, id);
+    retryFs(() => renameSync(staging, target));
+    dir = target;
     hooks.beforePublish?.(id);
     publish(root, id);
   } catch (error) {
-    for (const leftover of [staging, dir]) {
+    for (const leftover of dir ? [staging, dir] : [staging]) {
       try {
         rmSync(leftover, RM);
       } catch {
         /* an unpublished build is pruned by the next discover */
+      }
+    }
+    // A first build that failed leaves no empty folders behind.
+    for (const folder of created.reverse()) {
+      try {
+        rmdirSync(folder);
+      } catch {
+        /* not empty: something else lives there */
       }
     }
     throw error;

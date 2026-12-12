@@ -1,5 +1,5 @@
-var T = "sys_ui_action", Q = "";
-var F = ["sys_id","table","name","action_name","active","client","form_button","list_button","sys_scope"], O = ["table","name","sys_id"];
+var T = "sys_ui_action", Q = "", A = "", N = 10000;
+var F = ["sys_id","table","name","action_name","active","client","form_button","list_button","sys_scope"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 var count = -1;
@@ -11,13 +11,16 @@ try {
   if (ga.next()) count = parseInt(ga.getAggregate('COUNT'), 10);
 } catch (e) { count = -1; }
 if (Q) gr.addEncodedQuery(Q);
-for (var i = 0; i < O.length; i++) { if (gr.isValidField(O[i])) gr.orderBy(O[i]); }
-gr.chooseWindow(0, 25000);
+if (A) gr.addQuery('sys_id', '>', A);
+gr.orderBy('sys_id');
+gr.setLimit(N);
 gr.query();
-var rows = [];
+var rows = [], first = '', last = '';
 while (gr.next()) {
   var r = [];
   for (var j = 0; j < F.length; j++) { var v = gr.getValue(F[j]); r.push(v === null ? '' : String(v)); }
   rows.push(r);
+  last = String(gr.getUniqueValue());
+  if (!first) first = last;
 }
-return { rows: rows, count: count };
+return { rows: rows, first: first, last: last, count: count };

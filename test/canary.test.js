@@ -6,7 +6,7 @@ import path from "node:path";
 import { EXIT } from "../build/errors.js";
 import { runCli, testEnv, writeInstance, dataDir } from "./support/cli.mjs";
 import { fakeFetch, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { plausible } from "./support/knowledge.mjs";
+import { keysetPage, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
 // A credential canary (QA-18): the password must reach login.do and nothing else,
@@ -36,7 +36,7 @@ function discoveryAnswer({ info = INFO, malformed } = {}) {
     const table = /var T = "([^"]+)"/.exec(script)[1];
     if (table === malformed) return scriptResult({ rows: "nope" })(call);
     const file = { sys_db_object: "tables", sys_dictionary: "fields" }[table];
-    return scriptResult({ rows: KNOWLEDGE.datasets[file] ?? [] })(call);
+    return scriptResult(keysetPage(KNOWLEDGE.datasets[file] ?? [], script))(call);
   };
 }
 

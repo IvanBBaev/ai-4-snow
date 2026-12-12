@@ -30,8 +30,8 @@ test("the ES5 check rejects ES2015+ syntax and reserved-word property names in t
 });
 
 test("the ES5 check rejects ES2015+ syntax in a discovery page script", () => {
-  const page = wrapScript(pageScript(DATASETS[0], 0), GOLDEN_NONCE);
+  const page = wrapScript(pageScript(DATASETS[0], ""), GOLDEN_NONCE);
   assert.doesNotThrow(() => parseEs5(page));
-  assert.throws(() => parseEs5(page.replace("var rows = [];", "let rows = [];")), SyntaxError);
+  assert.throws(() => parseEs5(page.replace("var rows = [], ", "let rows = [], ")), SyntaxError);
   assert.throws(() => parseEs5(page.replace("for (var j = 0; j < F.length; j++)", "for (var f of F)")), SyntaxError);
 });

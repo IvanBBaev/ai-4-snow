@@ -1,13 +1,16 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { plausible } from "./support/knowledge.mjs";
+import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
+import { STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, escapeTsv, knowledgeDir, lockFile, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
 import { ancestry, loadKnowledge, search, tableView } from "../build/knowledge/view.js";
 
@@ -84,14 +87,20 @@ test("search matches names and labels of tables and fields", () => {
   assert.match(search(loadKnowledge("dev"), "ticket"), /x_app_ticket — Ticket \(extends task\)/);
 });
 
-test("the page script windows the query; only the first page counts rows", () => {
+test("the page script pages by a sys_id keyset; only the first page counts rows", () => {
   const spec = DATASETS.find((d) => d.file === "fields");
-  const script = pageScript(spec, 50000);
-  assert.match(script, /chooseWindow\(50000, 75000\)/);
+  const script = pageScript(spec, "0123abc");
+  assert.match(script, /A = "0123abc", N = 10000;/);
+  assert.match(script, /if \(A\) gr\.addQuery\('sys_id', '>', A\);\ngr\.orderBy\('sys_id'\);\ngr\.setLimit\(N\);/);
+  assert.ok(!script.includes("chooseWindow"));
   assert.ok(!script.includes("GlideAggregate"));
-  const first = pageScript(spec, 0);
+  assert.match(script, /return \{ rows: rows, first: first, last: last \};/);
+  const first = pageScript(spec, "");
+  assert.match(first, /A = "", N = 10000;/);
   assert.match(first, /new GlideAggregate\(T\)/);
-  assert.match(first, /return \{ rows: rows, count: count \};/);
+  assert.match(first, /return \{ rows: rows, first: first, last: last, count: count \};/);
+  // The cursor comes from the instance: it is quoted as an ES5 string literal.
+  assert.match(pageScript(spec, 'x"\u2028'), /A = "x\\"\\u2028",/);
 });
 
 test("extract pages until a short page and tolerates optional datasets", async () => {
@@ -102,13 +111,12 @@ test("extract pages until a short page and tolerates optional datasets", async (
       posted.push(script);
       if (script.includes("instance_name")) return { ok: true, result: extracted.info, logs: [] };
       if (script.includes('"opt_table"')) return { ok: true, result: { missing: true, rows: [] }, logs: [] };
-      const start = Number(script.match(/chooseWindow\((\d+),/)[1]);
-      return { ok: true, result: { rows: start === 0 ? [["a"], ["b"]] : [["c"]] }, logs: [] };
+      return { ok: true, result: keysetPage([["a"], ["b"], ["c"]], script), logs: [] };
     },
   };
   const specs = [
-    { file: "main", table: "main_table", query: "", fields: ["x"], order: [], pageSize: 2 },
-    { file: "opt", table: "opt_table", query: "", fields: ["x"], order: [], pageSize: 2, optional: true },
+    { file: "main", table: "main_table", query: "", fields: ["x"], pageSize: 2 },
+    { file: "opt", table: "opt_table", query: "", fields: ["x"], pageSize: 2, optional: true },
   ];
   const out = await extract(executor, () => undefined, specs);
   assert.deepEqual(out.datasets.main, [["a"], ["b"], ["c"]]);
@@ -125,15 +133,15 @@ test("a failing required dataset stops the extraction", async () => {
       return { ok: false, failure: "script", error: { message: "boom" }, logs: [] };
     },
   };
-  await assert.rejects(extract(executor, () => undefined, [{ file: "main", table: "t", query: "", fields: ["x"], order: [], pageSize: 2 }]), /main: boom/);
+  await assert.rejects(extract(executor, () => undefined, [{ file: "main", table: "t", query: "", fields: ["x"], pageSize: 2 }]), /main: boom/);
 });
 
 // --- B-015: discovery integrity ---
 
 const PROFILE = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
-const ONE = [{ file: "main", table: "main_table", query: "", fields: ["x"], order: [], pageSize: 2 }];
+const ONE = [{ file: "main", table: "main_table", query: "", fields: ["x"], pageSize: 2 }];
 
-/** A fake executor: `page(start, script)` answers each page script, `info` the instance script. */
+/** A fake executor: `page(start, script)` answers each page script (`start`: the row index after the keyset cursor), `info` the instance script. */
 function executorFor(page, ...infoOverride) {
   const info = infoOverride.length ? infoOverride[0] : extracted.info;
   const posted = [];
@@ -143,7 +151,8 @@ function executorFor(page, ...infoOverride) {
     async exec(script) {
       posted.push(script);
       if (script.includes("instance_name")) return { ok: true, result: info, logs: [] };
-      return { ok: true, result: page(Number(script.match(/chooseWindow\((\d+),/)[1]), script), logs: [] };
+      const { after } = pageRequest(script);
+      return { ok: true, result: page(after ? parseInt(after, 16) + 1 : 0, script), logs: [] };
     },
   };
 }
@@ -154,11 +163,11 @@ function fakeInstance(kb, answer = (_file, _start, value) => scriptResult(value)
     scriptsBackground((call) => {
       const script = call.body.get("script");
       if (script.includes("instance_name")) return answer("info", 0, kb.info)(call);
-      const spec = DATASETS.find((d) => d.table === script.match(/var T = "([^"]+)"/)[1]);
-      const [from, to] = script.match(/chooseWindow\((\d+), (\d+)\)/).slice(1).map(Number);
+      const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
+      const { after } = pageRequest(script);
       const rows = kb.datasets[spec.file];
-      const value = rows ? { rows: rows.slice(from, to), ...(from === 0 ? { count: rows.length } : {}) } : { missing: true, rows: [] };
-      return answer(spec.file, from, value)(call);
+      const value = rows ? keysetPage(rows, script) : { missing: true, rows: [] };
+      return answer(spec.file, after ? parseInt(after, 16) + 1 : 0, value)(call);
     }),
   );
 }
@@ -176,38 +185,69 @@ test("instance info that is missing or of the wrong shape fails the extraction b
 });
 
 test("a page without rows or with rows of the wrong arity fails a required dataset, never ends it", async () => {
-  const bad = [undefined, null, {}, { rows: "a,b" }, { rows: [["a", "b"]] }, { rows: [[1]] }, { rows: ["a"] }];
+  const bad = [undefined, null, {}, { rows: "a,b" }, { rows: [["a", "b"]] }, { rows: [[1]] }, { rows: ["a"] }, { rows: [["a"]] }, { rows: [["a"]], first: "", last: "" }];
   for (const value of bad) {
     await assert.rejects(extract(executorFor(() => value), () => undefined, ONE), /main: page 1 is malformed/, JSON.stringify(value));
   }
-  const second = executorFor((start) => (start === 0 ? { rows: [["a"], ["b"]] } : { count: 0 }));
+  const second = executorFor((start) => (start === 0 ? { rows: [["a"], ["b"]], first: fakeSysId(0), last: fakeSysId(1) } : { count: 0 }));
   await assert.rejects(extract(second, () => undefined, ONE), /main: page 2 is malformed: rows is not an array/);
   const optional = await extract(executorFor(() => ({})), () => undefined, [{ ...ONE[0], optional: true }]);
   assert.equal(optional.datasets.main, undefined);
   assert.match(optional.warnings[0], /main skipped: page 1 is malformed/);
 });
 
-test("a table that ignores chooseWindow stops at the repeated page", async () => {
-  const executor = executorFor(() => ({ rows: [["a"], ["b"]], count: 1000 }));
-  await assert.rejects(extract(executor, () => undefined, ONE), /main: page 2 repeats an earlier page/);
+test("a table that ignores the keyset stops at the first page that does not advance", async () => {
+  const executor = executorFor(() => ({ rows: [["a"], ["b"]], first: fakeSysId(0), last: fakeSysId(1), count: 1000 }));
+  await assert.rejects(extract(executor, () => undefined, ONE), new RegExp(`main: page 2 does not start after sys_id ${fakeSysId(1)}; the table ignores the keyset`));
   assert.equal(executor.posted.length, 3);
+  const unordered = executorFor(() => ({ rows: [["a"], ["b"]], first: fakeSysId(1), last: fakeSysId(0) }));
+  await assert.rejects(extract(unordered, () => undefined, ONE), /main: page 1 is not in sys_id order/);
 });
 
 test("paging stops at the row count plus 10 %, or at the fixed cap without a count", async () => {
-  const growing = executorFor((start) => ({ rows: [[`a${start}`], [`b${start}`]], ...(start === 0 ? { count: 4 } : {}) }));
+  const endless = (count) => (start) => ({ rows: [[`a${start}`], [`b${start}`]], first: fakeSysId(start), last: fakeSysId(start + 1), ...(start === 0 && count ? { count } : {}) });
+  const growing = executorFor(endless(4));
   await assert.rejects(extract(growing, () => undefined, ONE), /main: more than 3 pages of 2 rows/);
   assert.equal(growing.posted.length, 1 + 3);
-  const uncounted = executorFor((start) => ({ rows: [[`a${start}`], [`b${start}`]] }));
+  const uncounted = executorFor(endless());
   await assert.rejects(extract(uncounted, () => undefined, ONE), /main: more than 400 pages/);
   assert.equal(uncounted.posted.length, 1 + 400);
 });
 
-test("rows repeated across pages are dropped on the natural key, with a warning", async () => {
-  const spec = { file: "fields", table: "sys_dictionary", query: "", fields: ["t", "e", "l"], order: [], pageSize: 2, key: [0, 1] };
-  const pages = { 0: [["task", "a", "A"], ["task", "b", "B"]], 2: [["task", "b", "B2"], ["task", "c", "C"]], 4: [] };
-  const out = await extract(executorFor((start) => ({ rows: pages[start] })), () => undefined, [spec]);
-  assert.deepEqual(out.datasets.fields, [["task", "a", "A"], ["task", "b", "B"], ["task", "c", "C"]]);
-  assert.match(out.warnings[0], /fields: 1 duplicate rows dropped/);
+test("keyset paging never repeats or skips a row while rows are added and removed during the scan", async () => {
+  // A live table, changed after every page: a row added before the cursor, the next row after
+  // it removed, and a row added at the end. Offset paging would repeat or skip rows here.
+  const table = new Map(Array.from({ length: 40 }, (_, i) => [fakeSysId(i * 10), `r${i * 10}`]));
+  const removed = new Set();
+  let changes = 0;
+  const executor = {
+    formFields: [],
+    async exec(script) {
+      if (script.includes("instance_name")) return { ok: true, result: extracted.info, logs: [] };
+      const { after, size } = pageRequest(script);
+      const ids = [...table.keys()].sort().filter((id) => id > after).slice(0, size);
+      const result = { rows: ids.map((id) => [table.get(id)]), first: ids[0] ?? "", last: ids.at(-1) ?? "" };
+      const cursor = ids.at(-1) ?? after;
+      changes++;
+      table.set(fakeSysId(2 * changes + 1), `before${changes}`);
+      const following = [...table.keys()].sort().find((id) => id > cursor);
+      if (following) {
+        removed.add(table.get(following));
+        table.delete(following);
+      }
+      table.set(fakeSysId(1000 + changes), `added${changes}`);
+      return { ok: true, result, logs: [] };
+    },
+  };
+  const out = await extract(executor, () => undefined, [{ ...ONE[0], pageSize: 7 }]);
+  const values = out.datasets.main.map(([value]) => value);
+  assert.equal(new Set(values).size, values.length, "no row twice");
+  const kept = Array.from({ length: 40 }, (_, i) => `r${i * 10}`).filter((value) => !removed.has(value));
+  assert.deepEqual(kept.filter((value) => !values.includes(value)), [], "no unchanged row skipped");
+  assert.ok(values.some((value) => value.startsWith("added")), "rows added after the cursor are read");
+  assert.ok(!values.some((value) => value.startsWith("before")), "rows added behind the cursor are not");
+  assert.ok(removed.size > 3, "several pages");
+  assert.deepEqual(out.warnings, []);
 });
 
 test("knowledge that breaks an invariant is refused and the previous knowledge stays", () => {
@@ -235,25 +275,113 @@ test("discover builds plausible knowledge through the pages of a fake instance",
   assert.equal(readMeta("dev").info.build, "glide-test");
 });
 
-test("a required dataset failing after 3 pages keeps the previous knowledge and leaves no staging", async () => {
+test("a required dataset failing after 3 pages keeps the previous knowledge and a checkpoint to resume, no build staging", async () => {
   const previous = writeKnowledge("dev", "dev1", extracted, 10);
   const failing = (file, start, value) => (file === "fields" && start === 75 ? scriptResult("not a page") : scriptResult(value));
   const result = await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) });
-  assert.deepEqual([result.ok, result.failure], [false, "extract"]);
+  assert.deepEqual([result.ok, result.failure, result.resumable, result.hint], [false, "extract", true, "ai-4-snow discover -i dev --resume"]);
   assert.match(result.message, /fields: page 4 is malformed/);
   assert.equal(readMeta("dev").discoveredAt, previous.discoveredAt);
   assert.deepEqual(readdirSync(kbParent()), ["dev"]);
-  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE], "no staging, no lock");
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE, STAGING_DIR], "no lock");
   assert.equal(readdirSync(path.join(knowledgeDir("dev"), BUILDS_DIR)).length, 1);
 });
 
-test("discover against an instance that ignores chooseWindow ends with extract within the guard", async () => {
-  const ignoring = (file, start, value) => (file === "tables" ? scriptResult({ rows: extracted.datasets.tables.slice(0, 25), count: 100 }) : scriptResult(value));
+test("discover against an instance that ignores the keyset ends with extract within the guard", async () => {
+  const ignoring = (file, start, value) =>
+    scriptResult(file === "tables" ? { rows: extracted.datasets.tables.slice(0, 25), first: fakeSysId(0), last: fakeSysId(24), count: 100 } : value);
   const instance = fakeInstance(extracted, ignoring);
   const result = await discover(PROFILE, { fetchImpl: instance.fetchImpl, datasets: small(25) });
   assert.deepEqual([result.ok, result.failure], [false, "extract"]);
-  assert.match(result.message, /tables: page 2 repeats an earlier page/);
+  assert.match(result.message, /tables: page 2 does not start after sys_id/);
   assert.equal(readMeta("dev"), undefined);
+});
+
+// --- B-308: streaming, resumable discover ---
+
+/** The page scripts a fake instance answered, as "<dataset> <first row index>". */
+const pagesPosted = (instance) =>
+  instance.calls
+    .filter((call) => call.key === "POST sys.scripts.do" && !call.body.get("script").includes("instance_name"))
+    .map((call) => {
+      const { table, after } = pageRequest(call.body.get("script"));
+      return `${DATASETS.find((d) => d.table === table).file} ${after ? parseInt(after, 16) + 1 : 0}`;
+    });
+
+test("an interruption at page N resumes at page N, without fetching the finished datasets again", async () => {
+  const controller = new AbortController();
+  const interrupting = (file, start, value) => {
+    if (file === "fields" && start === 75) {
+      controller.abort();
+      throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+    }
+    return scriptResult(value);
+  };
+  const first = await discover(PROFILE, { fetchImpl: fakeInstance(extracted, interrupting).fetchImpl, datasets: small(25), signal: controller.signal });
+  assert.deepEqual([first.ok, first.failure, first.resumable], [false, "interrupted", true]);
+  assert.equal(readMeta("dev"), undefined);
+
+  const instance = fakeInstance(extracted);
+  const resumed = await discover(PROFILE, { fetchImpl: instance.fetchImpl, datasets: small(25), resume: true });
+  assert.equal(resumed.ok, true, resumed.message);
+  assert.deepEqual(resumed.resumedAt, { dataset: "fields", page: 4 });
+  const pages = pagesPosted(instance);
+  assert.equal(pages[0], "fields 75", "the first page asked for is page 4 of fields");
+  assert.ok(!pages.some((page) => /^(scopes|tables) /.test(page)), "finished datasets are not fetched again");
+  assert.equal(resumed.meta.counts.fields, extracted.datasets.fields.length);
+  assert.equal(resumed.meta.counts.tables, extracted.datasets.tables.length);
+  assert.deepEqual(readTsv("dev", "fields").map((f) => `${f.table}.${f.field}`), extracted.datasets.fields.map((r) => `${r[0]}.${r[1]}`));
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE], "the staging is gone");
+});
+
+test("a page appended after the last checkpoint is dropped on resume", async () => {
+  const failing = (file, start, value) => (file === "fields" && start === 50 ? scriptResult("not a page") : scriptResult(value));
+  await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) });
+  // A crash between appending page 3 and recording it leaves extra rows in the staged file.
+  const staged = path.join(knowledgeDir("dev"), STAGING_DIR, "fields.tsv");
+  writeFileSync(staged, readFileSync(staged, "utf8") + "partial\trow\n");
+  const resumed = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, datasets: small(25), resume: true });
+  assert.equal(resumed.ok, true, resumed.message);
+  assert.deepEqual(resumed.resumedAt, { dataset: "fields", page: 3 });
+  assert.equal(resumed.meta.counts.fields, extracted.datasets.fields.length);
+  assert.ok(!readTsv("dev", "fields").some((f) => f.table === "partial"));
+});
+
+test("--resume starts over when the build changed, and a plain discover discards the checkpoint", async () => {
+  const failing = (file, start, value) => (file === "fields" && start === 25 ? scriptResult("not a page") : scriptResult(value));
+  await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) });
+  const upgraded = fakeInstance(next);
+  const result = await discover(PROFILE, { fetchImpl: upgraded.fetchImpl, datasets: small(25), resume: true });
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.resumedAt, undefined);
+  assert.match(result.warnings[0], /cannot resume: the instance build changed since the checkpoint \(glide-test → glide-next\); starting from the first page/);
+  assert.equal(pagesPosted(upgraded)[0], "scopes 0");
+
+  await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) });
+  const fresh = fakeInstance(extracted);
+  const plain = await discover(PROFILE, { fetchImpl: fresh.fetchImpl, datasets: small(25) });
+  assert.equal(plain.ok, true);
+  assert.equal(plain.warnings, undefined);
+  assert.equal(pagesPosted(fresh)[0], "scopes 0");
+  const nothing = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, datasets: small(25), resume: true });
+  assert.match(nothing.warnings[0], /cannot resume: nothing to resume/);
+});
+
+test("a discover of 300k rows through a fake executor peaks under 150 MB RSS", { timeout: 120_000 }, async (t) => {
+  // In its own process, so the peak RSS is the discover's alone.
+  const script = fileURLToPath(new URL("./support/discover-rss.mjs", import.meta.url));
+  const out = JSON.parse(execFileSync(process.execPath, [script, tempDir("ai4snow-rss-"), "300000"], { encoding: "utf8" }));
+  assert.equal(out.ok, true, out.message);
+  assert.equal(out.counts.fields, 300_000);
+  if (!(out.maxRssMb > 0)) return t.skip("this platform reports no peak RSS (process.resourceUsage().maxRSS)");
+  assert.ok(out.maxRssMb < 150, `peak RSS ${out.maxRssMb} MB`);
+});
+
+test("knowledge that is implausible after a complete extraction leaves no checkpoint", async () => {
+  const noUser = { ...extracted, datasets: { ...extracted.datasets, tables: extracted.datasets.tables.filter((r) => r[1] !== "sys_user") } };
+  const result = await discover(PROFILE, { fetchImpl: fakeInstance(noUser).fetchImpl, datasets: small(25) });
+  assert.deepEqual([result.ok, result.failure, result.resumable], [false, "extract", undefined]);
+  assert.equal(existsSync(path.join(knowledgeDir("dev"), STAGING_DIR)), false);
 });
 
 test("CLI discover of implausible knowledge exits 2 with failure extract and keeps the previous knowledge", async () => {

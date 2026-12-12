@@ -178,6 +178,10 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   instance: string;
   /** busy: when the discover holding the instance lock started. */
   startedAt?: string;
+  /** Failure: the pages read so far are kept; `discover --resume` continues from them. */
+  resumable?: true;
+  /** Success with --resume: where the run picked up the interrupted discover. */
+  resumedAt?: { dataset: string; page: number };
   dir?: string;
   discoveredAt?: string;
   build?: string;

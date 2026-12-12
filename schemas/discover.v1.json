@@ -52,7 +52,7 @@
     },
     "hint": {
       "type": "string",
-      "description": "A plain next step for the reason."
+      "description": "A plain next step for the reason; with resumable and no reason, the resume command."
     },
     "excerpt": {
       "type": "string",
@@ -65,6 +65,28 @@
     "startedAt": {
       "type": "string",
       "description": "failure busy: when the discover holding the instance lock started (ISO 8601)."
+    },
+    "resumable": {
+      "const": true,
+      "description": "Failure only: the pages stored so far are kept; `discover --resume` (after the user agrees) continues from the last stored page instead of starting over."
+    },
+    "resumedAt": {
+      "type": "object",
+      "description": "Success only, with --resume: the dataset and page where this run picked up the interrupted discover.",
+      "properties": {
+        "dataset": {
+          "type": "string"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "dataset",
+        "page"
+      ],
+      "additionalProperties": false
     },
     "dir": {
       "type": "string"

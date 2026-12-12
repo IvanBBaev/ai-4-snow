@@ -4,7 +4,7 @@ import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "
 import path from "node:path";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { plausible } from "./support/knowledge.mjs";
+import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { ConfigError } from "../build/errors.js";
 import { DATASETS } from "../build/knowledge/extract.js";
@@ -205,10 +205,9 @@ function fakeInstance(kb) {
     scriptsBackground((call) => {
       const script = call.body.get("script");
       if (script.includes("instance_name")) return scriptResult(kb.info)(call);
-      const spec = DATASETS.find((d) => d.table === script.match(/var T = "([^"]+)"/)[1]);
-      const [from, to] = script.match(/chooseWindow\((\d+), (\d+)\)/).slice(1).map(Number);
+      const spec = DATASETS.find((d) => d.table === pageRequest(script).table);
       const rows = kb.datasets[spec.file];
-      return scriptResult(rows ? { rows: rows.slice(from, to), ...(from === 0 ? { count: rows.length } : {}) } : { missing: true, rows: [] })(call);
+      return scriptResult(rows ? keysetPage(rows, script) : { missing: true, rows: [] })(call);
     }),
   );
 }

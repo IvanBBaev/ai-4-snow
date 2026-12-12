@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
-import { plausible } from "../support/knowledge.mjs";
+import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
+import { DATASETS } from "../../build/knowledge/extract.js";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -77,4 +78,37 @@ test("README and SKILL no longer promise an automatic build on first use", () =>
     const text = readFileSync(path.join(root, file), "utf8");
     assert.doesNotMatch(text, /automatic(ally)? (knowledge )?build|built automatically|on first use/i, file);
   }
+});
+
+/** A fake instance that pages through KNOWLEDGE; `fail(file, start)` may answer a page with garbage. */
+function pagingInstance(fail = () => false) {
+  return fakeFetch(
+    scriptsBackground((call) => {
+      const script = call.body.get("script");
+      if (script.includes("instance_name")) return scriptResult(KNOWLEDGE.info)(call);
+      const { table, after } = pageRequest(script);
+      const { file } = DATASETS.find((d) => d.table === table);
+      const rows = KNOWLEDGE.datasets[file] ?? [];
+      return scriptResult(fail(file, after) ? "not a page" : keysetPage(rows, script))(call);
+    }),
+  );
+}
+
+test("discover --resume continues an interrupted discover; progress goes to stderr only on a TTY", async () => {
+  const { env } = setup();
+  const failed = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance((file) => file === "fields").fetchImpl });
+  assert.equal(failed.exit, 2);
+  assert.deepEqual([failed.json.failure, failed.json.resumable, failed.json.hint], ["extract", true, "ai-4-snow discover -i dev --resume"]);
+  assert.doesNotMatch(failed.stderr, /building knowledge|tables: \d+/, "no progress on a non-TTY stderr");
+
+  const resumed = await runCli(["discover", "-i", "dev", "--resume"], { env, fetchImpl: pagingInstance().fetchImpl, stderrIsTTY: true });
+  assert.equal(resumed.exit, 0, resumed.stdout);
+  assert.deepEqual(resumed.json.resumedAt, { dataset: "fields", page: 1 });
+  assert.equal(resumed.json.counts.fields, KNOWLEDGE.datasets.fields.length);
+  assert.match(resumed.stderr, /building knowledge for "dev"/);
+  assert.match(resumed.stderr, /resuming at fields page 1/);
+  assert.match(resumed.stderr, /fields: \d+/);
+
+  const help = await runCli(["discover", "--help"], { env });
+  assert.match(help.stdout, /--resume\s+Continue an interrupted discover/);
 });

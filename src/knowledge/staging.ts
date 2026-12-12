@@ -1,0 +1,300 @@
+// The staging area of a running discover (B-308): the raw rows of every dataset, appended
+// page by page, and a checkpoint that lets `discover --resume` continue after an
+// interruption instead of starting over.
+//   <knowledge root>/staging/
+//     checkpoint.json     host, instance build tag, dataset-spec hash, each dataset's state
+//     <dataset>.tsv       raw rows as the page scripts return them (escaped TSV, no header)
+// A page is appended first, then the checkpoint is replaced atomically (temp + rename). On
+// resume each file is cut back to the length the checkpoint recorded, which drops a page
+// appended after the last checkpoint. A checkpoint resumes only for the same host, the same
+// instance build tag and the same dataset specs; anything else starts over.
+
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { retryFs } from "../lock.js";
+import type { DatasetSpec, DatasetState, InstanceInfo, PageTarget } from "./extract.js";
+
+export const STAGING_DIR = "staging";
+export const CHECKPOINT_FILE = "checkpoint.json";
+const CHECKPOINT_FORMAT = 1;
+const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
+const CHUNK = 256 * 1024;
+
+const NEEDS_ESCAPE = /[\\\t\n\r]/;
+const ESCAPED = /\\(\\|t|n|r)/g;
+
+export function escapeTsv(value: string): string {
+  if (!NEEDS_ESCAPE.test(value)) return value;
+  return value.replace(/\\/g, "\\\\").replace(/\t/g, "\\t").replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+}
+
+export function unescapeTsv(value: string): string {
+  if (!value.includes("\\")) return value;
+  return value.replace(ESCAPED, (_, c: string) => (c === "t" ? "\t" : c === "n" ? "\n" : c === "r" ? "\r" : "\\"));
+}
+
+/** One row as an escaped TSV line. */
+export function tsvLine(row: readonly string[]): string {
+  let line = "";
+  for (let i = 0; i < row.length; i++) line += (i ? "\t" : "") + escapeTsv(row[i] ?? "");
+  return `${line}\n`;
+}
+
+/** The lines of a file, read in 256 KB chunks so a large file never sits in memory whole. */
+export function* readLines(file: string): Generator<string> {
+  const fd = openSync(file, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(CHUNK);
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
+    for (;;) {
+      const read = readSync(fd, buffer, 0, CHUNK, null);
+      if (read === 0) break;
+      const text = rest + decoder.write(buffer.subarray(0, read));
+      const lines = text.split("\n");
+      rest = lines.pop() ?? "";
+      yield* lines;
+    }
+    rest += decoder.end();
+    if (rest) yield rest;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Buffered file writer; `bytes` and `hash` (SHA-256) cover what it wrote. */
+export class FileWriter {
+  private readonly fd: number;
+  private readonly digest = createHash("sha256");
+  private parts: string[] = [];
+  private pending = 0;
+  bytes = 0;
+  hash = "";
+
+  constructor(file: string, flags: "w" | "a" = "w") {
+    this.fd = openSync(file, flags, 0o600);
+  }
+
+  write(text: string): void {
+    this.parts.push(text);
+    this.pending += text.length;
+    if (this.pending >= CHUNK) this.flush();
+  }
+
+  private flush(): void {
+    if (!this.parts.length) return;
+    const bytes = Buffer.from(this.parts.join(""), "utf8");
+    this.parts = [];
+    this.pending = 0;
+    this.digest.update(bytes);
+    this.bytes += bytes.length;
+    for (let at = 0; at < bytes.length; ) at += writeSync(this.fd, bytes, at);
+  }
+
+  close(): void {
+    try {
+      this.flush();
+      this.hash = this.digest.digest("hex");
+    } finally {
+      closeSync(this.fd);
+    }
+  }
+}
+
+interface StagedDataset extends DatasetState {
+  /** Length of <dataset>.tsv after the last stored page. */
+  bytes: number;
+}
+
+interface Checkpoint {
+  format: number;
+  host: string;
+  build: string;
+  specs: string;
+  startedAt: string;
+  datasets: Record<string, StagedDataset>;
+}
+
+/** Where a resumed discover picks up: the first dataset not done and its next page. */
+export interface ResumePoint {
+  dataset: string;
+  page: number;
+}
+
+export interface OpenStagingOptions {
+  host: string;
+  info: InstanceInfo;
+  datasets: DatasetSpec[];
+  /** Continue from the checkpoint if it matches; otherwise (and by default) start over. */
+  resume?: boolean;
+  now?: () => Date;
+}
+
+const specsHash = (datasets: DatasetSpec[]): string => createHash("sha256").update(JSON.stringify(datasets)).digest("hex").slice(0, 16);
+
+/** The staging folder of an instance's knowledge root. */
+export const stagingDir = (root: string): string => path.join(root, STAGING_DIR);
+
+/** True when an interrupted discover left a checkpoint that `--resume` can continue. */
+export function hasCheckpoint(root: string): boolean {
+  return existsSync(path.join(stagingDir(root), CHECKPOINT_FILE));
+}
+
+function readCheckpoint(dir: string): Checkpoint | undefined {
+  try {
+    const value = JSON.parse(readFileSync(path.join(dir, CHECKPOINT_FILE), "utf8")) as Checkpoint;
+    return value?.format === CHECKPOINT_FORMAT && typeof value.datasets === "object" && value.datasets !== null ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The raw rows of a discover in progress; a PageTarget that survives an interruption. */
+export class Staging implements PageTarget {
+  private constructor(
+    readonly dir: string,
+    private readonly checkpoint: Checkpoint,
+  ) {}
+
+  /**
+   * Opens the staging folder under `root`. With `resume`, a matching checkpoint is continued
+   * (`resumed` says where) and a mismatch is reported in `notice`; anything else starts over.
+   */
+  static open(root: string, options: OpenStagingOptions): { staging: Staging; resumed?: ResumePoint; notice?: string } {
+    const dir = stagingDir(root);
+    const specs = specsHash(options.datasets);
+    if (options.resume) {
+      const found = readCheckpoint(dir);
+      const why = !found
+        ? "nothing to resume"
+        : found.host !== options.host
+          ? `the checkpoint is of host ${found.host}`
+          : found.build !== options.info.build
+            ? `the instance build changed since the checkpoint (${found.build} → ${options.info.build})`
+            : found.specs !== specs
+              ? "the checkpoint is of another version of the discovery"
+              : undefined;
+      if (!why && found) {
+        const staging = new Staging(dir, found);
+        if (staging.trim()) {
+          const next = options.datasets.find((spec) => !found.datasets[spec.file]?.done && !found.datasets[spec.file]?.skipped);
+          return { staging, ...(next ? { resumed: { dataset: next.file, page: (found.datasets[next.file]?.pages ?? 0) + 1 } } : {}) };
+        }
+      }
+      const notice = `cannot resume: ${why ?? "the staged rows are shorter than the checkpoint"}; starting from the first page`;
+      return { staging: Staging.fresh(dir, options, specs), notice };
+    }
+    return { staging: Staging.fresh(dir, options, specs) };
+  }
+
+  private static fresh(dir: string, options: OpenStagingOptions, specs: string): Staging {
+    rmSync(dir, RM);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const staging = new Staging(dir, {
+      format: CHECKPOINT_FORMAT,
+      host: options.host,
+      build: options.info.build,
+      specs,
+      startedAt: (options.now?.() ?? new Date()).toISOString(),
+      datasets: {},
+    });
+    staging.save();
+    return staging;
+  }
+
+  /** Cuts every staged file back to its checkpointed length; false when one is shorter. */
+  private trim(): boolean {
+    for (const [file, state] of Object.entries(this.checkpoint.datasets)) {
+      if (state.skipped) continue;
+      const name = this.file(file);
+      let size: number;
+      try {
+        size = statSync(name).size;
+      } catch {
+        size = 0;
+      }
+      if (size < state.bytes) return false;
+      if (size > state.bytes) {
+        const fd = openSync(name, "r+");
+        try {
+          ftruncateSync(fd, state.bytes);
+        } finally {
+          closeSync(fd);
+        }
+      }
+    }
+    return true;
+  }
+
+  private file(dataset: string): string {
+    return path.join(this.dir, `${dataset}.tsv`);
+  }
+
+  private save(): void {
+    const target = path.join(this.dir, CHECKPOINT_FILE);
+    const temp = `${target}.tmp-${process.pid}`;
+    writeFileSync(temp, `${JSON.stringify(this.checkpoint)}\n`, { mode: 0o600 });
+    retryFs(() => renameSync(temp, target));
+  }
+
+  state(file: string): DatasetState | undefined {
+    const staged = this.checkpoint.datasets[file];
+    if (!staged) return undefined;
+    const { bytes: _bytes, ...state } = staged;
+    return state;
+  }
+
+  page(file: string, rows: string[][], state: DatasetState): void {
+    const before = this.checkpoint.datasets[file]?.bytes ?? 0;
+    const out = new FileWriter(this.file(file), before === 0 ? "w" : "a");
+    try {
+      for (const row of rows) out.write(tsvLine(row));
+    } finally {
+      out.close();
+    }
+    this.checkpoint.datasets[file] = { ...state, bytes: before + out.bytes };
+    this.save();
+  }
+
+  skip(file: string, reason: string): void {
+    rmSync(this.file(file), { force: true });
+    this.checkpoint.datasets[file] = { pages: 0, rows: 0, cursor: "", skipped: reason, bytes: 0 };
+    this.save();
+  }
+
+  /** The staged rows of a dataset; undefined when it was skipped or never paged. */
+  rows(file: string): Iterable<string[]> | undefined {
+    const state = this.checkpoint.datasets[file];
+    if (!state || state.skipped) return undefined;
+    const name = this.file(file);
+    return {
+      *[Symbol.iterator]() {
+        if (state.bytes === 0) return;
+        for (const line of readLines(name)) yield line.split("\t").map(unescapeTsv);
+      },
+    };
+  }
+
+  remove(): void {
+    try {
+      rmSync(this.dir, RM);
+    } catch {
+      /* a fresh discover clears it */
+    }
+  }
+}

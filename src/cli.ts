@@ -82,6 +82,7 @@ const OPTIONS = {
   "no-history": { type: "boolean" },
   "no-discover": { type: "boolean" },
   kb: { type: "string" },
+  resume: { type: "boolean" },
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
@@ -118,6 +119,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
+  resume: ["--resume", "Continue an interrupted discover from its last stored page"],
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
   all: ["--all", "kb table: every inherited field and the full lists"],
@@ -181,7 +183,9 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow guide                    Print the guide for AI agents (Copilot, Claude, …)
 
 Instance knowledge (metadata; built only by "discover", after the user agrees):
-  ai-4-snow discover [-i name]       (Re)build the knowledge base of the instance
+  ai-4-snow discover [-i name] [--resume]
+                                     (Re)build the knowledge base of the instance;
+                                     --resume continues an interrupted discover
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
   ai-4-snow kb table <table> [-i name]
                                      Table with inherited fields, choices, references, code
@@ -293,6 +297,8 @@ interface KnowledgeBuild extends FailureDetail {
   message?: string;
   cause?: NetworkCause;
   startedAt?: string;
+  resumable?: true;
+  resumedAt?: { dataset: string; page: number };
   dir?: string;
   discoveredAt?: string;
   build?: string;
@@ -314,6 +320,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
     progress: ctx.progress,
     fetchImpl: ctx.deps.fetchImpl,
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
+    ...(ctx.values.resume ? { resume: true } : {}),
     ...authBackoff(ctx),
   });
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
@@ -325,11 +332,23 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
       ...failureDetail(result),
       ...(result.cause ? { cause: result.cause } : {}),
       ...(result.startedAt ? { startedAt: result.startedAt } : {}),
+      ...(result.resumable ? { resumable: true } : {}),
       ...(result.warnings?.length ? { warnings: result.warnings } : {}),
     };
   }
   const { meta, identity } = result;
-  return { ok: true, dir: result.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, ...metaFields(meta), durationMs: meta.durationMs, counts: meta.counts, ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...(result.warnings ?? []), ...meta.warnings] };
+  return {
+    ok: true,
+    dir: result.dir,
+    discoveredAt: meta.discoveredAt,
+    build: meta.info.build,
+    ...metaFields(meta),
+    durationMs: meta.durationMs,
+    counts: meta.counts,
+    ...(identity ? { identity: identityOutput(identity) } : {}),
+    ...(result.resumedAt ? { resumedAt: result.resumedAt } : {}),
+    warnings: [...(result.warnings ?? []), ...meta.warnings],
+  };
 }
 
 /** The B-305 fields of a build's meta as discover and kb status report them. */
@@ -713,10 +732,10 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "discover",
-    usage: "discover [-i name]",
+    usage: "discover [-i name] [--resume]",
     summary: "(Re)build the knowledge base of the instance (read-only metadata)",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "retry-auth"],
+    options: ["instance", "allow-protected", "retry-auth", "resume"],
     handler: async (ctx) => {
       const profile = selectInstance(ctx);
       const flags = { allowProtected: Boolean(ctx.values["allow-protected"]) };

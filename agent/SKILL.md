@@ -96,7 +96,10 @@ carries `knowledge: {status: "missing", hint}`: ask the user whether to build it
 (metadata only, no business records; about 2 minutes of read-only load on a large
 instance), and only then run `ai-4-snow discover -i <name>`. Rebuild the same way after an
 upgrade or after large configuration changes; `kb status` shows when it
-was built (`buildId`, build tag, `release`). The knowledge reflects the instance at that time:
+was built (`buildId`, build tag, `release`). A failed or interrupted discover keeps the pages
+it read (`resumable: true`): ask the user again, then continue with
+`ai-4-snow discover -i <name> --resume` instead of starting over. The knowledge reflects the
+instance at that time:
 when a field is missing from it, check the live instance before concluding it does not exist.
 On a domain-separated instance (`domainSeparated: true` in `kb status`) a run warns that
 results and counts depend on the session's domain: say so when you report them.
@@ -111,7 +114,7 @@ ai-4-snow instances              # configured instances (no secrets)
 ai-4-snow add <name> --host <host> --user <user> [--unprotected] [--custom-domain]
 ai-4-snow use <name>             # set the default instance
 ai-4-snow guide                  # print this guide
-ai-4-snow discover -i <name>     # (re)build the instance knowledge
+ai-4-snow discover -i <name>     # (re)build the instance knowledge [--resume]
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts
 ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]
 ai-4-snow kb table <table> -i <name> [--all]

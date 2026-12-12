@@ -1,10 +1,14 @@
 // Pulls an instance's metadata through background scripts. Each dataset is a
-// spec (table, query, fields); a generic ES5 page script returns one window of
-// rows as compact arrays, and the extractor pages until a short page arrives.
-// Every answer is shape-checked, and paging is bounded by the table's row count
-// and a repeated-page check. Only metadata is read: no business records.
+// spec (table, query, fields); a generic ES5 page script returns one page of
+// rows as compact arrays. Paging uses a keyset on sys_id (ORDERBYsys_id^sys_id>last),
+// so rows added or removed during the scan never shift a page: no row is repeated.
+// Each page goes to a PageTarget as soon as it is checked (discover streams it to the
+// staging files, see staging.ts), so memory stays bounded by one page. Every answer is
+// shape-checked, and paging is bounded by the table's row count and a check that each
+// page starts after the previous one. Only metadata is read: no business records.
+// Provisional: the platform's keyset behaviour (sys_id order and ">" on it) is unverified;
+// verify with B-219.
 
-import { createHash } from "node:crypto";
 import type { ScriptExecutor } from "../runner.js";
 
 export interface DatasetSpec {
@@ -13,15 +17,13 @@ export interface DatasetSpec {
   table: string;
   query: string;
   fields: string[];
-  order: string[];
   pageSize: number;
   /** A missing table or failing dataset only warns instead of failing the run. */
   optional?: boolean;
-  /** Columns of the natural key; rows repeated by paging during inserts are dropped. */
-  key?: number[];
 }
 
-const PAGE = 25_000;
+// Rows per page: one page is the unit of memory (it is parsed, checked and streamed out whole).
+const PAGE = 10_000;
 /** Rows a table may grow by during paging before the page guard stops it. */
 const GROWTH_ALLOWANCE = 1.1;
 /** Page guard when the first page carries no row count. */
@@ -33,34 +35,27 @@ export const DATASETS: DatasetSpec[] = [
     table: "sys_scope",
     query: "",
     fields: ["sys_id", "scope", "name", "version", "vendor", "sys_class_name", "js_level", "active"],
-    order: ["scope"],
     pageSize: PAGE,
-    key: [0],
   },
   {
     file: "tables",
     table: "sys_db_object",
     query: "",
     fields: ["sys_id", "name", "label", "super_class", "sys_scope", "is_extendable"],
-    order: ["name"],
     pageSize: PAGE,
-    key: [0],
   },
   {
     file: "fields",
     table: "sys_dictionary",
     query: "internal_type!=collection^nameISNOTEMPTY^elementISNOTEMPTY",
     fields: ["name", "element", "column_label", "internal_type", "reference", "max_length", "mandatory", "read_only", "active", "display", "sys_scope"],
-    order: ["name", "element"],
     pageSize: PAGE,
-    key: [0, 1],
   },
   {
     file: "choices",
     table: "sys_choice",
     query: "inactive=false^language=en",
     fields: ["name", "element", "value", "label", "sequence"],
-    order: ["name", "element", "sequence"],
     pageSize: PAGE,
   },
   {
@@ -68,87 +63,75 @@ export const DATASETS: DatasetSpec[] = [
     table: "sys_script_include",
     query: "",
     fields: ["sys_id", "api_name", "active", "client_callable", "access", "sys_scope"],
-    order: ["api_name"],
     pageSize: PAGE,
-    key: [0],
   },
   {
     file: "business_rules",
     table: "sys_script",
     query: "",
     fields: ["sys_id", "collection", "name", "when", "order", "active", "action_insert", "action_update", "action_delete", "action_query", "sys_scope"],
-    order: ["collection", "order", "name"],
     pageSize: PAGE,
-    key: [0],
   },
   {
     file: "client_scripts",
     table: "sys_script_client",
     query: "",
     fields: ["sys_id", "table", "name", "type", "field_name", "ui_type", "active", "sys_scope"],
-    order: ["table", "name"],
     pageSize: PAGE,
-    key: [0],
   },
   {
     file: "ui_actions",
     table: "sys_ui_action",
     query: "",
     fields: ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "sys_scope"],
-    order: ["table", "name"],
     pageSize: PAGE,
-    key: [0],
   },
   {
     file: "rest_apis",
     table: "sys_ws_definition",
     query: "",
     fields: ["sys_id", "name", "base_uri", "active", "sys_scope"],
-    order: ["base_uri"],
     pageSize: PAGE,
     optional: true,
-    key: [0],
   },
   {
     file: "flows",
     table: "sys_hub_flow",
     query: "",
     fields: ["sys_id", "name", "type", "status", "active", "sys_scope"],
-    order: ["name"],
     pageSize: PAGE,
     optional: true,
-    key: [0],
   },
   {
     file: "relationships",
     table: "sys_relationship",
     query: "",
     fields: ["sys_id", "name", "basic_apply_to", "basic_query_from", "advanced", "sys_scope"],
-    order: ["name"],
     pageSize: PAGE,
     optional: true,
-    key: [0],
   },
   {
     file: "plugins",
     table: "v_plugin",
     query: "active=active",
     fields: ["id", "name", "version"],
-    order: ["id"],
     pageSize: PAGE,
     optional: true,
-    key: [0],
   },
 ];
 
+/** A JSON string literal that is also valid ES5 (U+2028/2029 are line terminators there). */
+const es5String = (value: string): string => JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+
 /**
- * ES5 page script: one window of rows as arrays, in `fields` order. The first
- * page also carries the table's row count (GlideAggregate), or -1 when the
- * count is unavailable, for the page guard.
+ * ES5 page script: up to `pageSize` rows after sys_id `after` (all rows from the start when
+ * empty), in sys_id order, as arrays in `fields` order, with the sys_ids of the first and
+ * last row. The first page also carries the table's row count (GlideAggregate), or -1 when
+ * the count is unavailable, for the page guard.
  */
-export function pageScript(spec: DatasetSpec, start: number): string {
-  const order = [...spec.order, "sys_id"];
-  const count = start === 0
+export function pageScript(spec: DatasetSpec, after: string): string {
+  const first = after === "";
+  const count = first
     ? [
         "var count = -1;",
         "try {",
@@ -161,22 +144,25 @@ export function pageScript(spec: DatasetSpec, start: number): string {
       ]
     : [];
   return [
-    `var T = ${JSON.stringify(spec.table)}, Q = ${JSON.stringify(spec.query)};`,
-    `var F = ${JSON.stringify(spec.fields)}, O = ${JSON.stringify(order)};`,
+    `var T = ${es5String(spec.table)}, Q = ${es5String(spec.query)}, A = ${es5String(after)}, N = ${spec.pageSize};`,
+    `var F = ${JSON.stringify(spec.fields)};`,
     "var gr = new GlideRecord(T);",
     "if (!gr.isValid()) return { missing: true, rows: [] };",
     ...count,
     "if (Q) gr.addEncodedQuery(Q);",
-    "for (var i = 0; i < O.length; i++) { if (gr.isValidField(O[i])) gr.orderBy(O[i]); }",
-    `gr.chooseWindow(${start}, ${start + spec.pageSize});`,
+    "if (A) gr.addQuery('sys_id', '>', A);",
+    "gr.orderBy('sys_id');",
+    "gr.setLimit(N);",
     "gr.query();",
-    "var rows = [];",
+    "var rows = [], first = '', last = '';",
     "while (gr.next()) {",
     "  var r = [];",
     "  for (var j = 0; j < F.length; j++) { var v = gr.getValue(F[j]); r.push(v === null ? '' : String(v)); }",
     "  rows.push(r);",
+    "  last = String(gr.getUniqueValue());",
+    "  if (!first) first = last;",
     "}",
-    start === 0 ? "return { rows: rows, count: count };" : "return { rows: rows };",
+    first ? "return { rows: rows, first: first, last: last, count: count };" : "return { rows: rows, first: first, last: last };",
   ].join("\n");
 }
 
@@ -286,9 +272,15 @@ export function checkInfo(value: unknown): InstanceInfo | string {
   return info as unknown as InstanceInfo;
 }
 
-type Page = { missing: true } | { rows: string[][]; count?: number } | { malformed: string };
+type Page =
+  | { missing: true }
+  | { rows: string[][]; first: string; last: string; count?: number }
+  | { malformed: string };
 
-/** Shape-checks one page answer: `rows` is an array of string arrays of the dataset's arity. */
+/**
+ * Shape-checks one page answer: `rows` is an array of string arrays of the dataset's arity,
+ * and a page with rows names the sys_ids of its first and last row.
+ */
 export function checkPage(value: unknown, spec: DatasetSpec): Page {
   if (!isRecord(value)) return { malformed: `expected an object, got ${value === undefined ? "no result" : Array.isArray(value) ? "an array" : typeof value}` };
   if (value.missing === true) return { missing: true };
@@ -300,8 +292,11 @@ export function checkPage(value: unknown, spec: DatasetSpec): Page {
       return { malformed: `row ${i + 1} is not ${spec.fields.length} strings` };
     }
   }
+  const { first, last } = value;
+  if (rows.length > 0 && (typeof first !== "string" || typeof last !== "string" || !first || !last)) return { malformed: "first or last sys_id missing" };
+  const page = { rows: rows as string[][], first: typeof first === "string" ? first : "", last: typeof last === "string" ? last : "" };
   const count = value.count;
-  return typeof count === "number" && Number.isInteger(count) && count >= 0 ? { rows: rows as string[][], count } : { rows: rows as string[][] };
+  return typeof count === "number" && Number.isInteger(count) && count >= 0 ? { ...page, count } : page;
 }
 
 /** Pages allowed for a table of `count` rows: the count plus growth, and the closing short page. */
@@ -309,64 +304,123 @@ export function pageLimit(count: number | undefined, pageSize: number): number {
   return count === undefined ? MAX_PAGES_UNCOUNTED : Math.floor((count * GROWTH_ALLOWANCE) / pageSize) + 1;
 }
 
-function dedupe(rows: string[][], key: number[]): string[][] {
-  const seen = new Set<string>();
-  return rows.filter((row) => {
-    const id = JSON.stringify(key.map((i) => row[i]));
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
+/** Where a dataset's paging stands; a checkpoint records it after every page (staging.ts). */
+export interface DatasetState {
+  /** Pages stored so far. */
+  pages: number;
+  /** Rows stored so far. */
+  rows: number;
+  /** sys_id of the last stored row: the next page starts after it ("" before the first page). */
+  cursor: string;
+  /** The table's row count from the first page, when it had one; bounds the paging. */
+  count?: number;
+  /** Every page is stored. */
+  done?: true;
+  /** An optional dataset that failed: why. Its rows are dropped. */
+  skipped?: string;
 }
+
+/** Receives every checked page as soon as it arrives. */
+export interface PageTarget {
+  /** Where a dataset stands (resume); undefined starts it at the first page. */
+  state(file: string): DatasetState | undefined;
+  /** Stores one page of `file` and records `state`, the dataset's state after it. */
+  page(file: string, rows: string[][], state: DatasetState): void;
+  /** An optional dataset failed: drop its stored rows and record why. */
+  skip(file: string, reason: string): void;
+}
+
+/** Code-point order, as sys_ids (lower-case hex) are assumed to sort on the instance. Provisional: verify with B-219. */
+const after = (a: string, b: string): boolean => a > b;
 
 async function extractDataset(
   executor: ScriptExecutor,
   spec: DatasetSpec,
+  target: PageTarget,
   progress: (line: string) => void,
-): Promise<{ rows: string[][] } | { failed: string }> {
-  const rows: string[][] = [];
-  const seenPages = new Set<string>();
-  let limit = MAX_PAGES_UNCOUNTED;
-  for (let index = 0; ; index++) {
-    const run = await executor.exec(pageScript(spec, index * spec.pageSize));
-    if (!run.ok) return { failed: describe(run) };
+): Promise<string | undefined> {
+  let state: DatasetState = target.state(spec.file) ?? { pages: 0, rows: 0, cursor: "" };
+  if (state.done) return undefined;
+  let limit = state.pages === 0 ? MAX_PAGES_UNCOUNTED : pageLimit(state.count, spec.pageSize);
+  for (;;) {
+    const number = state.pages + 1;
+    const run = await executor.exec(pageScript(spec, state.cursor));
+    if (!run.ok) return describe(run);
     const page = checkPage(run.result, spec);
-    if ("missing" in page) return { failed: `table ${spec.table} does not exist` };
-    if ("malformed" in page) return { failed: `page ${index + 1} is malformed: ${page.malformed}` };
-    if (index === 0) limit = pageLimit(page.count, spec.pageSize);
+    if ("missing" in page) return `table ${spec.table} does not exist`;
+    if ("malformed" in page) return `page ${number} is malformed: ${page.malformed}`;
+    if (state.pages === 0) limit = pageLimit(page.count, spec.pageSize);
     if (page.rows.length > 0) {
-      const digest = createHash("sha256").update(JSON.stringify(page.rows)).digest("hex");
-      if (seenPages.has(digest)) return { failed: `page ${index + 1} repeats an earlier page; the table ignores paging` };
-      seenPages.add(digest);
+      // Keyset paging: a page must start after the previous page's last row, so no row repeats.
+      if (state.cursor && !after(page.first, state.cursor)) return `page ${number} does not start after sys_id ${state.cursor}; the table ignores the keyset`;
+      if (after(page.first, page.last)) return `page ${number} is not in sys_id order`;
     }
-    rows.push(...page.rows);
-    progress(`${spec.file}: ${rows.length}`);
-    if (page.rows.length < spec.pageSize) return { rows };
-    if (index + 1 >= limit) return { failed: `more than ${limit} pages of ${spec.pageSize} rows; the table keeps growing or ignores paging` };
+    const done = page.rows.length < spec.pageSize;
+    const count = state.pages === 0 ? page.count : state.count;
+    state = {
+      pages: number,
+      rows: state.rows + page.rows.length,
+      cursor: page.rows.length > 0 ? page.last : state.cursor,
+      ...(count !== undefined ? { count } : {}),
+      ...(done ? { done: true as const } : {}),
+    };
+    target.page(spec.file, page.rows, state);
+    progress(`${spec.file}: ${state.rows}`);
+    if (done) return undefined;
+    if (number >= limit) return `more than ${limit} pages of ${spec.pageSize} rows; the table keeps growing or ignores paging`;
   }
 }
 
+/** Runs the instance info script and checks its answer. */
+export async function instanceInfo(executor: ScriptExecutor): Promise<InstanceInfo> {
+  const infoRun = await executor.exec(INSTANCE_SCRIPT);
+  if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
+  const info = checkInfo(infoRun.result);
+  if (typeof info === "string") throw new ExtractError(`instance info is malformed: ${info}`);
+  return info;
+}
+
+/**
+ * Pages every dataset into `target`, continuing each from the state the target reports.
+ * Returns the warnings (optional datasets skipped); throws ExtractError when a required
+ * dataset fails. Session failures (network, timeout, interruption) propagate as thrown.
+ */
+export async function extractInto(
+  executor: ScriptExecutor,
+  target: PageTarget,
+  progress: (line: string) => void = () => undefined,
+  datasets: DatasetSpec[] = DATASETS,
+): Promise<string[]> {
+  const warnings: string[] = [];
+  for (const spec of datasets) {
+    const skipped = target.state(spec.file)?.skipped;
+    const failed = skipped ?? (await extractDataset(executor, spec, target, progress));
+    if (failed === undefined) continue;
+    if (!spec.optional) throw new ExtractError(`${spec.file}: ${failed}`);
+    if (skipped === undefined) target.skip(spec.file, failed);
+    warnings.push(`${spec.file} skipped: ${failed}`);
+  }
+  return warnings;
+}
+
+/** Extracts into memory (tests and small tools; discover streams to staging files instead). */
 export async function extract(
   executor: ScriptExecutor,
   progress: (line: string) => void = () => undefined,
   datasets: DatasetSpec[] = DATASETS,
 ): Promise<Extracted> {
-  const infoRun = await executor.exec(INSTANCE_SCRIPT);
-  if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
-  const info = checkInfo(infoRun.result);
-  if (typeof info === "string") throw new ExtractError(`instance info is malformed: ${info}`);
-  const out: Extracted = { info, datasets: {}, warnings: [] };
-
-  for (const spec of datasets) {
-    const got = await extractDataset(executor, spec, progress);
-    if ("failed" in got) {
-      if (!spec.optional) throw new ExtractError(`${spec.file}: ${got.failed}`);
-      out.warnings.push(`${spec.file} skipped: ${got.failed}`);
-      continue;
-    }
-    const rows = spec.key ? dedupe(got.rows, spec.key) : got.rows;
-    if (rows.length < got.rows.length) out.warnings.push(`${spec.file}: ${got.rows.length - rows.length} duplicate rows dropped`);
-    out.datasets[spec.file] = rows;
-  }
-  return out;
+  const info = await instanceInfo(executor);
+  const rows: Record<string, string[][]> = {};
+  const target: PageTarget = {
+    state: () => undefined,
+    page: (file, got) => {
+      const list = (rows[file] ??= []);
+      for (const row of got) list.push(row);
+    },
+    skip: (file) => {
+      delete rows[file];
+    },
+  };
+  const warnings = await extractInto(executor, target, progress, datasets);
+  return { info, datasets: rows, warnings };
 }

@@ -151,6 +151,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
 - `attempt` counts blocked attempts at this file on this instance; `repeat: true` means you
   sent the same script again unchanged. `stopRetrying: true` (3 blocks in 15 minutes): stop,
   report the findings to the user and ask how to proceed.
+- `KB-*` findings check names and choice values against the knowledge: use `suggestions`.
 - `--force` turns fixable findings into warnings (never a write or call-out). Use it only when
   the user says the analyzer is wrong (for example a field added after `discover`).
 - `run --dry-run` contacts nothing and prints the target, `mode` (`read` / `write`), the

@@ -14,24 +14,26 @@ import { SAMPLE_BODY, discoveryScripts } from "./server-scripts.mjs";
 const ROOT = new URL("../../", import.meta.url);
 const CORPUS = new URL("test/analyzer/corpus/", ROOT);
 const FIXTURES = new URL("test/analyzer/fixtures/", ROOT);
+/** The knowledge-backed rule fixtures (B-315): same format, judged against test/analyzer/kb-mini/extracted.json. */
+export const KB_FIXTURES = new URL("test/analyzer/kb-mini/", ROOT);
 const OPTIONS = new Set(["rollback", "raw"]);
 
 /** The rule fixture folders, by rule ID. */
-export function fixtureFolders() {
-  return readdirSync(FIXTURES, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+export function fixtureFolders(root = FIXTURES) {
+  return readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
 }
 
 /** The fixture scripts of one rule folder. */
-export function fixtureFiles(rule) {
-  return readdirSync(new URL(`${rule}/`, FIXTURES)).filter((f) => f.endsWith(".js")).sort();
+export function fixtureFiles(rule, root = FIXTURES) {
+  return readdirSync(new URL(`${rule}/`, root)).filter((f) => f.endsWith(".js")).sort();
 }
 
 /**
  * Reads a fixture: its text, the expected findings as `RULE@line`, the analyzer options
  * from its header, and whether it says `// expect-none`.
  */
-export function readFixture(rule, file) {
-  const text = readFileSync(new URL(`${rule}/${file}`, FIXTURES), "utf8");
+export function readFixture(rule, file, root = FIXTURES) {
+  const text = readFileSync(new URL(`${rule}/${file}`, root), "utf8");
   const expected = [];
   const options = {};
   text.split("\n").forEach((line, index) => {

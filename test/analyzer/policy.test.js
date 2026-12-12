@@ -270,7 +270,8 @@ test("KB-UNKNOWN-FIELD on a bulk-write binding adds WRITE-UNVERIFIED-FILTER (tie
     context: { kbUnverified: true },
   });
   assert.equal(byRule(allowed, "WRITE-UNVERIFIED-FILTER").action, "info");
-  assert.equal(allowed.decision, "warn");
+  assert.equal(byRule(allowed, "KB-UNKNOWN-FIELD").action, "info");
+  assert.equal(allowed.decision, "pass");
 });
 
 test("no WRITE-UNVERIFIED-FILTER for another binding or without a binding", () => {
@@ -296,10 +297,11 @@ test("WRITE-NO-ROLLBACK blocks on a protected instance and --force does not lift
 
 // --- Downgrades -------------------------------------------------------------------------
 
-test("stale knowledge or --kb-unverified downgrades KB blocks to warn, not on protected", () => {
+test("stale knowledge or --kb-unverified downgrades KB findings to info, not on protected", () => {
   for (const context of [{ knowledgeStale: true }, { kbUnverified: true }]) {
-    const r = decide({ findings: [finding("KB-UNKNOWN-FIELD")], flags: {}, context });
-    assert.equal(r.decision, "warn");
+    const r = decide({ findings: [finding("KB-UNKNOWN-FIELD"), finding("KB-CHOICE-VALUE")], flags: { write: true, reason: "r" }, context });
+    assert.deepEqual(r.findings.filter((f) => f.rule.startsWith("KB-")).map((f) => f.action), ["info", "info"]);
+    assert.equal(r.decision, "pass");
   }
   const p = decide({
     findings: [finding("KB-UNKNOWN-FIELD")],
@@ -307,6 +309,15 @@ test("stale knowledge or --kb-unverified downgrades KB blocks to warn, not on pr
     context: { protected: true, kbUnverified: true },
   });
   assert.equal(p.decision, "block");
+});
+
+test("--write turns KB unknown table/field warnings into fixable blocks; choice findings stay warnings (B-315)", () => {
+  const kb = () => [finding("KB-UNKNOWN-FIELD", { action: "warn" }), finding("KB-CHOICE-VALUE")];
+  assert.equal(decide({ findings: kb(), flags: {} }).decision, "warn");
+  const r = decide({ findings: kb(), flags: { write: true, reason: "r" } });
+  assert.deepEqual([byRule(r, "KB-UNKNOWN-FIELD").action, byRule(r, "KB-UNKNOWN-FIELD").resolve, byRule(r, "KB-CHOICE-VALUE").action], ["block", "fix", "warn"]);
+  assert.equal(r.decision, "block");
+  assert.equal(decide({ findings: kb(), flags: { write: true, reason: "r", force: true } }).decision, "warn");
 });
 
 // --- Suppressions -----------------------------------------------------------------------

@@ -22,9 +22,11 @@ build/analyzer/policy/prerun.js
 build/analyzer/rules/dangerous.js
 build/analyzer/rules/data.js
 build/analyzer/rules/es.js
+build/analyzer/rules/kb.js
 build/analyzer/rules/write.js
 build/analyzer/scope.js
 build/analyzer/source.js
+build/analyzer/suggest.js
 build/analyzer/suppress.js
 build/analyzer/types.js
 build/analyzer/values.js

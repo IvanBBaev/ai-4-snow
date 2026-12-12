@@ -4,6 +4,8 @@
 // code units, as acorn and most editors do. Offsets are 0-based UTF-16 offsets into the
 // normalised source text (see source.ts).
 
+import type { AnalyzerKnowledge } from "./rules/kb.js";
+
 /** `block` stops the run, `warn` runs and reports, `info` is shown only by `check`/`--verbose`. */
 export type Action = "block" | "warn" | "info";
 
@@ -68,6 +70,8 @@ export interface AnalyzeOptions {
   es?: EsLevel;
   /** The run records data changes for rollback: WRITE-NO-ROLLBACK is not reported. */
   rollback?: boolean;
+  /** The knowledge build of the target instance: the KB-* rules run only with it (B-315). */
+  knowledge?: AnalyzerKnowledge;
 }
 
 export interface Analysis {

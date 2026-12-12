@@ -42,6 +42,8 @@ import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
 import { judgeScript, type Verdict } from "./analyzer/verdict.js";
+import type { AnalyzerKnowledge } from "./analyzer/rules/kb.js";
+import { openSchema } from "./knowledge/schema.js";
 import { redactRun, secretsAllowed } from "./redact.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
@@ -446,6 +448,34 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
   return { check: { checked: id, current: currentBuild(name, ctx.home)?.id === id }, meta };
 }
 
+/**
+ * B-315: the knowledge build the analyzer's KB rules check a script against: the `--kb` build
+ * or the current one of the selected instance, and only while it describes the host the profile
+ * points to (B-302), so a rule never reads another instance's schema. A build the instance no
+ * longer matches (clone or reset) or that cannot be read is not used: the KB rules are skipped.
+ */
+function analyzerKnowledge(ctx: Context, name: string, host: string, build: Snapshot | undefined): AnalyzerKnowledge | undefined {
+  if (!build) return undefined;
+  try {
+    const schema = openSchema(name, ctx.home, build);
+    if (!schema || sameHost(schema.meta.host) !== host.toLowerCase()) return undefined;
+    const identity = readIdentity(name, ctx.home, build);
+    if (identity && identity.key !== instanceKey(host)) return undefined;
+    const stale = staleness(ctx, name, build, schema.meta);
+    if (stale && stale.reason === "identity") return undefined;
+    return { schema, build: schema.meta.buildId || build.id, ...(stale ? { stale: stale.detail } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** `check -i <name>` (or the default instance): that instance's current knowledge, if any. */
+function checkKnowledge(ctx: Context): AnalyzerKnowledge | undefined {
+  const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
+  if (!name) return undefined;
+  return analyzerKnowledge(ctx, name, profileHost(name, ctx.deps.env), currentBuild(name, ctx.home));
+}
+
 /** B-312: a build's staleness against the last live marker (live.json, or `live` just read) and its age. */
 function staleness(ctx: Context, name: string, build: Snapshot, meta: KnowledgeMeta, live: LiveRecord | undefined = readLive(knowledgeDir(name, ctx.home))): Staleness {
   return assessStaleness({ meta, identity: readIdentity(name, ctx.home, build), live, now: ctx.deps.now(), maxAgeDays: kbMaxAgeDays(ctx.deps.env) });
@@ -767,6 +797,7 @@ function analysisOutput(verdict: Verdict): Record<string, unknown> {
     ...(verdict.forced.length ? { forced: verdict.forced } : {}),
     ...(verdict.refused.length ? { refused: verdict.refused } : {}),
     ...(verdict.suppressed.length ? { suppressed: verdict.suppressed } : {}),
+    ...(verdict.knowledge ? { knowledge: verdict.knowledge } : {}),
   };
 }
 
@@ -853,11 +884,13 @@ const COMMANDS: readonly Command[] = [
     handler: async (ctx) => {
       const script = await readScript(ctx.args[0], ctx.io);
       const isProtected = checkTargetProtected(ctx);
+      const knowledge = checkKnowledge(ctx);
       const verdict = judgeScript(script, {
         raw: Boolean(ctx.values.raw),
         rollback: Boolean(ctx.values.write),
         flags: policyFlagsOf(ctx),
         context: { protected: isProtected },
+        ...(knowledge ? { knowledge } : {}),
         includeInfo: true,
         all: Boolean(ctx.values.all),
       });
@@ -1220,11 +1253,14 @@ const COMMANDS: readonly Command[] = [
         timeoutMs: timeoutSec * 1000,
         ...(fileParams ? { params: fileParams.params } : {}),
       };
+      const knowledgeBuild = kb ? findBuild(profile.name, kb.check.checked, ctx.home) : currentBuild(profile.name, ctx.home);
+      const schemaKnowledge = analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
       const verdict = judgeScript(script, {
         raw: Boolean(values.raw),
         rollback,
         flags: policyFlags,
         context: { protected: profile.protected },
+        ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
         includeInfo: Boolean(values.verbose),
       });
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));

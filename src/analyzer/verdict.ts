@@ -11,13 +11,14 @@ import { decidePrerun, type AppliedSuppression, type Decision, type PolicyContex
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
+import { KB_RULES, type AnalyzerKnowledge } from "./rules/kb.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { EsLevel, Finding } from "./types.js";
 
 /** Every rule the run-time analyzer can report, with its tier. */
 export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
-  [...ES_RULE_DEFS, ...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES, ...FALLBACK_RULES, ...SUPPRESS_RULES].map((rule) => [rule.id, rule]),
+  [...ES_RULE_DEFS, ...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES, ...KB_RULES, ...FALLBACK_RULES, ...SUPPRESS_RULES].map((rule) => [rule.id, rule]),
 );
 
 export const MAX_SHOWN_FINDINGS = 10;
@@ -39,6 +40,8 @@ export interface Verdict {
   next?: string;
   /** SHA-256 of the script as decoded (what the user approves, B-227). */
   scriptHash: string;
+  /** The knowledge build the KB rules checked the script against; absent when they did not run. */
+  knowledge?: { build: string; stale: boolean };
 }
 
 export interface JudgeOptions {
@@ -50,6 +53,8 @@ export interface JudgeOptions {
   includeInfo?: boolean;
   /** Show every finding (check --all). */
   all?: boolean;
+  /** The knowledge build of the target instance, for the KB rules (B-315). Stale knowledge sets `context.knowledgeStale`. */
+  knowledge?: AnalyzerKnowledge;
 }
 
 export function scriptHash(script: string): string {
@@ -81,13 +86,14 @@ export function nextStep(findings: readonly Finding[], refused: readonly string[
 }
 
 export function judgeScript(script: string, options: JudgeOptions): Verdict {
-  const { analysis, comments, source } = analyzeWithComments(script, { ...(options.raw ? { raw: true } : {}), ...(options.rollback ? { rollback: true } : {}) });
+  const { knowledge } = options;
+  const { analysis, comments, source } = analyzeWithComments(script, { ...(options.raw ? { raw: true } : {}), ...(options.rollback ? { rollback: true } : {}), ...(knowledge ? { knowledge } : {}) });
   const inline = parseSuppressions(comments, source, RULE_CATALOG);
   const policy = decidePrerun({
     findings: [...analysis.findings, ...inline.findings],
     rules: RULE_CATALOG,
     flags: options.flags,
-    context: options.context,
+    context: knowledge?.stale ? { ...options.context, knowledgeStale: true } : options.context,
     suppressions: inline.suppressions,
   });
   policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
@@ -111,5 +117,6 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     usage: policy.usage,
     ...(next ? { next } : {}),
     scriptHash: scriptHash(script),
+    ...(knowledge ? { knowledge: { build: knowledge.build, stale: Boolean(knowledge.stale) } } : {}),
   };
 }

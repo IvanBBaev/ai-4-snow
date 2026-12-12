@@ -185,7 +185,7 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--allow-protected` | Required for protected instances, with `--reason` |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file |
-| `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` |
+| `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` and is the build the analyzer's KB rules check the script against |
 | `--resume` | `discover` only: continue an interrupted discover from its last stored page |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
@@ -224,6 +224,15 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:
   `DATA-SECRET-FIELD`, `DATA-SECRET-PROPERTY` and `DATA-CREDENTIAL-TABLE` need the user's
   `--allow` and are never suppressible by a comment.
+- Schema preflight (`KB-*`): with knowledge of the selected instance (`check -i <name>`, `run`;
+  the build named by `run --kb`, else the current one, and only while it describes the host the
+  profile points to), the script's literal tables, fields, dot-walks and encoded queries are
+  checked against it: `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean `suggestions`),
+  `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
+  `KB-REFERENCE-LITERAL` and `KB-ENCODED-QUERY`. They are warnings; with `--write`, an unknown
+  table or field refuses the script (exit 3). While the knowledge is stale they are only
+  information (`KB-STALE`), except on a protected instance. `analysis.knowledge` names the build
+  they were checked against; without knowledge the KB rules are skipped.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
   given; the output carries `rollbackContext` when the page exposes it. Rollback does **not**
   undo outbound calls (REST/SOAP, e-mails sent), events and the work they trigger, flows and
@@ -241,8 +250,9 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   last block. The third blocked attempt adds `stopRetrying: true` and a `next` that starts with
   `STOP:` — report the findings and ask the user. A script that passes resets the count; it is
   kept in `<data>/state/attempts.json`, so it works with `--no-history` too.
-- `ai-4-snow check [file|-]` runs the same analysis offline, with no instance profile or
-  credentials: exit 0 for pass or warn, 3 for block, 64 for usage errors.
+- `ai-4-snow check [file|-]` runs the same analysis offline, with no credentials (`-i <name>`
+  adds that instance's protection and knowledge): exit 0 for pass or warn, 3 for block, 64 for
+  usage errors.
 - `run --dry-run` never contacts the instance and prints the target (host, scope, protected,
   rollback), the mode (`read` / `write`), the verdict, the exact wrapped script and
   `scriptHash` (SHA-256 of the decoded script; identical input, identical hash).

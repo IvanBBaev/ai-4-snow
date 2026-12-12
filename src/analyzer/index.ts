@@ -8,6 +8,7 @@ import { parseSource } from "./parse.js";
 import { dangerousRule } from "./rules/dangerous.js";
 import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
+import { kbRule } from "./rules/kb.js";
 import { writeRule } from "./rules/write.js";
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
@@ -20,6 +21,7 @@ export { analyzeFailClosed, fallbackFindings, maskSource, internalFinding, ANALY
 export * from "./types.js";
 export { groupFindings } from "./group.js";
 export { esRule, ES_RULE_DEFS, rhinoExtensionFindings, unparsedFindings } from "./rules/es.js";
+export { kbRule, KB_RULES, type AnalyzerKnowledge, type KnowledgeSchema } from "./rules/kb.js";
 
 export function analyzeScript(script: string, options: AnalyzeOptions = {}): Analysis {
   return analyzeWithComments(script, options).analysis;
@@ -38,7 +40,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
       target: { es },
       parsed: parsed.ok,
       findings: parsed.ok
-        ? walk(parsed.program, [esRule({ es, source }), writeRule({ rollback: options.rollback }), dangerousRule(), dataRule()], { source }).findings
+        ? walk(parsed.program, [esRule({ es, source }), writeRule({ rollback: options.rollback }), dangerousRule(), dataRule(), ...(options.knowledge ? [kbRule(options.knowledge)] : [])], { source }).findings
         : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
     };
   });

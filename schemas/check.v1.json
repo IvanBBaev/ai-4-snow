@@ -194,6 +194,24 @@
             ],
             "additionalProperties": false
           }
+        },
+        "knowledge": {
+          "type": "object",
+          "description": "The knowledge build of the target instance that the KB-* rules checked the script against (B-315); absent when there was none, and the KB rules were skipped.",
+          "properties": {
+            "build": {
+              "type": "string"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "true: the KB findings are only information, except on a protected instance."
+            }
+          },
+          "required": [
+            "build",
+            "stale"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

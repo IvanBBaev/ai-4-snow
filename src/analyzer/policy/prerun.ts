@@ -111,6 +111,9 @@ export const RUNTIME_FAILURE_CORR: ReadonlySet<string> = new Set([
   "CORR-AGG-NO-AGGREGATE",
 ]);
 
+/** KB rules that refuse a run with --write: the script would write with fields the instance may not have (B-315). */
+export const KB_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-UNKNOWN-TABLE", "KB-UNKNOWN-FIELD", "KB-FIELD-ON-CHILD"]);
+
 /** Rules the policy itself emits. Catalogue entries with the same ID take precedence. */
 export const POLICY_RULES: readonly RuleDef[] = [
   { id: "WRITE-UNVERIFIED-FILTER", tier: "X", suppressible: false },
@@ -144,6 +147,7 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   for (const f of findings) {
     if (f.action !== "warn") continue;
     if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule)) escalate(f, "fix");
+    else if (flags.write && KB_WRITE_REFUSAL.has(f.rule)) escalate(f, "fix");
     else if (hasWriteTier && RUNTIME_FAILURE_CORR.has(f.rule)) escalate(f, "fix");
     else if (context.protected && f.rule === "WRITE-NO-ROLLBACK") {
       escalate(f, "approve");
@@ -151,9 +155,10 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     }
   }
 
-  // 3. Downgrades: knowledge findings that cannot be trusted, never on a protected instance.
+  // 3. Downgrades: knowledge findings that cannot be trusted become information (B-315),
+  // never on a protected instance.
   if ((context.knowledgeStale || context.kbUnverified) && !context.protected) {
-    for (const f of findings) if (f.rule.startsWith("KB-") && f.action === "block") f.action = "warn";
+    for (const f of findings) if (f.rule.startsWith("KB-")) f.action = "info";
   }
 
   // 4. Inline suppressions, only for suppressible tier-R rules.
@@ -233,13 +238,13 @@ function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContex
   return !(context.protected && f.rule.startsWith("KB-UNKNOWN-"));
 }
 
-/** KB-UNKNOWN-FIELD on the binding of a bulk write gives WRITE-UNVERIFIED-FILTER (§4.2, §7.1). */
+/** KB-UNKNOWN-FIELD (or KB-FIELD-ON-CHILD) on the binding of a bulk write gives WRITE-UNVERIFIED-FILTER (§4.2, §7.1). */
 function unverifiedFilterFindings(findings: readonly PolicyFinding[]): PolicyFinding[] {
   const out: PolicyFinding[] = [];
   const done = new Set<number | string>();
   for (const w of findings) {
     if (!BULK_WRITE_RULES.has(w.rule) || w.binding === undefined || done.has(w.binding)) continue;
-    const kb = findings.find((k) => k.rule === "KB-UNKNOWN-FIELD" && k.binding === w.binding);
+    const kb = findings.find((k) => (k.rule === "KB-UNKNOWN-FIELD" || k.rule === "KB-FIELD-ON-CHILD") && k.binding === w.binding);
     if (!kb) continue;
     done.add(w.binding);
     out.push({

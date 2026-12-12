@@ -34,7 +34,9 @@
         "count.js",
         "-i",
         "prod",
-        "--allow-protected"
+        "--allow-protected",
+        "--reason",
+        "count needed"
       ]
     }
   ],

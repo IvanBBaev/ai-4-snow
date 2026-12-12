@@ -50,7 +50,7 @@ test("AI4SNOW_HISTORY_RESULTS=full keeps values, but never for a protected insta
   const answers = () => fakeFetch(scriptsBackground(scriptResult({ secret: CANARY }))).fetchImpl;
   await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers() });
   assert.ok(readFileSync(historyFile("dev", dataDir(env)), "utf8").includes(CANARY));
-  await runCli(["run", script, "-i", "prod", "--allow-protected"], { env, fetchImpl: answers() });
+  await runCli(["run", script, "-i", "prod", "--allow-protected", "--reason", "user confirmed"], { env, fetchImpl: answers() });
   assert.ok(!readFileSync(historyFile("prod", dataDir(env)), "utf8").includes(CANARY));
 });
 

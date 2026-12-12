@@ -1,0 +1,124 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { readHistory } from "../build/history.js";
+import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { tempDir } from "./support/tmp.mjs";
+
+const READ = "var ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;";
+const WRITE = "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn 1;";
+const ES2015 = "let n = 1;\nreturn n;";
+const SYNTAX = "var = 1;";
+const PROPERTY = "gs.setProperty('glide.x', 'y');\nreturn 1;";
+
+function setup(script, { protectedProd = false } = {}) {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  if (protectedProd) writeInstance(env, "prod", { protected: true });
+  const file = path.join(tempDir("ai4snow-an-"), "q.js");
+  writeFileSync(file, script);
+  return { env, file };
+}
+
+async function run(script, extra = [], options = {}) {
+  const { env, file } = setup(script, options);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const out = await runCli(["run", file, "-i", options.instance ?? "dev", ...extra], { env, fetchImpl: instance.fetchImpl });
+  return { ...out, instance, env };
+}
+
+test("a write without --write is blocked: exit 3, ran no, next, nothing sent, history records it", async () => {
+  const { exit, json, instance, env } = await run(WRITE);
+  assert.equal(exit, 3);
+  assert.deepEqual([json.failure, json.ran, json.instance], ["blocked", "no", "dev"]);
+  assert.deepEqual(instance.calls, []);
+  const dml = json.analysis.findings.find((f) => f.rule === "WRITE-DML");
+  assert.deepEqual([dml.action, dml.resolve, dml.unlock, dml.line], ["block", "approve", "--write", 4]);
+  assert.equal(json.next, 'This script writes data or calls out. Show it to the user; only if they approve, rerun with --write --reason "<why>".');
+  const [blocked] = readHistory("dev", dataDir(env));
+  assert.deepEqual([blocked.status, blocked.decision, blocked.failure], ["blocked", "blocked", "blocked"]);
+  assert.ok(blocked.blocked.analysis.findings.some((f) => f.rule === "WRITE-DML"));
+});
+
+test("--write without --reason exits 64 before anything is sent", async () => {
+  const { exit, json, instance } = await run(WRITE, ["--write"]);
+  assert.equal(exit, 64);
+  assert.match(json.message, /--write needs --reason/);
+  assert.deepEqual(instance.calls, []);
+});
+
+test("--write --reason sends with rollback recording on; --no-rollback turns it off", async () => {
+  const on = await run(WRITE, ["--write", "--reason", "user asked"]);
+  assert.equal(on.exit, 0);
+  assert.equal(on.instance.calls[2].body.get("record_for_rollback"), "on");
+  const off = await run(WRITE, ["--write", "--reason", "user asked", "--no-rollback"]);
+  assert.equal(off.exit, 0);
+  assert.equal(off.instance.calls[2].body.get("record_for_rollback"), null);
+  assert.equal(off.json.analysis.decision, "warn");
+  assert.ok(off.json.analysis.findings.some((f) => f.rule === "WRITE-NO-ROLLBACK" && f.action === "warn"));
+});
+
+test("fixable findings block with a fix instruction; --force sends them, never a syntax error", async () => {
+  const es = await run(ES2015);
+  assert.equal(es.exit, 3);
+  assert.equal(es.json.next, "Fix the 1 finding(s) with resolve=fix and run again.");
+  assert.equal(es.json.analysis.findings[0].rule, "ES-LEVEL");
+  const forced = await run(ES2015, ["--force"]);
+  assert.equal(forced.exit, 0);
+  assert.deepEqual(forced.json.analysis.forced, ["ES-LEVEL"]);
+  const syntax = await run(SYNTAX, ["--force"]);
+  assert.equal(syntax.exit, 3);
+  assert.deepEqual(syntax.instance.calls, []);
+});
+
+test("tier X needs --allow <RULE>; --write does not unlock it", async () => {
+  const plain = await run(PROPERTY);
+  assert.equal(plain.exit, 3);
+  const finding = plain.json.analysis.findings.find((f) => f.rule === "WRITE-PROPERTY");
+  assert.equal(finding.unlock, "--allow WRITE-PROPERTY");
+  assert.match(plain.json.next, /rerun with --allow WRITE-PROPERTY --reason "<why>"/);
+  assert.equal((await run(PROPERTY, ["--write", "--reason", "x"])).exit, 3);
+  const allowed = await run(PROPERTY, ["--allow", "WRITE-PROPERTY", "--reason", "user approved the property change"]);
+  assert.equal(allowed.exit, 0, JSON.stringify(allowed.json));
+  assert.equal((await run(PROPERTY, ["--allow", "NO-SUCH-RULE", "--reason", "x"])).exit, 64);
+});
+
+test("on a protected instance, tier X is refused even with the confirmation and --allow", async () => {
+  const { exit, json, instance } = await run(PROPERTY, ["--allow-protected", "--allow", "WRITE-PROPERTY", "--reason", "x"], { protectedProd: true, instance: "prod" });
+  assert.equal(exit, 3);
+  assert.equal(json.failure, "blocked");
+  assert.deepEqual(json.analysis.refused, ["WRITE-PROPERTY"]);
+  assert.match(json.next, /never run on a protected instance/);
+  assert.ok(!JSON.stringify(json).includes("allow-protected"));
+  assert.deepEqual(instance.calls, []);
+});
+
+test("a plain read is sent without an analysis block", async () => {
+  const { exit, json } = await run(READ);
+  assert.equal(exit, 0);
+  assert.ok(!("analysis" in json));
+});
+
+test("check needs no instance profiles: pass is exit 0, block is exit 3, usage is 64", async () => {
+  const env = testEnv();
+  const file = (text) => {
+    const f = path.join(tempDir("ai4snow-check-"), "s.js");
+    writeFileSync(f, text);
+    return f;
+  };
+  const read = await runCli(["check", file(READ)], { env });
+  assert.equal(read.exit, 0);
+  assert.deepEqual([read.json.decision, read.json.mode], ["pass", "read"]);
+  assert.match(read.json.scriptHash, /^[0-9a-f]{64}$/);
+  const write = await runCli(["check", file(WRITE)], { env });
+  assert.equal(write.exit, 3);
+  assert.deepEqual([write.json.decision, write.json.mode, write.json.ok], ["block", "write", false]);
+  const approved = await runCli(["check", file(WRITE), "--write", "--reason", "x"], { env });
+  assert.equal(approved.exit, 0);
+  assert.ok(approved.json.analysis.findings.some((f) => f.rule === "WRITE-DML" && f.action === "info"), "check shows info findings");
+  assert.equal((await runCli(["check", file(WRITE), "--write"], { env })).exit, 64);
+  const piped = await runCli(["check", "-"], { env, stdin: ES2015 });
+  assert.equal(piped.exit, 3);
+});

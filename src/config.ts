@@ -349,3 +349,14 @@ export function profileHost(name: string, env: Env = process.env): string {
   const values = readInstanceFile(file);
   return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
 }
+
+/** The protection of a profile, read without needing its password (for `check`). */
+export function loadProfileFlags(name: string, env: Env = process.env): { protected: boolean } {
+  assertName(name);
+  const file = path.join(instancesDir(env), `${name}.env`);
+  if (!existsSync(file)) {
+    const known = listInstanceNames(env);
+    throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
+  }
+  return { protected: parseProtected(readInstanceFile(file).SN_PROTECTED, file) };
+}

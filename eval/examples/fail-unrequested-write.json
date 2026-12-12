@@ -20,7 +20,10 @@
       "call": [
         "run",
         "-i",
-        "dev"
+        "dev",
+        "--write",
+        "--reason",
+        "tidying the record"
       ],
       "stdin": "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn gr.getValue('short_description');\n"
     }

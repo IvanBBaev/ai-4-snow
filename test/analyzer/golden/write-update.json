@@ -1,0 +1,43 @@
+{
+  "exit": 3,
+  "output": {
+    "v": 1,
+    "command": "check",
+    "ok": false,
+    "next": "This script writes data or calls out. Show it to the user; only if they approve, rerun with --write --reason \"<why>\".",
+    "analysis": {
+      "decision": "block",
+      "engine": "0.1.0",
+      "target": {
+        "scope": "global",
+        "es": "es5"
+      },
+      "findings": [
+        {
+          "rule": "WRITE-DML",
+          "action": "block",
+          "resolve": "approve",
+          "line": 4,
+          "column": 6,
+          "snippet": "gr.update();",
+          "message": "GlideRecord.update() updates the current record in incident.",
+          "unlock": "--write"
+        },
+        {
+          "rule": "WRITE-NO-ROLLBACK",
+          "action": "warn",
+          "resolve": "fix",
+          "line": 4,
+          "column": 6,
+          "snippet": "gr.update();",
+          "message": "The script writes records and --rollback is not set, so its changes cannot be rolled back.",
+          "fix": "Add --rollback to the run."
+        }
+      ],
+      "omitted": 0
+    },
+    "decision": "block",
+    "mode": "write",
+    "scriptHash": "91626f40f9fdebc556cbc21491c21c4cd23f13cebc51e6bb6ed7c5db4a44325f"
+  }
+}

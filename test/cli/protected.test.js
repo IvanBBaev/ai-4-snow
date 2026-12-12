@@ -17,6 +17,9 @@ function setup(extraEnv = {}) {
   return { env, script };
 }
 
+// R-26: a confirmed run on a protected instance names its reason (run only).
+const reasonFor = (name) => (name === "run" ? ["--reason", "user confirmed in chat"] : []);
+
 const COMMANDS = {
   run: (script) => ["run", script, "-i", "prod"],
   discover: () => ["discover", "-i", "prod"],
@@ -41,7 +44,7 @@ for (const [name, argv] of Object.entries(COMMANDS)) {
     for (const ci of [{ CI: "1" }, { CI: "true" }, { GITHUB_ACTIONS: "true" }]) {
       const { env, script } = setup(ci);
       const instance = fakeFetch({});
-      const { exit, json, stdout, stderr } = await runCli([...argv(script), "--allow-protected"], { env, fetchImpl: instance.fetchImpl });
+      const { exit, json, stdout, stderr } = await runCli([...argv(script), "--allow-protected", ...reasonFor(name)], { env, fetchImpl: instance.fetchImpl });
       assert.equal(exit, 3, JSON.stringify(ci));
       assert.equal(json.failure, "protected");
       assert.deepEqual(instance.calls, []);
@@ -49,7 +52,7 @@ for (const [name, argv] of Object.entries(COMMANDS)) {
     }
     const { env, script } = setup({ CI: "false" });
     const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-    await runCli([...argv(script), "--allow-protected"], { env, fetchImpl: instance.fetchImpl });
+    await runCli([...argv(script), "--allow-protected", ...reasonFor(name)], { env, fetchImpl: instance.fetchImpl });
     assert.ok(instance.calls.length > 0, "the flag lets the command through outside CI");
   });
 }

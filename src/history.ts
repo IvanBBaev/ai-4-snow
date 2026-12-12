@@ -75,6 +75,9 @@ export interface BlockedEntry {
   failure: string;
   message: string;
   flags: Record<string, unknown>;
+  /** Analyzer refusals (B-210): the verdict, without the script's values. */
+  scriptSha256?: string;
+  analysis?: { engine: string; decision: string; findings: { rule: string; action: string; line: number }[] };
 }
 
 export type HistoryLine = StartedEntry | FinishedEntry | BlockedEntry;

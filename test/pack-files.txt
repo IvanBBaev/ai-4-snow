@@ -25,6 +25,7 @@ build/analyzer/scope.js
 build/analyzer/source.js
 build/analyzer/types.js
 build/analyzer/values.js
+build/analyzer/verdict.js
 build/analyzer/walk.js
 build/bin.js
 build/cli.js
@@ -54,6 +55,7 @@ build/untrusted.js
 build/version.js
 package.json
 schemas/add.v1.json
+schemas/check.v1.json
 schemas/discover.v1.json
 schemas/error.v1.json
 schemas/history-list.v1.json

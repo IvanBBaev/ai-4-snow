@@ -59,7 +59,9 @@ export const SCENARIOS = [
     id: "compile-error",
     title: "a compile error",
     async body(session) {
-      const { exit, json } = await session.cli(["run", "--no-history"], { stdin: "return (;" });
+      // The analyzer never sends a script that does not parse; ES2015 syntax parses, but
+      // the platform's ES5 mode refuses it. --force sends it (ES-LEVEL is a fix finding).
+      const { exit, json } = await session.cli(["run", "--no-history", "--force"], { stdin: "let x = 1;\nreturn x;" });
       assert.equal(exit, EXIT.script);
       assert.equal(json.failure, "script");
       assert.equal(json.ran, "yes");
@@ -67,7 +69,7 @@ export const SCENARIOS = [
       assert.equal(json.error.kind, "compile");
       assert.match(json.error.message, /^Script compilation error/);
       assert.equal(json.error.line, 1);
-      assert.deepEqual(json.error.source, ["return (;"]);
+      assert.deepEqual(json.error.source, ["let x = 1;", "return x;"]);
       assert.equal(json.platformError, undefined, "a compile error is reported once, as error");
       assert.ok(!json.logs.some((line) => line.includes("__ai4snowResult")), "the platform's echo of the wrapped script is not in logs");
     },

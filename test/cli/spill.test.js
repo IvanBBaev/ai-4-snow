@@ -95,7 +95,8 @@ test("resultShape is deterministic and two levels deep", () => {
 
 test("a compile error: kind compile, at most 5 source lines, no script echo in logs", async () => {
   const ctx = setup();
-  const lines = ["var a = 1;", "var b = 2;", "var c = ;", "var d = 4;", "var e = 5;", "var f = 6;", "return a;"];
+  // Parses for the analyzer (so it is sent); the fake platform answers with a compile error on line 3.
+  const lines = ["var a = 1;", "var b = 2;", "var c = a + b;", "var d = 4;", "var e = 5;", "var f = 6;", "return a;"];
   writeFileSync(ctx.script, lines.join("\n"));
   const echo = ["(function () { try { var __ai4snowResult = (function () {var a = 1;", ...lines.slice(1), "})(); if (typeof __ai4snowResult !== 'undefined') { gs.print('x'); } } catch (e) {} })();"];
   const body = `Script completed in scope global: script<PRE>Script compilation error: syntax error (null.null.script; line 3)<BR/>${echo.join("<BR/>")}<BR/></PRE>`;

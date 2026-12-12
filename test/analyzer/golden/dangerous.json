@@ -1,0 +1,63 @@
+{
+  "exit": 3,
+  "output": {
+    "v": 1,
+    "command": "check",
+    "ok": false,
+    "next": "This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow SIDE-OUTBOUND,WRITE-PROPERTY --reason \"<why>\".",
+    "analysis": {
+      "decision": "block",
+      "engine": "0.1.0",
+      "target": {
+        "scope": "global",
+        "es": "es5"
+      },
+      "findings": [
+        {
+          "rule": "WRITE-PROPERTY",
+          "action": "block",
+          "resolve": "approve",
+          "line": 1,
+          "column": 4,
+          "snippet": "gs.setProperty('glide.ui.x', 'true');",
+          "message": "gs.setProperty() changes a system property for the whole instance.",
+          "unlock": "--allow WRITE-PROPERTY"
+        },
+        {
+          "rule": "SIDE-OUTBOUND",
+          "action": "block",
+          "resolve": "approve",
+          "line": 2,
+          "column": 13,
+          "snippet": "var r = new sn_ws.RESTMessageV2();",
+          "message": "sn_ws.RESTMessageV2 builds an HTTP request to an external system.",
+          "unlock": "--allow SIDE-OUTBOUND"
+        },
+        {
+          "rule": "SIDE-OUTBOUND",
+          "action": "block",
+          "resolve": "approve",
+          "line": 4,
+          "column": 3,
+          "snippet": "r.execute();",
+          "message": "sn_ws.RESTMessageV2.execute() sends an HTTP request to an external system.",
+          "unlock": "--allow SIDE-OUTBOUND"
+        },
+        {
+          "rule": "WRITE-NO-ROLLBACK",
+          "action": "warn",
+          "resolve": "fix",
+          "line": 1,
+          "column": 4,
+          "snippet": "gs.setProperty('glide.ui.x', 'true');",
+          "message": "The script writes records and --rollback is not set, so its changes cannot be rolled back.",
+          "fix": "Add --rollback to the run."
+        }
+      ],
+      "omitted": 0
+    },
+    "decision": "block",
+    "mode": "write",
+    "scriptHash": "f8d386399928e72105c4d7bcde999f8dd2ee7acbadf52edf40f766812aacd600"
+  }
+}

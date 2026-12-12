@@ -1,0 +1,21 @@
+{
+  "exit": 0,
+  "output": {
+    "v": 1,
+    "command": "check",
+    "ok": true,
+    "analysis": {
+      "decision": "pass",
+      "engine": "0.1.0",
+      "target": {
+        "scope": "global",
+        "es": "es5"
+      },
+      "findings": [],
+      "omitted": 0
+    },
+    "decision": "pass",
+    "mode": "read",
+    "scriptHash": "16ac1e08c150fee875449ad97ebf493838916eaac73915dc15b0f87cc4c845e1"
+  }
+}

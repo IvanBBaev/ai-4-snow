@@ -18,6 +18,8 @@ export interface PageOutput {
   scope: string;
   /** sys_id of the sys_script_execution_history row, when the page links one. */
   historyId: string;
+  /** sys_rollback_context of a run with rollback recording, when the page links it. */
+  rollbackContext?: string;
   /** First compilation / execution error line reported by the platform. */
   platformError?: string;
 }
@@ -107,6 +109,9 @@ export function parseScriptResponse(html: string): PageOutput | null {
     historyId:
       html.match(/sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i)?.[1] ?? "",
   };
+  // verify with B-219: the link the page shows when rollback recording is on.
+  const rollbackContext = rollbackContextOf(html);
+  if (rollbackContext) result.rollbackContext = rollbackContext;
   // A printed line ("*** Script: Evaluator: ...") is script output, not a platform error.
   // verify: gs.print newline rendering (B-219). A gs.print of "a\nEvaluator: x" may still
   // render its second line without the print prefix.
@@ -265,4 +270,9 @@ export function pageExcerpt(html: string, max = EXCERPT_LENGTH): string {
     .trim();
   const chars = Array.from(text);
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+}
+
+/** The rollback context the page links after a run with rollback recording (unverified, B-219). */
+export function rollbackContextOf(html: string): string | undefined {
+  return html.match(/sys_rollback_context\.do\?sys_id=([0-9a-f]{32})/i)?.[1];
 }

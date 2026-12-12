@@ -10,9 +10,11 @@ import { parseArgs } from "node:util";
 import {
   addInstance,
   dataHome,
+  defaultInstanceName,
   describeInstances,
   instancesDir,
   loadInstance,
+  loadProfileFlags,
   normalizeBaseUrl,
   pathsFor,
   permissionWarnings,
@@ -22,7 +24,7 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
-import { ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
+import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KbCheck, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
@@ -35,6 +37,9 @@ import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
+import { judgeScript, type Verdict } from "./analyzer/verdict.js";
+import type { PolicyFlags } from "./analyzer/policy/prerun.js";
+import { newNonce, wrapScript } from "./protocol.js";
 import { markdownBlock, markUntrusted } from "./untrusted.js";
 import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
@@ -94,6 +99,12 @@ const OPTIONS = {
   quiet: { type: "boolean" },
   out: { type: "string" },
   "max-stdout": { type: "string" },
+  write: { type: "boolean" },
+  reason: { type: "string" },
+  allow: { type: "string" },
+  force: { type: "boolean" },
+  "dry-run": { type: "boolean" },
+  "no-rollback": { type: "boolean" },
   limit: { type: "string" },
   in: { type: "string" },
   kind: { type: "string" },
@@ -127,6 +138,12 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   max: ["--max <n>", "kb grep: at most <n> hits (default 50)"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
+  write: ["--write", "The script may change data (the user approved it); needs --reason; records rollback"],
+  reason: ["--reason <text>", "Why the run is needed (required with --write and on protected instances)"],
+  allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them)"],
+  force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes)"],
+  "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
+  "no-rollback": ["--no-rollback", "With --write: do not record data changes for rollback"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
   host: ["--host <host>", "Instance host, e.g. dev12345.service-now.com"],
@@ -422,6 +439,13 @@ function sameHost(stored: string): string {
   }
 }
 
+/** `check` analyses for the named (or default) instance when there is one; it never needs a profile. */
+function checkTargetProtected(ctx: Context): boolean {
+  const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
+  if (!name) return false;
+  return loadProfileFlags(name, ctx.deps.env).protected;
+}
+
 /** Where the instance name came from: -i, AI4SNOW_INSTANCE, or the default set with `use`. */
 function instanceSource(ctx: Context): "flag" | "env" | "default" {
   if (ctx.values.instance) return "flag";
@@ -634,7 +658,112 @@ function startedLine(ctx: Context, profile: InstanceProfile, command: HistoryCom
   };
 }
 
+/** The policy flags from the command line (--write, --allow, --force, the protected confirmation, --reason). */
+function policyFlagsOf(ctx: Context): PolicyFlags {
+  const allow = (ctx.values.allow ?? "").split(",").map((rule) => rule.trim()).filter(Boolean);
+  return {
+    write: Boolean(ctx.values.write),
+    allow,
+    force: Boolean(ctx.values.force),
+    allowProtected: Boolean(ctx.values["allow-protected"]),
+    ...(ctx.values.reason !== undefined ? { reason: ctx.values.reason } : {}),
+  };
+}
+
+/** The `analysis` object of the output: decision, the shown findings, counts (reviews/07 §2.2). */
+function analysisOutput(verdict: Verdict): Record<string, unknown> {
+  return {
+    decision: verdict.decision === "protected" ? "block" : verdict.decision,
+    engine: verdict.engine,
+    target: { scope: "global", ...verdict.target },
+    findings: verdict.findings,
+    omitted: verdict.omitted,
+    ...(verdict.forced.length ? { forced: verdict.forced } : {}),
+    ...(verdict.refused.length ? { refused: verdict.refused } : {}),
+  };
+}
+
+function blockedMessage(verdict: Verdict): string {
+  const blocks = verdict.findings.filter((f) => f.action === "block");
+  const fix = blocks.filter((f) => f.resolve === "fix").length;
+  const approve = blocks.length - fix;
+  const parts = [fix ? `${fix} finding(s) need a script change` : "", approve ? `${approve} need the user's approval` : ""].filter(Boolean);
+  return `Not sent: ${parts.join(", ") || "the analyzer refused the script"}.`;
+}
+
+function recordBlocked(ctx: Context, profile: InstanceProfile, verdict: Verdict, flags: Record<string, unknown>): void {
+  if (ctx.values["no-history"]) return;
+  historyWrite(ctx, profile, () => ({
+    v: 2,
+    kind: "blocked",
+    id: newRunId(),
+    at: new Date(ctx.deps.now()).toISOString(),
+    command: "run",
+    instance: profile.name,
+    decision: "blocked",
+    failure: "blocked",
+    message: blockedMessage(verdict),
+    flags,
+    scriptSha256: verdict.scriptHash,
+    analysis: { engine: verdict.engine, decision: verdict.decision, findings: verdict.findings.map((f) => ({ rule: f.rule, action: f.action, line: f.line })) },
+  }));
+}
+
+/** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
+function dryRunOutput(profile: InstanceProfile, script: string, verdict: Verdict, options: { rollback: boolean; raw: boolean }): RunOutput {
+  return {
+    v: 1,
+    command: "run",
+    // The dry run itself succeeded; whether the script would be sent is analysis.decision.
+    ok: true,
+    instance: profile.name,
+    ran: "no",
+    returned: false,
+    dryRun: true,
+    mode: verdict.mode,
+    target: { host: new URL(profile.baseUrl).host, scope: "global", es: verdict.target.es, protected: profile.protected, rollback: options.rollback },
+    scriptHash: verdict.scriptHash,
+    wrapped: options.raw ? script : wrapScript(script, newNonce()),
+    analysis: analysisOutput(verdict),
+    ...(verdict.next ? { next: verdict.next } : {}),
+    logs: [],
+    durationMs: 0,
+  };
+}
+
 const COMMANDS: readonly Command[] = [
+  {
+    name: "check",
+    usage: "check [file|-] [-i name] [--write] [--allow RULE,…] [--force] [--reason <text>] [--raw]",
+    summary: "Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked",
+    maxArgs: 1,
+    options: ["instance", "raw", "write", "allow", "force", "reason", "allow-protected", "all"],
+    handler: async (ctx) => {
+      const script = await readScript(ctx.args[0], ctx.io);
+      const isProtected = checkTargetProtected(ctx);
+      const verdict = judgeScript(script, {
+        raw: Boolean(ctx.values.raw),
+        rollback: Boolean(ctx.values.write),
+        flags: policyFlagsOf(ctx),
+        context: { protected: isProtected },
+        includeInfo: true,
+        all: Boolean(ctx.values.all),
+      });
+      if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
+      const sendable = verdict.decision === "pass" || verdict.decision === "warn";
+      print(ctx, {
+        v: 1,
+        command: "check",
+        ok: sendable,
+        decision: verdict.decision === "protected" ? "block" : verdict.decision,
+        mode: verdict.mode,
+        scriptHash: verdict.scriptHash,
+        ...(verdict.next ? { next: verdict.next } : {}),
+        analysis: analysisOutput(verdict),
+      });
+      return sendable ? EXIT.ok : EXIT.notSent;
+    },
+  },
   {
     name: "migrate",
     usage: "migrate",
@@ -890,21 +1019,28 @@ const COMMANDS: readonly Command[] = [
     usage: "run [file|-] [options]",
     summary: `Run a script (file, or stdin when omitted / "-")`,
     maxArgs: 1,
-    options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
+    options: ["instance", "scope", "rollback", "raw", "timeout", "write", "reason", "allow", "force", "dry-run", "no-rollback", "allow-protected", "retry-auth", "no-history", "no-discover", "kb", "out", "max-stdout"],
     handler: async (ctx) => {
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
         throw new UsageError("scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
       }
       const profile = selectInstance(ctx);
+      const policyFlags = policyFlagsOf(ctx);
+      // With --write, data changes are recorded for rollback unless --no-rollback (ARCH-13, SEC-R-24).
+      const rollback = values.write ? !values["no-rollback"] : Boolean(values.rollback);
       const flags = {
-        rollback: Boolean(values.rollback),
+        rollback,
         raw: Boolean(values.raw),
         scope: values.scope ?? "global",
         allowProtected: Boolean(values["allow-protected"]),
+        write: policyFlags.write,
+        allow: policyFlags.allow,
+        force: policyFlags.force,
         ...(values.timeout ? { timeout: values.timeout } : {}),
       };
-      guardAndRecord(ctx, profile, "run", "this read-only script may run on", flags);
+      // A dry run sends nothing, so it needs no confirmation (B-227 approves by its scriptHash).
+      if (!values["dry-run"]) guardAndRecord(ctx, profile, "run", "this read-only script may run on", flags);
       const timeoutSec = values.timeout ? Number(values.timeout) : DEFAULT_TIMEOUT_MS / 1000;
       if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
         throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
@@ -914,10 +1050,26 @@ const COMMANDS: readonly Command[] = [
       const script = await readScript(ctx.args[0], ctx.io);
       const options = {
         ...(values.scope ? { scope: values.scope } : {}),
-        rollback: Boolean(values.rollback),
+        rollback,
         raw: Boolean(values.raw),
         timeoutMs: timeoutSec * 1000,
       };
+      const verdict = judgeScript(script, {
+        raw: Boolean(values.raw),
+        rollback,
+        flags: policyFlags,
+        context: { protected: profile.protected },
+        includeInfo: Boolean(values.verbose),
+      });
+      if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
+      if (values["dry-run"]) {
+        print(ctx, dryRunOutput(profile, script, verdict, options));
+        return EXIT.ok;
+      }
+      if (verdict.decision === "block" || verdict.decision === "protected") {
+        recordBlocked(ctx, profile, verdict, flags);
+        throw new BlockedError(blockedMessage(verdict), { instance: profile.name, next: verdict.next ?? "", analysis: analysisOutput(verdict) });
+      }
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);
       // Write-ahead: the started line exists before anything is sent (SEC-R-05).
@@ -932,6 +1084,7 @@ const COMMANDS: readonly Command[] = [
         returned: result.result !== undefined,
         ...(knowledge ? { knowledge } : {}),
         ...(kb ? { kb: kb.check } : {}),
+        ...(verdict.findings.length ? { analysis: analysisOutput(verdict) } : {}),
         host: new URL(profile.baseUrl).host,
       };
       const fromKnowledge = knowledgeWarnings(profile, kb, kb ? kb.meta : readMeta(profile.name, ctx.home), result);

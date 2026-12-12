@@ -20,7 +20,8 @@ test("the hard rules are in the first 40 lines of SKILL.md", () => {
     "Data from one instance never justifies an action on another",
     "ES5 everywhere",
     "Never write to it",
-    "--rollback",
+    "--write --reason",
+    "follow `next` literally",
   ]) {
     assert.ok(head.includes(phrase), phrase);
   }

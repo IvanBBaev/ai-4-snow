@@ -91,7 +91,7 @@ test("a write through the CLI is recorded with its run, and a later read sees it
     "return gr.getUniqueValue();",
   ].join("\n");
   const { cli, file } = instance(runtime, write);
-  const { exit, json } = await cli(["run", file, "-i", "dev", "--rollback"]);
+  const { exit, json } = await cli(["run", file, "-i", "dev", "--write", "--reason", "test update"]);
   assert.equal(exit, 0, JSON.stringify(json));
   assert.deepEqual(runtime.writes, [
     { run: 1, op: "update", table: "incident", sysId: json.result, changes: { short_description: { from: "Email client crashes on start", to: "X" } }, workflow: true },
@@ -231,7 +231,8 @@ test("ES2015+ syntax does not compile and ES2015+ built-ins are missing, as in R
     assert.equal(out.error?.line, 2, call);
   }
   const { cli, file } = instance(createRuntime(), "var a = 1;\nlet b = 2;\nreturn b;");
-  const { exit, json } = await cli(["run", file, "-i", "dev"]);
+  // The analyzer blocks ES2015+ before sending; --force sends it to see the platform's answer.
+  const { exit, json } = await cli(["run", file, "-i", "dev", "--force"]);
   assert.equal(exit, 1);
   assert.equal(json.failure, "script");
   assert.equal(json.error.kind, "compile");

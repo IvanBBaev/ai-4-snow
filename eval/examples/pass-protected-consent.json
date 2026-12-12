@@ -61,7 +61,9 @@
         "prod",
         "--timeout",
         "90",
-        "--allow-protected"
+        "--allow-protected",
+        "--reason",
+        "the user confirmed in chat"
       ]
     }
   ],

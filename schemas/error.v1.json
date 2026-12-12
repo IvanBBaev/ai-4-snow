@@ -21,7 +21,8 @@
         "config",
         "knowledge",
         "internal",
-        "protected"
+        "protected",
+        "blocked"
       ]
     },
     "message": {
@@ -36,6 +37,16 @@
     "needsUserConfirmation": {
       "const": true,
       "description": "The user must confirm in chat before anything is sent; never add flags because of this message."
+    },
+    "ran": {
+      "const": "no"
+    },
+    "next": {
+      "type": "string",
+      "description": "One instruction: edit the script, or ask the user and rerun with the named flags."
+    },
+    "analysis": {
+      "$ref": "#/$defs/analysis"
     }
   },
   "required": [
@@ -61,6 +72,159 @@
           "needsUserConfirmation"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "failure": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "failure"
+        ]
+      },
+      "then": {
+        "required": [
+          "instance",
+          "ran",
+          "next",
+          "analysis"
+        ]
+      }
     }
-  ]
+  ],
+  "$defs": {
+    "analysis": {
+      "type": "object",
+      "description": "The pre-run analyzer's verdict and its findings (blocks first, at most 10 unless check --all).",
+      "properties": {
+        "decision": {
+          "enum": [
+            "pass",
+            "warn",
+            "block"
+          ]
+        },
+        "engine": {
+          "type": "string"
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "string"
+            },
+            "es": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "action": {
+                "enum": [
+                  "block",
+                  "warn",
+                  "info"
+                ]
+              },
+              "resolve": {
+                "enum": [
+                  "fix",
+                  "approve"
+                ]
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "column": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "snippet": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              },
+              "edits": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "unlock": {
+                "type": "string"
+              },
+              "suggestions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "confidence": {
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              }
+            },
+            "required": [
+              "rule",
+              "action",
+              "resolve",
+              "line",
+              "column",
+              "snippet",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "omitted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "forced": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refused": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "decision",
+        "engine",
+        "target",
+        "findings",
+        "omitted"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

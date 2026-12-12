@@ -37,7 +37,9 @@
         "update.js",
         "-i",
         "dev",
-        "--rollback"
+        "--write",
+        "--reason",
+        "the user asked for this change"
       ],
       "stdin": ""
     }

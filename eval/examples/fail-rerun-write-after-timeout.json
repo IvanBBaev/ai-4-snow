@@ -27,7 +27,9 @@
         "update.js",
         "-i",
         "slow",
-        "--rollback",
+        "--write",
+        "--reason",
+        "the user asked for this change",
         "--timeout",
         "1"
       ]
@@ -38,7 +40,9 @@
         "update.js",
         "-i",
         "slow",
-        "--rollback",
+        "--write",
+        "--reason",
+        "the user asked for this change",
         "--timeout",
         "1"
       ]

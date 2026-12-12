@@ -5,7 +5,9 @@
 
 import { analyzeFailClosed, fallbackFindings } from "./fallback.js";
 import { parseSource } from "./parse.js";
+import { dangerousRule } from "./rules/dangerous.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
+import { writeRule } from "./rules/write.js";
 import { createSource } from "./source.js";
 import { walk } from "./walk.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions } from "./types.js";
@@ -27,7 +29,7 @@ export function analyzeScript(script: string, options: AnalyzeOptions = {}): Ana
       target: { es },
       parsed: parsed.ok,
       findings: parsed.ok
-        ? walk(parsed.program, [esRule({ es, source })], { source }).findings
+        ? walk(parsed.program, [esRule({ es, source }), writeRule({ rollback: options.rollback }), dangerousRule()], { source }).findings
         : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
     };
   });

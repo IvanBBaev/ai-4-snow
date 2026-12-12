@@ -1,0 +1,72 @@
+{
+  "exit": 3,
+  "output": {
+    "v": 1,
+    "command": "check",
+    "ok": false,
+    "next": "Fix the 2 finding(s) with resolve=fix and run again.",
+    "analysis": {
+      "decision": "block",
+      "engine": "0.1.0",
+      "target": {
+        "scope": "global",
+        "es": "es5"
+      },
+      "findings": [
+        {
+          "rule": "ES-LEVEL",
+          "action": "block",
+          "resolve": "fix",
+          "message": "ES2015 syntax (let/const) is above the ES5 target.",
+          "fix": "Replace let/const with var; rename the variable if the name is already used in the function.",
+          "line": 1,
+          "column": 1,
+          "snippet": "const rows = [];",
+          "edits": [
+            {
+              "line": 1,
+              "column": 1,
+              "length": 5,
+              "text": "var",
+              "safe": true
+            },
+            {
+              "line": 2,
+              "column": 1,
+              "length": 3,
+              "text": "var",
+              "safe": true
+            }
+          ],
+          "lines": [
+            1,
+            2
+          ]
+        },
+        {
+          "rule": "ES-LEVEL",
+          "action": "block",
+          "resolve": "fix",
+          "message": "ES2015 syntax (template literals) is above the ES5 target.",
+          "fix": "Concatenate strings with +: \"a\" + b + \"c\".",
+          "line": 5,
+          "column": 29,
+          "snippet": "while (gr.next()) rows.push(`${gr.number}`);",
+          "edits": [
+            {
+              "line": 5,
+              "column": 29,
+              "length": 14,
+              "text": "\"\" + gr.number",
+              "safe": true
+            }
+          ]
+        }
+      ],
+      "omitted": 0
+    },
+    "decision": "block",
+    "mode": "read",
+    "scriptHash": "dddba0ff2f7606c6cdb8b1c972471632ac6d1c232c99e5b533c3c3b6020c1fe4"
+  }
+}

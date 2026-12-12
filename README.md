@@ -158,7 +158,13 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 |---|---|
 | `-i, --instance <name>` | Instance to use |
 | `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request |
-| `--rollback` | Record data changes for rollback |
+| `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)) |
+| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history) |
+| `--no-rollback` | With `--write`: do not record the run for rollback |
+| `--rollback` | Record data changes for rollback (implied by `--write`) |
+| `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
+| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors) |
+| `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
 | `--raw` | Post the script as written (no wrapper) |
 | `--timeout <seconds>` | Default 110; accepted range 1–3600 |
 | `--allow-protected` | Required for protected instances |
@@ -177,7 +183,7 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 | 0 | ok |
 | 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1 |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
-| 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change |
+| 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
@@ -185,6 +191,28 @@ the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 Every failing exit prints one JSON document on stdout,
 `{"v":1,"command":…,"ok":false,"failure":…,"message":…,"hint":…}` (or the run result
 for exits 1 and 2), and one line on stderr.
+
+## Analyzer gate
+
+Every `run` is analysed before anything is sent (parsing, ES level, writes, side effects).
+A script that fails the gate exits 3 with `failure: "blocked"`, `ran: "no"`, the findings in
+`analysis` (blocks first) and a `next` sentence that says exactly what to do: fix the findings
+with `resolve: "fix"`, or show the script to the user and rerun with the flags it names. Syntax
+errors are never forceable. Warnings do not stop the run; they come back in `analysis`.
+
+- Writes (`insert`, `update`, `deleteRecord`, `setWorkflow(false)`, …) need
+  `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need
+  `--allow RULE` as well. On a protected instance those are refused.
+- `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
+  given; the output carries `rollbackContext` when the page exposes it. Rollback does **not**
+  undo outbound calls (REST/SOAP, e-mails sent), events and the work they trigger, flows and
+  other asynchronous work in other transactions, or schema side effects (tables, fields,
+  indexes).
+- `ai-4-snow check [file|-]` runs the same analysis offline, with no instance profile or
+  credentials: exit 0 for pass or warn, 3 for block, 64 for usage errors.
+- `run --dry-run` never contacts the instance and prints the target (host, scope, protected,
+  rollback), the mode (`read` / `write`), the verdict, the exact wrapped script and
+  `scriptHash` (SHA-256 of the decoded script; identical input, identical hash).
 
 ## Network: proxy, certificates
 

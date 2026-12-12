@@ -148,6 +148,8 @@ export interface ExecResult extends FailureDetail {
   /** Current update set and application after the run (wrapper meta marker). */
   capture?: CaptureContext;
   historyId?: string;
+  /** sys_rollback_context of a run with rollback recording, when the page links it (B-219). */
+  rollbackContext?: string;
 }
 
 export interface RunResult extends ExecResult {
@@ -303,6 +305,7 @@ async function postScript(
     ...(parsed.build ? { build: parsed.build } : {}),
     ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...(page.historyId ? { historyId: page.historyId } : {}),
+    ...(page.rollbackContext ? { rollbackContext: page.rollbackContext } : {}),
   };
 }
 

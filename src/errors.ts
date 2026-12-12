@@ -68,6 +68,16 @@ export class ProtectedError extends CliError {
   }
 }
 
+/**
+ * The analyzer refused the script before anything was sent (exit 3, SAN-10). `next` says
+ * whether to edit the script or to ask the user; `analysis` lists the findings.
+ */
+export class BlockedError extends CliError {
+  constructor(message: string, details: { instance: string; next: string; analysis: Record<string, unknown> }) {
+    super(message, EXIT.notSent, "blocked", undefined, { instance: details.instance, ran: "no", next: details.next, analysis: details.analysis });
+  }
+}
+
 /** The local knowledge base is missing or does not have what was asked. */
 export class KnowledgeError extends CliError {
   constructor(message: string, hint?: string) {
@@ -84,6 +94,9 @@ export interface ErrorEnvelope {
   hint?: string;
   instance?: string;
   needsUserConfirmation?: true;
+  ran?: "no";
+  next?: string;
+  analysis?: Record<string, unknown>;
 }
 
 /** Maps anything thrown to its envelope and exit code; unknown errors are internal (70). */

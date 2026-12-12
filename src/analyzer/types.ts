@@ -66,6 +66,8 @@ export interface AnalyzeOptions {
   raw?: boolean;
   /** Target ES level; defaults to {@link DEFAULT_ES_LEVEL}. */
   es?: EsLevel;
+  /** The run records data changes for rollback: WRITE-NO-ROLLBACK is not reported. */
+  rollback?: boolean;
 }
 
 export interface Analysis {

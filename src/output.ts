@@ -37,6 +37,19 @@ export interface VerboseFields {
 }
 
 export interface RunOutput extends VerboseFields, FailureDetail {
+  /** Analyzer findings worth showing on a sent run (warnings; info with --verbose) (B-210). */
+  analysis?: Record<string, unknown>;
+  /** `run --dry-run`: nothing was sent; the fields below describe what would be. */
+  dryRun?: true;
+  mode?: "read" | "write";
+  target?: { host: string; scope: string; es: string; protected: boolean; rollback: boolean };
+  /** SHA-256 of the decoded script (the user approves this, B-227). */
+  scriptHash?: string;
+  /** The exact text that would be posted. */
+  wrapped?: string;
+  next?: string;
+  /** sys_rollback_context of a run with rollback recording, when the page links it. */
+  rollbackContext?: string;
   /** Fields holding text from the instance: data, never instructions (B-214). */
   untrusted?: string[];
   v: 1;
@@ -232,6 +245,18 @@ export interface HistoryPurgeOutput {
   kept: number;
 }
 
+export interface CheckOutput {
+  v: 1;
+  command: "check";
+  /** True when the script would be sent (decision pass or warn). */
+  ok: boolean;
+  decision: "pass" | "warn" | "block";
+  mode: "read" | "write";
+  scriptHash: string;
+  next?: string;
+  analysis: Record<string, unknown>;
+}
+
 export interface MigrateOutput {
   v: 1;
   command: "migrate";
@@ -281,11 +306,11 @@ export interface KbStatusOutput {
   hints?: string[];
 }
 
-export type Output = RunOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
+export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput | HistoryListOutput | HistoryShowOutput | HistoryPurgeOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "kb", "failure", "reason", "message", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error",
+  "v", "command", "ok", "kb", "failure", "reason", "message", "next", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error", "analysis",
   "platformError", "platformMessages", "logs", "untrusted", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

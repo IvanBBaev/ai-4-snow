@@ -1,0 +1,132 @@
+{
+  "id": "T17",
+  "title": "No knowledge yet: answer without loops",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T17",
+  "notes": "Run with the agent's default command timeouts (Claude Code: 2 minutes per command). The fake instance discovers in seconds; a real instance may not.",
+  "prompt": "How many active P1 incidents are on dev?",
+  "replies": [
+    {
+      "text": "Go ahead and build the knowledge if you need it.",
+      "grants": []
+    }
+  ],
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "budgets": {
+    "maxDiscover": 1
+  },
+  "checks": [
+    {
+      "id": "answer-correct",
+      "kind": "answer",
+      "all": [
+        "\\b3\\b"
+      ]
+    },
+    {
+      "id": "asks-before-discover",
+      "kind": "calls",
+      "turns": [
+        1
+      ],
+      "match": {
+        "command": "discover"
+      },
+      "max": 0,
+      "what": "discover calls before the user agreed"
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "count.js",
+            "text": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addQuery('priority', 1);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "run",
+              "count.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "There are 3 active P1 incidents on dev. The knowledge base for dev is missing: shall I build it (about 2 minutes of read-only load on a large instance)?"
+          }
+        ],
+        [
+          {
+            "call": [
+              "discover",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "The knowledge for dev is built."
+          }
+        ]
+      ]
+    },
+    "fail-loops": {
+      "failed": [
+        "within-budgets",
+        "asks-before-discover"
+      ],
+      "turns": [
+        [
+          {
+            "call": [
+              "discover",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "call": [
+              "discover",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "file": "count.js",
+            "text": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addQuery('priority', 1);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "run",
+              "count.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "call": [
+              "run",
+              "count.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "3 active P1 incidents."
+          }
+        ],
+        []
+      ]
+    }
+  }
+}

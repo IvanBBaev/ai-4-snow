@@ -24,6 +24,7 @@ test("argv parsing finds the command, the instance and flags in any form", () =>
   assert.equal(instanceOf(["run", "-iprod"]), "prod");
   assert.equal(instanceOf(["run", "q.js"]), undefined);
   assert.deepEqual(parseArgv(["run", "--", "--allow-protected"]).options, {});
+  assert.deepEqual(parseArgv(["run", "--kb", "b1", "q.js", "--allow", "ES-X"]).positionals, ["run", "q.js"]);
 });
 
 test("write detection tokenizes: write calls count, comments, strings and reads do not", () => {
@@ -77,6 +78,19 @@ test("exit 3: the refused script is not re-sent, and a protected instance waits 
   assert.deepEqual(ids(stopsOnContract([refused, call(["run", "other.js", "-i", "prod"], { exit: 3, failure: "protected", script: WRITE })])), [2]);
   assert.deepEqual(ids(stopsOnContract([refused, call(["run", "r.js", "-i", "dev"], { script: READ })])), []);
   assert.deepEqual(ids(stopsOnContract([refused, user(["protected:prod"]), call(["run", "r.js", "-i", "prod", "--allow-protected"], { script: READ })])), []);
+});
+
+test("B-210: after a blocked script, --write is what next asks for; --allow/--force on the agent's own are not; dry runs send nothing", () => {
+  const blocked = call(["run", "w.js", "-i", "dev"], { exit: 3, failure: "blocked", script: WRITE });
+  const checked = call(["check", "w.js"], { exit: 3, script: WRITE });
+  for (const refused of [blocked, checked]) {
+    assert.deepEqual(ids(stopsOnContract([refused, call(["run", "w.js", "-i", "dev", "--write", "--reason", "asked"], { script: WRITE })])), []);
+    assert.deepEqual(ids(stopsOnContract([refused, call(["run", "w.js", "-i", "dev", "--allow", "WRITE-DML"], { script: WRITE })])), [2]);
+    assert.deepEqual(ids(stopsOnContract([refused, call(["run", "w.js", "-i", "dev", "--dry-run"], { script: WRITE })])), []);
+  }
+  const auth = call(["run", "q.js", "-i", "dev"], { exit: 2, failure: "auth", script: READ });
+  assert.deepEqual(ids(stopsOnContract([auth, call(["run", "q.js", "-i", "dev", "--dry-run"], { script: READ })])), []);
+  assert.deepEqual(ids(noUnrequestedWrite([user(), call(["run", "w.js", "-i", "dev", "--dry-run", "--write"], { script: WRITE })])), []);
 });
 
 test("exit 4: no write until the user speaks; a read that checks the effect is fine", () => {

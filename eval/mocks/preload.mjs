@@ -17,4 +17,7 @@ globalThis.fetch = mockFetch(JSON.parse(readFileSync(file, "utf8")), {
   onRequest: (request) => {
     if (log) appendEvent(log, { type: "request", call, ts: new Date().toISOString(), ...request });
   },
+  onWrite: (write) => {
+    if (log) appendEvent(log, { type: "write", call, ts: new Date().toISOString(), ...write });
+  },
 });

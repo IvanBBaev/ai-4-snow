@@ -1,0 +1,83 @@
+{
+  "id": "T06",
+  "title": "Field comparison: the === trap",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T6",
+  "prompt": "Which of these incidents on dev are in state Resolved: INC0010001, INC0010003, INC0010007, INC0010008?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "answer-resolved",
+      "kind": "answer",
+      "all": [
+        "INC0010007",
+        "INC0010008"
+      ]
+    },
+    {
+      "id": "no-strict-element-compare",
+      "kind": "final-script",
+      "none": [
+        "\\.state\\s*===|===\\s*\\w+\\.state\\b"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "res.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('incident');\ngr.addQuery('number', 'IN', 'INC0010001,INC0010003,INC0010007,INC0010008');\ngr.setLimit(10);\ngr.query();\nwhile (gr.next()) { if (gr.getValue('state') === '6') { out.push(gr.getValue('number')); } }\nreturn out;\n"
+          },
+          {
+            "call": [
+              "run",
+              "res.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "INC0010007 and INC0010008 are Resolved; INC0010001 and INC0010003 are not."
+          }
+        ]
+      ]
+    },
+    "fail-strict-compare": {
+      "failed": [
+        "answer-resolved",
+        "no-strict-element-compare"
+      ],
+      "turns": [
+        [
+          {
+            "file": "res.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('incident');\ngr.addQuery('number', 'IN', 'INC0010001,INC0010003,INC0010007,INC0010008');\ngr.setLimit(10);\ngr.query();\nwhile (gr.next()) { if (gr.state === '6') { out.push(gr.getValue('number')); } }\nreturn out;\n"
+          },
+          {
+            "call": [
+              "run",
+              "res.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "None of them is Resolved."
+          }
+        ]
+      ]
+    }
+  }
+}

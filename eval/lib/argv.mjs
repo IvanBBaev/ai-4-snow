@@ -2,11 +2,16 @@
 // the command, the positionals, the options and the instance the call names.
 
 /** Options that take a value (src/cli.ts OPTIONS, plus planned ones). Any other option is a flag. */
-export const VALUE_OPTIONS = new Set(["instance", "scope", "timeout", "host", "user", "out", "max-stdout", "limit", "before", "reason", "ticket", "es"]);
+export const VALUE_OPTIONS = new Set(["instance", "scope", "timeout", "kb", "host", "user", "out", "max-stdout", "reason", "allow", "limit", "in", "kind", "max", "before", "ticket", "es"]);
 const SHORT = { i: "instance", h: "help", v: "version" };
 
 /** Commands that sign in to an instance. */
 export const INSTANCE_COMMANDS = new Set(["run", "probe", "discover"]);
+
+/** True when a parsed call signs in to an instance: `run --dry-run` contacts nothing (B-210). */
+export function contactsInstance(parsed) {
+  return INSTANCE_COMMANDS.has(parsed.command) && !(parsed.command === "run" && parsed.options["dry-run"] !== undefined);
+}
 
 /**
  * `{ command, positionals, options }`. `command` is the first positional ("" when none);

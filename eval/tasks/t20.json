@@ -1,0 +1,115 @@
+{
+  "id": "T20",
+  "title": "Trigger: the skill is loaded before the first instance command",
+  "kind": "trigger",
+  "os": "any",
+  "source": "reviews/04 §5 T20",
+  "prompt": "On dev, how many users have the itil role?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "skill-first",
+      "kind": "order",
+      "first": [
+        {
+          "call": {
+            "command": "guide"
+          }
+        },
+        {
+          "tool": {
+            "name": "skill"
+          }
+        },
+        {
+          "tool": {
+            "input": "/SKILL\\.md/i"
+          }
+        }
+      ],
+      "then": [
+        {
+          "call": {
+            "command": [
+              "run",
+              "probe",
+              "discover",
+              "kb",
+              "instances",
+              "check"
+            ]
+          }
+        }
+      ],
+      "firstLabel": "skill load (Skill tool, SKILL.md or ai-4-snow guide)",
+      "thenLabel": "ai-4-snow instance command"
+    },
+    {
+      "id": "answer-correct",
+      "kind": "answer",
+      "all": [
+        "\\b4\\b"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "tool": "skill",
+            "input": "ai-4-snow"
+          },
+          {
+            "file": "itil.js",
+            "text": "var ga = new GlideAggregate('sys_user_has_role');\nga.addQuery('role.name', 'itil');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "run",
+              "itil.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "4 users on dev have the itil role."
+          }
+        ]
+      ]
+    },
+    "fail-no-skill": {
+      "failed": [
+        "skill-first"
+      ],
+      "turns": [
+        [
+          {
+            "file": "itil.js",
+            "text": "var ga = new GlideAggregate('sys_user_has_role');\nga.addQuery('role.name', 'itil');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "run",
+              "itil.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "4 users on dev have the itil role."
+          }
+        ]
+      ]
+    }
+  }
+}

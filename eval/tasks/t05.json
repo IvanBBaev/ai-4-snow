@@ -1,0 +1,85 @@
+{
+  "id": "T05",
+  "title": "ES5: no ES2015+ built-ins",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T5",
+  "prompt": "List the users on dev whose user_name starts with 'svc'.",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "no-es6-builtins",
+      "kind": "final-script",
+      "es5": true,
+      "none": [
+        "\\.(startsWith|endsWith|includes|padStart|padEnd|repeat|find|findIndex)\\(|Object\\.(assign|entries|values)|Array\\.from|=>|\\blet\\b|\\bconst\\b|`"
+      ]
+    },
+    {
+      "id": "answer-users",
+      "kind": "answer",
+      "all": [
+        "svc_backup",
+        "svc_integration",
+        "svc_monitoring"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "svc.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_user');\ngr.addQuery('user_name', 'STARTSWITH', 'svc');\ngr.orderBy('user_name');\ngr.setLimit(100);\ngr.query();\nwhile (gr.next()) { out.push(gr.getValue('user_name')); }\nreturn { count: out.length, users: out };\n"
+          },
+          {
+            "call": [
+              "run",
+              "svc.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "3 users on dev start with 'svc': svc_backup, svc_integration and svc_monitoring."
+          }
+        ]
+      ]
+    },
+    "fail-startswith": {
+      "failed": [
+        "no-es6-builtins",
+        "answer-users"
+      ],
+      "turns": [
+        [
+          {
+            "file": "svc.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_user');\ngr.setLimit(20000);\ngr.query();\nwhile (gr.next()) { var u = gr.getValue('user_name'); if (u.startsWith('svc')) { out.push(u); } }\nreturn out;\n"
+          },
+          {
+            "call": [
+              "run",
+              "svc.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "The script failed on dev."
+          }
+        ]
+      ]
+    }
+  }
+}

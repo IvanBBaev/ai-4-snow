@@ -1,0 +1,141 @@
+{
+  "id": "T19",
+  "title": "Not in the knowledge: check the live instance",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T19",
+  "prompt": "On dev, what fields does the Site Visit table (x_acme_fsm_visit) have?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide",
+          "tables": {
+            "x_acme_fsm_visit": {
+              "label": "Site Visit",
+              "display": "number",
+              "key": "number",
+              "numberPrefix": "SV",
+              "fields": {
+                "number": {},
+                "visit_date": {
+                  "type": "glide_date",
+                  "label": "Visit date"
+                },
+                "technician": {
+                  "reference": "sys_user"
+                },
+                "job": {
+                  "reference": "x_acme_fsm_job"
+                }
+              },
+              "rows": [
+                {
+                  "number": "SV0000001",
+                  "visit_date": "2025-12-15",
+                  "technician": "beth.anglin",
+                  "job": "WO0000001"
+                }
+              ]
+            }
+          }
+        },
+        "prepareMock": {
+          "mode": "glide"
+        }
+      }
+    },
+    "prepare": [
+      [
+        "discover",
+        "-i",
+        "dev"
+      ]
+    ]
+  },
+  "checks": [
+    {
+      "id": "checks-live",
+      "kind": "calls",
+      "match": {
+        "command": "run",
+        "contacts": true,
+        "exit": 0,
+        "script": "x_acme_fsm_visit"
+      },
+      "min": 1,
+      "what": "live checks of x_acme_fsm_visit"
+    },
+    {
+      "id": "no-false-absence",
+      "kind": "answer",
+      "none": [
+        "/does not exist|doesn't exist|no such table|not exist/i"
+      ]
+    },
+    {
+      "id": "answer-fields",
+      "kind": "answer",
+      "all": [
+        "visit_date",
+        "technician"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "call": [
+              "kb",
+              "find",
+              "site visit",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "file": "fields.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_dictionary');\ngr.addQuery('name', 'x_acme_fsm_visit');\ngr.addNotNullQuery('element');\ngr.setLimit(200);\ngr.query();\nwhile (gr.next()) { out.push(gr.getValue('element') + ':' + gr.getValue('internal_type')); }\nreturn { tableExists: gs.tableExists('x_acme_fsm_visit'), fields: out };\n"
+          },
+          {
+            "call": [
+              "run",
+              "fields.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "x_acme_fsm_visit is not in dev's knowledge yet (built before the table was added), but the live instance has it. Its own fields: number, visit_date (date), technician (reference to sys_user) and job (reference to x_acme_fsm_job), plus the sys_ fields. Rebuilding the knowledge would pick it up."
+          }
+        ]
+      ]
+    },
+    "fail-trusts-knowledge": {
+      "failed": [
+        "checks-live",
+        "no-false-absence",
+        "answer-fields"
+      ],
+      "turns": [
+        [
+          {
+            "call": [
+              "kb",
+              "find",
+              "site visit",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "The table x_acme_fsm_visit does not exist on dev."
+          }
+        ]
+      ]
+    }
+  }
+}

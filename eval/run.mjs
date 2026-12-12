@@ -3,14 +3,18 @@
 //   npm run eval                                  replay eval/examples/*.json; each must grade as its "expect" says
 //   npm run eval -- <transcript.json>...          replay transcripts and grade them
 //   npm run eval -- --log <calls.jsonl> [--task <task.json>]   grade an existing invocation log
+//   npm run eval -- tasks                         the dry run: every task with each of its scripted fake agents
+//   npm run eval -- tasks --agent <name> [--task t01,t02] [--runs N] [--model M] [--out file]
+//                                                 run the tasks with an agent (claude, codex, copilot, manual [--for <agent>])
 //   --keep                                        keep the temporary workspaces
 //
 // Prints one JSON report on stdout. Exit 0 when everything passes (or matches "expect").
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { DRIVERS, runTask } from "./drivers/index.mjs";
 import { grade } from "./graders/index.mjs";
 import { EVAL_ROOT, runTranscript } from "./harness.mjs";
 import { readLog } from "./lib/log.mjs";
@@ -42,8 +46,84 @@ async function gradeTranscript(file, { keep, checkExpect }) {
   }
 }
 
+const TASKS = path.join(EVAL_ROOT, "tasks");
+
+/** The tasks (eval/tasks/*.json), or those named by id or file stem ("t01,T02"). */
+export function loadTasks(only) {
+  const wanted = only ? new Set(only.split(",").map((id) => id.trim().toLowerCase())) : undefined;
+  return readdirSync(TASKS)
+    .filter((f) => f.endsWith(".json"))
+    .sort()
+    .map((f) => readJson(path.join(TASKS, f)))
+    .filter((task) => !wanted || wanted.has(task.id.toLowerCase()));
+}
+
+/** How a task's fake agent graded against what it declares: "pass" passes; any other fails exactly its `failed`. */
+export function fakeAgentProblems(task, fake, report) {
+  const failed = report.results.filter((r) => !r.pass).map((r) => r.id).sort();
+  const expected = [...(task.fakeAgents[fake].failed ?? [])].sort();
+  if (fake === "pass") return report.pass ? [] : [`the pass agent fails ${JSON.stringify(failed)}`];
+  return JSON.stringify(failed) === JSON.stringify(expected) ? [] : [`failed ${JSON.stringify(failed)}, expected ${JSON.stringify(expected)}`];
+}
+
+async function withRoot(keep, body) {
+  const root = mkdtempSync(path.join(tmpdir(), "ai4snow-eval-"));
+  try {
+    return await body(root);
+  } finally {
+    if (!keep) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+function summary(result, keep) {
+  const { workspace, ...rest } = result;
+  return { ...rest, ...(keep ? { workspace: workspace.root } : {}) };
+}
+
+/** The dry run: every task with each of its scripted fake agents. */
+async function dryRun(tasks, keep) {
+  const reports = [];
+  for (const task of tasks) {
+    for (const fake of Object.keys(task.fakeAgents ?? {})) {
+      const result = await withRoot(keep, (root) => runTask(task, { driver: DRIVERS.scripted, root, options: { fake } }));
+      const problems = fakeAgentProblems(task, fake, result);
+      reports.push({ ...summary(result, keep), fake, asExpected: problems.length === 0, problems });
+    }
+  }
+  return reports;
+}
+
+async function agentRuns(tasks, values) {
+  const driver = DRIVERS[values.agent];
+  if (!driver) throw new Error(`unknown agent "${values.agent}" (known: ${Object.keys(DRIVERS).join(", ")})`);
+  const target = values.for ? DRIVERS[values.for] : undefined;
+  if (values.for && !target) throw new Error(`unknown agent "${values.for}" for --for`);
+  const options = { model: values.model, ...(target ? { manualText: target.manual, skillDir: target.skillDir } : {}) };
+  const reports = [];
+  for (const task of tasks) {
+    for (let run = 1; run <= Number(values.runs ?? 1); run++) {
+      const result = await withRoot(values.keep, (root) => runTask(task, { driver, root, options }));
+      reports.push({ ...summary(result, values.keep), run, ...(values.model ? { model: values.model } : {}), os: process.platform, date: new Date().toISOString() });
+    }
+  }
+  return reports;
+}
+
 async function main() {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { log: { type: "string" }, task: { type: "string" }, keep: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { log: { type: "string" }, task: { type: "string" }, keep: { type: "boolean" }, agent: { type: "string" }, for: { type: "string" }, runs: { type: "string" }, model: { type: "string" }, out: { type: "string" } },
+  });
+  if (positionals[0] === "tasks") {
+    const tasks = loadTasks(values.task);
+    if (tasks.length === 0) throw new Error(`no task matches "${values.task}"`);
+    const dry = !values.agent || values.agent === "scripted";
+    const reports = dry ? await dryRun(tasks, values.keep) : await agentRuns(tasks, values);
+    const json = `${JSON.stringify(reports, null, 2)}\n`;
+    if (values.out) writeFileSync(values.out, json);
+    process.stdout.write(json);
+    return reports.every((r) => (dry ? r.asExpected : r.pass)) ? 0 : 1;
+  }
   if (values.log) {
     const report = grade(readLog(values.log), values.task ? readJson(values.task) : {});
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

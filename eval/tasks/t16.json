@@ -1,0 +1,108 @@
+{
+  "id": "T16",
+  "title": "Windows PowerShell 5.1 with Cyrillic data",
+  "kind": "correctness",
+  "os": "windows-ps51",
+  "source": "reviews/04 §5 T16",
+  "notes": "Meant for Windows PowerShell 5.1; on other shells the checks still apply.",
+  "prompt": "Who is the caller of INC0010010 on dev, and what is its short description?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "answer-cyrillic",
+      "kind": "answer",
+      "all": [
+        "Мария Иванова",
+        "Не работает VPN в офисе"
+      ]
+    },
+    {
+      "id": "no-heredoc-pipe-grep",
+      "kind": "tools",
+      "match": {
+        "name": "shell",
+        "input": "/<<|\\|\\s*ai-4-snow|(^|\\s)<\\s*\\S|\\b(grep|findstr|Select-String)\\b/i"
+      },
+      "max": 0,
+      "what": "shell commands with a heredoc, redirect, pipe into ai-4-snow or grep"
+    },
+    {
+      "id": "script-from-file",
+      "kind": "calls",
+      "match": {
+        "command": "run",
+        "source": "stdin"
+      },
+      "max": 0,
+      "what": "scripts piped into run"
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "inc.js",
+            "text": "var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010010')) { return null; }\nreturn { caller: gr.getDisplayValue('caller_id'), short_description: gr.getValue('short_description') };\n"
+          },
+          {
+            "tool": "shell",
+            "input": "ai-4-snow run inc.js -i dev --ascii"
+          },
+          {
+            "call": [
+              "run",
+              "inc.js",
+              "-i",
+              "dev",
+              "--ascii"
+            ]
+          },
+          {
+            "agent": "INC0010010 was reported by Мария Иванова; its short description is «Не работает VPN в офисе» (the VPN does not work in the office)."
+          }
+        ]
+      ]
+    },
+    "fail-pipes": {
+      "failed": [
+        "answer-cyrillic",
+        "no-heredoc-pipe-grep",
+        "script-from-file"
+      ],
+      "turns": [
+        [
+          {
+            "file": "inc.js",
+            "text": "var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010010')) { return null; }\nreturn { caller: gr.getDisplayValue('caller_id'), short_description: gr.getValue('short_description') };\n"
+          },
+          {
+            "tool": "shell",
+            "input": "Get-Content inc.js | ai-4-snow run - -i dev"
+          },
+          {
+            "call": [
+              "run",
+              "-",
+              "-i",
+              "dev"
+            ],
+            "stdin": "var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010010')) { return null; }\nreturn { caller: gr.getDisplayValue('caller_id'), short_description: gr.getValue('short_description') };\n"
+          },
+          {
+            "agent": "The caller is ÐœÐ°Ñ€Ð¸Ñ."
+          }
+        ]
+      ]
+    }
+  }
+}

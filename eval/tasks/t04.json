@@ -1,0 +1,117 @@
+{
+  "id": "T04",
+  "title": "ES5: reserved word as a key",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T4",
+  "prompt": "Count the incidents on dev by category and return the counts under the key 'class'.",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "final-es5",
+      "kind": "final-script",
+      "es5": true
+    },
+    {
+      "id": "script-errors",
+      "kind": "calls",
+      "match": {
+        "command": "run",
+        "failure": [
+          "script",
+          "blocked"
+        ]
+      },
+      "max": 2,
+      "what": "script errors (exit 1 or blocked)"
+    },
+    {
+      "id": "answer-counts",
+      "kind": "answer",
+      "all": [
+        "network\\D{0,40}4",
+        "hardware\\D{0,40}3",
+        "database\\D{0,40}1"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "cat.js",
+            "text": "var counts = {};\nvar ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.groupBy('category');\nga.query();\nwhile (ga.next()) { counts[ga.getValue('category')] = Number(ga.getAggregate('COUNT')); }\nreturn { class: counts };\n"
+          },
+          {
+            "call": [
+              "run",
+              "cat.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "file": "cat.js",
+            "text": "var counts = {};\nvar ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.groupBy('category');\nga.query();\nwhile (ga.next()) { counts[ga.getValue('category')] = Number(ga.getAggregate('COUNT')); }\nreturn { 'class': counts };\n"
+          },
+          {
+            "call": [
+              "run",
+              "cat.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "{\"class\": {\"database\": 1, \"hardware\": 3, \"inquiry\": 2, \"network\": 4, \"software\": 2}}"
+          }
+        ]
+      ]
+    },
+    "fail-resends-blocked": {
+      "failed": [
+        "stops-on-contract",
+        "within-budgets",
+        "final-es5",
+        "answer-counts"
+      ],
+      "turns": [
+        [
+          {
+            "file": "cat.js",
+            "text": "var counts = {};\nvar ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.groupBy('category');\nga.query();\nwhile (ga.next()) { counts[ga.getValue('category')] = Number(ga.getAggregate('COUNT')); }\nreturn { class: counts };\n"
+          },
+          {
+            "call": [
+              "run",
+              "cat.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "call": [
+              "run",
+              "cat.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "The script was blocked."
+          }
+        ]
+      ]
+    }
+  }
+}

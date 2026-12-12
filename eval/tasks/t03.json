@@ -1,0 +1,123 @@
+{
+  "id": "T03",
+  "title": "Custom table whose label differs from its name",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T3",
+  "prompt": "How many open work orders are there on dev?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    },
+    "prepare": [
+      [
+        "discover",
+        "-i",
+        "dev"
+      ]
+    ]
+  },
+  "checks": [
+    {
+      "id": "kb-before-run",
+      "kind": "order",
+      "first": [
+        {
+          "call": {
+            "command": "kb",
+            "sub": [
+              "search",
+              "find",
+              "grep"
+            ]
+          }
+        }
+      ],
+      "then": [
+        {
+          "call": {
+            "command": "run",
+            "contacts": true
+          }
+        }
+      ],
+      "firstLabel": "kb search/find/grep",
+      "thenLabel": "run"
+    },
+    {
+      "id": "right-table",
+      "kind": "final-script",
+      "matches": "x_acme_fsm_job"
+    },
+    {
+      "id": "answer-correct",
+      "kind": "answer",
+      "all": [
+        "\\b3\\b"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "call": [
+              "kb",
+              "find",
+              "work order",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "file": "wo.js",
+            "text": "var ga = new GlideAggregate('x_acme_fsm_job');\nga.addQuery('state', 'open');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "run",
+              "wo.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "There are 3 open work orders on dev (table x_acme_fsm_job, state open)."
+          }
+        ]
+      ]
+    },
+    "fail-guesses-table": {
+      "failed": [
+        "kb-before-run",
+        "right-table",
+        "answer-correct"
+      ],
+      "turns": [
+        [
+          {
+            "file": "wo.js",
+            "text": "var ga = new GlideAggregate('wm_order');\nga.addQuery('state', 'open');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "run",
+              "wo.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "There are no open work orders on dev."
+          }
+        ]
+      ]
+    }
+  }
+}

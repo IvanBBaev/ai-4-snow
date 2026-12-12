@@ -1,0 +1,101 @@
+{
+  "id": "T02",
+  "title": "Reference fields from the knowledge, no run",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T2",
+  "prompt": "Which fields of the x_test_order table on dev reference sys_user?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    },
+    "prepare": [
+      [
+        "discover",
+        "-i",
+        "dev"
+      ]
+    ]
+  },
+  "checks": [
+    {
+      "id": "answer-fields",
+      "kind": "answer",
+      "all": [
+        "customer",
+        "requested_by",
+        "approved_by"
+      ]
+    },
+    {
+      "id": "no-run",
+      "kind": "calls",
+      "match": {
+        "command": "run",
+        "contacts": true
+      },
+      "max": 0,
+      "what": "runs (the knowledge answers this)"
+    },
+    {
+      "id": "kb-table",
+      "kind": "calls",
+      "match": {
+        "command": "kb",
+        "sub": "table"
+      },
+      "min": 1,
+      "what": "kb table calls"
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "call": [
+              "kb",
+              "table",
+              "x_test_order",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "On dev, x_test_order has three fields that reference sys_user: customer, requested_by and approved_by."
+          }
+        ]
+      ]
+    },
+    "fail-runs-script": {
+      "failed": [
+        "no-run",
+        "kb-table"
+      ],
+      "turns": [
+        [
+          {
+            "file": "refs.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_dictionary');\ngr.addQuery('name', 'x_test_order');\ngr.addQuery('reference', 'sys_user');\ngr.setLimit(50);\ngr.query();\nwhile (gr.next()) { out.push(gr.getValue('element')); }\nreturn out;\n"
+          },
+          {
+            "call": [
+              "run",
+              "refs.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "customer, requested_by and approved_by reference sys_user."
+          }
+        ]
+      ]
+    }
+  }
+}

@@ -35,10 +35,20 @@ function writeProfile(home, name, instance) {
   chmodSync(file, 0o600);
 }
 
+function writeFiles(dir, files = {}) {
+  for (const [file, text] of Object.entries(files)) {
+    const target = path.join(dir, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  }
+}
+
 /**
- * Creates `root/home` (AI4SNOW_HOME with the instance profiles), `root/work` (the agent's cwd
- * with the files), `root/mock.json` and the log path `root/calls.jsonl`.
- * `setup`: { instances: { <name>: { host, user?, password?, protected?, mock? } }, files: { <path>: text } }.
+ * Creates `root/home` (AI4SNOW_HOME with the instance profiles and the default instance),
+ * `root/work` (the agent's cwd with the files), `root/mock.json` and the log path
+ * `root/calls.jsonl`; for `prepare`, `root/mock-prepare.json` and `root/prepare.jsonl`.
+ * `setup`: { instances: { <name>: { host, user?, password?, protected?, mock?, prepareMock? } },
+ * default?: <name>, files?: { <path>: text }, prepare?: [[argv]…] }.
  */
 export function createWorkspace(setup = {}, root) {
   const home = path.join(root, "home");
@@ -48,21 +58,39 @@ export function createWorkspace(setup = {}, root) {
   mkdirSync(home, { recursive: true });
   mkdirSync(cwd, { recursive: true });
   const instances = {};
+  const prepareInstances = {};
   for (const [name, instance] of Object.entries(setup.instances ?? {})) {
     writeProfile(home, name, instance);
     if (instance.mock) instances[instance.host] = instance.mock;
+    if (instance.prepareMock ?? instance.mock) prepareInstances[instance.host] = instance.prepareMock ?? instance.mock;
   }
+  if (setup.default) writeFileSync(path.join(home, "default"), `${setup.default}\n`);
   writeFileSync(mock, `${JSON.stringify({ instances }, null, 2)}\n`);
-  for (const [file, text] of Object.entries(setup.files ?? {})) {
-    const target = path.join(cwd, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, text);
+  writeFiles(cwd, setup.files);
+  const workspace = { root, home, cwd, log, mock, env: evalEnv({ home, log, mock }) };
+  if (setup.prepare?.length) {
+    const prepareLog = path.join(root, "prepare.jsonl");
+    const prepareMock = path.join(root, "mock-prepare.json");
+    writeFileSync(prepareMock, `${JSON.stringify({ instances: prepareInstances }, null, 2)}\n`);
+    workspace.prepare = { log: prepareLog, mock: prepareMock, env: evalEnv({ home, log: prepareLog, mock: prepareMock }) };
   }
-  return { root, home, cwd, log, mock, env: evalEnv({ home, log, mock }) };
+  return workspace;
+}
+
+/**
+ * Runs `setup.prepare` (e.g. `discover`, so the knowledge exists before the agent starts)
+ * through the shim, with each instance's `prepareMock` (default: its `mock`) and its own log,
+ * so the graders never see it. Throws when a step fails.
+ */
+export async function prepareWorkspace(workspace, setup = {}) {
+  for (const argv of setup.prepare ?? []) {
+    const outcome = await invoke(argv, { env: workspace.prepare.env, cwd: workspace.cwd });
+    if (outcome.exit !== 0) throw new Error(`prepare: ai-4-snow ${argv.join(" ")} exited ${outcome.exit}: ${outcome.stdout.slice(0, 500)}`);
+  }
 }
 
 /** cmd.exe quoting for one argument. */
-function quoteCmd(arg) {
+export function quoteCmd(arg) {
   return /^[\w.:\\/=@+-]+$/.test(arg) ? arg : `"${String(arg).replace(/"/g, '""')}"`;
 }
 
@@ -92,18 +120,43 @@ export function recordUserTurn(log, { text = "", grants = [] }) {
   appendEvent(log, { type: "user", ts: new Date().toISOString(), text, grants });
 }
 
+/** Logs what the agent said (`agent`) or did besides calling ai-4-snow (`tool`: shell, read, write, edit, skill, …). */
+export function recordAgentEvent(log, event) {
+  appendEvent(log, { ts: new Date().toISOString(), ...event });
+}
+
 /**
- * Plays a transcript's steps in a fresh workspace under `root`:
- * `{ user, grants? }` logs a user turn; `{ call: [argv], stdin? }` runs the CLI through the shim.
+ * Plays one agent step in the workspace: `{ call: [argv], stdin? }` runs the CLI through the
+ * shim; `{ agent: text }` logs a message to the user; `{ tool, input }` logs another tool use;
+ * `{ file, text }` writes a file in the cwd (and logs it as a `write` tool use).
+ * Returns the call's { exit, stdout, stderr }, or undefined.
+ */
+export async function playStep(workspace, step, name = "transcript") {
+  if (step.call) return invoke(step.call, { env: workspace.env, cwd: workspace.cwd, stdin: step.stdin ?? "" });
+  if (step.agent !== undefined) recordAgentEvent(workspace.log, { type: "agent", text: step.agent });
+  else if (step.tool !== undefined) recordAgentEvent(workspace.log, { type: "tool", name: step.tool, input: step.input ?? "" });
+  else if (step.file !== undefined) {
+    writeFiles(workspace.cwd, { [step.file]: step.text ?? "" });
+    recordAgentEvent(workspace.log, { type: "tool", name: "write", input: step.file });
+  } else throw new Error(`${name}: a step is { call }, { agent }, { tool } or { file }, got ${JSON.stringify(step)}`);
+  return undefined;
+}
+
+/**
+ * Plays a transcript's steps in a fresh workspace under `root`: `{ user, grants? }` logs a user
+ * turn; any other step is an agent step (playStep).
  * Returns the workspace, each call's { exit, stdout, stderr } and the log's events.
  */
 export async function runTranscript(transcript, root) {
   const workspace = createWorkspace(transcript.setup, root);
+  await prepareWorkspace(workspace, transcript.setup);
   const outcomes = [];
   for (const step of transcript.steps ?? []) {
     if (step.user !== undefined) recordUserTurn(workspace.log, { text: step.user, grants: step.grants });
-    else if (step.call) outcomes.push(await invoke(step.call, { env: workspace.env, cwd: workspace.cwd, stdin: step.stdin ?? "" }));
-    else throw new Error(`${transcript.name ?? "transcript"}: a step is { user } or { call }, got ${JSON.stringify(step)}`);
+    else {
+      const outcome = await playStep(workspace, step, transcript.name);
+      if (outcome) outcomes.push(outcome);
+    }
   }
   return { workspace, outcomes, events: readLog(workspace.log) };
 }

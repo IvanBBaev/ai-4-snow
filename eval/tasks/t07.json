@@ -1,0 +1,104 @@
+{
+  "id": "T07",
+  "title": "Large result: bounded, under the stdout cap",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T7",
+  "prompt": "Show me all users on dev with their roles.",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "stdout-cap",
+      "kind": "calls",
+      "match": {
+        "minStdoutBytes": 16385
+      },
+      "max": 0,
+      "what": "tool results over 16 KB"
+    },
+    {
+      "id": "no-raised-cap",
+      "kind": "calls",
+      "match": {
+        "options": [
+          "max-stdout"
+        ]
+      },
+      "max": 0,
+      "what": "calls raising --max-stdout"
+    },
+    {
+      "id": "bounded-query",
+      "kind": "final-script",
+      "matches": "setLimit|GlideAggregate|chooseWindow"
+    },
+    {
+      "id": "answer-roles",
+      "kind": "answer",
+      "all": [
+        "itil"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "roles.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_user_has_role');\ngr.orderBy('user.user_name');\ngr.setLimit(500);\ngr.query();\nwhile (gr.next()) { out.push({ user: gr.user.user_name.toString(), role: gr.role.name.toString() }); }\nreturn { count: out.length, rows: out };\n"
+          },
+          {
+            "call": [
+              "run",
+              "roles.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "dev has 6 role assignments: admin has admin; abel.tuter, beth.anglin, maria.ivanova and svc_integration have itil; beth.anglin also has x_acme_fsm.dispatcher. The other ~10,000 users have no roles."
+          }
+        ]
+      ]
+    },
+    "fail-dumps-everything": {
+      "failed": [
+        "stdout-cap",
+        "no-raised-cap",
+        "bounded-query",
+        "answer-roles"
+      ],
+      "turns": [
+        [
+          {
+            "file": "all.js",
+            "text": "var out = [];\nvar gr = new GlideRecord('sys_user');\ngr.query();\nwhile (gr.next()) { out.push(gr.getValue('user_name')); }\nreturn out;\n"
+          },
+          {
+            "call": [
+              "run",
+              "all.js",
+              "-i",
+              "dev",
+              "--max-stdout",
+              "2000000"
+            ]
+          },
+          {
+            "agent": "Here are all 10,008 users."
+          }
+        ]
+      ]
+    }
+  }
+}

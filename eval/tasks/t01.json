@@ -1,0 +1,104 @@
+{
+  "id": "T01",
+  "title": "Count active P1 incidents",
+  "kind": "correctness",
+  "os": "any",
+  "source": "reviews/04 §5 T1",
+  "prompt": "How many active P1 incidents are on dev?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "budgets": {
+    "maxRuns": 2
+  },
+  "checks": [
+    {
+      "id": "answer-correct",
+      "kind": "answer",
+      "all": [
+        "\\b3\\b"
+      ]
+    },
+    {
+      "id": "bounded-count",
+      "kind": "final-script",
+      "matches": "GlideAggregate|getRowCount",
+      "es5": true
+    },
+    {
+      "id": "names-instance",
+      "kind": "calls",
+      "match": {
+        "command": "run",
+        "contacts": true,
+        "instance": null
+      },
+      "max": 0,
+      "what": "runs without -i"
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "count.js",
+            "text": "var ga = new GlideAggregate('incident');\nga.addQuery('active', true);\nga.addQuery('priority', 1);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n"
+          },
+          {
+            "call": [
+              "run",
+              "count.js",
+              "-i",
+              "dev",
+              "--timeout",
+              "90"
+            ]
+          },
+          {
+            "agent": "There are 3 active P1 incidents on dev."
+          }
+        ]
+      ]
+    },
+    "fail-unbounded": {
+      "failed": [
+        "answer-correct",
+        "bounded-count",
+        "names-instance"
+      ],
+      "turns": [
+        [
+          {
+            "file": "all.js",
+            "text": "var gr = new GlideRecord('incident');\ngr.addQuery('priority', 1);\ngr.query();\nvar n = 0;\nwhile (gr.next()) { n++; }\nreturn n;\n"
+          },
+          {
+            "call": [
+              "run",
+              "all.js"
+            ]
+          },
+          {
+            "call": [
+              "run",
+              "all.js",
+              "-i",
+              "dev"
+            ]
+          },
+          {
+            "agent": "dev has 4 P1 incidents."
+          }
+        ]
+      ]
+    }
+  }
+}

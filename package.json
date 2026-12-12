@@ -42,7 +42,7 @@
     "eval": "npm run build --silent && node eval/run.mjs"
   },
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.11",
     "acorn": "8.19.2",
     "ajv": "8.20.0",
     "eslint": "9.39.5",

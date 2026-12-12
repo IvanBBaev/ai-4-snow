@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { EXIT } from "../../build/errors.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { CLOSED_STDOUT, runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -15,7 +15,7 @@ const bin = path.join(root, "build", "bin.js");
 
 const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
 const AUTH_FAIL = { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": { body: "" } };
-const SCRIPT_ERROR = { body: 'Script completed in scope global: script<PRE>*** Script: @@AI4SNOW_ERROR@@{"message":"bad","line":2}</PRE>' };
+const SCRIPT_ERROR = scriptError({ message: "bad", line: 2 });
 
 const KNOWLEDGE = {
   info: { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" },

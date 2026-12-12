@@ -52,6 +52,23 @@ export const DATASETS: DatasetSpec[] = [
     pageSize: PAGE,
   },
   {
+    // Dictionary overrides (DESIGN-REVIEW C6): `name` is the table the override applies on,
+    // `base_table` the table that defines the field. Each attribute is a *_override flag and
+    // its value. Provisional field names; verify with B-219.
+    file: "overrides",
+    table: "sys_dictionary_override",
+    query: "",
+    fields: [
+      "name", "element", "base_table",
+      "default_value_override", "default_value",
+      "mandatory_override", "mandatory",
+      "read_only_override", "read_only",
+      "reference_qual_override", "reference_qual",
+    ],
+    pageSize: PAGE,
+    optional: true,
+  },
+  {
     file: "choices",
     table: "sys_choice",
     query: "inactive=false^language=en",

@@ -12,7 +12,7 @@ import { DATASETS, extract, pageScript } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
 import { STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, escapeTsv, knowledgeDir, lockFile, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
-import { ancestry, loadKnowledge, search, tableView } from "../build/knowledge/view.js";
+import { ancestry, fieldView, loadKnowledge, search, tableView } from "../build/knowledge/view.js";
 
 beforeEach(() => {
   process.env.AI4SNOW_HOME = tempDir("ai4snow-kb-");
@@ -78,6 +78,38 @@ test("a table view shows inherited fields, the closest definition, choices, refe
   assert.match(view, /onLoad onLoad caller/);
   assert.match(view, /Resolve/);
   assert.equal(tableView(kb, "nope"), undefined);
+});
+
+test("dictionary overrides give a child table the effective values, marked with the table they are on", () => {
+  const base = extracted.datasets;
+  writeKnowledge("dev", "dev1", {
+    ...extracted,
+    datasets: {
+      ...base,
+      tables: [...base.tables, ["t4", "x_app_incident", "App incident", "t2", "s1", "0"]],
+      fields: base.fields.filter(([table, field]) => !(table === "incident" && field === "state")),
+      overrides: [
+        ["incident", "state", "task", "1", "2", "1", "1", "0", "1", "0", "active=true"],
+        ["x_app_incident", "state", "task", "true", "3", "false", "false", "false", "false", "false", ""],
+      ],
+    },
+  }, 10);
+  const stored = readTsv("dev", "overrides");
+  assert.deepEqual(stored[0], { table: "incident", field: "state", base_table: "task", default_override: "true", default_value: "2", mandatory_override: "true", mandatory: "true", read_only_override: "false", read_only: "true", ref_qual_override: "false", reference_qual: "active=true" });
+  const kb = loadKnowledge("dev");
+
+  const incident = tableView(kb, "incident");
+  assert.match(incident, /\| state \| State \| integer \|  \| mandatory \| task · overridden on incident \|/);
+  assert.match(incident, /## Overrides\n\n- state: default 2 · mandatory yes \(overridden on incident\)\n/);
+  assert.match(incident, /- state \(overridden on incident\): 1=New, 7=Closed/);
+  assert.match(fieldView(kb, "incident", "state"), /type: integer · max 40 · mandatory\n[^]*overrides: default 2 · mandatory yes \(overridden on incident\)\n[^]*choices \(2, overridden on incident\)/);
+
+  // The closest override wins per attribute; the others still come from further up.
+  assert.match(tableView(kb, "x_app_incident"), /- state: default 3 \(overridden on x_app_incident\) · mandatory yes \(overridden on incident\)/);
+  const sibling = tableView(kb, "x_app_ticket");
+  assert.match(sibling, /\| state \| State \| integer \|  \|  \| task \|/);
+  assert.ok(!sibling.includes("## Overrides"), "an override on incident does not reach a sibling of incident");
+  assert.match(tableView(kb, "task"), /\| state \| State \| integer \|  \|  \|  \|/);
 });
 
 test("search matches names and labels of tables and fields", () => {

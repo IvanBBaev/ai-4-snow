@@ -22,6 +22,8 @@ export interface Knowledge {
   tables: Map<string, Row>;
   fieldsByTable: Map<string, Row[]>;
   choices: Map<string, Row[]>;
+  /** Dictionary overrides by `<table>.<field>`, `<table>` being the table they apply on. */
+  overrides: Map<string, Row>;
   relations: Row[];
   children: Map<string, string[]>;
   code: Record<string, Row[]>;
@@ -53,6 +55,7 @@ export function loadKnowledge(instance: string, home?: string, build: Snapshot |
     tables,
     fieldsByTable: groupBy(read("fields"), (row) => row.table ?? ""),
     choices: groupBy(read("choices"), (row) => `${row.table}.${row.field}`),
+    overrides: new Map(read("overrides").map((row) => [`${row.table}.${row.field}`, row])),
     relations: read("relations"),
     children,
     code: {
@@ -73,6 +76,69 @@ export function ancestry(kb: Knowledge, table: string): string[] {
   }
   return chain;
 }
+
+/** An attribute's value where an override sets it, and the table that override is on. */
+export interface Overridden {
+  value: string;
+  on: string;
+}
+
+export interface FieldOverrides {
+  default?: Overridden;
+  mandatory?: Overridden;
+  read_only?: Overridden;
+  reference_qual?: Overridden;
+}
+
+const OVERRIDABLE: Array<[keyof FieldOverrides, string, string]> = [
+  ["default", "default_override", "default_value"],
+  ["mandatory", "mandatory_override", "mandatory"],
+  ["read_only", "read_only_override", "read_only"],
+  ["reference_qual", "ref_qual_override", "reference_qual"],
+];
+
+/**
+ * The overrides that apply to `field` (defined on `owner`) as seen from `chain[0]`: per
+ * attribute, the closest table of the chain below the owner whose override sets it.
+ */
+export function overridesOf(kb: Knowledge, chain: string[], owner: string, field: string): FieldOverrides {
+  const found: FieldOverrides = {};
+  for (const table of chain) {
+    if (table === owner) break;
+    const row = kb.overrides.get(`${table}.${field}`);
+    if (!row) continue;
+    for (const [key, flag, column] of OVERRIDABLE) if (!found[key] && row[flag] === "true") found[key] = { value: row[column] ?? "", on: table };
+  }
+  return found;
+}
+
+/** A field's flags with its overrides applied. */
+function flagsOf(f: Row, o: FieldOverrides): string[] {
+  return [
+    (o.mandatory?.value ?? f.mandatory) === "true" ? "mandatory" : "",
+    (o.read_only?.value ?? f.read_only) === "true" ? "read-only" : "",
+    f.display === "true" ? "display" : "",
+    f.active === "false" ? "inactive" : "",
+  ].filter(Boolean);
+}
+
+const MAX_OVERRIDE_VALUE = 200;
+const shortValue = (value: string): string => (value.length > MAX_OVERRIDE_VALUE ? `${value.slice(0, MAX_OVERRIDE_VALUE)}…` : value);
+
+/** The overridden values, e.g. `default 2 · mandatory yes (overridden on incident)`. */
+function describeOverrides(o: FieldOverrides): string {
+  const parts: Array<[string, Overridden]> = [];
+  const yesNo = (value: string): string => (value === "true" ? "yes" : "no");
+  if (o.default) parts.push([`default ${o.default.value === "" ? "(empty)" : shortValue(o.default.value)}`, o.default]);
+  if (o.mandatory) parts.push([`mandatory ${yesNo(o.mandatory.value)}`, o.mandatory]);
+  if (o.read_only) parts.push([`read-only ${yesNo(o.read_only.value)}`, o.read_only]);
+  if (o.reference_qual) parts.push([`reference qualifier ${o.reference_qual.value === "" ? "(empty)" : shortValue(o.reference_qual.value)}`, o.reference_qual]);
+  const tables = new Set(parts.map(([, { on }]) => on));
+  if (tables.size === 1) return `${parts.map(([text]) => text).join(" · ")} (overridden on ${[...tables][0]})`;
+  return parts.map(([text, { on }]) => `${text} (overridden on ${on})`).join(" · ");
+}
+
+const overriddenOn = (o: FieldOverrides): string[] => [...new Set(Object.values(o).map((value: Overridden) => value.on))];
 
 const cell = (value: string | undefined): string => (value ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
 
@@ -109,7 +175,8 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
   // Closest definition of each field wins (a child may redefine a parent's field).
   const seen = new Set<string>();
   let hidden = 0;
-  const withChoices: Array<{ field: string; values: Row[] }> = [];
+  const withChoices: Array<{ field: string; values: Row[]; on?: string }> = [];
+  const overridden: Array<{ field: string; overrides: FieldOverrides }> = [];
   lines.push("", "## Fields", "", "| field | label | type | reference | flags | defined on |", "|---|---|---|---|---|---|");
   for (const owner of chain) {
     const fields = [...(kb.fieldsByTable.get(owner) ?? [])].sort((a, b) => byCodePoint(a.field ?? "", b.field ?? ""));
@@ -117,22 +184,23 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
       const field = f.field ?? "";
       if (seen.has(field)) continue;
       seen.add(field);
-      // By default: own fields, plus inherited fields an agent nearly always needs.
-      if (!all && owner !== name && !KEY_FIELDS.has(field) && f.mandatory !== "true" && f.display !== "true") {
+      const o = overridesOf(kb, chain, owner, field);
+      const on = overriddenOn(o);
+      const flags = flagsOf(f, o);
+      // By default: own fields, plus inherited fields an agent nearly always needs or that an override changes.
+      if (!all && owner !== name && !KEY_FIELDS.has(field) && !flags.includes("mandatory") && f.display !== "true" && !on.length) {
         hidden++;
         continue;
       }
-      const flags = [
-        f.mandatory === "true" ? "mandatory" : "",
-        f.read_only === "true" ? "read-only" : "",
-        f.display === "true" ? "display" : "",
-        f.active === "false" ? "inactive" : "",
-      ].filter(Boolean).join(" ");
-      lines.push(`| ${field} | ${cell(f.label)} | ${f.type} | ${f.reference ?? ""} | ${flags} | ${owner === name ? "" : owner} |`);
+      const definedOn = [owner === name ? "" : owner, ...on.map((t) => `overridden on ${t}`)].filter(Boolean).join(" · ");
+      lines.push(`| ${field} | ${cell(f.label)} | ${f.type} | ${f.reference ?? ""} | ${flags.join(" ")} | ${definedOn} |`);
+      if (on.length) overridden.push({ field, overrides: o });
       for (const source of chain) {
         const values = kb.choices.get(`${source}.${field}`);
         if (values?.length) {
-          withChoices.push({ field, values });
+          // Choices on a table below the field's owner replace the owner's list there.
+          const below = source !== owner && chain.indexOf(source) < chain.indexOf(owner);
+          withChoices.push({ field, values, ...(below ? { on: source } : {}) });
           break;
         }
       }
@@ -141,12 +209,17 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
 
   if (hidden) lines.push(`(+${hidden} more inherited fields: kb table ${name} --all)`);
 
+  if (overridden.length) {
+    lines.push("", "## Overrides", "");
+    for (const { field, overrides } of overridden) lines.push(`- ${field}: ${cell(describeOverrides(overrides))}`);
+  }
+
   if (withChoices.length) {
     lines.push("", "## Choices", "");
-    for (const { field, values } of withChoices) {
+    for (const { field, values, on } of withChoices) {
       const shown = values.slice(0, MAX_CHOICES_PER_FIELD).map((c) => `${c.value}=${c.label}`);
       const more = values.length > MAX_CHOICES_PER_FIELD ? ` … (+${values.length - MAX_CHOICES_PER_FIELD})` : "";
-      lines.push(`- ${field}: ${shown.join(", ")}${more}`);
+      lines.push(`- ${field}${on ? ` (overridden on ${on})` : ""}: ${shown.join(", ")}${more}`);
     }
   }
 
@@ -207,17 +280,20 @@ export function fieldView(kb: Knowledge, table: string, field: string): string |
     }
   }
   if (!row) return undefined;
-  const flags = [row.mandatory === "true" ? "mandatory" : "", row.read_only === "true" ? "read-only" : "", row.display === "true" ? "display" : "", row.active === "false" ? "inactive" : ""].filter(Boolean);
+  const overrides = overridesOf(kb, chain, owner, field);
+  const flags = flagsOf(row, overrides);
   const lines = [`# ${table}.${field} — ${row.label}`];
   lines.push(`type: ${row.type}${row.reference ? ` → ${row.reference}` : ""}${row.max_length ? ` · max ${row.max_length}` : ""}${flags.length ? ` · ${flags.join(" ")}` : ""}`);
   lines.push(`defined on: ${owner}${owner === table ? "" : " (inherited)"} · scope: ${row.scope || "global"}`);
   const redefined = chain.filter((t) => t !== owner && kb.fieldsByTable.get(t)?.some((f) => f.field === field));
   if (redefined.length) lines.push(`also defined on: ${redefined.join(", ")}`);
+  if (overriddenOn(overrides).length) lines.push(`overrides: ${describeOverrides(overrides)}`);
   for (const source of chain) {
     const values = kb.choices.get(`${source}.${field}`);
     if (values?.length) {
       const shown = values.slice(0, MAX_CHOICES_PER_FIELD).map((c) => `${c.value}=${c.label}`);
-      lines.push(`choices (${values.length}${source === table ? "" : `, on ${source}`}): ${shown.join(", ")}${values.length > MAX_CHOICES_PER_FIELD ? ", …" : ""}`);
+      const below = source !== owner && chain.indexOf(source) < chain.indexOf(owner);
+      lines.push(`choices (${values.length}${below ? `, overridden on ${source}` : source === table ? "" : `, on ${source}`}): ${shown.join(", ")}${values.length > MAX_CHOICES_PER_FIELD ? ", …" : ""}`);
       break;
     }
   }

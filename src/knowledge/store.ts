@@ -6,7 +6,7 @@
 //     lock                   {pid, host, startedAt} while a discover runs (src/lock.ts)
 //     builds/<build_id>/     one immutable build; the current one and the one before it are kept
 //       meta.json, instance.json (identity: src/knowledge/identity.ts), INDEX.md, scopes.tsv,
-//       tables.tsv, fields.tsv, choices.tsv, relations.tsv, script_includes.tsv,
+//       tables.tsv, fields.tsv, overrides.tsv, choices.tsv, relations.tsv, script_includes.tsv,
 //       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
 //       relationships.tsv, plugins.tsv
 // A build is written into a staging folder, renamed into builds/, and only then published by
@@ -355,6 +355,12 @@ export function readTsv(instance: string, file: string, home?: string, build: Sn
   });
 }
 
+/** overrides.tsv: each attribute is an `*_override` flag and the value that applies when it is set. */
+export const OVERRIDE_COLUMNS = [
+  "table", "field", "base_table", "default_override", "default_value", "mandatory_override", "mandatory",
+  "read_only_override", "read_only", "ref_qual_override", "reference_qual",
+];
+
 const bool = (value: string | undefined): string => (value === "1" || value === "true" ? "true" : "false");
 
 /** Rows of the extracted datasets, from memory or from discover's staging files. */
@@ -440,6 +446,10 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
     close("fields", fields);
     close("relations", relations);
   }
+  const overrides = source.rows("overrides");
+  if (overrides) {
+    write("overrides", OVERRIDE_COLUMNS, overrides, (r) => [r[0] ?? "", r[1] ?? "", r[2] ?? "", bool(r[3]), r[4] ?? "", bool(r[5]), bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), r[10] ?? ""]);
+  }
   write("choices", ["table", "field", "value", "label", "sequence"], source.rows("choices") ?? []);
 
   const code: Array<[string, string[], number[]]> = [
@@ -478,6 +488,7 @@ longer matches the live instance: read it first.
 |---|---|---|
 | tables.tsv | ${c.tables ?? 0} | name, label, parent, scope, extendable |
 | fields.tsv | ${c.fields ?? 0} | table, field, label, type, reference, max_length, mandatory, read_only, active, display, scope |
+| overrides.tsv | ${c.overrides ?? 0} | ${OVERRIDE_COLUMNS.join(", ")} (dictionary overrides on child tables) |
 | relations.tsv | ${c.relations ?? 0} | table, field, type (reference / glide_list), target |
 | choices.tsv | ${c.choices ?? 0} | table, field, value, label, sequence |
 | scopes.tsv | ${c.scopes ?? 0} | sys_id, scope, name, version, vendor, class, js_level, active |
@@ -491,7 +502,8 @@ longer matches the live instance: read it first.
 | plugins.tsv | ${c.plugins ?? 0} | id, name, version (active plugins) |
 
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
-Fields are stored on the table that defines them; a table also has its parents' fields.
+Fields are stored on the table that defines them; a table also has its parents' fields, with
+the overrides on it or its parents applied.
 \`ai-4-snow kb table <name> -i ${meta.instance}\` shows the full picture (inherited fields,
 choices, references in and out, code on the table). \`ai-4-snow kb search <term>\` finds
 tables and fields by name or label.

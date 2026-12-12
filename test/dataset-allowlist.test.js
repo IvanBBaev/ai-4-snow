@@ -10,6 +10,7 @@ const ALLOWED_TABLES = new Set([
   "sys_scope",
   "sys_db_object",
   "sys_dictionary",
+  "sys_dictionary_override",
   "sys_choice",
   "sys_script_include",
   "sys_script",

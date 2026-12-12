@@ -322,9 +322,9 @@ request.
 
 `ai-4-snow discover -i <name>` documents an instance into
 `<data>/knowledge/<instance>/builds/<build_id>/`: all tables with their hierarchy, every
-dictionary field (type, reference target, flags), choice values, reference relations,
-application scopes (with their JavaScript level), active plugins, and an index of the
-code — script includes, business rules, client scripts, UI actions, scripted REST APIs,
+dictionary field (type, reference target, flags), dictionary overrides, choice values,
+reference relations, application scopes (with their JavaScript level), active plugins, and an
+index of the code — script includes, business rules, client scripts, UI actions, scripted REST APIs,
 flows, relationships. Metadata only: no business records. `run` and `probe` never build
 it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
@@ -361,6 +361,7 @@ ai-4-snow discover -i dev --resume        # continue one that failed or was inte
 ai-4-snow kb status -i dev
 ai-4-snow kb find "work order" -i dev     # ranked tables and fields, word order free
 ai-4-snow kb table x_app_ticket -i dev    # own + key inherited fields, choices, refs, code (--all: everything)
+                                          # inherited fields show the effective values, "overridden on <table>"
 ai-4-snow kb field incident.state -i dev  # one field: owner, type, choices, references
 ai-4-snow kb search "work order" -i dev
 ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the files, tagged, max 50 hits

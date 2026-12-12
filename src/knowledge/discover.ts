@@ -7,10 +7,11 @@ import type { NetworkCause } from "../net-errors.js";
 import { withExecutor, type FailureKind } from "../runner.js";
 import type { FetchLike } from "../session.js";
 import { DATASETS, extract, ExtractError, type DatasetSpec } from "./extract.js";
-import { currentBuild, knowledgeDir, lockFile, writeKnowledge, type KnowledgeMeta, type WriteHooks } from "./store.js";
+import type { InstanceIdentity } from "./identity.js";
+import { currentBuild, knowledgeDir, lockFile, readIdentity, writeKnowledge, type KnowledgeMeta, type WriteHooks } from "./store.js";
 
 export type DiscoverResult =
-  | { ok: true; dir: string; meta: KnowledgeMeta; warnings?: string[] }
+  | { ok: true; dir: string; meta: KnowledgeMeta; identity?: InstanceIdentity; warnings?: string[] }
   | {
       ok: false;
       failure: FailureKind | "extract" | "busy";
@@ -79,7 +80,9 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const host = new URL(profile.baseUrl).host;
   try {
     const meta = writeKnowledge(profile.name, host, outcome.value.extracted, Date.now() - started, home, hooks);
-    return { ok: true, dir: currentBuild(profile.name, home)?.dir ?? knowledgeDir(profile.name, home), meta };
+    const build = currentBuild(profile.name, home);
+    const identity = readIdentity(profile.name, home, build);
+    return { ok: true, dir: build?.dir ?? knowledgeDir(profile.name, home), meta, ...(identity ? { identity } : {}) };
   } catch (error) {
     if (error instanceof ExtractError) return { ok: false, failure: "extract", message: error.message };
     throw error;

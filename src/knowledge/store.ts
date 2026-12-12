@@ -3,9 +3,10 @@
 //     current.txt            build_id of the current build (written atomically: temp + rename)
 //     lock                   {pid, host, startedAt} while a discover runs (src/lock.ts)
 //     builds/<build_id>/     one immutable build; the current one and the one before it are kept
-//       meta.json, INDEX.md, scopes.tsv, tables.tsv, fields.tsv, choices.tsv,
-//       relations.tsv, script_includes.tsv, business_rules.tsv, client_scripts.tsv,
-//       ui_actions.tsv, rest_apis.tsv, flows.tsv, relationships.tsv, plugins.tsv
+//       meta.json, instance.json (identity: src/knowledge/identity.ts), INDEX.md, scopes.tsv,
+//       tables.tsv, fields.tsv, choices.tsv, relations.tsv, script_includes.tsv,
+//       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
+//       relationships.tsv, plugins.tsv
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
 // The flat layout of older versions (files directly in <instance>/) moves into a build on
@@ -31,6 +32,7 @@ import path from "node:path";
 import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
 import { ExtractError, type Extracted, type InstanceInfo } from "./extract.js";
+import { buildIdentity, IDENTITY_FILE, parseIdentity, type InstanceIdentity } from "./identity.js";
 
 export const FORMAT_VERSION = 1;
 /** Every real instance has far more tables than this; fewer means a broken extraction. */
@@ -238,6 +240,19 @@ export function readMeta(instance: string, home?: string, build: Snapshot | unde
   }
 }
 
+/**
+ * instance.json of the current build (or of `build`); undefined for knowledge built before
+ * B-301 or an unreadable file, which callers tolerate with a rebuild hint (identityHint).
+ */
+export function readIdentity(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): InstanceIdentity | undefined {
+  if (!build) return undefined;
+  try {
+    return parseIdentity(readFileSync(path.join(build.dir, IDENTITY_FILE), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 /** A stored meta.json that breaks the invariants (e.g. written by an older build) counts as missing. */
 function usableMeta(meta: KnowledgeMeta): boolean {
   const tables = meta.counts?.tables ?? 0;
@@ -369,6 +384,7 @@ Metadata only (no business records). Refresh with \`ai-4-snow discover -i ${meta
 | relationships.tsv | ${c.relationships ?? 0} | sys_id, name, applies_to, queries_from, advanced, scope |
 | plugins.tsv | ${c.plugins ?? 0} | id, name, version (active plugins) |
 
+\`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
 Fields are stored on the table that defines them; a table also has its parents' fields.
 \`ai-4-snow kb table <name> -i ${meta.instance}\` shows the full picture (inherited fields,
 choices, references in and out, code on the table). \`ai-4-snow kb search <term>\` finds
@@ -414,6 +430,7 @@ export function writeKnowledge(
   const index = indexMarkdown(meta);
   const root = knowledgeDir(instance, home);
   const previous = currentBuild(instance, home);
+  const identity = buildIdentity({ profile: instance, host, info: extracted.info, counts, now: meta.discoveredAt, previous: readIdentity(instance, home, previous) });
   const builds = path.join(root, BUILDS_DIR);
   mkdirSync(builds, { recursive: true, mode: 0o700 });
   const names = Object.keys(files).sort();
@@ -426,6 +443,8 @@ export function writeKnowledge(
     mkdirSync(staging, { recursive: true, mode: 0o700 });
     for (const name of names) writeFileSync(path.join(staging, `${name}.tsv`), files[name] ?? "", { mode: 0o600 });
     writeFileSync(path.join(staging, "INDEX.md"), index, { mode: 0o600 });
+    // Inside the build, so it is published atomically with the build by current.txt.
+    writeFileSync(path.join(staging, IDENTITY_FILE), `${JSON.stringify(identity, null, 2)}\n`, { mode: 0o600 });
     writeFileSync(path.join(staging, "meta.json"), metaJson, { mode: 0o600 });
     retryFs(() => renameSync(staging, dir));
     hooks.beforePublish?.(id);

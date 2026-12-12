@@ -217,6 +217,14 @@ died (its process is gone, or it is older than 2 hours) is taken over with a war
 knowledge folder of an older version (files directly in `<instance>/`) moves into a build on
 first use.
 
+Each build also holds `instance.json`, the instance's identity: the host, the instance key
+derived from it (`acme-dev.service-now.com` → `acme-dev`; a custom domain such as
+`snow.acme.example` → `snow-acme-example`), the profiles that built it, when it was first and
+last built, and a fingerprint (`instance_name`, build tag, dictionary row count). `discover`
+and `kb status` report it as `identity`. Knowledge built by an older version has no
+`instance.json`; it stays usable, and `kb status` adds a hint to rebuild it. The knowledge
+folder is still named by profile.
+
 ## Using it from an AI agent
 
 The agent guide is [`agent/SKILL.md`](agent/SKILL.md) (Agent Skills format). Any agent can

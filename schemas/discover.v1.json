@@ -55,6 +55,9 @@
         "minimum": 0
       }
     },
+    "identity": {
+      "$ref": "#/$defs/identity"
+    },
     "warnings": {
       "type": "array",
       "items": {
@@ -111,6 +114,71 @@
       "required": [
         "code",
         "hint"
+      ],
+      "additionalProperties": false
+    },
+    "identity": {
+      "type": "object",
+      "description": "The build's instance.json (B-301): the instance key derived from the host, the profiles that built knowledge of it, and the ARCH-16 fingerprint. Optional fingerprint fields need a platform property that is not verified yet.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^_?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+          "maxLength": 40
+        },
+        "host": {
+          "type": "string"
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "created": {
+          "type": "string"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "object",
+          "properties": {
+            "instanceName": {
+              "type": "string"
+            },
+            "instanceId": {
+              "type": "string"
+            },
+            "build": {
+              "type": "string"
+            },
+            "lastClone": {
+              "type": "string"
+            },
+            "dictionaryCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dictionaryUpdated": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instanceName",
+            "build",
+            "dictionaryCount"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "key",
+        "host",
+        "profiles",
+        "created",
+        "updated",
+        "fingerprint"
       ],
       "additionalProperties": false
     }

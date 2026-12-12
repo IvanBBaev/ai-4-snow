@@ -22,10 +22,11 @@ import {
 } from "./config.js";
 import { ConfigError, EXIT, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { recordRun } from "./history.js";
-import { preview, render, resultShape, SPILL_HINT, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
+import { preview, render, resultShape, SPILL_HINT, type IdentityOutput, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
-import { currentBuild, readMeta } from "./knowledge/store.js";
+import { identityHint, type InstanceIdentity } from "./knowledge/identity.js";
+import { currentBuild, readIdentity, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
@@ -254,8 +255,11 @@ interface KnowledgeBuild {
   build?: string;
   durationMs?: number;
   counts?: Record<string, number>;
+  identity?: IdentityOutput;
   warnings?: string[];
 }
+
+const identityOutput = ({ format: _format, ...identity }: InstanceIdentity): IdentityOutput => identity;
 
 async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<KnowledgeBuild> {
   const { stderr } = ctx.io;
@@ -278,7 +282,8 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<K
       ...(result.warnings?.length ? { warnings: result.warnings } : {}),
     };
   }
-  return { ok: true, dir: result.dir, discoveredAt: result.meta.discoveredAt, build: result.meta.info.build, durationMs: result.meta.durationMs, counts: result.meta.counts, warnings: [...(result.warnings ?? []), ...result.meta.warnings] };
+  const { meta, identity } = result;
+  return { ok: true, dir: result.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, durationMs: meta.durationMs, counts: meta.counts, ...(identity ? { identity: identityOutput(identity) } : {}), warnings: [...(result.warnings ?? []), ...meta.warnings] };
 }
 
 /** Knowledge is built only by an explicit `discover` (R-05); run and probe just report it missing. */
@@ -550,12 +555,16 @@ const COMMANDS: readonly Command[] = [
       const build = currentBuild(name, ctx.home);
       const meta = readMeta(name, ctx.home, build);
       if (sub === "status") {
-        print(
-          ctx,
-          meta && build
-            ? { v: 1, command: "kb status", ok: true, instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts, warnings: meta.warnings }
-            : { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`] },
-        );
+        if (!(meta && build)) {
+          print(ctx, { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`] });
+          return EXIT.ok;
+        }
+        // Knowledge without instance.json (built by an older version) stays usable, with a rebuild hint.
+        const identity = readIdentity(name, ctx.home, build);
+        print(ctx, {
+          v: 1, command: "kb status", ok: true, instance: name, status: "ready", dir: build.dir, discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts,
+          ...(identity ? { identity: identityOutput(identity) } : {}), warnings: meta.warnings, ...(identity ? {} : { hints: [identityHint(name)] }),
+        });
         return EXIT.ok;
       }
       const usage = "usage: kb status | kb table <table> | kb search <term>  [-i name]";

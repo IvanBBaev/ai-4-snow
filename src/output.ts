@@ -6,6 +6,7 @@
 
 import type { InstanceSummary } from "./config.js";
 import type { ErrorEnvelope } from "./errors.js";
+import type { InstanceIdentity } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
 import type { ScriptError } from "./protocol.js";
 import type { Ran } from "./runner.js";
@@ -14,6 +15,9 @@ export const OUTPUT_VERSION = 1;
 
 /** Knowledge state reported by run and probe: present only when the knowledge is missing. */
 export type KnowledgeReport = { status: "missing"; hint: string };
+
+/** Instance identity as reported by discover and kb status. */
+export type IdentityOutput = Omit<InstanceIdentity, "format">;
 
 /** Fields shown only with --verbose. */
 export interface VerboseFields {
@@ -150,6 +154,8 @@ export interface DiscoverOutput extends VerboseFields {
   discoveredAt?: string;
   build?: string;
   counts?: Record<string, number>;
+  /** The build's instance.json without its format field. */
+  identity?: IdentityOutput;
   warnings?: string[];
   durationMs?: number;
 }
@@ -199,6 +205,8 @@ export interface KbStatusOutput {
   discoveredAt?: string;
   build?: string;
   counts?: Record<string, number>;
+  /** Absent for knowledge built before instance.json existed; a rebuild hint is in `hints`. */
+  identity?: IdentityOutput;
   warnings?: string[];
   hints?: string[];
 }

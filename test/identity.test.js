@@ -1,0 +1,232 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { runCli, writeInstance } from "./support/cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { plausible } from "./support/knowledge.mjs";
+import { tempDir } from "./support/tmp.mjs";
+import { ConfigError } from "../build/errors.js";
+import { DATASETS } from "../build/knowledge/extract.js";
+import { IDENTITY_FILE, buildIdentity, identityHint, instanceKey, parseIdentity } from "../build/knowledge/identity.js";
+import { BUILDS_DIR, CURRENT_FILE, currentBuild, knowledgeDir, readIdentity, readMeta, writeKnowledge } from "../build/knowledge/store.js";
+
+beforeEach(() => {
+  process.env.AI4SNOW_HOME = tempDir("ai4snow-id-");
+});
+
+const env = () => ({ AI4SNOW_HOME: process.env.AI4SNOW_HOME });
+
+const extracted = plausible({
+  info: { instanceName: "acme_dev", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" },
+  warnings: [],
+  datasets: {
+    scopes: [["global", "global", "Global", "", "", "sys_scope", "", "1"]],
+    tables: [["t1", "incident", "Incident", "", "global", "0"]],
+    fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]],
+    choices: [],
+    script_includes: [],
+    business_rules: [],
+    client_scripts: [],
+    ui_actions: [],
+  },
+});
+
+// --- instanceKey: reviews/08 §2.2 (with §2.4 N1/N4) ---
+
+const KEYS = [
+  ["acme-dev.service-now.com", "acme-dev", "a ServiceNow host gives its label"],
+  ["snow.acme.example", "snow-acme-example", "a custom domain gives the full host with dots as dashes"],
+  ["ACME-Dev.Service-Now.COM", "acme-dev", "lowercased"],
+  ["acme-dev.service-now.com.", "acme-dev", "a trailing root dot is ignored"],
+  ["https://acme-dev.service-now.com", "acme-dev", "an origin gives its host"],
+  ["acme-dev.service-now.com:443", "acme-dev", "a port is ignored"],
+  ["eu.acme.service-now.com", "eu-acme-service-now-com", "only a single label before service-now.com is shortened"],
+  ["acme.servicenowservices.com", "acme-servicenowservices-com", "other ServiceNow domains keep the full host"],
+  ["kb.acme-corp.co.uk", "kb-acme-corp-co-uk", "custom domain with a multi-part TLD"],
+  ["xn--bcher-kva.example", "xn--bcher-kva-example", "existing dash runs (punycode) are kept, so hosts stay distinct"],
+  ["snow_dev.acme.example", "snow-dev-acme-example", "other characters become dashes"],
+  ["con.service-now.com", "_con", "a Windows device name gets a leading _"],
+  ["COM1.service-now.com", "_com1", "device names match case-insensitively"],
+  ["lpt9.service-now.com", "_lpt9", "lpt0-9 are reserved"],
+  ["aux.example", "aux-example", "only a whole key is checked against device names"],
+  ["console.service-now.com", "console", "a device-name prefix is not reserved"],
+];
+
+for (const [host, key, why] of KEYS) {
+  test(`instanceKey(${host}) = ${key}: ${why}`, () => {
+    assert.equal(instanceKey(host), key);
+  });
+}
+
+test("a key longer than 40 characters keeps its head plus --<hash6> of the host, deterministically", () => {
+  const a = "platform-engineering-sandbox.eu-west.snow.example-corporation.example";
+  const b = "platform-engineering-sandbox.eu-west.snow.example-corporation.example.org";
+  const key = instanceKey(a);
+  assert.equal(key.length <= 40, true);
+  assert.match(key, /^platform-engineering-sandbox-eu--[0-9a-f]{6}$/);
+  assert.equal(instanceKey(a), key);
+  assert.notEqual(instanceKey(b), key, "hosts sharing the first 40 characters stay apart");
+  const label = `${"a".repeat(50)}.service-now.com`;
+  assert.match(instanceKey(label), /^a{32}--[0-9a-f]{6}$/);
+});
+
+test("every key is limited to [a-z0-9-] (with the reserved _ prefix) and at most 40 characters", () => {
+  for (const host of [...KEYS.map(([h]) => h), "a".repeat(80) + ".example", "x-.-y.example"]) {
+    const key = instanceKey(host);
+    assert.match(key, /^_?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, host);
+    assert.ok(key.length <= 40, host);
+  }
+});
+
+test("a host without any usable character is a config error", () => {
+  for (const host of ["", "  ", "...", "-.-"]) assert.throws(() => instanceKey(host), ConfigError, JSON.stringify(host));
+});
+
+// --- instance.json ---
+
+const identityOf = (instance = "dev") => JSON.parse(readFileSync(path.join(currentBuild(instance).dir, IDENTITY_FILE), "utf8"));
+
+test("writeKnowledge writes instance.json into the build: key, host, profile, created/updated and the fingerprint", () => {
+  const meta = writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  const identity = identityOf();
+  assert.deepEqual(identity, {
+    format: 1,
+    key: "acme-dev",
+    host: "acme-dev.service-now.com",
+    profiles: ["dev"],
+    created: meta.discoveredAt,
+    updated: meta.discoveredAt,
+    fingerprint: { instanceName: "acme_dev", build: "glide-test", dictionaryCount: meta.counts.fields },
+  });
+  assert.equal("instanceId" in identity.fingerprint, false, "unverified properties stay absent");
+  assert.deepEqual(readIdentity("dev"), identity);
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE], "the folder stays named by profile; nothing at its root");
+});
+
+test("a rebuild keeps created, moves updated and the fingerprint, and keeps the profiles seen", () => {
+  const first = writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  const file = path.join(currentBuild("dev").dir, IDENTITY_FILE);
+  writeFileSync(file, JSON.stringify({ ...identityOf(), profiles: ["dev-ro"], created: "2026-01-01T00:00:00.000Z" }));
+  const second = writeKnowledge("dev", "acme-dev.service-now.com", { ...extracted, info: { ...extracted.info, build: "glide-next" } }, 10);
+  const identity = identityOf();
+  assert.equal(identity.created, "2026-01-01T00:00:00.000Z");
+  assert.equal(identity.updated, second.discoveredAt);
+  assert.deepEqual(identity.profiles, ["dev", "dev-ro"]);
+  assert.equal(identity.fingerprint.build, "glide-next");
+  assert.ok(Date.parse(second.discoveredAt) >= Date.parse(first.discoveredAt));
+});
+
+test("a profile re-pointed at another host starts a new identity", () => {
+  writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  const file = path.join(currentBuild("dev").dir, IDENTITY_FILE);
+  writeFileSync(file, JSON.stringify({ ...identityOf(), profiles: ["other"], created: "2026-01-01T00:00:00.000Z" }));
+  const meta = writeKnowledge("dev", "snow.acme.example", extracted, 10);
+  const identity = identityOf();
+  assert.equal(identity.key, "snow-acme-example");
+  assert.deepEqual(identity.profiles, ["dev"]);
+  assert.equal(identity.created, meta.discoveredAt);
+});
+
+test("instance.json is published atomically with its build: a crash before publish keeps the previous identity", () => {
+  writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  const before = readFileSync(path.join(currentBuild("dev").dir, IDENTITY_FILE), "utf8");
+  let staged;
+  assert.throws(
+    () =>
+      writeKnowledge("dev", "snow.acme.example", extracted, 10, undefined, {
+        beforePublish: (id) => {
+          staged = JSON.parse(readFileSync(path.join(knowledgeDir("dev"), BUILDS_DIR, id, IDENTITY_FILE), "utf8"));
+          assert.equal(readIdentity("dev").key, "acme-dev", "readers still see the previous build's identity");
+          throw new Error("simulated crash");
+        },
+      }),
+    /simulated crash/,
+  );
+  assert.equal(staged.key, "snow-acme-example", "the new build carried its own instance.json");
+  assert.equal(readFileSync(path.join(currentBuild("dev").dir, IDENTITY_FILE), "utf8"), before);
+});
+
+test("a missing, corrupt or unknown-format instance.json reads as no identity", () => {
+  writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  const file = path.join(currentBuild("dev").dir, IDENTITY_FILE);
+  const good = readFileSync(file, "utf8");
+  for (const body of ["{", "[]", JSON.stringify({ ...JSON.parse(good), format: 2 }), JSON.stringify({ ...JSON.parse(good), profiles: "dev" }), JSON.stringify({ ...JSON.parse(good), fingerprint: { build: "x" } })]) {
+    writeFileSync(file, body);
+    assert.equal(readIdentity("dev"), undefined, body);
+    assert.equal(parseIdentity(body), undefined, body);
+  }
+  rmSync(file);
+  assert.equal(readIdentity("dev"), undefined);
+  assert.ok(readMeta("dev"), "the knowledge itself stays usable");
+});
+
+test("kb status of old knowledge without instance.json is ready, with a rebuild hint", async () => {
+  writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  rmSync(path.join(currentBuild("dev").dir, IDENTITY_FILE));
+  const { exit, json } = await runCli(["kb", "status", "-i", "dev"], { env: env() });
+  assert.equal(exit, 0);
+  assert.equal(json.status, "ready");
+  assert.equal("identity" in json, false);
+  assert.deepEqual(json.hints, [identityHint("dev")]);
+  assert.match(json.hints[0], /ai-4-snow discover -i dev$/);
+  const table = await runCli(["kb", "table", "incident", "-i", "dev"], { env: env() });
+  assert.equal(table.exit, 0, "the Markdown views keep working");
+});
+
+test("old flat knowledge moved into a build is tolerated without instance.json", async () => {
+  writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  const root = knowledgeDir("dev");
+  const build = currentBuild("dev").dir;
+  for (const name of readdirSync(build).filter((n) => n !== IDENTITY_FILE)) copyFileSync(path.join(build, name), path.join(root, name));
+  rmSync(path.join(root, BUILDS_DIR), { recursive: true });
+  rmSync(path.join(root, CURRENT_FILE));
+  const { exit, json } = await runCli(["kb", "status", "-i", "dev"], { env: env() });
+  assert.equal(exit, 0);
+  assert.equal(json.status, "ready");
+  assert.deepEqual(json.hints, [identityHint("dev")]);
+});
+
+test("kb status reports the identity of the current build", async () => {
+  writeKnowledge("dev", "acme-dev.service-now.com", extracted, 10);
+  const { exit, json } = await runCli(["kb", "status", "-i", "dev"], { env: env() });
+  assert.equal(exit, 0);
+  const { format, ...identity } = identityOf();
+  assert.equal(format, 1);
+  assert.deepEqual(json.identity, identity);
+  assert.equal("hints" in json, false);
+});
+
+function fakeInstance(kb) {
+  return fakeFetch(
+    scriptsBackground((call) => {
+      const script = call.body.get("script");
+      if (script.includes("instance_name")) return scriptResult(kb.info)(call);
+      const spec = DATASETS.find((d) => d.table === script.match(/var T = "([^"]+)"/)[1]);
+      const [from, to] = script.match(/chooseWindow\((\d+), (\d+)\)/).slice(1).map(Number);
+      const rows = kb.datasets[spec.file];
+      return scriptResult(rows ? { rows: rows.slice(from, to), ...(from === 0 ? { count: rows.length } : {}) } : { missing: true, rows: [] })(call);
+    }),
+  );
+}
+
+test("discover writes instance.json at discover time and reports the identity", async () => {
+  writeInstance(env(), "dev", { host: "acme-dev.service-now.com" });
+  const { exit, json } = await runCli(["discover", "-i", "dev"], { env: env(), fetchImpl: fakeInstance(extracted).fetchImpl });
+  assert.equal(exit, 0, JSON.stringify(json));
+  assert.equal(json.identity.key, "acme-dev");
+  assert.equal(json.identity.host, "acme-dev.service-now.com");
+  assert.deepEqual(json.identity.profiles, ["dev"]);
+  assert.equal(json.identity.fingerprint.instanceName, "acme_dev");
+  assert.deepEqual(readIdentity("dev").key, "acme-dev");
+  assert.ok(readdirSync(json.dir).includes(IDENTITY_FILE));
+});
+
+test("buildIdentity is pure: profiles are de-duplicated in code-point order", () => {
+  const previous = buildIdentity({ profile: "b", host: "acme-dev.service-now.com", info: extracted.info, counts: { fields: 3 }, now: "2026-01-01T00:00:00.000Z" });
+  const next = buildIdentity({ profile: "B", host: "ACME-DEV.service-now.com", info: extracted.info, counts: { fields: 4 }, now: "2026-02-01T00:00:00.000Z", previous: { ...previous, profiles: ["b", "a"] } });
+  assert.deepEqual(next.profiles, ["B", "a", "b"]);
+  assert.equal(next.created, "2026-01-01T00:00:00.000Z");
+  assert.equal(next.host, "acme-dev.service-now.com");
+  assert.equal(next.fingerprint.dictionaryCount, 4);
+});

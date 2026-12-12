@@ -1,0 +1,97 @@
+---
+name: ai-4-snow
+description: Run server-side JavaScript (background scripts) on a ServiceNow instance with the ai-4-snow CLI and read the result as JSON. Use when a question about a ServiceNow instance is answered by querying or computing on the instance itself (records, counts, configuration, metadata, testing a Glide API call), or when the user asks to run a background script.
+---
+
+# ai-4-snow — background scripts on ServiceNow
+
+`ai-4-snow` signs in to a ServiceNow instance, runs a script through the platform's
+own **Scripts - Background** page and prints one JSON document. Nothing is installed
+on the instance. It works from any agent that can run a terminal command
+(GitHub Copilot, Claude Code, Codex, …). Run `ai-4-snow guide` to print this file.
+
+## Workflow
+
+1. Pick the instance: `ai-4-snow instances` lists them (`name`, `host`, `protected`,
+   `ready`, `default`). Always pass `-i <name>` explicitly; never guess.
+2. Write the script to a file (e.g. `query.js`) — avoids shell-quoting problems on
+   every OS. Prefer read-only scripts.
+3. Run it: `ai-4-snow run query.js -i <name>`
+4. Read the JSON. On `"failure": "script"` fix the script using `error.message` /
+   `error.line` and run again. On any other failure, stop and report `message`.
+
+## The script contract
+
+The script body runs inside a function. **`return` a JSON-serialisable value**; it
+comes back as `result`. Anything printed with `gs.print` / `gs.info` comes back in
+`logs`. A thrown error comes back as `error` (`message`, `line`).
+
+```js
+var out = [];
+var gr = new GlideRecord('incident');
+gr.addEncodedQuery('active=true^priority=1');
+gr.orderByDesc('sys_created_on');
+gr.setLimit(20);
+gr.query();
+while (gr.next()) {
+  out.push({ number: String(gr.number), short_description: String(gr.short_description) });
+}
+return { count: out.length, rows: out };
+```
+
+Rules for the script:
+
+- **ES5 syntax** (`var`, `function`, no arrow functions / `let` / template literals) —
+  the global scope may run in ES5 compatibility mode.
+- Convert every field to a primitive: `String(gr.field)`, `gr.getValue('field')`,
+  `gr.getDisplayValue('field')`. Never return a GlideRecord or GlideElement.
+- Always bound queries: `setLimit(...)`, or use `GlideAggregate` for counts.
+  Keep the returned JSON small (hundreds of rows, not thousands).
+- Do not write (`insert`, `update`, `deleteRecord`, `updateMultiple`,
+  `deleteMultiple`, `setWorkflow(false)`) unless the user explicitly asked for that
+  change on that instance. Show the script to the user before running a write.
+  Run writes with `--rollback`.
+- Never print or return passwords, tokens or other credentials.
+
+## Command reference
+
+```
+ai-4-snow run [file|-] -i <name> [--scope <sys_id>] [--rollback] [--raw]
+                                 [--timeout <seconds>] [--allow-protected]
+ai-4-snow probe -i <name>        # sign-in check; runs nothing
+ai-4-snow instances              # configured instances (no secrets)
+ai-4-snow add <name> --host <host> --user <user> [--protected]
+ai-4-snow use <name>             # set the default instance
+ai-4-snow guide                  # print this guide
+```
+
+- `--scope` takes an application scope **sys_id** (default `global`).
+- `--allow-protected` is needed for instances marked protected (production,
+  customer). Only pass it when the user explicitly named that instance for the task.
+- `--raw` posts the script without the wrapper (no `result` / `error`, only `logs`).
+
+## Output
+
+```json
+{
+  "host": "dev123.service-now.com",
+  "ok": true,
+  "instance": "dev",
+  "scope": "global",
+  "result": { "count": 2, "rows": [] },
+  "logs": [],
+  "historyId": "…",
+  "durationMs": 1840,
+  "historyFile": "~/.config/ai-4-snow/history/dev.jsonl"
+}
+```
+
+| Exit | `failure` | Meaning |
+|---|---|---|
+| 0 | — | Script ran; `result` / `logs` hold the answer |
+| 1 | `script` | Script ran and threw (`error`) or did not compile (`platformError`) — fix and retry |
+| 2 | `auth` / `csrf` / `transport` / `timeout` | The script did not run (or the answer was lost on `timeout`) — report, do not retry blindly |
+| 64 | — | Usage or configuration problem (message on stderr) |
+
+`timeout` means the instance may still be running the script: never re-run a write
+after a timeout without checking its effect first.

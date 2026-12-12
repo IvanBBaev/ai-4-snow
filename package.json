@@ -1,0 +1,28 @@
+{
+  "name": "ai-4-snow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run AI-written background scripts on a ServiceNow instance through Scripts - Background, with nothing installed on the instance.",
+  "author": "Ivan Baev <ivanbbaev@gmail.com>",
+  "type": "module",
+  "bin": {
+    "ai-4-snow": "./build/cli.js"
+  },
+  "files": [
+    "build",
+    "agent"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node --test \"test/**/*.test.js\"",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  }
+}

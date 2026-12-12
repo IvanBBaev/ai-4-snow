@@ -1,0 +1,115 @@
+# ai-4-snow
+
+Let an AI assistant (GitHub Copilot, Claude Code, Codex, …) answer questions about a
+ServiceNow instance by **writing a background script, running it on the instance and
+reading the result** — with **nothing installed on the instance**.
+
+`ai-4-snow` is a small CLI. It signs in to the instance, runs the script through the
+platform's own **Scripts - Background** page (`sys.scripts.do`) and prints one JSON
+document. Any agent that can run a terminal command can use it.
+
+```
+agent writes query.js ──▶ ai-4-snow run query.js -i dev ──▶ login.do ─▶ sys.scripts.do ─▶ JSON
+```
+
+## Install
+
+```sh
+npm install
+npm run build
+npm link            # puts `ai-4-snow` on PATH for terminals and agents
+```
+
+Requires Node 22.12+.
+
+## Instances
+
+Each instance is one file, `~/.config/ai-4-snow/instances/<name>.env` (mode 0600):
+
+```sh
+ai-4-snow add dev  --host dev12345.service-now.com --user admin
+ai-4-snow add prod --host acme.service-now.com     --user admin --protected
+# edit the file and fill in SN_PASSWORD
+ai-4-snow probe -i dev          # sign-in check, runs nothing
+ai-4-snow instances             # list (no secrets)
+ai-4-snow use dev               # optional default
+```
+
+```ini
+SN_INSTANCE=dev12345.service-now.com
+SN_USER=admin
+SN_PASSWORD=<password>
+SN_PROTECTED=false
+```
+
+- A **protected** instance refuses `run` unless `--allow-protected` is passed.
+- With no `-i` and no default, nothing runs: the CLI never guesses the instance.
+- `AI4SNOW_HOME` relocates the config folder; `AI4SNOW_INSTANCE` overrides the default.
+
+Requirements on the instance side: a **local login** (not SSO-only, no MFA) of a user
+with the **admin** role — the same as using Scripts - Background in the browser.
+
+## Run
+
+```sh
+cat > query.js <<'JS'
+var ga = new GlideAggregate('incident');
+ga.addQuery('active', true);
+ga.addAggregate('COUNT');
+ga.query();
+return { activeIncidents: ga.next() ? Number(ga.getAggregate('COUNT')) : 0 };
+JS
+ai-4-snow run query.js -i dev
+```
+
+```json
+{
+  "host": "dev12345.service-now.com",
+  "ok": true,
+  "instance": "dev",
+  "scope": "global",
+  "result": { "activeIncidents": 42 },
+  "logs": [],
+  "durationMs": 1532,
+  "historyFile": "/Users/me/.config/ai-4-snow/history/dev.jsonl"
+}
+```
+
+The script runs inside a function: `return` a JSON-serialisable value to get it back as
+`result`; `gs.print` output comes back in `logs`; a thrown error comes back as `error`
+with its line number.
+
+| Option | |
+|---|---|
+| `-i, --instance <name>` | Instance to use |
+| `--scope <sys_id>` | Application scope (default `global`) |
+| `--rollback` | Record data changes for rollback |
+| `--raw` | Post the script as written (no wrapper) |
+| `--timeout <seconds>` | Default 300 |
+| `--allow-protected` | Required for protected instances |
+| `--no-history` | Skip the local history file |
+
+Exit codes: `0` ok · `1` the script failed · `2` the script did not run (auth, CSRF,
+network, timeout) · `64` usage or configuration.
+
+Every run is appended to `~/.config/ai-4-snow/history/<instance>.jsonl` (script, options,
+result; never credentials). The instance also records each run in
+`sys_script_execution_history`.
+
+## Using it from an AI agent
+
+The agent guide is [`agent/SKILL.md`](agent/SKILL.md) (Agent Skills format). Any agent can
+print it with `ai-4-snow guide`.
+
+- **GitHub Copilot**: copy `agent/SKILL.md` to `~/.copilot/skills/ai-4-snow/SKILL.md`
+  (all projects) or `.github/skills/ai-4-snow/SKILL.md` (one repository). Alternatively add
+  to `.github/copilot-instructions.md`: *"To query a ServiceNow instance, run
+  `ai-4-snow guide` and follow it."*
+- **Claude Code**: copy it to `~/.claude/skills/ai-4-snow/SKILL.md`.
+- **Anything else**: tell the agent to run `ai-4-snow guide` first.
+
+## Development
+
+```sh
+npm run check    # typecheck + build + tests
+```

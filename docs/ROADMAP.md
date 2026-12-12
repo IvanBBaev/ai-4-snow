@@ -62,7 +62,7 @@ How the table works:
 | OD-12 | Credential store mechanism | OD | B-112 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-13 | Phase 6 (instance analysis) scope | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
 | OD-14 | Supported agents for 1.0 and eval budget | OD | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | todo | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
+| B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | done eda25b7 | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
 | B-002 | Exit-code contract and JSON error envelope | W0 | B-001 | todo | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | B-002 | todo | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |
 | B-004 | Post-run local failures never change the outcome | W0 | B-003 | todo | [spec](BACKLOG.md#b-004--post-run-local-failures-never-change-the-outcome) |

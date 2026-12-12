@@ -7,6 +7,11 @@
 // The markers carry a fresh random nonce per run. Printed instance data (a
 // record value, a business rule's gs.print) cannot know it, so it cannot forge
 // a result or an error.
+//
+// Wrapper v2 (B-217): a one-line ES5 prelude (the `A4S` object, parameters as one
+// JSON literal, a replacer for Java/Glide values), result chunks above 500 KB, and
+// a meta marker after the result with the build tag, capture context and
+// platform messages.
 
 import { randomBytes } from "node:crypto";
 import { PRINT_PREFIX } from "./page.js";
@@ -21,6 +26,24 @@ export interface ScriptError {
   source?: string[];
 }
 
+/** A record named by sys_id, with its name when it could be read. */
+export interface RecordRef {
+  sysId: string;
+  name?: string;
+}
+
+/** Where metadata writes of the run were captured: read after the script ran. */
+export interface CaptureContext {
+  updateSet?: RecordRef;
+  application?: RecordRef;
+}
+
+/** Session messages the platform queued during the run (e.g. a business rule's abort reason). */
+export interface PlatformMessages {
+  error?: string[];
+  info?: string[];
+}
+
 export interface ParsedOutput {
   /** Value the script returned, when it returned one. */
   result?: unknown;
@@ -30,11 +53,16 @@ export interface ParsedOutput {
   logs: string[];
   /** Anomalies in the output, e.g. more than one wrapper marker. */
   warnings?: string[];
+  /** The instance's glide.buildtag, from the meta marker. */
+  build?: string;
+  capture?: CaptureContext;
+  platformMessages?: PlatformMessages;
 }
 
 export interface Markers {
   result: string;
   error: string;
+  meta: string;
 }
 
 /** A 128-bit random nonce, hex-encoded. One per run. */
@@ -43,55 +71,201 @@ export function newNonce(): string {
 }
 
 export function markersFor(nonce: string): Markers {
-  return { result: `@@A4S:${nonce}:R@@`, error: `@@A4S:${nonce}:E@@` };
+  return { result: `@@A4S:${nonce}:R@@`, error: `@@A4S:${nonce}:E@@`, meta: `@@A4S:${nonce}:M@@` };
 }
 
-const WRAPPER_PREFIX = "(function () { try { var __ai4snowResult = (function () {";
-const WRAPPER_SUFFIX_START = "})(); if (typeof __ai4snowResult !== 'undefined')";
+/** Results longer than this (UTF-16 code units, 500 KB) are printed as numbered chunks. */
+export const CHUNK_SIZE = 500 * 1024;
 
-/** ES5 on purpose: the global scope evaluates in ES5 mode ("Script ES Level: 0"). */
-export function wrapScript(script: string, nonce: string): string {
-  const markers = markersFor(nonce);
-  return (
-    WRAPPER_PREFIX +
-    script +
-    "\n" +
-    WRAPPER_SUFFIX_START +
-    " { gs.print('" +
-    markers.result +
-    "' + JSON.stringify(__ai4snowResult)); } } catch (e) { gs.print('" +
-    markers.error +
-    "' + JSON.stringify({ message: String((e && e.message) || e), line: e && e.lineNumber, stack: e && e.stack ? String(e.stack) : '' })); } })();"
-  );
+/**
+ * An ES5 literal for a JSON value: JSON plus escaped U+2028/U+2029, which are
+ * line terminators in an ES5 string literal (SEC-R-20). Values reach a posted
+ * script only through this, never by splicing strings.
+ */
+export function scriptLiteral(value: unknown): string {
+  return (JSON.stringify(value) ?? "null").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
+// The prelude, one line in the posted script (so the user's line 1 stays line 1).
+// ES5 only; no line comments, every statement ends in ";". Every platform call is
+// feature-checked and inside try/catch. Global scope only: gs.print is the printer,
+// since scoped runs are refused until B-220 (R-03). The replacer uses no Java
+// reflection (R-03): host objects are told apart by their [[Class]] tag and by
+// duck typing. verify with B-219: Rhino's [[Class]] of Java/Glide objects
+// ("JavaObject", "GlideRecord", ...), GlideUpdateSet.get(), gs.getCurrentApplicationId(),
+// gs.getErrorMessages()/getInfoMessages() in global, and that a 500 KB gs.print line
+// and a 2 MB page answer come back whole.
+const PRELUDE = [
+  "(function (P) {",
+  "var converted = 0;",
+  "var JS_TAGS = { '[object Object]': 1, '[object Array]': 1, '[object String]': 1, '[object Number]': 1, '[object Boolean]': 1, '[object Date]': 1, '[object Error]': 1, '[object Arguments]': 1, '[object RegExp]': 1, '[object Math]': 1, '[object JSON]': 1 };",
+  "function has(x, name) { try { return x !== null && x !== undefined && typeof x[name] === 'function'; } catch (e) { return false; } }",
+  "function str(x) { try { return String(x); } catch (e) { return '[unprintable]'; } }",
+  "function isRecord(x) { return has(x, 'getUniqueValue') && has(x, 'getTableName') && has(x, 'next'); }",
+  "function isElement(x) { return has(x, 'getED') || (has(x, 'nil') && has(x, 'getDisplayValue')); }",
+  "function replacer(k, x) {",
+  "if (x === null || typeof x !== 'object') { return x; }",
+  "try {",
+  "if (isRecord(x)) { converted++; return { table: str(x.getTableName()), sys_id: str(x.getUniqueValue()) }; }",
+  "if (isElement(x) || !JS_TAGS[Object.prototype.toString.call(x)]) { converted++; return str(x); }",
+  "} catch (e) { converted++; return str(x); }",
+  "return x;",
+  "}",
+  "function marker(kind, part) { return '@@A4S:' + P.nonce + ':' + kind + part + '@@'; }",
+  "function emit(kind, value) {",
+  "var s;",
+  "try { s = JSON.stringify(value, replacer); } catch (e) {",
+  "if (kind !== 'R') { throw e; }",
+  "kind = 'E'; s = JSON.stringify({ message: 'The returned value is not JSON-serialisable: ' + str((e && e.message) || e) });",
+  "}",
+  "if (typeof s !== 'string') { s = 'null'; }",
+  "if (s.length <= P.chunk) { gs.print(marker(kind, '') + s); return; }",
+  "var parts = [], i = 0, end, c;",
+  "while (i < s.length) {",
+  "end = Math.min(i + P.chunk, s.length); c = s.charCodeAt(end - 1);",
+  "if (end < s.length && c >= 0xD800 && c <= 0xDBFF) { end--; }",
+  "parts.push(s.substring(i, end)); i = end;",
+  "}",
+  "for (var n = 0; n < parts.length; n++) { gs.print(marker(kind, '#' + (n + 1) + '/' + parts.length) + parts[n]); }",
+  "}",
+  "function err(e) { return { message: str((e && e.message) || e), line: e && e.lineNumber, stack: e && e.stack ? str(e.stack) : '' }; }",
+  "function messages(name) {",
+  "var out = [];",
+  "try {",
+  "if (typeof gs === 'undefined' || !has(gs, name)) { return out; }",
+  "var m = gs[name]();",
+  "if (m === null || m === undefined) { return out; }",
+  "if (has(m, 'size') && has(m, 'get')) { for (var i = 0; i < m.size(); i++) { out.push(str(m.get(i))); } }",
+  "else if (typeof m === 'object' && typeof m.length === 'number') { for (var j = 0; j < m.length; j++) { out.push(str(m[j])); } }",
+  "else if (str(m) !== '') { out.push(str(m)); }",
+  "} catch (e) {}",
+  "return out;",
+  "}",
+  "function named(id, open) {",
+  "var r = { sysId: id };",
+  "try { if (typeof GlideRecord !== 'undefined') { var g = open(); if (g.get(id)) { r.name = str(g.getValue('name')); } } } catch (e) {}",
+  "return r;",
+  "}",
+  "function updateSetId() {",
+  "var id = '';",
+  "try { if (typeof GlideUpdateSet !== 'undefined') { id = str(new GlideUpdateSet().get() || ''); } } catch (e) {}",
+  "try { if (!id && has(gs, 'getPreference')) { id = str(gs.getPreference('sys_update_set') || ''); } } catch (e) {}",
+  "return id;",
+  "}",
+  "function meta() {",
+  "var m = { capture: {} }, id;",
+  "try { if (has(gs, 'getProperty')) { id = gs.getProperty('glide.buildtag'); if (id) { m.build = str(id); } } } catch (e) {}",
+  "id = updateSetId(); if (id) { m.capture.updateSet = named(id, function () { return new GlideRecord('sys_update_set'); }); }",
+  "try { if (has(gs, 'getCurrentApplicationId')) { id = str(gs.getCurrentApplicationId() || ''); if (id) { m.capture.application = named(id, function () { return new GlideRecord('sys_scope'); }); } } } catch (e) {}",
+  "var errors = messages('getErrorMessages'), info = messages('getInfoMessages');",
+  "if (errors.length || info.length) { m.messages = {}; if (errors.length) { m.messages.error = errors; } if (info.length) { m.messages.info = info; } }",
+  "if (converted) { m.converted = converted; }",
+  "return m;",
+  "}",
+  "return { emit: emit, err: err, meta: meta, api: { version: 2, params: P.params } };",
+  "})",
+].join(" ");
+
+// The user's script sits between WRAPPER_INNER and the epilogue, inside its own
+// function: a `var A4S` or `__a4s` in the script cannot reach the epilogue's copy.
+const WRAPPER_START = "(function () { var __a4s = ";
+const WRAPPER_INNER = "; var A4S = __a4s.api; try { var __ai4snowResult = (function () {";
+const WRAPPER_SUFFIX_START = "})(); if (typeof __ai4snowResult !== 'undefined')";
+const WRAPPER_SUFFIX =
+  WRAPPER_SUFFIX_START +
+  " { __a4s.emit('R', __ai4snowResult); } } catch (e) { __a4s.emit('E', __a4s.err(e)); } try { __a4s.emit('M', __a4s.meta()); } catch (e) {} })();";
+
+/**
+ * Wraps a script for the global scope (wrapper v2). ES5 on purpose: the global
+ * scope evaluates in ES5 mode ("Script ES Level: 0"). Line 1 holds the prelude
+ * and then the script's own first line. The epilogue prints the result (or the
+ * error), then a meta marker: build tag, capture context (current update set and
+ * application, read after the script ran) and platform messages. `params` reaches
+ * the script as `A4S.params`, through one JSON literal.
+ */
+export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}): string {
+  const literal = scriptLiteral({ nonce, chunk: CHUNK_SIZE, params });
+  return `${WRAPPER_START}${PRELUDE}(${literal})${WRAPPER_INNER}${script}\n${WRAPPER_SUFFIX}`;
 }
 
 /**
  * Strips the platform's "*** Script: " prefix from a printed line, and the
- * wrapper prefix from the source the platform echoes on a compilation error.
+ * wrapper prelude from the source the platform echoes on a compilation error.
  */
 function cleanLine(line: string): string {
   const printed = line.startsWith(PRINT_PREFIX) ? line.slice(PRINT_PREFIX.length) : line;
-  return printed.startsWith(WRAPPER_PREFIX) ? printed.slice(WRAPPER_PREFIX.length) : printed;
+  if (!printed.startsWith(WRAPPER_START)) return printed;
+  const inner = printed.indexOf(WRAPPER_INNER);
+  return inner === -1 ? printed : printed.slice(inner + WRAPPER_INNER.length);
 }
 
-type Marked = { kind: "result" | "error"; value?: unknown; bad?: string };
+type Kind = "result" | "error" | "meta";
+const KINDS: Record<string, Kind> = { R: "result", E: "error", M: "meta" };
+
+/** An accepted marker: its JSON value, the raw text when it is not JSON, or why its chunks did not add up. */
+type Marked = { kind: Kind; value?: unknown; bad?: string; incomplete?: string };
 
 /**
  * Only a line printed by gs.print carries a marker. The platform echoes the
  * wrapped source on a compilation error, and that echo contains the marker text.
+ * A chunked payload's lines read `@@A4S:<nonce>:R#<n>/<m>@@<part>`.
  */
-function parseMarked(line: string, markers: Markers): Marked | null {
-  for (const kind of ["result", "error"] as const) {
-    const start = PRINT_PREFIX + markers[kind];
-    if (!line.startsWith(start)) continue;
-    const json = line.slice(start.length);
-    try {
-      return { kind, value: JSON.parse(json) };
-    } catch {
-      return { kind, bad: json };
+function readMarker(line: string, nonce: string): { kind: Kind; part?: [number, number]; payload: string } | null {
+  const start = `${PRINT_PREFIX}@@A4S:${nonce}:`;
+  if (!line.startsWith(start)) return null;
+  const head = /^([REM])(?:#(\d{1,6})\/(\d{1,6}))?@@/.exec(line.slice(start.length));
+  const kind = head?.[1] ? KINDS[head[1]] : undefined;
+  if (!head || !kind) return null;
+  const payload = line.slice(start.length + head[0].length);
+  return head[2] ? { kind, part: [Number(head[2]), Number(head[3])], payload } : { kind, payload };
+}
+
+function decode(kind: Kind, json: string): Marked {
+  try {
+    return { kind, value: JSON.parse(json) };
+  } catch {
+    return { kind, bad: json };
+  }
+}
+
+/** Reads every marker in order; chunked payloads are joined back into one marker. */
+function collectMarkers(lines: string[], nonce: string): { marked: Marked[]; rest: string[] } {
+  const marked: Marked[] = [];
+  const rest: string[] = [];
+  let open: { kind: Kind; total: number; parts: string[] } | undefined;
+  const close = (): void => {
+    if (open) marked.push({ kind: open.kind, incomplete: `${open.parts.length} of ${open.total} chunks arrived` });
+    open = undefined;
+  };
+  for (const line of lines) {
+    const found = readMarker(line, nonce);
+    if (!found) {
+      rest.push(line);
+      continue;
+    }
+    if (!found.part) {
+      close();
+      marked.push(decode(found.kind, found.payload));
+      continue;
+    }
+    const [index, total] = found.part;
+    if (index === 1) {
+      close();
+      open = { kind: found.kind, total, parts: [] };
+    }
+    if (!open || open.kind !== found.kind || open.total !== total || open.parts.length !== index - 1) {
+      close();
+      marked.push({ kind: found.kind, incomplete: `chunk ${index} of ${total} arrived out of order` });
+      continue;
+    }
+    open.parts.push(found.payload);
+    if (open.parts.length === open.total) {
+      marked.push(decode(open.kind, open.parts.join("")));
+      open = undefined;
     }
   }
-  return null;
+  close();
+  return { marked, rest };
 }
 
 /**
@@ -106,6 +280,11 @@ function errorLine(value: Partial<ScriptError> | undefined): number | undefined 
 }
 
 function applyMarked(parsed: ParsedOutput, marked: Marked): void {
+  if (marked.incomplete) {
+    const what = marked.kind === "result" ? "result" : "error report";
+    parsed.error = { message: `The ${what} was cut short: ${marked.incomplete}` };
+    return;
+  }
   if (marked.kind === "result") {
     if (marked.bad !== undefined) {
       parsed.error = { message: `Result marker carried invalid JSON: ${marked.bad.slice(0, 200)}` };
@@ -123,31 +302,62 @@ function applyMarked(parsed: ParsedOutput, marked: Marked): void {
   };
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function recordRef(value: unknown): RecordRef | undefined {
+  if (!isObject(value) || typeof value.sysId !== "string" || !value.sysId) return undefined;
+  return { sysId: value.sysId, ...(typeof value.name === "string" ? { name: value.name } : {}) };
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+/** Copies the meta marker's known fields, typed; anything else in it is dropped. */
+function applyMeta(parsed: ParsedOutput, value: unknown): void {
+  if (!isObject(value)) return;
+  if (typeof value.build === "string" && value.build) parsed.build = value.build;
+  if (isObject(value.capture)) {
+    const updateSet = recordRef(value.capture.updateSet);
+    const application = recordRef(value.capture.application);
+    if (updateSet || application) parsed.capture = { ...(updateSet ? { updateSet } : {}), ...(application ? { application } : {}) };
+  }
+  if (isObject(value.messages)) {
+    const error = stringList(value.messages.error);
+    const info = stringList(value.messages.info);
+    if (error.length || info.length) parsed.platformMessages = { ...(error.length ? { error } : {}), ...(info.length ? { info } : {}) };
+  }
+  if (typeof value.converted === "number" && value.converted > 0) {
+    parsed.warnings = [
+      ...(parsed.warnings ?? []),
+      `${value.converted} Java/Glide value(s) in the result were converted (records to {table, sys_id}, others to strings); ` +
+        "return primitives instead: String(gr.field), gr.getValue('field')",
+    ];
+  }
+}
+
 /**
  * Reads the output of a run wrapped with `nonce`. The wrapper epilogue prints
- * exactly one marker (result or error), and it prints it last, so the last
- * marked line is the one accepted; any other marked line is ignored with a warning.
+ * exactly one result-or-error marker and then one meta marker, so the last of
+ * each is the one accepted; any other marked line is ignored with a warning.
  */
 export function parseOutput(output: string, nonce: string, options: { printedOnly?: boolean } = {}): ParsedOutput {
-  const markers = markersFor(nonce);
   const parsed: ParsedOutput = { logs: [] };
-  const marked: Marked[] = [];
-  for (const raw of output.split("\n")) {
-    const found = parseMarked(raw, markers);
-    if (found) {
-      marked.push(found);
-      continue;
-    }
+  const { marked, rest } = collectMarkers(output.split("\n"), nonce);
+  for (const raw of rest) {
     // The echoed wrapper (the platform may truncate it) is not the script's output.
     if (raw.startsWith(WRAPPER_SUFFIX_START.slice(0, 30))) continue;
     // After a compile error everything not printed is the platform's echo of the script.
     if (options.printedOnly && !raw.startsWith(PRINT_PREFIX)) continue;
     if (raw.trim().length > 0) parsed.logs.push(cleanLine(raw));
   }
-  const accepted = marked.at(-1);
+  const outcome = marked.filter((item) => item.kind !== "meta");
+  const meta = marked.filter((item) => item.kind === "meta");
+  const accepted = outcome.at(-1);
   if (accepted) applyMarked(parsed, accepted);
-  if (marked.length > 1) {
-    parsed.warnings = [`${marked.length - 1} extra result/error marker(s) in the output were ignored`];
-  }
+  const extra = outcome.length - 1 + Math.max(0, meta.length - 1);
+  if (extra > 0) parsed.warnings = [`${extra} extra result/error marker(s) in the output were ignored`];
+  const lastMeta = meta.at(-1);
+  if (lastMeta && lastMeta.value !== undefined) applyMeta(parsed, lastMeta.value);
   return parsed;
 }

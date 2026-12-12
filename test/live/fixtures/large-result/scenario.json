@@ -3,5 +3,5 @@
   "family": null,
   "buildTag": null,
   "sanitizerVersion": 1,
-  "description": "Synthetic stand-in for the live 3 MB result; the harness expands {{LARGE_RESULT}} (fixtures are capped at 2 MB)."
+  "description": "Synthetic stand-in for the live 3 MB result; the harness expands {{LARGE_RESULT}} into the chunked result lines wrapper v2 prints (fixtures are capped at 2 MB)."
 }

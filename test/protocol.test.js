@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { markersFor, newNonce, parseOutput, wrapScript } from "../build/protocol.js";
+import vm from "node:vm";
+import { CHUNK_SIZE, markersFor, newNonce, parseOutput, scriptLiteral, wrapScript } from "../build/protocol.js";
+import { parseEs5 } from "./support/server-scripts.mjs";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
 const { result: RESULT_MARKER, error: ERROR_MARKER } = markersFor(NONCE);
@@ -40,7 +42,7 @@ test("each nonce is 128 random bits and fresh", () => {
   const a = newNonce();
   assert.match(a, /^[0-9a-f]{32}$/);
   assert.notEqual(a, newNonce());
-  assert.ok(wrapScript("return 1;", a).includes(`@@A4S:${a}:R@@`));
+  assert.ok(wrapScript("return 1;", a).includes(`"nonce":"${a}"`));
 });
 
 test("printing the old static marker text does not change result", () => {
@@ -67,12 +69,8 @@ test("only one marker is accepted; extras are ignored with a warning", () => {
 });
 
 test("the source echoed on a compilation error is not read as a marker", () => {
-  const output = [
-    "Script compilation error: syntax error (null.null.script; line 1)",
-    `(function () { try { var __ai4snowResult = (function () {var a = ;`,
-    "return a;",
-    `})(); if (typeof __ai4snowResult !== 'undefined') { gs.print('${RESULT_MARKER}' + JSON.stringify(__ai4snowResult)); } } catch (e) { gs.print('${ERROR_MARKER}' + 1); } })();`,
-  ].join("\n");
+  const echo = wrapScript("var a = ;\nreturn a;", NONCE).split("\n");
+  const output = ["Script compilation error: syntax error (null.null.script; line 1)", ...echo].join("\n");
   const parsed = parseOutput(output, NONCE);
   assert.equal(parsed.error, undefined);
   assert.equal(parsed.result, undefined);
@@ -95,4 +93,120 @@ test("a malformed result marker is an error, not a crash", () => {
 
 test("an error marker without JSON keeps the raw text", () => {
   assert.equal(parseOutput(`*** Script: ${ERROR_MARKER}oops`, NONCE).error?.message, "oops");
+});
+
+/** Runs a wrapped script in a fresh context holding `globals` (gs, GlideRecord, ...); returns the printed lines. */
+function runWrapped(script, globals = {}, params) {
+  const printed = [];
+  const gs = { print: (text) => printed.push(`*** Script: ${text}`), ...globals.gs };
+  vm.runInNewContext(wrapScript(script, NONCE, params), { ...globals, gs }, { filename: "script" });
+  return printed;
+}
+
+test("Java and Glide values in a result are converted, not thrown on", () => {
+  const record = { getUniqueValue: () => "a".repeat(32), getTableName: () => "incident", next: () => false, getValue: () => "INC1" };
+  const element = { getED: () => ({}), toString: () => "INC0010001" };
+  const javaString = { [Symbol.toStringTag]: "JavaObject", toString: () => "from java" };
+  const globals = { record, element, javaString };
+  const printed = runWrapped("return { gr: record, number: element, text: javaString, plain: { n: [1, 'x'], when: new Date(0) } };", globals);
+  const parsed = parseOutput(printed.join("\n"), NONCE);
+  assert.equal(parsed.error, undefined);
+  assert.deepEqual(parsed.result, {
+    gr: { table: "incident", sys_id: "a".repeat(32) },
+    number: "INC0010001",
+    text: "from java",
+    plain: { n: [1, "x"], when: "1970-01-01T00:00:00.000Z" },
+  });
+  assert.equal(parsed.warnings?.length, 1);
+  assert.match(parsed.warnings[0], /^3 Java\/Glide value\(s\) in the result were converted/);
+  const top = parseOutput(runWrapped("return record;", globals).join("\n"), NONCE);
+  assert.deepEqual(top.result, { table: "incident", sys_id: "a".repeat(32) });
+});
+
+test("an unserialisable result comes back as an error after the script ran", () => {
+  const parsed = parseOutput(runWrapped("var a = {}; a.self = a; return a;").join("\n"), NONCE);
+  assert.equal(parsed.result, undefined);
+  assert.match(parsed.error?.message ?? "", /^The returned value is not JSON-serialisable: /);
+});
+
+test("the meta marker carries the build tag, capture context and platform messages", () => {
+  const names = { [`${"1".repeat(32)}`]: "AI work", global: "Global" };
+  function GlideRecord(table) {
+    let found;
+    this.get = (id) => ((found = table === "sys_update_set" || table === "sys_scope" ? names[id] : undefined) !== undefined);
+    this.getValue = () => found;
+  }
+  function GlideUpdateSet() {
+    this.get = () => "1".repeat(32);
+  }
+  const javaList = (items) => ({ size: () => items.length, get: (i) => items[i] });
+  const gs = {
+    getProperty: (name) => (name === "glide.buildtag" ? "glide-zurich-07-01-2025__patch1" : null),
+    getCurrentApplicationId: () => "global",
+    getErrorMessages: () => javaList(["Invalid update"]),
+    getInfoMessages: () => [],
+  };
+  const parsed = parseOutput(runWrapped("return 1;", { gs, GlideRecord, GlideUpdateSet }).join("\n"), NONCE);
+  assert.deepEqual(parsed, {
+    logs: [],
+    result: 1,
+    build: "glide-zurich-07-01-2025__patch1",
+    capture: { updateSet: { sysId: "1".repeat(32), name: "AI work" }, application: { sysId: "global", name: "Global" } },
+    platformMessages: { error: ["Invalid update"] },
+  });
+});
+
+test("a failing platform call in the meta epilogue never costs the result", () => {
+  const boom = () => {
+    throw new Error("not allowed");
+  };
+  const gs = { getProperty: boom, getCurrentApplicationId: boom, getErrorMessages: boom, getPreference: boom };
+  function GlideUpdateSet() {
+    throw new Error("no class");
+  }
+  const parsed = parseOutput(runWrapped("return 'kept';", { gs, GlideUpdateSet }).join("\n"), NONCE);
+  assert.deepEqual(parsed, { logs: [], result: "kept" });
+});
+
+test("a 2 MB result is printed in chunks and reassembled, surrogate pairs kept whole", () => {
+  // The opening quote shifts the JSON by one: the pair straddles the first chunk boundary.
+  const value = `${"a".repeat(CHUNK_SIZE - 2)}\u{1F600}${"Ж".repeat(2 * 1024 * 1024 - CHUNK_SIZE)}`;
+  const printed = runWrapped("return big;", { big: value });
+  const chunks = printed.filter((line) => line.includes(`@@A4S:${NONCE}:R#`));
+  assert.equal(chunks.length, 5);
+  assert.match(chunks[0], new RegExp(`^\\*\\*\\* Script: @@A4S:${NONCE}:R#1/5@@"a`));
+  for (const line of chunks) assert.doesNotMatch(line, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  assert.equal(parseOutput(printed.join("\n"), NONCE).result, value);
+});
+
+test("missing or out-of-order chunks are an error, never a partial result", () => {
+  const printed = runWrapped("return big;", { big: "x".repeat(CHUNK_SIZE * 2) });
+  const chunks = printed.filter((line) => line.includes(":R#"));
+  assert.equal(chunks.length, 3);
+  const missing = parseOutput(printed.filter((line) => line !== chunks[1]).join("\n"), NONCE);
+  assert.equal(missing.result, undefined);
+  assert.match(missing.error?.message ?? "", /^The result was cut short: chunk 3 of 3 arrived out of order/);
+  const truncated = parseOutput(printed.filter((line) => line !== chunks[2]).join("\n"), NONCE);
+  assert.equal(truncated.error?.message, "The result was cut short: 2 of 3 chunks arrived");
+});
+
+test("a throw on line 1 reports line 1: the prelude shares the script's first line", () => {
+  const parsed = parseOutput(runWrapped("throw new Error('first');\nreturn 1;").join("\n"), NONCE);
+  assert.deepEqual([parsed.error?.message, parsed.error?.line], ["first", 1]);
+});
+
+test("the script's own A4S cannot break the epilogue", () => {
+  assert.equal(parseOutput(runWrapped("var A4S = null; return 2;").join("\n"), NONCE).result, 2);
+  assert.equal(parseOutput(runWrapped("A4S = null; return 3;").join("\n"), NONCE).result, 3);
+  assert.equal(parseOutput(runWrapped("return A4S.version;").join("\n"), NONCE).result, 2);
+});
+
+test("parameters reach the script as one JSON literal, hostile values intact", () => {
+  const params = { quote: "it's \"x\"", close: "'); gs.print('pwned'); ('", comment: "*/ //", tag: "</script>", lines: "a\u2028b\u2029c\nd", slash: "\\", wrapper: "})(); evil(); (function () {" };
+  const wrapped = wrapScript("return A4S.params;", NONCE, params);
+  assert.doesNotThrow(() => parseEs5(wrapped));
+  assert.ok(!wrapped.includes("\u2028") && !wrapped.includes("\u2029"));
+  const printed = runWrapped("return A4S.params;", {}, params);
+  assert.deepEqual(parseOutput(printed.join("\n"), NONCE), { logs: [], result: params });
+  assert.equal(scriptLiteral("\u2028"), '"\\u2028"');
 });

@@ -407,7 +407,10 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     bytes: Buffer.byteLength(full),
     ...(output.returned ? { resultShape: resultShape(output.result) } : {}),
     hint: SPILL_HINT,
+    ...(output.platformMessages ? { platformMessages: output.platformMessages } : {}),
     ...(output.warnings || warnings.length ? { warnings: [...(output.warnings ?? []), ...warnings] } : {}),
+    ...(output.build ? { build: output.build } : {}),
+    ...(output.capture ? { capture: output.capture } : {}),
     durationMs: output.durationMs,
     ...(output.host ? { host: output.host } : {}),
   };

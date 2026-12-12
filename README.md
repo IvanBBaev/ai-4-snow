@@ -134,6 +134,17 @@ with its line number. The wrapper's result and error markers carry a random nonc
 printed text (instance data, business-rule output) can never forge `result` or `error`;
 anomalies such as extra markers come back in `warnings`.
 
+The wrapper (v2, ES5, global scope) adds a one-line prelude on the script's first line, so
+line numbers stay those of the script. It defines `A4S` (a reserved name; parameters reach the
+script as `A4S.params` through one JSON literal, never spliced into the source). A GlideRecord
+or GlideElement (or another Java object) in the result becomes `{table, sys_id}` or a string,
+with a warning, instead of failing the run. A result over 500 KB is printed in numbered chunks
+and joined again; missing chunks are an error, never a partial result. After the result the
+wrapper reports `build` (`glide.buildtag`), `capture: {updateSet, application}` (each
+`{sysId, name}`, read after the script ran: where metadata writes were captured) and
+`platformMessages: {error, info}` (session messages such as a business rule aborting a
+write). Each of these is best effort: a platform call that fails only drops its field.
+
 The script comes from a file, or from stdin when the file is omitted or is `-` (piped, at most
 5 MB; with no file and a terminal on stdin, `run` exits 64 instead of waiting for input). UTF-8,
 UTF-8 with a BOM and UTF-16 (as PowerShell 5.1 writes it) are accepted and CRLF becomes LF; a
@@ -203,8 +214,9 @@ the Markdown views `kb table` / `kb search`. Each document starts with `"v": 1` 
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
 `kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
-failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, error, logs,
-warnings, knowledge, hints, durationMs`. In `run`, `returned` tells "returned nothing"
+failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, error,
+platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
+`build`, `capture`). In `run`, `returned` tells "returned nothing"
 (`false`, no `result`) from "returned null" (`true`, `"result": null`).
 When a network error is behind a failure, `run`, `probe` and `discover` add
 `cause: {code, hint}`, e.g. `SELF_SIGNED_CERT_IN_CHAIN` with a hint to set

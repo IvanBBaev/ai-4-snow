@@ -48,7 +48,7 @@ test("CRLF is normalised and a throw on line 3 reports line 3", () => {
   const gs = { print: (text) => printed.push(`*** Script: ${text}`) };
   // Evaluated under the file name "script", so the stack frames read "script:<line>" as on the instance.
   vm.runInNewContext(wrapScript(script, nonce), { gs }, { filename: "script" });
-  assert.ok(printed.at(-1).includes(markersFor(nonce).error));
+  assert.ok(printed.some((line) => line.includes(markersFor(nonce).error)));
   const parsed = parseOutput(printed.join("\n"), nonce);
   assert.equal(parsed.error?.message, "boom");
   assert.equal(parsed.error?.line, 3);

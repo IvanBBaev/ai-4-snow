@@ -132,6 +132,25 @@
     "platformError": {
       "type": "string"
     },
+    "platformMessages": {
+      "type": "object",
+      "description": "Session messages the platform queued during the run (gs.getErrorMessages / gs.getInfoMessages), e.g. why a business rule aborted a write.",
+      "properties": {
+        "error": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "info": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "logs": {
       "type": "array",
       "items": {
@@ -143,6 +162,23 @@
       "items": {
         "type": "string"
       }
+    },
+    "build": {
+      "type": "string",
+      "description": "The instance build tag (glide.buildtag), read by the wrapper."
+    },
+    "capture": {
+      "type": "object",
+      "description": "Where metadata writes of the run were captured: the current update set and application, read after the script ran.",
+      "properties": {
+        "updateSet": {
+          "$ref": "#/$defs/recordRef"
+        },
+        "application": {
+          "$ref": "#/$defs/recordRef"
+        }
+      },
+      "additionalProperties": false
     },
     "knowledge": {
       "$ref": "#/$defs/knowledge"
@@ -316,6 +352,21 @@
       "required": [
         "code",
         "hint"
+      ],
+      "additionalProperties": false
+    },
+    "recordRef": {
+      "type": "object",
+      "properties": {
+        "sysId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sysId"
       ],
       "additionalProperties": false
     }

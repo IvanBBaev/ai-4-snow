@@ -19,8 +19,8 @@ test("the ES5 check rejects ES2015+ syntax and reserved-word property names in t
     let: wrapper.replace("var __ai4snowResult", "let __ai4snowResult"),
     const: wrapper.replace("var __ai4snowResult", "const __ai4snowResult"),
     arrow: wrapper.replace("(function () {", "(() => {"),
-    template: wrapper.replace("String((e && e.message) || e)", "`${e}`"),
-    shorthand: wrapper.replace("message: String((e && e.message) || e)", "e"),
+    template: wrapper.replace("str((e && e.message) || e)", "`${e}`"),
+    shorthand: wrapper.replace("message: str((e && e.message) || e)", "e"),
     "reserved key": wrapper.replace("message:", "class:"),
   };
   for (const [name, script] of Object.entries(mutations)) {

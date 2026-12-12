@@ -73,7 +73,9 @@ Rules for the script:
   the global scope runs in ES5 mode ("Script ES Level: 0"). Quote reserved words used
   as object keys: `{ 'class': x }`, not `{ class: x }` (a compilation error in ES5).
 - Convert every field to a primitive: `String(gr.field)`, `gr.getValue('field')`,
-  `gr.getDisplayValue('field')`. Never return a GlideRecord or GlideElement.
+  `gr.getDisplayValue('field')`. Never return a GlideRecord or GlideElement (the wrapper
+  turns them into `{table, sys_id}` / strings and adds a warning).
+- `A4S` is a reserved name (the wrapper's object); do not define it.
 - Always bound queries: `setLimit(...)`, or use `GlideAggregate` for counts.
   Keep the returned JSON small (hundreds of rows, not thousands).
 - Do not write (`insert`, `update`, `deleteRecord`, `updateMultiple`,
@@ -133,6 +135,12 @@ A run whose JSON exceeds 16 KB prints only a summary (`truncated: true`, `out`, 
 In Windows PowerShell 5.1, add `--ascii` when you capture the JSON (non-ASCII becomes
 `\uXXXX`, same values). Stderr lines (`ai-4-snow: …`) are notes for people; the exit code
 and stdout carry the outcome.
+
+A run also reports `build` (the instance build tag) and `capture: {updateSet, application}`
+(each `{sysId, name}`): the update set and application that metadata writes of this run were
+captured into. `platformMessages: {error, info}` holds session messages the platform queued,
+e.g. a business rule that aborted a write; a write with an error message there did not happen,
+even with `ok: true`.
 
 | Exit | `failure` | `ran` | Do |
 |---|---|---|---|

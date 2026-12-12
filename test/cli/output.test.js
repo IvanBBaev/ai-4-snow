@@ -37,6 +37,24 @@ test("snapshot: a script failure", async () => {
   );
 });
 
+test("snapshot: the wrapper's meta marker adds platformMessages, build and capture; --out keeps them", async () => {
+  const meta = {
+    build: "glide-test-build",
+    capture: { updateSet: { sysId: "1".repeat(32), name: "Default" }, application: { sysId: "global", name: "Global" } },
+    messages: { error: ["Operation against file 'x' was aborted by Business Rule 'y'"] },
+  };
+  const post = scriptOutput((markers) => [`${markers.result}1`, `${markers.meta}${JSON.stringify(meta)}`]);
+  const { exit, stdout } = await run(post);
+  assert.equal(exit, 0);
+  assert.equal(
+    stable(stdout),
+    '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":1,"platformMessages":{"error":["Operation against file \'x\' was aborted by Business Rule \'y\'"]},"logs":[],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0,"build":"glide-test-build","capture":{"updateSet":{"sysId":"11111111111111111111111111111111","name":"Default"},"application":{"sysId":"global","name":"Global"}}}\n',
+  );
+  const summary = await run(post, ["--out", path.join(tempDir("ai4snow-out-"), "full.json")]);
+  assert.equal(summary.json.truncated, true);
+  assert.deepEqual([summary.json.build, summary.json.capture, summary.json.platformMessages], [meta.build, meta.capture, meta.messages]);
+});
+
 test("returned separates 'returned nothing' from 'returned null'", async () => {
   const nothing = await run(scriptOutput(() => ["only a log"]));
   assert.equal(nothing.json.returned, false);

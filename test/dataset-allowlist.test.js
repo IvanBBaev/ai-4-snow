@@ -19,6 +19,8 @@ const ALLOWED_TABLES = new Set([
   "sys_hub_flow",
   "sys_relationship",
   "v_plugin",
+  // The wrapper's capture context (B-217): one row of each by sys_id, names only.
+  "sys_update_set",
 ]);
 
 const TABLE_APIS = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate", "GlideQuery", "GlideMultipleUpdate", "GlideMultipleDelete"]);
@@ -27,8 +29,8 @@ const TABLE_APIS = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate"
  * The tables a script opens with a Glide table API. A table name must be a string
  * literal or a variable initialised with one; anything else is reported as dynamic.
  */
-function tablesOf(script) {
-  const program = parseEs5(wrapScript(script, GOLDEN_NONCE));
+function tablesOf(script, wrap = (body) => wrapScript(body, GOLDEN_NONCE)) {
+  const program = parseEs5(wrap(script));
   // name -> its string literal; null when it is declared twice, reassigned or not a literal.
   const strings = new Map();
   const bind = (name, value) => strings.set(name, strings.has(name) ? null : value);
@@ -60,10 +62,12 @@ test("discovery scripts query only allow-listed metadata tables", () => {
 
 test("the extraction sees each dataset's table in its page scripts", () => {
   const scripts = discoveryScripts();
-  assert.deepEqual([...tablesOf(scripts.instance)], [], "the instance info reads properties only");
+  assert.deepEqual([...tablesOf("")], ["sys_update_set", "sys_scope"], "the wrapper reads its capture context");
+  const own = (script) => [...tablesOf(script, (body) => `(function () {${body}\n})();`)];
+  assert.deepEqual(own(scripts.instance), [], "the instance info reads properties only");
   for (const spec of DATASETS) {
-    assert.deepEqual([...tablesOf(scripts[`page-${spec.file}`])], [spec.table], spec.file);
-    assert.deepEqual([...tablesOf(scripts[`page-${spec.file}-next`])], [spec.table], `${spec.file} next page`);
+    assert.deepEqual(own(scripts[`page-${spec.file}`]), [spec.table], spec.file);
+    assert.deepEqual(own(scripts[`page-${spec.file}-next`]), [spec.table], `${spec.file} next page`);
   }
 });
 

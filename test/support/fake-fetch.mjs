@@ -12,8 +12,8 @@ export const FORM =
 
 /** The per-run nonce the runner put into the wrapped script it posted. */
 export function nonceOf(script) {
-  const nonce = script?.match(/@@A4S:([0-9a-f]+):R@@/)?.[1];
-  if (!nonce) throw new Error("the posted script carries no wrapper marker");
+  const nonce = script?.match(/"nonce":"([0-9a-f]+)"/)?.[1];
+  if (!nonce) throw new Error("the posted script carries no wrapper nonce");
   return nonce;
 }
 

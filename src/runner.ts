@@ -21,7 +21,7 @@ import {
   type PageAnswer,
   type PageVerdict,
 } from "./page.js";
-import { newNonce, parseOutput, wrapScript, type ScriptError } from "./protocol.js";
+import { newNonce, parseOutput, wrapScript, type CaptureContext, type PlatformMessages, type ScriptError } from "./protocol.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike } from "./session.js";
 
 /**
@@ -141,6 +141,12 @@ export interface ExecResult extends FailureDetail {
   logs: string[];
   /** Anomalies in the output, e.g. ignored extra markers. */
   warnings?: string[];
+  /** Session messages the platform queued during the run (wrapper meta marker). */
+  platformMessages?: PlatformMessages;
+  /** The instance's glide.buildtag (wrapper meta marker). */
+  build?: string;
+  /** Current update set and application after the run (wrapper meta marker). */
+  capture?: CaptureContext;
   historyId?: string;
 }
 
@@ -291,8 +297,11 @@ async function postScript(
     ...(parsed.result !== undefined ? { result: parsed.result } : {}),
     ...(parsed.error ? { error: parsed.error } : {}),
     ...(platformError ? { platformError } : {}),
+    ...(parsed.platformMessages ? { platformMessages: parsed.platformMessages } : {}),
     logs: parsed.logs,
     ...(parsed.warnings ? { warnings: parsed.warnings } : {}),
+    ...(parsed.build ? { build: parsed.build } : {}),
+    ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...(page.historyId ? { historyId: page.historyId } : {}),
   };
 }

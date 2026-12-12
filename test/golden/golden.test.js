@@ -11,7 +11,7 @@ const HINT = "if the change is intended, run `npm run golden:update` and review 
 
 test("the golden set matches the generated scripts: none missing, none stale", () => {
   const files = goldenFiles();
-  assert.ok("wrapper-v1.js" in files && "instance.js" in files);
+  assert.ok("wrapper-v2.js" in files && "instance.js" in files);
   assert.deepEqual(readdirSync(dir).filter(isGolden).sort(), Object.keys(files).sort(), HINT);
 });
 

@@ -38,7 +38,7 @@ export function postedScripts() {
 
 /** The committed golden files (test/golden/*.js) by file name: the wrapper and the discovery scripts. */
 export function goldenFiles() {
-  const files = { "wrapper-v1.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE)}\n` };
+  const files = { "wrapper-v2.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE)}\n` };
   for (const [name, body] of Object.entries(discoveryScripts())) files[`${name}.js`] = `${body}\n`;
   return files;
 }

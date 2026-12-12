@@ -20,16 +20,21 @@ skipped with its reason. They still run every scenario body offline against repl
 
 ## Scenarios
 
-`probe`; `return 1`; a script error; a compile error; a 3 MB result; a 30 s `gs.sleep` with
-`--timeout 5`; a discover dry run that only counts `sys_db_object` (no rows). They need no
-cleanup on the instance: they write nothing there, and every local file goes to a throw-away
-config folder that is removed after the run. Pending items change these scenarios:
+The scenarios:
 
-- B-007 adds the cancel and logout after a timeout.
-- B-014 makes the 3 MB result spill to a file.
-- `discover` has no dry-run mode yet, so the count scenario runs a count-only script.
+- `probe`;
+- `return 1`;
+- a script error;
+- a compile error (reported as `error.kind: "compile"`, with the lines around it, and without
+  the platform's echo of the script);
+- a 3 MB result (spilled to a file; stdout gets the summary);
+- a 30 s `gs.sleep` with `--timeout 5` (the CLI asks the instance to cancel the transaction,
+  then signs out);
+- a discover dry run that only counts `sys_db_object` (no rows). `discover` has no dry-run mode
+  yet, so this scenario runs a count-only script.
 
-Each of these items updates its scenario and fixture.
+They need no cleanup on the instance: they write nothing there. Every local file, the spill
+file included, goes to a throw-away config folder that is removed after the run.
 
 ## Running it
 

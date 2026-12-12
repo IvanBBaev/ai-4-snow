@@ -212,8 +212,9 @@ export function liveTier(config, { fetchImpl = (...args) => globalThis.fetch(...
 /**
  * The dry-run target: every CLI call is answered from the scenario's replay fixture
  * (test/live/fixtures/<id>, B-109 format) through the replay harness. `scenario.replay`
- * may `expand` the exchanges, and may `hang` one request (held until the CLI aborts it;
- * `onHang` lets a test advance mocked timers instead of waiting).
+ * may `expand` the exchanges, and may `hang` a request key (e.g. "POST /sys.scripts.do"):
+ * such a request never reaches the replay (its fixture holds no exchange for it) and is
+ * held until the CLI aborts it; `onHang` lets a test advance mocked timers instead of waiting.
  */
 export function replayTier({ fixturesRoot = LIVE_FIXTURES } = {}) {
   return {
@@ -226,7 +227,7 @@ export function replayTier({ fixturesRoot = LIVE_FIXTURES } = {}) {
       writeInstance(env, "fixture", { host: PLACEHOLDER.host, user: PLACEHOLDER.user, password: PLACEHOLDER.password, protected: false });
       const fetchImpl = (url, init = {}) => {
         const key = `${init.method ?? "GET"} ${new URL(url).pathname}`;
-        if (key !== hang || replay.remaining().length > 0) return replay.fetchImpl(url, init);
+        if (key !== hang) return replay.fetchImpl(url, init);
         return new Promise((resolve, reject) => {
           const { signal } = init;
           if (!signal) return reject(new Error(`${key} hangs, but the CLI sent no abort signal`));

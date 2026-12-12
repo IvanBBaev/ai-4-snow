@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/cancel_my_transaction.do"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><body>Transaction cancelled</body></html>\n"
+  }
+}

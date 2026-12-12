@@ -4,6 +4,7 @@
 // Read-only only: the scripts return constants or read sys_* metadata.
 
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { EXIT } from "../../build/errors.js";
 
 /** 3 MiB of "x": large enough to stress the transfer and the stdout cap (B-014). */
@@ -55,7 +56,12 @@ export const SCENARIOS = [
       assert.equal(json.failure, "script");
       assert.equal(json.ran, "yes");
       assert.equal(json.returned, false, "the echoed wrapper source is never read as a result");
-      assert.equal(typeof json.platformError, "string");
+      assert.equal(json.error.kind, "compile");
+      assert.match(json.error.message, /^Script compilation error/);
+      assert.equal(json.error.line, 1);
+      assert.deepEqual(json.error.source, ["return (;"]);
+      assert.equal(json.platformError, undefined, "a compile error is reported once, as error");
+      assert.ok(!json.logs.some((line) => line.includes("__ai4snowResult")), "the platform's echo of the wrapped script is not in logs");
     },
   },
   {
@@ -66,12 +72,25 @@ export const SCENARIOS = [
         exchanges.map((e) => (e.response.body.includes("{{LARGE_RESULT}}") ? { ...e, response: { ...e.response, body: e.response.body.replace("{{LARGE_RESULT}}", "x".repeat(LARGE_RESULT_CHARS)) } } : e)),
     },
     async body(session) {
-      const { exit, json, stderr } = await session.cli(["run", "--no-history"], { stdin: `return new Array(${LARGE_RESULT_CHARS} + 1).join('x');` });
+      const { exit, json, stdout, stderr } = await session.cli(["run", "--no-history"], { stdin: `return new Array(${LARGE_RESULT_CHARS} + 1).join('x');` });
       assert.equal(exit, EXIT.ok, stderr);
-      assert.equal(typeof json.result, "string");
-      assert.equal(json.result.length, LARGE_RESULT_CHARS);
-      assert.match(json.result, /^x+$/);
-      // B-014 adds the stdout cap: then the result is spilled to a file and this asserts the spill.
+      // Above the 16 KB stdout budget the document is spilled to a file; stdout gets a summary.
+      assert.ok(Buffer.byteLength(stdout) <= 16_384, `stdout is ${Buffer.byteLength(stdout)} bytes`);
+      assert.equal(json.truncated, true);
+      assert.equal(json.returned, true);
+      assert.equal(json.result, undefined, "the result itself stays in the file");
+      assert.ok(json.bytes > LARGE_RESULT_CHARS, `bytes: ${json.bytes}`);
+      assert.ok(json.resultShape !== undefined && typeof json.hint === "string");
+      try {
+        assert.ok(existsSync(json.out), "the spill file exists");
+        const spilled = JSON.parse(readFileSync(json.out, "utf8"));
+        assert.equal(Buffer.byteLength(readFileSync(json.out)), json.bytes);
+        assert.equal(spilled.ok, true);
+        assert.equal(spilled.result.length, LARGE_RESULT_CHARS);
+        assert.match(spilled.result, /^x+$/);
+      } finally {
+        rmSync(json.out, { force: true });
+      }
     },
   },
   {
@@ -83,8 +102,10 @@ export const SCENARIOS = [
       assert.equal(exit, EXIT.unknown);
       assert.equal(json.failure, "timeout");
       assert.equal(json.ran, "unknown");
-      assert.ok(elapsedMs < 20_000, `gave up after ${elapsedMs} ms`);
-      // B-007 adds the server-side cancel and the logout after a timeout; the fixture then gains those exchanges.
+      // The instance was asked to cancel the running transaction; the session then signed out
+      // (the replay fixture checks the order: cancel_my_transaction.do, then logout.do).
+      assert.equal(json.cancel, "requested");
+      assert.ok(elapsedMs < 40_000, `gave up after ${elapsedMs} ms`);
     },
   },
   {

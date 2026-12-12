@@ -3,5 +3,5 @@
   "family": null,
   "buildTag": null,
   "sanitizerVersion": 1,
-  "description": "Synthetic stand-in for the live timeout: the script POST never answers (the harness holds it until the CLI aborts)."
+  "description": "Synthetic stand-in for the live timeout: the script POST never answers (the harness holds it until the CLI aborts); the CLI then asks the instance to cancel the transaction and signs out."
 }

@@ -137,7 +137,7 @@ How the table works:
 | B-312 | Live identity and staleness marker | W3 | B-217, B-305 | done 0ebae2b | [spec](BACKLOG.md#b-312--live-identity-and-staleness-marker) |
 | B-313 | Knowledge access layer | W3 | B-308 | done f1a6ca9 | [spec](BACKLOG.md#b-313--knowledge-access-layer) |
 | B-314 | Encoded-query parser | W3 | — | done 7098889 | [spec](BACKLOG.md#b-314--encoded-query-parser) |
-| B-315 | Knowledge-backed rules and schema preflight | W3 | B-313, B-314, B-210, B-302 | todo | [spec](BACKLOG.md#b-315--knowledge-backed-rules-and-schema-preflight) |
+| B-315 | Knowledge-backed rules and schema preflight | W3 | B-313, B-314, B-210, B-302 | done 718692b | [spec](BACKLOG.md#b-315--knowledge-backed-rules-and-schema-preflight) |
 | B-401 | SKILL.md rewrite | W4 | B-016, B-210, B-306, B-310, B-214, B-014 | done 69b4109 | [spec](BACKLOG.md#b-401--skillmd-rewrite) |
 | B-402 | Glide reference and `guide glide` | W4 | B-401 | done 52d57df | [spec](BACKLOG.md#b-402--glide-reference-and-guide-glide) |
 | B-403 | Agent install | W4 | B-401, B-009 | done e5e6fef | [spec](BACKLOG.md#b-403--agent-install) |

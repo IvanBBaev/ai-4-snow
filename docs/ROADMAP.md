@@ -161,7 +161,7 @@ How the table works:
 | B-605 | Overview, scope, domain and glossary pages | W6 | B-604 | todo | [spec](BACKLOG.md#b-605--overview-scope-domain-and-glossary-pages) |
 | B-606 | Snapshot datasets v2 | W6 | B-308, B-015 | done d4518ee | [spec](BACKLOG.md#b-606--snapshot-datasets-v2) |
 | B-607 | SI, flow and integration pages | W6 | B-604, B-606 | done d2baae3 | [spec](BACKLOG.md#b-607--si-flow-and-integration-pages) |
-| B-608 | Mermaid diagrams | W6 | B-603 | todo | [spec](BACKLOG.md#b-608--mermaid-diagrams) |
+| B-608 | Mermaid diagrams | W6 | B-603 | done 7b96138 | [spec](BACKLOG.md#b-608--mermaid-diagrams) |
 | B-609 | `kb diff` and comparison pages | W6 | B-303, B-601 | todo | [spec](BACKLOG.md#b-609--kb-diff-and-comparison-pages) |
 | B-610 | `kb export` | W6 | OD-10, B-605 | todo | [spec](BACKLOG.md#b-610--kb-export) |
 | B-611 | Full domain separation modelling | W6 | B-305, B-311 | done aee72ec | [spec](BACKLOG.md#b-611--full-domain-separation-modelling) |

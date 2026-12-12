@@ -6,16 +6,17 @@
 import { createHash } from "node:crypto";
 import { FALLBACK_RULES } from "./fallback.js";
 import { groupFindings } from "./group.js";
-import { analyzeScript } from "./index.js";
-import { decidePrerun, type Decision, type PolicyContext, type PolicyFlags, type RuleCatalog, type RuleDef } from "./policy/prerun.js";
+import { analyzeWithComments } from "./index.js";
+import { decidePrerun, type AppliedSuppression, type Decision, type PolicyContext, type PolicyFlags, type RuleCatalog, type RuleDef } from "./policy/prerun.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
+import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { EsLevel, Finding } from "./types.js";
 
 /** Every rule the run-time analyzer can report, with its tier. */
 export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
-  [...ES_RULE_DEFS, ...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...FALLBACK_RULES].map((rule) => [rule.id, rule]),
+  [...ES_RULE_DEFS, ...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...FALLBACK_RULES, ...SUPPRESS_RULES].map((rule) => [rule.id, rule]),
 );
 
 export const MAX_SHOWN_FINDINGS = 10;
@@ -31,6 +32,8 @@ export interface Verdict {
   omitted: number;
   forced: string[];
   refused: string[];
+  /** Findings lowered by an inline suppression comment (§7.2). */
+  suppressed: AppliedSuppression[];
   usage: string[];
   next?: string;
   /** SHA-256 of the script as decoded (what the user approves, B-227). */
@@ -77,8 +80,16 @@ export function nextStep(findings: readonly Finding[], refused: readonly string[
 }
 
 export function judgeScript(script: string, options: JudgeOptions): Verdict {
-  const analysis = analyzeScript(script, { ...(options.raw ? { raw: true } : {}), ...(options.rollback ? { rollback: true } : {}) });
-  const policy = decidePrerun({ findings: analysis.findings, rules: RULE_CATALOG, flags: options.flags, context: options.context });
+  const { analysis, comments, source } = analyzeWithComments(script, { ...(options.raw ? { raw: true } : {}), ...(options.rollback ? { rollback: true } : {}) });
+  const inline = parseSuppressions(comments, source, RULE_CATALOG);
+  const policy = decidePrerun({
+    findings: [...analysis.findings, ...inline.findings],
+    rules: RULE_CATALOG,
+    flags: options.flags,
+    context: options.context,
+    suppressions: inline.suppressions,
+  });
+  policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
   const mode = analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   const grouped = groupFindings(visible.map(({ binding: _binding, ...finding }) => finding)).sort(
@@ -95,6 +106,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     omitted: grouped.length - shown.length,
     forced: policy.forced,
     refused: policy.refused,
+    suppressed: policy.suppressed,
     usage: policy.usage,
     ...(next ? { next } : {}),
     scriptHash: scriptHash(script),

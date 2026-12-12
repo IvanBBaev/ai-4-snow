@@ -1,0 +1,106 @@
+// Inline suppression comments (reviews/07 §7.2, SAN-12). Pure: no I/O.
+//
+//   // ai4snow-disable-next-line RULE[, RULE] -- reason
+//   // ai4snow-disable-line RULE -- reason
+//   // ai4snow-disable-file RULE -- reason        (first 10 lines only)
+//
+// The reason is mandatory. Tier W/X rules, DATA-SECRET-* and ES-SYNTAX are never lowered by a
+// comment: the agent writes the file and the user sees only the command line, so consent is a
+// flag, never a comment.
+
+import type { Comment } from "../../vendor/acorn/acorn.mjs";
+import type { AppliedSuppression, RuleCatalog, RuleDef, Suppression } from "./policy/prerun.js";
+import type { Source } from "./source.js";
+import type { Finding } from "./types.js";
+
+export const SUPPRESS_RULES: readonly RuleDef[] = [
+  { id: "META-SUPPRESS-NO-REASON", tier: "R", suppressible: false },
+  { id: "META-SUPPRESS-UNKNOWN", tier: "R", suppressible: false },
+  { id: "META-SUPPRESS-IGNORED", tier: "R", suppressible: false },
+  { id: "META-SUPPRESS-UNUSED", tier: "R", suppressible: false },
+];
+
+/** A file-wide suppression must sit in the first 10 lines. */
+export const FILE_DIRECTIVE_LINES = 10;
+
+const DIRECTIVE = /^\s*ai4snow-disable-(next-line|line|file)\b(.*)$/s;
+
+/** A suppression as written, with the comment's own line (for UNUSED). */
+export interface Directive extends Suppression {
+  at: number;
+}
+
+export interface ParsedSuppressions {
+  /** Valid suppressions of suppressible rules, handed to the policy. */
+  suppressions: Directive[];
+  /** META findings about the comments themselves. */
+  findings: Finding[];
+}
+
+/** Whether an inline comment may lower this rule (§7.2). */
+export function commentSuppressible(def: RuleDef | undefined): boolean {
+  if (!def || !def.suppressible || def.tier !== "R") return false;
+  return def.id !== "ES-SYNTAX" && !def.id.startsWith("DATA-SECRET-");
+}
+
+export function parseSuppressions(comments: readonly Comment[], source: Source, rules: RuleCatalog): ParsedSuppressions {
+  const suppressions: Directive[] = [];
+  const findings: Finding[] = [];
+  for (const comment of comments) {
+    const match = DIRECTIVE.exec(comment.value);
+    if (!match) continue;
+    const kind = match[1] as "next-line" | "line" | "file";
+    const start = source.positionAt(comment.start);
+    const end = source.positionAt(comment.end);
+    const meta = (rule: string, action: Finding["action"], message: string, fix?: string): void => {
+      findings.push({ rule, action, resolve: "fix", line: start.line, column: start.column, snippet: source.snippet(start.line, start.column), message, ...(fix ? { fix } : {}) });
+    };
+    const body = (match[2] ?? "").replace(/\*\/\s*$/, "");
+    const separator = body.indexOf(" -- ");
+    const ids = (separator === -1 ? body : body.slice(0, separator)).split(/[\s,]+/).filter(Boolean);
+    const reason = separator === -1 ? "" : body.slice(separator + 4).replace(/\s+/g, " ").trim();
+    if (!reason) {
+      meta("META-SUPPRESS-NO-REASON", "warn", "A suppression comment needs a reason after ' -- '; it was not applied.", `// ai4snow-disable-${kind} ${ids.join(", ") || "RULE"} -- <why this is safe>`);
+      continue;
+    }
+    if (kind === "file" && start.line > FILE_DIRECTIVE_LINES) {
+      meta("META-SUPPRESS-IGNORED", "warn", `ai4snow-disable-file works only in the first ${FILE_DIRECTIVE_LINES} lines; it was not applied.`, "Move it to the top of the script.");
+      continue;
+    }
+    for (const rule of ids) {
+      const def = rules.get(rule);
+      if (!def) {
+        meta("META-SUPPRESS-UNKNOWN", "warn", `${rule} is not a rule ID; the suppression does nothing.`);
+        continue;
+      }
+      if (!commentSuppressible(def)) {
+        const flag = def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : "";
+        meta(
+          "META-SUPPRESS-IGNORED",
+          "warn",
+          `${rule} cannot be suppressed by a comment; it was not applied.`,
+          flag ? `Only the user unlocks it, on the command line (${flag}).` : "Change the script instead.",
+        );
+        continue;
+      }
+      const line = kind === "file" ? undefined : kind === "line" ? start.line : end.line + 1;
+      suppressions.push({ rule, reason, at: start.line, ...(line !== undefined ? { line } : {}) });
+    }
+  }
+  return { suppressions, findings };
+}
+
+/** META-SUPPRESS-UNUSED (info) for every valid suppression that matched no finding. */
+export function unusedSuppressions(directives: readonly Directive[], applied: readonly AppliedSuppression[], source: Source): Finding[] {
+  return directives
+    .filter((d) => !applied.some((a) => a.rule === d.rule && (d.line === undefined || d.line === a.line)))
+    .map((d) => ({
+      rule: "META-SUPPRESS-UNUSED",
+      action: "info" as const,
+      resolve: "fix" as const,
+      line: d.at,
+      column: 1,
+      snippet: source.snippet(d.at),
+      message: `The suppression of ${d.rule} matched no finding; remove it.`,
+    }));
+}

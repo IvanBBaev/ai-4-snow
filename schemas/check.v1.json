@@ -169,6 +169,31 @@
           "items": {
             "type": "string"
           }
+        },
+        "suppressed": {
+          "type": "array",
+          "description": "Findings lowered by an inline ai4snow-disable comment (never tier W/X or DATA-SECRET).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "line",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

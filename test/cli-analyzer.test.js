@@ -122,3 +122,39 @@ test("check needs no instance profiles: pass is exit 0, block is exit 3, usage i
   const piped = await runCli(["check", "-"], { env, stdin: ES2015 });
   assert.equal(piped.exit, 3);
 });
+
+test("attempt guard: attempt counts per file, repeat on an identical script, STOP after 3, reset by a pass", async () => {
+  const { env, file } = setup(WRITE);
+  const go = async () => {
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    return { ...(await runCli(["run", file, "-i", "dev", "--no-history"], { env, fetchImpl: instance.fetchImpl })), instance };
+  };
+  const first = await go();
+  assert.equal(first.exit, 3);
+  assert.equal(first.json.attempt, 1);
+  assert.equal(first.json.repeat, undefined);
+  const second = await go();
+  assert.deepEqual([second.json.attempt, second.json.repeat, second.json.stopRetrying], [2, true, undefined]);
+  assert.match(second.json.next, /^The script is unchanged since the last blocked attempt\. /);
+  writeFileSync(file, `${WRITE}\n// edited`);
+  const third = await go();
+  assert.deepEqual([third.json.attempt, third.json.repeat, third.json.stopRetrying], [3, undefined, true]);
+  assert.equal(third.json.next, "STOP: the analyzer blocked 3 attempts in a row (rules: WRITE-DML). Do not retry; report the findings to the user and ask how to proceed.");
+  assert.deepEqual(third.instance.calls, []);
+  writeFileSync(file, READ);
+  assert.equal((await go()).exit, 0);
+  writeFileSync(file, WRITE);
+  assert.equal((await go()).json.attempt, 1, "a pass resets the counter");
+});
+
+test("blocked history entries carry the attempt and the applied suppressions", async () => {
+  const { env, file } = setup("// ai4snow-disable-next-line ES-LEVEL -- ES2021 engine\nlet n = 1;\n" + WRITE);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, json } = await runCli(["run", file, "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 3);
+  assert.deepEqual(json.analysis.suppressed, [{ rule: "ES-LEVEL", line: 2, reason: "ES2021 engine" }]);
+  const [blocked] = readHistory("dev", dataDir(env));
+  const entry = blocked.blocked ?? blocked;
+  assert.equal(JSON.stringify(entry).includes('"attempt":1'), true);
+  assert.equal(JSON.stringify(entry).includes('"suppressions":[{"rule":"ES-LEVEL"'), true);
+});

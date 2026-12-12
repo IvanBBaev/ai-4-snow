@@ -205,12 +205,25 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
 
 - Writes (`insert`, `update`, `deleteRecord`, `setWorkflow(false)`, …) need
   `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need
-  `--allow RULE` as well. On a protected instance those are refused.
+  `--allow RULE` as well. On a protected instance the `--allow` tier is refused whatever the
+  flags; a confirmed write still needs `--write --reason`.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
   given; the output carries `rollbackContext` when the page exposes it. Rollback does **not**
   undo outbound calls (REST/SOAP, e-mails sent), events and the work they trigger, flows and
   other asynchronous work in other transactions, or schema side effects (tables, fields,
   indexes).
+- Inline suppressions lower a read-tier finding for one line, the next line or the file (the
+  file form only in the first 10 lines), and always need a reason after ` -- `:
+  `// ai4snow-disable-next-line ES-LEVEL -- engine is ES2021 here`. They never lower writes,
+  `--allow` rules, secrets or syntax errors (that consent is a flag the user sees on the command
+  line); such a comment gives `META-SUPPRESS-IGNORED` naming the flag. Applied suppressions come
+  back in `analysis.suppressed`; one without a reason, an unknown rule or an unused one is
+  reported too.
+- Attempt guard: each blocked run carries `attempt` (blocked runs of the same file, or stdin, on
+  that instance within 15 minutes) and `repeat: true` when the script is unchanged since the
+  last block. The third blocked attempt adds `stopRetrying: true` and a `next` that starts with
+  `STOP:` — report the findings and ask the user. A script that passes resets the count; it is
+  kept in `<data>/state/attempts.json`, so it works with `--no-history` too.
 - `ai-4-snow check [file|-]` runs the same analysis offline, with no instance profile or
   credentials: exit 0 for pass or warn, 3 for block, 64 for usage errors.
 - `run --dry-run` never contacts the instance and prints the target (host, scope, protected,

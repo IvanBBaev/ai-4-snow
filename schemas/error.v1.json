@@ -45,6 +45,19 @@
       "type": "string",
       "description": "One instruction: edit the script, or ask the user and rerun with the named flags."
     },
+    "stopRetrying": {
+      "const": true,
+      "description": "The analyzer blocked 3 attempts at this script within 15 minutes: stop, report the findings and ask the user."
+    },
+    "repeat": {
+      "const": true,
+      "description": "The script is unchanged since the last blocked attempt."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Blocked attempts at this file (or stdin) on this instance within 15 minutes."
+    },
     "analysis": {
       "$ref": "#/$defs/analysis"
     }
@@ -214,6 +227,31 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "suppressed": {
+          "type": "array",
+          "description": "Findings lowered by an inline ai4snow-disable comment (never tier W/X or DATA-SECRET).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "line",
+              "reason"
+            ],
+            "additionalProperties": false
           }
         }
       },

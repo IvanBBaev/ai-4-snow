@@ -8,7 +8,8 @@ import { parseSource } from "./parse.js";
 import { dangerousRule } from "./rules/dangerous.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
 import { writeRule } from "./rules/write.js";
-import { createSource } from "./source.js";
+import type { Comment } from "../../vendor/acorn/acorn.mjs";
+import { createSource, type Source } from "./source.js";
 import { walk } from "./walk.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions } from "./types.js";
 
@@ -20,9 +21,16 @@ export { groupFindings } from "./group.js";
 export { esRule, ES_RULE_DEFS, rhinoExtensionFindings, unparsedFindings } from "./rules/es.js";
 
 export function analyzeScript(script: string, options: AnalyzeOptions = {}): Analysis {
+  return analyzeWithComments(script, options).analysis;
+}
+
+/** The analysis plus the parsed comments (empty when the script did not parse), for suppressions. */
+export function analyzeWithComments(script: string, options: AnalyzeOptions = {}): { analysis: Analysis; comments: Comment[]; source: Source } {
   const source = createSource(script);
-  return analyzeFailClosed(source, options, () => {
+  let comments: Comment[] = [];
+  const analysis = analyzeFailClosed(source, options, () => {
     const parsed = parseSource(source, { raw: options.raw });
+    if (parsed.ok) comments = parsed.comments;
     const es = options.es ?? DEFAULT_ES_LEVEL;
     return {
       engine: ENGINE_VERSION,
@@ -33,4 +41,5 @@ export function analyzeScript(script: string, options: AnalyzeOptions = {}): Ana
         : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
     };
   });
+  return { analysis, comments, source };
 }

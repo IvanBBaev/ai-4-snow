@@ -40,6 +40,7 @@ import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
 import { judgeScript, type Verdict } from "./analyzer/verdict.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
+import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { attributionTrailer, newNonce, sanitiseReason, withTrailer, wrapScript } from "./protocol.js";
 import { markdownBlock, markUntrusted } from "./untrusted.js";
 import type { LiveIdentity } from "./protocol.js";
@@ -729,6 +730,7 @@ function analysisOutput(verdict: Verdict): Record<string, unknown> {
     omitted: verdict.omitted,
     ...(verdict.forced.length ? { forced: verdict.forced } : {}),
     ...(verdict.refused.length ? { refused: verdict.refused } : {}),
+    ...(verdict.suppressed.length ? { suppressed: verdict.suppressed } : {}),
   };
 }
 
@@ -740,7 +742,7 @@ function blockedMessage(verdict: Verdict): string {
   return `Not sent: ${parts.join(", ") || "the analyzer refused the script"}.`;
 }
 
-function recordBlocked(ctx: Context, profile: InstanceProfile, verdict: Verdict, flags: Record<string, unknown>): void {
+function recordBlocked(ctx: Context, profile: InstanceProfile, verdict: Verdict, flags: Record<string, unknown>, attempt?: Attempt): void {
   if (ctx.values["no-history"]) return;
   historyWrite(ctx, profile, () => ({
     v: 2,
@@ -754,8 +756,33 @@ function recordBlocked(ctx: Context, profile: InstanceProfile, verdict: Verdict,
     message: blockedMessage(verdict),
     flags,
     scriptSha256: verdict.scriptHash,
-    analysis: { engine: verdict.engine, decision: verdict.decision, findings: verdict.findings.map((f) => ({ rule: f.rule, action: f.action, line: f.line })) },
+    analysis: {
+      engine: verdict.engine,
+      decision: verdict.decision,
+      findings: verdict.findings.map((f) => ({ rule: f.rule, action: f.action, line: f.line })),
+      ...(verdict.suppressed.length ? { suppressions: verdict.suppressed } : {}),
+      ...(attempt ? { attempt: attempt.attempt } : {}),
+    },
   }));
+}
+
+/** Counts a blocked attempt; the guard is advice, so a state-file failure only drops it. */
+function blockedAttempt(ctx: Context, profile: InstanceProfile, verdict: Verdict): Attempt | undefined {
+  try {
+    return recordBlockedAttempt(ctx.home, attemptKey(profile.name, ctx.args[0]), verdict.scriptHash, ctx.deps.now());
+  } catch {
+    return undefined;
+  }
+}
+
+/** §8.2: a repeat says so; the third blocked attempt in 15 minutes replaces `next` with STOP. */
+function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
+  const next = verdict.next ?? "";
+  if (attempt?.stopRetrying) {
+    const rules = [...new Set(verdict.findings.filter((f) => f.action === "block").map((f) => f.rule))].join(", ");
+    return `STOP: the analyzer blocked ${attempt.attempt} attempts in a row (rules: ${rules}). Do not retry; report the findings to the user and ask how to proceed.`;
+  }
+  return attempt?.repeat ? `The script is unchanged since the last blocked attempt. ${next}` : next;
 }
 
 /** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
@@ -1121,8 +1148,14 @@ const COMMANDS: readonly Command[] = [
         return EXIT.ok;
       }
       if (verdict.decision === "block" || verdict.decision === "protected") {
-        recordBlocked(ctx, profile, verdict, flags);
-        throw new BlockedError(blockedMessage(verdict), { instance: profile.name, next: verdict.next ?? "", analysis: analysisOutput(verdict) });
+        const attempt = blockedAttempt(ctx, profile, verdict);
+        recordBlocked(ctx, profile, verdict, flags, attempt);
+        throw new BlockedError(blockedMessage(verdict), { instance: profile.name, next: attemptNext(verdict, attempt), analysis: analysisOutput(verdict), ...(attempt ? { attempt } : {}) });
+      }
+      try {
+        resetAttempts(ctx.home, attemptKey(profile.name, ctx.args[0]), ctx.deps.now());
+      } catch {
+        // The guard is advice; the run goes on.
       }
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);

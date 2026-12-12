@@ -1,6 +1,8 @@
 // The exit-code contract (docs/BACKLOG.md "Shared contract") and the errors that
 // map onto it. Every failing exit prints one JSON envelope on stdout.
 
+import type { Attempt } from "./analyzer/attempts.js";
+
 /** Exit codes, keyed to the agent's next action. */
 export const EXIT = {
   /** The script ran; the answer is in `result`. */
@@ -73,8 +75,17 @@ export class ProtectedError extends CliError {
  * whether to edit the script or to ask the user; `analysis` lists the findings.
  */
 export class BlockedError extends CliError {
-  constructor(message: string, details: { instance: string; next: string; analysis: Record<string, unknown> }) {
-    super(message, EXIT.notSent, "blocked", undefined, { instance: details.instance, ran: "no", next: details.next, analysis: details.analysis });
+  constructor(message: string, details: { instance: string; next: string; analysis: Record<string, unknown>; attempt?: Attempt }) {
+    const { attempt } = details;
+    super(message, EXIT.notSent, "blocked", undefined, {
+      instance: details.instance,
+      ran: "no",
+      next: details.next,
+      ...(attempt?.stopRetrying ? { stopRetrying: true } : {}),
+      ...(attempt?.repeat ? { repeat: true } : {}),
+      ...(attempt ? { attempt: attempt.attempt } : {}),
+      analysis: details.analysis,
+    });
   }
 }
 
@@ -96,6 +107,9 @@ export interface ErrorEnvelope {
   needsUserConfirmation?: true;
   ran?: "no";
   next?: string;
+  stopRetrying?: true;
+  repeat?: true;
+  attempt?: number;
   analysis?: Record<string, unknown>;
 }
 

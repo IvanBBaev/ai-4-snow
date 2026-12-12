@@ -323,7 +323,7 @@ export type Output = RunOutput | CheckOutput | RunSummaryOutput | MigrateOutput 
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
-  "v", "command", "ok", "kb", "failure", "reason", "message", "next", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error", "analysis",
+  "v", "command", "ok", "kb", "failure", "reason", "message", "next", "stopRetrying", "repeat", "attempt", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error", "analysis",
   "platformError", "platformMessages", "logs", "untrusted", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 

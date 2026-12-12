@@ -123,7 +123,7 @@ How the table works:
 | B-226 | Human-only login/logout and credential record binding | W2 | B-225, B-011, B-012 | todo | [spec](BACKLOG.md#b-226--human-only-loginlogout-and-credential-record-binding) |
 | B-227 | Protected-instance policy: data policy, PII, approval hash, X tier | W2 | OD-11, B-216, B-210, B-226 | todo | [spec](BACKLOG.md#b-227--protected-instance-policy-data-policy-pii-approval-hash-x-tier) |
 | B-228 | Protected profiles without stored passwords (human MFA session) | W2 | OD-05, OD-11, B-226, B-224 | todo | [spec](BACKLOG.md#b-228--protected-profiles-without-stored-passwords-human-mfa-session) |
-| B-301 | Identity module and instance.json | W3 | B-107, B-012 | todo | [spec](BACKLOG.md#b-301--identity-module-and-instancejson) |
+| B-301 | Identity module and instance.json | W3 | B-107, B-012 | done f3d6cc9 | [spec](BACKLOG.md#b-301--identity-module-and-instancejson) |
 | B-302 | Host binding, instance tag line, code-point ordering | W3 | B-301, B-214 | todo | [spec](BACKLOG.md#b-302--host-binding-instance-tag-line-code-point-ordering) |
 | B-303 | Re-key knowledge by instance key, with migration | W3 | OD-08, B-302 | todo | [spec](BACKLOG.md#b-303--re-key-knowledge-by-instance-key-with-migration) |
 | B-304 | Default-instance policy | W3 | OD-09, B-302 | todo | [spec](BACKLOG.md#b-304--default-instance-policy) |

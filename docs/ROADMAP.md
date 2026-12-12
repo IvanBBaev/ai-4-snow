@@ -111,6 +111,7 @@ How the table works:
 | B-113 | Design-doc consolidation and committed decisions log | W1 | — | done 4f2cead | [spec](BACKLOG.md#b-113--design-doc-consolidation-and-committed-decisions-log) |
 | B-114 | Record platform fixtures and run the live tier on the PDI | W1 | OD-06, B-111, B-108 | blocked-owner | [spec](BACKLOG.md#b-114--record-platform-fixtures-and-run-the-live-tier-on-the-pdi) |
 | B-115 | Windows acceptance run on the owner's machine | W1 | B-103, B-104, B-105, B-106, B-108 | blocked-owner | [spec](BACKLOG.md#b-115--windows-acceptance-run-on-the-owners-machine) |
+| B-116 | CI before merge on work branches | W1 | B-101 | todo | [spec](BACKLOG.md#b-116--ci-before-merge-on-work-branches) |
 | B-201 | Vendor acorn | W2 | — | done 7ca7574 | [spec](BACKLOG.md#b-201--vendor-acorn) |
 | B-202 | Analyzer core: types, source model, parse | W2 | B-201 | done 7c77076 | [spec](BACKLOG.md#b-202--analyzer-core-types-source-model-parse) |
 | B-203 | Walker, scopes, abstract values | W2 | B-202 | done 8404bde | [spec](BACKLOG.md#b-203--walker-scopes-abstract-values) |

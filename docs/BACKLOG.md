@@ -19,7 +19,8 @@ specification of each item.
   [DECISIONS.md](DECISIONS.md) (lead resolutions R-xx, owner decisions OD-xx and item outcomes,
   binding everywhere; where an item's spec disagrees with it, DECISIONS.md wins). Do not read
   whole review files.
-- **Gate:** `npm run check` must be green. Once B-101 lands, the CI matrix must be green too.
+- **Gate:** `npm run check` must be green, and CI must be green on the pushed `wp/<id>` branch
+  before the fast-forward merge into `main` (OD-26, B-116).
   - Put each test in the lowest tier that can express it.
   - Add a CLI contract test (`test/cli/`) whenever the stdout/exit contract changes.
   - Update README, `agent/SKILL.md` and `schemas/` in the same commit as the behaviour change.
@@ -910,6 +911,20 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   2. Failures are filed as new backlog items.
   3. The note names no host.
 - **Tests to add:** none (manual acceptance).
+
+### B-116 — CI before merge on work branches
+- **Wave:** W1 · **Depends on:** B-101 · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** OD-26 (owner answer F2)
+- **Files:** `.github/workflows/ci.yml`, `test/repo-hygiene.test.js`, CONTRIBUTING, this file.
+- **What to do:**
+  1. CI runs on pushes to `wp/**` as well as `main`; a newer push to a work branch cancels its
+     older run, runs on `main` are never cancelled.
+  2. The workflow rules say: an item merges into `main` only after green CI on its pushed
+     `wp/<id>` branch.
+- **Acceptance criteria:**
+  1. A pushed `wp/<id>` branch gets the full CI matrix.
+  2. A test checks the triggers and the cancel rule.
+- **Tests to add:** the repo-hygiene case above.
 
 ---
 

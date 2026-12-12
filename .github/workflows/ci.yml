@@ -1,8 +1,10 @@
 name: CI
 
+# An item merges into main only after green CI on its wp/<id> branch (OD-26). A newer push to
+# the same work branch cancels the older run; runs on main always finish.
 on:
   push:
-    branches: [main]
+    branches: [main, 'wp/**']
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +13,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:

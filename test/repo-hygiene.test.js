@@ -42,6 +42,12 @@ test("the Node floor agrees across engines, the runtime guard and the CI matrix"
   assert.match(read(".github", "workflows", "ci.yml"), new RegExp(`node: \\[.*'${MIN_NODE.replaceAll(".", "\\.")}'`));
 });
 
+test("CI runs on work branches before merge, and runs on main are never cancelled (OD-26)", () => {
+  const ci = read(".github", "workflows", "ci.yml");
+  assert.match(ci, /^\s+branches: \[main, 'wp\/\*\*'\]$/m);
+  assert.match(ci, /^\s+cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m);
+});
+
 test("installs never run package scripts", () => {
   assert.match(read(".npmrc"), /^ignore-scripts=true$/m);
   assert.match(read(".github", "workflows", "ci.yml"), /^\s*- run: npm ci --ignore-scripts$/m);

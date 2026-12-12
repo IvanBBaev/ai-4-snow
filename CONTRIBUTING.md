@@ -57,8 +57,10 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests and on manual dispatch,
-with read-only permissions:
+`.github/workflows/ci.yml` runs on pushes to `main` and to work branches (`wp/**`), on pull
+requests and on manual dispatch, with read-only permissions. An item merges into `main` only
+after CI is green on its pushed `wp/<id>` branch (OD-26); a newer push to a work branch cancels
+its older run, while runs on `main` always finish.
 
 - **`check`**: `npm ci --ignore-scripts`, `npm run check` and `npm audit signatures` on Linux,
   macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.
@@ -134,15 +136,17 @@ The backlog is [docs/BACKLOG.md](docs/BACKLOG.md); its status is in
    [00-SUMMARY §4](docs/reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions).
 4. Keep the diff focused on the item. If it reveals a new owner question, finish what is safe and
    report the question instead of widening the item.
-5. Run `npm run check`; the CI matrix must be green too.
+5. Run `npm run check`, then push the `wp/<id>` branch: CI must be green on it before the
+   merge (OD-26).
 6. Commit:
    - subject `<ID>: <summary>`, e.g. `B-005: Report unknown outcome after the POST`;
    - body: one line `AC: 1-6 met` (name any AC that was split off, with the follow-up ID);
    - a second commit `<ID>: mark done` sets the ROADMAP row to `done <sha>` (the short sha of
      the implementation commit);
    - no AI attribution (no `Co-Authored-By`, no "Generated with").
-7. Rebase on `main`, run the gate, fast-forward merge into `main`, push, then remove the
-   worktree and delete the branch.
+7. Rebase on `main`, run the gate, push the branch and wait for green CI on it, then
+   fast-forward merge into `main`, push, remove the worktree and delete the branch (locally
+   and on the remote).
 
 Never commit harness files (`CLAUDE.md`, `CLAUDE.local.md`, `WORKLOG.md`, `.claude/`,
 `docs/ai/`), `.env` files, passwords, tokens or real instance hosts. Check the staged diff for

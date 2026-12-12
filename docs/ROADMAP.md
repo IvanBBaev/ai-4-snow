@@ -165,7 +165,7 @@ How the table works:
 | B-609 | `kb diff` and comparison pages | W6 | B-303, B-601 | todo | [spec](BACKLOG.md#b-609--kb-diff-and-comparison-pages) |
 | B-610 | `kb export` | W6 | OD-10, B-605 | todo | [spec](BACKLOG.md#b-610--kb-export) |
 | B-611 | Full domain separation modelling | W6 | B-305, B-311 | done aee72ec | [spec](BACKLOG.md#b-611--full-domain-separation-modelling) |
-| B-612 | Correctness and performance rules | W6 | B-213, B-313 | todo | [spec](BACKLOG.md#b-612--correctness-and-performance-rules) |
+| B-612 | Correctness and performance rules | W6 | B-213, B-313 | done 7ba8d03 | [spec](BACKLOG.md#b-612--correctness-and-performance-rules) |
 | B-613 | Target resolution, ES probe, wrapper hooks | W6 | B-315, B-217 | todo | [spec](BACKLOG.md#b-613--target-resolution-es-probe-wrapper-hooks) |
 | B-614 | A4S helpers and `--file` | W6 | B-217, B-210 | done d6d4b07 | [spec](BACKLOG.md#b-614--a4s-helpers-and---file) |
 | B-701 | Engine core, shared rule engine, JSON checks | W7 | OD-13, B-213, B-602 | todo | [spec](BACKLOG.md#b-701--engine-core-shared-rule-engine-json-checks) |

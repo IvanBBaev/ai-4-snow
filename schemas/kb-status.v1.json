@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/kb-status.v1.json",
+  "title": "ai-4-snow kb status output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "kb status"
+    },
+    "ok": {
+      "const": true
+    },
+    "instance": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "ready",
+        "missing"
+      ]
+    },
+    "dir": {
+      "type": "string"
+    },
+    "discoveredAt": {
+      "type": "string"
+    },
+    "build": {
+      "type": "string"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hints": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance",
+    "status"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "status": {
+        "const": "ready"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "dir",
+      "discoveredAt",
+      "counts"
+    ]
+  },
+  "else": {
+    "required": [
+      "hints"
+    ]
+  }
+}

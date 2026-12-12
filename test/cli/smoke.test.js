@@ -20,7 +20,7 @@ test("run goes through main: login, form, post, logout; result and history", asy
   const env = testEnv();
   writeInstance(env, "dev");
   const instance = fakeFetch(scriptsBackground(scriptResult({ n: 3 }, ["hi"])));
-  const { exit, json, stderr } = await runCli(["run", scriptFile("return {n: 3};"), "-i", "dev", "--no-discover"], { env, fetchImpl: instance.fetchImpl });
+  const { exit, json, stderr } = await runCli(["run", scriptFile("return {n: 3};"), "-i", "dev", "--no-discover", "--verbose"], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 0, stderr);
   assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"]);
   assert.deepEqual(instance.unexpected, []);

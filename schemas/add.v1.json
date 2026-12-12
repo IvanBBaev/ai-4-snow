@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/add.v1.json",
+  "title": "ai-4-snow add output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "add"
+    },
+    "ok": {
+      "const": true
+    },
+    "instance": {
+      "type": "string"
+    },
+    "file": {
+      "type": "string"
+    },
+    "next": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance",
+    "file",
+    "next"
+  ],
+  "additionalProperties": false
+}

@@ -20,6 +20,7 @@ import {
 } from "./config.js";
 import { EXIT, InputError, isBrokenPipe, KnowledgeError, toEnvelope, UsageError } from "./errors.js";
 import { recordRun } from "./history.js";
+import { render, type KnowledgeReport, type Output, type RunOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import { knowledgeDir, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
@@ -61,6 +62,8 @@ const OPTIONS = {
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
+  pretty: { type: "boolean" },
+  verbose: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -114,6 +117,10 @@ Run options:
   --no-history            Do not append the run to the local history
   --no-discover           Do not build the knowledge base on first use
 
+Output options (every JSON command):
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile
+
 The script runs inside a function: "return" a JSON-serialisable value to get it
 back as "result". Thrown errors come back as "error" with the line number.
 
@@ -129,8 +136,8 @@ function write(sink: TextSink, text: string): void {
   }
 }
 
-function print(ctx: Context, value: unknown): void {
-  write(ctx.io.stdout, `${JSON.stringify(value, null, 2)}\n`);
+function print(ctx: Context, output: Output): void {
+  write(ctx.io.stdout, render(output, { pretty: ctx.values.pretty, verbose: ctx.values.verbose }));
 }
 
 /** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
@@ -168,7 +175,19 @@ function selectInstance(ctx: Context): InstanceProfile {
   return loadInstance(resolveInstanceName(ctx.values.instance, ctx.deps.env), ctx.deps.env);
 }
 
-async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<Record<string, unknown>> {
+interface KnowledgeBuild {
+  ok: boolean;
+  failure?: string;
+  message?: string;
+  dir?: string;
+  discoveredAt?: string;
+  build?: string;
+  durationMs?: number;
+  counts?: Record<string, number>;
+  warnings?: string[];
+}
+
+async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<KnowledgeBuild> {
   const { stderr } = ctx.io;
   stderr.write(`ai-4-snow: building knowledge for "${profile.name}"…\n`);
   const result = await discover(profile, {
@@ -185,7 +204,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<R
  * On first use of an instance, build its knowledge base before the command runs.
  * Protected instances are never scanned implicitly: they get a hint instead.
  */
-async function ensureKnowledge(ctx: Context, profile: InstanceProfile): Promise<Record<string, unknown> | undefined> {
+async function ensureKnowledge(ctx: Context, profile: InstanceProfile): Promise<KnowledgeReport | undefined> {
   if (ctx.values["no-discover"] || readMeta(profile.name, ctx.home)) return undefined;
   if (profile.protected) {
     return { status: "missing", hint: `ai-4-snow discover -i ${profile.name} --allow-protected` };
@@ -198,7 +217,7 @@ const COMMANDS: readonly Command[] = [
     name: "instances",
     options: [],
     handler: (ctx) => {
-      print(ctx, { dir: instancesDir(ctx.deps.env), instances: describeInstances(ctx.deps.env) });
+      print(ctx, { v: 1, command: "instances", ok: true, dir: instancesDir(ctx.deps.env), instances: describeInstances(ctx.deps.env) });
       return EXIT.ok;
     },
   },
@@ -219,7 +238,7 @@ const COMMANDS: readonly Command[] = [
       const { host, user } = ctx.values;
       if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--protected]");
       const file = addInstance(name, host, user, Boolean(ctx.values.protected), ctx.deps.env);
-      print(ctx, { created: file, next: `Fill in SN_PASSWORD in ${file}, then: ai-4-snow probe -i ${name}` });
+      print(ctx, { v: 1, command: "add", ok: true, instance: name, file, next: `Fill in SN_PASSWORD in ${file}, then: ai-4-snow probe -i ${name}` });
       return EXIT.ok;
     },
   },
@@ -230,7 +249,7 @@ const COMMANDS: readonly Command[] = [
       const name = ctx.args[0];
       if (!name) throw new UsageError("usage: use <name>");
       setDefaultInstance(name, ctx.deps.env);
-      print(ctx, { default: name });
+      print(ctx, { v: 1, command: "use", ok: true, instance: name });
       return EXIT.ok;
     },
   },
@@ -241,7 +260,7 @@ const COMMANDS: readonly Command[] = [
       const profile = selectInstance(ctx);
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl });
       const knowledge = result.ok ? await ensureKnowledge(ctx, profile) : undefined;
-      print(ctx, { host: new URL(profile.baseUrl).host, ...result, ...(knowledge ? { knowledge } : {}) });
+      print(ctx, { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host });
       return outcome(ctx, result);
     },
   },
@@ -254,8 +273,8 @@ const COMMANDS: readonly Command[] = [
         throw new UsageError(`instance "${profile.name}" is protected; pass --allow-protected to scan it`);
       }
       const result = await buildKnowledge(ctx, profile);
-      print(ctx, { instance: profile.name, host: new URL(profile.baseUrl).host, ...result });
-      return outcome(ctx, result as { ok: boolean; failure?: string; message?: string });
+      print(ctx, { v: 1, command: "discover", instance: profile.name, ...result, host: new URL(profile.baseUrl).host });
+      return outcome(ctx, result);
     },
   },
   {
@@ -266,7 +285,12 @@ const COMMANDS: readonly Command[] = [
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
       const meta = readMeta(name, ctx.home);
       if (sub === "status") {
-        print(ctx, meta ? { instance: name, dir: knowledgeDir(name, ctx.home), discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts, warnings: meta.warnings } : { instance: name, status: "missing", hint: `ai-4-snow discover -i ${name}` });
+        print(
+          ctx,
+          meta
+            ? { v: 1, command: "kb status", ok: true, instance: name, status: "ready", dir: knowledgeDir(name, ctx.home), discoveredAt: meta.discoveredAt, build: meta.info.build, counts: meta.counts, warnings: meta.warnings }
+            : { v: 1, command: "kb status", ok: true, instance: name, status: "missing", hints: [`ai-4-snow discover -i ${name}`] },
+        );
         return EXIT.ok;
       }
       const usage = "usage: kb status | kb table <table> | kb search <term>  [-i name]";
@@ -306,7 +330,14 @@ const COMMANDS: readonly Command[] = [
       };
       const knowledge = await ensureKnowledge(ctx, profile);
       const result = await runScript(profile, script, { ...options, fetchImpl: ctx.deps.fetchImpl });
-      const output: Record<string, unknown> = { host: new URL(profile.baseUrl).host, ...result, ...(knowledge ? { knowledge } : {}) };
+      const output: RunOutput = {
+        v: 1,
+        command: "run",
+        ...result,
+        returned: result.result !== undefined,
+        ...(knowledge ? { knowledge } : {}),
+        host: new URL(profile.baseUrl).host,
+      };
       if (!values["no-history"]) output.historyFile = recordRun(script, options, result, ctx.home, new Date(ctx.deps.now()));
       print(ctx, output);
       return outcome(ctx, result);
@@ -331,7 +362,7 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, `${helpText(deps.env)}\n`);
     return EXIT.ok;
   }
-  called.command = name;
+  called.command = name === "kb" && ["status", "table", "search"].includes(args[0] ?? "") ? `kb ${args[0]}` : name;
   const command = COMMANDS.find((c) => c.name === name);
   if (!command) throw new UsageError(`unknown command "${name}"`, "ai-4-snow --help");
   return command.handler({ args, values, io, deps, home: configHome(deps.env) });

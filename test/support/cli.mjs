@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { main } from "../../build/cli.js";
+import { assertSchema } from "./schema.mjs";
 import { tempDir } from "./tmp.mjs";
 
 export const FIXED_NOW = Date.parse("2026-01-02T03:04:05.000Z");
@@ -29,7 +30,7 @@ export const CLOSED_STDOUT = {
   },
 };
 
-export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform, stdoutSink } = {}) {
+export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", stdinIsTTY = false, now = () => FIXED_NOW, platform = process.platform, stdoutSink, validate = true } = {}) {
   let stdout = "";
   let stderr = "";
   const io = {
@@ -48,5 +49,7 @@ export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", std
   } catch {
     json = undefined;
   }
+  // Contract: every JSON document validates against its schema (B-003).
+  if (json !== undefined && validate) assertSchema(json, exit);
   return { exit, stdout, stderr, json, env };
 }

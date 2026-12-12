@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/discover.v1.json",
+  "title": "ai-4-snow discover output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "discover"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "failure": {
+      "enum": [
+        "auth",
+        "csrf",
+        "transport",
+        "timeout",
+        "script",
+        "extract"
+      ]
+    },
+    "message": {
+      "type": "string"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "dir": {
+      "type": "string"
+    },
+    "discoveredAt": {
+      "type": "string"
+    },
+    "build": {
+      "type": "string"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "durationMs": {
+      "type": "number",
+      "minimum": 0
+    },
+    "host": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "ok": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "dir",
+      "discoveredAt",
+      "counts"
+    ]
+  },
+  "else": {
+    "required": [
+      "failure",
+      "message"
+    ]
+  }
+}

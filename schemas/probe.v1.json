@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/probe.v1.json",
+  "title": "ai-4-snow probe output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "probe"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "failure": {
+      "enum": [
+        "auth",
+        "csrf",
+        "transport",
+        "timeout",
+        "script",
+        "extract"
+      ]
+    },
+    "message": {
+      "type": "string"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "formFields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "knowledge": {
+      "$ref": "#/$defs/knowledge"
+    },
+    "durationMs": {
+      "type": "number",
+      "minimum": 0
+    },
+    "host": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance",
+    "durationMs"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "ok": {
+        "const": false
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "failure",
+      "message"
+    ]
+  },
+  "$defs": {
+    "knowledge": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "missing"
+            },
+            "hint": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "hint"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "built"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "failure": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "discoveredAt": {
+              "type": "string"
+            },
+            "build": {
+              "type": "string"
+            },
+            "durationMs": {
+              "type": "number",
+              "minimum": 0
+            },
+            "counts": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "ok"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

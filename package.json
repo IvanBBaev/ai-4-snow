@@ -11,7 +11,8 @@
   "files": [
     "build",
     "agent",
-    "vendor"
+    "vendor",
+    "schemas"
   ],
   "engines": {
     "node": ">=22.12"
@@ -26,6 +27,7 @@
   "devDependencies": {
     "@types/node": "^22.20.8",
     "acorn": "8.19.2",
+    "ajv": "8.20.0",
     "typescript": "^5.9.3"
   }
 }

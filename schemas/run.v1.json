@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/run.v1.json",
+  "title": "ai-4-snow run output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "run"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "failure": {
+      "enum": [
+        "auth",
+        "csrf",
+        "transport",
+        "timeout",
+        "script",
+        "extract"
+      ]
+    },
+    "message": {
+      "type": "string"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "returned": {
+      "type": "boolean",
+      "description": "True when the script returned a value; result is then present (possibly null)."
+    },
+    "result": {
+      "description": "The value the script returned."
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "line": {
+          "type": "number"
+        },
+        "stack": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "platformError": {
+      "type": "string"
+    },
+    "logs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "knowledge": {
+      "$ref": "#/$defs/knowledge"
+    },
+    "durationMs": {
+      "type": "number",
+      "minimum": 0
+    },
+    "host": {
+      "type": "string"
+    },
+    "scope": {
+      "type": "string"
+    },
+    "historyId": {
+      "type": "string"
+    },
+    "historyFile": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance",
+    "returned",
+    "logs",
+    "durationMs"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "returned": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "result"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "failure"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "knowledge": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "missing"
+            },
+            "hint": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "hint"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "built"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "failure": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "discoveredAt": {
+              "type": "string"
+            },
+            "build": {
+              "type": "string"
+            },
+            "durationMs": {
+              "type": "number",
+              "minimum": 0
+            },
+            "counts": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "ok"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

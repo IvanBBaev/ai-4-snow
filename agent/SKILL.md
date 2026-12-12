@@ -103,18 +103,12 @@ ai-4-snow kb search <term> -i <name>
 ## Output
 
 ```json
-{
-  "host": "dev123.service-now.com",
-  "ok": true,
-  "instance": "dev",
-  "scope": "global",
-  "result": { "count": 2, "rows": [] },
-  "logs": [],
-  "historyId": "…",
-  "durationMs": 1840,
-  "historyFile": "~/.config/ai-4-snow/history/dev.jsonl"
-}
+{"v":1,"command":"run","ok":true,"instance":"dev","returned":true,"result":{"count":2,"rows":[]},"logs":[],"durationMs":1840}
 ```
+
+One compact JSON line (`--pretty` to indent; `--verbose` adds `host`, `scope`,
+`historyId`, `historyFile`). `returned: false` means the script returned nothing;
+`returned: true` with `"result": null` means it returned null.
 
 | Exit | `failure` | Meaning |
 |---|---|---|

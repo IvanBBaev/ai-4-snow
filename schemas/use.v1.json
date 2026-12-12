@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/use.v1.json",
+  "title": "ai-4-snow use output, v1",
+  "type": "object",
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "command": {
+      "const": "use"
+    },
+    "ok": {
+      "const": true
+    },
+    "instance": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "command",
+    "ok",
+    "instance"
+  ],
+  "additionalProperties": false
+}

@@ -63,16 +63,7 @@ ai-4-snow run query.js -i dev
 ```
 
 ```json
-{
-  "host": "dev12345.service-now.com",
-  "ok": true,
-  "instance": "dev",
-  "scope": "global",
-  "result": { "activeIncidents": 42 },
-  "logs": [],
-  "durationMs": 1532,
-  "historyFile": "/Users/me/.config/ai-4-snow/history/dev.jsonl"
-}
+{"v":1,"command":"run","ok":true,"instance":"dev","returned":true,"result":{"activeIncidents":42},"logs":[],"durationMs":1532}
 ```
 
 The script runs inside a function: `return` a JSON-serialisable value to get it back as
@@ -91,6 +82,8 @@ anomalies such as extra markers come back in `warnings`.
 | `--allow-protected` | Required for protected instances |
 | `--no-history` | Skip the local history file |
 | `--no-discover` | Do not build the instance knowledge on first use |
+| `--pretty` | Indent the JSON (any JSON command) |
+| `--verbose` | Add `host`, `scope`, `historyId`, `historyFile` |
 
 | Exit | Meaning |
 |---|---|
@@ -105,6 +98,22 @@ anomalies such as extra markers come back in `warnings`.
 Every failing exit prints one JSON document on stdout,
 `{"v":1,"command":…,"ok":false,"failure":…,"message":…,"hint":…}` (or the run result
 for exits 1 and 2), and one line on stderr.
+
+## Output contract
+
+Every invocation prints exactly one JSON document on stdout, except `--help`, `guide` and
+the Markdown views `kb table` / `kb search`. Each document starts with `"v": 1` and
+`"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
+Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
+`kb-status`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
+failure, reason, message, instance, ran, returned, result, error, logs, warnings,
+knowledge, hints, durationMs`. In `run`, `returned` tells "returned nothing"
+(`false`, no `result`) from "returned null" (`true`, `"result": null`).
+
+Versioning: `v` is independent of the package version. Additive changes (new optional
+fields, new commands) keep `v`. Removing or renaming a field, changing its type, or
+changing the meaning of an exit code bumps `v`; the old version then stays available for
+one minor release.
 
 Every run is appended to `~/.config/ai-4-snow/history/<instance>.jsonl` (script, options,
 result; never credentials). The instance also records each run in

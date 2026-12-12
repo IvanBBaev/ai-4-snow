@@ -355,30 +355,33 @@ export interface PagesBuild {
   oversized: number;
 }
 
-/** The core set this version renders eagerly: tables of custom applications (`x_…` scoped, `u_…` global). */
+/** Tables of custom applications (`x_…` scoped, `u_…` global): buildPages' default `core` set. */
 export const isCoreTable = (name: string): boolean => /^[xu]_/.test(name);
 
 /**
- * Renders and caches the pages of every table in the set (`core`: isCoreTable; `all`: every
- * table) that are not cached yet. Throws when the build cannot be written.
+ * Renders and caches the pages of every table in the set (`core`: `options.core`, by default
+ * isCoreTable; `all`: every table) that are not cached yet; `options.kb` is the build's
+ * knowledge when the caller opened it already (the caller closes it). Throws when the build
+ * cannot be written.
  */
-export function buildPages(source: PageSource, set: "core" | "all"): PagesBuild {
+export function buildPages(source: PageSource, set: "core" | "all", options: { kb?: Knowledge; core?: (name: string) => boolean } = {}): PagesBuild {
   const { build, context } = source;
   if (build.id === "legacy") throw new Error("a legacy knowledge layout has no build to cache pages in");
   const dir = pagesDir(build.dir);
   const manifest = manifestOf(dir, context.buildId);
+  if (options.kb) return buildSet(source, options.kb, set, manifest, options.core);
   const kb = openKnowledge(source.instance, source.home, build);
   try {
-    return buildSet(source, kb, set, manifest);
+    return buildSet(source, kb, set, manifest, options.core);
   } finally {
     closeKnowledge(kb);
   }
 }
 
-function buildSet(source: PageSource, kb: Knowledge, set: "core" | "all", manifest: Manifest | undefined): PagesBuild {
+function buildSet(source: PageSource, kb: Knowledge, set: "core" | "all", manifest: Manifest | undefined, core: (name: string) => boolean = isCoreTable): PagesBuild {
   const { context } = source;
   const dir = pagesDir(source.build.dir);
-  const names = [...kb.tables.keys()].filter((name) => set === "all" || isCoreTable(name)).sort(byCodePoint);
+  const names = [...kb.tables.keys()].filter((name) => set === "all" || core(name)).sort(byCodePoint);
   const writer = new PageWriter(dir, context.buildId);
   const fresh = new Set<string>();
   const bases = new Set<string>();

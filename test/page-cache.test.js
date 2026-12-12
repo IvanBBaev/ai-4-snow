@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pageContext, parsePage, readManifest } from "../build/knowledge/pages/core.js";
-import { buildPages, carryPages, isCoreTable, servePage, serveRendered, tablePageRef } from "../build/knowledge/pages/cache.js";
+import { buildPages, carryPages, servePage, serveRendered, tablePageRef } from "../build/knowledge/pages/cache.js";
 import { diagramInput, inheritancePage, tableErdPage } from "../build/knowledge/pages/mermaid-erd.js";
 import { renderTablePages } from "../build/knowledge/pages/table.js";
 import { currentBuild, readMeta, writeKnowledge } from "../build/knowledge/store.js";
@@ -115,7 +115,7 @@ test("kb page reads a page by its id, the same text kb table shows", async () =>
   rmSync((await kb(env, "path")).json.pages, { recursive: true });
   assert.equal((await kb(env, "page", `tables/${TABLE}.fields`)).stdout, fields);
 
-  for (const id of ["../meta", "tables/../meta", "tables/x/y", "scopes/x_acme_wo", "tables/Task"]) {
+  for (const id of ["../meta", "tables/../meta", "tables/x/y", "scopes/x/y", "tables/Task"]) {
     const bad = await kb(env, "page", id);
     assert.equal(bad.exit, 64, id);
     assert.equal(bad.json.failure, "usage", id);
@@ -130,19 +130,19 @@ test("kb page reads a page by its id, the same text kb table shows", async () =>
   assert.match(noPart.json.hint, new RegExp(`tables/${TABLE}, tables/${TABLE}\\.fields$`));
 });
 
-test("kb pages build renders the custom tables' pages (--all: every table) and skips the cached ones", async () => {
+test("kb pages build renders the core tables' pages (--all: every table) and skips the cached ones", async () => {
   const env = setup();
   const names = [...loadKnowledge(NAME, dataDir(env)).tables.keys()];
-  const custom = names.filter(isCoreTable).length;
-  assert.ok(custom > 0 && custom < names.length);
-  await kb(env, "table", TABLE);
-  const core = await kb(env, "pages", "build");
-  assert.equal(core.exit, 0);
-  assert.deepEqual({ set: core.json.set, tables: core.json.tables, rendered: core.json.rendered, cached: core.json.cached, oversized: core.json.oversized }, { set: "core", tables: custom, rendered: custom - 1, cached: 1, oversized: 0 });
-  assert.equal(core.json.dir, (await kb(env, "path")).json.pages);
+  const core = ["task", "sys_user", "core_company"];
+  assert.ok(core.every((name) => names.includes(name)));
+  await kb(env, "table", "task");
+  const built = await kb(env, "pages", "build");
+  assert.equal(built.exit, 0);
+  assert.deepEqual({ set: built.json.set, tables: built.json.tables, rendered: built.json.rendered, cached: built.json.cached, oversized: built.json.oversized }, { set: "core", tables: core.length, rendered: core.length - 1, cached: 1, oversized: 0 });
+  assert.equal(built.json.dir, (await kb(env, "path")).json.pages);
   const all = await kb(env, "pages", "build", "--all");
-  assert.deepEqual({ tables: all.json.tables, rendered: all.json.rendered, cached: all.json.cached }, { tables: names.length, rendered: names.length - custom, cached: custom });
-  assert.equal(all.json.pages, Object.keys(readManifest(all.json.dir).pages).length);
+  assert.deepEqual({ tables: all.json.tables, rendered: all.json.rendered, cached: all.json.cached }, { tables: names.length, rendered: names.length - core.length, cached: core.length });
+  assert.equal(all.json.pages + all.json.entryPages.pages, Object.keys(readManifest(all.json.dir).pages).length);
   assert.equal((await kb(env, "pages", "build", "--all")).json.rendered, 0);
 });
 

@@ -166,9 +166,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `resultCapped: {chars, limit, shape}` comes back; while the knowledge is stale the wrapper
   asserts the names the knowledge could not confirm before the script's first line
   (`A4S_SCHEMA`, `analysis.asserted`, `A4S.assertSchema`) (B-613).
+- Entry pages in every knowledge build, read with `kb page <page_id>`: `index` (start here,
+  ≤ 1.2k tokens), `overview`, `domains/*` (curated domain packs, one domain per custom vendor
+  prefix, `global-custom`), `scopes/*` (one page per application; `scopes/global` covers the whole
+  global namespace) and `glossary/*` (labels to technical names, labels shared by several tables
+  or fields flagged) (B-605).
 
 ### Changed
 
+- `kb pages build` renders the core set: the entry pages and the cards of the domain packs' core
+  tables, reported as `entryPages` and `tables`; custom applications' cards render when first
+  asked for, and `--all` still renders every table (B-605).
 - `kb table` prints the table card (≤ 4k tokens): every field in a dense signature with the
   dictionary overrides applied, choices, references and logic, with long lists in parts read with
   `kb table <table> --part <part>` (fields, choices, refs-in, children, logic) (B-603).

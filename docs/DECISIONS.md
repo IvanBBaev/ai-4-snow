@@ -617,6 +617,47 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   drops and plugin deactivation (ARCH-12), and the count check covers them.
 - **Source:** B-802; DESIGN-REVIEW P8, ARCH-12, KNW-13, reviews/08 §6.3.
 
+### B-605 — Entry pages, the core set and domain packs
+- **Status:** in effect
+- **Decision:**
+  - Entry page ids: `index` (INDEX v2, a page of the build: `pages/index.md`; the build's
+    `INDEX.md` stays the dataset and column reference), `overview`, `domains/index`,
+    `domains/<pack>`, `domains/vendor-x_<vendor>`, `domains/global-custom`, `scopes/index`,
+    `scopes/index-custom`, `scopes/index-servicenow`, `scopes/global`, `scopes/<scope>`,
+    `glossary/index` and `glossary/<shard>`. A list over its page's soft target continues in
+    N10 parts `<page>.tables[-<n>]` packed to the soft target; glossary parts name the first
+    letters they cover instead of one page per letter. Entry pages are rendered and cached
+    together, on the first `kb page` that asks for one or by `kb pages build`. An entry page
+    over its hard token cap is cut at its soft target with a note (`entryPages.oversized`)
+    instead of failing the others.
+  - The core set (`kb pages build`) is the entry pages plus the cards of the domain packs' core
+    tables. The cards of custom applications' tables, part of the reviews/08 §7.2 core set, stay
+    lazy, and `discover` renders no entry pages. A new build (B-802) does not carry entry pages
+    forward: their inputs span the whole build, so they are rendered again when asked for.
+  - Entry pages read the build through `openKnowledge` (index.db when present, B-602) and close
+    it; field and `state` choice counts come from one chunked pass over `fields.tsv` and
+    `choices.tsv`, so neither dataset is loaded whole.
+  - Domain packs ship as `src/knowledge/pages/domain-packs.json`: `itsm`, `cmdb`, `people`, `hr`,
+    `csm` (not `knowledge/domains.json`: `knowledge/domains.ts` is B-611's domain separation).
+    Pack ids are `[a-z][a-z0-9]*`, so they never meet `vendor-*`, `global-custom` or `index`.
+    A pack appears when one of its core or root tables exists. User packs (`--domains-file`,
+    §7.3) are not built.
+  - A scope is custom when its vendor does not name ServiceNow (with an empty vendor: when it is
+    an `x_` scope); custom `x_<vendor>_*` scopes form the vendor domains.
+  - Glossary shards: one per present pack (its tables and the own non-`sys_` fields of its core
+    tables), one for `global-custom` (the `u_*` tables) and one per custom application (its
+    tables). A table label is flagged when another table on the instance has the same normalised
+    label; a field label when another field of the same table has it.
+- **Reason:** on the B-309 snapshot the cards of its 4,928 custom tables take about 320 s on the
+  TSV path (about 65 ms and 13 part files per card), against the 30 s budget of the core set;
+  the set above takes about 3 s with index.db or on the TSV path (5.6 s with 1,100 scopes).
+  Rechecked after B-602: with index.db the entry pages alone take 0.5 s but still peak at about
+  240 MB RSS (tables, relations and code rows are read whole), and the core set at about 360 MB,
+  while B-308 bounds `discover` at 150 MB RSS (300k fields under a 64 MB heap). So `discover`
+  keeps rendering only the table pages it carries forward (B-802); `kb page` renders the entry
+  pages on first use.
+- **Source:** B-605; KNW-10, reviews/08 §3.3, §3.5, §3.9, §3.10, §7.2, §7.3; B-308, B-602, B-604, B-802.
+
 ---
 
 ## Open owner decisions

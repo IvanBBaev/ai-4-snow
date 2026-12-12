@@ -38,7 +38,8 @@ const data = dataHome(env);
 // lazyRenderMs / lazyRenderTsvMs / cachedPageMs: one table card rendered into the page cache
 // with index.db and on the TSV path, and read back from it (reviews/08 §7.2, KNW-09); in
 // process, without the CLI's start-up.
-const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1, lazyRenderMs: 100, lazyRenderTsvMs: 1000, cachedPageMs: 20 };
+// coreSetMs / coreSetTsvMs: `kb pages build`, the core set, with index.db and on the TSV path (KNW-10).
+const BUDGETS = { kbTableMs: 100, kbSearchMs: 300, peakRssMb: 300, schemaLookupMs: 1, lazyRenderMs: 100, lazyRenderTsvMs: 1000, cachedPageMs: 20, coreSetMs: 15_000, coreSetTsvMs: 30_000 };
 const TABLES = ["incident", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const SCHEMA_TABLES = ["task", "incident", "problem", "change_request", "sys_user", "cmdb_ci", "x_acme_payroll_case_payroll_tax_region_eu_de"];
 const TERMS = ["status", "acme"];
@@ -133,9 +134,11 @@ try {
       add("schema first lookup", backend, stats(schema.firstLookupMs));
       add("schema table lookup", backend, { ...lookup, ...budget(lookup.medianMs, BUDGETS.schemaLookupMs) });
       for (const set of ["core", "all"]) {
-        // One run each: --all renders every table of the snapshot (reviews/08 §7.2: ≤ 90 s).
+        // One run each: the core set (entry pages and the domain packs' core cards, reviews/08 §7.2:
+        // ≤ 15 s with index.db, ≤ 30 s on the TSV path); --all also renders every table (≤ 90 s).
         const built = opRuns(1, "pages", set);
-        add(`kb pages build ${set}`, backend, stats(built.buildMs, { tables: built.tables, pages: built.pages, oversized: built.oversized, maxRssMb: built.maxRssMb }));
+        const timing = stats(built.buildMs, { tables: built.tables, pages: built.pages, entryPages: built.entryPages?.pages, oversized: built.oversized, maxRssMb: built.maxRssMb });
+        add(`kb pages build ${set}`, backend, set === "core" ? { ...timing, ...budget(timing.medianMs, backend === "sqlite" ? BUDGETS.coreSetMs : BUDGETS.coreSetTsvMs) } : timing);
       }
     } finally {
       if (backend === "tsv" && backends.length > 1) renameSync(`${indexDb}.aside`, indexDb);

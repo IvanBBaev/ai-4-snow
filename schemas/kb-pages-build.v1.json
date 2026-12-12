@@ -85,12 +85,12 @@
         "core",
         "all"
       ],
-      "description": "core: the tables of custom applications (x_ and u_ prefixes); all (--all): every table."
+      "description": "core: the entry pages (index, overview, domains, scopes, glossary) and the cards of the domain packs' core tables; all (--all): the entry pages and every table's cards."
     },
     "tables": {
       "type": "integer",
       "minimum": 0,
-      "description": "Tables in the set."
+      "description": "Tables whose cards are in the set."
     },
     "rendered": {
       "type": "integer",
@@ -111,6 +111,39 @@
       "type": "integer",
       "minimum": 0,
       "description": "Tables whose card is over the 4k-token hard cap of a table page: they are not cached, and kb table still shows them as built."
+    },
+    "entryPages": {
+      "type": "object",
+      "description": "The entry pages (index, overview, domains/*, scopes/*, glossary/*), rendered with the set.",
+      "properties": {
+        "pages": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Entry pages of the build."
+        },
+        "rendered": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Entry pages written by this call (new or changed)."
+        },
+        "cached": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Entry pages that were in the cache unchanged."
+        },
+        "oversized": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Entry pages over their hard token cap (instance strings that escape to far more than their length): cut at their soft target with a note."
+        }
+      },
+      "required": [
+        "pages",
+        "rendered",
+        "cached",
+        "oversized"
+      ],
+      "additionalProperties": false
     },
     "dir": {
       "type": "string",
@@ -135,6 +168,7 @@
     "cached",
     "pages",
     "oversized",
+    "entryPages",
     "dir"
   ],
   "additionalProperties": false

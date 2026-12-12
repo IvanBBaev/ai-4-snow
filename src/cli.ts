@@ -40,7 +40,8 @@ import { find } from "./knowledge/find.js";
 import { closeKnowledge, openKnowledge } from "./knowledge/index-db.js";
 import { fieldView, loadKnowledge, search, tableView, type Knowledge } from "./knowledge/view.js";
 import { instanceTag, pageContext, pagesDir } from "./knowledge/pages/core.js";
-import { buildPages, PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePageRef, type PageSource } from "./knowledge/pages/cache.js";
+import { PAGE_ID_FORMS, parsePageId, partLabels, servePage, tablePageRef, type PageSource } from "./knowledge/pages/cache.js";
+import { buildCoreSet, ENTRY_PAGE_ID_FORMS, parseEntryPageId, serveEntryPage } from "./knowledge/pages/entry.js";
 import { serveObjectPage } from "./knowledge/pages/object-cache.js";
 import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objects.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
@@ -259,11 +260,12 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
                                      The table card: every field, choices, references,
                                      code; --part reads a part the card names
   ai-4-snow kb page <page_id> [-i name]
-                                     One page by its id, e.g. tables/incident.fields,
+                                     One page by its id, e.g. index (start here), overview,
+                                     scopes/<scope>, glossary/itsm, tables/incident.fields,
                                      integrations/index, diagrams/incident.inheritance,
                                      processes/incident--state (script includes, flows: README)
   ai-4-snow kb pages build [-i name] [--all]
-                                     Render and cache the custom tables' pages (--all: all)
+                                     Render and cache the core pages (--all: every table)
   ai-4-snow kb find "<words>" [-i name]
                                      Ranked tables and fields for the words (any order)
   ai-4-snow kb field <table>.<field> [-i name]
@@ -1309,7 +1311,7 @@ const COMMANDS: readonly Command[] = [
       if (sub === "pages") {
         if (build.id === "legacy") throw new KnowledgeError(`the knowledge of "${name}" is in the layout of an older version, which keeps no pages`, `ai-4-snow discover -i ${name}`);
         const set = ctx.values.all ? "all" : "core";
-        const built = buildPages(pageSource, set);
+        const built = buildCoreSet(pageSource, meta, set);
         print(ctx, { v: 1, command: "kb pages build", ok: true, kb: kbRef(identity?.key ?? name, build, meta), instance: name, set, ...built, dir: pagesDir(build.dir), ...warned });
         return EXIT.ok;
       }
@@ -1390,6 +1392,14 @@ const COMMANDS: readonly Command[] = [
         return EXIT.ok;
       }
       if (sub === "page") {
+        const entryId = parseEntryPageId(arg);
+        if (entryId !== undefined) {
+          if (partGiven) throw new UsageError("--part reads a part of a table card; name a list's part in the page id (scopes/<scope>.tables)");
+          const served = serveEntryPage(pageSource, meta, entryId);
+          if (!served.found) throw new KnowledgeError(`page "${entryId}" not found in the knowledge of "${name}"`, `ai-4-snow kb page index -i ${name}`);
+          write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(served.body))}`);
+          return EXIT.ok;
+        }
         const object = parseObjectPageId(arg);
         if (object) {
           if (wanted) throw new UsageError(`page "${object.id}" has no parts`);
@@ -1399,10 +1409,10 @@ const COMMANDS: readonly Command[] = [
           return EXIT.ok;
         }
         const given = parsePageId(arg);
-        if (!given) throw new UsageError(`"${arg}" is not a page id; page ids are ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`, `ai-4-snow kb find "<words>" -i ${name}`);
+        if (!given) throw new UsageError(`"${arg}" is not a page id; page ids are ${ENTRY_PAGE_ID_FORMS}, ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`, `ai-4-snow kb page index -i ${name}`);
         if (wanted && given.part) throw new UsageError("name the part either in the page id or with --part, not both");
         const ref = wanted ? parsePageId(`${given.id}.${ctx.values.part}`) : given;
-        if (!ref) throw new UsageError(`"${arg}" with --part ${ctx.values.part} is not a page id; page ids are ${PAGE_ID_FORMS}`);
+        if (!ref) throw new UsageError(`"${arg}" with --part ${ctx.values.part} is not a page id; page ids are ${ENTRY_PAGE_ID_FORMS}, ${PAGE_ID_FORMS}, ${OBJECT_PAGE_ID_FORMS}`);
         const served = servePage(pageSource, ref);
         if (!served.found) {
           if (!served.table) throw new KnowledgeError(`page "${ref.id}" not found in the knowledge of "${name}"`, `ai-4-snow kb find "<words>" -i ${name}`);

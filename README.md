@@ -486,11 +486,13 @@ ai-4-snow kb table x_app_ticket -i dev    # the table card (≤ 4k tokens): ever
 ai-4-snow kb table x_app_ticket -i dev --part fields   # a part the card names (fields, choices,
                                           # refs-in, children, logic; refs-in-2 for its second file)
 ai-4-snow kb table x_app_ticket -i dev --all           # every field's detail and the full lists at once
-ai-4-snow kb page tables/x_app_ticket.fields -i dev    # one page by its id (tables/<table>[.<part>[-<n>]],
+ai-4-snow kb page index -i dev           # the entry page: lookup recipe, entry pages, datasets
+ai-4-snow kb page tables/x_app_ticket.fields -i dev    # one page by its id (index, overview, domains/<d>,
+                                          # scopes/<s>, glossary/<g>, tables/<table>[.<part>[-<n>]],
                                           # diagrams/…, processes/<table>--<field>)
 ai-4-snow kb page integrations/index -i dev            # inbound REST APIs and outbound REST messages
 ai-4-snow kb path -i dev                  # JSON: root, current build and pages folders (absolute)
-ai-4-snow kb pages build -i dev [--all]   # render the custom tables' pages (x_*, u_*) ahead; --all: every table
+ai-4-snow kb pages build -i dev [--all]   # render the core set ahead (JSON); --all: every table's cards too
 ai-4-snow kb field incident.state -i dev  # one field: owner, type, choices, references
 ai-4-snow kb search "work order" -i dev
 ai-4-snow kb grep "u_vendor|vendor ref" -i dev --in fields   # regex over the files, tagged, max 50 hits
@@ -561,6 +563,25 @@ The diagram and state-model pages go through the same page cache as the cards:
 `diagrams/<table>.inheritance`, `diagrams/<table>.table-erd`, `diagrams/<scope>.erd[-<n>]` and
 `processes/<table>--<field>`, readable with `kb page <page_id>`. `kb logic` is a view, not a page
 (the table's `logic` part is the page).
+
+Next to the table cards, each build has entry pages, rendered together on the first `kb page`
+that asks for one:
+
+| Page id | What |
+|---|---|
+| `index` | Start here: a three-step lookup recipe, the staleness rule, the entry pages, the datasets and their row counts (≤ 1.2k tokens; never names the user who ran `discover`). |
+| `overview` | Host, platform build, capture time, size, code counts, domains, the top 15 custom applications. |
+| `domains/index`, `domains/<id>` | Curated domain packs (`itsm`, `cmdb`, `people`, `hr`, `csm`, shipped in `domain-packs.json`) when their tables exist: core tables and the descendants of their roots; `vendor-x_<vendor>` for the custom applications of one vendor prefix; `global-custom` for `u_*` tables and platform tables carrying `u_*` fields. |
+| `scopes/index`, `scopes/index-custom`, `scopes/index-servicenow` | Applications by vendor class (custom: a vendor other than ServiceNow). |
+| `scopes/<scope>` | One application: version, vendor, `js_level`, tables (own fields, references out, state field), dependencies on other scopes, REST APIs, client-callable script includes. `scopes/global` covers the whole global namespace, with the global applications (several `sys_scope` rows share `scope = global`) as sections keyed `<name-slug>--<sys_id first 12>`. |
+| `glossary/index`, `glossary/<shard>` | Label → technical name per domain and per custom application; labels that several tables share across the instance, or several fields share on one table, are flagged in bold. |
+
+A long list continues in parts `<page>.tables`, `<page>.tables-2`, … that the page names.
+`kb pages build` renders the core set: the entry pages and the cards of the domain packs' core
+tables (`--all` adds every table's cards; custom applications' cards are rendered when first
+asked for). It reports `entryPages: {pages, rendered, cached, oversized}` next to the table
+counts; a second run rewrites nothing. An entry page over its token cap (instance strings that
+escape to far more than their length) is cut at its soft target with a note.
 
 The files are TSV with a header row (`INDEX.md` describes them); `kb grep` searches them for
 agents (tagged hits, one instance only, works without an external grep), and `kb status`

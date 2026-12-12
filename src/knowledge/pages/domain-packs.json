@@ -1,0 +1,42 @@
+[
+  {
+    "id": "itsm",
+    "title": "IT Service Management",
+    "roots": ["task"],
+    "core": ["task", "incident", "problem", "change_request", "change_task", "sc_request", "sc_req_item", "sc_task", "task_sla", "kb_knowledge"],
+    "scopes": ["sn_itsm*"],
+    "depth": 1
+  },
+  {
+    "id": "cmdb",
+    "title": "CMDB",
+    "roots": ["cmdb_ci"],
+    "core": ["cmdb_ci", "cmdb_ci_hardware", "cmdb_ci_computer", "cmdb_ci_server", "cmdb_ci_appl", "cmdb_ci_service", "cmdb_rel_ci", "cmdb_rel_type"],
+    "scopes": ["sn_cmdb*"],
+    "depth": 2
+  },
+  {
+    "id": "people",
+    "title": "Users, groups and organisation",
+    "roots": [],
+    "core": ["sys_user", "sys_user_group", "sys_user_grmember", "sys_user_role", "sys_user_has_role", "core_company", "cmn_location", "cmn_department"],
+    "scopes": [],
+    "depth": 0
+  },
+  {
+    "id": "hr",
+    "title": "HR Service Delivery",
+    "roots": ["sn_hr_core_case"],
+    "core": ["sn_hr_core_case", "sn_hr_core_task", "sn_hr_core_profile"],
+    "scopes": ["sn_hr_*"],
+    "depth": 1
+  },
+  {
+    "id": "csm",
+    "title": "Customer Service Management",
+    "roots": ["sn_customerservice_case"],
+    "core": ["sn_customerservice_case", "sn_customerservice_task", "customer_account", "customer_contact"],
+    "scopes": ["sn_customerservice*"],
+    "depth": 1
+  }
+]

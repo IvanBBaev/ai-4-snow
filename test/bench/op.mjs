@@ -18,7 +18,8 @@ import { openSchema } from "../../build/knowledge/schema.js";
 import { writeRowIndex } from "../../build/knowledge/row-index.js";
 import { tableCard } from "../../build/knowledge/pages/table.js";
 import { pageContext, pagesDir } from "../../build/knowledge/pages/core.js";
-import { buildPages, servePage, tablePageRef } from "../../build/knowledge/pages/cache.js";
+import { servePage, tablePageRef } from "../../build/knowledge/pages/cache.js";
+import { buildCoreSet } from "../../build/knowledge/pages/entry.js";
 
 const [home, instance, runsArg, op, arg, scale] = process.argv.slice(2);
 const runs = Number(runsArg);
@@ -70,13 +71,14 @@ if (op === "write") {
 } else if (op === "page" || op === "pages") {
   // The page cache (B-604): a lazy render into an empty cache, then the same page from the cache.
   const build = currentBuild(instance, home);
-  const source = { instance, home, build, context: pageContext(readMeta(instance, home, build), readIdentity(instance, home, build)) };
+  const meta = readMeta(instance, home, build);
+  const source = { instance, home, build, context: pageContext(meta, readIdentity(instance, home, build)) };
   const empty = () => rmSync(pagesDir(build.dir), { recursive: true, force: true });
   Object.assign(result, op === "page" ? { lazyMs: [], cachedMs: [] } : { buildMs: [] });
   for (let i = 0; i < runs; i++) {
     empty();
     if (op === "pages") {
-      const built = timed(() => buildPages(source, arg));
+      const built = timed(() => buildCoreSet(source, meta, arg));
       result.buildMs.push(built.ms);
       Object.assign(result, built.value);
       continue;

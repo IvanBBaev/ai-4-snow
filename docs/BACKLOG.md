@@ -49,6 +49,9 @@ specification of each item.
   before merging. After B-001, add new commands to the command table, not to a `switch`.
 - **Scope changes.** If an item reveals a new owner question, stop, finish what is safe, and
   report the question. Do not widen the item.
+- **Protection before widening (iteration 2).** An item that adds data (kept, stored or shown)
+  or permissions depends on its protective counterpart: the OD-19/OD-21 controls come before
+  the OD-15/OD-17 widenings they guard. The I2 items below come first.
 
 ### Shared contract (from R-01; implemented by B-002/B-003/B-005/B-011/B-210)
 
@@ -2388,6 +2391,157 @@ R-xx.
   1. The KNW-13 criteria hold.
   2. A delete is detected by the count/fingerprint check and triggers a full rebuild.
 - **Tests to add:** discover and cache tests.
+
+---
+
+## I2 — Iteration-2 regression fixes (first, before any widening)
+
+Iteration 2 of the owner's review found places where the permissive half of a decision shipped
+before its protection. These items close them; every new item that adds data or permissions
+waits for them. Sources name the iteration-2 findings (I2-*), kept outside the repository.
+
+### B-250 — Masking hot-fix: URL paths and query values, comparisons, condition terms, mask version
+- **Wave:** I2 · **Depends on:** — · **Effort:** M · **Needs owner / live instance:** no
+- **Sources:** I2-SEC-02, I2-KNW-01, I2-KNW-02, I2-GRC-02, I2-GRC-03, I2-QA-02 (part), I2-QA-03,
+  I2-OPS-04, I2-SCR-06; OD-21 P9 (the URL rule, built now as the first part of masking v2)
+- **Files:** `src/redact.ts`, `src/analyzer/data/secret-patterns.json` (or a masking data file),
+  `src/knowledge/extract.ts`, `src/knowledge/incremental.ts`, `src/knowledge/grep.ts`, pages,
+  tests, SECURITY.md, README.
+- **What to do:**
+  1. URLs keep scheme, host, port and path; user info, query values (names stay) and the
+     fragment are dropped (OD-21 P9). Path segments are masked for known webhook and token
+     shapes (Slack, Teams, Discord, Telegram `bot<digits>:<token>`, Zapier, `/hook/<hex>`,
+     `sk_live_`/`sk-`/`AKIA`-style keys, secret-named `name=value` segments) and for
+     high-entropy segments of 20 or more base62/base64url/hex characters; 32-hex `sys_id`
+     segments and `${…}` placeholders stay. A visible marker shows where masking happened.
+  2. Secret-named comparisons in conditions and logs are masked by a tokenizer: after a
+     secret-named identifier, skip any operator (`=`, `==`, `===`, `!=`, `!==`, `:`) and quotes,
+     then mask the literal. A marker never sits next to the unmasked value.
+  3. In encoded-query conditions, a masked value ends at `^` (and `@`, `,`): `u_token=…^state=1`
+     keeps `^state=1`.
+  4. A masking version lives with the patterns; it enters every dataset's spec hash, so
+     `discover --incremental` re-reads, and every page's `source_hash`, so cached pages render
+     again. Builds and pages made with an older version are re-masked when read (`kb grep`,
+     pages, `kb field`), and `kb` warns once that the build predates the fix.
+  5. `kb grep` masks every hit by its column's rule before printing, matches the whole line,
+     and caps each hit's size with a pointer.
+  6. A planted-secret corpus test (URLs, conditions, logs; negatives: sys_ids, GUIDs, hashes,
+     encoded queries, `${…}`) runs over storage, `raw/`, `index.db`, pages and `kb grep`.
+- **Acceptance criteria:**
+  1. No planted secret appears in any stored file or `kb` output; no negative is masked.
+  2. A build made before the fix is re-read in full by `--incremental`, and its pages render
+     again.
+  3. `u_token=x^state=1` stays a valid query that keeps `^state=1`.
+- **Tests to add:** the corpus test, tokenizer property tests, `kb grep` masking, the
+  incremental re-read.
+
+### B-251 — One local-file guard for `check` and `--file`; redacted finding snippets
+- **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** I2-SEC-01; OD-22 Q7 (the path part)
+- **Files:** `src/script-input.ts`, `src/cli.ts`, `src/analyzer/` (snippets), `src/agent-recipe.ts`,
+  `test/canary.test.js`, tests, docs.
+- **What to do:**
+  1. One guard for the script path of `run`/`check` and for `--file`: the realpath must not be
+     under ai-4-snow's own config, data and legacy folders or an `AI4SNOW_*` folder, and must
+     not be `~/.ssh`, `~/.aws`, `.env*`, `*.pem`, `*.key`, `.netrc`, `.git-credentials` or
+     `.npmrc`; hard links to such files are refused too. Exit 64 with a hint, nothing printed
+     from the file.
+  2. Finding `snippet` and `message` go through the text redactor, including secret-named
+     `KEY=value` pairs.
+  3. A canary case: `check` and `--file` on a profile file never print the password.
+  4. Recipes ask for `check` unless its path is under `.ai4snow/`.
+- **Acceptance criteria:** `check <profile>.env` exits 64 and prints no line of it; a script
+  with `SN_PASSWORD=…` in it shows the finding with the value masked; the canary passes.
+- **Tests to add:** guard cases (each path class, symlink, hard link), snippet redaction,
+  canary, recipe conformance.
+
+### B-252 — History: shapes without key names, no stored values, scrub of existing lines
+- **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** I2-GRC-01, I2-SEC-04 (part); OD-19 P2 (the protective part)
+- **Files:** `src/history.ts`, `src/output.ts` (`resultShape`), `src/cli.ts`, tests, SECURITY.md,
+  README.
+- **What to do:**
+  1. The shape stored in the history keeps types, never key names taken from the data: an
+     object with more than 5 keys or keys that are not identifier-like is a map (`{"<map>":
+     type, "size": n}`), and keys inside arrays are never kept; on every profile.
+  2. `AI4SNOW_HISTORY_RESULTS` is ignored: no result values are stored until the data class
+     (OD-19) defines who may keep them.
+  3. Existing history lines are scrubbed once: stored values are dropped and shapes rewritten,
+     keeping every entry otherwise (OD-15).
+- **Acceptance criteria:** a per-assignee count with names, e-mail addresses and phone numbers
+  as keys stores none of them, on protected and unprotected profiles; an old file with values
+  is rewritten without them.
+- **Tests to add:** canary-as-key cases, env switch ignored, scrub.
+
+### B-253 — Pre-run field check whenever knowledge flags a name; `A4S.count` as an aggregate
+- **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** I2-SCR-01, I2-SCR-03, I2-AGT-01, I2-OPS-01, I2-DEV-03 (the assertion part); OD-22 Q1
+- **Files:** `src/analyzer/verdict.ts`, `src/analyzer/rules/kb.ts`, `records.ts`, `perf.ts`,
+  `src/analyzer/values.ts`, the wrapper's assertion, tests, SKILL.
+- **What to do:**
+  1. The wrapper's schema assertion runs for every table and field the knowledge does not
+     confirm (KB-UNKNOWN-TABLE, KB-UNKNOWN-FIELD, KB-FIELD-ON-CHILD), whenever knowledge is
+     present, and always when such a finding was forced; not only when the knowledge is stale.
+     The message keeps the did-you-mean and says the name may be newer than the build.
+  2. `A4S.count(table, query)` is modelled as `new GlideAggregate(table)` +
+     `addEncodedQuery(query)`, so the KB rules, the encoded-query checks and the PERF rules
+     (`PERF-HUGE-TABLE`, hot tables) apply to it.
+- **Acceptance criteria:** a typo in a read query with current knowledge exits 1 with
+  `A4S_SCHEMA` and nothing of the script runs; `A4S.count('sys_audit')` is blocked like the
+  same GlideAggregate; `A4S.count('incidnet', …)` gets KB-UNKNOWN-TABLE.
+- **Tests to add:** the cases above as CLI tests on the fake runtime and rule fixtures.
+
+### B-254 — `agent install` and `uninstall` refuse symlinks
+- **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** I2-SEC-03, I2-ENG-03
+- **Files:** `src/agent-install.ts`, tests, docs.
+- **What to do:** `lstat` every path component below the root; refuse a symlinked or junctioned
+  `AGENTS.md`, skill folder or parent with a hint to install by hand; temp files created with
+  `wx` and a random suffix through the shared atomic writer; remove only folders this run
+  created, never through a link; hash LF-normalised text for files too.
+- **Acceptance criteria:** with `AGENTS.md -> CLAUDE.md`, a linked skills folder or a linked
+  parent, install and uninstall exit 64 and change nothing; a CRLF copy reads as unchanged.
+- **Tests to add:** one per case (skipped where the OS cannot create the link).
+
+### B-255 — Failed write runs: never "retry"; platform log lines never flip a finished run
+- **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** I2-DEV-04, I1-PLAT-01
+- **Files:** `src/runner.ts`, `src/page.ts`, `src/cli.ts`, schemas, SKILL, README.
+- **What to do:**
+  1. When the wrapper's result or error marker was read, unprefixed platform lines (such as
+     `Evaluator:` from a business rule) never decide `failure`: they come back as
+     `platformLog` and a warning, and `ok` follows the marker. `platformError` is the failure
+     only when no marker exists (a compile error, an escaped Java exception).
+  2. An exit-1 run in write mode carries `writesMayHaveCommitted: true` and `rollbackContext`,
+     and `next` says: do not re-run; check the effects or roll back; then run only on the
+     remaining rows. The SKILL exit table says the same.
+- **Acceptance criteria:** a finished run with business-rule noise exits 0; a write that throws
+  after its first insert exits 1 with the do-not-re-run `next`.
+- **Tests to add:** runner/page cases, CLI contract tests, schema.
+
+### B-256 — Test environment isolation and a per-test timeout
+- **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** I2-QA (action 1), I1-QA-01
+- **Files:** `test/support/no-network.mjs` (or a new preload), `package.json`, `scripts/coverage.mjs`.
+- **What to do:** a preload for `npm test`, `npm run check` and `test:live` deletes every
+  `AI4SNOW_*` and `XDG_*` variable, `LOCALAPPDATA` and `APPDATA`, and points `HOME` at a
+  temporary folder; a test proves the preload ran; `node --test` runs with a per-test timeout.
+- **Acceptance criteria:** a developer's own `AI4SNOW_HOME` or `XDG_CONFIG_HOME` cannot change a
+  test's outcome or be written to; a hanging test fails with its timeout.
+- **Tests to add:** the preload check.
+
+### B-257 — Attribute every posted script
+- **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
+- **Sources:** I2-GRC-05, I2-OPS (attribution)
+- **Files:** `src/knowledge/extract.ts`, `src/knowledge/discover.ts`, `src/runner.ts`,
+  `src/protocol.ts`, tests, README, SECURITY.md.
+- **What to do:** every script the CLI posts carries the attribution trailer: discover pages
+  (`// ai-4-snow <ver> discover <id> <dataset> p<n> reason: … ticket: …`), the instance info
+  script and `probe --capabilities`. A static test checks that every `exec` call site passes a
+  trailer.
+- **Acceptance criteria:** the golden discovery scripts end with the trailer; the static test
+  passes; README and SECURITY describe the real behaviour.
+- **Tests to add:** the static test; golden updates.
 
 ---
 

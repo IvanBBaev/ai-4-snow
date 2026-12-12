@@ -193,6 +193,14 @@ How the table works:
 | B-706 | `document` command and AI sidecars | W7 | OD-10, B-701, B-605 | parked (OD-13) | [spec](BACKLOG.md#b-706--document-command-and-ai-sidecars) |
 | B-801 | Session reuse | W8 | OD-11, OD-12, B-226, B-107 | todo | [spec](BACKLOG.md#b-801--session-reuse) |
 | B-802 | Incremental refresh and incremental pages | W8 | B-305, B-604, B-308 | done 5cce909 | [spec](BACKLOG.md#b-802--incremental-refresh-and-incremental-pages) |
+| B-250 | Masking hot-fix: URL paths and query values, comparisons, condition terms, mask version | I2 | — | todo | [spec](BACKLOG.md#b-250--masking-hot-fix-url-paths-and-query-values-comparisons-condition-terms-mask-version) |
+| B-251 | One local-file guard for `check` and `--file`; redacted finding snippets | I2 | — | todo | [spec](BACKLOG.md#b-251--one-local-file-guard-for-check-and---file-redacted-finding-snippets) |
+| B-252 | History: shapes without key names, no stored values, scrub of existing lines | I2 | — | todo | [spec](BACKLOG.md#b-252--history-shapes-without-key-names-no-stored-values-scrub-of-existing-lines) |
+| B-253 | Pre-run field check whenever knowledge flags a name; `A4S.count` as an aggregate | I2 | — | todo | [spec](BACKLOG.md#b-253--pre-run-field-check-whenever-knowledge-flags-a-name-a4scount-as-an-aggregate) |
+| B-254 | `agent install` and `uninstall` refuse symlinks | I2 | — | todo | [spec](BACKLOG.md#b-254--agent-install-and-uninstall-refuse-symlinks) |
+| B-255 | Failed write runs: never "retry"; platform log lines never flip a finished run | I2 | — | todo | [spec](BACKLOG.md#b-255--failed-write-runs-never-retry-platform-log-lines-never-flip-a-finished-run) |
+| B-256 | Test environment isolation and a per-test timeout | I2 | — | todo | [spec](BACKLOG.md#b-256--test-environment-isolation-and-a-per-test-timeout) |
+| B-257 | Attribute every posted script | I2 | — | todo | [spec](BACKLOG.md#b-257--attribute-every-posted-script) |
 
 ---
 

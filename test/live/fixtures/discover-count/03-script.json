@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/sys.scripts.do",
+    "form": {
+      "script": "(wrapped script; the value is not compared)",
+      "runscript": "Run script",
+      "sysparm_ck": "FIXTURE_CSRF_TOKEN",
+      "sys_scope": "global",
+      "quota_managed_transaction": "on"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><body>Script completed in scope global: script<hr/><a href=\"sys_script_execution_history.do?sys_id=00000000000000000000000000000b09\">Script execution history</a><pre>*** Script: @@A4S:{{NONCE}}:R@@{&quot;tables&quot;:4321,&quot;hasTask&quot;:true}<BR/></pre></body></html>\n"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/sys.scripts.do",
+    "form": {
+      "script": "(wrapped script; the value is not compared)",
+      "runscript": "Run script",
+      "sysparm_ck": "FIXTURE_CSRF_TOKEN",
+      "sys_scope": "global",
+      "quota_managed_transaction": "on"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><body>Script completed in scope global: script<hr/><a href=\"sys_script_execution_history.do?sys_id=00000000000000000000000000000b09\">Script execution history</a><pre>Script compilation error: syntax error (null.null.script; line 1)<BR/>(function () { try { var __ai4snowResult = (function () {return (;<BR/>})(); if (typeof __ai4snowResult !== &#39;undefined&#39;) { gs.print(&#39;@@A4S:{{NONCE}}:R@@&#39; + JSON.stringify(__ai4snowResult)); } } catch (e) { gs.print(&#39;@@A4S:{{NONCE}}:E@@&#39; + JSON.stringify({ message: String((e &amp;&amp; e.message) || e), line: e &amp;&amp; e.lineNumber, stack: e &amp;&amp; e.stack ? String(e.stack) : &#39;&#39; })); } })();<BR/></pre></body></html>\n"
+  }
+}

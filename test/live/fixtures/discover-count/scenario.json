@@ -1,0 +1,7 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic stand-in for the live discover dry run: the table count of sys_db_object."
+}

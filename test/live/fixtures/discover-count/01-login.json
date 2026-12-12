@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/login.do",
+    "form": {
+      "user_name": "fixture.user",
+      "user_password": "FIXTURE_PASSWORD",
+      "sys_action": "sysverb_login",
+      "sysparm_login_url": "welcome.do"
+    }
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "location": "https://example.service-now.com/welcome.do",
+      "set-cookie": [
+        "JSESSIONID=FIXTURE_COOKIE; Path=/; Secure; HttpOnly",
+        "glide_session_store=FIXTURE_COOKIE; Path=/; Secure; HttpOnly",
+        "glide_user_route=FIXTURE_COOKIE; Path=/; Secure; HttpOnly"
+      ]
+    },
+    "body": ""
+  }
+}

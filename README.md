@@ -255,3 +255,7 @@ keeps LF line endings on every checkout.
 
 Platform fixtures (recorded instance answers replayed offline), the sanitizer and the fixture
 guard are described in [test/fixtures/README.md](test/fixtures/README.md).
+
+The live tier (`npm run test:live`) runs a few read-only scenarios against an unprotected,
+allow-listed personal developer instance. It is opt-in, and `npm test` / `npm run check` never
+reach an instance: see [test/live/README.md](test/live/README.md).

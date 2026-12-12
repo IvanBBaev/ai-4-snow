@@ -15,6 +15,9 @@ Everything under `test/fixtures/` is scanned by the fixture guard
 
 A test checks that `"synthetic"` matches the folder.
 
+The live tier's dry-run stand-ins (same format, also guarded) live in `test/live/fixtures/`; see
+[test/live/README.md](../live/README.md).
+
 ## Format
 
 A scenario is a folder holding an ordered list of exchanges plus `scenario.json`.
@@ -70,7 +73,9 @@ replay.assertComplete(); // throws on an out-of-order, unexpected or unused exch
 
 ## Recording and sanitizing
 
-1. Record only on the PDI, under the live-tier rules, into a folder **outside** the repository.
+1. Record only on the PDI, under the live-tier rules, into a folder **outside** the repository
+   (`AI4SNOW_RECORD_DIR` with `npm run test:live`; the recording is already sanitized, see
+   [test/live/README.md](../live/README.md)).
 2. Sanitize:
 
    ```sh

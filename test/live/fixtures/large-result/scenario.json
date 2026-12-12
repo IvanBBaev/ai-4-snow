@@ -1,0 +1,7 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic stand-in for the live 3 MB result; the harness expands {{LARGE_RESULT}} (fixtures are capped at 2 MB)."
+}

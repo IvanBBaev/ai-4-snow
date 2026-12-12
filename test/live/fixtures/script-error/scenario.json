@@ -1,0 +1,7 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic stand-in for the live script error: the wrapper reports the thrown error."
+}

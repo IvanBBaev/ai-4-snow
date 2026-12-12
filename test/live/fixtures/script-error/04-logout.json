@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/logout.do"
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "location": "https://example.service-now.com/navpage.do",
+      "set-cookie": [
+        "JSESSIONID=; Path=/; Max-Age=0"
+      ]
+    },
+    "body": ""
+  }
+}

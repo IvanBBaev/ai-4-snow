@@ -1,0 +1,7 @@
+{
+  "synthetic": true,
+  "family": null,
+  "buildTag": null,
+  "sanitizerVersion": 1,
+  "description": "Synthetic stand-in for the live probe: sign in, render the form, sign out."
+}

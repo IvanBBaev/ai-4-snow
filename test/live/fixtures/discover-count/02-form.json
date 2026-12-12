@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/sys.scripts.do"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html;charset=UTF-8"
+    },
+    "body": "<html><head><title>Scripts - Background</title><script>var g_ck = 'FIXTURE_CSRF_TOKEN';</script></head><body>\n<form action=\"sys.scripts.do\" method=\"post\">\n<input type=\"hidden\" name=\"sysparm_ck\" value=\"FIXTURE_CSRF_TOKEN\">\n<textarea name=\"script\" rows=\"20\" cols=\"80\"></textarea>\n<select name=\"sys_scope\"><option value=\"global\" selected>global</option></select>\n<input type=\"checkbox\" name=\"record_for_rollback\" checked>\n<input type=\"checkbox\" name=\"quota_managed_transaction\" checked>\n<input type=\"submit\" name=\"runscript\" value=\"Run script\">\n</form></body></html>\n"
+  }
+}

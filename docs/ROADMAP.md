@@ -112,7 +112,7 @@ How the table works:
 | B-215 | Attribution: `--reason`, `--ticket`, script trailer, User-Agent | W2 | B-210, B-211 | done 656df54 | [spec](BACKLOG.md#b-215--attribution---reason---ticket-script-trailer-user-agent) |
 | B-216 | Data-exposure rules and secret redaction | W2 | B-207, B-014, B-211 | todo | [spec](BACKLOG.md#b-216--data-exposure-rules-and-secret-redaction) |
 | B-217 | Wrapper v2 (global) | W2 | B-013, B-110 | done 5b22875 | [spec](BACKLOG.md#b-217--wrapper-v2-global) |
-| B-218 | SECURITY.md and threat model | W2 | B-210, B-211, B-214 | todo | [spec](BACKLOG.md#b-218--securitymd-and-threat-model) |
+| B-218 | SECURITY.md and threat model | W2 | B-210, B-211, B-214 | done 9c70346 | [spec](BACKLOG.md#b-218--securitymd-and-threat-model) |
 | B-219 | Live platform verification batch | W2 | OD-06, B-114, B-007, B-108, B-217 | blocked-owner | [spec](BACKLOG.md#b-219--live-platform-verification-batch) |
 | B-220 | Scoped execution | W2 | B-219, B-217, B-210 | todo | [spec](BACKLOG.md#b-220--scoped-execution) |
 | B-221 | Read-only enforcement spike on the PDI | W2 | OD-06, B-114 | blocked-owner | [spec](BACKLOG.md#b-221--read-only-enforcement-spike-on-the-pdi) |

@@ -91,6 +91,10 @@ The script comes from a file, or from stdin when the file is omitted or is `-` (
 UTF-8 with a BOM and UTF-16 (as PowerShell 5.1 writes it) are accepted and CRLF becomes LF; a
 legacy code page (ANSI, cp1251) or an empty script exits 64 with `failure: "input"`.
 
+Options follow the command, and each command accepts only its own: `ai-4-snow <command> --help`
+lists them, and an unknown option or an extra argument exits 64. `ai-4-snow --version` prints
+the version; `guide` starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
+
 | Option | |
 |---|---|
 | `-i, --instance <name>` | Instance to use |

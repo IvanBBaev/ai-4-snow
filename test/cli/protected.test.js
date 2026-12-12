@@ -66,11 +66,11 @@ test("add writes SN_PROTECTED=true unless --unprotected, and never asks for a pa
   assert.equal((await runCli(["add", "w", "--host", "w1", "--user", "a", "--protected", "--unprotected"], { env })).exit, 64);
 });
 
-test("in src/, the flag --allow-protected appears only in the help text", () => {
+test("in src/, the flag --allow-protected appears only in the help texts", () => {
   const files = readdirSync(path.join(root, "src"), { recursive: true }).filter((f) => String(f).endsWith(".ts"));
   for (const file of files) {
     const text = readFileSync(path.join(root, "src", String(file)), "utf8");
-    const withoutHelp = text.replace(/function helpText\([\s\S]*?\n}\n/, "");
+    const withoutHelp = text.replace(/function helpText\([\s\S]*?\n}\n/, "").replace(/const OPTION_HELP[\s\S]*?\n};\n/, "");
     assert.ok(!withoutHelp.includes("--allow-protected"), String(file));
   }
   assert.ok(readFileSync(path.join(root, "src", "cli.ts"), "utf8").includes("--allow-protected"), "help still documents it");

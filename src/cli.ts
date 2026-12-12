@@ -26,6 +26,7 @@ import type { NetworkCause } from "./net-errors.js";
 import { knowledgeDir, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
+import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
 
@@ -73,9 +74,32 @@ const OPTIONS = {
   pretty: { type: "boolean" },
   verbose: { type: "boolean" },
   help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "v" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
+
+/** Options every command accepts. */
+const COMMON_OPTIONS: readonly OptionName[] = ["pretty", "verbose", "help"];
+
+/** Per-option help lines; an option without one is accepted but not listed (deprecated). */
+const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
+  instance: ["-i, --instance <name>", 'Instance to use (default: the one set with "use")'],
+  scope: ["--scope <sys_id>", "Application scope sys_id (default: global)"],
+  rollback: ["--rollback", "Record data changes for rollback"],
+  raw: ["--raw", "Post the script as written (no return-value wrapper)"],
+  timeout: ["--timeout <seconds>", "Give up waiting after this long (default 110, 1-290)"],
+  "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
+  "no-history": ["--no-history", "Do not append the run to the local history"],
+  host: ["--host <host>", "Instance host, e.g. dev12345.service-now.com"],
+  user: ["--user <user>", "User name of a local admin login"],
+  unprotected: ["--unprotected", "Do not mark the instance protected (new profiles are protected)"],
+  protected: ["--protected", "Mark the instance protected (the default)"],
+  "custom-domain": ["--custom-domain", "Allow a host outside *.service-now.com"],
+  pretty: ["--pretty", "Indent the JSON (default: one compact line)"],
+  verbose: ["--verbose", "Add host, scope, historyId and historyFile"],
+  help: ["-h, --help", "Show this help"],
+};
 type Values = { [K in OptionName]?: (typeof OPTIONS)[K]["type"] extends "string" ? string : boolean };
 
 interface Context {
@@ -90,15 +114,21 @@ interface Context {
 
 interface Command {
   name: string;
-  /** Options the command reads; B-009 turns this into strict per-command parsing. */
+  /** Usage line after "ai-4-snow ". */
+  usage: string;
+  summary: string;
+  /** Options the command accepts besides COMMON_OPTIONS; anything else is a usage error. */
   options: readonly OptionName[];
+  /** Most positional arguments the command takes. */
+  maxArgs: number;
   handler: (ctx: Context) => Promise<number> | number;
 }
 
 function helpText(env: Env): string {
   return `ai-4-snow — run background scripts on ServiceNow instances
 
-Usage:
+Usage (options follow the command; "ai-4-snow <command> --help" lists them):
+  ai-4-snow --version                Print the version
   ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
   ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
   ai-4-snow instances                List configured instances
@@ -245,6 +275,9 @@ function warnNoDiscover(ctx: Context): void {
 const COMMANDS: readonly Command[] = [
   {
     name: "instances",
+    usage: "instances",
+    summary: "List configured instances",
+    maxArgs: 0,
     options: [],
     handler: (ctx) => {
       print(ctx, { v: 1, command: "instances", ok: true, dir: instancesDir(ctx.deps.env), instances: describeInstances(ctx.deps.env) });
@@ -253,15 +286,21 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "guide",
+    usage: "guide",
+    summary: "Print the guide for AI agents (Copilot, Claude, …)",
+    maxArgs: 0,
     options: [],
     handler: (ctx) => {
       const guide = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "agent", "SKILL.md");
-      write(ctx.io.stdout, readFileSync(guide, "utf8"));
+      write(ctx.io.stdout, `<!-- ai-4-snow v${packageVersion()} -->\n${readFileSync(guide, "utf8")}`);
       return EXIT.ok;
     },
   },
   {
     name: "add",
+    usage: "add <name> --host <host> --user <user> [--unprotected] [--custom-domain]",
+    summary: "Create an instance file; the user fills in SN_PASSWORD",
+    maxArgs: 1,
     options: ["host", "user", "protected", "unprotected", "custom-domain"],
     handler: (ctx) => {
       const name = ctx.args[0]?.toLowerCase();
@@ -276,6 +315,9 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "use",
+    usage: "use <name>",
+    summary: "Make <name> the default instance",
+    maxArgs: 1,
     options: [],
     handler: (ctx) => {
       const name = ctx.args[0]?.toLowerCase();
@@ -287,6 +329,9 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "probe",
+    usage: "probe [-i name]",
+    summary: "Sign in and open Scripts - Background; runs nothing",
+    maxArgs: 0,
     options: ["instance", "allow-protected", "no-discover"],
     handler: async (ctx) => {
       warnNoDiscover(ctx);
@@ -300,6 +345,9 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "discover",
+    usage: "discover [-i name]",
+    summary: "(Re)build the knowledge base of the instance (read-only metadata)",
+    maxArgs: 0,
     options: ["instance", "allow-protected"],
     handler: async (ctx) => {
       const profile = selectInstance(ctx);
@@ -311,6 +359,9 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
+    usage: "kb status | kb table <table> | kb search <term>  [-i name]",
+    summary: "Read the local knowledge base",
+    maxArgs: 2,
     options: ["instance"],
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
@@ -340,6 +391,9 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "run",
+    usage: "run [file|-] [options]",
+    summary: `Run a script (file, or stdin when omitted / "-")`,
+    maxArgs: 1,
     options: ["instance", "scope", "rollback", "raw", "timeout", "allow-protected", "no-history", "no-discover"],
     handler: async (ctx) => {
       const { values } = ctx;
@@ -382,26 +436,60 @@ const COMMANDS: readonly Command[] = [
   },
 ];
 
-function parse(argv: string[]): ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof OPTIONS }>> {
+function commandHelp(command: Command): string {
+  const lines = [...command.options, ...COMMON_OPTIONS].flatMap((name) => {
+    const help = OPTION_HELP[name];
+    return help ? [`  ${help[0].padEnd(24)}${help[1]}`] : [];
+  });
+  return `Usage: ai-4-snow ${command.usage}\n\n${command.summary}\n\nOptions:\n${lines.join("\n")}\n`;
+}
+
+function pick(names: readonly OptionName[]): Partial<typeof OPTIONS> {
+  return Object.fromEntries(names.map((name) => [name, OPTIONS[name]]));
+}
+
+/** Strict parsing of the command's own options and positionals. */
+function parseCommand(command: Command, argv: string[]): { values: Values; args: string[] } {
   try {
-    return parseArgs({ args: argv, allowPositionals: true, options: OPTIONS });
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, strict: true, options: pick([...command.options, ...COMMON_OPTIONS]) });
+    if (!values.help && positionals.length > command.maxArgs) {
+      throw new UsageError(`unexpected argument "${positionals[command.maxArgs]}"; usage: ai-4-snow ${command.usage}`, `ai-4-snow ${command.name} --help`);
+    }
+    return { values: values as Values, args: positionals };
   } catch (error) {
-    if ((error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS")) throw new UsageError((error as Error).message, "ai-4-snow --help");
+    if ((error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS")) {
+      throw new UsageError((error as Error).message.split("\n")[0] ?? "invalid arguments", `ai-4-snow ${command.name} --help`);
+    }
     throw error;
   }
 }
 
+const GLOBAL_FLAGS = new Set(["-h", "--help", "-v", "--version", "--pretty", "--verbose"]);
+
 async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { command: string }): Promise<number> {
-  called.command = argv.find((arg) => !arg.startsWith("-")) ?? "cli";
-  const { values, positionals } = parse(argv);
-  const [name, ...args] = positionals;
-  if (values.help || !name || name === "help") {
+  // Only global flags may come before the command name; command options follow it.
+  const at = argv.findIndex((arg) => !arg.startsWith("-") || arg === "-");
+  const before = at === -1 ? argv : argv.slice(0, at);
+  const unknown = before.find((arg) => !GLOBAL_FLAGS.has(arg));
+  if (unknown) throw new UsageError(`unknown option "${unknown}" before the command`, "ai-4-snow --help");
+  if (before.includes("--version") || before.includes("-v")) {
+    write(io.stdout, `${packageVersion()}\n`);
+    return EXIT.ok;
+  }
+  const name = at === -1 ? undefined : argv[at];
+  if (!name || name === "help") {
     write(io.stdout, `${helpText(deps.env)}\n`);
     return EXIT.ok;
   }
-  called.command = name === "kb" && ["status", "table", "search"].includes(args[0] ?? "") ? `kb ${args[0]}` : name;
+  called.command = name;
   const command = COMMANDS.find((c) => c.name === name);
   if (!command) throw new UsageError(`unknown command "${name}"`, "ai-4-snow --help");
+  const { values, args } = parseCommand(command, [...before, ...argv.slice(at + 1)]);
+  if (values.help) {
+    write(io.stdout, commandHelp(command));
+    return EXIT.ok;
+  }
+  if (name === "kb" && ["status", "table", "search"].includes(args[0] ?? "")) called.command = `kb ${args[0]}`;
   return command.handler({ args, values, io, deps, home: configHome(deps.env) });
 }
 

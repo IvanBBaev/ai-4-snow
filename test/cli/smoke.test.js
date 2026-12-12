@@ -80,7 +80,8 @@ test("instances lists profiles without secrets", async () => {
 test("guide prints the agent guide", async () => {
   const { exit, stdout } = await runCli(["guide"]);
   assert.equal(exit, 0);
-  assert.equal(stdout, readFileSync(path.join(root, "agent", "SKILL.md"), "utf8"));
+  const version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+  assert.equal(stdout, `<!-- ai-4-snow v${version} -->\n${readFileSync(path.join(root, "agent", "SKILL.md"), "utf8")}`);
 });
 
 test("help names the injected config folder; usage and config errors exit 64", async () => {

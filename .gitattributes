@@ -1,5 +1,7 @@
 # LF everywhere, including Windows checkouts (tests compare files byte for byte).
 * text=auto eol=lf
+# cmd.exe misreads labels in LF-only batch files.
+*.cmd text eol=crlf
 
 # Binary files and fixtures whose bytes must survive a checkout unchanged.
 *.png binary

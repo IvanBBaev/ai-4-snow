@@ -35,3 +35,32 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm audit signatures
+
+  # Packs the tarball (prepack rebuilds build/), installs it globally into a temporary prefix
+  # and runs --version, --help, guide, instances and a usage error (exit 64) through the
+  # installed shims with an empty AI4SNOW_HOME. Windows covers Git Bash, PowerShell 7,
+  # Windows PowerShell 5.1 (.ps1 and .cmd shims) and cmd.exe. No instance is contacted.
+  pack-smoke:
+    name: pack smoke (${{ matrix.os }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, shells: 'bash,pwsh' }
+          - { os: macos-latest, shells: 'bash,zsh,pwsh' }
+          - { os: windows-latest, shells: 'bash,pwsh,powershell,cmd' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # bash on every OS: PowerShell would swallow the `--` before the script's arguments.
+      - run: npm run pack:smoke -- --shells '${{ matrix.shells }}'
+        shell: bash

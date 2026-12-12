@@ -1,15 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { SCHEMAS } from "../support/schema.mjs";
 import { tempDir } from "../support/tmp.mjs";
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function setup() {
   const env = testEnv();
@@ -91,11 +87,4 @@ test("the schemas are strict: an unknown field or a missing v fails validation",
   assert.equal(SCHEMAS.use({ ...ok, extra: 1 }), false);
   assert.equal(SCHEMAS.use({ ...ok, v: undefined }), false);
   assert.equal(SCHEMAS.run({ v: 1, command: "run", ok: true, instance: "d", returned: false, result: 1, logs: [], durationMs: 1 }), false, "result without returned");
-});
-
-test("npm pack ships schemas/", { skip: !process.env.npm_execpath && "needs npm_execpath (run via npm test)" }, () => {
-  const packed = spawnSync(process.execPath, [process.env.npm_execpath, "pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" });
-  assert.equal(packed.status, 0, packed.stderr);
-  const files = JSON.parse(packed.stdout)[0].files.map((f) => f.path);
-  for (const name of Object.keys(SCHEMAS)) assert.ok(files.includes(`schemas/${name}.v1.json`), name);
 });

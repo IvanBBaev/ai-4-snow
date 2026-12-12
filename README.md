@@ -241,6 +241,7 @@ print it with `ai-4-snow guide`.
 ```sh
 npm run check          # typecheck + build + tests
 npm run golden:update  # rewrite test/golden/ after an intended change to a posted script
+npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell
 ```
 
 Static guards: every generated server-side script (the wrapper, the discovery scripts) must
@@ -250,8 +251,14 @@ stdout, stderr, history or knowledge on any failure path.
 
 CI (`.github/workflows/ci.yml`) runs `npm ci --ignore-scripts`, `npm run check` and
 `npm audit signatures` on Linux, macOS and Windows with Node 22.12.0, 22.x, 24.x and 26.x.
-Actions are pinned to commit SHAs. `.npmrc` sets `ignore-scripts=true`, and `.gitattributes`
-keeps LF line endings on every checkout.
+Its `pack-smoke` job runs `npm run pack:smoke` in bash, zsh (macOS), PowerShell 7, Windows
+PowerShell 5.1 and cmd.exe. Actions are pinned to commit SHAs. `.npmrc` sets
+`ignore-scripts=true`, and `.gitattributes` keeps LF line endings on every checkout (CRLF for
+`.cmd` files).
+
+The tarball holds only `build/` (no maps or declarations), `agent/`, `schemas/`, `vendor/`,
+`README.md`, `LICENSE` and `NOTICE`; `prepack` rebuilds `build/` from scratch. The exact file
+list is committed in `test/pack-files.txt`: update it when a source file is added or removed.
 
 Platform fixtures (recorded instance answers replayed offline), the sanitizer and the fixture
 guard are described in [test/fixtures/README.md](test/fixtures/README.md).

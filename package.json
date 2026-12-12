@@ -10,21 +10,29 @@
   },
   "files": [
     "build",
+    "!build/**/*.map",
+    "!build/**/*.d.ts",
     "agent",
+    "schemas",
     "vendor",
-    "schemas"
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=22.12"
   },
   "packageManager": "npm@10.9.7",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "clean": "node -e \"require('node:fs').rmSync('build',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run build && node --import ./test/support/no-network.mjs --test \"test/**/*.test.js\"",
     "check": "npm run typecheck && npm test",
     "golden:update": "npm run build && node test/golden/update.mjs",
-    "test:live": "npm run build && node --import ./test/live/enable.mjs --test \"test/live/*.test.js\""
+    "test:live": "npm run build && node --import ./test/live/enable.mjs --test \"test/live/*.test.js\"",
+    "prepack": "npm run build",
+    "pack:smoke": "node scripts/pack-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

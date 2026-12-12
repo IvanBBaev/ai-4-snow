@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -41,14 +40,4 @@ test("the vendored acorn imports from build/ and parses at ES5", async () => {
   const ast = acorn.parse("var gr = new GlideRecord('incident');\ngr.query();", { ecmaVersion: 5, locations: true });
   assert.equal(ast.body.length, 2);
   assert.throws(() => acorn.parse("let x = 1;", { ecmaVersion: 5 }), SyntaxError);
-});
-
-test("npm pack ships vendor/acorn", { skip: !process.env.npm_execpath && "needs npm_execpath (run via npm test)" }, () => {
-  const packed = spawnSync(process.execPath, [process.env.npm_execpath, "pack", "--dry-run", "--json", "--ignore-scripts"], {
-    cwd: root,
-    encoding: "utf8",
-  });
-  assert.equal(packed.status, 0, packed.stderr);
-  const listed = JSON.parse(packed.stdout)[0].files.map((file) => file.path);
-  for (const name of [...Object.keys(files), "VERSION", "SHA256SUMS"]) assert.ok(listed.includes(`vendor/acorn/${name}`), name);
 });

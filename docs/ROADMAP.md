@@ -145,7 +145,7 @@ How the table works:
 | B-405 | `doctor` | W4 | B-104, B-105, B-108, B-403 | todo | [spec](BACKLOG.md#b-405--doctor) |
 | B-406 | Eval harness: PATH shim, mocks, graders | W4 | B-003, B-109 | done 04e2e5c | [spec](BACKLOG.md#b-406--eval-harness-path-shim-mocks-graders) |
 | B-407 | Fake Glide runtime | W4 | B-109 | done 5df69e1 | [spec](BACKLOG.md#b-407--fake-glide-runtime) |
-| B-408 | Eval tasks T1–T20 and drivers | W4 | B-406, B-407 | todo | [spec](BACKLOG.md#b-408--eval-tasks-t1t20-and-drivers) |
+| B-408 | Eval tasks T1–T20 and drivers | W4 | B-406, B-407 | done 1298761 | [spec](BACKLOG.md#b-408--eval-tasks-t1t20-and-drivers) |
 | B-409 | Run the eval matrix | W4 | OD-14, B-408, B-401 | blocked-owner | [spec](BACKLOG.md#b-409--run-the-eval-matrix) |
 | B-501 | Package metadata, LICENSE, NOTICE | W5 | OD-02, OD-03, B-103 | todo | [spec](BACKLOG.md#b-501--package-metadata-license-notice) |
 | B-502 | README rewrite, comparison and product section | W5 | OD-01, B-210, B-108, B-401 | todo | [spec](BACKLOG.md#b-502--readme-rewrite-comparison-and-product-section) |

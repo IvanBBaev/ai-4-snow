@@ -158,8 +158,19 @@ export interface InstancesOutput {
   v: 1;
   command: "instances";
   ok: true;
-  dir: string;
   instances: InstanceSummary[];
+  /** Profiles readable by other users (POSIX modes, Windows ACLs). */
+  warnings?: string[];
+}
+
+export interface MigrateOutput {
+  v: 1;
+  command: "migrate";
+  ok: true;
+  configDir: string;
+  dataDir: string;
+  moved: { item: string; from: string; to: string }[];
+  skipped: { item: string; from: string; to: string; reason: string }[];
 }
 
 export interface AddOutput {
@@ -192,7 +203,7 @@ export interface KbStatusOutput {
   hints?: string[];
 }
 
-export type Output = RunOutput | RunSummaryOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
+export type Output = RunOutput | RunSummaryOutput | MigrateOutput | ProbeOutput | DiscoverOutput | InstancesOutput | AddOutput | UseOutput | KbStatusOutput | ErrorEnvelope;
 
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [

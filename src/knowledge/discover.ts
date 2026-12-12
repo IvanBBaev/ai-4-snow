@@ -26,7 +26,7 @@ const DISCOVER_TIMEOUT_MS = 30 * 60_000;
 export interface DiscoverOptions {
   progress?: (line: string) => void;
   fetchImpl?: FetchLike;
-  /** Config folder; defaults to configHome(). */
+  /** Data folder; defaults to dataHome(). */
   home?: string;
   /** Dataset specs; tests shrink the page size. */
   datasets?: DatasetSpec[];

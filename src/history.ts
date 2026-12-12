@@ -3,14 +3,14 @@
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { configHome } from "./config.js";
+import { dataHome } from "./config.js";
 import type { RunResult } from "./runner.js";
 
 export function recordRun(
   script: string,
   options: Record<string, unknown>,
   result: RunResult,
-  home: string = configHome(),
+  home: string = dataHome(),
   at: Date = new Date(),
 ): string {
   const dir = path.join(home, "history");

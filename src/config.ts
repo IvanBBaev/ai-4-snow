@@ -5,10 +5,12 @@
 // The default instance name lives in ~/.config/ai-4-snow/default (one line),
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
 import { ConfigError } from "./errors.js";
+import { resolvePaths, type Paths } from "./paths.js";
 
 export { ConfigError };
 
@@ -44,8 +46,19 @@ const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 const SERVICENOW_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(service-now\.com|servicenowservices\.com)$/;
 
+/** The folders for `env` on this machine (see paths.ts). */
+export function pathsFor(env: Env = process.env, platform: NodeJS.Platform = process.platform): Paths {
+  return resolvePaths({ env, platform, homedir: homedir() });
+}
+
+/** Config folder: instance profiles and the default instance. */
 export function configHome(env: Env = process.env): string {
-  return env.AI4SNOW_HOME ?? path.join(homedir(), ".config", "ai-4-snow");
+  return pathsFor(env).configDir;
+}
+
+/** Data folder: knowledge, history, spill files and locks. */
+export function dataHome(env: Env = process.env): string {
+  return pathsFor(env).dataDir;
 }
 
 export function instancesDir(env: Env = process.env): string {
@@ -282,4 +295,46 @@ export function addInstance(
   writeFileSync(file, body, { mode: 0o600 });
   chmodSync(file, 0o600);
   return file;
+}
+
+/** Runs `icacls <file>` and returns its output (Windows only; injectable for tests). */
+export type AclReader = (file: string) => string;
+
+const defaultAclReader: AclReader = (file) => execFileSync("icacls", [file], { encoding: "utf8", windowsHide: true, timeout: 5_000 });
+
+/** Principals whose read access makes a credential file readable by other users. */
+const BROAD_PRINCIPALS = /^\s*(?:\S+\s+)?(Everyone|BUILTIN\\Users|NT AUTHORITY\\Authenticated Users|Users):\((?:[^)]*\))*/im;
+
+/**
+ * Warnings about who can read the instance profiles. POSIX: the folder must be 0700 and the
+ * files 0600. Windows: best effort with icacls (no Everyone/Users read). Messages name files,
+ * never full paths.
+ */
+export function permissionWarnings(
+  names: readonly string[],
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+  readAcl: AclReader = defaultAclReader,
+): string[] {
+  const dir = instancesDir(env);
+  if (!existsSync(dir)) return [];
+  const warnings: string[] = [];
+  const files = names.map((name) => ({ label: `${name}.env`, file: path.join(dir, `${name}.env`) })).filter(({ file }) => existsSync(file));
+  if (platform === "win32") {
+    for (const { label, file } of [{ label: "the instances folder", file: dir }, ...files]) {
+      try {
+        if (BROAD_PRINCIPALS.test(readAcl(file))) warnings.push(`${label} can be read by other users of this machine (ACL grants Everyone/Users); restrict it to your account`);
+      } catch {
+        warnings.push(`the ACL of ${label} could not be checked`);
+      }
+    }
+    return warnings;
+  }
+  const dirMode = statSync(dir).mode & 0o777;
+  if (dirMode & 0o077) warnings.push(`the instances folder is accessible by other users (mode ${dirMode.toString(8)}); chmod 700 it`);
+  for (const { label, file } of files) {
+    const mode = statSync(file).mode & 0o777;
+    if (mode & 0o077) warnings.push(`${label} is readable by other users (mode ${mode.toString(8)}); chmod 600 it`);
+  }
+  return warnings;
 }

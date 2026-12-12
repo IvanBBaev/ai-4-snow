@@ -13,9 +13,6 @@
     "ok": {
       "const": true
     },
-    "dir": {
-      "type": "string"
-    },
     "instances": {
       "type": "array",
       "items": {
@@ -58,13 +55,18 @@
         ],
         "additionalProperties": false
       }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [
     "v",
     "command",
     "ok",
-    "dir",
     "instances"
   ],
   "additionalProperties": false

@@ -3,16 +3,18 @@
 // exit prints one JSON document on stdout and one line on stderr.
 // The executable entry is bin.ts; importing this module has no side effects.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   addInstance,
-  configHome,
+  dataHome,
   describeInstances,
   instancesDir,
   loadInstance,
+  pathsFor,
+  permissionWarnings,
   resolveInstanceName,
   setDefaultInstance,
   type Env,
@@ -26,6 +28,7 @@ import type { NetworkCause } from "./net-errors.js";
 import { currentBuild, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
+import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
@@ -116,7 +119,7 @@ interface Context {
   values: Values;
   io: CliIo;
   deps: CliDeps;
-  /** The config folder (AI4SNOW_HOME or the default). */
+  /** The data folder: knowledge, history, spill files, locks (see paths.ts). */
   home: string;
 }
 
@@ -144,6 +147,7 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
                                      Create an instance file (fill in SN_PASSWORD yourself);
                                      --custom-domain allows a host outside *.service-now.com
   ai-4-snow use <name>               Make <name> the default instance
+  ai-4-snow migrate                  Move files of the old single-folder layout
   ai-4-snow guide                    Print the guide for AI agents (Copilot, Claude, …)
 
 Instance knowledge (metadata; built only by "discover", after the user agrees):
@@ -170,7 +174,7 @@ Output options (every JSON command):
 The script runs inside a function: "return" a JSON-serialisable value to get it
 back as "result". Thrown errors come back as "error" with the line number.
 
-Instances live in ${instancesDir(env)}/<name>.env`;
+Instances live in ${instancesDir(env)}/<name>.env; data in ${dataHome(env)}`;
 }
 
 /** Writes to a sink; a closed pipe is ignored so it never changes the exit code. */
@@ -389,7 +393,64 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
   print(ctx, summary);
 }
 
+interface Moved {
+  item: string;
+  from: string;
+  to: string;
+}
+
+/** Moves one entry; a rename across volumes falls back to copy + remove. */
+function moveEntry(from: string, to: string): void {
+  mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+  try {
+    renameSync(from, to);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "EXDEV") throw error;
+    cpSync(from, to, { recursive: true, preserveTimestamps: true });
+    rmSync(from, { recursive: true, force: true });
+  }
+}
+
+/** Entries of the old single-folder layout that are still there, with their new places. */
+function legacyEntries(ctx: { deps: CliDeps }): Moved[] {
+  const { configDir, dataDir, legacyDir } = pathsFor(ctx.deps.env, ctx.deps.platform);
+  const entries: Moved[] = [];
+  for (const item of LEGACY_DATA) {
+    const from = path.join(legacyDir, item);
+    const to = path.join(dataDir, item);
+    if (from !== to && existsSync(from)) entries.push({ item, from, to });
+  }
+  for (const item of LEGACY_CONFIG) {
+    const from = path.join(legacyDir, item);
+    const to = path.join(configDir, item);
+    if (from !== to && existsSync(from)) entries.push({ item, from, to });
+  }
+  return entries;
+}
+
 const COMMANDS: readonly Command[] = [
+  {
+    name: "migrate",
+    usage: "migrate",
+    summary: "Move knowledge, history and spill files of the old single-folder layout to the data folder",
+    maxArgs: 0,
+    options: [],
+    handler: (ctx) => {
+      const { configDir, dataDir } = pathsFor(ctx.deps.env, ctx.deps.platform);
+      const moved: Moved[] = [];
+      const skipped: (Moved & { reason: string })[] = [];
+      for (const entry of legacyEntries(ctx)) {
+        if (existsSync(entry.to)) {
+          skipped.push({ ...entry, reason: "the target already exists; merge or remove one of them by hand" });
+          continue;
+        }
+        moveEntry(entry.from, entry.to);
+        moved.push(entry);
+      }
+      print(ctx, { v: 1, command: "migrate", ok: true, configDir, dataDir, moved, skipped });
+      return EXIT.ok;
+    },
+  },
   {
     name: "instances",
     usage: "instances",
@@ -397,7 +458,9 @@ const COMMANDS: readonly Command[] = [
     maxArgs: 0,
     options: [],
     handler: (ctx) => {
-      print(ctx, { v: 1, command: "instances", ok: true, dir: instancesDir(ctx.deps.env), instances: describeInstances(ctx.deps.env) });
+      const instances = describeInstances(ctx.deps.env);
+      const warnings = permissionWarnings(instances.map((i) => i.name), ctx.deps.env, ctx.deps.platform);
+      print(ctx, { v: 1, command: "instances", ok: true, instances, ...(warnings.length ? { warnings } : {}) });
       return EXIT.ok;
     },
   },
@@ -544,6 +607,8 @@ const COMMANDS: readonly Command[] = [
         ...(knowledge ? { knowledge } : {}),
         host: new URL(profile.baseUrl).host,
       };
+      const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
+      if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (!values["no-history"]) {
         afterRun(ctx, output, "history not written", () => {
@@ -610,7 +675,13 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     return EXIT.ok;
   }
   if (name === "kb" && ["status", "table", "search"].includes(args[0] ?? "")) called.command = `kb ${args[0]}`;
-  return command.handler({ args, values, io, deps, home: configHome(deps.env) });
+  if (command.name !== "migrate") {
+    const legacy = legacyEntries({ deps });
+    if (legacy.length) {
+      write(io.stderr, `ai-4-snow: warning: files of the old layout found (${legacy.map((e) => e.item).join(", ")}); they are not used until you run: ai-4-snow migrate\n`);
+    }
+  }
+  return command.handler({ args, values, io, deps, home: pathsFor(deps.env, deps.platform).dataDir });
 }
 
 /** Runs one CLI invocation and resolves to its exit code; never rejects. */

@@ -28,7 +28,7 @@ import {
   writeSync,
 } from "node:fs";
 import path from "node:path";
-import { configHome } from "../config.js";
+import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
 import { ExtractError, type Extracted, type InstanceInfo } from "./extract.js";
 
@@ -49,7 +49,7 @@ export interface KnowledgeMeta {
 }
 
 /** The instance's knowledge root (current.txt, lock, builds/); the files live in a build below it. */
-export function knowledgeDir(instance: string, home: string = configHome()): string {
+export function knowledgeDir(instance: string, home: string = dataHome()): string {
   return path.join(home, "knowledge", instance);
 }
 

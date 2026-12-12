@@ -24,7 +24,7 @@ Requires Node 22.12+.
 
 ## Instances
 
-Each instance is one file, `~/.config/ai-4-snow/instances/<name>.env` (mode 0600):
+Each instance is one file, `<config>/instances/<name>.env` (mode 0600; folders below):
 
 ```sh
 ai-4-snow add dev  --host dev12345.service-now.com --user admin --unprotected
@@ -58,7 +58,22 @@ SN_PROTECTED=false
   which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`.
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
   `nul`, `com1`, …) and may not differ from an existing name only by case.
-- `AI4SNOW_HOME` relocates the config folder; `AI4SNOW_INSTANCE` overrides the default.
+- `AI4SNOW_INSTANCE` overrides the default instance.
+
+### Where files live
+
+| | Config (profiles, default) | Data (knowledge, history, spill files) |
+|---|---|---|
+| macOS, Linux | `$XDG_CONFIG_HOME/ai-4-snow` or `~/.config/ai-4-snow` | `$XDG_DATA_HOME/ai-4-snow` or `~/.local/share/ai-4-snow` |
+| Windows | `%LOCALAPPDATA%\ai-4-snow\config` | `%LOCALAPPDATA%\ai-4-snow\data` |
+| `AI4SNOW_HOME=<dir>` | `<dir>` | `<dir>/data` |
+
+`AI4SNOW_CONFIG` and `AI4SNOW_DATA` override each folder on its own. Nothing roams on Windows.
+Earlier versions kept everything in `~/.config/ai-4-snow` (or `AI4SNOW_HOME`): commands then warn,
+and `ai-4-snow migrate` moves knowledge, history and spill files (and, on Windows, the profiles)
+to the new folders. It never overwrites and can be run again. `instances` and `run` warn when a
+profile is readable by other users (POSIX: folder 0700, files 0600; Windows: no Everyone/Users
+read in the ACL, checked with `icacls`).
 
 Requirements on the instance side: a **local login** (not SSO-only, no MFA) of a user
 with the **admin** role — the same as using Scripts - Background in the browser.
@@ -137,7 +152,7 @@ window or `taskkill /F` ends the process without a sign-out.
 
 A `run` document larger than 16 KB (`--max-stdout <bytes>` or `AI4SNOW_MAX_STDOUT` to change
 it), or any run with `--out <file>`, is written in full to a file (mode 0600): `--out`, else
-`~/.config/ai-4-snow/out/<instance>-<UTC>.json`, else `./.ai4snow/out/` with a warning when the
+`<data>/out/<instance>-<UTC>.json`, else `./.ai4snow/out/` with a warning when the
 config folder is not writable (sandboxed agents). Stdout then carries a summary: `truncated:
 true`, `out`, `bytes`, `resultShape` (e.g. `{"rows":"array(500) of {number,state}"}`),
 `preview` (the first 5 items) and the hint "Narrow the query, aggregate, or read the file in
@@ -165,14 +180,14 @@ fields, new commands) keep `v`. Removing or renaming a field, changing its type,
 changing the meaning of an exit code bumps `v`; the old version then stays available for
 one minor release.
 
-Every run is appended to `~/.config/ai-4-snow/history/<instance>.jsonl` (script, options,
+Every run is appended to `<data>/history/<instance>.jsonl` (script, options,
 result; never credentials). The instance also records each run in
 `sys_script_execution_history`.
 
 ## Instance knowledge
 
 `ai-4-snow discover -i <name>` documents an instance into
-`~/.config/ai-4-snow/knowledge/<instance>/builds/<build_id>/`: all tables with their hierarchy, every
+`<data>/knowledge/<instance>/builds/<build_id>/`: all tables with their hierarchy, every
 dictionary field (type, reference target, flags), choice values, reference relations,
 application scopes (with their JavaScript level), active plugins, and an index of the
 code — script includes, business rules, client scripts, UI actions, scripted REST APIs,

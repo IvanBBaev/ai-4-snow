@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -27,7 +27,7 @@ test("run goes through main: login, form, post, logout; result and history", asy
   assert.deepEqual(json.result, { n: 3 });
   assert.deepEqual(json.logs, ["hi"]);
   assert.equal(json.host, "dev1.service-now.com");
-  assert.equal(json.historyFile, path.join(env.AI4SNOW_HOME, "history", "dev.jsonl"));
+  assert.equal(json.historyFile, path.join(dataDir(env), "history", "dev.jsonl"));
   const entry = JSON.parse(readFileSync(json.historyFile, "utf8"));
   assert.equal(entry.at, "2026-01-02T03:04:05.000Z");
   assert.ok(!JSON.stringify(entry).includes("pw"), "no password in history");
@@ -41,7 +41,7 @@ test("run reads the script from the injected stdin", async () => {
   assert.equal(exit, 0);
   assert.equal(json.result, 1);
   assert.match(instance.calls[2].body.get("script"), /return 1;/);
-  assert.equal(existsSync(path.join(env.AI4SNOW_HOME, "history")), false);
+  assert.equal(existsSync(path.join(dataDir(env), "history")), false);
 });
 
 test("a script failure exits 1", async () => {
@@ -69,7 +69,7 @@ test("instances lists profiles without secrets", async () => {
   writeInstance(env, "prod", { protected: true, password: "" });
   const { exit, json, stdout } = await runCli(["instances"], { env });
   assert.equal(exit, 0);
-  assert.equal(json.dir, path.join(env.AI4SNOW_HOME, "instances"));
+  assert.ok(!("dir" in json), "instances names no filesystem path");
   assert.deepEqual(json.instances, [
     { name: "dev", host: "dev1.service-now.com", user: "admin", protected: false, customDomain: false, ready: true, default: true },
     { name: "prod", host: "prod1.service-now.com", user: "admin", protected: true, customDomain: false, ready: false, default: false },

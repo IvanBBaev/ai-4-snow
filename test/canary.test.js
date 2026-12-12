@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { EXIT } from "../build/errors.js";
-import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
+import { runCli, testEnv, writeInstance, dataDir } from "./support/cli.mjs";
 import { fakeFetch, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
@@ -71,7 +71,7 @@ const CASES = [
     name: "run: the history cannot be written",
     argv: run(),
     answers: scriptsBackground(scriptResult(1)),
-    setup: (env) => writeFileSync(path.join(env.AI4SNOW_HOME, "history"), "a file"),
+    setup: (env) => writeFileSync((mkdirSync(dataDir(env), { recursive: true }), path.join(dataDir(env), "history")), "a file"),
     exit: EXIT.ok,
   },
   { name: "run: protected instance", argv: run(), profile: { protected: true }, answers: {}, exit: EXIT.notSent },
@@ -88,7 +88,7 @@ const CASES = [
     name: "discover: the knowledge folder cannot be written",
     argv: ["discover", "-i", "dev"],
     answers: scriptsBackground(discoveryAnswer()),
-    setup: (env) => writeFileSync(path.join(env.AI4SNOW_HOME, "knowledge"), "a file"),
+    setup: (env) => writeFileSync((mkdirSync(dataDir(env), { recursive: true }), path.join(dataDir(env), "knowledge")), "a file"),
     exit: EXIT.internal,
   },
 ];

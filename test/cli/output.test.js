@@ -72,7 +72,7 @@ test("every non-run command emits its typed document", async () => {
   const env = testEnv();
   writeInstance(env, "dev");
   const expectations = [
-    [["instances"], "instances", ["v", "command", "ok", "dir", "instances"]],
+    [["instances"], "instances", ["v", "command", "ok", "instances"]],
     [["add", "qa", "--host", "qa1", "--user", "a"], "add", ["v", "command", "ok", "instance", "file", "next"]],
     [["use", "dev"], "use", ["v", "command", "ok", "instance"]],
     [["kb", "status", "-i", "dev"], "kb status", ["v", "command", "ok", "instance", "status", "hints"]],

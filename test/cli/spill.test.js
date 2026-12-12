@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { resultShape } from "../../build/output.js";
-import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -29,7 +29,7 @@ test("a 200 KB result: stdout under 4 KB, the spill file round-trips", async () 
   assert.equal(exit, 0);
   assert.ok(Buffer.byteLength(stdout) < 4096, `stdout is ${Buffer.byteLength(stdout)} bytes`);
   assert.equal(json.truncated, true);
-  assert.equal(path.dirname(json.out), path.join(ctx.env.AI4SNOW_HOME, "out"));
+  assert.equal(path.dirname(json.out), path.join(dataDir(ctx.env), "out"));
   assert.deepEqual(json.resultShape, { rows: "array(2000) of {number,state,short_description}" });
   assert.equal(json.preview.rows.length, 5);
   assert.equal(json.hint, "Narrow the query, aggregate, or read the file in parts.");
@@ -74,7 +74,8 @@ test("--max-stdout and AI4SNOW_MAX_STDOUT set the budget; bad values exit 64 bef
 
 test("an unwritable data folder spills to ./.ai4snow/out with a warning", async () => {
   const ctx = setup();
-  writeFileSync(path.join(ctx.env.AI4SNOW_HOME, "out"), "a file where the folder should be");
+  mkdirSync(dataDir(ctx.env), { recursive: true });
+  writeFileSync(path.join(dataDir(ctx.env), "out"), "a file where the folder should be");
   const { exit, json, stderr } = await run(BIG, [], ctx);
   assert.equal(exit, 0);
   assert.equal(path.dirname(json.out), path.join(ctx.cwd, ".ai4snow", "out"));

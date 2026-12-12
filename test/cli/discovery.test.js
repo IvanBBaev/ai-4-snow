@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeKnowledge } from "../../build/knowledge/store.js";
-import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -43,12 +43,12 @@ test("the first run without knowledge makes 4 requests and says the knowledge is
     status: "missing",
     hint: "Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev",
   });
-  assert.equal(readdirSync(env.AI4SNOW_HOME).includes("knowledge"), false, "nothing was built");
+  assert.equal(existsSync(path.join(dataDir(env), "knowledge")), false, "nothing was built");
 });
 
 test("with knowledge present run carries no knowledge field", async () => {
   const { env, script } = setup();
-  writeKnowledge("dev", "dev1.service-now.com", KNOWLEDGE, 1, env.AI4SNOW_HOME);
+  writeKnowledge("dev", "dev1.service-now.com", KNOWLEDGE, 1, dataDir(env));
   const { json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
   assert.ok(!("knowledge" in json));
 });

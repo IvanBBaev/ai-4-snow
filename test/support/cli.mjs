@@ -1,9 +1,10 @@
 // Runs the CLI in-process through main() with captured output, an isolated config
 // folder and injected fetch/stdin/clock.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { main } from "../../build/cli.js";
+import { dataHome } from "../../build/config.js";
 import { assertSchema } from "./schema.mjs";
 import { tempDir } from "./tmp.mjs";
 
@@ -14,12 +15,19 @@ export function testEnv(extra = {}) {
   return { AI4SNOW_HOME: tempDir("ai4snow-cli-"), ...extra };
 }
 
+/** The data folder (knowledge, history, out) for a test env: AI4SNOW_HOME/data. */
+export function dataDir(env) {
+  return dataHome(env);
+}
+
 /** Writes a complete instance file into env.AI4SNOW_HOME. */
 export function writeInstance(env, name, { host = `${name}1.service-now.com`, user = "admin", password = "pw", protected: isProtected = false } = {}) {
   const dir = path.join(env.AI4SNOW_HOME, "instances");
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
   const file = path.join(dir, `${name}.env`);
   writeFileSync(file, `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n`);
+  chmodSync(file, 0o600);
   return file;
 }
 

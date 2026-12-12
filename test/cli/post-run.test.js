@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -20,7 +20,8 @@ async function run(env, script, post, { now, extra = [] } = {}) {
 
 test("a history path that is a file: exit 0, result kept, a warning", async () => {
   const { env, script } = setup();
-  writeFileSync(path.join(env.AI4SNOW_HOME, "history"), "not a folder");
+  mkdirSync(dataDir(env), { recursive: true });
+  writeFileSync(path.join(dataDir(env), "history"), "not a folder");
   const { exit, json, stderr } = await run(env, script, scriptResult({ n: 1 }));
   assert.equal(exit, 0);
   assert.deepEqual(json.result, { n: 1 });
@@ -44,13 +45,13 @@ test("a read-only AI4SNOW_HOME: exit 0, result kept, a warning", { skip: process
 test("--no-history creates no history folder", async () => {
   const { env, script } = setup();
   assert.equal((await run(env, script, scriptResult(1), { extra: ["--no-history"] })).exit, 0);
-  assert.equal(existsSync(path.join(env.AI4SNOW_HOME, "history")), false);
+  assert.equal(existsSync(path.join(dataDir(env), "history")), false);
 });
 
 test("every injected post-run failure keeps the exit code and the result of the clean run", async () => {
   const breakers = {
-    "history is a file": (env) => writeFileSync(path.join(env.AI4SNOW_HOME, "history"), "x"),
-    "history file is a folder": (env) => mkdirSync(path.join(env.AI4SNOW_HOME, "history", "dev.jsonl"), { recursive: true }),
+    "history is a file": (env) => (mkdirSync(dataDir(env), { recursive: true }), writeFileSync(path.join(dataDir(env), "history"), "x")),
+    "history file is a folder": (env) => mkdirSync(path.join(dataDir(env), "history", "dev.jsonl"), { recursive: true }),
     "clock throws": () => () => {
       throw new Error("clock exploded");
     },

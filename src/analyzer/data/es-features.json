@@ -1,7 +1,7 @@
 {
   "$comment": [
     "ES-level data (reviews/07 §3.3, §4.1), read by src/analyzer/api.ts. A correction is a data change, not a code change.",
-    "syntax: constructs ES-LEVEL reports above an es5 target, grouped by id; `since` is the ES edition that added them.",
+    "syntax: constructs ES-LEVEL reports above the target level, grouped by id; `since` is the ES edition that added them. Each id needs a detector in src/analyzer/rules/es.ts and a fixture in test/analyzer/es-fixtures.json.",
     "reservedWords: words an es5 target rejects as an unquoted property key or dotted member (ES-RESERVED-KEY).",
     "targets.<level>.missing: library APIs that are undefined at run time (ES-BUILTIN-API); kind static = `Name.member`, method = `.member(` on any receiver, global = the identifier.",
     "targets.<level>.unsupported: features the platform disallows even at that level (ES-UNSUPPORTED).",
@@ -21,14 +21,21 @@
     { "id": "method", "label": "method definitions", "since": "es2015", "verified": true },
     { "id": "generator", "label": "generators", "since": "es2015", "verified": true },
     { "id": "regex-flag-u-y", "label": "regex flags u/y", "since": "es2015", "verified": true },
+    { "id": "binary-octal-literal", "label": "0b/0o number literals", "since": "es2015", "verified": true },
+    { "id": "unicode-escape", "label": "\\u{…} escapes", "since": "es2015", "verified": true },
+    { "id": "new-target", "label": "new.target", "since": "es2015", "verified": true },
     { "id": "exponent", "label": "** operator", "since": "es2016", "verified": true },
     { "id": "async", "label": "async functions", "since": "es2017", "verified": true },
+    { "id": "trailing-comma", "label": "trailing commas in calls and parameter lists", "since": "es2017", "verified": true },
     { "id": "regex-flag-s", "label": "regex flag s", "since": "es2018", "verified": true },
+    { "id": "optional-catch-binding", "label": "catch without a parameter", "since": "es2019", "verified": true },
     { "id": "optional-chaining", "label": "?. optional chaining", "since": "es2020", "verified": true },
     { "id": "nullish", "label": "?? nullish coalescing", "since": "es2020", "verified": true },
     { "id": "bigint", "label": "BigInt literals", "since": "es2020", "verified": true },
     { "id": "logical-assignment", "label": "??= ||= &&=", "since": "es2021", "verified": true },
-    { "id": "numeric-separator", "label": "numeric separators", "since": "es2021", "verified": true }
+    { "id": "numeric-separator", "label": "numeric separators", "since": "es2021", "verified": true },
+    { "id": "class-field", "label": "class fields, private members and static blocks", "since": "es2022", "verified": true },
+    { "id": "regex-flag-d", "label": "regex flag d", "since": "es2022", "verified": true }
   ],
   "reservedWords": [
     { "words": ["class"], "verified": true },

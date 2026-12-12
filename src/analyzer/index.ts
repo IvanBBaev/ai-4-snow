@@ -1,27 +1,34 @@
 // Entry point of the pre-run script analyzer (reviews/07). Pure: no I/O.
-// For now it parses, reports syntax errors with the fallback scan (fallback.ts) and fails
-// closed on an internal error; the rule passes and the policy decision are added by later
-// items.
+// It parses the script and runs the rule walk; a script that does not parse gets the ES
+// findings plus the fallback scan (fallback.ts), and an internal error fails closed. More
+// rule passes and the policy decision are added by later items.
 
 import { analyzeFailClosed, fallbackFindings } from "./fallback.js";
-import { parseSource, syntaxFinding } from "./parse.js";
+import { parseSource } from "./parse.js";
+import { esRule, unparsedFindings } from "./rules/es.js";
 import { createSource } from "./source.js";
+import { walk } from "./walk.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions } from "./types.js";
 
 export { createSource, normalizeText, type Source } from "./source.js";
 export { parseSource, syntaxFinding, PARSE_ECMA_VERSION, type ParseResult, type SyntaxProblem } from "./parse.js";
 export { analyzeFailClosed, fallbackFindings, maskSource, internalFinding, ANALYZER_INTERNAL, FALLBACK_RULES } from "./fallback.js";
 export * from "./types.js";
+export { groupFindings } from "./group.js";
+export { esRule, ES_RULE_DEFS, rhinoExtensionFindings, unparsedFindings } from "./rules/es.js";
 
 export function analyzeScript(script: string, options: AnalyzeOptions = {}): Analysis {
   const source = createSource(script);
   return analyzeFailClosed(source, options, () => {
     const parsed = parseSource(source, { raw: options.raw });
+    const es = options.es ?? DEFAULT_ES_LEVEL;
     return {
       engine: ENGINE_VERSION,
-      target: { es: options.es ?? DEFAULT_ES_LEVEL },
+      target: { es },
       parsed: parsed.ok,
-      findings: parsed.ok ? [] : [syntaxFinding(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
+      findings: parsed.ok
+        ? walk(parsed.program, [esRule({ es, source })], { source }).findings
+        : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
     };
   });
 }

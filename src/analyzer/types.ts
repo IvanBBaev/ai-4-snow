@@ -73,7 +73,8 @@ export interface Analysis {
   target: { es: EsLevel };
   /**
    * False when the script did not parse or the analyzer failed. The findings are then
-   * `ES-SYNTAX` or `ANALYZER-INTERNAL` plus the fallback scan's safety findings (fallback.ts).
+   * `ES-SYNTAX` / `ES-RHINO-EXT` or `ANALYZER-INTERNAL`, plus the fallback scan's safety
+   * findings (fallback.ts).
    */
   parsed: boolean;
   findings: Finding[];

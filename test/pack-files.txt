@@ -13,9 +13,11 @@ build/analyzer/data/server-globals.json
 build/analyzer/data/update-capture.json
 build/analyzer/encoded-query.js
 build/analyzer/fallback.js
+build/analyzer/group.js
 build/analyzer/index.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
+build/analyzer/rules/es.js
 build/analyzer/rules/write.js
 build/analyzer/scope.js
 build/analyzer/source.js

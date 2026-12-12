@@ -62,7 +62,8 @@ test("the parse is ES2022 whatever the target, so ES2015+ syntax is not a syntax
   for (const es of ["es5", "es2021", undefined]) {
     const analysis = analyzeScript("const rows = [];\nlet f = (x) => `${x}`;\nreturn f(rows?.length ?? 0);", { es });
     assert.equal(analysis.parsed, true, String(es));
-    assert.deepEqual(analysis.findings, []);
+    assert.ok(!analysis.findings.some((f) => f.rule === "ES-SYNTAX"), String(es));
+    assert.equal(analysis.findings.length === 0, es === "es2021", String(es));
   }
   assert.equal(analyzeScript("").target.es, "es5", "ES5 is the default target (R-22)");
   assert.equal(analyzeScript("", { es: "es2021" }).target.es, "es2021");

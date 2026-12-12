@@ -77,6 +77,11 @@ with its line number. The wrapper's result and error markers carry a random nonc
 printed text (instance data, business-rule output) can never forge `result` or `error`;
 anomalies such as extra markers come back in `warnings`.
 
+The script comes from a file, or from stdin when the file is omitted or is `-` (piped, at most
+5 MB; with no file and a terminal on stdin, `run` exits 64 instead of waiting for input). UTF-8,
+UTF-8 with a BOM and UTF-16 (as PowerShell 5.1 writes it) are accepted and CRLF becomes LF; a
+legacy code page (ANSI, cp1251) or an empty script exits 64 with `failure: "input"`.
+
 | Option | |
 |---|---|
 | `-i, --instance <name>` | Instance to use |
@@ -97,7 +102,7 @@ anomalies such as extra markers come back in `warnings`.
 | 2 | the script did not run, proven before execution (auth, CSRF, network or timeout before the POST); `ran: "no"` |
 | 3 | not sent: the script or the user must change something (reserved; not returned yet) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
-| 64 | usage, configuration or input error (bad flag, missing script file, unknown instance) |
+| 64 | usage, configuration or input error (bad flag, missing, empty or non-UTF-8 script, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
 Every failing exit prints one JSON document on stdout,

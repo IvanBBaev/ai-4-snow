@@ -36,7 +36,8 @@ export async function runCli(argv, { env = testEnv(), fetchImpl, stdin = "", std
   const io = {
     stdout: stdoutSink ?? { write: (chunk) => ((stdout += chunk), true) },
     stderr: { write: (chunk) => ((stderr += chunk), true) },
-    stdin: Readable.from(stdin === "" ? [] : [Buffer.from(stdin)]),
+    // A string or Buffer is piped as one chunk; an async iterable is used as is.
+    stdin: stdin?.[Symbol.asyncIterator] ? stdin : Readable.from(stdin.length === 0 ? [] : [Buffer.from(stdin)]),
     stdinIsTTY,
     stdoutIsTTY: false,
     stderrIsTTY: false,

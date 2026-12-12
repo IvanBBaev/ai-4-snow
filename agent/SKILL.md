@@ -22,8 +22,9 @@ on the instance. It works from any agent that can run a terminal command
      client scripts / UI actions on it
    - For anything else, `grep` the TSV files in the folder `ai-4-snow kb status`
      prints (`INDEX.md` there lists the files and columns).
-3. Write the script to a file (e.g. `query.js`) — avoids shell-quoting problems on
-   every OS. Prefer read-only scripts.
+3. Write the script to a file (e.g. `query.js`) with your file tool, as UTF-8 — avoids
+   shell-quoting and encoding problems on every OS (never pipe it on Windows). Prefer
+   read-only scripts.
 4. Run it: `ai-4-snow run query.js -i <name>`
 5. Read the JSON. On `"failure": "script"` fix the script using `error.message` /
    `error.line` and run again. On any other failure, stop and report `message`.

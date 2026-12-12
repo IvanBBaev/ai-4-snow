@@ -18,13 +18,14 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
-import { EXIT, InputError, isBrokenPipe, KnowledgeError, toEnvelope, UsageError } from "./errors.js";
+import { EXIT, isBrokenPipe, KnowledgeError, toEnvelope, UsageError } from "./errors.js";
 import { recordRun } from "./history.js";
 import { render, type KnowledgeReport, type Output, type RunOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import { knowledgeDir, readMeta } from "./knowledge/store.js";
 import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, probe, runScript } from "./runner.js";
+import { readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
 
 export interface TextSink {
@@ -165,30 +166,6 @@ function afterRun(ctx: Context, output: { warnings?: string[] }, what: string, s
     const warning = `${what}: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`;
     output.warnings = [...(output.warnings ?? []), warning];
     write(ctx.io.stderr, `ai-4-snow: warning: ${warning}\n`);
-  }
-}
-
-async function readAll(stream: AsyncIterable<string | Uint8Array>): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk));
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-const READ_ERRORS: Record<string, string> = {
-  ENOENT: "no such file",
-  EISDIR: "is a directory, not a script file",
-  EACCES: "permission denied",
-  EPERM: "permission denied",
-};
-
-async function readScript(ctx: Context, source: string | undefined): Promise<string> {
-  if (!source || source === "-") return readAll(ctx.io.stdin);
-  const file = path.resolve(source);
-  try {
-    return readFileSync(file, "utf8");
-  } catch (error) {
-    const code = (error as { code?: string }).code ?? "";
-    throw new InputError(`cannot read the script ${file}: ${READ_ERRORS[code] ?? (code || String(error))}`, "pass the path of an existing script file, or - for stdin");
   }
 }
 
@@ -347,8 +324,7 @@ const COMMANDS: readonly Command[] = [
       if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
         throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
       }
-      const script = await readScript(ctx, ctx.args[0]);
-      if (!script.trim()) throw new InputError("the script is empty");
+      const script = await readScript(ctx.args[0], ctx.io);
       const options = {
         ...(values.scope ? { scope: values.scope } : {}),
         rollback: Boolean(values.rollback),

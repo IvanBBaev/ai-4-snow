@@ -1,0 +1,120 @@
+// Reads the script to run, from a file or from stdin, and decodes it. Windows
+// editors and shells save scripts as UTF-8 with a BOM, UTF-16 or a legacy code
+// page; all but the last decode to the same string, and the last is refused
+// instead of being sent as mojibake. Stdin is read asynchronously, never with a
+// synchronous fd-0 read, and never from a TTY (that would wait for typing).
+
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { InputError, UsageError } from "./errors.js";
+
+/** Largest script accepted on stdin. */
+export const MAX_STDIN_BYTES = 5 * 1024 * 1024;
+
+const LEGACY_HINT = "the script was saved in a legacy code page; re-save as UTF-8";
+
+function decodeUtf16(bytes: Uint8Array, bigEndian: boolean): string {
+  if (bytes.length % 2 !== 0) throw new InputError("the script is not valid UTF-16 (odd byte count)", "re-save the script as UTF-8");
+  const le = bigEndian ? Buffer.from(bytes).swap16() : bytes;
+  try {
+    return new TextDecoder("utf-16le", { fatal: true }).decode(le);
+  } catch {
+    throw new InputError("the script is not valid UTF-16", "re-save the script as UTF-8");
+  }
+}
+
+/**
+ * No BOM, but most code units in the first 64 bytes have a zero high byte:
+ * UTF-16LE as written by PowerShell 5.1 `>` and `Out-File`. Real UTF-8 source has no NUL bytes.
+ */
+function looksUtf16le(bytes: Uint8Array): boolean {
+  const end = Math.min(bytes.length, 64) & ~1;
+  if (end < 2 || bytes.length % 2 !== 0) return false;
+  let highZeros = 0;
+  let lowZeros = 0;
+  for (let i = 0; i < end; i += 2) {
+    if (bytes[i] === 0) lowZeros++;
+    if (bytes[i + 1] === 0) highZeros++;
+  }
+  return highZeros * 2 >= end / 2 && lowZeros < highZeros;
+}
+
+/** Decodes script bytes (BOM, UTF-16LE heuristic, strict UTF-8) and normalises CRLF to LF. */
+export function decodeScript(bytes: Uint8Array): string {
+  let text: string;
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    text = decodeUtf8(bytes.subarray(3));
+  } else if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    text = decodeUtf16(bytes.subarray(2), false);
+  } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    text = decodeUtf16(bytes.subarray(2), true);
+  } else if (looksUtf16le(bytes)) {
+    text = decodeUtf16(bytes, false);
+  } else {
+    text = decodeUtf8(bytes);
+  }
+  return text.replace(/\r\n/g, "\n");
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new InputError("the script is not valid UTF-8", LEGACY_HINT);
+  }
+  if (text.includes("\u0000")) throw new InputError("the script contains NUL bytes (saved as UTF-16?)", "re-save the script as UTF-8");
+  return text;
+}
+
+/** Collects a stream asynchronously; more than `limit` bytes is an InputError. */
+export async function readStdin(stream: AsyncIterable<string | Uint8Array>, limit = MAX_STDIN_BYTES): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    size += buffer.length;
+    if (size > limit) {
+      throw new InputError(`the script on stdin is larger than ${Math.round(limit / 1024 / 1024)} MB`, "pass a smaller script, or split the work into several runs");
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+const READ_ERRORS: Record<string, string> = {
+  ENOENT: "no such file",
+  EISDIR: "is a directory, not a script file",
+  EACCES: "permission denied",
+  EPERM: "permission denied",
+};
+
+export interface ScriptSource {
+  stdin: AsyncIterable<string | Uint8Array>;
+  stdinIsTTY: boolean;
+}
+
+/**
+ * The script named by `source`: a file path, or stdin when it is omitted or "-".
+ * With no file and a TTY stdin it fails at once instead of waiting for typing.
+ */
+export async function readScript(source: string | undefined, io: ScriptSource): Promise<string> {
+  let bytes: Uint8Array;
+  if (!source && io.stdinIsTTY) {
+    throw new UsageError("no script: pass a script file or pipe one", "ai-4-snow run <file> -i <name>");
+  }
+  if (!source || source === "-") {
+    bytes = await readStdin(io.stdin);
+  } else {
+    const file = path.resolve(source);
+    try {
+      bytes = readFileSync(file);
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "";
+      throw new InputError(`cannot read the script ${file}: ${READ_ERRORS[code] ?? (code || String(error))}`, "pass the path of an existing script file, or - for stdin");
+    }
+  }
+  const script = decodeScript(bytes);
+  if (!script.trim()) throw new InputError("the script is empty");
+  return script;
+}

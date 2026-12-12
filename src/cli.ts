@@ -152,6 +152,21 @@ function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?
   return result.ran === "unknown" ? EXIT.unknown : EXIT.notRun;
 }
 
+/**
+ * Runs a local step after the POST (history, later knowledge and spill files). A failure
+ * becomes a warning on the output and one stderr line; it never changes the outcome.
+ */
+function afterRun(ctx: Context, output: { warnings?: string[] }, what: string, step: () => void): void {
+  try {
+    step();
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    const warning = `${what}: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`;
+    output.warnings = [...(output.warnings ?? []), warning];
+    write(ctx.io.stderr, `ai-4-snow: warning: ${warning}\n`);
+  }
+}
+
 async function readAll(stream: AsyncIterable<string | Uint8Array>): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk));
@@ -345,7 +360,12 @@ const COMMANDS: readonly Command[] = [
         ...(knowledge ? { knowledge } : {}),
         host: new URL(profile.baseUrl).host,
       };
-      if (!values["no-history"]) output.historyFile = recordRun(script, options, result, ctx.home, new Date(ctx.deps.now()));
+      // The script ran (or may have): from here on, local failures are warnings, never the exit code.
+      if (!values["no-history"]) {
+        afterRun(ctx, output, "history not written", () => {
+          output.historyFile = recordRun(script, options, result, ctx.home, new Date(ctx.deps.now()));
+        });
+      }
       print(ctx, output);
       return outcome(ctx, result);
     },

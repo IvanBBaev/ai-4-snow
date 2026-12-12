@@ -128,18 +128,17 @@ test("local read errors (ENOENT, EISDIR, EACCES) exit 64 with no request", { ski
 });
 
 test("an injected throw inside a handler exits 70 with the internal envelope", async () => {
-  const { env, files } = fixture();
-  const out = await runCli(["run", files.ok, "-i", "dev", "--no-discover"], {
-    env,
-    fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl,
-    now: () => {
-      throw new Error("clock exploded");
+  const { env } = fixture();
+  const exploding = new Proxy(env, {
+    get(target, key) {
+      if (key === "AI4SNOW_INSTANCE") throw new Error("env exploded");
+      return target[key];
     },
   });
+  const out = await runCli(["instances"], { env: exploding });
   assert.equal(out.exit, 70);
-  // The run result was printed before the failure; the envelope is the last document.
-  const last = JSON.parse(out.stdout.trim().split("\n").at(-1));
-  assert.deepEqual(last, { v: 1, command: "run", ok: false, failure: "internal", message: "clock exploded" });
+  assert.deepEqual(out.json, { v: 1, command: "instances", ok: false, failure: "internal", message: "env exploded" });
+  assert.equal(out.stderr.trim().split("\n").length, 1);
 });
 
 test("a closed stdout (EPIPE) does not change the exit code", async () => {

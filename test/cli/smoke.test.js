@@ -58,7 +58,7 @@ test("a protected instance refuses run before any request", async () => {
   writeInstance(env, "prod", { protected: true });
   const instance = fakeFetch({});
   const { exit, stderr } = await runCli(["run", scriptFile("return 1;"), "-i", "prod"], { env, fetchImpl: instance.fetchImpl });
-  assert.equal(exit, 64);
+  assert.equal(exit, 3);
   assert.match(stderr, /protected/);
   assert.deepEqual(instance.calls, []);
 });

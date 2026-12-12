@@ -29,6 +29,8 @@ export class CliError extends Error {
     readonly exit: ExitCode,
     readonly failure: string,
     readonly hint?: string,
+    /** Extra envelope fields, e.g. needsUserConfirmation. */
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = new.target.name;
@@ -56,6 +58,16 @@ export class ConfigError extends CliError {
   }
 }
 
+/**
+ * A protected instance refused the command before any request (exit 3). The message
+ * steers the agent to the user and never names the bypass flag.
+ */
+export class ProtectedError extends CliError {
+  constructor(instance: string, message: string) {
+    super(message, EXIT.notSent, "protected", undefined, { instance, needsUserConfirmation: true });
+  }
+}
+
 /** The local knowledge base is missing or does not have what was asked. */
 export class KnowledgeError extends CliError {
   constructor(message: string, hint?: string) {
@@ -70,6 +82,8 @@ export interface ErrorEnvelope {
   failure: string;
   message: string;
   hint?: string;
+  instance?: string;
+  needsUserConfirmation?: true;
 }
 
 /** Maps anything thrown to its envelope and exit code; unknown errors are internal (70). */
@@ -77,7 +91,15 @@ export function toEnvelope(command: string, error: unknown): { exit: ExitCode; e
   if (error instanceof CliError) {
     return {
       exit: error.exit,
-      envelope: { v: 1, command, ok: false, failure: error.failure, message: error.message, ...(error.hint ? { hint: error.hint } : {}) },
+      envelope: {
+        v: 1,
+        command,
+        ok: false,
+        failure: error.failure,
+        message: error.message,
+        ...(error.hint ? { hint: error.hint } : {}),
+        ...error.details,
+      },
     };
   }
   const message = error instanceof Error ? error.message : String(error);

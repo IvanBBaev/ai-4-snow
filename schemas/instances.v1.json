@@ -41,6 +41,10 @@
           },
           "default": {
             "type": "boolean"
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why the profile file cannot be used; it then counts as protected and not ready."
           }
         },
         "required": [

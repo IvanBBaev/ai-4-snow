@@ -27,9 +27,9 @@ Requires Node 22.12+.
 Each instance is one file, `~/.config/ai-4-snow/instances/<name>.env` (mode 0600):
 
 ```sh
-ai-4-snow add dev  --host dev12345.service-now.com --user admin
-ai-4-snow add prod --host acme.service-now.com     --user admin --protected
-# edit the file and fill in SN_PASSWORD
+ai-4-snow add dev  --host dev12345.service-now.com --user admin --unprotected
+ai-4-snow add prod --host acme.service-now.com     --user admin     # protected (default)
+# fill in SN_PASSWORD yourself, in your own editor; never paste it into an AI chat
 ai-4-snow probe -i dev          # sign-in check, runs nothing
 ai-4-snow instances             # list (no secrets)
 ai-4-snow use dev               # optional default
@@ -42,7 +42,16 @@ SN_PASSWORD=<password>
 SN_PROTECTED=false
 ```
 
-- A **protected** instance refuses `run` unless `--allow-protected` is passed.
+- New profiles are **protected** unless `add` gets `--unprotected`. `SN_PROTECTED` accepts only
+  `true` or `false` (an inline `# comment` is fine); anything else, a missing value is treated
+  as protected, and a key defined twice is a configuration error.
+- A protected instance refuses `run`, `probe` and `discover` with exit 3 and
+  `{"failure":"protected","needsUserConfirmation":true}` before any request. The message asks
+  the agent to get your confirmation in chat and never names the bypass flag. You pass
+  `--allow-protected` yourself (or approve an agent's command that has it); it has no
+  environment or config equivalent and is refused when `CI` or `GITHUB_ACTIONS` is set.
+- Protection is an **accident guard, not a security boundary**: anyone who can edit the file or
+  type the flag gets through. Binding it to the stored credential comes with B-226.
 - With no `-i` and no default, nothing runs: the CLI never guesses the instance.
 - The host is a bare `https` host: no user info, path, query, fragment or port other than 443.
   A host outside `*.service-now.com` / `*.servicenowservices.com` needs `add --custom-domain`,
@@ -100,7 +109,7 @@ legacy code page (ANSI, cp1251) or an empty script exits 64 with `failure: "inpu
 | 0 | ok |
 | 1 | the script ran and threw or did not compile (`failure: "script"`); the only source of 1 |
 | 2 | the script did not run, proven before execution (auth, CSRF, network or timeout before the POST); `ran: "no"` |
-| 3 | not sent: the script or the user must change something (reserved; not returned yet) |
+| 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
 | 64 | usage, configuration or input error (bad flag, missing, empty or non-UTF-8 script, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |

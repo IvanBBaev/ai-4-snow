@@ -35,6 +35,8 @@ export interface InstanceSummary {
   customDomain: boolean;
   ready: boolean;
   default: boolean;
+  /** Why the file cannot be used (it then counts as protected and not ready). */
+  problem?: string;
 }
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
@@ -50,8 +52,29 @@ export function instancesDir(env: Env = process.env): string {
   return path.join(configHome(env), "instances");
 }
 
-function protectedFlag(values: Record<string, string>): boolean {
-  return /^(1|true|yes)$/i.test(values.SN_PROTECTED ?? "");
+/**
+ * SN_PROTECTED, fail-closed: only "true" or "false" (any case, an inline "# comment"
+ * stripped). A missing key means protected; anything else is a ConfigError.
+ */
+export function parseProtected(raw: string | undefined, file: string): boolean {
+  if (raw === undefined) return true;
+  const value = raw.replace(/\s+#.*$/, "").replace(/^#.*$/, "").trim().toLowerCase();
+  if (value === "true") return true;
+  if (value === "false") return false;
+  throw new ConfigError(`${file}: SN_PROTECTED must be true or false, not "${raw}"`);
+}
+
+/** Reads an instance file; a key defined twice is a ConfigError (no silent override). */
+export function readInstanceFile(file: string): Record<string, string> {
+  const text = readFileSync(file, "utf8");
+  const seen = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    const key = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/)?.[1];
+    if (!key) continue;
+    if (seen.has(key)) throw new ConfigError(`${file}: ${key} is defined more than once`);
+    seen.add(key);
+  }
+  return parseEnvFile(text);
 }
 
 function customDomainFlag(values: Record<string, string>): boolean {
@@ -172,7 +195,8 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
       `Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""),
     );
   }
-  const values = parseEnvFile(readFileSync(file, "utf8"));
+  const values = readInstanceFile(file);
+  const isProtected = parseProtected(values.SN_PROTECTED, file);
   const missing = ["SN_INSTANCE", "SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   if (missing.length) throw new ConfigError(`${file} is missing ${missing.join(", ")}`);
   return {
@@ -180,7 +204,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
     baseUrl: normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) }),
     user: values.SN_USER ?? "",
     password: values.SN_PASSWORD ?? "",
-    protected: protectedFlag(values),
+    protected: isProtected,
     file,
   };
 }
@@ -189,7 +213,18 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
 export function describeInstances(env: Env = process.env): InstanceSummary[] {
   const fallback = defaultInstanceName(env);
   return listInstanceNames(env).map((name) => {
-    const values = parseEnvFile(readFileSync(path.join(instancesDir(env), `${name}.env`), "utf8"));
+    const file = path.join(instancesDir(env), `${name}.env`);
+    let values: Record<string, string>;
+    let isProtected = true;
+    let problem: string | undefined;
+    try {
+      values = readInstanceFile(file);
+      isProtected = parseProtected(values.SN_PROTECTED, file);
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      values = parseEnvFile(readFileSync(file, "utf8"));
+      problem = error.message;
+    }
     let host = values.SN_INSTANCE ?? "";
     try {
       host = new URL(normalizeBaseUrl(host, { customDomain: customDomainFlag(values) })).host;
@@ -200,10 +235,11 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
       name,
       host,
       user: values.SN_USER ?? "",
-      protected: protectedFlag(values),
+      protected: isProtected,
       customDomain: customDomainFlag(values),
-      ready: Boolean(values.SN_INSTANCE && values.SN_USER && values.SN_PASSWORD),
+      ready: !problem && Boolean(values.SN_INSTANCE && values.SN_USER && values.SN_PASSWORD),
       default: name === fallback,
+      ...(problem ? { problem } : {}),
     };
   });
 }

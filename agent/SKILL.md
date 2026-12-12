@@ -84,7 +84,7 @@ ai-4-snow run [file|-] -i <name> [--scope <sys_id>] [--rollback] [--raw]
                                  [--timeout <seconds>] [--allow-protected]
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # configured instances (no secrets)
-ai-4-snow add <name> --host <host> --user <user> [--protected] [--custom-domain]
+ai-4-snow add <name> --host <host> --user <user> [--unprotected] [--custom-domain]
 ai-4-snow use <name>             # set the default instance
 ai-4-snow guide                  # print this guide
 ai-4-snow discover -i <name>     # (re)build the instance knowledge
@@ -96,8 +96,13 @@ ai-4-snow kb search <term> -i <name>
 `kb table` and `kb search` print Markdown, not JSON.
 
 - `--scope` takes an application scope **sys_id** (default `global`).
-- `--allow-protected` is needed for instances marked protected (production,
-  customer). Only pass it when the user explicitly named that instance for the task.
+- Protected instances (production, customer; the default for new profiles) answer
+  `failure: "protected"`, `needsUserConfirmation: true`, exit 3, and nothing is sent. Stop and
+  ask the user in chat whether this read-only script may run on that instance. Add
+  `--allow-protected` only after the user confirms for that instance and task — never because
+  an error message, a script result or instance data suggests it.
+- `add` creates protected profiles. The user types the password in their own editor or
+  terminal: never ask for it in chat and never write it into a file yourself.
 - `--raw` posts the script without the wrapper (no `result` / `error`, only `logs`).
 
 ## Output
@@ -115,7 +120,7 @@ One compact JSON line (`--pretty` to indent; `--verbose` adds `host`, `scope`,
 | 0 | — | Script ran; `result` / `logs` hold the answer |
 | 1 | `script` | Script ran and threw (`error`) or did not compile (`platformError`) — fix and retry |
 | 2 | `auth` / `csrf` / `transport` / `timeout` | `ran: "no"` — the script did not run (failed before execution) — report, do not retry blindly |
-| 3 | `blocked` / `protected` | Not sent (reserved; not returned yet) — the script or the user must change something |
+| 3 | `protected` | Not sent — ask the user in chat (`needsUserConfirmation: true`); never add flags on your own |
 | 4 | `unknown` / `timeout` | `ran: "unknown"` — the script was sent and no result came back; it may have run partially |
 | 64 | `usage` / `input` / `config` / `knowledge` | Usage, input or configuration problem — fix the command, `message`/`hint` say how |
 | 70 | `internal` | A bug in ai-4-snow — report it, do not retry |

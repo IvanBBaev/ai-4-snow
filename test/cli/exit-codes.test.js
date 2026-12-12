@@ -69,10 +69,11 @@ const CASES = [
   ["run no instance", (f) => ["run", f.ok], {}, 64, "config", "json"],
   ["run bad scope", (f) => ["run", f.ok, "-i", "dev", "--scope", "x"], {}, 64, "usage", "json"],
   ["run bad timeout", (f) => ["run", f.ok, "-i", "dev", "--timeout", "0"], {}, 64, "usage", "json"],
-  ["run protected", (f) => ["run", f.ok, "-i", "prod"], {}, 64, "usage", "json"],
+  ["run protected", (f) => ["run", f.ok, "-i", "prod"], {}, 3, "protected", "json"],
+  ["probe protected", () => ["probe", "-i", "prod"], {}, 3, "protected", "json"],
   ["probe ok", () => ["probe", "-i", "dev"], scriptsBackground(undefined), 0, undefined, "json"],
   ["probe auth", () => ["probe", "-i", "dev"], AUTH_FAIL, 2, "auth", "json"],
-  ["discover protected", () => ["discover", "-i", "prod"], {}, 64, "usage", "json"],
+  ["discover protected", () => ["discover", "-i", "prod"], {}, 3, "protected", "json"],
   ["discover auth", () => ["discover", "-i", "dev"], AUTH_FAIL, 2, "auth", "json"],
   ["kb status", () => ["kb", "status", "-i", "dev"], null, 0, undefined, "json"],
   ["kb without subcommand", () => ["kb", "-i", "dev"], null, 64, "usage", "json"],
@@ -96,7 +97,7 @@ for (const [name, argv, answers, exit, failure, kind, setup] of CASES) {
       assert.ok(out.json !== undefined, `stdout is one JSON document: ${out.stdout}`);
       if (failure) assert.equal(out.json.failure, failure);
     }
-    if (exit === EXIT.usage || exit === EXIT.internal) {
+    if (exit === EXIT.notSent || exit === EXIT.usage || exit === EXIT.internal) {
       assert.equal(out.json.v, 1);
       assert.equal(out.json.ok, false);
       assert.equal(typeof out.json.command, "string");

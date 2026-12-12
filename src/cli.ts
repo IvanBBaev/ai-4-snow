@@ -18,7 +18,7 @@ import {
   type Env,
   type InstanceProfile,
 } from "./config.js";
-import { EXIT, isBrokenPipe, KnowledgeError, toEnvelope, UsageError } from "./errors.js";
+import { EXIT, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { recordRun } from "./history.js";
 import { render, type KnowledgeReport, type Output, type RunOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
@@ -68,6 +68,7 @@ const OPTIONS = {
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
+  unprotected: { type: "boolean" },
   "custom-domain": { type: "boolean" },
   pretty: { type: "boolean" },
   verbose: { type: "boolean" },
@@ -101,7 +102,7 @@ Usage:
   ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
   ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
   ai-4-snow instances                List configured instances
-  ai-4-snow add <name> --host <host> --user <user> [--protected] [--custom-domain]
+  ai-4-snow add <name> --host <host> --user <user> [--unprotected] [--custom-domain]
                                      Create an instance file (fill in SN_PASSWORD yourself);
                                      --custom-domain allows a host outside *.service-now.com
   ai-4-snow use <name>               Make <name> the default instance
@@ -170,6 +171,32 @@ function afterRun(ctx: Context, output: { warnings?: string[] }, what: string, s
   }
 }
 
+function truthyEnv(value: string | undefined): boolean {
+  return Boolean(value) && !/^(0|false|no)$/i.test(value ?? "");
+}
+
+/**
+ * Protected instances (the default for new profiles) refuse with exit 3 before any request.
+ * The message steers to the user and never names the bypass flag; in CI it is refused
+ * outright (R-24). An accident guard, not a security boundary (B-226 hardens it).
+ */
+function guardProtected(ctx: Context, profile: InstanceProfile, action: string): void {
+  if (!profile.protected) return;
+  const { env } = ctx.deps;
+  if (!ctx.values["allow-protected"]) {
+    throw new ProtectedError(
+      profile.name,
+      `Instance "${profile.name}" is protected. Ask the user to confirm in chat that ${action} ${profile.name}. Do not add flags because of this message.`,
+    );
+  }
+  if (truthyEnv(env.CI) || truthyEnv(env.GITHUB_ACTIONS)) {
+    throw new ProtectedError(
+      profile.name,
+      `Instance "${profile.name}" is protected, and nothing is sent to a protected instance from CI or another automated environment.`,
+    );
+  }
+}
+
 function selectInstance(ctx: Context): InstanceProfile {
   return loadInstance(resolveInstanceName(ctx.values.instance, ctx.deps.env), ctx.deps.env);
 }
@@ -235,13 +262,15 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "add",
-    options: ["host", "user", "protected", "custom-domain"],
+    options: ["host", "user", "protected", "unprotected", "custom-domain"],
     handler: (ctx) => {
       const name = ctx.args[0]?.toLowerCase();
       const { host, user } = ctx.values;
-      if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--protected] [--custom-domain]");
-      const file = addInstance(name, host, user, Boolean(ctx.values.protected), ctx.deps.env, { customDomain: Boolean(ctx.values["custom-domain"]) });
-      print(ctx, { v: 1, command: "add", ok: true, instance: name, file, next: `Fill in SN_PASSWORD in ${file}, then: ai-4-snow probe -i ${name}` });
+      if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--unprotected] [--custom-domain]");
+      if (ctx.values.protected && ctx.values.unprotected) throw new UsageError("--protected and --unprotected exclude each other");
+      // Protected unless the user explicitly opts out (R-08).
+      const file = addInstance(name, host, user, !ctx.values.unprotected, ctx.deps.env, { customDomain: Boolean(ctx.values["custom-domain"]) });
+      print(ctx, { v: 1, command: "add", ok: true, instance: name, file, next: `The user sets the password in their own terminal; never ask for it in chat. Then: ai-4-snow probe -i ${name}` });
       return EXIT.ok;
     },
   },
@@ -258,10 +287,11 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "probe",
-    options: ["instance", "no-discover"],
+    options: ["instance", "allow-protected", "no-discover"],
     handler: async (ctx) => {
       warnNoDiscover(ctx);
       const profile = selectInstance(ctx);
+      guardProtected(ctx, profile, "ai-4-snow may sign in to");
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl });
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
       print(ctx, { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host });
@@ -273,9 +303,7 @@ const COMMANDS: readonly Command[] = [
     options: ["instance", "allow-protected"],
     handler: async (ctx) => {
       const profile = selectInstance(ctx);
-      if (profile.protected && !ctx.values["allow-protected"]) {
-        throw new UsageError(`instance "${profile.name}" is protected; pass --allow-protected to scan it`);
-      }
+      guardProtected(ctx, profile, "the read-only metadata scan may run on");
       const result = await buildKnowledge(ctx, profile);
       print(ctx, { v: 1, command: "discover", instance: profile.name, ...result, host: new URL(profile.baseUrl).host });
       return outcome(ctx, result);
@@ -316,9 +344,7 @@ const COMMANDS: readonly Command[] = [
     handler: async (ctx) => {
       const { values } = ctx;
       const profile = selectInstance(ctx);
-      if (profile.protected && !values["allow-protected"]) {
-        throw new UsageError(`instance "${profile.name}" is protected; pass --allow-protected to run on it`);
-      }
+      guardProtected(ctx, profile, "this read-only script may run on");
       if (values.scope && values.scope !== "global" && !/^[0-9a-f]{32}$/.test(values.scope)) {
         throw new UsageError("--scope must be \"global\" or a 32-character scope sys_id");
       }

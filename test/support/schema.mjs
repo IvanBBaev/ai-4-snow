@@ -15,7 +15,7 @@ export const SCHEMAS = Object.fromEntries(
 
 /** Schema name of a document: the error envelope for exits 64/70, else its command. */
 export function schemaFor(doc, exit) {
-  if (exit === 64 || exit === 70) return "error";
+  if (exit === 3 || exit === 64 || exit === 70) return "error";
   return doc.command.replace(/ /g, "-");
 }
 

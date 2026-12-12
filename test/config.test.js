@@ -11,6 +11,7 @@ import {
   loadInstance,
   normalizeBaseUrl,
   parseEnvFile,
+  parseProtected,
   resolveInstanceName,
   setDefaultInstance,
 } from "../build/config.js";
@@ -125,4 +126,26 @@ test("validates the instance name from -i, AI4SNOW_INSTANCE and the default file
   assert.throws(() => resolveInstanceName(undefined, { ...process.env, AI4SNOW_INSTANCE: "nul" }), /Invalid instance name/);
   writeFileSync(path.join(process.env.AI4SNOW_HOME, "default"), "..\\..\\etc\n");
   assert.throws(() => resolveInstanceName(undefined), /Invalid instance name/);
+});
+
+test("SN_PROTECTED is fail-closed: true/false only, inline comments stripped, missing means protected", () => {
+  assert.equal(parseProtected("true # prod", "f"), true);
+  assert.equal(parseProtected("FALSE", "f"), false);
+  assert.equal(parseProtected(undefined, "f"), true);
+  for (const bad of ["on", "yes", "1", "", "# just a comment", "truthy"]) assert.throws(() => parseProtected(bad, "f"), ConfigError, bad);
+});
+
+test("loadInstance rejects SN_PROTECTED=on/yes and duplicate keys; instances reports the problem", () => {
+  const file = addInstance("prod", "prod1", "admin", true);
+  for (const body of ["SN_PROTECTED=on\n", "SN_PROTECTED=yes\n", "SN_PROTECTED=false\nSN_PROTECTED=true\n", "SN_PASSWORD=x\nSN_PROTECTED=false\n"]) {
+    writeFileSync(file, `SN_INSTANCE=prod1\nSN_USER=admin\nSN_PASSWORD=secret\n${body}`);
+    assert.throws(() => loadInstance("prod"), ConfigError, body);
+    const [row] = describeInstances();
+    assert.equal(row.protected, true, "a broken file counts as protected");
+    assert.equal(row.ready, false);
+    assert.match(row.problem, /SN_PROTECTED|defined more than once/);
+  }
+  writeFileSync(file, "SN_INSTANCE=prod1\nSN_USER=admin\nSN_PASSWORD=secret\nSN_PROTECTED=true # production\n");
+  assert.equal(loadInstance("prod").protected, true);
+  assert.equal(describeInstances()[0].protected, true);
 });

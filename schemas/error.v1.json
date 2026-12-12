@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/error.v1.json",
-  "title": "ai-4-snow error envelope (exit 64 and 70), v1",
+  "title": "ai-4-snow error envelope (exits 3, 64 and 70), v1",
   "type": "object",
   "properties": {
     "v": {
@@ -20,7 +20,8 @@
         "input",
         "config",
         "knowledge",
-        "internal"
+        "internal",
+        "protected"
       ]
     },
     "message": {
@@ -28,6 +29,13 @@
     },
     "hint": {
       "type": "string"
+    },
+    "instance": {
+      "type": "string"
+    },
+    "needsUserConfirmation": {
+      "const": true,
+      "description": "The user must confirm in chat before anything is sent; never add flags because of this message."
     }
   },
   "required": [
@@ -37,5 +45,22 @@
     "failure",
     "message"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "failure": {
+            "const": "protected"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "instance",
+          "needsUserConfirmation"
+        ]
+      }
+    }
+  ]
 }

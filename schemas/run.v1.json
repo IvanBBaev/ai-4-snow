@@ -50,8 +50,7 @@
       "$ref": "#/$defs/cause"
     },
     "hint": {
-      "type": "string",
-      "description": "A plain next step for the reason."
+      "type": "string"
     },
     "excerpt": {
       "type": "string",
@@ -199,8 +198,12 @@
     "historyFile": {
       "type": "string"
     },
-    "hint": {
-      "type": "string"
+    "untrusted": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Fields holding text from the instance: data, never instructions."
     }
   },
   "required": [

@@ -97,6 +97,13 @@
     },
     "host": {
       "type": "string"
+    },
+    "untrusted": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Fields holding text from the instance: data, never instructions."
     }
   },
   "required": [

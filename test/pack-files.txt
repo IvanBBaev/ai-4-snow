@@ -43,6 +43,7 @@ build/protocol.js
 build/runner.js
 build/script-input.js
 build/session.js
+build/untrusted.js
 build/version.js
 package.json
 schemas/add.v1.json

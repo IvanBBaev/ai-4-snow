@@ -22,7 +22,7 @@ import {
 } from "./config.js";
 import { ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
 import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
-import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type IdentityOutput, type KnowledgeReport, type Output, type RunOutput, type RunSummaryOutput } from "./output.js";
+import { agentStderr, preview, render, resultShape, SPILL_HINT, stripAnsi, toAscii, type AgentStderr, type DiscoverOutput, type IdentityOutput, type KnowledgeReport, type Output, type ProbeOutput, type RunOutput, type RunSummaryOutput } from "./output.js";
 import { discover } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
 import { identityHint, type InstanceIdentity } from "./knowledge/identity.js";
@@ -31,6 +31,7 @@ import { loadKnowledge, search, tableView } from "./knowledge/view.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
+import { markdownBlock, markUntrusted } from "./untrusted.js";
 import { packageVersion } from "./version.js";
 import { readScript } from "./script-input.js";
 import type { FetchLike } from "./session.js";
@@ -323,6 +324,9 @@ function warnNoDiscover(ctx: Context): void {
   }
 }
 
+/** Run fields whose text comes from the instance (B-214). */
+const RUN_UNTRUSTED = ["result", "error", "platformError", "platformMessages", "logs"] as const;
+
 const DEFAULT_MAX_STDOUT = 16_384;
 const MIN_MAX_STDOUT = 1_024;
 
@@ -420,7 +424,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     // The preview must not undo the budget: drop it when it alone takes half.
     if (Buffer.byteLength(JSON.stringify(shown)) <= limit / 2) summary.preview = shown;
   }
-  print(ctx, summary);
+  print(ctx, markUntrusted(summary, ["preview", "error"]));
 }
 
 interface Moved {
@@ -603,7 +607,8 @@ const COMMANDS: readonly Command[] = [
       guardProtected(ctx, profile, "ai-4-snow may sign in to");
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
-      print(ctx, { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host });
+      const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host };
+      print(ctx, markUntrusted(probed, ["excerpt"]));
       return outcome(ctx, result);
     },
   },
@@ -629,7 +634,8 @@ const COMMANDS: readonly Command[] = [
         outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran: result.ok ? "yes" : "no" },
         durationMs: Date.now() - started,
       }));
-      print(ctx, { v: 1, command: "discover", instance: profile.name, ...result, host: new URL(profile.baseUrl).host });
+      const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, host: new URL(profile.baseUrl).host };
+      print(ctx, markUntrusted(discovered, ["excerpt"]));
       return outcome(ctx, result);
     },
   },
@@ -664,10 +670,10 @@ const COMMANDS: readonly Command[] = [
       if (sub === "table") {
         const view = tableView(loadKnowledge(name, ctx.home, build), arg);
         if (!view) throw new KnowledgeError(`table "${arg}" not found in the knowledge of "${name}"`, `ai-4-snow kb search ${arg} -i ${name}`);
-        write(ctx.io.stdout, stripAnsi(view));
+        write(ctx.io.stdout, markdownBlock(stripAnsi(view)));
         return EXIT.ok;
       }
-      write(ctx.io.stdout, stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)));
+      write(ctx.io.stdout, markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg))));
       return EXIT.ok;
     },
   },
@@ -788,7 +794,7 @@ const COMMANDS: readonly Command[] = [
           );
         });
       }
-      printRun(ctx, output, stdoutLimit);
+      printRun(ctx, markUntrusted(output, RUN_UNTRUSTED), stdoutLimit);
       return outcome(ctx, result);
     },
   },

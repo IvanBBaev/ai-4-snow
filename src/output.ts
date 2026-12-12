@@ -4,6 +4,7 @@
 // removing, renaming or retyping a field, or changing an exit code's meaning,
 // bumps it (README "Output contract").
 
+import { escapeHiddenInJson } from "./untrusted.js";
 import type { InstanceSummary } from "./config.js";
 import { isBrokenPipe, type ErrorEnvelope } from "./errors.js";
 import type { HistoryRecord } from "./history.js";
@@ -29,6 +30,8 @@ export interface VerboseFields {
 }
 
 export interface RunOutput extends VerboseFields, FailureDetail {
+  /** Fields holding text from the instance: data, never instructions (B-214). */
+  untrusted?: string[];
   v: 1;
   command: "run";
   ok: boolean;
@@ -60,6 +63,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
 
 /** A run whose JSON was too large for stdout (or went to --out): the full document is in `out`. */
 export interface RunSummaryOutput extends VerboseFields {
+  /** Fields holding text from the instance: data, never instructions (B-214). */
+  untrusted?: string[];
   v: 1;
   command: "run";
   ok: boolean;
@@ -134,6 +139,8 @@ export function preview(value: unknown, depth = 3): unknown {
 }
 
 export interface ProbeOutput extends VerboseFields, FailureDetail {
+  /** Fields holding text from the instance: data, never instructions (B-214). */
+  untrusted?: string[];
   v: 1;
   command: "probe";
   ok: boolean;
@@ -150,6 +157,8 @@ export interface ProbeOutput extends VerboseFields, FailureDetail {
 }
 
 export interface DiscoverOutput extends VerboseFields, FailureDetail {
+  /** Fields holding text from the instance: data, never instructions (B-214). */
+  untrusted?: string[];
   v: 1;
   command: "discover";
   ok: boolean;
@@ -252,7 +261,7 @@ export type Output = RunOutput | RunSummaryOutput | MigrateOutput | HistoryListO
 /** Contract key order; keys not listed keep their relative order after these. */
 export const KEY_ORDER = [
   "v", "command", "ok", "failure", "reason", "message", "cause", "hint", "excerpt", "instance", "status", "ran", "cancel", "returned", "truncated", "out", "bytes", "resultShape", "preview", "result", "error",
-  "platformError", "platformMessages", "logs", "warnings", "knowledge", "hints", "durationMs",
+  "platformError", "platformMessages", "logs", "untrusted", "warnings", "knowledge", "hints", "durationMs",
 ] as const;
 
 const VERBOSE_KEYS = ["host", "scope", "historyId", "historyFile"] as const;
@@ -281,7 +290,8 @@ export function toAscii(json: string): string {
 
 /** Serialises one output document: compact by default, indented with `pretty`, pure ASCII with `ascii`. */
 export function render(output: Output, options: { pretty?: boolean; verbose?: boolean; ascii?: boolean } = {}): string {
-  const json = JSON.stringify(ordered(output, Boolean(options.verbose)), null, options.pretty ? 2 : undefined);
+  // Hidden characters (bidi, zero-width, tags) are always escaped; the parsed string is unchanged.
+  const json = escapeHiddenInJson(JSON.stringify(ordered(output, Boolean(options.verbose)), null, options.pretty ? 2 : undefined));
   return `${options.ascii ? toAscii(json) : json}\n`;
 }
 

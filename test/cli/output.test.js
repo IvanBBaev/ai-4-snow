@@ -25,7 +25,7 @@ const stable = (stdout) => stdout.replace(/"durationMs":\d+/, '"durationMs":0');
 test("snapshot: a successful run", async () => {
   const { exit, stdout } = await run(scriptResult({ n: 3 }, ["hi"]));
   assert.equal(exit, 0);
-  assert.equal(stable(stdout), '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":{"n":3},"logs":["hi"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n');
+  assert.equal(stable(stdout), '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":{"n":3},"logs":["hi"],"untrusted":["result","logs"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n');
 });
 
 test("snapshot: a script failure", async () => {
@@ -33,7 +33,7 @@ test("snapshot: a script failure", async () => {
   assert.equal(exit, 1);
   assert.equal(
     stable(stdout),
-    '{"v":1,"command":"run","ok":false,"failure":"script","instance":"dev","ran":"yes","returned":false,"error":{"message":"bad","line":2},"logs":[],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n',
+    '{"v":1,"command":"run","ok":false,"failure":"script","instance":"dev","ran":"yes","returned":false,"error":{"message":"bad","line":2},"logs":[],"untrusted":["error","logs"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0}\n',
   );
 });
 
@@ -48,7 +48,7 @@ test("snapshot: the wrapper's meta marker adds platformMessages, build and captu
   assert.equal(exit, 0);
   assert.equal(
     stable(stdout),
-    '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":1,"platformMessages":{"error":["Operation against file \'x\' was aborted by Business Rule \'y\'"]},"logs":[],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0,"build":"glide-test-build","capture":{"updateSet":{"sysId":"11111111111111111111111111111111","name":"Default"},"application":{"sysId":"global","name":"Global"}}}\n',
+    '{"v":1,"command":"run","ok":true,"instance":"dev","ran":"yes","returned":true,"result":1,"platformMessages":{"error":["Operation against file \'x\' was aborted by Business Rule \'y\'"]},"logs":[],"untrusted":["result","platformMessages","logs"],"knowledge":{"status":"missing","hint":"Knowledge for dev is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i dev"},"durationMs":0,"build":"glide-test-build","capture":{"updateSet":{"sysId":"11111111111111111111111111111111","name":"Default"},"application":{"sysId":"global","name":"Global"}}}\n',
   );
   const summary = await run(post, ["--out", path.join(tempDir("ai4snow-out-"), "full.json")]);
   assert.equal(summary.json.truncated, true);

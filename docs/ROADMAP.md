@@ -69,7 +69,7 @@ How the table works:
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | B-002 | done c620c43 | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |
 | B-004 | Post-run local failures never change the outcome | W0 | B-003 | done b45a50b | [spec](BACKLOG.md#b-004--post-run-local-failures-never-change-the-outcome) |
 | B-005 | Phase-aware outcome: `ran`, unknown outcome, timeout limits | W0 | B-003 | done 3c42d53 | [spec](BACKLOG.md#b-005--phase-aware-outcome-ran-unknown-outcome-timeout-limits) |
-| B-006 | Diagnosable network errors | W0 | B-005 | todo | [spec](BACKLOG.md#b-006--diagnosable-network-errors) |
+| B-006 | Diagnosable network errors | W0 | B-005 | done 89e45b9 | [spec](BACKLOG.md#b-006--diagnosable-network-errors) |
 | B-007 | Session cleanup: logout deadlines, signals, server-side cancel | W0 | B-005 | todo | [spec](BACKLOG.md#b-007--session-cleanup-logout-deadlines-signals-server-side-cancel) |
 | B-008 | Script input: stdin, encodings, CRLF, size cap | W0 | B-002 | done 7ed8cd9 | [spec](BACKLOG.md#b-008--script-input-stdin-encodings-crlf-size-cap) |
 | B-009 | `--version`, per-command options and help | W0 | B-001 | todo | [spec](BACKLOG.md#b-009----version-per-command-options-and-help) |

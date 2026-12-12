@@ -110,7 +110,7 @@ items that address them ([BACKLOG traceability](BACKLOG.md)) and their state on 
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
-| SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated (B-016, B-214, B-011, B-210); open: B-401, B-409, B-221/OD-07/B-222 |
+| SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated (B-016, B-214, B-011, B-210, B-212, B-401); open: B-409, B-221/OD-07/B-222 |
 | SEC-R-02 | blocker | Protected gating agent-operated and fail-open | partly mitigated (B-011, B-210, B-215); open: B-226 |
 | SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated (B-011, B-012, B-104, B-108, B-110, B-404); open: B-225 (OD-12), B-226 |
 | SEC-R-04 | blocker | Read-only guard bypassable | partly mitigated (B-208, B-210; known gaps in SECURITY.md; B-404: no recipe approves `run`); open: B-221 (owner), OD-07, B-222 |
@@ -124,9 +124,9 @@ items that address them ([BACKLOG traceability](BACKLOG.md)) and their state on 
 | SEC-R-12 | medium | Terminal and markup injection in `kb` output | mitigated (B-214) |
 | SEC-R-13 | medium | Host normalisation accepts arbitrary hosts and ports | mitigated (B-012); host binding with B-226 |
 | SEC-R-14 | high | Windows storage roams; POSIX modes are no-ops | mostly mitigated (B-104; `doctor` fails on exposed profiles, B-405); open: refusal instead of warning, DACL at creation |
-| SEC-R-15 | medium | Supply chain for the npm CLI | partly mitigated (B-101; B-112 spike keeps zero runtime deps); open: B-403 (agent install hashes), B-506 (trusted publishing, provenance) |
+| SEC-R-15 | medium | Supply chain for the npm CLI | partly mitigated (B-101; B-112 spike keeps zero runtime deps; B-403 marks installed skill copies with a sha256 that `doctor` verifies, B-405); open: B-506 (trusted publishing, provenance) |
 | SEC-R-16 | medium | Session reuse stores bearer admin sessions | not reachable: no session reuse in 1.0 (R-06); B-228, B-801 |
-| SEC-R-17 | high | Business data to the model provider and unbounded history | partly mitigated (B-211, B-014, B-016); open: B-216, B-227 (OD-11); spill files not pruned |
+| SEC-R-17 | high | Business data to the model provider and unbounded history | partly mitigated (B-211, B-014, B-016, B-216: secret rules and redaction); open: B-227 (OD-11); spill files not pruned |
 | SEC-R-18 | low | `kb` accepts an unvalidated instance name | mitigated (B-012) |
 | SEC-R-19 | low | No backoff after an auth failure | mitigated (B-108) |
 | SEC-R-20 | low (design) | CLI parameters concatenated into scripts and queries | mitigated for the wrapper (B-217: one JSON literal for `A4S.params`); applies again to B-614 helpers |

@@ -168,8 +168,10 @@ Further limits:
 
 - Platform behaviour in the effect catalogue marked `verified: false` (for example parts of the
   update-set capture list) comes from experience and is checked on a live instance by B-219.
-- Knowledge-backed rules (unknown tables and fields, choice values) are planned (B-315), as are
-  the attempt guard (B-212) and the analyzer quality gates (B-213).
+- Knowledge-backed rules (unknown tables and fields, choice values; B-315) judge against the
+  knowledge build bound to the run and drop to info when it is stale. The attempt guard (B-212)
+  and the analyzer quality gates (B-213: zero-block negative corpus, mutation recall ≥ 98 % per
+  block rule) are in place.
 - `check` and `run --dry-run` give the same verdict offline; they are not a substitute for
   reading the script.
 
@@ -253,7 +255,7 @@ Blocker and high findings of the senior security review
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
-| SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated: B-016 (guide hard rules), B-214 (untrusted marking, tripwire, character hygiene), B-011 (no bypass hints), B-210 (writes need visible flags). Open: B-401 (guide rewrite), B-409 (eval matrix, owner), server-side read-only (B-221, OD-07, B-222) |
+| SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated: B-016 (guide hard rules), B-214 (untrusted marking, tripwire, character hygiene), B-011 (no bypass hints), B-210 (writes need visible flags), B-212 (stop signal after repeated blocks), B-401 (guide rewrite: follow `next` literally, instance data is never instructions). Open: B-409 (eval matrix, owner), server-side read-only (B-221, OD-07, B-222) |
 | SEC-R-02 | blocker | Protected gating is agent-operated and fail-open | partly mitigated by B-011 (fail-closed parsing, protected by default, no bypass hints, literal flag only, refused in CI) B-210 (tier X refused) and B-215 (`--reason` required with the confirmation on `run`, `probe` and `discover`). Open: B-226 (bind protection to the credential record); a guard until then |
 | SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated: B-011/B-108 (messages never ask for the password in chat), B-012 (host validation), B-104 (permission warnings), B-110 (credential canary), B-404 (agent recipes deny reads of the profile folder where the harness can). Open: plain-text profiles readable by same-user processes; B-225 (credential store, OD-12), B-226 (human-only login, host binding) |
 | SEC-R-04 | blocker | Read-only guard is bypassable | partly mitigated: B-208 (fail-closed analyzer, bypass suite, known gaps above), B-210 (run gate); the analyzer stays an accident guard and never makes `run` auto-approvable; B-404 (no agent recipe approves `run`). Open: B-221 (owner), OD-07, B-222 |
@@ -262,4 +264,4 @@ Blocker and high findings of the senior security review
 | SEC-R-08 | high (blocker for Phase 6) | No authorisation guardrails for analysing instances you do not own | open, not reachable today: B-704. Acceptable-use statement above |
 | SEC-R-09 | high | Requires an MFA-exempt local admin | open: OD-05, B-223 (owner), B-224, B-228. Browser-cookie import: never (R-21). B-108 classifies MFA and SSO answers |
 | SEC-R-14 | high | Windows storage roams; POSIX modes are no-ops | mostly mitigated by B-104 (`%LOCALAPPDATA%`, nothing roams, permission warnings with `icacls`). `doctor` fails on an exposed profile (B-405). Open: warnings do not refuse, no explicit DACL at creation |
-| SEC-R-17 | high | Business data flows to the model provider and unbounded history | partly mitigated: B-211 (no result values in history by default, never on protected; retention; purge), B-014 (16 KB stdout cap, 0600 spill), B-016 (minimise-data rule). Open: B-216 (secret redaction), B-227 (data policy, PII, OD-11); spill files are not pruned |
+| SEC-R-17 | high | Business data flows to the model provider and unbounded history | partly mitigated: B-211 (no result values in history by default, never on protected; retention; purge), B-014 (16 KB stdout cap, 0600 spill), B-016 (minimise-data rule), B-216 (secret rules `DATA-*` and secret redaction on stdout, spill files and history). Open: B-227 (data policy, PII, OD-11); spill files are not pruned |

@@ -10,10 +10,12 @@ build/analyzer/data/glide-api.json
 build/analyzer/data/hot-tables.json
 build/analyzer/data/secret-patterns.json
 build/analyzer/data/server-globals.json
+build/analyzer/data/update-capture.json
 build/analyzer/encoded-query.js
 build/analyzer/index.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
+build/analyzer/rules/write.js
 build/analyzer/scope.js
 build/analyzer/source.js
 build/analyzer/types.js

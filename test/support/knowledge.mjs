@@ -31,11 +31,16 @@ export function pageRequest(script) {
   };
 }
 
-/** A fake instance's answer to a keyset page script over `rows` (row i has sys_id fakeSysId(i)). */
+/**
+ * A fake instance's answer to a keyset page script over `rows` (row i has sys_id fakeSysId(i)).
+ * Rows shorter than the script's field list get empty trailing values, as fields a fixture
+ * predates read on an instance without them.
+ */
 export function keysetPage(rows, script) {
   const { after, size } = pageRequest(script);
+  const arity = JSON.parse(/^var F = (\[.*\]);$/m.exec(script)?.[1] ?? "[]").length;
   const start = after ? parseInt(after, 16) + 1 : 0;
-  const page = rows.slice(start, start + size);
+  const page = rows.slice(start, start + size).map((row) => (row.length < arity ? [...row, ...Array(arity - row.length).fill("")] : row));
   const ids = page.length ? { first: fakeSysId(start), last: fakeSysId(start + page.length - 1) } : { first: "", last: "" };
   return { rows: page, ...ids, ...(after ? {} : { count: rows.length }) };
 }

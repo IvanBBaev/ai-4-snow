@@ -7,7 +7,8 @@
 // shape-checked, and paging is bounded by the table's row count and a check that each
 // page starts after the previous one. Only metadata is read: no business records.
 // Provisional: the platform's keyset behaviour (sys_id order and ">" on it) is unverified;
-// verify with B-219.
+// verify with B-219. Script bodies are never read (OD-10): code datasets hold metadata only,
+// URLs keep their scheme and host, and free-text conditions are truncated before storage.
 
 import type { ScriptExecutor } from "../runner.js";
 
@@ -20,7 +21,19 @@ export interface DatasetSpec {
   pageSize: number;
   /** A missing table or failing dataset only warns instead of failing the run. */
   optional?: boolean;
+  /**
+   * Applied to each row as it arrives, before anything is stored (analysis/01 §4): "host" keeps
+   * a URL's scheme and host only, a number truncates the value to that many characters.
+   */
+  redact?: Record<string, ColumnRule>;
 }
+
+export type ColumnRule = "host" | number;
+
+/** Truncated free text (conditions, qualifiers) ends with this mark. */
+export const TRUNCATED = "…";
+/** Longest stored condition, qualifier or join clause (analysis/01 §4 rule 5). */
+const FREE_TEXT = 500;
 
 // Rows per page: one page is the unit of memory (it is parsed, checked and streamed out whole).
 const PAGE = 10_000;
@@ -48,8 +61,12 @@ export const DATASETS: DatasetSpec[] = [
     file: "fields",
     table: "sys_dictionary",
     query: "internal_type!=collection^nameISNOTEMPTY^elementISNOTEMPTY",
-    fields: ["name", "element", "column_label", "internal_type", "reference", "max_length", "mandatory", "read_only", "active", "display", "sys_scope"],
+    fields: [
+      "name", "element", "column_label", "internal_type", "reference", "max_length", "mandatory", "read_only", "active", "display", "sys_scope",
+      "dependent_on_field", "use_reference_qualifier", "reference_qual", "reference_qual_condition", "dynamic_ref_qual",
+    ],
     pageSize: PAGE,
+    redact: { reference_qual: FREE_TEXT, reference_qual_condition: FREE_TEXT },
   },
   {
     // Dictionary overrides (DESIGN-REVIEW C6): `name` is the table the override applies on,
@@ -67,6 +84,7 @@ export const DATASETS: DatasetSpec[] = [
     ],
     pageSize: PAGE,
     optional: true,
+    redact: { reference_qual: FREE_TEXT },
   },
   {
     file: "choices",
@@ -79,29 +97,31 @@ export const DATASETS: DatasetSpec[] = [
     file: "script_includes",
     table: "sys_script_include",
     query: "",
-    fields: ["sys_id", "api_name", "active", "client_callable", "access", "sys_scope"],
+    fields: ["sys_id", "api_name", "active", "client_callable", "access", "sys_scope", "name", "sys_updated_on"],
     pageSize: PAGE,
   },
   {
     file: "business_rules",
     table: "sys_script",
     query: "",
-    fields: ["sys_id", "collection", "name", "when", "order", "active", "action_insert", "action_update", "action_delete", "action_query", "sys_scope"],
+    fields: ["sys_id", "collection", "name", "when", "order", "active", "action_insert", "action_update", "action_delete", "action_query", "sys_scope", "advanced", "filter_condition", "sys_updated_on"],
     pageSize: PAGE,
+    redact: { filter_condition: FREE_TEXT },
   },
   {
     file: "client_scripts",
     table: "sys_script_client",
     query: "",
-    fields: ["sys_id", "table", "name", "type", "field_name", "ui_type", "active", "sys_scope"],
+    fields: ["sys_id", "table", "name", "type", "field_name", "ui_type", "active", "sys_scope", "isolate_script", "sys_updated_on"],
     pageSize: PAGE,
   },
   {
     file: "ui_actions",
     table: "sys_ui_action",
     query: "",
-    fields: ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "sys_scope"],
+    fields: ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "sys_scope", "form_link", "condition", "sys_updated_on"],
     pageSize: PAGE,
+    redact: { condition: FREE_TEXT },
   },
   {
     file: "rest_apis",
@@ -115,7 +135,7 @@ export const DATASETS: DatasetSpec[] = [
     file: "flows",
     table: "sys_hub_flow",
     query: "",
-    fields: ["sys_id", "name", "type", "status", "active", "sys_scope"],
+    fields: ["sys_id", "name", "type", "status", "active", "sys_scope", "run_as", "sys_updated_on"],
     pageSize: PAGE,
     optional: true,
   },
@@ -135,7 +155,105 @@ export const DATASETS: DatasetSpec[] = [
     pageSize: PAGE,
     optional: true,
   },
+  // B-606 (snapshot datasets v2, analysis/01 §3). Table and condition of a flow trigger are
+  // parsed from trigger_inputs when stored (analysis/07 §1); its size is capped here.
+  {
+    file: "flow_triggers",
+    table: "sys_hub_trigger_instance",
+    query: "",
+    fields: ["sys_id", "flow", "trigger_type", "trigger_definition", "trigger_inputs"],
+    pageSize: PAGE,
+    optional: true,
+    redact: { trigger_inputs: 20_000 },
+  },
+  {
+    file: "rest_resources",
+    table: "sys_ws_operation",
+    query: "",
+    fields: ["sys_id", "web_service_definition", "name", "http_method", "relative_path", "operation_uri", "requires_authentication", "requires_acl_authorization", "active", "sys_scope", "sys_updated_on"],
+    pageSize: PAGE,
+    optional: true,
+  },
+  {
+    file: "rest_messages",
+    table: "sys_rest_message",
+    query: "",
+    fields: ["sys_id", "name", "rest_endpoint", "authentication_type", "sys_scope", "sys_updated_on"],
+    pageSize: PAGE,
+    optional: true,
+    redact: { rest_endpoint: "host" },
+  },
+  {
+    file: "rest_functions",
+    table: "sys_rest_message_fn",
+    query: "",
+    fields: ["sys_id", "rest_message", "function_name", "http_method", "rest_endpoint"],
+    pageSize: PAGE,
+    optional: true,
+    redact: { rest_endpoint: "host" },
+  },
+  {
+    file: "db_views",
+    table: "sys_db_view",
+    query: "",
+    fields: ["sys_id", "name", "label", "sys_scope"],
+    pageSize: PAGE,
+    optional: true,
+  },
+  {
+    file: "db_view_tables",
+    table: "sys_db_view_table",
+    query: "",
+    fields: ["sys_id", "view", "table", "variable_prefix", "order", "where_clause", "left_join"],
+    pageSize: PAGE,
+    optional: true,
+    redact: { where_clause: FREE_TEXT },
+  },
+  // Remote table definitions (ARCH-23). Provisional: the table and its `table` field are
+  // unverified; verify with B-219. A missing table only warns.
+  {
+    file: "remote_tables",
+    table: "sys_script_vtable",
+    query: "",
+    fields: ["sys_id", "table", "active", "sys_scope"],
+    pageSize: PAGE,
+    optional: true,
+  },
 ];
+
+/** A URL reduced to scheme and host (no user info, path or query): analysis/01 §4 rule 3. */
+export function urlHost(value: string): string {
+  const text = value.trim();
+  const match = /^(?:([a-z][a-z0-9+.-]*):)?\/\/([^/?#\\]*)/i.exec(text) ?? /^()([^/?#\\]*)/.exec(text);
+  const scheme = match?.[1] ?? "";
+  const authority = match?.[2] ?? "";
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  if (!host) return "";
+  return scheme ? `${scheme.toLowerCase()}://${host}` : host;
+}
+
+/** At most `max` characters (code points), with TRUNCATED appended when cut. */
+export function truncate(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const chars = Array.from(value);
+  return chars.length <= max ? value : `${chars.slice(0, max).join("")}${TRUNCATED}`;
+}
+
+/** The spec's redaction rules applied to one page of rows (a copy; rows without rules pass as they are). */
+export function redactRows(spec: DatasetSpec, rows: string[][]): string[][] {
+  const rules = Object.entries(spec.redact ?? {})
+    .map(([field, rule]) => [spec.fields.indexOf(field), rule] as const)
+    .filter(([index]) => index >= 0);
+  if (!rules.length) return rows;
+  return rows.map((row) => {
+    const out = [...row];
+    for (const [index, rule] of rules) {
+      const value = out[index] ?? "";
+      out[index] = rule === "host" ? urlHost(value) : truncate(value, rule);
+    }
+    return out;
+  });
+}
 
 /** A JSON string literal that is also valid ES5 (U+2028/2029 are line terminators there). */
 const es5String = (value: string): string => JSON.stringify(value).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
@@ -381,7 +499,7 @@ async function extractDataset(
       ...(count !== undefined ? { count } : {}),
       ...(done ? { done: true as const } : {}),
     };
-    target.page(spec.file, page.rows, state);
+    target.page(spec.file, redactRows(spec, page.rows), state);
     progress(`${spec.file}: ${state.rows}`);
     if (done) return undefined;
     if (number >= limit) return `more than ${limit} pages of ${spec.pageSize} rows; the table keeps growing or ignores paging`;

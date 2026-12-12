@@ -1,5 +1,5 @@
 var T = "sys_ui_action", Q = "", A = "", N = 10000;
-var F = ["sys_id","table","name","action_name","active","client","form_button","list_button","sys_scope"];
+var F = ["sys_id","table","name","action_name","active","client","form_button","list_button","sys_scope","form_link","condition","sys_updated_on"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 var count = -1;

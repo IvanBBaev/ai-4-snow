@@ -2,13 +2,14 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
-import { DATASETS, extract, pageScript } from "../build/knowledge/extract.js";
+import { DATASETS, extract, pageScript, redactRows, urlHost } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
 import { STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, escapeTsv, knowledgeDir, lockFile, readMeta, readTsv, unescapeTsv, writeKnowledge } from "../build/knowledge/store.js";
@@ -50,7 +51,7 @@ test("TSV escaping round-trips tabs, newlines and backslashes", () => {
 test("stored files resolve scopes, parents and booleans, and derive relations", () => {
   writeKnowledge("dev", "dev1.service-now.com", extracted, 10);
   const tables = readTsv("dev", "tables");
-  assert.deepEqual(tables.find((t) => t.name === "x_app_ticket"), { name: "x_app_ticket", label: "Ticket", parent: "task", scope: "x_app", extendable: "false" });
+  assert.deepEqual(tables.find((t) => t.name === "x_app_ticket"), { name: "x_app_ticket", label: "Ticket", parent: "task", scope: "x_app", extendable: "false", kind: "table" });
   const caller = readTsv("dev", "fields").find((f) => f.field === "caller_id");
   assert.equal(caller.mandatory, "true");
   assert.equal(readTsv("dev", "fields").find((f) => f.field === "notes").label, "Notes\twith tab");
@@ -117,6 +118,124 @@ test("search matches names and labels of tables and fields", () => {
   const out = search(loadKnowledge("dev"), "caller");
   assert.match(out, /incident\.caller_id — Caller · reference→sys_user/);
   assert.match(search(loadKnowledge("dev"), "ticket"), /x_app_ticket — Ticket \(extends task\)/);
+});
+
+// --- B-606: snapshot datasets v2 ---
+
+const LONG = "x".repeat(600);
+const v2 = plausible({
+  ...extracted,
+  datasets: {
+    ...extracted.datasets,
+    fields: [
+      ...extracted.datasets.fields,
+      ["incident", "u_vendor", "Vendor", "reference", "core_company", "32", "0", "0", "1", "0", "global", "", "simple", "", "vendor=true^active=true", ""],
+      ["incident", "u_approver", "Approver", "reference", "sys_user", "32", "0", "0", "1", "0", "global", "", "advanced", "javascript:new x_app.Refs().approvers()", "", ""],
+      ["incident", "u_plain", "Plain", "reference", "sys_user", "32", "0", "0", "1", "0", "global", "", "simple", "", "", ""],
+      ["incident", "u_table", "Target table", "table_name", "", "80", "0", "0", "1", "0", "global", "", "simple", "", "", ""],
+      ["incident", "u_document", "Document", "document_id", "", "32", "0", "0", "1", "0", "global", "u_table", "simple", "", "", ""],
+    ],
+    business_rules: [["b1", "incident", "Set caller", "before", "100", "1", "1", "1", "0", "0", "global", "1", "active=true", "2026-01-02 03:04:05"]],
+    ui_actions: [["u1", "incident", "Resolve", "resolve", "1", "0", "1", "0", "global", "1", LONG, "2026-01-02 03:04:05"]],
+    flows: [["f1", "Order flow", "flow", "published", "1", "s1", "system", "2026-01-02 03:04:05"]],
+    flow_triggers: [
+      ["tr1", "f1", "record_create", "td1", JSON.stringify([{ name: "table", value: "incident" }, { name: "condition", value: { value: "active=true" } }])],
+      ["tr2", "f1", "record_update", "td2", gzipSync(JSON.stringify({ table: "x_app_ticket", condition: "state=3" })).toString("base64")],
+      ["tr3", "f1", "scheduled", "td3", "not json"],
+    ],
+    rest_resources: [["op1", "api1", "Get order", "GET", "/orders/{id}", "/api/x_app/v1/orders/{id}", "1", "0", "1", "s1", "2026-01-02 03:04:05"]],
+    rest_messages: [["rm1", "Vendor API", "https://svc:secret@api.vendor.example.com:8443/v2/orders?token=abc", "basic", "s1", "2026-01-02 03:04:05"]],
+    rest_functions: [["fn1", "rm1", "post", "POST", "${base}/orders?key=1"]],
+    db_views: [["v1", "incident_sla_view", "Incident SLA", "global"]],
+    db_view_tables: [
+      ["j2", "v1", "task_sla", "tsla", "200", "tsla_task=inc_sys_id", "1"],
+      ["j1", "v1", "t2", "inc", "100", "", "0"],
+    ],
+    remote_tables: [["r1", "t3", "1", "s1"]],
+  },
+});
+
+test("reference qualifiers and document_id fields are stored, and document_id fields join the relations", () => {
+  writeKnowledge("dev", "dev1", v2, 10);
+  const fields = new Map(readTsv("dev", "fields").map((f) => [`${f.table}.${f.field}`, f]));
+  const pick = (f) => [f.use_reference_qualifier, f.reference_qual, f.dependent_on_field];
+  assert.deepEqual(pick(fields.get("incident.u_vendor")), ["simple", "vendor=true^active=true", ""]);
+  assert.deepEqual(pick(fields.get("incident.u_approver")), ["advanced", "javascript:new x_app.Refs().approvers()", ""]);
+  assert.deepEqual(pick(fields.get("incident.u_plain")), ["", "", ""], "the platform's default kind without a qualifier is not a qualifier");
+  assert.deepEqual(pick(fields.get("incident.caller_id")), ["", "", ""], "rows without the new columns");
+  const relations = readTsv("dev", "relations").filter((r) => r.table === "incident");
+  assert.deepEqual(
+    relations.map((r) => [r.field, r.type, r.target, r.qualifier_kind, r.dependent_on_field]),
+    [
+      ["caller_id", "reference", "sys_user", "", ""],
+      ["u_vendor", "reference", "core_company", "simple", ""],
+      ["u_approver", "reference", "sys_user", "advanced", ""],
+      ["u_plain", "reference", "sys_user", "", ""],
+      ["u_document", "document_id", "", "", "u_table"],
+    ],
+  );
+});
+
+test("code, flow and REST datasets store metadata columns; a flow trigger's table and condition come from trigger_inputs", () => {
+  writeKnowledge("dev", "dev1", v2, 10);
+  const br = readTsv("dev", "business_rules")[0];
+  assert.deepEqual([br.advanced, br.filter_condition, br.sys_updated_on, br.scope], ["true", "active=true", "2026-01-02 03:04:05", "global"]);
+  const ua = readTsv("dev", "ui_actions")[0];
+  assert.deepEqual([ua.form_link, ua.condition.length, ua.scope], ["true", 600, "global"], "stored as extracted (the extractor truncates)");
+  assert.deepEqual(readTsv("dev", "flows")[0], { sys_id: "f1", name: "Order flow", type: "flow", status: "published", active: "true", scope: "x_app", run_as: "system", sys_updated_on: "2026-01-02 03:04:05" });
+  assert.deepEqual(
+    readTsv("dev", "flow_triggers").map((t) => [t.sys_id, t.trigger_type, t.table, t.condition]),
+    [["tr1", "record_create", "incident", "active=true"], ["tr2", "record_update", "x_app_ticket", "state=3"], ["tr3", "scheduled", "", ""]],
+  );
+  const op = readTsv("dev", "rest_resources")[0];
+  assert.deepEqual([op.api, op.http_method, op.operation_uri, op.requires_authentication, op.requires_acl_authorization, op.scope], ["api1", "GET", "/api/x_app/v1/orders/{id}", "true", "false", "x_app"]);
+  assert.deepEqual(readTsv("dev", "rest_messages")[0].scope, "x_app");
+  assert.deepEqual(readTsv("dev", "rest_functions")[0], { sys_id: "fn1", rest_message: "rm1", name: "post", http_method: "POST", endpoint_host: "${base}/orders?key=1" });
+  const meta = readMeta("dev");
+  for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"]) assert.ok(meta.counts[file] >= 1, file);
+  const index = readFileSync(path.join(currentBuild("dev").dir, "INDEX.md"), "utf8");
+  for (const file of ["flow_triggers", "rest_resources", "rest_messages", "rest_functions", "db_views", "db_view_tables", "remote_tables"]) assert.match(index, new RegExp(`\\| ${file}\\.tsv \\| [1-9]`));
+});
+
+test("the extractor keeps only the scheme and host of REST endpoints and truncates conditions before a page is stored", () => {
+  const spec = (file) => DATASETS.find((d) => d.file === file);
+  const [message] = redactRows(spec("rest_messages"), v2.datasets.rest_messages);
+  assert.equal(message[2], "https://api.vendor.example.com:8443");
+  assert.equal(v2.datasets.rest_messages[0][2].includes("secret"), true, "the input is not changed");
+  const [action] = redactRows(spec("ui_actions"), v2.datasets.ui_actions);
+  assert.equal(action[10], `${"x".repeat(500)}…`);
+  const cases = {
+    "http://API.example.com/path#frag": "http://API.example.com",
+    "HTTPS://user@host.example.com": "https://host.example.com",
+    "user:pw@host.example.com/x?y=1": "host.example.com",
+    "${base_url}/v1?key=1": "${base_url}",
+    "//host.example.com/a": "host.example.com",
+    "": "",
+    "  ": "",
+  };
+  for (const [input, host] of Object.entries(cases)) assert.equal(urlHost(input), host, input);
+});
+
+test("database views and remote tables are marked, a view missing from sys_db_object is added, and kb table shows a view's joins", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const discovered = await runCli(["discover", "-i", "dev"], { env, fetchImpl: fakeInstance(v2).fetchImpl });
+  assert.equal(discovered.exit, 0, JSON.stringify(discovered.json));
+  const tables = new Map(readTsv("dev", "tables").map((t) => [t.name, t]));
+  assert.deepEqual(tables.get("incident_sla_view"), { name: "incident_sla_view", label: "Incident SLA", parent: "", scope: "global", extendable: "false", kind: "view" });
+  assert.equal(tables.get("x_app_ticket").kind, "remote");
+  assert.equal(tables.get("incident").kind, "table");
+  assert.equal(readTsv("dev", "rest_messages")[0].endpoint_host, "https://api.vendor.example.com:8443", "redacted on the way to the staging files");
+  assert.equal(readTsv("dev", "ui_actions")[0].condition, `${"x".repeat(500)}…`);
+  assert.deepEqual(readTsv("dev", "db_view_tables").map((j) => [j.view, j.table, j.prefix, j.left_join]), [["incident_sla_view", "task_sla", "tsla", "true"], ["incident_sla_view", "incident", "inc", "false"]]);
+  const view = await runCli(["kb", "table", "incident_sla_view", "-i", "dev"], { env });
+  assert.equal(view.exit, 0, view.stdout);
+  assert.match(view.stdout, /kind: database view/);
+  assert.match(view.stdout, /\| inc \| incident \| 100 \| no \|  \|\n\| tsla \| task_sla \| 200 \| yes \| tsla_task=inc_sys_id \|/);
+  const remote = await runCli(["kb", "table", "x_app_ticket", "-i", "dev"], { env });
+  assert.match(remote.stdout, /kind: remote table/);
+  const plain = await runCli(["kb", "table", "incident", "-i", "dev"], { env });
+  assert.ok(!plain.stdout.includes("kind:"), "a plain table has no marker");
 });
 
 test("the page script pages by a sys_id keyset; only the first page counts rows", () => {

@@ -8,7 +8,8 @@
 //       meta.json, instance.json (identity: src/knowledge/identity.ts), INDEX.md, scopes.tsv,
 //       tables.tsv, fields.tsv, overrides.tsv, choices.tsv, relations.tsv, script_includes.tsv,
 //       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
-//       relationships.tsv, plugins.tsv
+//       relationships.tsv, plugins.tsv, flow_triggers.tsv, rest_resources.tsv,
+//       rest_messages.tsv, rest_functions.tsv, db_views.tsv, db_view_tables.tsv, remote_tables.tsv
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
 // The flat layout of older versions (files directly in <instance>/) moves into a build on
@@ -34,9 +35,10 @@ import {
   writeSync,
 } from "node:fs";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { dataHome } from "../config.js";
 import { retryFs } from "../lock.js";
-import { ExtractError, type Extracted, type InstanceInfo } from "./extract.js";
+import { ExtractError, truncate, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
 
@@ -363,6 +365,41 @@ export const OVERRIDE_COLUMNS = [
 
 const bool = (value: string | undefined): string => (value === "1" || value === "true" ? "true" : "false");
 
+/** Longest stored flow trigger condition (analysis/01 §4 rule 5). */
+const TRIGGER_CONDITION_MAX = 500;
+/** Largest trigger_inputs decompressed for parsing. */
+const TRIGGER_INPUTS_MAX = 1 << 20;
+
+/**
+ * The table and condition of a flow trigger from its trigger_inputs: JSON, possibly gzipped and
+ * base64-encoded, either an object or a list of `{name, value}` inputs. Provisional: the stored
+ * format is unverified (analysis/07 §1; verify with B-219); anything else gives empty values.
+ */
+export function triggerTarget(inputs: string): { table: string; condition: string } {
+  const none = { table: "", condition: "" };
+  let text = inputs.trim();
+  if (!text) return none;
+  try {
+    if (text.startsWith("H4sI")) text = gunzipSync(Buffer.from(text, "base64"), { maxOutputLength: TRIGGER_INPUTS_MAX }).toString("utf8");
+    const parsed: unknown = JSON.parse(text);
+    const valueOf = (value: unknown): string => {
+      if (typeof value === "string") return value;
+      if (typeof value === "object" && value !== null && "value" in value) return valueOf((value as { value: unknown }).value);
+      return "";
+    };
+    const input = (name: string): string => {
+      if (Array.isArray(parsed)) {
+        const entry: unknown = parsed.find((item: unknown) => typeof item === "object" && item !== null && (item as { name?: unknown }).name === name);
+        return entry === undefined ? "" : valueOf(entry);
+      }
+      return typeof parsed === "object" && parsed !== null ? valueOf((parsed as Record<string, unknown>)[name]) : "";
+    };
+    return { table: input("table"), condition: truncate(input("condition"), TRIGGER_CONDITION_MAX) };
+  } catch {
+    return none;
+  }
+}
+
 /** Rows of the extracted datasets, from memory or from discover's staging files. */
 export interface KnowledgeSource {
   info: InstanceInfo;
@@ -428,19 +465,60 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   const scopeOf = (sysId: string | undefined): string => scopeName.get(sysId ?? "") ?? (sysId || "");
   const tableName = new Map<string, string>();
   for (const [sysId = "", name = ""] of tables) tableName.set(sysId, name);
+  // A table field may hold a sys_db_object sys_id or the table's name.
+  const tableOf = (value: string | undefined): string => tableName.get(value ?? "") ?? (value || "");
 
   write("scopes", ["sys_id", "scope", "name", "version", "vendor", "class", "js_level", "active"], scopes, (r) => [
     r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", r[6] ?? "", bool(r[7]),
   ]);
-  write("tables", ["name", "label", "parent", "scope", "extendable"], tables, (r) => [r[1] ?? "", r[2] ?? "", tableName.get(r[3] ?? "") ?? "", scopeOf(r[4]), bool(r[5])]);
 
-  const fields = open("fields", ["table", "field", "label", "type", "reference", "max_length", "mandatory", "read_only", "active", "display", "scope"]);
-  const relations = open("relations", ["table", "field", "type", "target"]);
+  // Database views and remote tables are marked in tables.tsv (kind); a view that is not in
+  // sys_db_object is added, so `kb table` and `kb find` know it (ARCH-23).
+  const views = [...(source.rows("db_views") ?? [])];
+  const remote = [...(source.rows("remote_tables") ?? [])];
+  const viewName = new Map<string, string>();
+  for (const [sysId = "", name = ""] of views) viewName.set(sysId, name);
+  const viewNames = new Set(viewName.values());
+  const remoteNames = new Set(remote.map((r) => tableOf(r[1])));
+  const kindOf = (name: string): string => (viewNames.has(name) ? "view" : remoteNames.has(name) ? "remote" : "table");
+  const tableHeader = ["name", "label", "parent", "scope", "extendable", "kind"];
+  const tableFile = open("tables", tableHeader);
+  const names: string[] = [];
+  try {
+    for (const r of tables) {
+      const name = r[1] ?? "";
+      names.push(name);
+      tableFile.add([name, r[2] ?? "", tableName.get(r[3] ?? "") ?? "", scopeOf(r[4]), bool(r[5]), kindOf(name)]);
+    }
+    const known = new Set(names);
+    for (const [, name = "", label = "", scope = ""] of views) {
+      if (!name || known.has(name)) continue;
+      known.add(name);
+      names.push(name);
+      tableFile.add([name, label, "", scopeOf(scope), "false", "view"]);
+    }
+  } finally {
+    close("tables", tableFile);
+  }
+
+  const fields = open("fields", [
+    "table", "field", "label", "type", "reference", "max_length", "mandatory", "read_only", "active", "display", "scope",
+    "dependent_on_field", "use_reference_qualifier", "reference_qual", "dynamic_ref_qual",
+  ]);
+  const relations = open("relations", ["table", "field", "type", "target", "qualifier_kind", "dependent_on_field"]);
   try {
     for (const r of source.rows("fields") ?? []) {
-      const row = [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), scopeOf(r[10])];
+      const [dependent = "", kind = "", qual = "", condition = "", dynamic = ""] = r.slice(11);
+      // The kind (simple / dynamic / advanced) only when a qualifier is set: the platform defaults it on every field.
+      const qualifier = kind === "simple" ? condition || qual : qual || condition;
+      const qualifierKind = qualifier || dynamic ? kind : "";
+      const row = [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", r[4] ?? "", r[5] ?? "", bool(r[6]), bool(r[7]), bool(r[8]), bool(r[9]), scopeOf(r[10]), dependent, qualifierKind, qualifier, dynamic];
       fields.add(row);
-      if (row[4] && (row[3] === "reference" || row[3] === "glide_list")) relations.add([row[0] ?? "", row[1] ?? "", row[3] ?? "", row[4] ?? ""]);
+      const type = row[3] ?? "";
+      // A document_id field points at a record of any table, named by its dependent table field.
+      if ((row[4] && (type === "reference" || type === "glide_list")) || type === "document_id") {
+        relations.add([row[0] ?? "", row[1] ?? "", type, row[4] ?? "", qualifierKind, dependent]);
+      }
     }
   } finally {
     close("fields", fields);
@@ -452,24 +530,55 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
   }
   write("choices", ["table", "field", "value", "label", "sequence"], source.rows("choices") ?? []);
 
-  const code: Array<[string, string[], number[]]> = [
-    ["script_includes", ["sys_id", "api_name", "active", "client_callable", "access", "scope"], [2, 3]],
-    ["business_rules", ["sys_id", "table", "name", "when", "order", "active", "insert", "update", "delete", "query", "scope"], [5, 6, 7, 8, 9]],
-    ["client_scripts", ["sys_id", "table", "name", "type", "field", "ui_type", "active", "scope"], [6]],
-    ["ui_actions", ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "scope"], [4, 5, 6, 7]],
-    ["rest_apis", ["sys_id", "name", "base_uri", "active", "scope"], [3]],
-    ["flows", ["sys_id", "name", "type", "status", "active", "scope"], [4]],
-    ["relationships", ["sys_id", "name", "applies_to", "queries_from", "advanced", "scope"], [4]],
+  // Stored columns in page-script order: "scope" resolves a scope sys_id, the listed booleans
+  // become true/false. Columns added in B-606 follow the older ones.
+  const code: Array<[string, string[], string[]]> = [
+    ["script_includes", ["sys_id", "api_name", "active", "client_callable", "access", "scope", "name", "sys_updated_on"], ["active", "client_callable"]],
+    [
+      "business_rules",
+      ["sys_id", "table", "name", "when", "order", "active", "insert", "update", "delete", "query", "scope", "advanced", "filter_condition", "sys_updated_on"],
+      ["active", "insert", "update", "delete", "query", "advanced"],
+    ],
+    ["client_scripts", ["sys_id", "table", "name", "type", "field", "ui_type", "active", "scope", "isolate_script", "sys_updated_on"], ["active", "isolate_script"]],
+    [
+      "ui_actions",
+      ["sys_id", "table", "name", "action_name", "active", "client", "form_button", "list_button", "scope", "form_link", "condition", "sys_updated_on"],
+      ["active", "client", "form_button", "list_button", "form_link"],
+    ],
+    ["rest_apis", ["sys_id", "name", "base_uri", "active", "scope"], ["active"]],
+    ["flows", ["sys_id", "name", "type", "status", "active", "scope", "run_as", "sys_updated_on"], ["active"]],
+    ["relationships", ["sys_id", "name", "applies_to", "queries_from", "advanced", "scope"], ["advanced"]],
+    [
+      "rest_resources",
+      ["sys_id", "api", "name", "http_method", "relative_path", "operation_uri", "requires_authentication", "requires_acl_authorization", "active", "scope", "sys_updated_on"],
+      ["requires_authentication", "requires_acl_authorization", "active"],
+    ],
+    ["rest_messages", ["sys_id", "name", "endpoint_host", "authentication_type", "scope", "sys_updated_on"], []],
+    ["rest_functions", ["sys_id", "rest_message", "name", "http_method", "endpoint_host"], []],
+    ["db_views", ["sys_id", "name", "label", "scope"], []],
   ];
   for (const [file, header, boolColumns] of code) {
     const rows = source.rows(file);
     if (!rows) continue;
-    const scopeColumn = header.length - 1;
-    write(file, header, rows, (r) => r.map((v, i) => (i === scopeColumn ? scopeOf(v) : boolColumns.includes(i) ? bool(v) : v)));
+    write(file, header, rows, (r) => header.map((name, i) => (name === "scope" ? scopeOf(r[i]) : boolColumns.includes(name) ? bool(r[i]) : (r[i] ?? ""))));
   }
   const plugins = source.rows("plugins");
   if (plugins) write("plugins", ["id", "name", "version"], plugins);
-  return { counts, hashes, tableNames: tables.map((row) => row[1] ?? "") };
+  const triggers = source.rows("flow_triggers");
+  if (triggers) {
+    write("flow_triggers", ["sys_id", "flow", "trigger_type", "trigger_definition", "table", "condition"], triggers, (r) => {
+      const { table, condition } = triggerTarget(r[4] ?? "");
+      return [r[0] ?? "", r[1] ?? "", r[2] ?? "", r[3] ?? "", table, condition];
+    });
+  }
+  const joins = source.rows("db_view_tables");
+  if (joins) {
+    write("db_view_tables", ["view", "table", "prefix", "order", "where_clause", "left_join"], joins, (r) => [
+      viewName.get(r[1] ?? "") ?? (r[1] ?? ""), tableOf(r[2]), r[3] ?? "", r[4] ?? "", r[5] ?? "", bool(r[6]),
+    ]);
+  }
+  if (source.rows("remote_tables")) write("remote_tables", ["sys_id", "table", "active", "scope"], remote, (r) => [r[0] ?? "", tableOf(r[1]), bool(r[2]), scopeOf(r[3])]);
+  return { counts, hashes, tableNames: names };
 }
 
 function indexMarkdown(meta: KnowledgeMeta): string {
@@ -486,21 +595,30 @@ longer matches the live instance: read it first.
 
 | File | Rows | Columns |
 |---|---|---|
-| tables.tsv | ${c.tables ?? 0} | name, label, parent, scope, extendable |
-| fields.tsv | ${c.fields ?? 0} | table, field, label, type, reference, max_length, mandatory, read_only, active, display, scope |
+| tables.tsv | ${c.tables ?? 0} | name, label, parent, scope, extendable, kind (table / view / remote) |
+| fields.tsv | ${c.fields ?? 0} | table, field, label, type, reference, max_length, mandatory, read_only, active, display, scope, dependent_on_field, use_reference_qualifier (when a qualifier is set), reference_qual, dynamic_ref_qual |
 | overrides.tsv | ${c.overrides ?? 0} | ${OVERRIDE_COLUMNS.join(", ")} (dictionary overrides on child tables) |
-| relations.tsv | ${c.relations ?? 0} | table, field, type (reference / glide_list), target |
+| relations.tsv | ${c.relations ?? 0} | table, field, type (reference / glide_list / document_id), target, qualifier_kind, dependent_on_field |
 | choices.tsv | ${c.choices ?? 0} | table, field, value, label, sequence |
 | scopes.tsv | ${c.scopes ?? 0} | sys_id, scope, name, version, vendor, class, js_level, active |
-| script_includes.tsv | ${c.script_includes ?? 0} | sys_id, api_name, active, client_callable, access, scope |
-| business_rules.tsv | ${c.business_rules ?? 0} | sys_id, table, name, when, order, active, insert, update, delete, query, scope |
-| client_scripts.tsv | ${c.client_scripts ?? 0} | sys_id, table, name, type, field, ui_type, active, scope |
-| ui_actions.tsv | ${c.ui_actions ?? 0} | sys_id, table, name, action_name, active, client, form_button, list_button, scope |
+| script_includes.tsv | ${c.script_includes ?? 0} | sys_id, api_name, active, client_callable, access, scope, name, sys_updated_on |
+| business_rules.tsv | ${c.business_rules ?? 0} | sys_id, table, name, when, order, active, insert, update, delete, query, scope, advanced, filter_condition, sys_updated_on |
+| client_scripts.tsv | ${c.client_scripts ?? 0} | sys_id, table, name, type, field, ui_type, active, scope, isolate_script, sys_updated_on |
+| ui_actions.tsv | ${c.ui_actions ?? 0} | sys_id, table, name, action_name, active, client, form_button, list_button, scope, form_link, condition, sys_updated_on |
 | rest_apis.tsv | ${c.rest_apis ?? 0} | sys_id, name, base_uri, active, scope |
-| flows.tsv | ${c.flows ?? 0} | sys_id, name, type, status, active, scope |
+| flows.tsv | ${c.flows ?? 0} | sys_id, name, type, status, active, scope, run_as, sys_updated_on |
 | relationships.tsv | ${c.relationships ?? 0} | sys_id, name, applies_to, queries_from, advanced, scope |
 | plugins.tsv | ${c.plugins ?? 0} | id, name, version (active plugins) |
+| flow_triggers.tsv | ${c.flow_triggers ?? 0} | sys_id, flow, trigger_type, trigger_definition, table, condition |
+| rest_resources.tsv | ${c.rest_resources ?? 0} | sys_id, api, name, http_method, relative_path, operation_uri, requires_authentication, requires_acl_authorization, active, scope, sys_updated_on |
+| rest_messages.tsv | ${c.rest_messages ?? 0} | sys_id, name, endpoint_host (scheme and host only), authentication_type, scope, sys_updated_on |
+| rest_functions.tsv | ${c.rest_functions ?? 0} | sys_id, rest_message, name, http_method, endpoint_host |
+| db_views.tsv | ${c.db_views ?? 0} | sys_id, name, label, scope (database views) |
+| db_view_tables.tsv | ${c.db_view_tables ?? 0} | view, table, prefix, order, where_clause, left_join |
+| remote_tables.tsv | ${c.remote_tables ?? 0} | sys_id, table, active, scope (remote table definitions) |
 
+No script bodies are stored. Conditions, qualifiers and join clauses are cut at 500 characters
+(ending in …), and URLs keep their scheme and host only.
 \`instance.json\` records the instance's identity: host, instance key, profiles, fingerprint.
 Fields are stored on the table that defines them; a table also has its parents' fields, with
 the overrides on it or its parents applied.

@@ -1,5 +1,5 @@
 var T = "sys_hub_flow", Q = "", A = "", N = 10000;
-var F = ["sys_id","name","type","status","active","sys_scope"];
+var F = ["sys_id","name","type","status","active","sys_scope","run_as","sys_updated_on"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 var count = -1;

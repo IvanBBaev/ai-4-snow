@@ -41,6 +41,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `kb.stale`, the kb tag shows `stale=no|identity|build|schema|age`, and `live.json` /
   `STALE.md` sit in the instance's knowledge folder. A suspected clone makes `kb` exit 64
   until a rebuild (B-312).
+- Snapshot datasets v2: reference qualifiers and `document_id` fields, more code metadata
+  (no script bodies), flow triggers, REST resources and messages (hosts only), database views
+  and remote-table markers; `kb table` shows a view's joined tables (B-606).
 - Development: CI matrix on Linux, macOS and Windows (B-101), pack smoke in every supported shell
   (B-103), replay fixtures with a sanitizer and a guard (B-109), static and contract guards
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark

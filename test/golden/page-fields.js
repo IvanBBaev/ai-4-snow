@@ -1,5 +1,5 @@
 var T = "sys_dictionary", Q = "internal_type!=collection^nameISNOTEMPTY^elementISNOTEMPTY", A = "", N = 10000;
-var F = ["name","element","column_label","internal_type","reference","max_length","mandatory","read_only","active","display","sys_scope"];
+var F = ["name","element","column_label","internal_type","reference","max_length","mandatory","read_only","active","display","sys_scope","dependent_on_field","use_reference_qualifier","reference_qual","reference_qual_condition","dynamic_ref_qual"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 var count = -1;

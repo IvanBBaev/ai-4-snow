@@ -347,10 +347,13 @@ request.
 
 `ai-4-snow discover -i <name>` documents an instance into
 `<data>/knowledge/<instance>/builds/<build_id>/`: all tables with their hierarchy, every
-dictionary field (type, reference target, flags), dictionary overrides, choice values,
-reference relations, application scopes (with their JavaScript level), active plugins, and an
-index of the code — script includes, business rules, client scripts, UI actions, scripted REST APIs,
-flows, relationships. Metadata only: no business records. `run` and `probe` never build
+dictionary field (type, reference target, flags, reference qualifier), dictionary overrides,
+choice values, reference and `document_id` relations, database views (with their joined
+tables) and remote tables, application scopes (with their JavaScript level), active plugins,
+and an index of the code — script includes, business rules, client scripts, UI actions,
+scripted REST APIs and their resources, outbound REST messages (scheme and host only), flows
+and their triggers, relationships. Metadata only: no business records and no script bodies;
+conditions and qualifiers are cut at 500 characters. `run` and `probe` never build
 it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
 Protected instances are only scanned on an explicit `discover --allow-protected --reason "<why>"`.

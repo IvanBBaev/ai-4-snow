@@ -1,5 +1,5 @@
 var T = "sys_script_include", Q = "", A = "0123456789abcdef0123456789abcdef", N = 10000;
-var F = ["sys_id","api_name","active","client_callable","access","sys_scope"];
+var F = ["sys_id","api_name","active","client_callable","access","sys_scope","name","sys_updated_on"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 if (Q) gr.addEncodedQuery(Q);

@@ -20,6 +20,15 @@ const ALLOWED_TABLES = new Set([
   "sys_hub_flow",
   "sys_relationship",
   "v_plugin",
+  // B-606: flow triggers, REST resources and messages, database views, remote table
+  // definitions. Configuration only; script bodies are never read (OD-10).
+  "sys_hub_trigger_instance",
+  "sys_ws_operation",
+  "sys_rest_message",
+  "sys_rest_message_fn",
+  "sys_db_view",
+  "sys_db_view_table",
+  "sys_script_vtable",
   // The wrapper's capture context (B-217): one row of each by sys_id, names only.
   "sys_update_set",
 ]);
@@ -80,4 +89,22 @@ test("an unlisted or dynamic table in a discovery script fails the allow-list", 
   assert.deepEqual(unlisted({ dynamic: "var t = 'sys_' + 'user'; var gr = new GlideRecord(t); gr.query();" }), ["dynamic: <dynamic GlideRecord argument>"]);
   assert.deepEqual(unlisted({ reassigned: "var T = 'sys_scope'; T = 'sys_user'; var gr = new GlideRecord(T);" }), ["reassigned: <dynamic GlideRecord argument>"]);
   assert.deepEqual(unlisted({ literal: "var ga = new GlideAggregate('sys_user'); ga.query();" }), ["literal: sys_user"]);
+});
+
+// Fields that hold script bodies or markup (OD-10: none is stored by default).
+const BODY_FIELDS = new Set([
+  "script", "operation_script", "client_script", "processing_script", "condition_script", "script_true", "script_false",
+  "server_script", "html", "template", "css", "content", "payload", "xml", "trigger_outputs",
+]);
+
+test("no dataset reads a script body, and every free-text condition is capped before it is stored", () => {
+  for (const spec of DATASETS) {
+    assert.deepEqual(spec.fields.filter((field) => BODY_FIELDS.has(field)), [], spec.file);
+    for (const field of spec.fields.filter((name) => /(^|_)(condition|qual|clause)$/.test(name) && name !== "dynamic_ref_qual")) {
+      assert.equal(typeof spec.redact?.[field], "number", `${spec.file}.${field} is truncated`);
+    }
+    for (const field of spec.fields.filter((name) => /endpoint/.test(name))) {
+      assert.equal(spec.redact?.[field], "host", `${spec.file}.${field} keeps the host only (outbound URLs)`);
+    }
+  }
 });

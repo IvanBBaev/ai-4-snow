@@ -1,5 +1,5 @@
 var T = "sys_script_include", Q = "", A = "", N = 10000;
-var F = ["sys_id","api_name","active","client_callable","access","sys_scope"];
+var F = ["sys_id","api_name","active","client_callable","access","sys_scope","name","sys_updated_on"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 var count = -1;

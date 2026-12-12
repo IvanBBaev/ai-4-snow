@@ -20,6 +20,8 @@ export function byCodePoint(a: string, b: string): number {
 
 export interface Knowledge {
   tables: Map<string, Row>;
+  /** Joined tables of each database view (db_view_tables.tsv), by view name. */
+  views: Map<string, Row[]>;
   fieldsByTable: Map<string, Row[]>;
   choices: Map<string, Row[]>;
   /** Dictionary overrides by `<table>.<field>`, `<table>` being the table they apply on. */
@@ -53,6 +55,7 @@ export function loadKnowledge(instance: string, home?: string, build: Snapshot |
   }
   return {
     tables,
+    views: groupBy(read("db_view_tables"), (row) => row.view ?? ""),
     fieldsByTable: groupBy(read("fields"), (row) => row.table ?? ""),
     choices: groupBy(read("choices"), (row) => `${row.table}.${row.field}`),
     overrides: new Map(read("overrides").map((row) => [`${row.table}.${row.field}`, row])),
@@ -171,6 +174,7 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
   );
   const kids = (kb.children.get(name) ?? []).sort(byCodePoint);
   if (kids.length) lines.push(`children (${kids.length}): ${capped(kids)}`);
+  lines.push(...kindLines(kb, name, table));
 
   // Closest definition of each field wins (a child may redefine a parent's field).
   const seen = new Set<string>();
@@ -249,6 +253,19 @@ export function tableView(kb: Knowledge, name: string, options: TableViewOptions
     lines.push(capped(ua.map((r) => `${r.name}${r.active === "true" ? "" : " (inactive)"}`), all ? MAX_LIST : DEFAULT_CODE));
   }
   return `${lines.join("\n")}\n`;
+}
+
+/** The marker and joins of a database view or a remote table (ARCH-23); nothing for a plain table. */
+function kindLines(kb: Knowledge, name: string, table: Row): string[] {
+  if (table.kind === "remote") return ["kind: remote table (rows come from a script when it is queried; no stored records)"];
+  if (table.kind !== "view") return [];
+  const lines = ["kind: database view (read-only join; its fields are <prefix>_<field> of the joined tables)"];
+  const joins = [...(kb.views.get(name) ?? [])].sort((a, b) => Number(a.order || 0) - Number(b.order || 0) || byCodePoint(a.prefix ?? "", b.prefix ?? ""));
+  if (joins.length) {
+    lines.push("", "## Joined tables", "", "| prefix | table | order | left join | where |", "|---|---|---|---|---|");
+    for (const j of joins) lines.push(`| ${cell(j.prefix)} | ${cell(j.table)} | ${cell(j.order)} | ${j.left_join === "true" ? "yes" : "no"} | ${cell(j.where_clause)} |`);
+  }
+  return lines;
 }
 
 export function search(kb: Knowledge, term: string): string {

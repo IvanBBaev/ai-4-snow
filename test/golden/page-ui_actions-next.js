@@ -1,5 +1,5 @@
 var T = "sys_ui_action", Q = "", A = "0123456789abcdef0123456789abcdef", N = 10000;
-var F = ["sys_id","table","name","action_name","active","client","form_button","list_button","sys_scope"];
+var F = ["sys_id","table","name","action_name","active","client","form_button","list_button","sys_scope","form_link","condition","sys_updated_on"];
 var gr = new GlideRecord(T);
 if (!gr.isValid()) return { missing: true, rows: [] };
 if (Q) gr.addEncodedQuery(Q);

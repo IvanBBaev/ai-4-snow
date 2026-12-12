@@ -42,7 +42,8 @@ on the instance. It works from any agent that can run a terminal command
    - `ai-4-snow kb field <table>.<field> -i <name>` — one field: type, choices, owner
    - `ai-4-snow kb table <table> -i <name>` — own and key inherited fields (`--all` for every field), types,
      reference targets, choice values (dictionary overrides applied, marked "overridden on <table>"), tables that reference it, business rules /
-     client scripts / UI actions on it
+     client scripts / UI actions on it; for a database view, its joined tables (fields
+     are `<prefix>_<field>`)
    - For anything else, `ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices]` —
      every hit is tagged with the instance; never grep or read the knowledge folders
      yourself (they hold several instances).

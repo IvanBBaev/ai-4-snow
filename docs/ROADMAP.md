@@ -139,7 +139,7 @@ How the table works:
 | B-314 | Encoded-query parser | W3 | — | done 7098889 | [spec](BACKLOG.md#b-314--encoded-query-parser) |
 | B-315 | Knowledge-backed rules and schema preflight | W3 | B-313, B-314, B-210, B-302 | todo | [spec](BACKLOG.md#b-315--knowledge-backed-rules-and-schema-preflight) |
 | B-401 | SKILL.md rewrite | W4 | B-016, B-210, B-306, B-310, B-214, B-014 | done 69b4109 | [spec](BACKLOG.md#b-401--skillmd-rewrite) |
-| B-402 | Glide reference and `guide glide` | W4 | B-401 | todo | [spec](BACKLOG.md#b-402--glide-reference-and-guide-glide) |
+| B-402 | Glide reference and `guide glide` | W4 | B-401 | done 52d57df | [spec](BACKLOG.md#b-402--glide-reference-and-guide-glide) |
 | B-403 | Agent install | W4 | B-401, B-009 | todo | [spec](BACKLOG.md#b-403--agent-install) |
 | B-404 | docs/agents.md: recipes, supported environments, `agent recipe` | W4 | B-403 | todo | [spec](BACKLOG.md#b-404--docsagentsmd-recipes-supported-environments-agent-recipe) |
 | B-405 | `doctor` | W4 | B-104, B-105, B-108, B-403 | todo | [spec](BACKLOG.md#b-405--doctor) |

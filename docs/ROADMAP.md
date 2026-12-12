@@ -90,7 +90,7 @@ How the table works:
 | B-108 | Login and form classification, auth backoff | W1 | B-005 | todo | [spec](BACKLOG.md#b-108--login-and-form-classification-auth-backoff) |
 | B-109 | Platform fixture format, replay harness, sanitizer, guard | W1 | — | done dabdaa2 | [spec](BACKLOG.md#b-109--platform-fixture-format-replay-harness-sanitizer-guard) |
 | B-110 | Static and contract guards | W1 | B-001, B-003 | done 7305088 | [spec](BACKLOG.md#b-110--static-and-contract-guards) |
-| B-111 | Live test tier harness (opt-in, skipped by default) | W1 | B-109 | todo | [spec](BACKLOG.md#b-111--live-test-tier-harness-opt-in-skipped-by-default) |
+| B-111 | Live test tier harness (opt-in, skipped by default) | W1 | B-109 | done eba6c63 | [spec](BACKLOG.md#b-111--live-test-tier-harness-opt-in-skipped-by-default) |
 | B-112 | Credential store spike | W1 | B-101 | done 851c350 | [spec](BACKLOG.md#b-112--credential-store-spike) |
 | B-113 | Design-doc consolidation and committed decisions log | W1 | — | done 4f2cead | [spec](BACKLOG.md#b-113--design-doc-consolidation-and-committed-decisions-log) |
 | B-114 | Record platform fixtures and run the live tier on the PDI | W1 | OD-06, B-111, B-108 | blocked-owner | [spec](BACKLOG.md#b-114--record-platform-fixtures-and-run-the-live-tier-on-the-pdi) |

@@ -19,8 +19,9 @@
 // data never crosses the wire) and a schema assertion (tables and fields the knowledge could
 // not confirm, checked before the script's first line: a missing one throws A4S_SCHEMA).
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { PRINT_PREFIX } from "./page.js";
+import { packageVersion } from "./version.js";
 
 export interface ScriptError {
   /** "compile": the platform refused to compile the script (no line of it ran). */
@@ -302,12 +303,32 @@ export function sanitiseReason(reason: string): string {
   return flat.length > REASON_MAX ? `${flat.slice(0, REASON_MAX - 1)}…` : flat;
 }
 
+/** Who posts a script and why: the part of its attribution trailer that every script of one command shares. */
+export interface Attribution {
+  /** The CLI version. */
+  version: string;
+  command: "run" | "discover" | "probe";
+  /** The command's local history id. */
+  id: string;
+  reason?: string;
+  ticket?: string;
+}
+
+/** An attribution with an id of its own, for a caller that keeps no history line (tests and tools). */
+export function freshAttribution(command: Attribution["command"]): Attribution {
+  return { version: packageVersion(), command, id: randomUUID() };
+}
+
 /**
- * The attribution trailer: `// ai-4-snow <version> run <id> reason: <text> ticket: <id>`.
+ * The attribution trailer (B-215; every posted script, B-257):
+ * `// ai-4-snow <version> <command> <id> [<detail>…] reason: <text> ticket: <id>`, with reason
+ * and ticket only when given. `detail` names the script within its command, such as a discover
+ * page's `<dataset> p<n>`. Every part is flattened like the reason, so none can end the comment.
  * It carries no machine user name and no host (OD-04).
  */
-export function attributionTrailer(version: string, runId: string, reason?: string, ticket?: string): string {
-  const parts = [`// ai-4-snow ${version} run ${runId}`];
+export function attributionTrailer(attribution: Attribution, ...detail: string[]): string {
+  const { version, command, id, reason, ticket } = attribution;
+  const parts = ["// ai-4-snow", ...[version, command, id, ...detail].map(sanitiseReason)];
   const why = reason ? sanitiseReason(reason) : "";
   if (why) parts.push(`reason: ${why}`);
   const tag = ticket ? sanitiseReason(ticket) : "";

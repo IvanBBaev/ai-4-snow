@@ -17,6 +17,7 @@
 import { gunzipSync } from "node:zlib";
 import { maskText, maskUrl } from "../redact.js";
 import type { ScriptExecutor } from "../runner.js";
+import { attributionTrailer, freshAttribution, type Attribution } from "../protocol.js";
 
 export interface DatasetSpec {
   /** Output file name (without extension). */
@@ -626,13 +627,29 @@ export interface PageTarget {
 /** Code-point order, as sys_ids (lower-case hex) are assumed to sort on the instance. Provisional: verify with B-219. */
 const after = (a: string, b: string): boolean => a > b;
 
-async function extractDataset(executor: ScriptExecutor, spec: DatasetSpec, target: PageTarget, progress: (line: string) => void): Promise<string | undefined> {
+/** The attribution trailer of page `page` of a dataset (B-257): `// ai-4-snow <version> discover <id> <dataset> p<n> …`. */
+export function pageTrailer(attribution: Attribution, spec: DatasetSpec, page: number): string {
+  return attributionTrailer(attribution, spec.file, `p${page}`);
+}
+
+/** The attribution trailer of the instance info script (B-257): `// ai-4-snow <version> discover <id> info …`. */
+export function infoTrailer(attribution: Attribution): string {
+  return attributionTrailer(attribution, "info");
+}
+
+async function extractDataset(
+  executor: ScriptExecutor,
+  spec: DatasetSpec,
+  target: PageTarget,
+  progress: (line: string) => void,
+  attribution: Attribution,
+): Promise<string | undefined> {
   let state: DatasetState = target.state(spec.file) ?? { pages: 0, rows: 0, cursor: "" };
   if (state.done) return undefined;
   let limit = state.pages === 0 ? MAX_PAGES_UNCOUNTED : pageLimit(state.count, spec.pageSize);
   for (;;) {
     const number = state.pages + 1;
-    const run = await executor.exec(pageScript(spec, state.cursor));
+    const run = await executor.exec(pageScript(spec, state.cursor), { trailer: pageTrailer(attribution, spec, number) });
     if (!run.ok) return describe(run);
     const page = checkPage(run.result, spec);
     if ("missing" in page) return `table ${spec.table} does not exist`;
@@ -662,8 +679,8 @@ async function extractDataset(executor: ScriptExecutor, spec: DatasetSpec, targe
 }
 
 /** Runs the instance info script and checks its answer. */
-export async function instanceInfo(executor: ScriptExecutor): Promise<InstanceInfo> {
-  const infoRun = await executor.exec(INSTANCE_SCRIPT);
+export async function instanceInfo(executor: ScriptExecutor, attribution: Attribution): Promise<InstanceInfo> {
+  const infoRun = await executor.exec(INSTANCE_SCRIPT, { trailer: infoTrailer(attribution) });
   if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
   const info = checkInfo(infoRun.result);
   if (typeof info === "string") throw new ExtractError(`instance info is malformed: ${info}`);
@@ -674,17 +691,19 @@ export async function instanceInfo(executor: ScriptExecutor): Promise<InstanceIn
  * Pages every dataset into `target`, continuing each from the state the target reports.
  * Returns the warnings (optional datasets skipped); throws ExtractError when a required
  * dataset fails. Session failures (network, timeout, interruption) propagate as thrown.
+ * Every page carries the discover's attribution (B-257).
  */
 export async function extractInto(
   executor: ScriptExecutor,
   target: PageTarget,
+  attribution: Attribution,
   progress: (line: string) => void = () => undefined,
   datasets: DatasetSpec[] = DATASETS,
 ): Promise<string[]> {
   const warnings: string[] = [];
   for (const spec of datasets) {
     const skipped = target.state(spec.file)?.skipped;
-    const failed = skipped ?? (await extractDataset(executor, spec, target, progress));
+    const failed = skipped ?? (await extractDataset(executor, spec, target, progress, attribution));
     if (failed === undefined) continue;
     if (!spec.optional) throw new ExtractError(`${spec.file}: ${failed}`);
     if (skipped === undefined) target.skip(spec.file, failed);
@@ -698,8 +717,9 @@ export async function extract(
   executor: ScriptExecutor,
   progress: (line: string) => void = () => undefined,
   datasets: DatasetSpec[] = DATASETS,
+  attribution: Attribution = freshAttribution("discover"),
 ): Promise<Extracted> {
-  const info = await instanceInfo(executor);
+  const info = await instanceInfo(executor, attribution);
   const rows: Record<string, string[][]> = {};
   const target: PageTarget = {
     state: () => undefined,
@@ -711,6 +731,6 @@ export async function extract(
       delete rows[file];
     },
   };
-  const warnings = await extractInto(executor, target, progress, datasetsFor(info, datasets));
+  const warnings = await extractInto(executor, target, attribution, progress, datasetsFor(info, datasets));
   return { info, datasets: rows, warnings };
 }

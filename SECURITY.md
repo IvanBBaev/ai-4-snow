@@ -80,12 +80,18 @@ These hold today, on `main`:
   after the POST requests `cancel_my_transaction.do` (B-007). The default timeout is 110 s.
   Redirects are not followed (no credential replay to another host), and the cookie jar holds
   one host only.
-- **Attribution** (B-215). Every posted script ends with one comment after the user's script
-  (line numbers are unchanged): `// ai-4-snow <version> run <historyId> reason: … ticket: …`, so
-  the instance's `sys_script_execution_history` row can be tied to the local history entry.
-  The reason is flattened to one line of at most 120 characters with `*/` broken up; the trailer
-  never holds the local user name or the host. `--reason` and `--ticket` are kept, sanitised, in
-  history. Requests carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`.
+- **Attribution** (B-215, B-257). Every script the CLI posts ends with one comment after the
+  script (line numbers are unchanged):
+  `// ai-4-snow <version> <command> <id> [<what>] reason: … ticket: …`. A `run` posts one
+  (`run <id>`); a `discover` posts one for the instance info (`discover <id> info`) and one per
+  dataset page (`discover <id> <dataset> p<n>`); `probe --capabilities` posts its compile test
+  (`probe <id> capabilities`). The id is the local history id, so each row of the instance's
+  `sys_script_execution_history` can be tied to the local history entry of its run, discover or
+  probe. Reason and ticket appear only when given; they are flattened to one line of at most
+  120 characters with `*/` broken up, and the trailer never holds the local user name or the
+  host. `--reason` and `--ticket` are kept, sanitised, in history. A static test checks that
+  every call that posts a script passes the trailer. Requests carry the User-Agent
+  `ai-4-snow/<version> (node/<version>; <platform>)`.
 - **Clone detection** (B-312). Every run reads `instance_name`, `instance_id` and the build tag
   (property reads, no database query; the property names are provisional until B-219). When the
   instance has knowledge and its identity changed since `discover` (a clone, zBoot or reset),
@@ -234,9 +240,10 @@ protected profile (R-24):
 - Give each person their own account with only the role that `glide.script_processor.admin`
   names; avoid shared admin accounts. Restrict it with IP address access control where you can.
 - Monitor `sys_script_execution_history` and the login records of these accounts. Requests
-  carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`, and each script ends
-  with the `// ai-4-snow <version> run <id> reason: … ticket: …` trailer; ask the operator for
-  the matching local history entry.
+  carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`, and every script it
+  posts ends with the `// ai-4-snow <version> <run|discover|probe> <id> … reason: … ticket: …`
+  trailer; a `discover` posts one script per dataset page, all with the same id. Ask the
+  operator for the matching local history entry.
 - Treat a development instance with a copy of production data as production: mark its profile
   protected.
 

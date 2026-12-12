@@ -31,3 +31,4 @@ return {
   domainSeparated: ds,
   sessionDomain: domain
 };
+// ai-4-snow <version> discover <id> info

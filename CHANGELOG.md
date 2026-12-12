@@ -235,6 +235,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - Instance hosts and profile names are validated (B-012).
 - Installs never run package scripts (`.npmrc`), and CI actions are pinned to commit SHAs
   (B-101).
+- Every script the CLI posts now carries the attribution trailer, not only a `run`: each
+  `discover` page (`// ai-4-snow <version> discover <id> <dataset> p<n> reason: … ticket: …`),
+  the discover's instance info script (`… discover <id> info …`) and the `probe --capabilities`
+  compile test (`… probe <id> capabilities …`), each with its command's local history id. README
+  and SECURITY.md already promised this; a static test now checks that every call that posts a
+  script passes a trailer (B-257).
 
 ## [0.1.0] - 2026-12-12
 

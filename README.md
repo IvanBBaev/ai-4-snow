@@ -222,8 +222,8 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--es es5\|es2021` | Target ES level of the analysis (`run`, `check`); `es2021` in the global scope is refused (exit 64) unless `probe --capabilities` proved it on this instance |
 | `--max-result <KB>` | A result whose JSON is longer stays on the instance (default 1024); see [Large results](#large-results-and-compile-errors) |
 | `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)) |
-| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the script trailer) |
-| `--ticket <id>` | The change or incident the run belongs to (optional; kept in history and in the script trailer) |
+| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the trailer of every script the command posts) |
+| `--ticket <id>` | The change or incident the run or discover belongs to (optional, `run` and `discover` only; kept in history and in the trailer of every script the command posts) |
 | `--no-rollback` | With `--write`: do not record the run for rollback |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
@@ -436,7 +436,7 @@ fields, new commands) keep `v`. Removing or renaming a field, changing its type,
 changing the meaning of an exit code bumps `v`; the old version then stays available for
 one minor release.
 
-Every `run` and `discover` is recorded in `<data>/history/<instance>.jsonl` (file 0600,
+Every `run`, `discover` and `probe --capabilities` is recorded in `<data>/history/<instance>.jsonl` (file 0600,
 folder 0700): a `started` line before anything is sent (script, its sha256, flags, host,
 user, CLI version; never credentials) and a `finished` line with the outcome and `ran`. A run
 with no `finished` line (the CLI was killed) reads back as `ran: "unknown"`; a refusal on a
@@ -448,11 +448,16 @@ not a tamper-evident audit log. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
 person at a terminal. The instance also records each run in `sys_script_execution_history`.
 
-Each posted script ends with one attribution comment after the script (line numbers are
-unchanged): `// ai-4-snow <version> run <historyId> reason: <reason> ticket: <ticket>`. The
-`run` id is the local history id, so an instance admin can tie a
-`sys_script_execution_history` row to the local record. The reason is flattened to one line of
-at most 120 characters with `*/` broken up; the trailer never holds the machine user name or the
+Every script the CLI posts ends with one attribution comment after the script, so its line
+numbers are unchanged:
+`// ai-4-snow <version> <command> <id> [<what>] reason: <reason> ticket: <ticket>`, with reason
+and ticket only when given. `<id>` is the local history id of the `run`, `discover` or `probe`,
+so an instance admin can tie each `sys_script_execution_history` row to the local record.
+`<what>` names the script within its command: a `discover` posts its instance info script
+(`info`) and one script per dataset page (`<dataset> p<n>`, e.g. `fields p3`), all with the
+discover's id, reason and ticket; `probe --capabilities` posts one compile test
+(`capabilities`); a `run` has none. The reason and ticket are flattened to one line of at most
+120 characters with `*/` broken up; the trailer never holds the machine user name or the
 host. Requests carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`.
 `--allow-protected` without `--reason` exits 64 on `run`, `probe` and `discover`, before any
 request.
@@ -794,9 +799,10 @@ Options: `npm run bench -- --seed 1 --scale 1 --runs 5 --keep`. The budgets of
 numbers; timings depend on the machine, so the exit code stays 0.
 
 Static guards: every generated server-side script (the wrapper, the discovery scripts) must
-parse as ES5 and match its golden file in `test/golden/`; discovery may query only the
-allow-listed metadata tables; a credential canary checks that the password never reaches
-stdout, stderr, history or knowledge on any failure path.
+parse as ES5 and match its golden file in `test/golden/`, attribution trailer included; every
+call that posts a script must pass that trailer (a type-checked test of the sources); discovery
+may query only the allow-listed metadata tables; a credential canary checks that the password
+never reaches stdout, stderr, history or knowledge on any failure path.
 
 CI (`.github/workflows/ci.yml`) runs `npm ci --ignore-scripts`, `npm run check` and
 `npm audit signatures` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x.

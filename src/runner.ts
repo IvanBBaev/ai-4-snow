@@ -100,8 +100,8 @@ export interface ExecOptions {
   rollback?: boolean;
   /** Post the script as written, without the result/error wrapper. */
   raw?: boolean;
-  /** The attribution comment appended after the script (B-215). */
-  trailer?: string;
+  /** The attribution comment appended after the script (B-215): every posted script has one (B-257). */
+  trailer: string;
   /** Reach the script as `A4S.params` (`--file name=path`, B-614). */
   params?: Record<string, unknown>;
   /** The wrapper's result cap and schema assertion (B-613). */
@@ -189,7 +189,7 @@ export interface ProbeResult extends FailureDetail {
 }
 
 export interface ScriptExecutor {
-  exec(script: string, options?: ExecOptions): Promise<ExecResult>;
+  exec(script: string, options: ExecOptions): Promise<ExecResult>;
   /** Names of the controls on the Scripts - Background form. */
   readonly formFields: string[];
 }
@@ -358,7 +358,7 @@ export async function withExecutor<T>(
     }
     if (options.home) clearAuthFailure(options.home, profile.name);
     const executor: ScriptExecutor = {
-      exec: (script, execOptions = {}) => postScript(session, tracker, form.csrfToken, script, execOptions),
+      exec: (script, execOptions) => postScript(session, tracker, form.csrfToken, script, execOptions),
       formFields: form.fields.filter((name) => name !== "sysparm_ck"),
     };
     return { ok: true, value: await work(executor) };
@@ -408,7 +408,7 @@ export function describeFailure(
     : { failure: "transport", ran: "no", phase, message: `${detail} during ${phase}; ${consequence}`, ...cause };
 }
 
-export async function runScript(profile: InstanceProfile, script: string, options: RunOptions = {}): Promise<RunResult> {
+export async function runScript(profile: InstanceProfile, script: string, options: RunOptions): Promise<RunResult> {
   const started = Date.now();
   const outcome = await withExecutor(profile, options, (executor) => executor.exec(script, options));
   const body: ExecResult = outcome.ok
@@ -426,17 +426,19 @@ export async function runScript(profile: InstanceProfile, script: string, option
   return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 
+/** The one script `probe` may post (the capability probe, B-613), with its attribution trailer (B-257). */
+export type ProbeScript = { script?: undefined; trailer?: undefined } | { script: string; trailer: string };
+
 /**
  * Signs in and renders the form; runs nothing. Lists the form's field names. With `script`
  * (the capability probe, B-613) it also posts that one script in the same session and hands
  * its answer back as `exec`; the caller judges it.
  */
-export async function probe(profile: InstanceProfile, options: SessionOptions & { script?: string } = {}): Promise<ProbeResult & { exec?: ExecResult }> {
+export async function probe(profile: InstanceProfile, options: SessionOptions & ProbeScript = {}): Promise<ProbeResult & { exec?: ExecResult }> {
   const started = Date.now();
-  const { script } = options;
   const outcome = await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => ({
     formFields: executor.formFields,
-    exec: script === undefined ? undefined : await executor.exec(script),
+    exec: options.script === undefined ? undefined : await executor.exec(options.script, { trailer: options.trailer }),
   }));
   const body = outcome.ok
     ? {

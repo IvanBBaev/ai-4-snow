@@ -34,3 +34,4 @@ while (gr.next()) {
   if (!first) first = last;
 }
 return { rows: rows, first: first, last: last, count: count, updated: updated };
+// ai-4-snow <version> discover <id> fields p1

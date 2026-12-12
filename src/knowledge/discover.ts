@@ -9,6 +9,7 @@
 import type { InstanceProfile } from "../config.js";
 import { acquireLock, LockBusyError, type Lock, type LockOptions } from "../lock.js";
 import type { NetworkCause } from "../net-errors.js";
+import { freshAttribution, type Attribution } from "../protocol.js";
 import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type ScriptExecutor, type SessionOutcome } from "../runner.js";
 import type { FetchLike } from "../session.js";
 import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec } from "./extract.js";
@@ -99,6 +100,11 @@ export interface DiscoverOptions {
   maxAgeDays?: number;
   /** Opens the signed-in session (default withExecutor); tests hand in a fake executor. */
   session?: <T>(work: (executor: ScriptExecutor) => Promise<T>) => Promise<SessionOutcome<T>>;
+  /**
+   * The trailer every posted script carries (B-257): the discover's history id, reason and
+   * ticket; an id of its own when omitted.
+   */
+  attribution?: Attribution;
 }
 
 export async function discover(profile: InstanceProfile, options: DiscoverOptions = {}): Promise<DiscoverResult> {
@@ -129,6 +135,7 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
 
 async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions): Promise<DiscoverResult> {
   const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume, incremental } = options;
+  const attribution = options.attribution ?? freshAttribution("discover");
   const started = Date.now();
   const root = knowledgeDir(profile.name, home);
   const host = new URL(profile.baseUrl).host;
@@ -147,7 +154,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const open = options.session ?? (<T>(work: (executor: ScriptExecutor) => Promise<T>) => withExecutor(profile, session, work));
   const outcome = await open(async (executor) => {
     try {
-      const info = await instanceInfo(executor);
+      const info = await instanceInfo(executor, attribution);
       // A domain-separated instance reads every domain and the domain columns (B-611).
       const specs = datasetsFor(info, datasets);
       let refresh: RefreshResult = { mode: "full" };
@@ -173,7 +180,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
       let staging = opened.staging;
       let resumedAt = opened.resumed;
-      let warnings = await extractInto(executor, staging, progress, read);
+      let warnings = await extractInto(executor, staging, attribution, progress, read);
       if (plan) {
         const merged = mergeIncremental(staging, read, plan);
         if ("reason" in merged) {
@@ -183,7 +190,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           resumedAt = undefined;
           read = specs;
           staging = Staging.open(root, { host, info, datasets: read }).staging;
-          warnings = await extractInto(executor, staging, progress, read);
+          warnings = await extractInto(executor, staging, attribution, progress, read);
         } else refresh = { mode: "incremental", base: plan.base.id, changed: merged.changed };
       }
       return { info, staging, read, plan, refresh, resumedAt, warnings };

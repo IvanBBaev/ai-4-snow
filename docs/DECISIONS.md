@@ -359,7 +359,8 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-212; SAN-11, SAN-12, reviews/07 §7.2, §8.2.
 
 ### B-215 — Attribution trailer and User-Agent
-- **Status:** in effect; what else the trailer may carry is pending OD-04
+- **Status:** in effect; what else the trailer may carry is pending OD-04; extended to every
+  posted script by B-257
 - **Decision:** every posted script ends with one comment line after the script:
   `// ai-4-snow <version> run <historyId> reason: <reason> ticket: <ticket>`. Reason and ticket
   are flattened to one line of at most 120 characters with `*/` broken up. The trailer carries
@@ -369,6 +370,32 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Reason:** links a `sys_script_execution_history` row to the local history without leaking
   local identity; appended at the end so line numbers stay.
 - **Source:** B-215; PRD-07, PRD-23, SEC-R-06, ARCH-15, R-26.
+
+### B-257 — Every posted script carries the attribution trailer
+- **Status:** in effect; `--ticket` on `probe` is pending OD-11 (B-227)
+- **Decision:**
+  - One trailer for every script the CLI posts, on its own line after the script (B-215):
+    `// ai-4-snow <version> <command> <id> [<detail>…] reason: <reason> ticket: <ticket>`, with
+    reason and ticket only when given. `<command>` is `run`, `discover` or `probe`; `<id>` is
+    that command's local history id (with `--no-history`, an id no history line holds).
+    `<detail>` names the script: `info` for a discover's instance info script, `<dataset> p<n>`
+    for a discover page (counted per dataset from 1; `--resume` continues the count; an
+    incremental refresh that falls back to a full read starts again at 1) and `capabilities`
+    for `probe --capabilities`; a run has none. Every part, not only reason and ticket, is
+    flattened by the B-215 rule. A discover's `--reason` and `--ticket` go on every page;
+    `probe` takes `--reason` but no `--ticket`.
+  - `ExecOptions.trailer` is a required string, and `postScript` is the only POST of Scripts -
+    Background. A type-checked static test (`test/cli/attribution.test.js`) fails when a call
+    of `ScriptExecutor.exec` or `postScript` passes no trailer, an optional one or a fixed
+    string. Later scripts (the OD-20 freshness check, `discover --check|--table|--code`,
+    `run --builtin`) carry this trailer with their own command and detail.
+  - The golden files show the trailer with the placeholders `<version>` and `<id>`, so a
+    version bump changes none of them; the CLI tests check the real values.
+- **Reason:** `discover` and `probe --capabilities` posted scripts without the trailer while
+  README and SECURITY.md told instance owners that every posted script carries it; OD-11's
+  ticket for `discover` and OD-20's attributed freshness check need that carrier on the
+  instance.
+- **Source:** B-257; I2-GRC-05, I2-OPS-07, I2-OPS-09, I1-OPS-01, B-215, OD-11, OD-20.
 
 ### B-216 — Secret redaction scope
 - **Status:** accepted (lead); the protected-instance rows are pending OD-11

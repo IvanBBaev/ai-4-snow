@@ -2,4 +2,5 @@
 gr.setLimit(1);
 gr.query();
 return gr.next() ? gr.getValue('number') : null;
+// ai-4-snow <version> run <id>
 })(); if (typeof __ai4snowResult !== 'undefined') { __a4s.emit('R', __ai4snowResult); } } catch (e) { __a4s.emit('E', __a4s.err(e)); } try { __a4s.emit('M', __a4s.meta()); } catch (e) {} })();

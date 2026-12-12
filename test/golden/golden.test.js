@@ -21,6 +21,18 @@ test("the wrapper and every discovery script match their golden file byte for by
   }
 });
 
+// B-257: every posted script ends with the attribution trailer, on its own line after the
+// script's last line (B-215); the golden files show it with placeholders for version and id.
+test("every golden script carries the attribution trailer right after its last line", () => {
+  for (const name of readdirSync(dir).filter(isGolden)) {
+    const lines = readFileSync(path.join(dir, name), "utf8").split("\n");
+    // A discovery script ends with it; the wrapper's epilogue closes the run's script after it.
+    const trailer = name === "wrapper-v2.js" ? lines.at(-3) : lines.at(-2);
+    assert.match(trailer, /^\/\/ ai-4-snow <version> (run <id>|discover <id> (info|[a-z_]+ p[12]))$/, name);
+    assert.equal(lines.filter((line) => line.includes("ai-4-snow")).length, 1, name);
+  }
+});
+
 // B-312 / R-11 / ARCH-20: the per-run meta marker reads properties and session state only. The
 // golden wrapper is the proof: its only record lookups are the B-217 capture names, the
 // sample body's own query aside, and no aggregate or dictionary read exists.

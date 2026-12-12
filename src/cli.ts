@@ -99,7 +99,7 @@ import { openSchema, type Schema } from "./knowledge/schema.js";
 import { redactRun, secretsAllowed } from "./redact.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
-import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, sanitiseReason, withTrailer, wrapScript, type WrapHooks } from "./protocol.js";
+import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, sanitiseReason, withTrailer, wrapScript, type Attribution, type WrapHooks } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
@@ -446,12 +446,13 @@ interface KnowledgeBuild extends FailureDetail {
 
 const identityOutput = ({ format: _format, ...identity }: InstanceIdentity): IdentityOutput => identity;
 
-async function buildKnowledge(ctx: Context, profile: InstanceProfile): Promise<KnowledgeBuild> {
+async function buildKnowledge(ctx: Context, profile: InstanceProfile, attribution: Attribution): Promise<KnowledgeBuild> {
   const { stderr } = ctx.io;
   ctx.progress(`building knowledge for "${profile.name}"…`);
   const result = await discover(profile, {
     progress: ctx.progress,
     fetchImpl: ctx.deps.fetchImpl,
+    attribution,
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...(ctx.values.resume ? { resume: true } : {}),
     ...(ctx.values.incremental ? { incremental: true, maxAgeDays: kbMaxAgeDays(ctx.deps.env) } : {}),
@@ -933,6 +934,11 @@ function startedLine(
   };
 }
 
+/** What the trailer of every script a command posts carries (B-215, B-257): its history id, --reason and --ticket. */
+function attributionOf(ctx: Context, command: HistoryCommand, id: string): Attribution {
+  return { version: packageVersion(), command, id, reason: ctx.values.reason, ticket: ctx.values.ticket };
+}
+
 /**
  * R-26: a confirmed run on a protected instance needs a reason, checked before anything is
  * read or sent. The message names only --reason (B-011: no text names the protected flag).
@@ -1122,6 +1128,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   if (!ctx.values["no-history"]) historyWrite(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT));
   const { exec, ...result } = await probe(profile, {
     script: ES_PROBE_SCRIPT,
+    trailer: attributionTrailer(attributionOf(ctx, "probe", id), "capabilities"),
     fetchImpl: ctx.deps.fetchImpl,
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...authBackoff(ctx),
@@ -1418,7 +1425,7 @@ const COMMANDS: readonly Command[] = [
       const id = newRunId();
       const started = Date.now();
       historyWrite(ctx, profile, () => startedLine(ctx, profile, "discover", id, flags));
-      const result = await buildKnowledge(ctx, profile);
+      const result = await buildKnowledge(ctx, profile, attributionOf(ctx, "discover", id));
       historyWrite(ctx, profile, () => ({
         v: 2,
         kind: "finished",
@@ -1811,7 +1818,7 @@ const COMMANDS: readonly Command[] = [
           dryRunOutput(profile, script, verdict, target, {
             ...options,
             hooks,
-            trailer: attributionTrailer(packageVersion(), "<run id>", values.reason, values.ticket),
+            trailer: attributionTrailer(attributionOf(ctx, "run", "<run id>")),
           }),
         );
         return EXIT.ok;
@@ -1839,7 +1846,7 @@ const COMMANDS: readonly Command[] = [
       const historyFile = values["no-history"]
         ? undefined
         : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
-      const trailer = attributionTrailer(packageVersion(), runId, values.reason, values.ticket);
+      const trailer = attributionTrailer(attributionOf(ctx, "run", runId));
       const result = await runScript(profile, script, {
         ...options,
         hooks,

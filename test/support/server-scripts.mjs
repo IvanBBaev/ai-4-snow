@@ -2,12 +2,18 @@
 // global scope's Rhino accepts (B-110). Shared by the ES5, golden and dataset
 // allow-list guards.
 import { parse } from "../../vendor/acorn/acorn.mjs";
-import { wrapScript } from "../../build/protocol.js";
-import { DATASETS, datasetsFor, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
+import { attributionTrailer, withTrailer, wrapScript } from "../../build/protocol.js";
+import { DATASETS, datasetsFor, infoTrailer, INSTANCE_SCRIPT, pageScript, pageTrailer } from "../../build/knowledge/extract.js";
 
 export const GOLDEN_NONCE = "00112233445566778899aabbccddeeff";
 /** The keyset cursor of the golden next-page scripts: the sys_id of the previous page's last row. */
 const NEXT_CURSOR = "0123456789abcdef0123456789abcdef";
+/**
+ * The attribution of the golden scripts (B-257): placeholders for the version and the history id, so
+ * a release or a new run changes no golden file. The CLI tests check the real values.
+ */
+const GOLDEN_ATTRIBUTION = { version: "<version>", command: "discover", id: "<id>" };
+const RUN_TRAILER = attributionTrailer({ ...GOLDEN_ATTRIBUTION, command: "run" });
 
 /** A small ES5 body that exercises the wrapper: a query, a branch, a return. */
 export const SAMPLE_BODY = ["var gr = new GlideRecord('incident');", "gr.setLimit(1);", "gr.query();", "return gr.next() ? gr.getValue('number') : null;"].join(
@@ -18,37 +24,39 @@ export const SAMPLE_BODY = ["var gr = new GlideRecord('incident');", "gr.setLimi
 const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "return 1; // done", "no return": "gs.print('x');" };
 
 /**
- * Unwrapped discovery scripts by name: the instance info and each dataset's first and next page,
- * then (as `page-<file>-ds`) the pages that differ on a domain-separated instance (B-611), and
- * (as `page-fields-since`) a first page of an incremental refresh (B-802).
+ * Unwrapped discovery scripts by name, each ending with the attribution trailer a discover adds
+ * (B-257): the instance info and each dataset's first and next page, then (as `page-<file>-ds`)
+ * the pages that differ on a domain-separated instance (B-611), and (as `page-fields-since`) a
+ * first page of an incremental refresh (B-802).
  */
 export function discoveryScripts(datasets = DATASETS) {
-  const scripts = { instance: INSTANCE_SCRIPT };
+  const page = (spec, cursor, number) => withTrailer(pageScript(spec, cursor), pageTrailer(GOLDEN_ATTRIBUTION, spec, number));
+  const scripts = { instance: withTrailer(INSTANCE_SCRIPT, infoTrailer(GOLDEN_ATTRIBUTION)) };
   for (const spec of datasets) {
-    scripts[`page-${spec.file}`] = pageScript(spec, "");
-    scripts[`page-${spec.file}-next`] = pageScript(spec, NEXT_CURSOR);
+    scripts[`page-${spec.file}`] = page(spec, "", 1);
+    scripts[`page-${spec.file}-next`] = page(spec, NEXT_CURSOR, 2);
   }
   for (const spec of datasetsFor({ domainSeparated: true }, datasets)) {
     if (datasets.includes(spec)) continue;
-    scripts[`page-${spec.file}-ds`] = pageScript(spec, "");
-    scripts[`page-${spec.file}-ds-next`] = pageScript(spec, NEXT_CURSOR);
+    scripts[`page-${spec.file}-ds`] = page(spec, "", 1);
+    scripts[`page-${spec.file}-ds-next`] = page(spec, NEXT_CURSOR, 2);
   }
   const fields = datasets.find((spec) => spec.file === "fields");
-  if (fields) scripts["page-fields-since"] = pageScript({ ...fields, since: "2026-12-01 10:00:00" }, "");
+  if (fields) scripts["page-fields-since"] = page({ ...fields, since: "2026-12-01 10:00:00" }, "", 1);
   return scripts;
 }
 
-/** Every generated script exactly as it is posted to sys.scripts.do (the runner wraps them). */
+/** Every generated script exactly as it is posted to sys.scripts.do (the runner wraps them; a run adds its trailer). */
 export function postedScripts() {
   const posted = {};
-  for (const [name, body] of Object.entries(WRAPPER_BODIES)) posted[`wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE);
+  for (const [name, body] of Object.entries(WRAPPER_BODIES)) posted[`wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER);
   for (const [name, body] of Object.entries(discoveryScripts())) posted[name] = wrapScript(body, GOLDEN_NONCE);
   return posted;
 }
 
-/** The committed golden files (test/golden/*.js) by file name: the wrapper and the discovery scripts. */
+/** The committed golden files (test/golden/*.js) by file name: the wrapper around a run and the discovery scripts. */
 export function goldenFiles() {
-  const files = { "wrapper-v2.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE)}\n` };
+  const files = { "wrapper-v2.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER)}\n` };
   for (const [name, body] of Object.entries(discoveryScripts())) files[`${name}.js`] = `${body}\n`;
   return files;
 }

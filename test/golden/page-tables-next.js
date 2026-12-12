@@ -16,3 +16,4 @@ while (gr.next()) {
   if (!first) first = last;
 }
 return { rows: rows, first: first, last: last };
+// ai-4-snow <version> discover <id> tables p2

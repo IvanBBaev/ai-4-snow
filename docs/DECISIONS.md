@@ -865,6 +865,95 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   (I2-DEL §3.2).
 - **Source:** B-118; OD-26, OD-27; I2-DEL-01, I2-DEL-14.
 
+### B-252 — History: shapes without key names, no stored values, a one-time scrub
+- **Status:** in effect; the rest of OD-19 P2 (values by data class, HMACs for the script and
+  `--file` hashes, a capped and untrusted-marked `history show`) is left to the OD-19 items
+- **Decision:**
+  - The history's shape (`historyShape`), on every profile, gives types two levels deep and no
+    key name: every object is a map, `{"<map>": "<types>", "size": n}` at the top and
+    `"map(n) of <types>"` (`"map(0)"` when empty) below; an array is
+    `"array(n) of <its first item's type>"`. Stdout is unchanged: a spill summary's
+    `resultShape` and `resultCapped.shape` keep the B-014 and B-613 shapes with their key names.
+  - The history stores no result value, and `AI4SNOW_HISTORY_RESULTS` is ignored. A finished
+    line's fingerprint is `hmac`, an HMAC-SHA256 of the result's JSON under a key per profile:
+    HMAC-SHA256 of `"ai-4-snow history v1\0" + profile name` under the install's secret
+    `<config>/history.key` (32 random bytes in hex, created with `wx` and mode 0600 by the first
+    run that returns a result, never printed). Without a usable secret (a read-only config folder,
+    a damaged file) the line has no `hmac`, never a plain hash. `scriptSha256` and the `--file`
+    hashes stay sha256 until the OD-19 item: they fingerprint the user's own input, and the
+    script is stored next to its hash.
+  - The agent recipes deny reads of the key file next to their `instances/**` denials (Claude
+    Code, both default config paths); the VS Code and Cursor recipes, which cannot deny reads,
+    say that the guide forbids reading it, and SKILL hard rule 6 does.
+  - The scrub is automatic, not a human `history scrub` command. Before every history read or
+    write (an append, `history list` or `show`, a purge), each `*.jsonl` of `<data>/history`
+    whose first line is not the marker is scrubbed under its own `<file>.lock` (`acquireLock`);
+    otherwise the check reads 256 bytes per file. That covers a file written before B-252 and
+    never again, one restored from a backup or copied in later, and one a failed full purge left
+    (the purge's own sweep skips the file it deletes). The old layout's history folder, which
+    this version never writes, is swept the same way until one sweep of it completes, recorded by
+    `<data>/history/.legacy-scrubbed`. A file that fails gives a warning (stderr, and the run's
+    `warnings`) and is tried again next time.
+  - One file's scrub: old lines are told apart by content (a B-211 result always has a plain
+    `sha256`, and `value` with the switch; a 0.1 line, `{at, options, script, result}`, has no
+    `v`). An old result loses `value` and `sha256`, and its shape becomes a map (recomputed from a
+    stored value, else rewritten from the old shape; an old nested key list becomes `"map"`,
+    since it gives neither the types nor a reliable count). A 0.1 line keeps its script, options
+    and the outcome fields of its run result (`ok`, `instance`, `failure`, `ran`, `cancel`,
+    `message`, `scope`, `historyId`, `durationMs`) plus `returned`, `shape` and `bytes`; its
+    value, logs, error and platform text go. Lines this version wrote, started, blocked and
+    unknown-version lines keep their exact text. A line that is not JSON (an append cut short by a
+    full disk or a power loss, perhaps with the next line glued on) becomes, when its start is a
+    finished or 0.1 line, the same placeholder as an oversized line (below) with
+    `result: {"unreadable": <bytes>}`; any other such line keeps its text. The file then starts
+    with `{"v":2,"kind":"scrubbed","at":…,"scrub":1}`, which readers skip.
+  - Size and crashes: files are read in 64 KiB chunks, never whole. A line over 64 MiB is never
+    built as a string: a finished or 0.1 line, the only kinds that can hold a whole result,
+    becomes the members its first 64 KiB hold completely (id, time and outcome; a 0.1 line's
+    time, options and script) with `result: {"oversized": <bytes>}`; any other line is copied
+    byte for byte. A rewrite goes to a temporary file that is fsynced before the rename, and the
+    folder is fsynced on POSIX. `history purge` without `--before` counts the entries from the
+    raw bytes and deletes the file (retried on Windows while another process holds it); with
+    `--before` it streams like the scrub.
+  - Concurrency: an append reads its file's first 256 bytes. While the marker is missing it
+    takes the lock first (waiting up to 10 s, then the line is not written and the run warns), so
+    no append can land in the file a rename replaces; once the marker is there it appends without
+    the lock, as before. `readHistory` scrubs every old line in memory, so `history show` prints
+    no old value or key even for a file the sweep could not rewrite.
+- **Reason:**
+  - No key names: any key in a stored shape can be picked by the data (a count per user name;
+    which of the candidates a script names are admins), and the keys a script chooses itself are
+    in the script its `started` line stores, so the shape loses nothing. The lead review's rule
+    of keeping the keys that are words of the script was withdrawn after the independent review
+    showed such a pick leaking through it.
+  - Stdout unchanged: the item protects what is stored (I2-GRC-01). The same response already
+    carries the values (in `preview`, or in a narrower run), so dropping key names there would
+    protect nothing and cost the agent its guide to the data.
+  - A key per profile, so that fingerprints do not link instances (GRC iteration 2, OD-19).
+  - Automatic, because the protection must not wait for a person: OD-15 already keeps every
+    entry without an end date, and a human command (R-02, terminal only) would leave the files of
+    anyone who never runs it unchanged. A sweep of every file at every history command, not only
+    of the next written one or once: a file nobody writes again (an instance no longer used, the
+    old layout's folder, which `migrate` skips once `<data>/history` exists), a restored one or
+    one a failed purge left would otherwise keep its values. OD-19 makes
+    every existing profile `confidential` (types and HMAC only) and deletes kept values when a
+    class rises; the scrub removes no entry, so OD-15's "every entry" holds.
+  - Streaming and fsync: a file kept with `AI4SNOW_HISTORY_RESULTS=full` can pass the 512 MiB
+    string limit of a whole-file read, which would make every append and every purge fail; a
+    rename that is not flushed can leave an empty or partial journal after a power loss.
+  - A marker line rather than a side file, so the scrub state travels with the content: a file
+    restored from a backup is scrubbed again. The plain result hashes of old lines are dropped: a
+    sha256 of a short value (a count, a name) confirms a guess, and no value is left to compute
+    an HMAC from.
+  - Residuals: lines that an older ai-4-snow appends after the marker keep the old form on disk
+    (readers scrub them); a `history purge --before` at the same moment as a run can still lose
+    that run's line, as before (appends to a scrubbed file take no lock); while a file cannot be
+    scrubbed, every history command warns again; a broken line whose start is a started line or
+    no history line keeps its text, a line glued onto it included; a file copied into the old
+    layout's folder after its sweep is not swept (ai-4-snow no longer reads that folder).
+- **Source:** B-252; I2-GRC-01, I2-SEC-04 (part), OD-19 P2, OD-15, I1-SEC-11; the lead and the
+  independent review of B-252.
+
 ---
 
 ## Owner decisions

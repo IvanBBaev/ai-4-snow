@@ -256,6 +256,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   compile test (`… probe <id> capabilities …`), each with its command's local history id. README
   and SECURITY.md already promised this; a static test now checks that every call that posts a
   script passes a trailer (B-257).
+- The history keeps no result values on any profile (`AI4SNOW_HISTORY_RESULTS` is ignored), and
+  its result shapes carry no key names: every object is a map with its value types and size
+  (`{"<map>":"number","size":120}`), since any key can be picked by the data. The result
+  fingerprint is an HMAC under a key per profile, derived from the install's secret
+  `<config>/history.key` (0600), instead of a plain sha256; the agent recipes deny reads of that
+  file where the harness can. History from before is scrubbed by the next history read or write,
+  which checks every file of the history folder each time and the old layout's until it is done,
+  every entry kept (a line cut short by a crash keeps only its id, time and outcome), and
+  `history show` never prints an old value. History files are streamed in chunks and rewritten
+  through a flushed temporary file, and `history purge` without `--before` deletes a file of any
+  size (B-252).
 
 ## [0.1.0] - 2026-12-12
 

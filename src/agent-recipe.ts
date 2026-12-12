@@ -42,7 +42,7 @@ const DENY = ["add", "use"];
  */
 const WRITE_FLAGS = ["write", "force", "allow"];
 
-/** Default folders of the profiles and the history (paths.ts) as home-relative paths. */
+/** Default folders of the profiles, the history key and the history (paths.ts) as home-relative paths. */
 const SECRET_DIRS = {
   posixConfig: "~/.config/ai-4-snow",
   posixHistory: "~/.local/share/ai-4-snow/history",
@@ -71,9 +71,11 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       deny: [
         ...rules(DENY.map((command) => `ai-4-snow ${command}*`)),
         `Read(${SECRET_DIRS.posixConfig}/instances/**)`,
+        `Read(${SECRET_DIRS.posixConfig}/history.key)`,
         `Edit(${SECRET_DIRS.posixConfig}/**)`,
         `Read(${SECRET_DIRS.posixHistory}/**)`,
         `Read(${SECRET_DIRS.winConfig}/instances/**)`,
+        `Read(${SECRET_DIRS.winConfig}/history.key)`,
         `Edit(${SECRET_DIRS.winConfig}/**)`,
         `Read(${SECRET_DIRS.winHistory}/**)`,
       ],
@@ -113,7 +115,7 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     limits: [
       ...COMMON_LIMITS,
       "Rules apply to each sub-command of a command line; the write-flag rule checks the whole line, so check with a write flag asks.",
-      "VS Code cannot deny reads of single folders to the agent: the guide forbids reading the profiles and the history, and nothing enforces it.",
+      "VS Code cannot deny reads of single folders to the agent: the guide forbids reading the profiles, the history and the history key, and nothing enforces it.",
       "The terminal is a pty: always pass a script file to run, never stdin.",
       "Never turn on chat.tools.global.autoApprove: it approves run as well.",
     ],
@@ -199,7 +201,7 @@ function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       ...COMMON_LIMITS,
       "terminalAllowlist in this file replaces the allowlist in the settings UI: copy your other entries into it.",
       "The allowlist matches prefixes and cannot exclude a flag, so check is not auto-approved and run is never allowed. The autoRun instructions only steer the Auto-review classifier; they are not enforcement.",
-      "Cursor cannot deny reads of single folders to the agent: the guide forbids reading the profiles and the history, and nothing enforces it.",
+      "Cursor cannot deny reads of single folders to the agent: the guide forbids reading the profiles, the history and the history key, and nothing enforces it.",
     ],
   };
 }

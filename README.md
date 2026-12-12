@@ -80,7 +80,7 @@ SN_PROTECTED=false
 
 ### Where files live
 
-| | Config (profiles, default) | Data (knowledge, history, spill files, auth backoff) |
+| | Config (profiles, default, history key) | Data (knowledge, history, spill files, auth backoff) |
 |---|---|---|
 | macOS, Linux | `$XDG_CONFIG_HOME/ai-4-snow` or `~/.config/ai-4-snow` | `$XDG_DATA_HOME/ai-4-snow` or `~/.local/share/ai-4-snow` |
 | Windows | `%LOCALAPPDATA%\ai-4-snow\config` | `%LOCALAPPDATA%\ai-4-snow\data` |
@@ -345,16 +345,15 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
 
 ## Secret redaction
 
-Every `run` redacts secrets before anything is printed or saved: stdout, the `--out` file or
-spill file, and history (with `AI4SNOW_HISTORY_RESULTS=full`). A value becomes
+Every `run` redacts secrets before anything is printed or saved: stdout and the `--out` file or
+spill file (the history keeps no result values). A value becomes
 `"[REDACTED:secret]"` when its key names a secret (`password`, `token`, `api_key`,
 `clientSecret`, … as the last part of the name; `password_needs_reset` is kept) or when it
 looks like a credential (a PEM private key, `Bearer …`, `Basic …`, a JWT), also inside longer
 strings; in `logs`, `password=…` and `token: …` pairs are redacted too. The output then carries
 `redactions: n`. Redaction never changes the exit code. Only `--allow DATA-SECRET-FIELD` turns it
-off, for that run's stdout and spill file; history stays redacted, and on a protected instance
-nothing turns it off. It is an accident guard, not a boundary: a script can still encode a
-secret past it.
+off, for that run's stdout and spill file; on a protected instance nothing turns it off. It is an
+accident guard, not a boundary: a script can still encode a secret past it.
 
 ## Network: proxy, certificates
 
@@ -448,9 +447,26 @@ Every `run`, `discover` and `probe --capabilities` is recorded in `<data>/histor
 folder 0700): a `started` line before anything is sent (script, its sha256, flags, host,
 user, CLI version; never credentials) and a `finished` line with the outcome and `ran`. A run
 with no `finished` line (the CLI was killed) reads back as `ran: "unknown"`; a refusal on a
-protected instance is a `blocked` line. Result values are not kept: only their shape, size and
-sha256, unless `AI4SNOW_HISTORY_RESULTS=full` (never for protected instances; the values kept
-are redacted, see [Secret redaction](#secret-redaction)). The history is a journal: it keeps
+protected instance is a `blocked` line. Result values are never kept, on any profile, and
+`AI4SNOW_HISTORY_RESULTS` is ignored. A `finished` line holds the result's shape, its size and
+`hmac`. The shape gives types, two levels deep, and never a key name: every object is a map,
+`{"<map>":"number","size":120}` (below the top level `"map(120) of number"`), and an array gives
+its length and its first item's type (`"array(500) of object"`). Any key can be picked by the
+data (a count per user name, the candidates a script found to be admins), and the keys a script
+writes itself are in the script the `started` line keeps. `hmac` is an HMAC-SHA256 of the
+result's JSON under a key derived per profile from the install's secret `<config>/history.key`
+(random, written by the first run that returns a result, mode 0600, never printed), so the same
+result on two instances gets unrelated fingerprints; without the secret the line has no `hmac`,
+and deleting it only makes earlier fingerprints incomparable. History written before B-252 is
+scrubbed by the next history read or write, which checks every file of the history folder (one
+restored from a backup later too) and, until it is done, of the old layout's (`history` in
+`~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result
+hashes, its shapes become maps, a line cut short by a crash that could hold a result keeps only
+its id, time and outcome, every entry stays, and the file then starts with a
+`{"kind":"scrubbed"}` line (a file that cannot be scrubbed yet gives a warning and is tried
+again next time); `history show` never prints an old value either. Files are read in chunks and
+rewritten through a flushed temporary file, so neither their size nor a crash costs an entry.
+The history is a journal: it keeps
 every entry until a person changes or purges it, with no expiry by age or size (OD-15), and it is
 not a tamper-evident audit log. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a

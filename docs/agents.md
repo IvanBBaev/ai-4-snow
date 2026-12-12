@@ -51,7 +51,7 @@ everything that reaches an instance, changes local setup or carries a write flag
 | `history`, `migrate`, `agent` | ask | They read the audit trail or change local files. |
 | `add`, `use` | deny | Instance profiles are set up by a person in their own terminal. |
 | any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
-| reads of the `instances/` and `history/` folders, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03). |
+| reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
 | `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command | ask (no rule matches) | Invoke exactly as `ai-4-snow <command>`. |
 
 **`run` is never auto-approved.** The analyzer is an accident guard, not a security boundary
@@ -126,9 +126,11 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "PowerShell(ai-4-snow add*)",
       "PowerShell(ai-4-snow use*)",
       "Read(~/.config/ai-4-snow/instances/**)",
+      "Read(~/.config/ai-4-snow/history.key)",
       "Edit(~/.config/ai-4-snow/**)",
       "Read(~/.local/share/ai-4-snow/history/**)",
       "Read(~/AppData/Local/ai-4-snow/config/instances/**)",
+      "Read(~/AppData/Local/ai-4-snow/config/history.key)",
       "Edit(~/AppData/Local/ai-4-snow/config/**)",
       "Read(~/AppData/Local/ai-4-snow/data/history/**)"
     ]
@@ -171,7 +173,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   - Rules apply to each sub-command of a command line; the write-flag rule has
     `matchCommandLine`, so it checks the whole line and `check` with a write flag asks.
   - VS Code cannot deny the agent reads of single folders: the guide forbids reading the
-    profiles and the history, and nothing enforces it.
+    profiles, the history and the history key, and nothing enforces it.
   - The terminal is a pty: always pass a script file to `run`, never stdin.
   - On Windows the default shell is PowerShell; if execution policy blocks the npm `.ps1` shim,
     the agent calls `ai-4-snow.cmd`, which the recipe also matches.
@@ -263,7 +265,7 @@ prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", jus
     and `run` is never allowed. The `autoRun` instructions only steer the Auto-review
     classifier; they are not enforcement.
   - Cursor cannot deny the agent reads of single folders: the guide forbids reading the
-    profiles and the history, and nothing enforces it.
+    profiles, the history and the history key, and nothing enforces it.
   - Forum reports mention lost output in the agent terminal on Windows PowerShell 5.1.
 
 ## Gemini CLI — `ai-4-snow agent recipe gemini-cli`

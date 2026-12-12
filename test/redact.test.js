@@ -83,8 +83,8 @@ test("redactRun keeps a missing result missing; secrets are allowed only off pro
 // ---------------------------------------------------------------------------------------
 // CLI: stdout, spill files and history
 
-function setup(extra = {}) {
-  const env = testEnv({ AI4SNOW_HISTORY_RESULTS: "full", ...extra });
+function setup() {
+  const env = testEnv();
   writeInstance(env, "dev");
   writeInstance(env, "prod", { protected: true });
   const dir = tempDir("ai4snow-redact-");
@@ -97,7 +97,7 @@ const SECRET_RESULT = { password: PASSWORD, token: JWT, number: "INC0001" };
 const answers = (post = scriptResult(SECRET_RESULT, [`password=${PASSWORD}`])) => fakeFetch(scriptsBackground(post)).fetchImpl;
 const history = (env, name = "dev") => readFileSync(historyFile(name, dataDir(env)), "utf8");
 
-test("a result with {password, token} is redacted on stdout and in history, and the run still exits 0", async () => {
+test("a result with {password, token} is redacted on stdout, kept out of history, and the run still exits 0", async () => {
   const { env, script } = setup();
   const { exit, json, stdout } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers() });
   assert.equal(exit, 0);
@@ -108,7 +108,7 @@ test("a result with {password, token} is redacted on stdout and in history, and 
   assert.ok(!stdout.includes(PASSWORD) && !stdout.includes(JWT));
   const text = history(env);
   assert.ok(!text.includes(PASSWORD) && !text.includes(JWT));
-  assert.ok(text.includes("INC0001"), "history keeps the redacted value");
+  assert.ok(!text.includes("INC0001"), "history keeps no result values (B-252)");
 });
 
 test("--out and the truncated spill hold the redacted document", async () => {

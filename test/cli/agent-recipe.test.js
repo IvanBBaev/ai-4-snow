@@ -176,6 +176,28 @@ test("docs/agents.md carries every recipe snippet verbatim and its status", asyn
   assert.doesNotMatch(doc, /allow-protected/);
 });
 
+test("recipes that deny reads of the profiles deny reads of the history key too; the others say the guide forbids it (B-252)", async () => {
+  const enforced = [];
+  const told = [];
+  for (const agent of AGENTS) {
+    const { json } = await runCli(["agent", "recipe", agent]);
+    const reads = json.snippet?.match(/Read\([^)]*\)/g) ?? [];
+    if (reads.length) {
+      for (const config of ["~/.config/ai-4-snow", "~/AppData/Local/ai-4-snow/config"]) {
+        assert.ok(reads.includes(`Read(${config}/instances/**)`) && reads.includes(`Read(${config}/history.key)`), `${agent}: ${config}`);
+      }
+      enforced.push(agent);
+    } else if (json.limits.some((line) => /cannot deny reads/.test(line))) {
+      assert.ok(
+        json.limits.some((line) => /cannot deny reads.*the history key/.test(line)),
+        agent,
+      );
+      told.push(agent);
+    }
+  }
+  assert.deepEqual([enforced, told], [["claude-code"], ["copilot-vscode", "cursor"]]);
+});
+
 test("agent recipe refuses a missing or unknown agent and the install options", async () => {
   for (const argv of [
     ["agent", "recipe"],

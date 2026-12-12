@@ -1,16 +1,39 @@
-// Local audit trail, one JSON line per event in <data>/history/<instance>.jsonl (0600, folder
+// Local journal of runs, one JSON line per event in <data>/history/<instance>.jsonl (0600, folder
 // 0700). Write-ahead: a `started` line before anything is sent, a `finished` line after; a
 // started run without a finished line reads as ran "unknown" (the CLI died in between).
-// Refusals are `blocked` lines. Result values are not kept unless AI4SNOW_HISTORY_RESULTS=full
-// (never for protected instances): only their shape, size and hash (R-12). Credentials are
-// never written. The history is a journal that keeps every entry until a person changes or
-// purges it (`history purge`): nothing expires by age or size (OD-15).
+// Refusals are `blocked` lines. Result values are never kept (B-252): only the result's shape by
+// type (every object a map, without its key names), its size and an HMAC under a key per
+// profile. Credentials are never written. The history is a journal that keeps every entry until
+// a person changes or purges it (`history purge`): nothing expires by age or size (OD-15).
+//
+// Lines written before B-252 are scrubbed: every history read or write first sweeps the files of
+// the history folder (and of the old layout's, until one sweep of it completes) and rewrites
+// each one not scrubbed yet under its own lock, without result values, plain result hashes and
+// key names, every entry otherwise kept, behind a `scrubbed` marker line. Files are streamed in
+// chunks, never read whole; a rewrite is flushed to disk before it replaces the file. Readers
+// scrub every old line they return.
 
-import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  fchmodSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import path from "node:path";
-import { dataHome, type Env } from "./config.js";
-import { resultShape } from "./output.js";
+import { dataHome } from "./config.js";
+import { acquireLock, LockBusyError, retryFs, type Lock } from "./lock.js";
 
 export const HISTORY_VERSION = 2;
 
@@ -42,13 +65,14 @@ export interface Outcome {
   message?: string;
 }
 
+/** What a finished line keeps of a result: never its value (B-252). */
 export interface ResultRecord {
   returned: boolean;
+  /** historyShape: types only; every object is a map, without its key names. */
   shape?: unknown;
   bytes?: number;
-  sha256?: string;
-  /** Only with AI4SNOW_HISTORY_RESULTS=full on an unprotected instance. */
-  value?: unknown;
+  /** HMAC-SHA256 of the result's JSON under the profile's history key; absent without a key. */
+  hmac?: string;
 }
 
 export interface FinishedEntry {
@@ -88,6 +112,14 @@ export interface BlockedEntry {
 
 export type HistoryLine = StartedEntry | FinishedEntry | BlockedEntry;
 
+/** The first line of a file this version wrote: its older lines are scrubbed (B-252). Readers skip it. */
+export interface ScrubbedMarker {
+  v: 2;
+  kind: "scrubbed";
+  at: string;
+  scrub: number;
+}
+
 /** One run as read back: the started line merged with its finished line. */
 export interface HistoryRecord {
   id: string;
@@ -106,6 +138,34 @@ export interface HistoryRecord {
   legacy?: unknown;
 }
 
+/** Where the history functions look and how they wait (B-252). */
+export interface HistoryOptions {
+  /** The old layout's history folder, swept with the history folder. */
+  legacy?: string;
+  /** Milliseconds since the epoch, for the marker lines (default: now). */
+  now?: number;
+  /** How long to wait for another process that holds a file's lock (a scrub or a purge). */
+  lockWaitMs?: number;
+  /** A line longer than this many bytes is never built as a string. */
+  maxLine?: number;
+  /** Gets a warning for each file the sweep could not scrub (it is tried again later). */
+  warn?: (message: string) => void;
+}
+
+/** The scrub rule's version; a marker with a lower one makes the next write scrub again. */
+const SCRUB_VERSION = 1;
+export const HISTORY_LOCK_WAIT_MS = 10_000;
+/** The install's secret for result fingerprints, in the config folder. */
+export const HISTORY_KEY_FILE = "history.key";
+/** In the history folder: the old layout's history folder has been swept. */
+const LEGACY_SWEPT_FILE = ".legacy-scrubbed";
+/** History files are read in chunks of this size, never whole. */
+const CHUNK_BYTES = 64 * 1024;
+/** A longer line is never built as a string; only a result kept before B-252 gets that long. */
+export const MAX_LINE_BYTES = 64 * 1024 * 1024;
+/** What an oversized line keeps of its start, to say what it was. */
+const HEAD_BYTES = 64 * 1024;
+
 export function historyFile(instance: string, home: string = dataHome()): string {
   return path.join(home, "history", `${instance}.jsonl`);
 }
@@ -118,12 +178,549 @@ export function newRunId(): string {
   return randomUUID();
 }
 
-/** What a finished line keeps of a result: shape, size and hash; the value only when allowed. */
-export function recordResult(returned: boolean, value: unknown, options: { env: Env; protected: boolean }): ResultRecord {
+function errorCode(error: unknown): unknown {
+  return (error as { code?: unknown }).code;
+}
+
+function reason(error: unknown): string {
+  const code = errorCode(error);
+  return typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
+}
+
+/** The install's secret: <config>/history.key, 32 random bytes in hex, created when first needed (0600), never printed. */
+function installKey(configDir: string): Buffer | undefined {
+  const file = path.join(configDir, HISTORY_KEY_FILE);
+  const read = (): Buffer | undefined => {
+    try {
+      const text = readFileSync(file, "utf8").trim();
+      return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, "hex") : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  if (existsSync(file)) return read();
+  const key = randomBytes(32);
+  let fd: number;
+  try {
+    fd = openSync(file, "wx", 0o600);
+  } catch (error) {
+    // Another run created it a moment ago (it may still be writing: then no fingerprint this time).
+    return errorCode(error) === "EEXIST" ? read() : undefined;
+  }
+  let written = false;
+  try {
+    writeSync(fd, `${key.toString("hex")}\n`);
+    written = true;
+  } catch {
+    /* disk full: the empty file is removed below */
+  } finally {
+    closeSync(fd);
+  }
+  if (!written) rmSync(file, { force: true });
+  return written ? key : undefined;
+}
+
+/**
+ * The fingerprint key of one profile: HMAC-SHA256 of "ai-4-snow history v1\0<profile>" under the
+ * install's secret, so the same result on two instances gets unrelated fingerprints. Undefined,
+ * and the line goes without a fingerprint, when the secret cannot be read or created (a
+ * read-only config folder) or holds anything else.
+ */
+export function historyKey(configDir: string, profile: string): Buffer | undefined {
+  const secret = installKey(configDir);
+  return secret && createHmac("sha256", secret).update(`ai-4-snow history v1\0${profile}`).digest();
+}
+
+/** A result's fingerprint, so a short value cannot be confirmed by hashing guesses. */
+export function fingerprint(key: Buffer, text: string): string {
+  return createHmac("sha256", key).update(text).digest("hex");
+}
+
+/** The key of a map shape: `{"<map>": "number", "size": 120}`. */
+const MAP_SHAPE = "<map>";
+const KINDS = new Set(["array", "boolean", "none", "null", "number", "object", "string", "unknown"]);
+/** The last key of a shape recorded before B-252 that had more than 30 keys ("12 more keys"). */
+const OLD_MORE = "…";
+const PLAIN = /^(null|string|number|boolean|object|undefined|unknown|array\(\d+\))$/;
+
+function kindName(value: unknown): string {
+  if (value === null) return "null";
+  return Array.isArray(value) ? "array" : typeof value;
+}
+
+/** The value types of a map, sorted and joined: "number", "number|string" ("none" when empty). */
+function kinds(names: string[]): string {
+  return [...new Set(names)].sort().join("|") || "none";
+}
+
+function typeName(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return `array(${value.length})`;
+  return typeof value;
+}
+
+/** Second level: "array(500) of object", "map(12) of number", "map(0)", "string". */
+function describe(value: unknown): string {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "array(0)";
+    const first: unknown = value[0];
+    return `array(${value.length}) of ${first !== null && typeof first === "object" && !Array.isArray(first) ? "object" : typeName(first)}`;
+  }
+  if (value !== null && typeof value === "object") {
+    const items = Object.values(value as Record<string, unknown>);
+    return items.length ? `map(${items.length}) of ${kinds(items.map(kindName))}` : "map(0)";
+  }
+  return typeName(value);
+}
+
+/**
+ * The shape a history line keeps of a result (B-252): types, two levels deep, and never a key
+ * name. Every object is a map, `{"<map>": "number", "size": 120}` at the top and
+ * "map(120) of number" below it; an array is described by its length and its first item's type.
+ * Any key can be picked by the data (which of these users are admins), and the keys a script
+ * writes itself are in the script the `started` line keeps. Stdout keeps resultShape.
+ */
+export function historyShape(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return describe(value);
+  const items = Object.values(value as Record<string, unknown>);
+  return { [MAP_SHAPE]: kinds(items.map(kindName)), size: items.length };
+}
+
+function descriptorKind(text: unknown): string {
+  if (typeof text !== "string") return "unknown";
+  if (text.startsWith("array(")) return "array";
+  if (text.startsWith("object") || text.startsWith("map")) return "object";
+  return KINDS.has(text) ? text : "unknown";
+}
+
+function kindsText(value: unknown): string {
+  return typeof value === "string" && value.split("|").every((name) => KINDS.has(name)) ? value : "unknown";
+}
+
+/** One descriptor of an old shape without key names; text it does not know becomes "unknown". */
+function scrubDescriptor(text: unknown): string {
+  if (typeof text !== "string") return "unknown";
+  if (PLAIN.test(text) || text === "map" || text === "map(0)") return text;
+  const [, length, item = ""] = /^array\((\d+)\) of ([\s\S]*)$/.exec(text) ?? [];
+  if (length !== undefined) return `array(${length}) of ${item.startsWith("{") || item.startsWith("object") ? "object" : PLAIN.test(item) ? item : "unknown"}`;
+  if (text === "object {}") return "map(0)";
+  // An old key list ("object {a,b,…}") gives neither the value types nor, reliably, the count.
+  if (text.startsWith("object {")) return "map";
+  const [map, types] = /^map\(\d+\) of ([\s\S]*)$/.exec(text) ?? [];
+  return map !== undefined && kindsText(types) === types ? text : "unknown";
+}
+
+/**
+ * A shape recorded before B-252 (the key names of up to 30 keys per level) by the rule of
+ * historyShape: every object a map. A shape already rewritten comes back equal.
+ */
+export function scrubShape(shape: unknown): unknown {
+  if (shape === null || typeof shape !== "object" || Array.isArray(shape)) return scrubDescriptor(shape);
+  const record = shape as Record<string, unknown>;
+  if (Object.hasOwn(record, MAP_SHAPE)) {
+    const size = record.size;
+    return { [MAP_SHAPE]: kindsText(record[MAP_SHAPE]), size: typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? size : 0 };
+  }
+  const named = Object.keys(record).filter((key) => key !== OLD_MORE);
+  const rest = record[OLD_MORE];
+  const more = typeof rest === "string" ? Number.parseInt(rest, 10) : 0;
+  return { [MAP_SHAPE]: kinds(named.map((key) => descriptorKind(record[key]))), size: named.length + (Number.isSafeInteger(more) && more > 0 ? more : 0) };
+}
+
+/** What a finished line keeps of a result: its shape, size and keyed fingerprint, never the value (B-252). */
+export function recordResult(returned: boolean, value: unknown, key?: Buffer): ResultRecord {
   if (!returned) return { returned: false };
   const json = JSON.stringify(value) ?? "null";
-  const keep = options.env.AI4SNOW_HISTORY_RESULTS === "full" && !options.protected;
-  return { returned: true, shape: resultShape(value), bytes: Buffer.byteLength(json), sha256: sha256(json), ...(keep ? { value } : {}) };
+  return { returned: true, shape: historyShape(value), bytes: Buffer.byteLength(json), ...(key ? { hmac: fingerprint(key, json) } : {}) };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * An old finished line's result (B-211 wrote a plain sha256, and the value with
+ * AI4SNOW_HISTORY_RESULTS=full) without them, its shape without key names. A result this
+ * version wrote has neither and comes back as it is (the same object).
+ */
+function scrubResult(result: Record<string, unknown>): Record<string, unknown> {
+  if (!("sha256" in result) && !("value" in result)) return result;
+  if (result.returned !== true) return { returned: false };
+  return {
+    returned: true,
+    shape: "value" in result ? historyShape(result.value) : scrubShape(result.shape),
+    ...(typeof result.bytes === "number" ? { bytes: result.bytes } : {}),
+  };
+}
+
+/** The fields of a 0.1 run result that hold no instance data. */
+const LEGACY_KEPT = ["ok", "instance", "failure", "ran", "cancel", "message", "scope", "historyId", "durationMs"];
+
+/** A 0.1 line's `result` (the whole run result: value, logs, error) cut down to what a finished line keeps. */
+function scrubLegacyResult(result: Record<string, unknown>): Record<string, unknown> {
+  if ("oversized" in result || "unreadable" in result) return result;
+  const kept = Object.fromEntries(LEGACY_KEPT.filter((key) => key in result).map((key) => [key, result[key]]));
+  if ("result" in result) {
+    const json = JSON.stringify(result.result) ?? "null";
+    return { ...kept, returned: true, shape: historyShape(result.result), bytes: Buffer.byteLength(json) };
+  }
+  if (result.returned !== true) return { ...kept, returned: false };
+  return { ...kept, returned: true, shape: scrubShape(result.shape), ...(typeof result.bytes === "number" ? { bytes: result.bytes } : {}) };
+}
+
+/**
+ * A stored line as B-252 keeps it: an old finished line without the result's value and plain
+ * hash, its shape without key names; a 0.1 line (`{at, options, script, result}`, before history
+ * v2) with its run result cut down the same way. Every other line, and every line this version
+ * wrote, comes back as it is (the same object); a scrubbed line comes back equal.
+ */
+export function scrubLine(line: unknown): unknown {
+  if (!isRecord(line)) return line;
+  if (line.v === HISTORY_VERSION) {
+    if (line.kind !== "finished" || !isRecord(line.result)) return line;
+    const result = scrubResult(line.result);
+    return result === line.result ? line : { ...line, result };
+  }
+  if (line.v === undefined && isRecord(line.result)) return { ...line, result: scrubLegacyResult(line.result) };
+  return line;
+}
+
+function isMarker(line: unknown): boolean {
+  return isRecord(line) && line.v === HISTORY_VERSION && line.kind === "scrubbed";
+}
+
+function parseOne(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where the JSON value that starts at `start` ends (the index after it), or -1 when `text` ends first. */
+function valueEnd(text: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+      if (i >= text.length) return -1;
+      if (depth === 0) return i + 1;
+    } else if (c === "{" || c === "[") {
+      depth++;
+    } else if (c === "}" || c === "]") {
+      if (depth === 0) return i;
+      if (--depth === 0) return i + 1;
+    } else if (c === "," && depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** The members of a compact JSON object that `head`, the start of its text, holds completely. */
+function leadingMembers(head: string): Record<string, unknown> {
+  const members = Object.create(null) as Record<string, unknown>;
+  if (!head.startsWith("{")) return members;
+  for (let i = 1; head[i] === '"';) {
+    const keyEnd = valueEnd(head, i);
+    if (keyEnd < 0 || head[keyEnd] !== ":") break;
+    const end = valueEnd(head, keyEnd + 1);
+    if (end < 0) break;
+    const key = parseOne(head.slice(i, keyEnd));
+    const value = parseOne(head.slice(keyEnd + 1, end));
+    if (typeof key !== "string" || value === undefined) break;
+    members[key] = value;
+    if (head[end] !== ",") break;
+    i = end + 1;
+  }
+  return members;
+}
+
+/**
+ * What B-252 keeps of a line it cannot read as a whole: one too long to build (MAX_LINE_BYTES),
+ * or one that is not JSON (a write cut short by a crash or a full disk, perhaps with the next
+ * line glued on). A finished line or a 0.1 line, which can hold a whole result, becomes the
+ * members its first 64 KiB hold completely (a finished line's id, time and outcome; a 0.1 line's
+ * time, options and script) with `result: {"oversized" | "unreadable": <bytes of the line>}`.
+ * Any other line holds no result: undefined.
+ */
+function placeholderLine(head: string, bytes: number, why: "oversized" | "unreadable"): Record<string, unknown> | undefined {
+  const members = leadingMembers(head);
+  const keep = (names: string[]): Record<string, unknown> =>
+    Object.fromEntries(names.filter((name) => Object.hasOwn(members, name)).map((name) => [name, members[name]]));
+  if (members.v === HISTORY_VERSION && members.kind === "finished") return { ...keep(["v", "kind", "id", "at", "outcome"]), result: { [why]: bytes } };
+  if (members.v === undefined && typeof members.at === "string") return { ...keep(["at", "options", "script"]), result: { [why]: bytes } };
+  return undefined;
+}
+
+/** A line of a history file: its text, or the start of a line longer than the limit. */
+type FileLine = { text: string; offset: number; bytes: number } | { head: string; offset: number; bytes: number };
+
+/** The non-blank lines of an open history file, read in 64 KiB chunks; a line over `maxLine` bytes comes as its head. */
+function* fileLines(fd: number, maxLine: number): Generator<FileLine> {
+  const chunk = Buffer.alloc(CHUNK_BYTES);
+  let parts: Buffer[] = [];
+  let head: Buffer | undefined;
+  let bytes = 0;
+  let start = 0;
+  const line = (): FileLine | undefined => {
+    if (head) return { head: head.toString("utf8"), offset: start, bytes };
+    const text = Buffer.concat(parts).toString("utf8");
+    return text.trim() ? { text, offset: start, bytes } : undefined;
+  };
+  for (let position = 0; ;) {
+    const read = readSync(fd, chunk, 0, CHUNK_BYTES, position);
+    if (read === 0) break;
+    const view = chunk.subarray(0, read);
+    for (let from = 0; from < read;) {
+      const newline = view.indexOf(0x0a, from);
+      const piece = view.subarray(from, newline < 0 ? read : newline);
+      if (!head && bytes + piece.length > maxLine) {
+        head = Buffer.concat([...parts, piece], Math.min(HEAD_BYTES, bytes + piece.length));
+        parts = [];
+      } else if (head && head.length < HEAD_BYTES) {
+        head = Buffer.concat([head, piece.subarray(0, HEAD_BYTES - head.length)]);
+      } else if (!head) {
+        parts.push(Buffer.from(piece));
+      }
+      bytes += piece.length;
+      if (newline < 0) break;
+      const done = line();
+      if (done) yield done;
+      [parts, head, bytes, start, from] = [[], undefined, 0, position + newline + 1, newline + 1];
+    }
+    position += read;
+  }
+  const done = bytes ? line() : undefined;
+  if (done) yield done;
+}
+
+function writeAll(fd: number, data: Buffer): void {
+  for (let offset = 0; offset < data.length;) offset += writeSync(fd, data, offset, data.length - offset);
+}
+
+/** Copies a byte range of one open file into another, a chunk at a time. */
+function copyRange(source: number, target: number, offset: number, bytes: number): void {
+  const chunk = Buffer.alloc(CHUNK_BYTES);
+  for (let done = 0; done < bytes;) {
+    const read = readSync(source, chunk, 0, Math.min(CHUNK_BYTES, bytes - done), offset + done);
+    if (read === 0) throw new Error("the history file shrank while it was rewritten");
+    writeAll(target, chunk.subarray(0, read));
+    done += read;
+  }
+}
+
+/** Flushes a folder's entries (a rename) to disk; Windows cannot open a folder for that. */
+function syncFolder(dir: string): void {
+  if (process.platform === "win32") return;
+  let fd: number | undefined;
+  try {
+    fd = openSync(dir, "r");
+    fsyncSync(fd);
+  } catch {
+    /* some file systems refuse; the file itself is flushed */
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Keep an oversized line's bytes as they are. */
+const COPY = Symbol("copy");
+
+/**
+ * Rewrites a history file line by line, streamed, into a temporary file that is flushed to disk
+ * and renamed over it (the folder is flushed too), so a crash leaves the old file or the new one.
+ * `map` gives a line's new text, null to drop it, or COPY for an oversized line kept as it is.
+ */
+function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null | typeof COPY, maxLine: number): void {
+  const temp = `${file}.tmp-${process.pid}`;
+  const target = openSync(temp, "w", 0o600);
+  let source: number | undefined;
+  try {
+    if (process.platform !== "win32") fchmodSync(target, 0o600);
+    source = existsSync(file) ? openSync(file, "r") : undefined;
+    let pending = `${first}\n`;
+    const flush = (): void => {
+      writeAll(target, Buffer.from(pending, "utf8"));
+      pending = "";
+    };
+    if (source !== undefined) {
+      for (const line of fileLines(source, maxLine)) {
+        const text = map(line);
+        if (text === null) continue;
+        if (text === COPY) {
+          flush();
+          copyRange(source, target, line.offset, line.bytes);
+          pending = "\n";
+        } else {
+          pending += `${text}\n`;
+        }
+        if (pending.length > CHUNK_BYTES) flush();
+      }
+    }
+    flush();
+    fsyncSync(target);
+  } catch (error) {
+    closeSync(target);
+    if (source !== undefined) closeSync(source);
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  closeSync(target);
+  if (source !== undefined) closeSync(source);
+  try {
+    retryFs(() => renameSync(temp, file));
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  syncFolder(path.dirname(file));
+}
+
+/** One line scrubbed for the rewrite; an unchanged line keeps its exact text. */
+function scrubFileLine(line: FileLine, parsed: unknown = "text" in line ? parseOne(line.text) : undefined): string | null | typeof COPY {
+  if (!("text" in line)) {
+    const placeholder = placeholderLine(line.head, line.bytes, "oversized");
+    return placeholder ? JSON.stringify(placeholder) : COPY;
+  }
+  if (parsed === undefined) {
+    const placeholder = placeholderLine(line.text.slice(0, HEAD_BYTES), line.bytes, "unreadable");
+    return placeholder ? JSON.stringify(placeholder) : line.text;
+  }
+  if (isMarker(parsed)) return null;
+  const scrubbed = scrubLine(parsed);
+  if (scrubbed === parsed) return line.text;
+  const text = JSON.stringify(scrubbed);
+  return text === JSON.stringify(parsed) ? line.text : text;
+}
+
+function markerLine(now: number): string {
+  const marker: ScrubbedMarker = { v: HISTORY_VERSION, kind: "scrubbed", at: new Date(now).toISOString(), scrub: SCRUB_VERSION };
+  return JSON.stringify(marker);
+}
+
+/** A marker line of the current scrub (or a later one). */
+function isCurrentMarker(text: string): boolean {
+  const marker = parseOne(text);
+  return isMarker(marker) && typeof (marker as ScrubbedMarker).scrub === "number" && (marker as ScrubbedMarker).scrub >= SCRUB_VERSION;
+}
+
+/** The first line of a file, from its first bytes only ("" when it cannot be read). */
+function firstLine(file: string): string {
+  let fd: number;
+  try {
+    fd = openSync(file, "r");
+  } catch {
+    return "";
+  }
+  try {
+    const head = Buffer.alloc(256);
+    const length = readSync(fd, head, 0, head.length, 0);
+    return head.toString("utf8", 0, length).split("\n")[0] ?? "";
+  } catch {
+    return "";
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** True when the file starts with the marker of the current scrub. */
+function isScrubbed(file: string): boolean {
+  return isCurrentMarker(firstLine(file));
+}
+
+function sleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Takes the history file's lock, waiting while another process holds it. */
+function lockHistory(file: string, waitMs: number): Lock {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      return acquireLock(`${file}.lock`);
+    } catch (error) {
+      if (!(error instanceof LockBusyError)) throw error;
+      if (Date.now() >= deadline) {
+        throw new Error(`the history file is locked by another ai-4-snow process (pid ${error.holder.pid}) since ${error.holder.startedAt}`);
+      }
+      sleep(20);
+    }
+  }
+}
+
+/**
+ * The scrub of one file, under its lock: every line rewritten by scrubLine behind a marker line
+ * (a line that is not JSON stays as it is). An append checks for the marker first and waits
+ * for the lock while it is missing, so no line is lost to the rename.
+ */
+function scrubFile(file: string, options: HistoryOptions): void {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const lock = lockHistory(file, options.lockWaitMs ?? HISTORY_LOCK_WAIT_MS);
+  try {
+    if (isScrubbed(file)) return;
+    rewriteFile(file, markerLine(options.now ?? Date.now()), (line) => scrubFileLine(line), options.maxLine ?? MAX_LINE_BYTES);
+  } finally {
+    lock.release();
+  }
+}
+
+function sweptAlready(marker: string): boolean {
+  try {
+    const swept = JSON.parse(readFileSync(marker, "utf8")) as { scrub?: unknown };
+    return typeof swept.scrub === "number" && swept.scrub >= SCRUB_VERSION;
+  } catch {
+    return false;
+  }
+}
+
+/** Scrubs every `*.jsonl` of a folder whose first line is not the marker; false when one could not be (it was reported). */
+function sweepFolder(folder: string, options: HistoryOptions, except: string | undefined, isHistoryFolder: boolean): boolean {
+  let names: string[];
+  try {
+    names = readdirSync(folder).filter((name) => name.endsWith(".jsonl"));
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return true;
+    // The history folder's own problem shows in the read or write that follows.
+    if (!isHistoryFolder) options.warn?.(`history folder ${folder} not scrubbed yet: ${reason(error)}`);
+    return false;
+  }
+  let complete = true;
+  for (const name of names.sort()) {
+    const file = path.join(folder, name);
+    if (file === except) continue;
+    try {
+      if (!isScrubbed(file)) scrubFile(file, options);
+    } catch (error) {
+      complete = false;
+      options.warn?.(`history file ${file} not scrubbed yet (tried again next time): ${reason(error)}`);
+    }
+  }
+  return complete;
+}
+
+/**
+ * The sweep (B-252), before every history read or write. Each `*.jsonl` of the history folder
+ * whose first line is not the marker is scrubbed under its own lock: a file written before
+ * B-252 and never again, one restored from a backup or copied in, one a failed purge left
+ * behind. Otherwise it costs a read of 256 bytes per file. The old layout's folder
+ * (`options.legacy`), which this version never writes, is swept the same way until one sweep of
+ * it completes, recorded by a marker file in the history folder. A file that fails goes to
+ * `warn` and is tried again next time; `except` (a file about to be deleted) is left alone.
+ */
+export function sweepHistory(home: string, options: HistoryOptions = {}, except?: string): void {
+  const dir = path.join(home, "history");
+  sweepFolder(dir, options, except, true);
+  const legacy = options.legacy;
+  if (!legacy || path.resolve(legacy) === path.resolve(dir)) return;
+  const marker = path.join(dir, LEGACY_SWEPT_FILE);
+  if (sweptAlready(marker) || !sweepFolder(legacy, options, undefined, false) || !existsSync(dir)) return;
+  try {
+    writeFileSync(marker, `${JSON.stringify({ scrub: SCRUB_VERSION, at: new Date(options.now ?? Date.now()).toISOString() })}\n`, { mode: 0o600 });
+  } catch {
+    /* the next sweep looks again; every file it scrubbed carries its own marker */
+  }
 }
 
 function appendLine(file: string, line: HistoryLine): void {
@@ -132,44 +729,41 @@ function appendLine(file: string, line: HistoryLine): void {
   if (process.platform !== "win32") chmodSync(file, 0o600);
 }
 
-/** Appends one line to the instance's history and returns the file. */
-export function appendHistory(instance: string, line: HistoryLine, home: string = dataHome(), _now = Date.now()): string {
+/** Appends one line to the instance's history (after the sweep, and the file's own scrub) and returns the file. */
+export function appendHistory(instance: string, line: HistoryLine, home: string = dataHome(), options: HistoryOptions = {}): string {
+  sweepHistory(home, options);
   const file = historyFile(instance, home);
+  if (!isScrubbed(file)) scrubFile(file, options);
   appendLine(file, line);
   return file;
 }
 
-function parseLines(text: string): unknown[] {
-  return text
-    .split("\n")
-    .filter((line) => line.trim())
-    .flatMap((line) => {
-      try {
-        return [JSON.parse(line) as unknown];
-      } catch {
-        return [];
-      }
-    });
-}
-
 function lineTime(line: unknown): number {
-  const at = (line as { at?: unknown }).at;
+  const at = (line as { at?: unknown } | undefined)?.at;
   return typeof at === "string" ? Date.parse(at) : Number.NaN;
 }
 
-function rewrite(file: string, lines: string[]): void {
-  const temp = `${file}.tmp-${process.pid}`;
-  writeFileSync(temp, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600 });
-  renameSync(temp, file);
-}
-
-/** Every run of an instance, oldest first, with started and finished lines merged. */
-export function readHistory(instance: string, home: string = dataHome()): HistoryRecord[] {
+/** Every run of an instance, oldest first, with started and finished lines merged; old lines scrubbed. */
+export function readHistory(instance: string, home: string = dataHome(), options: HistoryOptions = {}): HistoryRecord[] {
+  sweepHistory(home, options);
   const file = historyFile(instance, home);
   if (!existsSync(file)) return [];
+  const lines: unknown[] = [];
+  const fd = openSync(file, "r");
+  try {
+    for (const line of fileLines(fd, options.maxLine ?? MAX_LINE_BYTES)) {
+      const parsed =
+        "text" in line
+          ? (parseOne(line.text) ?? placeholderLine(line.text.slice(0, HEAD_BYTES), line.bytes, "unreadable"))
+          : (placeholderLine(line.head, line.bytes, "oversized") ?? { ...leadingMembers(line.head), oversized: line.bytes });
+      if (parsed !== undefined && !isMarker(parsed)) lines.push(scrubLine(parsed));
+    }
+  } finally {
+    closeSync(fd);
+  }
   const records: HistoryRecord[] = [];
   const byId = new Map<string, HistoryRecord>();
-  parseLines(readFileSync(file, "utf8")).forEach((line, index) => {
+  lines.forEach((line, index) => {
     const entry = line as Partial<HistoryLine> & { at?: string };
     if (entry.v !== HISTORY_VERSION) {
       records.push({ id: `legacy-${index + 1}`, at: entry.at ?? "", command: "legacy", status: "legacy", legacy: line });
@@ -193,12 +787,14 @@ export function readHistory(instance: string, home: string = dataHome()): Histor
       const finished = entry as FinishedEntry;
       const record = byId.get(finished.id);
       if (!record) return;
+      // An oversized line may have lost its outcome (B-252): the run then reads as unknown.
+      const outcome: Partial<Outcome> = finished.outcome ?? {};
       record.status = "finished";
       record.finished = finished;
-      record.ok = finished.outcome.ok;
-      if (finished.outcome.failure) record.failure = finished.outcome.failure;
-      if (finished.outcome.ran) record.ran = finished.outcome.ran;
-      else delete record.ran;
+      if (outcome.ok !== undefined) record.ok = outcome.ok;
+      if (outcome.failure) record.failure = outcome.failure;
+      if (outcome.ran) record.ran = outcome.ran;
+      else if (finished.outcome) delete record.ran;
       if (finished.durationMs !== undefined) record.durationMs = finished.durationMs;
     } else if (entry.kind === "blocked") {
       const blocked = entry as BlockedEntry;
@@ -218,18 +814,71 @@ export function readHistory(instance: string, home: string = dataHome()): Histor
   return records;
 }
 
-/** Removes the instance's history, or only the runs started before `before`. Returns counts. */
-export function purgeHistory(instance: string, home: string = dataHome(), before?: number): { removed: number; kept: number } {
-  const file = historyFile(instance, home);
-  if (!existsSync(file)) return { removed: 0, kept: 0 };
-  const lines = readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => line.trim());
-  if (before === undefined) {
-    rmSync(file, { force: true });
-    return { removed: lines.length, kept: 0 };
+/** Entries of a file, counted from its raw bytes: non-blank lines other than the marker. No line is built. */
+function countEntries(file: string): number {
+  const fd = openSync(file, "r");
+  try {
+    const chunk = Buffer.alloc(CHUNK_BYTES);
+    let count = 0;
+    let blank = true;
+    for (let position = 0; ;) {
+      const read = readSync(fd, chunk, 0, CHUNK_BYTES, position);
+      if (read === 0) break;
+      for (let i = 0; i < read; i++) {
+        const byte = chunk[i];
+        if (byte === 0x0a) {
+          if (!blank) count++;
+          blank = true;
+        } else if (byte !== 0x20 && byte !== 0x09 && byte !== 0x0d) {
+          blank = false;
+        }
+      }
+      position += read;
+    }
+    if (!blank) count++;
+    return count - (isMarker(parseOne(firstLine(file))) ? 1 : 0);
+  } finally {
+    closeSync(fd);
   }
-  const kept = lines.filter((line) => !(lineTime(parseLines(line)[0]) < before));
-  rewrite(file, kept);
-  return { removed: lines.length - kept.length, kept: kept.length };
+}
+
+/**
+ * Removes the instance's history, under the file's lock: all of it (the file is deleted after
+ * its entries are counted from the raw bytes, so no size or line length stops it), or only the
+ * runs started before `before` (the rest is streamed into a scrubbed rewrite). Returns counts
+ * of entries.
+ */
+export function purgeHistory(instance: string, home: string = dataHome(), before?: number, options: HistoryOptions = {}): { removed: number; kept: number } {
+  const file = historyFile(instance, home);
+  sweepHistory(home, options, before === undefined ? file : undefined);
+  if (!existsSync(file)) return { removed: 0, kept: 0 };
+  const lock = lockHistory(file, options.lockWaitMs ?? HISTORY_LOCK_WAIT_MS);
+  try {
+    if (before === undefined) {
+      const removed = countEntries(file);
+      retryFs(() => rmSync(file, { force: true }));
+      return { removed, kept: 0 };
+    }
+    const first = firstLine(file);
+    let removed = 0;
+    let kept = 0;
+    rewriteFile(
+      file,
+      isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
+      (line) => {
+        const parsed = "text" in line ? parseOne(line.text) : undefined;
+        if (isMarker(parsed)) return null;
+        if (lineTime(parsed ?? leadingMembers("text" in line ? line.text.slice(0, HEAD_BYTES) : line.head)) < before) {
+          removed++;
+          return null;
+        }
+        kept++;
+        return scrubFileLine(line, parsed);
+      },
+      options.maxLine ?? MAX_LINE_BYTES,
+    );
+    return { removed, kept };
+  } finally {
+    lock.release();
+  }
 }

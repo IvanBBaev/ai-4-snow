@@ -28,7 +28,7 @@ import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { runDoctor } from "./doctor.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
-import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
+import { appendHistory, historyKey, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand, type HistoryOptions } from "./history.js";
 import {
   agentStderr,
   preview,
@@ -889,10 +889,25 @@ function legacyEntries(ctx: { deps: CliDeps }): Moved[] {
   return entries;
 }
 
+/**
+ * The history module's options (B-252): the old layout's history folder for the one-time sweep,
+ * the clock, and sweep warnings on stderr (and in `warnings`).
+ */
+function historyOptions(ctx: Context, warnings?: string[]): HistoryOptions {
+  return {
+    legacy: path.join(pathsFor(ctx.deps.env, ctx.deps.platform).legacyDir, "history"),
+    now: ctx.deps.now(),
+    warn: (message) => {
+      warnings?.push(message);
+      write(ctx.io.stderr, `ai-4-snow: warning: ${message}\n`);
+    },
+  };
+}
+
 /** Writes one history line; a failure is a warning (stderr plus `warnings`), never the outcome. */
 function historyWrite(ctx: Context, profile: InstanceProfile, line: () => Parameters<typeof appendHistory>[1], warnings?: string[]): string | undefined {
   try {
-    return appendHistory(profile.name, line(), ctx.home, ctx.deps.now());
+    return appendHistory(profile.name, line(), ctx.home, historyOptions(ctx, warnings));
   } catch (error) {
     const code = (error as { code?: unknown }).code;
     const warning = `history not written: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`;
@@ -1713,7 +1728,7 @@ const COMMANDS: readonly Command[] = [
       if (sub === "list" && !arg) {
         const limit = ctx.values.limit === undefined ? 20 : Number(ctx.values.limit);
         if (!Number.isInteger(limit) || limit < 1) throw new UsageError("--limit must be a positive whole number");
-        const records = readHistory(name, ctx.home);
+        const records = readHistory(name, ctx.home, historyOptions(ctx));
         const entries = records
           .slice(-limit)
           .reverse()
@@ -1722,7 +1737,7 @@ const COMMANDS: readonly Command[] = [
         return EXIT.ok;
       }
       if (sub === "show" && arg) {
-        const record = readHistory(name, ctx.home).find((r) => r.id === arg);
+        const record = readHistory(name, ctx.home, historyOptions(ctx)).find((r) => r.id === arg);
         if (!record) throw new InputError(`no history entry "${arg}" for "${name}"`, `ai-4-snow history list -i ${name}`);
         print(ctx, { v: 1, command: "history show", ok: true, instance: name, entry: record });
         return EXIT.ok;
@@ -1735,7 +1750,7 @@ const COMMANDS: readonly Command[] = [
           before = Date.parse(ctx.values.before);
           if (Number.isNaN(before)) throw new UsageError(`--before must be a date, e.g. 2026-01-31: "${ctx.values.before}"`);
         }
-        const { removed, kept } = purgeHistory(name, ctx.home, before);
+        const { removed, kept } = purgeHistory(name, ctx.home, before, historyOptions(ctx));
         print(ctx, { v: 1, command: "history purge", ok: true, instance: name, removed, kept });
         return EXIT.ok;
       }
@@ -1919,6 +1934,7 @@ const COMMANDS: readonly Command[] = [
       if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, result, output));
       if (!values["no-history"] && historyFile) {
         afterRun(ctx, output, "history not written", () => {
+          const sweepWarnings: string[] = [];
           output.historyFile = appendHistory(
             profile.name,
             {
@@ -1933,13 +1949,18 @@ const COMMANDS: readonly Command[] = [
                 ...(result.cancel ? { cancel: result.cancel } : {}),
                 ...(result.message ? { message: result.message } : {}),
               },
-              result: recordResult(returned, redacted.result, { env: ctx.deps.env, protected: profile.protected }),
+              result: recordResult(
+                returned,
+                redacted.result,
+                returned ? historyKey(pathsFor(ctx.deps.env, ctx.deps.platform).configDir, profile.name) : undefined,
+              ),
               durationMs: result.durationMs,
               ...(result.historyId ? { historyId: result.historyId } : {}),
             },
             ctx.home,
-            ctx.deps.now(),
+            historyOptions(ctx, sweepWarnings),
           );
+          if (sweepWarnings.length) output.warnings = [...(output.warnings ?? []), ...sweepWarnings];
         });
       }
       printRun(ctx, markUntrusted(output, RUN_UNTRUSTED), stdoutLimit);

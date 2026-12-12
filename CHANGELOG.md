@@ -49,7 +49,6 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (B-110), the opt-in live test tier (B-111), a synthetic snapshot and a knowledge benchmark
   (B-309), a fake Glide runtime for tests and agent evals (B-407), and a committed decisions
   log (B-113).
-
 - Data-exposure rules `DATA-SECRET-FIELD` (secret-named fields, `getDecryptedValue()`),
   `DATA-SECRET-PROPERTY` and `DATA-CREDENTIAL-TABLE` (tier X), and secret redaction of `result`
   and `logs` on stdout, spill files and history, reported as `redactions: n`; only
@@ -71,6 +70,55 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (tampered, outdated or foreign), the default instance, each profile, the auth backoff and the
   knowledge's staleness; exit 64 when a check fails. Offline by default; `--online -i <name>`
   adds a probe through the usual protected confirmation (B-405).
+
+- CLI seam: a testable `main()` behind the bin entry and a Node version guard (B-001).
+- Analyzer ES rules for the instance's ES level (ES5 by default), Rhino-only syntax and reserved
+  keys (B-206), and the dangerous tier X (outbound calls, e-mail, system properties, schema,
+  dynamic code and members, impersonation) with a bypass suite that documents what is not
+  caught (B-208).
+- The analyzer gate in `run`: every script is analysed before anything is sent; a block exits 3
+  with `failure: "blocked"`, `ran: "no"`, `analysis` and one `next` instruction. `check` analyses
+  a script offline with no instance profile or credentials; `run --dry-run` prints the target,
+  mode, verdict, exact wrapped script and `scriptHash` without contacting the instance; `--write`
+  needs `--reason` and records rollback by default (`--no-rollback`), returning
+  `rollbackContext` when the page shows it (B-210).
+- Attempt guard: blocked runs carry `attempt` and `repeat`, and the third blocked attempt at the
+  same file within 15 minutes adds `stopRetrying: true` and a `STOP` `next`. Inline
+  `ai4snow-disable-next-line|line|file RULE -- reason` comments lower read-tier findings only,
+  never writes, `--allow` rules, secrets or syntax errors (B-212).
+- Untrusted-data envelope: instance text is listed in `untrusted`, hidden characters are
+  escaped, and an instruction-like tripwire warns (B-214).
+- Attribution: `--reason` and `--ticket` are kept in history and appended after the script as
+  `// ai-4-snow <version> run <historyId> reason: … ticket: …`; the User-Agent is
+  `ai-4-snow/<version> (node/<v>; <platform>)` (B-215).
+- `SECURITY.md` and `docs/threat-model.md` (B-218).
+- Knowledge bound to its host, an instance tag line on `kb` views and code-point ordering
+  (B-302); meta v2 with identity, domain-separation detection, `build_id` and `run --kb
+  <build_id>` (B-305); `kb grep` (B-306); `kb find`, `kb field` and a trimmed `kb table` (B-310).
+- Streaming discovery with keyset paging and `discover --resume` (B-308).
+- Dictionary overrides in the knowledge (`overrides.tsv`) and in `kb table` / `kb field`
+  (B-311).
+- Knowledge access layer: table hierarchy, own, inherited and child-only fields, dot-walks,
+  choices and scopes, with a per-table offset index (`fields.idx.json`, `choices.idx.json`)
+  (B-313).
+- Knowledge-backed analyzer rules (`KB-*`): unknown tables and fields with did-you-mean
+  suggestions, child-only fields, choice labels used as values, malformed encoded queries;
+  they block with `--write` and drop to info when the knowledge is stale (B-315).
+- Safe page paths and the page core: front matter, tag line, sanitiser, token caps, hashes and
+  an atomic page writer (B-601).
+- Page cache: `kb table` and `kb page <page_id>` render once into the build's `pages/` folder
+  with hashes in `manifest.json`; `kb path` prints the knowledge folders and `kb pages build`
+  renders ahead of time (B-604).
+- Full domain-separation modelling: code records from every domain with their domain and the
+  record they override, `domains.tsv`, `sessionDomain` in `kb status` and `discover`, `domain`
+  in `run`, and overrides grouped under their record in `kb table` (B-611).
+- `A4S` helpers in the wrapper: `A4S.count`, `A4S.table`, `A4S.mustInsert` and
+  `A4S.mustUpdate` (which throw with the platform's messages), and `run --file <name>=<path>`
+  to pass a local text file as `A4S.params.<name>` (B-614).
+- Development: two-instance isolation tests (B-307), analyzer quality gates (rule fixtures,
+  zero-block negative corpus, performance and mutation recall; B-213), the agent-eval harness
+  (B-406) with tasks T1–T20 and Claude Code, Codex and Copilot CLI drivers (B-408), the
+  credential-store spike report (B-112), and contributor and release docs (B-503).
 
 ### Changed
 
@@ -95,6 +143,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   non-breaking space as U+00A0 (B-013).
 - A local failure after the script ran no longer changes the reported outcome (B-004).
 - Discovery validates every page, enforces knowledge invariants and guards the pager (B-015).
+- The HTTPS transport no longer sends an IP address as the TLS server name (Node 26 refuses
+  it), and a request that fails to start rejects cleanly.
+- A knowledge read no longer reports missing knowledge while another process's `discover`
+  prunes the build it was reading.
 
 ### Security
 

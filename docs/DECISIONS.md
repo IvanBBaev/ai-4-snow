@@ -329,6 +329,60 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** [spikes/credential-store.md](spikes/credential-store.md); ENG-28, SEC-R-15,
   SEC-R-16.
 
+### B-210 — The analyzer gate in the CLI
+- **Status:** in effect
+- **Decision:** `run` judges every script before anything is sent. `block` exits 3 with
+  `failure: "blocked"`, `ran: "no"`, `next` and `analysis` (grouped findings, blocks first, at
+  most 10); `protected` keeps its own envelope. `next` is built deterministically: "Fix the N
+  finding(s) with resolve=fix and run again." for fixable blocks, and for approvals one sentence
+  naming the exact unlock flags, with every `--allow` rule in one comma-separated list (a
+  repeated `--allow` keeps only the last) and `--reason "<why>"` whenever `--write` or `--allow`
+  is named. `check` runs without credentials and prints its own `check` document even when it
+  blocks (exit 0 pass/warn, 3 block, 64 usage). `--write` implies `record_for_rollback` unless
+  `--no-rollback`. A dry run needs no protected confirmation, since it sends nothing.
+- **Reason:** the agent needs one machine-readable next step per outcome and must never be told
+  to add a flag on its own; the flags it may be told to add are the ones the user sees and
+  approves.
+- **Source:** B-210; SAN-10, reviews/07 §2.1, §2.2, §8.2, ARCH-13, SEC-R-24, PRD-20, R-01, R-26.
+
+### B-212 — Attempt key and suppression comments
+- **Status:** in effect
+- **Decision:** the attempt counter is keyed by (instance, resolved script path or `stdin`),
+  kept in `<data>/state/attempts.json` (so it works with `--no-history`), windowed at 15
+  minutes, reset by a script that passes; a state-file failure only drops the guard. The third
+  blocked attempt replaces `next` with the `STOP` sentence. Suppression comments need a reason
+  after ` -- `; `-file` applies only in the first 10 lines; tier W/X, `DATA-SECRET-*` and
+  `ES-SYNTAX` are never lowered by a comment (`META-SUPPRESS-IGNORED` names the flag instead).
+- **Reason:** a comment in the file is consent the user never sees; a flag on the command line
+  is visible consent.
+- **Source:** B-212; SAN-11, SAN-12, reviews/07 §7.2, §8.2.
+
+### B-215 — Attribution trailer and User-Agent
+- **Status:** in effect; what else the trailer may carry is pending OD-04
+- **Decision:** every posted script ends with one comment line after the script:
+  `// ai-4-snow <version> run <historyId> reason: <reason> ticket: <ticket>`. Reason and ticket
+  are flattened to one line of at most 120 characters with `*/` broken up. The trailer carries
+  no machine user name and no host. The User-Agent is `ai-4-snow/<version> (node/<v>;
+  <platform>)`. `--allow-protected` without `--reason` exits 64 on `run`, `probe` and
+  `discover` before any request; the message names only `--reason`.
+- **Reason:** links a `sys_script_execution_history` row to the local history without leaking
+  local identity; appended at the end so line numbers stay.
+- **Source:** B-215; PRD-07, PRD-23, SEC-R-06, ARCH-15, R-26.
+
+### B-216 — Secret redaction scope
+- **Status:** accepted (lead); the protected-instance rows are pending OD-11
+- **Decision:** secret redaction of `result` and `logs` is always on for stdout, `--out` and
+  spill files and history, reported as `redactions: n`; if redaction itself fails, the values
+  are withheld (fail closed). Only `--allow DATA-SECRET-FIELD` turns it off, for that run's
+  stdout and spill file only. Proposed for OD-11: it can never be turned off on a protected
+  instance, and history always stays redacted. The secret-name pattern matches only when the
+  secret word ends the name (so `password_needs_reset` or `token_type` are not secrets).
+  `password=…` style pairs inside longer text are redacted in `logs` only. `DATA-RETURN-RECORD`
+  and `DATA-BULK-EXPORT` are not implemented and have no item yet.
+- **Reason:** static rules cannot see values and runtime redaction cannot see intent; the narrow
+  name pattern keeps the zero-false-positive corpus of B-213.
+- **Source:** B-216; SAN-19, reviews/07 §4.5, §7.5, SEC-R-17.
+
 ### B-312 — Staleness reasons and where the live marker lives
 - **Status:** in effect
 - **Decision:** the stale reasons are the reviews/08 §6.2 names, most severe first: `identity`
@@ -386,6 +440,20 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Reason:** an agent may auto-approve `doctor` (R-09), so it must contact nothing and leak
   nothing; the failures are the states in which a command would refuse or a secret is exposed.
 - **Source:** B-405; X3, SEC-R-10, SEC-R-14, ENG-06, AGT-15.
+
+### B-614 — `A4S` helpers and `--file`
+- **Status:** in effect
+- **Decision:** the prelude offers `A4S.table(name)` (throws `unknown table: <name>`),
+  `A4S.count(table, query)`, and `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)`, which throw with
+  `gr.getLastErrorMessage()` and the session's error messages when the write returns nothing.
+  These helpers throw on purpose; the rest of the prelude still never throws. The analyzer
+  treats the write helpers as writes on their record's table and `A4S.table` as a GlideRecord.
+  `--file name=path` (names `[A-Za-z_][A-Za-z0-9_]{0,63}`, repeatable, 1 MB in total, decoded like
+  a script, not with `--raw`) reaches the script as `A4S.params.<name>`; history keeps each
+  file's name, size and sha256, never its content.
+- **Reason:** a silent `insert()` returning null reported `ok: true` with nothing written
+  (ARCH-14); parameters travel in the one JSON literal, never spliced into the source.
+- **Source:** B-614; X1, ARCH-14, SEC-R-20.
 
 ---
 

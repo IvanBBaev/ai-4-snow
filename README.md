@@ -457,7 +457,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the gate, test tiers and fixture rule
 
 ```sh
 npm run check          # typecheck + build + tests
-npm run golden:update  # rewrite test/golden/ after an intended change to a posted script
+npm run golden:update  # rewrite test/golden/ (and the analyzer's golden outputs) after an intended change
+npm run analyzer:mutate # the analyzer's mutation recall per block rule (also gated in check)
 npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell
 npm run bench          # knowledge timings on a synthetic snapshot, as JSON (not part of check)
 npm run eval           # agent-eval harness self-test: scripted transcripts, graded (not part of check)

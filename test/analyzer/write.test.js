@@ -1,12 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { UPDATE_CAPTURE, WRITE_TIER_RULES, updateCapture, writeRule } from "../../build/analyzer/rules/write.js";
-
-const FIXTURES = new URL("./fixtures/", import.meta.url);
 
 function analyze(script, options = {}) {
   const source = createSource(script);
@@ -17,51 +14,7 @@ function analyze(script, options = {}) {
 
 const rulesOf = (findings) => findings.map((f) => f.rule);
 
-// Fixture format (reviews/07 §10.1): `// expect: RULE@+1 [RULE@+1 …]` names findings on the
-// next line, `// expect-none` says the folder's rule does not fire, `// options: rollback`
-// sets the rule options. The rules compared are the folder's rule plus every rule named.
-function readFixture(rule, file) {
-  const text = readFileSync(new URL(`${rule}/${file}`, FIXTURES), "utf8");
-  const lines = text.split("\n");
-  const expected = [];
-  const options = {};
-  lines.forEach((line, index) => {
-    const expect = /^\s*\/\/ expect: (.+)$/.exec(line);
-    if (expect) {
-      for (const item of expect[1].trim().split(/\s+/)) {
-        const m = /^([A-Z][A-Z0-9-]+)@\+(\d+)$/.exec(item);
-        assert.ok(m, `${rule}/${file}:${index + 1}: bad expectation ${item}`);
-        expected.push(`${m[1]}@${index + 1 + Number(m[2])}`);
-      }
-    }
-    const opts = /^\s*\/\/ options: (.+)$/.exec(line);
-    if (opts) for (const name of opts[1].trim().split(/\s+/)) options[name] = true;
-  });
-  return { text, expected, options, none: /^\s*\/\/ expect-none\s*$/m.test(text) };
-}
-
-const ruleIds = WRITE_TIER_RULES.map((r) => r.id);
-
-for (const rule of ruleIds) {
-  const files = readdirSync(new URL(`${rule}/`, FIXTURES)).filter((f) => f.endsWith(".js")).sort();
-
-  test(`${rule}: has positive and negative fixtures`, () => {
-    assert.ok(files.some((f) => f.startsWith("pos-") || f === "pos.js"), `no pos fixture for ${rule}`);
-    assert.ok(files.some((f) => f.startsWith("neg-") || f === "neg.js"), `no neg fixture for ${rule}`);
-  });
-
-  for (const file of files) {
-    test(`fixture ${rule}/${file}`, () => {
-      const { text, expected, options, none } = readFixture(rule, file);
-      assert.ok(none || expected.length > 0, "a fixture needs `// expect:` or `// expect-none`");
-      const compared = new Set([rule, ...expected.map((e) => e.split("@")[0])]);
-      const actual = analyze(text, options)
-        .filter((f) => compared.has(f.rule))
-        .map((f) => `${f.rule}@${f.line}`);
-      assert.deepEqual([...actual].sort(), [...expected].sort());
-    });
-  }
-}
+// The rule fixtures (test/analyzer/fixtures/) run in fixtures.test.js.
 
 // ---------------------------------------------------------------------------------------
 // WRITE-UPDATESET: the ARCH-05 guard

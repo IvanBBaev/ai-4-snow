@@ -1,13 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 
-const FIXTURES = new URL("./fixtures/", import.meta.url);
 const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES].map((r) => [r.id, r]));
 
 function analyze(script, options = {}) {
@@ -19,44 +17,7 @@ function analyze(script, options = {}) {
 
 const rulesOf = (findings) => findings.map((f) => f.rule);
 
-// Fixture format as in write.test.js (reviews/07 §10.1): `// expect: RULE@+1 [RULE@+1 …]`
-// names findings on the next line, `// expect-none` says the folder's rule does not fire.
-// The rules compared are the folder's rule plus every rule named.
-function readFixture(rule, file) {
-  const text = readFileSync(new URL(`${rule}/${file}`, FIXTURES), "utf8");
-  const expected = [];
-  text.split("\n").forEach((line, index) => {
-    const expect = /^\s*\/\/ expect: (.+)$/.exec(line);
-    if (!expect) return;
-    for (const item of expect[1].trim().split(/\s+/)) {
-      const m = /^([A-Z][A-Z0-9-]+)@\+(\d+)$/.exec(item);
-      assert.ok(m, `${rule}/${file}:${index + 1}: bad expectation ${item}`);
-      expected.push(`${m[1]}@${index + 1 + Number(m[2])}`);
-    }
-  });
-  return { text, expected, none: /^\s*\/\/ expect-none\s*$/m.test(text) };
-}
-
-for (const { id: rule } of DANGEROUS_RULES) {
-  const files = readdirSync(new URL(`${rule}/`, FIXTURES)).filter((f) => f.endsWith(".js")).sort();
-
-  test(`${rule}: has positive and negative fixtures`, () => {
-    assert.ok(files.some((f) => f.startsWith("pos-") || f === "pos.js"), `no pos fixture for ${rule}`);
-    assert.ok(files.some((f) => f.startsWith("neg-") || f === "neg.js"), `no neg fixture for ${rule}`);
-  });
-
-  for (const file of files) {
-    test(`fixture ${rule}/${file}`, () => {
-      const { text, expected, none } = readFixture(rule, file);
-      assert.ok(none || expected.length > 0, "a fixture needs `// expect:` or `// expect-none`");
-      const compared = new Set([rule, ...expected.map((e) => e.split("@")[0])]);
-      const actual = analyze(text)
-        .filter((f) => compared.has(f.rule))
-        .map((f) => `${f.rule}@${f.line}`);
-      assert.deepEqual([...actual].sort(), [...expected].sort());
-    });
-  }
-}
+// The rule fixtures (test/analyzer/fixtures/) run in fixtures.test.js.
 
 // ---------------------------------------------------------------------------------------
 // Findings
@@ -69,6 +30,14 @@ test("tier-X findings block, are approved by the user, and name their --allow fl
   );
   assert.equal(finding.message, "gs.setProperty() changes a system property for the whole instance.");
   assert.equal(finding.snippet, "gs.setProperty('x_acme.flag', 'true');");
+});
+
+test("a local alias of a global is matched where it is called, with its table argument", () => {
+  const security = analyze("var G = GlideMultipleUpdate;\nvar mu = new G('sys_user');\nmu.execute();").filter((f) => f.rule === "WRITE-SECURITY-TABLE");
+  assert.deepEqual(security.map((f) => f.line), [2]);
+  const outbound = analyze("var ws = sn_ws;\nvar r = new ws.RESTMessageV2();\nr.execute();");
+  assert.ok(outbound.some((f) => f.rule === "SIDE-OUTBOUND" && f.line === 2));
+  assert.deepEqual(outbound.filter((f) => f.rule !== "SIDE-OUTBOUND"), [], "r is typed: execute() is not a bulk write");
 });
 
 test("WRITE-UNFILTERED-BULK carries the binding of the bulk write's record", () => {

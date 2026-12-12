@@ -86,9 +86,14 @@ export function globalName(expr: AnyNode, scopes: ScopeAnalysis): string | undef
 
 /**
  * The global a local variable aliases when every write to it is that global
- * (`var G = GlideRecord;` makes `new G('incident')` a GlideRecord).
+ * (`var G = GlideRecord;` makes `new G('incident')` a GlideRecord), or a member chain on
+ * such a variable (`var ws = sn_ws;` makes `ws.RESTMessageV2` sn_ws.RESTMessageV2).
  */
 export function aliasedGlobalName(expr: AnyNode, scopes: ScopeAnalysis): string | undefined {
+  if (expr.type === "MemberExpression" && !expr.computed && expr.property.type === "Identifier") {
+    const object = aliasedGlobalName(expr.object, scopes);
+    return object === undefined ? undefined : `${object}.${expr.property.name}`;
+  }
   if (expr.type !== "Identifier") return undefined;
   const binding = scopes.resolve(expr);
   if (!binding || binding.definitions.length === 0) return undefined;

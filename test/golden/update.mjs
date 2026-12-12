@@ -1,5 +1,7 @@
 // Rewrites the golden files from the current build: npm run golden:update.
-// Review the diff: every changed byte is posted to the instance.
+// Review the diff: every changed byte is posted to the instance. Then rewrites the analyzer's
+// golden `check` outputs (test/analyzer/golden/*.json) by running their test with UPDATE_GOLDEN=1.
+import { spawnSync } from "node:child_process";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,4 +15,11 @@ if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   for (const name of readdirSync(dir).filter(isGolden)) if (!(name in files)) rmSync(path.join(dir, name));
   for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
   console.log(`${Object.keys(files).length} golden files written to ${path.relative(process.cwd(), dir) || "."}`);
+  const analyzer = spawnSync(
+    process.execPath,
+    ["--import", path.join(dir, "../support/no-network.mjs"), "--test", "--test-reporter=dot", path.join(dir, "../analyzer/golden.test.js")],
+    { env: { ...process.env, UPDATE_GOLDEN: "1" }, stdio: "inherit" },
+  );
+  if (analyzer.status !== 0) process.exit(analyzer.status ?? 1);
+  console.log(`analyzer golden outputs written to ${path.relative(process.cwd(), path.join(dir, "../analyzer/golden")) || "."}`);
 }

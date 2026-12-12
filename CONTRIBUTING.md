@@ -45,7 +45,8 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 |---|---|
 | `npm run check` | Typecheck, build and every offline test. **The gate**: it must be green before every commit. |
 | `npm test` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded, so any request a test did not fake fails. |
-| `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. |
+| `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`). |
+| `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
 | `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
@@ -72,6 +73,7 @@ and import the compiled modules from `build/`.
 | Tier | Where | What |
 |---|---|---|
 | Unit | `test/*.test.js`, `test/analyzer/` | One module at a time, offline. |
+| Analyzer quality gates | `test/analyzer/fixtures.test.js`, `perf.test.js`, `mutation.test.js` | Rule fixtures (`test/analyzer/fixtures/<RULE>/{pos-*,neg-*}.js` with inline `// expect: RULE@+1` / `// expect-none`); the negative corpus (own server scripts, `agent/SKILL.md` examples, `test/analyzer/corpus/*.js`) with no block and at most 1 warning per 200 lines; 1 000 lines judged cold in < 250 ms and 10 000 in < 1 s; mutation recall ≥ 98 % per block rule. A new read-only example belongs in the corpus; a new rule needs a fixture folder. |
 | CLI contract | `test/cli/` | The whole CLI in-process through `main()` (`test/support/cli.mjs`): fake fetch, fake stdin and clock, a fresh `AI4SNOW_HOME`, and every JSON document checked against `schemas/`. Add a test here whenever the stdout or exit-code contract changes. |
 | Replay | `test/replay.test.js`, `test/fixtures/` | Recorded or synthetic instance answers replayed offline by `test/support/replay.mjs`. |
 | Fake instance | `test/fake-glide.test.js`, `eval/fake-glide/` | Scripts run for real against a fake Glide runtime (ES5 `vm`, `gs`, GlideRecord, GlideAggregate over seeded tables; writes recorded). Answers `POST sys.scripts.do` for fake fetch: [eval/fake-glide/README.md](eval/fake-glide/README.md). |

@@ -1,0 +1,79 @@
+// The analyzer's test corpora (reviews/07 §10.1, §10.4), shared by the quality gates
+// (test/analyzer/fixtures.test.js) and the mutation recall (scripts/analyzer-mutate.mjs).
+//
+// - Rule fixtures: test/analyzer/fixtures/<RULE>/{pos-*,neg-*}.js with inline expectations
+//   (format in test/analyzer/fixtures.test.js).
+// - Negative corpus: read-only scripts that must never be blocked. ai-4-snow's own server
+//   scripts, the `js` examples of agent/SKILL.md and the synthetic "typical agent queries"
+//   in test/analyzer/corpus/.
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { RULE_CATALOG } from "../../build/analyzer/verdict.js";
+import { SAMPLE_BODY, discoveryScripts } from "./server-scripts.mjs";
+
+const ROOT = new URL("../../", import.meta.url);
+const CORPUS = new URL("test/analyzer/corpus/", ROOT);
+const FIXTURES = new URL("test/analyzer/fixtures/", ROOT);
+const OPTIONS = new Set(["rollback", "raw"]);
+
+/** The rule fixture folders, by rule ID. */
+export function fixtureFolders() {
+  return readdirSync(FIXTURES, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+}
+
+/** The fixture scripts of one rule folder. */
+export function fixtureFiles(rule) {
+  return readdirSync(new URL(`${rule}/`, FIXTURES)).filter((f) => f.endsWith(".js")).sort();
+}
+
+/**
+ * Reads a fixture: its text, the expected findings as `RULE@line`, the analyzer options
+ * from its header, and whether it says `// expect-none`.
+ */
+export function readFixture(rule, file) {
+  const text = readFileSync(new URL(`${rule}/${file}`, FIXTURES), "utf8");
+  const expected = [];
+  const options = {};
+  text.split("\n").forEach((line, index) => {
+    const at = `${rule}/${file}:${index + 1}`;
+    const expect = /^\s*\/\/ expect: (.+)$/.exec(line);
+    if (expect) {
+      for (const item of expect[1].trim().split(/\s+/)) {
+        const m = /^([A-Z][A-Z0-9-]+)@\+(\d+)$/.exec(item);
+        assert.ok(m, `${at}: bad expectation ${item}`);
+        assert.ok(RULE_CATALOG.has(m[1]), `${at}: unknown rule ${m[1]}`);
+        expected.push(`${m[1]}@${index + 1 + Number(m[2])}`);
+      }
+    }
+    const target = /^\s*\/\/ target: (\S+)(?: (\S+))?\s*$/.exec(line);
+    if (target) {
+      assert.ok(target[1] === "es5" || target[1] === "es2021", `${at}: unknown target ${target[1]}`);
+      assert.ok(target[2] === undefined || target[2] === "global", `${at}: only the global scope is supported`);
+      options.es = target[1];
+    }
+    const opts = /^\s*\/\/ options: (.+)$/.exec(line);
+    if (opts) {
+      for (const name of opts[1].trim().split(/\s+/)) {
+        assert.ok(OPTIONS.has(name), `${at}: unknown option ${name}`);
+        options[name] = true;
+      }
+    }
+  });
+  return { text, expected, options, none: /^\s*\/\/ expect-none\s*$/m.test(text) };
+}
+
+/** The fenced `js` blocks of a Markdown text. */
+export function jsBlocks(markdown) {
+  return [...markdown.matchAll(/^```(?:js|javascript)\n([\s\S]*?)^```$/gm)].map((m) => m[1]);
+}
+
+/** Every negative-corpus script as `{ name, text }`, in a stable order. */
+export function negativeCorpus() {
+  const scripts = [{ name: "own/wrapper-sample", text: SAMPLE_BODY }];
+  for (const [name, text] of Object.entries(discoveryScripts())) scripts.push({ name: `own/${name}`, text });
+  jsBlocks(readFileSync(new URL("agent/SKILL.md", ROOT), "utf8")).forEach((text, i) => scripts.push({ name: `skill/example-${i + 1}`, text }));
+  for (const file of readdirSync(CORPUS).filter((f) => f.endsWith(".js")).sort()) {
+    scripts.push({ name: `agent/${file}`, text: readFileSync(new URL(file, CORPUS), "utf8") });
+  }
+  return scripts;
+}

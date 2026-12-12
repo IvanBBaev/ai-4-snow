@@ -14,7 +14,7 @@ import type { AnyNode, CallExpression, NewExpression } from "../../vendor/acorn/
 import { isVariableName, staticPropertyName } from "./ast.js";
 import type { ScopeAnalysis } from "./scope.js";
 import type { EsLevel } from "./types.js";
-import { globalName, type Values } from "./values.js";
+import { aliasedGlobalName, globalName, type Values } from "./values.js";
 import esFeaturesData from "./data/es-features.json" with { type: "json" };
 import glideApiData from "./data/glide-api.json" with { type: "json" };
 import hotTablesData from "./data/hot-tables.json" with { type: "json" };
@@ -264,7 +264,9 @@ export function effectsAt(node: AnyNode, ctx: EffectContext): EffectMatch[] {
   if (node.type === "CallExpression") return methodEffects(node, ctx);
   if (node.type === "Identifier" && !isVariableName(ctx.parent, ctx.key ?? "")) return [];
   if (node.type === "Identifier" || (node.type === "MemberExpression" && !node.computed)) {
-    const name = globalName(node, ctx.scopes);
+    // A local alias of a global is matched where it is called (`var G = GlideMultipleUpdate;
+    // new G('sys_user')`), so the call's table argument is known.
+    const name = globalName(node, ctx.scopes) ?? (ctx.key === "callee" ? aliasedGlobalName(node, ctx.scopes) : undefined);
     if (name === undefined) return [];
     const bare = stripGlobal(name);
     return CATALOGUE.globals
@@ -285,7 +287,7 @@ function globalTables(entry: GlobalEntry, node: AnyNode, ctx: EffectContext): Ar
 }
 
 function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
-  const name = globalName(object, ctx.scopes);
+  const name = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
   if (name !== undefined) return [{ name: stripGlobal(name), table: null }];
   const receivers: Receiver[] = [];
   for (const value of ctx.values.valueOf(object)) {

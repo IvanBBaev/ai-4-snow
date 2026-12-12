@@ -1,5 +1,5 @@
 // Golden analyzer outputs: `check` on fixed scripts must not change unless intended.
-// Regenerate with UPDATE_GOLDEN=1 npm test, then review the diff.
+// Regenerate with `npm run golden:update` (or UPDATE_GOLDEN=1 on this test), then review the diff.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

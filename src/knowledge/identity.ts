@@ -6,14 +6,13 @@
 import { createHash } from "node:crypto";
 import { ConfigError } from "../errors.js";
 import type { InstanceInfo } from "./extract.js";
+import { avoidDeviceName } from "./paths.js";
 
 export const IDENTITY_FILE = "instance.json";
 export const IDENTITY_FORMAT = 1;
 export const KEY_MAX = 40;
 
 const SERVICENOW_LABEL = /^([a-z0-9-]+)\.service-now\.com$/;
-/** Windows device names (KNW N4); a key that is one gets a leading `_`. */
-const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 
 /** ARCH-16 fingerprint. Optional fields need a platform property that is not verified yet. */
 export interface Fingerprint {
@@ -65,7 +64,7 @@ export function instanceKey(host: string): string {
     const hash = createHash("sha256").update(name).digest("hex").slice(0, 6);
     key = `${key.slice(0, KEY_MAX - hash.length - 2).replace(/-+$/, "")}--${hash}`;
   }
-  return DEVICE_NAME.test(key) ? `_${key}` : key;
+  return avoidDeviceName(key);
 }
 
 export interface IdentityInput {

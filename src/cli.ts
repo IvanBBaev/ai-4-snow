@@ -34,6 +34,7 @@ import { BUILD_ID, buildOwners, currentBuild, findBuild, metaHint, readIdentity,
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
 import { fieldView, loadKnowledge, search, tableView } from "./knowledge/view.js";
+import { instanceTag } from "./knowledge/pages/core.js";
 import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem } from "./http.js";
@@ -458,11 +459,8 @@ function instanceSource(ctx: Context): "flag" | "env" | "default" {
  */
 function tagLine(ctx: Context, name: string, host: string, source: string, build: Snapshot | undefined, meta: KnowledgeMeta): string {
   const key = readIdentity(name, ctx.home, build)?.key ?? name;
-  const safe = (value: string): string => value.replace(/[^\x21-\x7e]/g, "_");
-  const parts = [`instance=${safe(key)}`, `host=${safe(host)}`, `build=${safe(meta.buildId || build?.id || "unknown")}`, `release=${safe(meta.release || "unknown")}`, "stale=unknown"];
-  if (key !== name) parts.push(`profile=${safe(name)}`);
-  if (source === "default") parts.push("source=default");
-  return `[ai4snow] ${parts.join(" ")}\n`;
+  const tag = instanceTag({ instance: key, host, build: meta.buildId || build?.id || "unknown", release: meta.release || "unknown", stale: "unknown", profile: name, source: source === "default" ? "default" : undefined });
+  return `${tag}\n`;
 }
 
 /** Run fields whose text comes from the instance (B-214). */

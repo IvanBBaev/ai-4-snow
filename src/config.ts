@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import path from "node:path";
 import { ConfigError } from "./errors.js";
+import { isDeviceName } from "./knowledge/paths.js";
 import { resolvePaths, type Paths } from "./paths.js";
 
 export { ConfigError };
@@ -42,8 +43,6 @@ export interface InstanceSummary {
 }
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
-/** Windows device names, matched on the part before the first dot (KNW N4). */
-const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 const SERVICENOW_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.(service-now\.com|servicenowservices\.com)$/;
 
 /** The folders for `env` on this machine (see paths.ts). */
@@ -143,7 +142,7 @@ export function normalizeBaseUrl(instance: string, options: { customDomain?: boo
 }
 
 function isValidName(name: string): boolean {
-  return NAME_PATTERN.test(name) && !DEVICE_NAME.test(name.split(".")[0] ?? "");
+  return NAME_PATTERN.test(name) && !isDeviceName(name);
 }
 
 function assertName(name: string): void {

@@ -87,7 +87,7 @@ How the table works:
 | B-105 | Own HTTPS transport: per-request timeouts, proxy, CA, TLS-env guard | W1 | B-005, B-006 | todo | [spec](BACKLOG.md#b-105--own-https-transport-per-request-timeouts-proxy-ca-tls-env-guard) |
 | B-106 | Windows console encoding and agent-facing stderr | W1 | B-003, B-101 | todo | [spec](BACKLOG.md#b-106--windows-console-encoding-and-agent-facing-stderr) |
 | B-107 | Knowledge generations, atomic pointer, per-instance lock | W1 | B-015 | done c56aa9c | [spec](BACKLOG.md#b-107--knowledge-generations-atomic-pointer-per-instance-lock) |
-| B-108 | Login and form classification, auth backoff | W1 | B-005 | todo | [spec](BACKLOG.md#b-108--login-and-form-classification-auth-backoff) |
+| B-108 | Login and form classification, auth backoff | W1 | B-005 | done c2092a2 | [spec](BACKLOG.md#b-108--login-and-form-classification-auth-backoff) |
 | B-109 | Platform fixture format, replay harness, sanitizer, guard | W1 | — | done dabdaa2 | [spec](BACKLOG.md#b-109--platform-fixture-format-replay-harness-sanitizer-guard) |
 | B-110 | Static and contract guards | W1 | B-001, B-003 | done 7305088 | [spec](BACKLOG.md#b-110--static-and-contract-guards) |
 | B-111 | Live test tier harness (opt-in, skipped by default) | W1 | B-109 | done eba6c63 | [spec](BACKLOG.md#b-111--live-test-tier-harness-opt-in-skipped-by-default) |

@@ -156,7 +156,7 @@ How the table works:
 | B-507 | v1.0 release cut | W5 | OD-01, OD-02, OD-03, OD-04, B-008, B-010, B-102, B-113, B-115, B-212, B-213, B-215, B-218, B-220, B-222, B-226, B-227, B-303, B-304, B-307, B-311, B-312, B-315, B-402, B-404, B-405, B-409, B-501, B-502, B-503, B-505, B-506 | blocked-owner | [spec](BACKLOG.md#b-507--v10-release-cut) |
 | B-601 | Safe paths and page core | W6 | B-305, B-214 | done 5ca202e | [spec](BACKLOG.md#b-601--safe-paths-and-page-core) |
 | B-602 | SQLite index | W6 | B-308, B-313 | todo | [spec](BACKLOG.md#b-602--sqlite-index) |
-| B-603 | Table card | W6 | B-601, B-311 | todo | [spec](BACKLOG.md#b-603--table-card) |
+| B-603 | Table card | W6 | B-601, B-311 | done 4918183 | [spec](BACKLOG.md#b-603--table-card) |
 | B-604 | Lazy page cache, `kb path`, `kb page` | W6 | B-603, B-107 | todo | [spec](BACKLOG.md#b-604--lazy-page-cache-kb-path-kb-page) |
 | B-605 | Overview, scope, domain and glossary pages | W6 | B-604 | todo | [spec](BACKLOG.md#b-605--overview-scope-domain-and-glossary-pages) |
 | B-606 | Snapshot datasets v2 | W6 | B-308, B-015 | done d4518ee | [spec](BACKLOG.md#b-606--snapshot-datasets-v2) |

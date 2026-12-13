@@ -607,6 +607,9 @@ How the table works:
 | FIX-025 | The local-file guard refuses the usual credential stores, not only `~/.ssh` and `~/.aws` | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-025--the-local-file-guard-refuses-the-usual-credential-stores-not-only-ssh-and-aws) |
 | FIX-030 | The validation instance's name leaves the tree: 42 mentions in 15 files and one file name; first in the docs train | FIX | DOCS | 0.9-internal | 1 | OD-58 | todo | [spec](BACKLOG.md#fix-030--the-validation-instances-name-leaves-the-tree-42-mentions-in-15-files-and-one-file-name-first-in-the-docs-train) |
 | FIX-031 | `backlog.mjs` keeps a status file's outcome when it rewrites the front matter | FIX | PLAN | 0.9-internal | 1 | — | done 13cbfed | [spec](BACKLOG.md#fix-031--backlogmjs-keeps-a-status-files-outcome-when-it-rewrites-the-front-matter) |
+| FIX-032 | A publish's prune records every build it deletes, so `run --kb <id>` names the masking | FIX | KNOWLEDGE | 0.9-internal | 2 | B-250 | todo | [spec](BACKLOG.md#fix-032--a-publishs-prune-records-every-build-it-deletes-so-run---kb-id-names-the-masking) |
+| FIX-033 | One build per command: `run` and `check` resolve the current build once | FIX | CORE | 0.9-internal | 2 | B-250 | todo | [spec](BACKLOG.md#fix-033--one-build-per-command-run-and-check-resolve-the-current-build-once) |
+| FIX-034 | A field label is a certain miss everywhere: encoded queries refused on a write, read positions warned (FIX-008's gaps) | FIX | ANALYZER | 0.9-internal | 1 | FIX-008 | todo | [spec](BACKLOG.md#fix-034--a-field-label-is-a-certain-miss-everywhere-encoded-queries-refused-on-a-write-read-positions-warned-fix-008s-gaps) |
 <!-- backlog:table:end -->
 
 ---

@@ -15417,9 +15417,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   policy and CLI tests, SKILL change note
 - **Context to read:** the B-227 outcome; ANALYZER-INTERNAL's rule (an internal analyzer error
   runs only with `--write`); FIX-006 (the fallback scan's PERF check).
-- **What to do:** on every profile, `--force` on a script the analyzer could not parse is accepted
-  only together with `--write`, as ANALYZER-INTERNAL already requires; without it the run exits 3
-  (`blocked`) with a `next` that names `--write`, before any request.
+- **What to do:**
+  1. On every profile, `--force` on a script the analyzer could not parse is accepted only
+     together with `--write`, as ANALYZER-INTERNAL already requires; without it the run exits 3
+     (`blocked`) with a `next` that names `--write`, before any request.
+  2. ANALYZER-INTERNAL's own message and fix text say what its `next` says (FIX-026 changed only
+     `next`): no "unlock with `--force --write`" for a read-only script, and no "before sending it
+     unchecked" (FIX-026's review, 2026-12-13).
 - **Acceptance criteria:** a script with Rhino-only syntax and a write inside `with` exits 3 with
   `--force` alone and sends nothing; with `--force --write` it runs on an unprotected profile; a
   parsed script's `--force` behaves as before.
@@ -15755,6 +15759,73 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a status file with an outcome round-trips byte for byte; `done` on the
   item's branch, before and after a rebase, keeps the outcome; both cases fail on the old code.
 - **Tests to add:** the round-trip and `done` cases in `test/backlog.test.js`.
+
+### FIX-032 — A publish's prune records every build it deletes, so `run --kb <id>` names the masking
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-250's round-6 security review (the implementation session, 2026-12-13, finding a);
+  OD-36 (the previous build masked or deleted); B-250
+- **Files:** `src/knowledge/store.ts` (`prune`, the publish), `deleted-builds.json`, the knowledge
+  store tests, the CLI tests of `run --kb`
+- **Context to read:** the B-250 outcome (its status file); OD-36 in DECISIONS.md.
+- **What to do:**
+  1. Every build a publish's prune deletes gets an entry in `deleted-builds.json`, with its id, the
+     reason (`older-masked` for a masking version older than the current one) and the time, as the
+     deletions at the start of B-250's forced re-read do.
+  2. `run --kb <id>` of such a build answers with the masking message, not "is not a build of
+     instance".
+- **Acceptance criteria:** a publish that prunes an older-masked build records it, and
+  `run --kb <that id>` exits with the masking message and sends nothing; a build pruned for
+  another reason keeps its own record.
+- **Tests to add:** the prune and the `run --kb` cases.
+- **Open points:** when the pre-fix build that B-250 keeps is deleted (OD-36 against B-250's
+  timing) is a question for a decision epoch, sent to the owner and the decisions session on
+  2026-12-13.
+
+### FIX-033 — One build per command: `run` and `check` resolve the current build once
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-250's round-6 security review (the implementation session, 2026-12-13, finding b,
+  older than B-250): `run` resolves the current build four times (the analyzer, `runMeta`,
+  `runDomain`, `markLive`) and `check` keeps only `.build`
+- **Files:** `src/cli.ts` (the `run` and `check` handlers), `src/knowledge/store.ts` (`openSchema`
+  takes a meta), the CLI tests
+- **Context to read:** the B-250 outcome; the `run` handler's knowledge steps in `src/cli.ts`.
+- **What to do:**
+  1. `run` resolves the current build once, before the analyzer, and passes the build and its meta
+     to the analyzer, `runMeta`, `runDomain` and `markLive`; `openSchema` accepts the meta instead
+     of reading it again.
+  2. `check` uses the same resolution; a build whose files are partly deleted is reported as a
+     warning that names it, and the knowledge rules are never skipped silently.
+- **Acceptance criteria:** with a test hook that publishes a new build between the resolution and
+  its use, the verdict, `kb.build_id`, `stale` and the warnings all describe one build; a
+  partly deleted build gives `check` that warning.
+- **Tests to add:** the publish-during-run and partly-deleted cases.
+
+### FIX-034 — A field label is a certain miss everywhere: encoded queries refused on a write, read positions warned (FIX-008's gaps)
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-008 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-008's review (the implementation session, 2026-12-13): `addEncodedQuery` with a
+  label gets only a parse warning, and only with knowledge; with knowledge, a read that names a
+  label is asserted on the instance before line 1 and stops the run, though FIX-008 says a read
+  warns; labels in read positions are not reported; OD-34 (C10)
+- **Files:** `src/analyzer/rules/kb.ts`, `src/analyzer/encoded-query.ts`,
+  `src/analyzer/policy/prerun.ts`, `test/analyzer/kb-mini/`, the CLI tests
+- **Context to read:** FIX-008 and its outcome; B-235; B-253.
+- **What to do:**
+  1. A field term of an encoded query (`addEncodedQuery`, a query string, the field of
+     `get(field, value)`) with a character outside `[a-z0-9_.]` is refused with `--write` as
+     FIX-008's literal is, with or without knowledge, on every profile; `--force` does not lift it.
+  2. A label in a read position (`getValue`, `getDisplayValue`, `getElement`) gives a warning that
+     names the column when the knowledge has the label.
+  3. On a run without `--write`, such a name is a warning: the pre-run assertion does not stop the
+     run for it.
+- **Acceptance criteria:** `addEncodedQuery('Assignment group=x')` then `updateMultiple` with
+  `--write` exits 3 and sends nothing; `getValue('Assignment group')` warns and names
+  `assignment_group` with knowledge; a read-only run with `Priority` in a filter warns and runs.
+- **Tests to add:** the three cases, with and without knowledge.
+- **Open points:** whether the instance matches field names case-insensitively is not verified
+  (B-219's facts, OD-28); until then FIX-008's rule stands.
 
 ---
 

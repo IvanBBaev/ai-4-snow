@@ -17891,6 +17891,36 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Note:** the same review found that a publish's rotation does not record the build it deletes;
   that is FIX-032's criterion 4.
 
+### FIX-041 — META-WRAPPER-INTERNAL also refuses a computed member name that does not fold to a string
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-227 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-227's security review (medium). The rule fires only when the member name folds to
+  a constant (`"__par" + "ent__"` is caught). `var n = ["__par","ent__"].join(""); (function(){})[n]`,
+  `n += "ent__"` and `String.fromCharCode(…)` are not; EXEC-DYNAMIC-MEMBER fires on computed calls
+  only. If Rhino exposes `__parent__`, `__proto__` or `caller`, a script reaches the wrapper's
+  internals and can print forged markers. Protected profiles have no write helpers, so the
+  read-only guarantee holds; the gap is the same on unprotected ones.
+- **Files:** `src/analyzer/rules/correctness.ts` (`keyNames`, `scopeMember`), analyzer fixtures.
+- **What to do:** refuse a computed member read or write whose name does not fold to a known
+  string when the receiver is a function, `arguments` or `this` (or, simpler, whatever the
+  receiver), with a `next` that says to use a literal name; B-219 may later confirm Rhino's
+  behaviour at runtime.
+- **Acceptance criteria:** the three scripts above are refused; a computed index on an array or
+  a record by a loop variable is not a false positive on the golden corpus.
+- **Tests to add:** positive and negative fixtures.
+
+### FIX-042 — `check` with no target is analysed as protected
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-227 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-227's security review (low). With no `-i`, no `AI4SNOW_INSTANCE` and no default
+  instance, `check` reports `protected: false`; W and X findings then carry unlock hints and
+  `resolve: "approve"`. Nothing is sent and `run` decides against the real profile.
+- **Files:** `src/cli.ts` (`check`'s target resolution), the check tests.
+- **What to do:** analyse as protected when no target is named, or say in the document that the
+  profile is unknown.
+- **Acceptance criteria:** `check` without a target never offers an unlock.
+- **Tests to add:** one CLI case.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

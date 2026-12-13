@@ -625,6 +625,8 @@ How the table works:
 | FIX-036 | The log's narrative passages about the validation window become register lines (OD-58 I4-Q29), now that the repository stays public | FIX | DOCS | 0.9-internal | 1 | FIX-030 | done 3d5d7de | [spec](BACKLOG.md#fix-036--the-logs-narrative-passages-about-the-validation-window-become-register-lines-od-58-i4-q29-now-that-the-repository-stays-public) |
 | FIX-037 | The employer's name and its scope prefix leave the tree: 25 mentions in 9 files | FIX | DOCS | 0.9-internal | 1 | FIX-030 | done d0c1a41 | [spec](BACKLOG.md#fix-037--the-employers-name-and-its-scope-prefix-leave-the-tree-25-mentions-in-9-files) |
 | FIX-040 | `run --kb <id>` must not use a retained build of an older masking | FIX | KNOWLEDGE | 0.9-internal | 2 | B-250 | todo | [spec](BACKLOG.md#fix-040--run---kb-id-must-not-use-a-retained-build-of-an-older-masking) |
+| FIX-041 | META-WRAPPER-INTERNAL also refuses a computed member name that does not fold to a string | FIX | ANALYZER | 0.9-internal | 1 | B-227 | todo | [spec](BACKLOG.md#fix-041--meta-wrapper-internal-also-refuses-a-computed-member-name-that-does-not-fold-to-a-string) |
+| FIX-042 | `check` with no target is analysed as protected | FIX | ANALYZER | 0.9-internal | 3 | B-227 | todo | [spec](BACKLOG.md#fix-042--check-with-no-target-is-analysed-as-protected) |
 <!-- backlog:table:end -->
 
 ---

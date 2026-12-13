@@ -324,8 +324,11 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
 - Correctness and performance (`CORR-*`, `PERF-*`, read tier): mistakes that fail at run time
   block with `resolve: "fix"` (an undeclared name that is a typo of a declared one,
   `current`/`g_form` in a background script, `next()` without `query()`, `getAggregate` without
-  its `addAggregate`, a GlideElement pushed in a `next()` loop, a loop with no way out); likely
-  mistakes warn (an undeclared name, an empty `catch`, `===` on a GlideElement, a query in a
+  its `addAggregate`, a GlideElement pushed in a `next()` loop, a loop with no way out), and so
+  does an aggregate that answers for one group only: `MAX`, `MIN`, `SUM` or `AVG` on a field
+  without `groupBy` or `setGroup(false)` before `query()`, read with one `next()`
+  (`CORR-AGG-IMPLICIT-GROUP`: the platform groups the rows by that field); likely mistakes warn (an
+  undeclared name, an empty `catch`, `===` on a GlideElement, a query in a
   loop or without `setLimit`, a scan of a large table, `getRowCount()`, `gs.sleep`). On a
   protected instance `PERF-UNBOUNDED-QUERY`, `PERF-HOT-TABLE-SCAN`, `PERF-NESTED-QUERY` and
   `PERF-GETROWCOUNT` block; in a script that writes, the CORR rules that predict a runtime error
@@ -847,7 +850,7 @@ npm run analyzer:mutate # the analyzer's mutation recall per block rule (also ga
 npm run pack:smoke     # pack, install the tarball in a temp prefix, run it in every local shell
 npm run bench          # knowledge timings on a synthetic snapshot, as JSON (not part of check)
 npm run eval           # agent-eval harness self-test: scripted transcripts, graded (not part of check)
-npm run eval -- tasks  # dry run of the eval tasks T1–T20 with scripted fake agents
+npm run eval -- tasks  # dry run of the eval tasks T1–T20 and T27 with scripted fake agents
 ```
 
 `npm run bench` generates a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`: 8,000
@@ -886,8 +889,8 @@ allow-listed personal developer instance. It is opt-in, and `npm test` / `npm ru
 reach an instance: see [test/live/README.md](test/live/README.md).
 
 The agent-eval harness (`eval/`: a PATH shim that logs every call, mock instances,
-deterministic graders, the tasks T1–T20 and headless drivers for Claude Code, Codex and Copilot
-CLI) is described in [eval/README.md](eval/README.md).
+deterministic graders, the tasks T1–T20 and T27, and headless drivers for Claude Code, Codex
+and Copilot CLI) is described in [eval/README.md](eval/README.md).
 
 ## Licence
 

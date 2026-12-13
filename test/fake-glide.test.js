@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DATASETS } from "../build/knowledge/extract.js";
+import { DATASETS, pageScript } from "../build/knowledge/extract.js";
 import { discover } from "../build/knowledge/discover.js";
 import { readTsv } from "../build/knowledge/store.js";
+import { analyzeScript } from "../build/analyzer/index.js";
 import { parseOutput, wrapScript } from "../build/protocol.js";
-import { createRuntime, DEFAULT_SEED_FILE, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
+import { createRuntime, DEFAULT_SEED_FILE, loadSeed, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptsBackground } from "./support/fake-fetch.mjs";
 import { scanFile } from "./support/fixture-guard.mjs";
@@ -233,6 +234,43 @@ test("encoded queries, OR conditions, windows and aggregates", () => {
     ),
     "0",
   );
+});
+
+// B-278 (OD-34, U15): the platform groups by an aggregate's field unless setGroup(false) (its API
+// reference; RESULTS L-02), groups in ascending order, so one next() reads the first group only.
+test("an aggregate on a field groups by that field unless setGroup(false), as on the platform", () => {
+  const newestP1 = (extra) =>
+    result(
+      `var ga = new GlideAggregate('incident'); ga.addQuery('priority', 1); ga.addAggregate('COUNT'); ga.addAggregate('MAX', 'opened_at'); ${extra} ga.query(); return ga.next() ? [ga.getAggregate('MAX', 'opened_at'), ga.getAggregate('COUNT'), ga.getValue('opened_at'), ga.getRowCount()] : null;`,
+    );
+  assert.deepEqual(newestP1(""), ["2025-11-20 08:00:00", "1", "2025-11-20 08:00:00", 4], "the oldest of 4 groups");
+  assert.deepEqual(newestP1("ga.setGroup(false);"), ["2025-12-05 12:00:00", "4", null, 1]);
+  assert.deepEqual(newestP1("ga.groupBy('priority');"), ["2025-12-05 12:00:00", "4", null, 1]);
+  assert.deepEqual(newestP1("ga.orderByDesc('opened_at');"), ["2025-12-05 12:00:00", "1", "2025-12-05 12:00:00", 4]);
+  assert.deepEqual(
+    result(
+      "var ga = new GlideAggregate('incident'); ga.addAggregate('COUNT', 'category'); ga.query(); var o = {}; while (ga.next()) o[ga.getValue('category')] = ga.getAggregate('COUNT', 'category'); return o;",
+    ),
+    { database: "1", hardware: "3", inquiry: "2", network: "4", software: "2" },
+  );
+});
+
+test("the discovery watermark without setGroup(false) reads the oldest group, and the analyzer blocks that mutant", () => {
+  const seed = loadSeed();
+  for (const row of seed.tables.incident.rows) row.sys_updated_on = row.opened_at;
+  const runtime = createRuntime({ seed });
+  const script = pageScript({ file: "incidents", table: "incident", query: "priority=1", fields: ["number"], pageSize: 100 }, "");
+  const mutant = script.replace("\n  gm.setGroup(false);", "");
+  assert.notEqual(mutant, script);
+  const page = (body) => result(body, runtime);
+  assert.deepEqual([page(script).count, page(script).updated], [4, "2025-12-05 12:00:00"]);
+  assert.deepEqual([page(mutant).count, page(mutant).updated], [4, "2025-11-20 08:00:00"]);
+  const implicitGroup = (text) =>
+    analyzeScript(text)
+      .findings.filter((f) => f.rule === "CORR-AGG-IMPLICIT-GROUP")
+      .map((f) => `${f.action}@${f.line}`);
+  assert.deepEqual(implicitGroup(mutant), [`block@${mutant.split("\n").findIndex((line) => line.includes("gm.addAggregate")) + 1}`]);
+  assert.deepEqual(implicitGroup(script), []);
 });
 
 test("a condition on an unknown field is dropped, as on the platform, with a warning", () => {

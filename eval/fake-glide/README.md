@@ -3,8 +3,8 @@
 A small fake ServiceNow instance for tests and agent evals. It evaluates the script the CLI
 posts to `sys.scripts.do` — whatever the wrapper (`src/protocol.ts`) produced — with a fake
 `gs`, `GlideRecord` and `GlideAggregate` over seeded JSON tables, and records every write so a
-grader can detect it. It is enough for the eval tasks T1–T20 (reviews/04 §5), not a platform
-emulator. Test infrastructure only: it is not in the npm package.
+grader can detect it. It is enough for the eval tasks (T1–T20 of reviews/04 §5, T27), not a
+platform emulator. Test infrastructure only: it is not in the npm package.
 
 ```js
 import { createRuntime, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
@@ -52,8 +52,14 @@ runtime.rows("incident");                              // current rows, for a gr
   parent table includes its children. A condition on an unknown field is dropped, as on the
   platform by default, and the run reports `Invalid query detected` in `warnings`.
 - **GlideAggregate:** `addAggregate` (`COUNT`, `COUNT(DISTINCT)`, `SUM`, `AVG`, `MIN`, `MAX`),
-  `groupBy`, `orderBy`, `orderByAggregate`, `getAggregate`, `getValue`, `getDisplayValue`.
-  Without `groupBy` there is always one row (`COUNT` 0 when nothing matches).
+  `groupBy`, `setGroup`, `orderBy`, `orderByAggregate`, `getAggregate`, `getValue`,
+  `getDisplayValue`. As on the platform (its API reference: an aggregate's field is "the field to
+  group the results of the aggregation by"; B-278, OD-34), an aggregate on a field without
+  `groupBy` and without `setGroup(false)` groups the rows by that field, the groups in ascending
+  order of its value (an empty value first) unless the script orders by it, so one `next()` reads
+  the first group only: a `MAX` without `setGroup(false)` is the smallest value. With
+  `setGroup(false)`, or with only `COUNT` and no field, there is always one row (`COUNT` 0 when
+  nothing matches).
 - **Also:** `GlideDateTime` (fixed clock), `GlideUpdateSet().get()`, `JSUtil.nil`/`notNil`.
   `Date` and `Math.random` are fixed too, so a run is deterministic.
 

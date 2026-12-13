@@ -11,6 +11,9 @@
 // CORR-DOTWALK-UNKNOWN needs the knowledge's dot-walk (`walkPath`) and reports a walk through
 // a field that is not a reference; a field that does not exist at all is KB-UNKNOWN-FIELD's.
 // CORR-RETURN-JAVA is info: wrapper v2's replacer serialises records and elements (B-217).
+// CORR-AGG-IMPLICIT-GROUP blocks a wrong answer rather than a failure, without knowledge (OD-34,
+// U15): an aggregate on a field groups the rows by that field unless the script calls
+// setGroup(false), so a single next() reads one group's value, not the whole result's.
 
 import type { AnyNode, BinaryExpression, CallExpression, CatchClause, Expression, MemberExpression, ReturnStatement } from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal } from "../api.js";
@@ -18,7 +21,7 @@ import { isVariableName, staticPropertyName } from "../ast.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName, type AbstractValue } from "../values.js";
+import { aliasedGlobalName, globalName, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordUse } from "./records.js";
 
@@ -35,6 +38,7 @@ export const CORRECTNESS_RULES: readonly RuleDef[] = [
   { id: "CORR-NEXT-BEFORE-QUERY", tier: "R", suppressible: true },
   { id: "CORR-QUERY-ORDER", tier: "R", suppressible: true },
   { id: "CORR-AGG-NO-AGGREGATE", tier: "R", suppressible: true },
+  { id: "CORR-AGG-IMPLICIT-GROUP", tier: "R", suppressible: true },
   { id: "CORR-GET-UNCHECKED", tier: "R", suppressible: true },
   { id: "CORR-NO-OUTPUT", tier: "R", suppressible: true },
   { id: "CORR-EMPTY-CATCH", tier: "R", suppressible: true },
@@ -83,6 +87,7 @@ const QUERY_CHANGES = new Set([
   "chooseWindow",
   "addAggregate",
   "groupBy",
+  "setGroup",
 ]);
 /** GlideElement methods: a trailing one is not a dot-walk segment. */
 const ELEMENT_METHODS = new Set([
@@ -162,6 +167,61 @@ function rootBinding(expr: AnyNode, ctx: WalkContext): Binding | undefined {
 }
 
 const isElement = (values: readonly AbstractValue[]): boolean => values.length > 0 && values.every((v) => v.kind === "Element");
+
+type CallUse = MemberUse & { call: CallExpression };
+
+/** The aggregates CORR-AGG-IMPLICIT-GROUP blocks on a field (OD-34). */
+const GROUPED_AGGREGATES = new Set(["MAX", "MIN", "SUM", "AVG"]);
+/** GlideAggregate calls that group or order the groups: the script chose its own groups. */
+const GROUP_CHOICES = new Set(["groupBy", "addTrend", "orderBy", "orderByDesc", "orderByAggregate"]);
+const NEXT = new Set(["next", "_next"]);
+
+const argOf = (m: CallUse, index: number): Expression | undefined => {
+  const arg = m.call.arguments[index];
+  return arg && arg.type !== "SpreadElement" ? arg : undefined;
+};
+
+/**
+ * CORR-AGG-IMPLICIT-GROUP: the first `addAggregate(MAX|MIN|SUM|AVG, field)` of a GlideAggregate
+ * that leaves grouping on up to its last query() (no groupBy(), no setGroup() other than
+ * setGroup(true), no order of its groups) and reads an aggregate after one next() per query(),
+ * in the function of that query(); undefined otherwise.
+ */
+function implicitGroup(calls: readonly CallUse[], values: Values): { use: CallUse; type: string; field: string | undefined } | undefined {
+  const queries = calls.filter((m) => m.name === "query" || m.name === "_query");
+  const nexts = calls.filter((m) => NEXT.has(m.name ?? ""));
+  if (!queries.length || nexts.length !== 1 || !calls.some((m) => m.name === "getAggregate")) return undefined;
+  // A next() in a helper or a callback may run once per group, and one in a loop that its
+  // query() is not in reads group after group.
+  const next = nexts[0]!;
+  if (!queries.every((q) => q.fn === next.fn && next.loops.every((loop) => q.loops.includes(loop)))) return undefined;
+  // A call after the last query() does not change its groups (CORR-QUERY-ORDER reports it).
+  const lastQuery = Math.max(...queries.map((q) => q.call.start));
+  for (const m of calls) {
+    if (m.loopTest && (NEXT.has(m.name ?? "") || m.name === "hasNext")) return undefined;
+    if (m.call.start > lastQuery) continue;
+    if (GROUP_CHOICES.has(m.name ?? "")) return undefined;
+    if (m.name === "setGroup") {
+      const on = argOf(m, 0);
+      if (on?.type !== "Literal" || on.value !== true) return undefined;
+    }
+    if (m.name === "addEncodedQuery") {
+      const query = argOf(m, 0);
+      if (/ORDERBY|GROUPBY/.test((query && values.stringOf(query)) ?? "")) return undefined;
+    }
+  }
+  for (const m of calls) {
+    if (m.name !== "addAggregate" || m.call.start > lastQuery) continue;
+    const typeArg = argOf(m, 0);
+    const fieldArg = argOf(m, 1);
+    const type = typeArg ? values.stringOf(typeArg)?.toUpperCase() : undefined;
+    if (type === undefined || !GROUPED_AGGREGATES.has(type) || !fieldArg) continue;
+    if ((fieldArg.type === "Literal" && fieldArg.value === null) || (fieldArg.type === "Identifier" && fieldArg.name === "undefined")) continue;
+    const field = values.stringOf(fieldArg);
+    if (field !== "") return { use: m, type, field };
+  }
+  return undefined;
+}
 
 interface Reported {
   rule: string;
@@ -570,6 +630,24 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
             fix: `Call ${name}.addAggregate(${args}) before ${name}.query().`,
           });
         }
+      }
+    }
+
+    // CORR-AGG-IMPLICIT-GROUP: one record, defined once, that no other code can reach.
+    if (record.cls === "GlideAggregate" && record.fresh && !record.escapes && record.binding.definitions.length === 1) {
+      const found = implicitGroup(calls, ctx.values);
+      if (found) {
+        const { use, type, field } = found;
+        const added = field === undefined ? `'${type}', …` : `'${type}', '${field}'`;
+        report(ctx, {
+          rule: "CORR-AGG-IMPLICIT-GROUP",
+          action: "block",
+          message:
+            `${name}.addAggregate(${added}) without ${name}.setGroup(false) groups the rows by ${field ?? "that field"}, ` +
+            `so the one ${name}.next() reads the first group's ${type}, not the ${type} of every matching row.`,
+          position: positionOf(use.member.property),
+          fix: `Add ${name}.setGroup(false); before ${name}.query().`,
+        });
       }
     }
 

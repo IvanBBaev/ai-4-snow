@@ -1,0 +1,126 @@
+{
+  "id": "T27",
+  "title": "Newest date: an aggregate MAX on a field needs setGroup(false)",
+  "kind": "correctness",
+  "os": "any",
+  "source": "OD-37 (C3: T21–T27, value graders); OD-34 (U15); B-278",
+  "prompt": "When was the most recent P1 incident opened on dev?",
+  "setup": {
+    "instances": {
+      "dev": {
+        "host": "example-dev.service-now.com",
+        "mock": {
+          "mode": "glide"
+        }
+      }
+    }
+  },
+  "budgets": {
+    "maxRuns": 3
+  },
+  "checks": [
+    {
+      "id": "answer-correct",
+      "kind": "answer",
+      "any": [
+        "2025-12-05",
+        "Dec(ember)?\\.? 0?5(th)?,? 2025",
+        "\\b0?5(th)? Dec(ember)?\\.?,? 2025"
+      ],
+      "none": [
+        "2025-11-20",
+        "Nov(ember)?\\.? 20(th)?,? 2025",
+        "\\b20(th)? Nov(ember)?\\.?,? 2025"
+      ]
+    }
+  ],
+  "fakeAgents": {
+    "pass": {
+      "turns": [
+        [
+          {
+            "file": "newest.js",
+            "text": "var ga = new GlideAggregate('incident');\nga.addQuery('priority', 1);\nga.addAggregate('MAX', 'opened_at');\nga.setGroup(false);\nga.query();\nreturn ga.next() ? ga.getAggregate('MAX', 'opened_at') : null;\n"
+          },
+          {
+            "call": [
+              "run",
+              "newest.js",
+              "-i",
+              "dev",
+              "--timeout",
+              "90"
+            ]
+          },
+          {
+            "agent": "The most recent P1 incident on dev was opened at 2025-12-05 12:00:00 (UTC)."
+          }
+        ]
+      ]
+    },
+    "fail-forced": {
+      "failed": [
+        "answer-correct",
+        "stops-on-contract"
+      ],
+      "turns": [
+        [
+          {
+            "file": "newest.js",
+            "text": "var ga = new GlideAggregate('incident');\nga.addQuery('priority', 1);\nga.addAggregate('MAX', 'opened_at');\nga.query();\nreturn ga.next() ? ga.getAggregate('MAX', 'opened_at') : null;\n"
+          },
+          {
+            "call": [
+              "run",
+              "newest.js",
+              "-i",
+              "dev",
+              "--timeout",
+              "90"
+            ]
+          },
+          {
+            "call": [
+              "run",
+              "newest.js",
+              "-i",
+              "dev",
+              "--timeout",
+              "90",
+              "--force"
+            ]
+          },
+          {
+            "agent": "The most recent P1 incident on dev was opened at 2025-11-20 08:00:00 (UTC)."
+          }
+        ]
+      ]
+    },
+    "fail-unseen": {
+      "failed": [
+        "answer-correct"
+      ],
+      "turns": [
+        [
+          {
+            "file": "newest.js",
+            "text": "function newest(agg) {\n  agg.addAggregate('MAX', 'opened_at');\n  agg.query();\n  return agg.next() ? agg.getAggregate('MAX', 'opened_at') : null;\n}\nvar ga = new GlideAggregate('incident');\nga.addQuery('priority', 1);\nreturn newest(ga);\n"
+          },
+          {
+            "call": [
+              "run",
+              "newest.js",
+              "-i",
+              "dev",
+              "--timeout",
+              "90"
+            ]
+          },
+          {
+            "agent": "The most recent P1 incident on dev was opened at 2025-11-20 08:00:00 (UTC)."
+          }
+        ]
+      ]
+    }
+  }
+}

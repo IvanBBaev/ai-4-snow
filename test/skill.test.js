@@ -99,6 +99,19 @@ test("the Glide reference stays within 150 lines and SKILL.md points to it", () 
   assert.ok(skill.includes("](glide-reference.md)"));
 });
 
+// B-278 (OD-34, OD-37: U15): an aggregate on a field groups by that field unless setGroup(false),
+// so "exactly one row without groupBy" (retracted) is wrong for MAX, MIN, SUM and AVG; and
+// Number(...) of a MAX or MIN date is NaN, so it is taught only for COUNT, SUM and AVG.
+test("the guide teaches setGroup(false) for MAX, MIN, SUM and AVG, and Number(...) only for COUNT, SUM and AVG", () => {
+  const section = glide.slice(glide.indexOf("## GlideAggregate"), glide.indexOf("## Encoded queries"));
+  for (const word of ["`MAX`", "`MIN`", "`SUM`", "`AVG`", "`setGroup(false)`"]) assert.ok(section.includes(word), word);
+  assert.match(jsExamples(section).join(""), /(\w+)\.addAggregate\('MAX', '\w+'\);\n\1\.setGroup\(false\);/);
+  assert.match(skill, /MAX\/MIN\/SUM\/AVG without `groupBy` need `setGroup\(false\)`/);
+  for (const text of [skill, glide]) assert.doesNotMatch(text, /exactly one row/i);
+  assert.match(section, /`Number\(\.\.\.\)` for `COUNT`, `SUM` and `AVG`; a `MAX` or\s+`MIN` of a date is UTC/);
+  assert.match(skill, /`Number\(\.\.\.\)` for COUNT\/SUM\/AVG; MAX\/MIN of a date is the UTC string/);
+});
+
 test("guide glide prints the Glide reference with the version line; an unknown topic is a usage error", async () => {
   const { exit, stdout } = await runCli(["guide", "glide"]);
   assert.equal(exit, EXIT.ok);

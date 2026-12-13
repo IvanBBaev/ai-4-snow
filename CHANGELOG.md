@@ -183,6 +183,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `WebSocket`, `EventSource` or `require`, and no `getBuiltinModule` other than with the literal
   name of a module that is none of these; a table checks the gates every `discover` mode shares
   (B-316).
+- `CORR-AGG-IMPLICIT-GROUP` in the analyzer gate (read tier, no knowledge needed): `MAX`, `MIN`,
+  `SUM` or `AVG` on a field without `groupBy` or `setGroup(false)` before `query()`, read with one
+  `next()`, is blocked with `resolve: "fix"` (exit 3; `--force` lowers it to a warning), since the
+  platform groups the rows by that field and the script reads one group's value.
+  `CORR-QUERY-ORDER` also warns about a `setGroup()` after `query()`. Eval task T27 asks for a
+  newest date and grades the value (B-278).
 
 ### Changed
 
@@ -277,6 +283,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `Script compilation error`. A result or error without the wrapper's closing marker keeps its
   outcome, with a warning; and every exit 4 of `run` in write mode carries a `next` that says not
   to re-run the script before checking its effects (B-232).
+- `guide glide` no longer says that an aggregate without `groupBy` is exactly one row: an
+  aggregate on a field groups by that field unless the script calls `setGroup(false)`, which the
+  guide and the skill now teach for `MAX`, `MIN`, `SUM` and `AVG`. They also keep `Number(...)` to
+  `COUNT`, `SUM` and `AVG`: a `MAX` or `MIN` of a date is UTC text. The fake Glide runtime of the
+  tests and evals groups the same way (B-278).
 
 ### Security
 

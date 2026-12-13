@@ -1106,6 +1106,57 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   a `next` more reliably than prose (B-255).
 - **Source:** B-232; OD-32 (C12, U8), I2-PLAT-01, R-01 as amended by OD-32, B-217, B-255.
 
+### B-278 — An aggregate on a field needs `setGroup(false)`: the rule, the fake runtime, the guide
+- **Status:** in effect. Not built: a block for `COUNT` and `COUNT(DISTINCT)` on a field read
+  with one `next()`, which the platform groups the same way (pending OD-34, whose rule names
+  `MAX`, `MIN`, `SUM` and `AVG`).
+- **Decision:**
+  - `CORR-AGG-IMPLICIT-GROUP` (tier R, `resolve: "fix"`, no knowledge; `--force` and a
+    suppression comment lower it like the other CORR blocks): a GlideAggregate record, defined
+    once by `new GlideAggregate(…)` and never passed on, adds `MAX`, `MIN`, `SUM` or `AVG` (a
+    literal type, any case) on a field (literal or computed, not `null` or `''`); before its last
+    `query()` it calls no `groupBy`, `addTrend`, `orderBy`, `orderByDesc` or `orderByAggregate`,
+    no `setGroup` other than `setGroup(true)`, and no literal encoded query with `ORDERBY` or
+    `GROUPBY` (such a call after `query()` changes nothing, and `setGroup` joins the calls
+    `CORR-QUERY-ORDER` warns about there); and it reads `getAggregate` after exactly one `next()`
+    in the function of its `query()`, which is no loop test and in no loop its `query()` is not
+    in. One finding per record, at its first such `addAggregate`; the fix text is
+    `Add <name>.setGroup(false); before <name>.query().`
+  - Left alone, for precision: a record passed to a function or aliased (`var r = ga`), a
+    `next()` in another function than its `query()` (a helper or a callback that a loop may
+    call once per group), a computed aggregate type or `setGroup` argument, two `next()` calls.
+    Measured on the existing corpus (the negative corpus, the analyzer's golden scripts, the
+    guide, README and eval scripts): 0 blocks on 107 legitimate scripts, normal and protected
+    (the OD-34 bar is 1 %); its one hit among the 138 scripts of other rules' fixtures is a true
+    positive (`CORR-AGG-NO-AGGREGATE/neg.js`). The mutation transforms keep its 5 positives
+    except aliasing the receiver (35 of 40); tier R rules are outside the 98 % recall gate.
+  - The fake Glide runtime groups as the platform's API reference says (`addAggregate`'s field
+    is "the field to group the results of the aggregation by"; its `setAggregateWindow` example
+    counts per category with `addAggregate('COUNT', 'category')` and no `groupBy`) and RESULTS
+    L-02 saw: an aggregate on a field of any type, without `groupBy` and without
+    `setGroup(false)`, groups by that field, the groups in ascending order of the value (an
+    empty value first) unless the script orders by it, and `getValue` of the field is the
+    group's value. `setGroup(false)` still clears the group-bys added before it.
+  - The posted scripts: a golden test reads every script the CLI posts (the discovery pages with
+    their watermark, the instance info, the wrapper, the capability probe) and requires each
+    `addAggregate` on a field to be on a record that calls `setGroup(false)` or `groupBy` in the
+    same function.
+  - T27 asks for the newest P1 incident's opening date on the fake seed and grades the value
+    with an `answer` check (`any`: the newest date in common forms; `none`: the oldest, which the
+    trap returns).
+  - The guide: `guide glide` shows `setGroup(false)` with `MAX` in its example and states the
+    grouping within its 150 lines; it and the skill teach `Number(...)` only for `COUNT`, `SUM`
+    and `AVG`, since a `MAX` or `MIN` of a date is UTC `yyyy-MM-dd HH:mm:ss` text (`Number()` of
+    it is `NaN`, which the result serialises as `null`). The skill only had words replaced in two
+    lines of one bullet (it is at 249 of 250 lines and one author at a time, OD-38), so a fuller
+    skill note waits for SKILL-V2 (B-410).
+- **Reason:** the guide promised "exactly one row" without `groupBy` and the fake runtime agreed,
+  while on the platform a `MAX` without `setGroup(false)` reads one group: the wrong answer came
+  back with exit 0, and no test or eval could see it. The rule needs no knowledge and keeps the
+  0-block negative corpus; it stays a block only while it holds the OD-34 bar.
+- **Source:** B-278; OD-34 (Q6, U15), OD-37, OD-33 (Q1: the golden test), OD-38; RESULTS L-02;
+  I2-SCR, I2-DEV, I2-QA, I2-PLAT.
+
 ---
 
 ## Owner decisions

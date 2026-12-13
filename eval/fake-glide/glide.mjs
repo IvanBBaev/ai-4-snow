@@ -414,10 +414,26 @@ export function createGlideApi({ db, print, realm, warnings }) {
 
   // --- GlideAggregate -------------------------------------------------------
 
+  // Grouping follows the platform's API reference: an aggregate's field is "the field to group
+  // the results of the aggregation by", so without groupBy() and without setGroup(false) the
+  // rows are grouped by every aggregated field (any aggregate, COUNT included), in ascending
+  // order of the group values (an empty value first) unless the script orders by that field.
+  // One next() then reads the first group only: a MAX without setGroup(false) is the smallest
+  // value (B-278, OD-34).
   class GlideAggregate extends Queryable {
     constructor(table) {
       super();
-      state.set(this, { table: String(table ?? ""), query: new Query(), aggregates: [], groupBy: [], groups: null, pos: -1, orderAggregate: null });
+      state.set(this, {
+        table: String(table ?? ""),
+        query: new Query(),
+        aggregates: [],
+        groupBy: [],
+        group: true,
+        by: [],
+        groups: null,
+        pos: -1,
+        orderAggregate: null,
+      });
     }
     addAggregate(type, field) {
       state.get(this).aggregates.push({ type: String(type).toUpperCase(), field: field === undefined || field === null ? "" : String(field) });
@@ -427,7 +443,9 @@ export function createGlideApi({ db, print, realm, warnings }) {
       if (db.field(s.table, field)) s.groupBy.push(String(field));
     }
     setGroup(on) {
-      if (!on) state.get(this).groupBy = [];
+      const s = state.get(this);
+      s.group = Boolean(on);
+      if (!on) s.groupBy = [];
     }
     orderByAggregate(type, field) {
       state.get(this).orderAggregate = { type: String(type).toUpperCase(), field: field === undefined ? "" : String(field) };
@@ -435,20 +453,23 @@ export function createGlideApi({ db, print, realm, warnings }) {
     query() {
       const s = state.get(this);
       const rows = matching(s);
+      const implicit = s.group ? [...new Set(s.aggregates.map((a) => a.field).filter((f) => f && db.field(s.table, f)))] : [];
+      const by = s.groupBy.length ? [...s.groupBy] : implicit;
+      s.by = by;
       const groups = new Map();
-      if (s.groupBy.length === 0) {
+      if (by.length === 0) {
         if (db.hasTable(s.table)) groups.set("", { rows });
       } else {
         for (const row of rows) {
-          const key = JSON.stringify(s.groupBy.map((f) => db.value(s.table, row, f)));
+          const key = JSON.stringify(by.map((f) => db.value(s.table, row, f)));
           if (!groups.has(key)) groups.set(key, { rows: [] });
           groups.get(key).rows.push(row);
         }
       }
       let list = [...groups.values()];
-      if (s.groupBy.length) {
-        const explicit = s.query.order.filter((o) => s.groupBy.includes(o.field));
-        const order = explicit.length ? explicit : s.groupBy.map((field) => ({ field, desc: false }));
+      if (by.length) {
+        const explicit = s.query.order.filter((o) => by.includes(o.field));
+        const order = explicit.length ? explicit : by.map((field) => ({ field, desc: false }));
         list = sortRows(
           db,
           s.table,
@@ -490,13 +511,13 @@ export function createGlideApi({ db, print, realm, warnings }) {
     getValue(field) {
       const s = state.get(this);
       const row = s.groups?.[s.pos]?.rows[0];
-      const value = row && s.groupBy.includes(field) ? db.value(s.table, row, field) : "";
+      const value = row && s.by.includes(field) ? db.value(s.table, row, field) : "";
       return value === "" ? null : value;
     }
     getDisplayValue(field) {
       const s = state.get(this);
       const row = s.groups?.[s.pos]?.rows[0];
-      return row && s.groupBy.includes(field) ? db.displayValue(s.table, row, field) : "";
+      return row && s.by.includes(field) ? db.displayValue(s.table, row, field) : "";
     }
     getUniqueValue() {
       return null;

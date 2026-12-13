@@ -47,20 +47,20 @@ ga.query();
 while (ga.next()) {
   byState[ga.getDisplayValue('state')] = Number(ga.getAggregate('COUNT'));
 }
-var total = new GlideAggregate('incident');
-total.addAggregate('COUNT');
-total.query();
-var all = total.next() ? Number(total.getAggregate('COUNT')) : 0;
-return { all: all, activeByState: byState };
+var last = new GlideAggregate('incident');
+last.addAggregate('MAX', 'sys_updated_on');
+last.setGroup(false);
+last.query();
+var updated = last.next() ? last.getAggregate('MAX', 'sys_updated_on') : null;
+return { lastUpdated: updated, activeByState: byState };
 ```
 
-- `getAggregate(...)` returns a **string**: wrap it in `Number(...)`. Without `groupBy` there
-  is exactly one row (`COUNT` is `'0'` when nothing matches); call `next()` once.
-- Other aggregates: `addAggregate('SUM', 'f')`, `'AVG'`, `'MIN'`, `'MAX'` and
-  `addAggregate('COUNT(DISTINCT)', 'f')`; read them back with the same arguments,
-  e.g. `getAggregate('MAX', 'f')`.
-- In a group loop, `getValue('f')` is the group's stored value and `getDisplayValue('f')`
-  its label. `orderByAggregate('COUNT')` sorts groups by their count.
+- `getAggregate(...)` returns a **string**: `Number(...)` for `COUNT`, `SUM` and `AVG`; a `MAX` or
+  `MIN` of a date is UTC `yyyy-MM-dd HH:mm:ss` text. A `COUNT` without a field is one row (`'0'`
+  when nothing matches). An aggregate on a field (`MAX`, `MIN`, `SUM`, `AVG`, `COUNT(DISTINCT)`)
+  **groups by that field** unless you call `setGroup(false)`: one `next()` reads the first group.
+- Read an aggregate with the arguments that added it. In a group loop, `getValue('f')` is the
+  group's stored value, `getDisplayValue('f')` its label; `orderByAggregate('COUNT')` sorts groups.
 
 ## Encoded queries
 

@@ -56,7 +56,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
 | `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
-| `npm run eval` | The agent-eval harness ([eval/README.md](eval/README.md)): replay the scripted transcripts; `npm run eval -- tasks` is the dry run of the tasks T1–T20 with scripted fake agents, `--agent claude\|codex\|copilot\|manual` runs a real agent against mock instances. Not part of `check` (its self-tests are, in `test/eval/`). |
+| `npm run eval` | The agent-eval harness ([eval/README.md](eval/README.md)): replay the scripted transcripts; `npm run eval -- tasks` is the dry run of the tasks T1–T20 and T27 with scripted fake agents, `--agent claude\|codex\|copilot\|manual` runs a real agent against mock instances. Not part of `check` (its self-tests are, in `test/eval/`). |
 
 ## CI
 

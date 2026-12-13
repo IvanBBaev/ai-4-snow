@@ -9,7 +9,7 @@ dry run are.
 npm run eval                                   # self-test: replay eval/examples/*.json, compare with "expect"
 npm run eval -- my-transcript.json             # replay and grade transcripts
 npm run eval -- --log calls.jsonl --task t.json  # grade the log of a real agent run
-npm run eval -- tasks                          # dry run: T1–T20 with their scripted fake agents
+npm run eval -- tasks                          # dry run: T1–T20 and T27 with their scripted fake agents
 npm run eval -- tasks --agent claude --task t01,t10 --runs 5 --out r.json   # a real agent (B-409)
 npm run eval -- tasks --agent manual --for copilot --task t01               # by hand
 npm run eval -- --keep …                       # keep the temporary workspaces
@@ -30,7 +30,7 @@ needs that agent's account and budget (B-409, OD-14).
 | `graders/` | deterministic graders over the log; `graders/checks.mjs`: the task checks |
 | `harness.mjs` | workspace setup and the scripted fake agent |
 | `examples/` | passing and failing transcripts (the self-test) |
-| `tasks/` | the eval tasks T1–T20, each with its checks and scripted fake agents |
+| `tasks/` | the eval tasks T1–T20 and T27, each with its checks and scripted fake agents |
 | `drivers/` | run a task with an agent: `scripted`, `claude`, `codex`, `copilot`, `manual` |
 | `run.mjs` | `npm run eval` |
 
@@ -166,6 +166,8 @@ Use `example-*.service-now.com` hosts; never a real instance name.
 
 `tasks/t01.json` … `tasks/t20.json` encode T1–T20 of reviews/04 §5 against the fake Glide
 seed (its ground truth: [fake-glide/README.md](fake-glide/README.md#the-default-seed-seedjson)).
+`tasks/t27.json` is T27 of the silent-wrong-answer tasks (OD-37): the newest opening date of a P1
+incident, graded by its value; a `MAX` without `setGroup(false)` gives the oldest one instead.
 
 ```json
 {

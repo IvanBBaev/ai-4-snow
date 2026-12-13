@@ -123,8 +123,8 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   `Object.values`, `Map`, `Set`, `Promise` (use `indexOf`, loops, `for (var k in o)`). Quote
   reserved words used as keys: `{ 'class': x }`.
 - `gr.field` is a GlideElement, not a value: read `gr.getValue('f')` (a string, or null) or
-  `gr.getDisplayValue('f')`; compare strings (`gr.getValue('state') === '2'`). Never return a
-  GlideRecord or GlideElement. `getAggregate('COUNT')` is a string: `Number(...)`.
+  `gr.getDisplayValue('f')`; compare strings (`gr.getValue('state') === '2'`). Never return a GlideRecord or GlideElement.
+  `getAggregate()` is a string: `Number(...)` for COUNT/SUM/AVG; MAX/MIN of a date is the UTC string. MAX/MIN/SUM/AVG without `groupBy` need `setGroup(false)`.
 - An unknown field in `addQuery` / `addEncodedQuery` is silently ignored and matches **every**
   record: check names with `kb` first.
 - `getValue` on date/time is UTC (`yyyy-MM-dd HH:mm:ss`); `getDisplayValue` is the user's zone.

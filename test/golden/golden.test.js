@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { GOLDEN_NONCE, goldenFiles, parseEs5, walk, walkOwn } from "../support/server-scripts.mjs";
+import { parse } from "../../vendor/acorn/acorn.mjs";
+import { GOLDEN_NONCE, goldenFiles, parseEs5, postedScripts, walk, walkOwn } from "../support/server-scripts.mjs";
+import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
 import { wrapScript } from "../../build/protocol.js";
 import { isGolden } from "./update.mjs";
 
@@ -70,4 +72,42 @@ test("the schema assertion reads no rows: a GlideRecord per table, isValid() and
     if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && node.callee.object.name === "gr") called.add(node.callee.property.name);
   });
   assert.deepEqual([created, [...called].sort()], [["GlideRecord"], ["isValid", "isValidField"]]);
+});
+
+/** The method calls on each named record, per enclosing function: `<function start>:<name>` → [{ method, args }]. */
+function callsByRecord(program) {
+  const calls = new Map();
+  const visit = (node, fn) => {
+    if (Array.isArray(node)) return node.forEach((child) => visit(child, fn));
+    if (!node || typeof node.type !== "string") return;
+    const scope = /Function/.test(node.type) ? node : fn;
+    const callee = node.type === "CallExpression" ? node.callee : undefined;
+    if (callee?.type === "MemberExpression" && !callee.computed && callee.object.type === "Identifier") {
+      const key = `${scope.start}:${callee.object.name}`;
+      calls.set(key, [...(calls.get(key) ?? []), { method: callee.property.name, args: node.arguments }]);
+    }
+    for (const [key, value] of Object.entries(node)) if (key !== "loc" && value && typeof value === "object") visit(value, scope);
+  };
+  visit(program, program);
+  return calls;
+}
+
+// B-278 (OD-33, OD-34): an aggregate on a field groups by that field unless the record calls
+// setGroup(false), and one next() then reads the first group only: every aggregate on a field
+// in a posted script (the discovery watermark of B-802, the instance info, the wrapper, the
+// capability probe) is on a record that calls setGroup(false) or groups explicitly.
+test("every posted aggregate on a field is on a record that calls setGroup(false)", () => {
+  const scripts = { ...postedScripts(), "probe --capabilities": ES_PROBE_SCRIPT };
+  const checked = new Set();
+  for (const [name, text] of Object.entries(scripts)) {
+    const program = parse(text, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true });
+    for (const [key, calls] of callsByRecord(program)) {
+      const onField = calls.some((c) => c.method === "addAggregate" && c.args[1] && !(c.args[1].type === "Literal" && c.args[1].value === null));
+      if (!onField) continue;
+      checked.add(name);
+      const ungrouped = calls.some((c) => c.method === "setGroup" && c.args[0]?.type === "Literal" && c.args[0].value === false);
+      assert.ok(ungrouped || calls.some((c) => c.method === "groupBy"), `${name}: ${key.split(":")[1]}.addAggregate on a field without setGroup(false)`);
+    }
+  }
+  for (const name of ["instance", "page-fields", "page-fields-since", "page-tables"]) assert.ok(checked.has(name), `${name} reads no aggregate on a field`);
 });

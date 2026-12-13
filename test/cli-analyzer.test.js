@@ -74,6 +74,20 @@ test("fixable findings block with a fix instruction; --force sends them, never a
   assert.deepEqual(syntax.instance.calls, []);
 });
 
+test("an aggregate on a field read with one next() is blocked until setGroup(false); --force sends it (B-278)", async () => {
+  const NEWEST =
+    "var ga = new GlideAggregate('incident');\nga.addAggregate('MAX', 'opened_at');\nga.query();\nreturn ga.next() ? ga.getAggregate('MAX', 'opened_at') : null;";
+  const blocked = await run(NEWEST);
+  assert.deepEqual([blocked.exit, blocked.json.failure, blocked.json.ran], [3, "blocked", "no"]);
+  assert.deepEqual(blocked.instance.calls, []);
+  const finding = blocked.json.analysis.findings.find((f) => f.rule === "CORR-AGG-IMPLICIT-GROUP");
+  assert.deepEqual([finding.action, finding.resolve, finding.line, finding.fix], ["block", "fix", 2, "Add ga.setGroup(false); before ga.query()."]);
+  assert.equal(blocked.json.next, "Fix the 1 finding(s) with resolve=fix and run again.");
+  assert.equal((await run(NEWEST.replace("ga.query();", "ga.setGroup(false);\nga.query();"))).exit, 0);
+  const forced = await run(NEWEST, ["--force"]);
+  assert.deepEqual([forced.exit, forced.json.analysis.forced], [0, ["CORR-AGG-IMPLICIT-GROUP"]]);
+});
+
 test("tier X needs --allow <RULE>; --write does not unlock it", async () => {
   const plain = await run(PROPERTY);
   assert.equal(plain.exit, 3);

@@ -27,6 +27,10 @@ export interface MemberUse {
   used: boolean;
   /** The call is the test of a loop: `while (gr.next())`. */
   loopTest: boolean;
+  /** The loops the member is repeated by, outermost first (the walk's loop frames). */
+  loops: readonly AnyNode[];
+  /** The function the member is used in; the program for the script body. */
+  fn: AnyNode;
   /** The member is assigned: `gr.short_description = 'x'`. */
   assigned: boolean;
   /** Calls chained on the call's value: `gr.addQuery(…).addOrCondition(…)`. */
@@ -123,7 +127,17 @@ export function recordTracker(): RecordTracker {
         const name = staticPropertyName(node) ?? (node.computed ? ctx.values.stringOf(node.property) : undefined);
         if (name === undefined) escapes.add(binding);
         const parent = ctx.parent;
-        const use: MemberUse = { name, member: node, used: false, loopTest: false, assigned: false, chain: [], chainUsed: false };
+        const use: MemberUse = {
+          name,
+          member: node,
+          used: false,
+          loopTest: false,
+          loops: ctx.loops.map((loop) => loop.node),
+          fn: ctx.fn.node,
+          assigned: false,
+          chain: [],
+          chainUsed: false,
+        };
         if (parent?.type === "CallExpression" && parent.callee === node) {
           use.call = parent;
           const ancestors = ctx.ancestors;

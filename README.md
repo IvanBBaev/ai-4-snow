@@ -29,9 +29,6 @@ you ask ─▶ agent looks up the instance model (kb) ─▶ writes a script ─
         ─▶ read: runs ─▶ change: waits for your consent ─▶ audited run ─▶ one JSON result
 ```
 
-It works next to ServiceNow's `now-sdk`: the SDK builds and deploys applications; ai-4-snow
-gives agents the instance's live context and a governed way to query and change it.
-
 ## Install
 
 ```sh

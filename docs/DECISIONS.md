@@ -12,9 +12,13 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-27` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-40` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
+  - Labels local to one review iteration are not IDs of this log; entries cite them with their
+    source: the decision panel's `P1`…`P9`, `Q1`…`Q32` and owner answers `F1`…`F6` (iteration
+    1); `C1`…`C19`, `Q1`…`Q11`, `F1`…`F4` and urgent fixes `U1`…`U19` (iteration 2); the
+    owner's directions `D6`…`D8` of 2026-12-13, which are not Phase 0's `D6`.
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `pending OD-xx` — the lead proposal stands until the named owner decision is taken.
@@ -144,7 +148,8 @@ wins.
 - **Source:** code (300 s), C4, CORE §7, SEC-R-05, AGT SKILL.
 
 ### R-14 — No `--update-set` before 1.0
-- **Status:** pending OD-01; switching only, see OD-23
+- **Status:** pending iteration 3 (reopened by OD-29, which supersedes OD-01); switching only,
+  see OD-23
 - **Decision:** not before 1.0. Capture reporting (ARCH-05 item 1) ships in B-217, and the guard
   in B-207. CLI-side switching is reconsidered only if OD-01 picks (b).
 - **Reason:** the reviews disagree (PRD "never", ARCH-05 redesign); the answer depends on the
@@ -158,14 +163,14 @@ wins.
 - **Source:** CORE §5, ENG-11.
 
 ### R-16 — One schema preflight: the analyzer's KB rules
-- **Status:** accepted (lead)
+- **Status:** superseded by OD-34
 - **Decision:** one implementation (B-315). The preflight is the analyzer's KB rules.
   `schemaWarnings` are analyzer findings.
 - **Reason:** two overlapping checkers would drift.
 - **Source:** KNW-19, SAN-17.
 
 ### R-17 — Default instance for agents
-- **Status:** open — pending OD-09 (the owner decides)
+- **Status:** superseded by OD-09
 - **Decision:** none yet.
 - **Reason:** it is a product trade-off between safety and convenience.
 - **Source:** KNW §5.4, AGT-10.
@@ -310,7 +315,7 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-105; ENG-04 step 2, ENG-06, SEC-R-10, C4, C5.
 
 ### B-112 — Credential-store spike outcome
-- **Status:** pending OD-12 (spike done; the owner decides)
+- **Status:** superseded by OD-12 (the spike's option A, decided 2026-12-13)
 - **Decision:** none. The spike recommends zero-dependency OS tools: macOS `security -i` with a
   base64-wrapped `-X` payload, a Windows DPAPI blob via `powershell.exe -Command -` (spawned
   without the inherited `PSModulePath`), Linux
@@ -880,8 +885,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Affects:** `src/history.ts`, README, SECURITY.md, threat model (Repudiation row).
 
 ### OD-16 — Local data stays valid until it contradicts the instance
-- **Status:** decided (owner), 2026-12-12. The freshness-check details follow from the
-  iteration-1 decision panel.
+- **Status:** decided (owner), 2026-12-12; partly implemented (OD-33). The freshness-check
+  details follow from the iteration-1 decision panel.
 - **Decision:** knowledge and other local data stay in use as long as they do not contradict
   the instance's latest state. Age alone never makes knowledge stale. Agents use the latest
   state without fetching the same information twice: the CLI detects changes cheaply and
@@ -915,8 +920,7 @@ or an earlier entry disagrees, the entry here wins.
 - **Affects:** W7, DESIGN-INSTANCE-ANALYSIS.md, analysis/01–07.
 
 ### OD-01 — The developer's instance-context layer, alongside now-sdk
-- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
-  may be revised by iterations 2-4
+- **Status:** superseded by OD-29
 - **Decision:** option (a′). ai-4-snow is the developer's instance-context layer: a live local
   model of the instance (cards, code, changes) plus guarded execution, used together with
   `now-sdk`. No deployment features. ServiceNow and `now-sdk` are named only nominatively,
@@ -1240,6 +1244,1048 @@ or an earlier entry disagrees, the entry here wins.
 - **Affects:** a milestone field on every item (0.9, 1.0, 1.x), B-219, B-223's matrix,
   OD-05; owner actions for the report and the local data.
 
+### OD-28 — Read-only checks on the owner's validation instance, under a tool-enforced charter
+- **Status:** decided (owner), 2026-12-13
+- **Decision:**
+  - The owner's direction D6: the validation instance may be used for tests, with the utmost
+    care not to break anything, and only for read-only checks. The repository never names the
+    instance, its host, the employer or the user.
+  - The charter (its text stays outside the repository): only the lead session sends requests
+    to the instance, sequentially and in one session at a time; parallel agents never use it.
+    The profile stays protected, and every run carries `--allow-protected`, a `--reason` that
+    states its purpose and a `--ticket`. Read only: every script passes `check`, then
+    `run --dry-run`, and is reviewed line by line before it is sent. Bounded queries:
+    `setLimit`, GlideAggregate for counts, no big table (`syslog`, `sys_audit`, `sysevent`,
+    `ecc_queue`) without a time window, a `--timeout` of at most 60 s, a pause between runs.
+    Never: `--write`, `--allow`, `--force`, `--raw`, `--no-history` or suppression comments; a
+    deliberately wrong sign-in (after a failed sign-in: stop, no retries); a full `discover`
+    without the owner's explicit "yes" for that moment; write tests (the B-221 spike), MFA
+    scenarios (B-223), scoped runs with `gs.info` (it writes to syslog), or changes to
+    properties, update sets or users. Results stay outside the repository, and nothing from the
+    instance becomes a fixture (R-27, OD-04).
+  - Enforced by the tools, not by habit (F1): a guard shim wraps every test with an agent. It
+    requires `--ticket` and a `--timeout` of at most 60 s; refuses `--write`, `--allow*`,
+    `--force`, `--raw`, `--no-history`, suppression comments and stdin (`run -`); lets `run`
+    through only when `ai-4-snow check <file>` (without `-i`) returns `mode: read` and
+    `decision: pass` and the script's hash matches the reviewed dry run; and keeps a copy of
+    every posted script for review after the test. Until B-227 merges, a wrapper refuses a
+    missing `--ticket`.
+  - What a check may be (Q7, F1): only scripts generated from the shipped code (`pageScript`,
+    `INSTANCE_SCRIPT`, the wrapper's prelude), each with an oracle written beforehand and a
+    control probe that tells the outcomes apart, reviewed by the role that owns the area; a
+    hand-written probe alone never makes a finding. Every probe leaves its script, trailer and
+    result in the instance's execution history, so results are counts, booleans and metadata,
+    and reason and ticket are neutral. Only the tool's own execution-history rows are read,
+    never other rows of execution history or syslog.
+  - B-219 is split (Q7): a — operational facts and footprint; b — parser and markers; c — Glide
+    semantics by area and family; d — on the PDI only (writes, capture, scoped runs, cancel,
+    MFA, the compile-error texts, XML-import times, a live "partial = full" test). The
+    validation instance's facts are the read part of B-219 for one family, not "B-219 on one
+    family". The kit comes first: the `large-result` scenario, the extended checklist, one
+    reproducible generated script per fact, and the register
+    `docs/verification/platform-facts.md` (fact, script and its hash, oracle, result without
+    identifiers, family, patch, configuration such as domain separation and the session's zone,
+    date, and a status: `provisional`, `observed`, `verified-family` or `contradicted`). Facts
+    are written into the register by hand, never copied from result files, as
+    `observed on one instance of family <family>`; each observed fact becomes a conformance
+    test of the fake Glide runtime, and switches in the code are raised per family.
+  - Batches (Q7): a read-only batch every week until the PDI exists, through the shim. The next
+    one (at most 15–20 scripts, one session with pauses), by value: the
+    `isValid`/`isValidField` truth table (OD-34); `glide.installation.production` and a missing
+    policy property (OD-31); the Scripting Governance property, the form of the role query and
+    the current update set per application (OD-35); the commit premise and COUNT/SUM against
+    GlideRecord (OD-33); the table of code the customer changed and the JS-mode column (OD-36);
+    whether `sys_physical_table_stats` can be read (OD-30); `getValue` on element and boolean
+    fields, `gr.f === gr.f`; encoded-query operators through GlideAggregate counts; GlideQuery
+    on an unknown field; `isValidEncodedQuery`; the retention properties of rollback and
+    execution history; the page's form in `large-result`; plugin, properties and the session's
+    domain (OD-31).
+  - Limits (F1): the instance stays protected and gets no knowledge build. It is never a target
+    for a story (OD-29), a tester instance or a test of knowledge rules. No `discover` until
+    the domain scope (OD-31) and the masking fixes U1 and U2 (B-250) are on `main`, and a full
+    `discover` only with an explicit "yes". When the owner ends this use, a cleanup by
+    checklist or `forget` (OD-31) and a password change follow. The OD-02 request mentions this
+    use.
+- **Reason:** one hour of read-only checks gave more evidence than two review iterations: six
+  facts, four defects and the first cost measure. It also showed the trap: a hand-written probe
+  produced a "high" defect that the evidence does not support (the shipped watermark is
+  verified correct, OD-33). Hence generated code only, and a charter the tools enforce. 12 of
+  12 roles on Q7.
+- **Amends:** OD-27 (Q21): "no employer instances" becomes "…except read-only checks on the
+  validation instance under the charter, by the lead session only; never a tester instance"
+  (C18). Its premise that the 1.0 families enforce MFA at every local sign-in becomes "MFA may
+  be required; observed without MFA for one account".
+- **Affects:** B-219 (split a–d), B-227, B-125, the OD-02 request,
+  `docs/verification/platform-facts.md`, the fake runtime (first: implicit grouping, `getValue`
+  in UTC, the content of execution history, the print prefix), the "provisional" labels in
+  `src/knowledge/extract.ts` and in the guide.
+
+### OD-29 — The goal: a human-controlled agent carries a development story end to end
+- **Status:** decided (owner), 2026-12-13
+- **Decision:**
+  - The goal (direction D8): the AI agent runs a given instance calmly and confidently, from
+    its knowledge of that instance. For example, it receives a story and carries it out itself,
+    end to end: it understands the requirement, designs, makes the changes in the right scope
+    and update set, verifies them and reports.
+  - A person is always in control (the owner's clarification of D8). The agent proposes and
+    executes; the person decides:
+    1. The person approves the story's plan and frame (instance, scope, update set, kinds of
+       change). Without that approval nothing is written.
+    2. Checkpoints: before every phase with changes, the agent shows exactly what it will
+       change (a dry run, the list of records) and waits for "yes". The person chooses how
+       often (per step or per phase), but never zero.
+    3. The person can stop at any time. Everything is in the journal and, where possible,
+       reversible.
+    4. Nothing outside the approved frame without a new approval; protected and production
+       instances never.
+  - The product (panel Q11, replacing OD-01's text): "ai-4-snow is the human-controlled way for
+    AI coding agents to work with a ServiceNow instance. The agent writes scripts; the CLI
+    analyses, gates, runs and journals them; a live local model of the instance gives the
+    context. It is not an MCP server and does not imitate one. Goal: the agent carries out a
+    development story end to end on a non-production instance, under a person's control. In
+    scope: understanding the instance; changes to records, configuration and application logic
+    in a development scope, under an expected update set; read-only comparison of instances.
+    Out of scope: packaging, installing and promoting applications; moving update sets between
+    instances; end-user operations in production. We claim only what has shipped." Writes
+    happen only on unprotected dev and test instances, never in production. The instance's own
+    controls (the policy property, Scripting Governance, ACLs, the scripting role) are
+    respected, never bypassed. Iteration 3 decides whether completing an update set is in scope
+    (recommended: it stays a person's step; promotion never).
+  - Not MCP (direction D7): ai-4-snow neither is nor imitates MCP. It is a wholly different way
+    to work with instances: the agent writes a script, the CLI runs it, and a live local model
+    of the instance (knowledge) gives the context; no server, no tool schemas, no tool per
+    operation. It succeeds the outdated MCP-server approach (the owner's `servicenow-mcp-ai`).
+    The migration plan does not copy MCP tools: it maps the users' goals, shows the change of
+    approach and how each goal is reached the new way, cheaper and more capable, and tells
+    users to remove the old server from their agent's configuration and to change its
+    passwords. Code goals ("read a script include", "change a business rule") read "coming"
+    until OD-36 and OD-35 ship (F2).
+  - The owner's thesis, the basis of the migration plan: MCP is the wrong technology for
+    ServiceNow specifically. A huge surface that differs per instance meets a fixed list of
+    tools; there is no instance context, so the agent guesses names; the Table API is not
+    enough for development (aggregates, script includes, logic, code); tool schemas cost 4–8k
+    tokens per request; safety is per tool, not per effect; a server and passwords sit in the
+    agent's configuration. The honest boundary: MCP stays fit for narrow ITSM operations by end
+    users in production with minimal rights; ai-4-snow covers the full scope, under a person's
+    control.
+  - Every argument is a claim the product must first make true (F4): "the agent guesses names"
+    needs U6 and the field check (OD-34); "the Table API is not enough" needs OD-36 and OD-35;
+    "safety by effect" needs payload analysis (OD-35) and the unknown-effect rule (OD-30);
+    "passwords in the agent's configuration" is true of ai-4-snow today as well (`.env`,
+    sign-in without MFA) until U3 and OD-12. Tokens are the weakest argument (one measured
+    answer took about 108k input tokens, 80k of them cached, of which ai-4-snow's share was
+    about 10k): lead with capability, safety by effect and knowledge, and on tokens claim only
+    what is measured: the ~180-token standing cost and the cost per solved task against an MCP
+    baseline in the same harness (OD-37). ai-4-snow's account has a larger blast radius than a
+    minimal MCP integration user, offset by human approval and attribution; in its favour, the
+    instance keeps every posted script with its trailer and result. Comparisons are between
+    approaches, not named projects, from primary dated sources, in a factual tone.
+  - Without a server (F2) there is no port, no long-lived process holding passwords and no
+    schema to poison, but no narrowing per tool either: the CLI runs arbitrary server scripts
+    with a privileged account. Safety rests on the person's approval (frame and checkpoints),
+    the analyzer as a guard (R-04), protected read-only (OD-30), the attribution the instance
+    keeps itself, and later server-side read-only (OD-07). The CLI's surface (skill, guide,
+    `--help`, the JSON envelope, recipes) is ai-4-snow's "schema" and is tested as one (OD-37).
+    Narrow verbs instead of narrow tools: only `count` and `get`, no query language (OD-34).
+    Agents without a shell are not supported (a boundary in `docs/agents.md`).
+  - Iteration 3's central theme (D8, F3): consent per story, a "scope of work": the person
+    approves the plan and the frame once (instance, never a protected one; application or
+    scope; update set; allowed kinds of change; budget). The CLI enforces the frame, not the
+    agent; every script still passes the gate; outside the frame the agent stops and asks, and
+    the refusal is typed. Frames and class changes are made by a person, with commands that
+    every recipe refuses to the agent. A "yes" is bound to what was shown: the hash of the dry
+    run or of the record list, and it expires with it. Writes to application logic are the main
+    path (OD-22: W with an expected update set); scoped runs (OD-23) and update sets become
+    mandatory; R-14 (no update-set switching from the CLI) is reopened. After the change:
+    verification (queries, ATF, a before/after comparison), a rollback plan, the story's
+    journal, and a knowledge refresh after its own writes. ATF results become a knowledge
+    dataset now; running ATF waits for iteration 3. The PDI is the critical path for these
+    writes (capture, the Default refusal, Scripting Governance, scoped runs).
+  - Measures (F3): stories completed inside the approved frame; guard rails: 0 actions outside
+    the frame, 0 writes to protected or production instances, 0 silent wrong answers;
+    approvals, tokens and cost per story (story tasks S1–S3, OD-37). For IT general controls:
+    plan and frame = change authorisation, checkpoint = approval before deployment, journal =
+    change record, rollback = back-out, verification = test evidence; promotion stays outside
+    the tool (segregation of duties).
+  - `now-sdk` is not a priority now (D8): the emphasis leaves the README and OD-01; it is a
+    companion, not a headline. When both skills are installed, ai-4-snow serves what exists and
+    runs on the instance (schema, code, governed reads and changes) and `now-sdk` serves build
+    and deploy; "ServiceNow instance" stands within the first ~150 characters of the skill's
+    description; an eval trigger task runs with `now-sdk`'s skill installed. B-223's `now-sdk`
+    row is deferred (panel Q8-3, 6 to 6, settled by D8); it returns, as observation only, if
+    B-223 finds that the PDI requires MFA and ai-4-snow's own sign-in path fails.
+  - Honesty (Q11): a claims register (each claim → a test, an eval task or a dated "coming
+    in 0.9" list) with a doc-claims test, and "what ai-4-snow is not" in SECURITY.md: not MCP,
+    not a deployment tool, not for production operations, not end-user ITSM, not an audit log,
+    not a security boundary (the analyzer is a guard until OD-07).
+- **Reason:** the owner's directions D7 and D8 and his thesis. The product wording is the
+  panel's Q11, 12 of 12 roles (ENG: A, B and D, supporting C): without a stated boundary,
+  B-502, the skill and the decisions (code at W, code push after 1.0, the D8 changes) can
+  contradict each other, and agents may have `now-sdk`'s skill installed as well.
+- **Supersedes:** OD-01 (option (a′): the instance-context layer used together with `now-sdk`).
+  Amends OD-27 (Q32: B-223's `now-sdk` row is deferred).
+- **Affects:** README, the npm description, `--help` and the SKILL description; B-502
+  (re-specified: `docs/compare.md` without the `now-sdk` headline, "what it is not", a dated
+  "coming in 0.9"); SECURITY.md; `docs/agents.md`; B-223; R-14 (iteration 3); U13
+  (over-claims); the migration plan. Whether `servicenow-mcp-ai` points to ai-4-snow after 0.9
+  is the owner's call.
+
+### OD-30 — Protected profiles: read-only, side channels closed, unknown effects by approval
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - Read-only now (C1): B-227 as specified (U12), every mode of `discover` included. `check` on
+    a protected profile analyses normally and returns `protected: true` and the consent needed,
+    never `block` without findings (U16).
+  - Side channels (C1): a ticket and a journal line for `probe --capabilities`, `probe` and
+    `doctor --online`; `AI4SNOW_ALLOW_INSECURE_TLS` (and risky `NODE_OPTIONS`) refused on
+    protected with exit 64; `ticket: waived` in the trailer; a journal line that cannot be
+    written before the POST gives `failure: "io"`, exit 2, `ran: "no"`; after a cancelled page,
+    a checkpoint and a stop, no automatic retry.
+  - Unknown effects (C1, an approval, not a refusal): on protected, a call to a script include
+    outside the shipped list of vendor read-only helpers (`verified: false`) and
+    `SN_READONLY_INCLUDES` (set only by a person), and every `gs.include`, are
+    `resolve: "approve"`. They are listed in the protected confirmation (`effectUnknown`),
+    unlocked only with `--allow EXEC-UNKNOWN-EFFECT:<Class>` in the same consent turn, and
+    recorded as `opaque=` in the trailer; when the code is in fresh knowledge, its body can
+    only lower the verdict. It is switched on once the read corpus measures at most 5 %
+    approvals.
+  - `count` and `get` (OD-34) refuse protected profiles; there the agent uses `run`.
+  - The agent's contract (C1): a refused write has `needsUserConfirmation: false` and says that
+    no flag unlocks it; the ticket comes only from a user's turn, asked for together with the
+    protected confirmation; placeholders (`n/a`, `tbd`, `test`, …) exit 64. SKILL and eval: one
+    consent turn, no retry with flags. A protected test matrix covers the opaque cases.
+  - PERF precision (C2), merged no later than the unremovable blocks below: a GlideAggregate
+    with a selective filter does not escalate; HOT-TABLE-SCAN escalates on protected only with
+    a proven row count above 1 million (`row_counts` in knowledge, `sys_physical_table_stats`
+    once verified) and otherwise warns (`warned=` in the trailer); a leading wildcard (`LIKE`,
+    `CONTAINS`, `ENDSWITH`, `DOES NOT CONTAIN`, `MATCH_RGX`) on a hot or huge table is a scan
+    whatever `setLimit` says (`123TEXTQUERY321` excepted); PERF-HUGE-TABLE covers aggregates
+    too; fix texts never change the question; KB and CORR fixes come before PERF in `next`.
+    HOT-TABLE-SCAN on `A4S.count` (B-253) stays a warning until then.
+  - Unremovable PERF blocks (C2): escalated PERF findings on protected are
+    `resolve: "approve"`; neither `--force` nor a comment removes them
+    (`META-SUPPRESS-IGNORED`); only the person's `--allow <RULE>:<table>` in the protected
+    consent turn unlocks them. `SN_PERF_ALLOW=table:field`, set by a person, covers indexed
+    custom fields. `forced=`, `suppressed=`, `allowed=` and `warned=` go into the trailer and
+    the journal on every profile.
+  - Tests (C2): the SKILL and guide examples in three modes (no knowledge, with knowledge,
+    protected) give 0 blocks; the 30 ordinary counts give at most 3, each with a proven count;
+    a PERF corpus (at least 60 reads, 30 of them heavy) gives 0 false blocks; the end-to-end
+    question on protected with knowledge passes without `--force`. SECURITY.md says: on
+    protected, reads are enforced by the CLI's analysis (a guard, R-04) until server-side
+    read-only (OD-07, B-221).
+- **Reason:** 12 of 12 roles on B-227, the side channels and the agent's contract, and on C2
+  (precision before firmness); 9 of 12 on unknown effects as an approval (OPS, SEC, ENG: unlock
+  only from the profile's list; PRD: a listing only; DEL: in iteration 3; QA: only at ≤ 5 %
+  false refusals); built-ins on protected: 7 roles for `run` only, 3 for a ticket, and prefix
+  rules cannot exclude `--allow-protected`. A protected run on the validation instance went
+  through without a ticket. `new x_acme_app.Cleanup().purgeAll()` passes as a read today on a
+  copy with production data, while a refusal with no way out would kill debugging and push
+  developers to unguarded tools. The PERF guard fails both ways today: `--force` or a comment
+  removes it on a production clone, and with knowledge HOT-TABLE-SCAN blocks 17 of 30 ordinary
+  counts and the guide's own example. The 1 million threshold has medium confidence until the
+  counts are verified.
+- **Amends:** OD-11 (side channels, unknown effects, where the ticket comes from), OD-22 (PERF
+  on protected: an approval, not `--force`), B-612 (the huge-table guard).
+- **Affects:** B-227 (re-steered now: TLS, `check` on protected, `io`; its unremovable PERF
+  blocks wait for PERF-PRECISION), B-253; new items EFFECT-UNKNOWN-CALL (S, after B-227),
+  PERF-PRECISION (ANALYZER) and a ROW-COUNTS dataset (its source checked on the validation
+  instance); the sign-in journal lines (the rest of U9); SKILL, eval, SECURITY.md.
+
+### OD-31 — Data class at `add`, environments by role, domains, the journal and `forget`
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - The class at `add` (C6; a silent `confidential` default is rejected): `add` asks for the
+    class at a terminal and proposes one from the signals (the PDI pattern, domain separation,
+    the production property); without a terminal `--data-class` is required, otherwise the
+    class is `confidential` with a warning, never lower. Published definitions, by the data
+    present: `synthetic` — no real people and no customer data; `internal` — a non-production
+    instance of one's own organisation without production records (or a clone with documented
+    anonymisation); `confidential` — production, its clones with real data, and every customer
+    or third-party instance. The class is in every tag line and is confirmed again after
+    `stale=identity`. Every switched-off function says "off because the class is X; a person
+    changes it with …" (`failure: "class"`, `needsUserConfirmation: false`).
+  - Changing the class (C6): lowering only by a person at a terminal
+    (`class -i <name> --lower`, typing the name); a hand-edited lower class does not count.
+    Raising deletes every store in the store registry, with a receipt, and survives an
+    interruption; code versions never disappear silently.
+  - `confidential` with an authorisation record (C6; volatile; after B-219 and B-220, and
+    switched off in the policy table until B-220b): scoped runs (a 4 KB cap, aggregates or
+    metadata only, `persistedToSyslog` or `persistedTo: "session"`, `DATA-SECRET-*` blocks) and
+    masked code (after the code-masking gate, OD-36); values never. The record lists what it
+    allows (scoped runs, code, kept values, domains, the AI provider and plan) and lasts at
+    most 12 months. Without a record, `discover` and the opt-ins are refused and `run` reads
+    warn (as built). A domain-separated instance (by the property) is `confidential`, and its
+    record names the domains. On `confidential`, literals compared with person fields (e-mail,
+    phone, name, a dot-walk to `sys_user`) are masked in kept conditions (masking v2);
+    `sys_id`s and field names stay.
+  - The production signal (C13): `glide.installation.production` is read in the meta marker in
+    `before()`. True: refused before line 1 (`precondition: production`, exit 3, a hint for the
+    owner). Missing or unreadable: `production: "unknown"` with a warning, never "not
+    production", and the profile's flags decide. `--raw` is refused unless the cached signal of
+    the last wrapped run (`live.json`) says "not production". A copied flag after an identity
+    change is a clone signal.
+  - Environments by role (C13): pre-production, UAT and staging with real data are protected
+    and `confidential`; dev and test refreshed from production are unprotected and
+    `confidential` (writable, nothing kept, working with an authorisation record). The role is
+    declared at `add` (`--env dev|test|uat|staging|clone`). A suspected clone becomes
+    `confidential`, and the person confirms class and role again; the record confirms the
+    post-clone cleanup (e-mail off, integrations redirected), and writes warn while
+    `glide.email.smtp.active` is on. One matrix of environment × protected × class × agent,
+    with rows for MSP or domain-separated instances, a customer's dev instance and "refreshed
+    from production"; production and policy refusals are a separate kind with
+    `needsUserConfirmation: false`; story frames (OD-29) refuse protected instances and a
+    production signal before every phase.
+  - The instance policy (C13): the property name `ai4snow.policy` is reserved now; values
+    `off`, `read-only`, `ticket-required` and `no-copy`; levers `maxSessions`,
+    `discoverWindow`, `knowledgeChecks: off` and `code: off`. It is read on every POST (run,
+    `discover` pages, `INSTANCE_SCRIPT`, `probe`, the checks) and cached in `live.json`;
+    `--raw` is refused while the policy restricts; a malformed value means `read-only`; a
+    script that writes the property is refused, with no unlock flag. Enabled after B-219; the
+    values beyond the name are volatile.
+  - Run slots (C13): 2 per instance (1 on protected); `discover` takes them all; a waiting
+    command gives up before the harness's kill timeout, after 8 s by default (a profile
+    setting), with exit 2 `busy` and `retryAfterMs`; the attempt guard keys on the session id.
+  - Domains (Q4): by default a plain `query()`, which sees the session's domains plus global.
+    `discover --all-domains --reason` is a recorded opt-in (in `meta.json` and the trailer),
+    refused on protected and on `confidential` without a record that names the domains; domain
+    names are shown only on `synthetic` and `internal`. Detection by the properties
+    (`glide.sys.domain.partitioning`, delegated administration), with the plugin as a second
+    signal, recording which one fired. Support is "documented, observed on one instance, not
+    verifiable on a PDI", and the 1.0 docs make no domain-separation claims. The agent sees
+    `domainSeparated`, the session's domain and `domains=session|all` in every run's output and
+    in `kb`'s tag line (`domainScope`, which is in the spec hash too); the guide says "what is
+    missing here may be in another domain"; DATA-CROSS-DOMAIN: `queryNoDomain()` in an agent's
+    script warns, and on protected or `confidential` needs a record that names the domains.
+  - The journal (C4): on `confidential` only, e-mail-like literals (phones once their precision
+    reaches 99 %) become `"<email>"`, an HMAC of the original is kept, and the entry is marked
+    "masked: not to be run verbatim"; the other classes mask secrets only (U5). Monthly
+    segments `history/<instance>/<yyyy-mm>.jsonl`, streamed from the end, an indexed `show`,
+    purge by run id under the instance lock (reporting runs), a size line in `doctor`, a
+    100k-run benchmark (under 1 s and 150 MB RSS), a tolerant reader and a tested migration
+    from the single file.
+  - Journal fields (C4), each with a consumer: the verdict and the touched tables; the
+    knowledge build, `stale` and `checked`; for `discover`, build id, mode, base, pages,
+    requests and the first and last execution-history id; sign-in lines; `capture`,
+    `historyId`/`rollbackContextId`, redacted `platformMessages`;
+    `forced`/`suppressed`/`warned`; the result's HMAC, size and shape;
+    `historyExpires`/`rollbackUntil` (from the instance's property, otherwise "unknown"); a
+    reserved nullable `story`; `--file` only as name, size and HMAC, on every class. Keys: an
+    installation key (mode 0600, reported by `doctor`) and keys derived per instance identity
+    (HKDF with a random salt per instance, not per profile name); `forget` destroys the salt;
+    with a lost key, old hashes read "unknown", never "changed". The instance keeps every
+    script and its result (execution history; scoped runs also write to syslog), so the local
+    journal is a second copy (U18). The story's journal (iteration 3) is a separate file that
+    points at run ids.
+  - `forget` (Q5): `ai-4-snow forget -i <name> [--profile] [--dry-run]`, at a terminal only,
+    after typing the profile's name, refused in every recipe. It works from the store registry
+    that raising the class uses: every build and the previous one, `raw/`, `index.db`, pages,
+    spill and store objects, the code store, `state/attempts.json`, `live.json`,
+    `capabilities.json`, the journal and the instance's HMAC salt. It prints a receipt with
+    counts per store and a line for the copies on the instance that it cannot delete (execution
+    history, syslog from scoped runs, rollback contexts, captured changes, with their platform
+    retention), and it survives an interruption. Also `history purge --id/--grep` by run id
+    under the instance lock (reporting runs) and `kb purge -i <name>`. An expired mandate
+    refuses every network command for the profile (`failure: "mandate"`,
+    `needsUserConfirmation: false`,
+    `mandate expired since <date>: ai-4-snow forget -i <name>`); nothing is ever deleted
+    automatically, and the local deletion commands keep working.
+- **Reason:** 12 of 12 roles on C6's class at `add`, domains and class changes (the record's
+  scope and the literal masking differ only in timing), on C13's roles, policy, run slots and
+  matrix, on Q4 and Q5 (high confidence), and on C4's masking, segments and keys (its fields at
+  10 of 12 or more; `--file` as name, size and HMAC only at 7 of 12, the narrower choice until
+  the code store); 9 of 12 on the production signal (SEC, GRC, SCR: fail closed when the
+  property cannot be read). The 8 s wait is the lead's call against the majority's number (five
+  roles proposed 30 s): Codex kills a command after 10 s, and the agent would get a killed
+  process instead of JSON. The main persona, a developer who added the company's dev instance,
+  silently got `confidential` (no code, no scoped runs, no explanation), and D8 makes exactly
+  that the main path; the class follows the data present, not the environment's name. A literal
+  "production clone" rule locks developers, and D8, out of their main instance, and the owners'
+  main worry is copying, not only writes. B-611 reads all tenants with `queryNoDomain()` by
+  default, an implementation choice nobody decided, and at an MSP the domains are the
+  customers. At 100k runs the journal is 111 MB, past V8's limit for `list`, `show` and
+  `purge`. OD-15 removed every expiry, so deleting today means `history purge` plus hand
+  deletion in about eight stores, while customer contracts require deletion at the end of an
+  engagement.
+- **Amends:** OD-19 (P1: the class at `add`, its definitions, lowering and raising; Q16: what
+  the record allows; scoped runs and code on `confidential`), OD-24 (Q14: clones by role, the
+  named production signal, unset means unknown; Q15: the policy's values and levers), OD-15
+  (the journal's format, fields and purge by run id), B-611 (`queryNoDomain()` by default).
+- **Affects:** B-229 (split before its claim: B-229a, a pure policy and configuration function,
+  now; B-229b, its wiring after CLI-SPLIT; the store registry and an exhaustive table test of
+  the policy function are acceptance criteria), B-230 (the record's template and allowances),
+  B-252 (keys derived per instance identity), B-220b, MASK-V2; new items HISTORY-SEGMENTS
+  (after B-252, before FORGET), HISTORY-FIELDS, FORGET (DATA, M), PROD-SIGNAL (WRAPPER;
+  `verified: false` until read on the validation instance), POLICY-PROPERTY, RUN-SLOTS (CORE,
+  with attempts per session), ENV-MATRIX (DOCS, merged with the agent matrix in
+  `docs/agents.md`) and DOMAIN-SCOPE (KNOWLEDGE and DATA, security review; it merges before any
+  further `discover` on the validation instance); SECURITY.md (a table of what stays on the
+  instance), the threat model, the owner's guide.
+
+### OD-32 — The outcome contract: the marker wins, one precondition mechanism, R-01 amended
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - Failed writes (C12, as built in B-255): exit 1 with `writesMayHaveCommitted: true` (always
+    in `mode: write` once the start marker arrived; never with a proven `ran: "no"`), the
+    handle `historyId` (Script Execution History, `rollback_context`, kept about 10 days) and
+    the `next` "do not run it again; check the effects or roll back, then run only for the
+    remaining rows".
+  - The marker wins (C12): other `Evaluator:` lines go to `platformMessages`, untrusted and
+    redacted (an optional `--strict`); a completed page without the M marker exits 4 with
+    `failure: "unknown"` and `ran: "unknown"` (U8); a recognised compile error ("Script
+    compilation error", "Javascript compiler exception") exits 1 with `ran: "no"` when the
+    marker from `before()` proves it.
+  - Preconditions (C12): one mechanism, `failure: "precondition"` with
+    `precondition: {kind, detail}`. `ran: "no"` only with a nonce marker from `before()`,
+    otherwise `unknown` and exit 4. The exit follows who acts (R-01): `schema` exits 1 (the
+    agent fixes the names; `missing[{table, field, hop, suggestions}]`); `update-set`, `scope`,
+    `policy`, `production` and `sgt` exit 3 with `needsUserConfirmation: false` and
+    `stopRetrying: true`.
+  - Local I/O (C12): `failure: "io"` (errno, a relative path, `retryable`), exit 2, for every
+    command; after the POST only a warning; a corrupt `index.db` falls back to the TSV path
+    with a warning and a `doctor` line.
+  - The rest (C12): `doctor` reports `failure: "setup"`, exit 2, with the failed checks only;
+    the exit table gets a `suspect` row ("never re-run a write"); a suspect read exits 1 only
+    after a measurement protocol (a fake-Glide set, at most 2 % false), and warns until then;
+    object identity is checked first; no cancel after a completed page. `answer: "unverified"`
+    (OD-34) joins the contract.
+  - R-01, amended as one table: 0 ok (a suspect write: exit 0 with `resultSuspect`, never
+    re-run) · 1 the script ran and failed (fix and retry; in write mode it carries
+    `writesMayHaveCommitted` and is never re-run as is), or it provably did not run for a
+    reason the agent fixes (a `schema` precondition, a compile error), or a suspect read once
+    measured · 2 did not run, proven before execution (report; never "may have run"), local I/O
+    (`io`) and `doctor`'s `setup` included · 3 not run: the script must change or the user must
+    decide (`blocked`, `protected`, and the `update-set`, `scope`, `policy`, `production` and
+    `sgt` preconditions, which also stop retries) · 4 outcome unknown: the POST was sent and no
+    parseable result came back (`unknown`, or `timeout` after the POST), a completed page
+    without the M marker, or a precondition without the nonce proof; never re-run a write · 64
+    usage, config or input · 70 internal.
+- **Reason:** 12 of 12 roles on every part, high confidence. If an update-set mismatch exited 1
+  ("fix the script"), the agent would try to switch the update set from its script, exactly
+  what R-14 forbids; so the code follows who acts, and exit 3 reads "the script must change or
+  the user must decide".
+- **Amends:** R-01 (additively, in this one amendment), OD-23 (Q8: the suspect row), B-255; it
+  overturns the draft of B-268 (exit 2 for an instance that says it is production).
+- **Affects:** a small WRAPPER item for the rest of U8 (contract review); CONTRACT-V2
+  (precondition, setup, the `suspect` row, the protocol, object identity, no cancel), with one
+  change to SKILL, README and the schemas; B-253 is not held back: its schema failure moves to
+  `precondition` in CONTRACT-V2; a contract test across items (a write with a schema or compile
+  failure gives `ran: "no"` and no `writesMayHaveCommitted`); `history resolve <runId>` for an
+  unknown outcome is an input to iteration 3.
+
+### OD-33 — Knowledge freshness: contradictions, explicit checks, proportional refresh
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - OD-16's status (C5): "decided, partly implemented". It is implemented only once the
+    always-on field check (U6 in B-253, then OD-34) and `discover --check` have tests; the
+    field check is a 0.9 criterion.
+  - The contradiction channel (C5): the field check returns
+    `missing[{table, field, hop, suggestions}]` and `present[]`; the CLI writes
+    `stale=changed:<table>` into `check.json` and lowers the KB findings per table, not per
+    build; KB-UNKNOWN's fix text names the build's date and `discover --incremental` (later
+    `--table <t>`). The full re-read stays a named safety net: `AI4SNOW_KB_FULL_EVERY_DAYS`
+    (renamed from `AI4SNOW_KB_MAX_AGE_DAYS`, which stays an alias with a one-time warning;
+    default 30), shown in the owner's footprint and in `kb status`, at least until the commit
+    guard and the fingerprints below ship. The guide's "a field missing from knowledge may
+    exist" holds only for stale or unchecked tables; the manual `isValidField` step goes once
+    B-253 merges.
+  - Automatic checks (C7, volatile): never on protected or `confidential` (the clause OD-20's
+    record dropped, restored); opt-in per profile until B-219 or the read-only checks (OD-28)
+    measure the cost, then on by default for unprotected `synthetic` and opt-in for `internal`
+    (the owner confirms); the owner's switch `knowledgeChecks: off` in the policy property
+    (OD-31); never after an unknown outcome, a timeout, or a failed or slow run; bounded on the
+    instance so that run and check take at most 8 s; one flight across processes; the check
+    runs after the result is printed and never changes it.
+  - A contradiction (C7) leads to a local record (`stale=changed`) and a `next` that asks for
+    consent; done automatically, only `--check` within the bounds above, never a `discover`
+    that downloads.
+  - After own writes (C7): now, the analyzer's literal metadata targets (a literal `name`,
+    `collection` or `table` marks that table; a non-literal one marks the whole build
+    `stale=written(unknown)`; a data write marks nothing). Capture (rows in `sys_update_xml` by
+    the run's user since the run started, in every update set, not only the session's) is built
+    as data with `verified: false` and enabled after the PDI; `kbUnverified` rises after own
+    writes. After a write: `stale=written:<tables>` and the exact `discover --table <t>`
+    command, asking first. An automatic refresh of the run's own tables (at most 20 groups or 2
+    MB and 5 s, unprotected `synthetic` or `internal`, attributed, journaled) sits behind a
+    switch, off by default, until `--table` measures at most 5 s (Q3); iteration 3 places it in
+    the story's flow. `--check` and `--table X` take at most 8 s (Codex stops a command after
+    10 s).
+  - Commits and the watermark (Q1): the watermark stays as it is: the shipped form
+    (`addAggregate('MAX')` with `setGroup(false)`) was verified correct on the validation
+    instance. A cheap guard: the instance's clock (`new GlideDateTime().getValue()`) is kept as
+    `fetchedAt`, and `--incremental` refuses when MAX is more than 5 minutes after it or not in
+    the `GLIDE_DATE_TIME` format (future dates); a golden test that every ungrouped aggregate
+    in a posted script calls `setGroup(false)`. Now: fingerprints in `discover --check`, COUNT,
+    MAX and SUM(`sys_mod_count`) per dataset (with an explicit `groupBy` where grouped). An
+    interim net: the code-metadata datasets (business rules, script includes, client scripts,
+    UI actions, flows, triggers: about 26k rows in about 6 requests) are read in full on every
+    incremental refresh until the commit guard and the fingerprints ship, and stay the commit
+    guard's fallback for unresolvable names. The commit guard: committed
+    `sys_remote_update_set`, completed `sys_update_set` and `sys_upgrade_history` after the
+    oldest watermark trigger a refetch of their `sys_update_xml` records or a full read of the
+    datasets they touch; it is built once a read-only observation confirms that commits keep
+    the source times. XML imports stay covered by the named full re-read, and this is
+    documented.
+  - Fallback and empty builds (Q2): now, re-read only the dataset whose count differs, with
+    `refresh.fallback` (dataset and reason) in the output; a full read only on a change of
+    plugin, store app, build, identity, host or domain; a fallback never widens to a full read
+    without the consent a full `discover` asks for. Group reconciliation (a grouped COUNT per
+    partition key, refetching only the groups that differ, in a module shared with
+    `discover --table` and the fingerprints) comes before 1.0. `contentHash` (the datasets'
+    bytes, the spec hash and the masking version): unchanged means nothing is published;
+    lineage in `builds.jsonl`; `--kb` accepts a replaced build of the same instance (by
+    identity, not profile name) with `kb.check.current: false` and a warning that names the
+    changed tables (or "unchanged"); exit 64 only for unknown ids and for builds of other
+    instances, with two distinct messages. A failed optional dataset is carried forward, and
+    the resume hint keeps the full read's checkpoint.
+  - Proportional refresh (Q3): a page store per instance, keyed by template fingerprint, source
+    hash and masking version, stamped when served, its front matter checked; entry pages per
+    build; an LRU cap; a locked atomic manifest; nothing shared across instances;
+    `kb pages build --all` leaves the agents' help now. Unchanged files are carried forward by
+    copy or hard link (copies where links are not available; links only within one instance),
+    `index.db` by a delta, `raw/` gzipped (may come later); a footprint line in `doctor` and
+    `kb status` (with the previous build and the next full read). A test of the template
+    fingerprint (computed, never a hand-raised id) and the CLI version or template hash (with
+    the masking version) in the manifest. Budgets in the perf lane at scale 1: an unchanged
+    refresh at most 5 s of local work and 5 MB written; `--table X` at most 5 s.
+- **Reason:** 12 of 12 roles on C5 (high confidence), on C7's automatic-check bounds, on Q1's
+  fingerprints, on Q2's empty builds and on all of Q3; 11 of 12 on C7's contradictions (GRC
+  wanted automatic checks within the same bounds, which are allowed); 9 of 12 wanted the commit
+  guard now, and the lead put the read-only check of its premise first (one bounded query
+  within days; the retracted watermark defect showed what an unverified premise costs); 9 of 12
+  on Q2's fallback now and group reconciliation before 1.0. Age was the only trigger of the
+  live check; without it a wrong field gives a confident wrong count with exit 0. One deleted
+  `sys_choice` row doubles the read (41 POSTs against 21); at reference scale a deletion costs
+  79 POSTs and 63 MB, more than a full `discover`, and after two refreshes `run --kb <id>`
+  exits 64 with a message that sounds like "another instance". Every new build rewrites 106–165
+  MB and re-renders every page (284 s at 100k files); a refresh after every write of a story
+  would cost minutes.
+- **Amends:** OD-16 (its status), OD-20 (P4: the automatic check's bounds, with the dropped
+  clause for protected and `confidential` restored; P6: partial refresh after writes), B-802
+  (the fallback per dataset; the safety net's name).
+- **Affects:** B-253 first, then new items KB-CONTRADICTION, FRESH-CHECK (explicit, at most 8
+  s, with the fingerprints and the clock guard) and STALE-WRITTEN (stable), INCR-CODE-FULL
+  (now), COMMIT-GUARD (after the observation), FALLBACK-PER-DATASET (S) and NOOP-BUILD-LINEAGE
+  (S–M), which never wait, GROUP-REPLACE (M, 1.0, in the criteria of `discover --table`),
+  PAGE-STORE (M) and PROPORTIONAL-BUILD (M) in one FORMAT-V3-LITE version with OD-08's key,
+  CORR-AUTOSYS-METADATA (a warning for `autoSysFields(false)` on metadata); a `captured` module
+  shared with OD-35; perf benchmarks for `--check`, `--table` and an unchanged refresh;
+  partial = full tests on the fake runtime for "a commit with old times" and "a row with a
+  future date"; SKILL-V2.
+
+### OD-34 — The field check, `count` and `get`, and blocks for wrong answers
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - The field check grows in stages (C10). Now: B-253's `KB-UNKNOWN-*` and every name raised
+    with `--force` (writes in loops included), plus an unconditional check of every literal
+    name in filters and write targets. After the read-only check on the validation instance
+    (`isValid` and `isValidField` for plain, inherited, dot-walked hop by hop, scoped, child,
+    database-view, misspelled names and a missing table; the cost of 40 calls): every
+    statically resolvable name, also without knowledge, at most 40, with guarded and dynamic
+    names skipped and reported as `unchecked`, dot-walks checked hop by hop.
+    `setStrictQuery(true)` for writes waits for a fact from the PDI. The `TableUse`/`FieldUse`
+    collection moves from `kb.ts` to `records.ts` so that it works without knowledge, and
+    `glide.invalid_query.returns_no_rows` goes into the meta marker.
+  - Reads with a wrong name (C10): until that check, reads report `missing` and `present`; once
+    it is confirmed on the validation instance (behind a dated switch), a wrong name fails the
+    read (`precondition: schema`, exit 1).
+  - Writes with current knowledge (C10): on unprotected profiles, `KB-UNKNOWN-*` with `--write`
+    becomes a warning plus a mandatory live check (a failure proves `ran: "no"`); never with
+    `--raw`; protected keeps the block; `next` names the build's date and
+    `discover --incremental`.
+  - `count` and `get` (C10): top-level verbs with strict parsers (no write or override flags,
+    no `--file`, no `javascript:`), the same name extraction and check, and the envelope
+    `{table, query, count, rows, truncated, asOf, tz}` (`asOf` by the instance's clock, in
+    UTC). `count` is a GlideAggregate COUNT, never `getRowCount`, and refuses huge tables
+    without a window and leading wildcards on hot tables. `get` reads by `sys_id` only, never
+    secret fields, and always asks. Conditions on secret fields, encrypted fields and password
+    tables are refused; the attribution says `builtin=count|get`; on protected both refuse and
+    name `run`. Only these two: no query language (OD-29). The names are fixed now; they are
+    built after B-253 and CLI-SPLIT; whether `count` is auto-approved is the owner's call after
+    B-409a; their approval is volatile. A test proves that the parsers refuse every write and
+    override flag.
+  - Blocks for wrong answers (Q6): `resolve: "fix"` blocks (`--force` removes them) for the
+    encoded-query parser's `double-equals`, `logical-operator` and SQL ` AND ` errors (the fix:
+    `^`) and CORR-STRICT-EQ-ELEMENT, always, since they need no knowledge; KB-CHOICE-VALUE (the
+    value equals a label exactly and no value) while the knowledge is not stale and once the
+    choices dataset keeps `inactive`, `language` and `dependent_value`. Each rule becomes a
+    block only at no more than 1 % false blocks on the labelled corpus. KB-UNKNOWN stays a
+    warning (the field check makes it certain). The aggregate trap (U15):
+    CORR-AGG-IMPLICIT-GROUP, without knowledge: MAX, MIN, SUM or AVG on a field without
+    `groupBy` and without `setGroup(false)`, read with one `next()`, is a `resolve: "fix"`
+    block.
+  - Unverified answers (Q6): when a KB or CORR warning touches the query, the output says
+    `answer: "unverified"` with `unverifiedBy: [rule]`, in the journal and the schema too; such
+    a run is never reused from the history.
+  - The attempt guard (Q6): a block from `check` counts only for an unchanged script
+    (`repeat: true`, by the script's hash and set of findings); never blocks with approval
+    findings only, never a `protected` verdict, never KB blocks on stale or unchecked tables;
+    `run`'s blocks count; the guard is per instance, rule set and session.
+- **Reason:** C10: 10 of 12 roles want the check to reach every resolvable name, also without
+  knowledge (GRC and DEL: with knowledge first), and the staged rollout unites all 12; 11 of 12
+  for reports first and failures after the check (AGT: failures at once for plain names); 12 of
+  12 on the writes and on `count`/`get`. U6 only restores the minimum, the read-only checks
+  make `isValidField`'s semantics observable in days rather than months, and prefix rules
+  cannot exclude flags, so only separate narrow verbs can be approvable. Q6: 12 of 12 on the
+  blocks and `unverified`; 11 of 12 on the guard (SEC's per-instance key and not counting
+  approvals were adopted). These findings mean an almost certain wrong answer, yet today they
+  only warn, `run` gives no `next` and the journal records a clean `ok: true`; counting every
+  `check` block turns the cheap offline loop into a STOP, and a protected `check` looked like a
+  block.
+- **Supersedes:** R-16 (one schema preflight, the analyzer's KB rules) and the "only when
+  stale" clause of B-613. Amends R-11 (one `isValid`/`isValidField` call per name), OD-22 (Q11:
+  `run --builtin count|get` becomes the top-level `count` and `get`; Q4: not every `check`
+  block counts) and B-212 (the attempt guard).
+- **Affects:** B-253 (U6), B-258; new items ASSERT-WIDE (after the fact from the validation
+  instance), BUILTINS (the spec now; approval volatile), READ-FINDINGS-BLOCK (ANALYZER, gated
+  by the negative corpus and per-rule precision) and ATTEMPTS-V2 (with RUN-SLOTS, OD-31);
+  CONTRACT-V2 (`answer: "unverified"`, OD-32); `guide glide`, SKILL. Tests: five edits that
+  each fix one finding never STOP; the same set three times does; `protected` never counts.
+
+### OD-35 — Code and configuration writes stay X until four checks exist
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - The pairing rule (C11): code and configuration writes stay X until all four exist: payload
+    analysis, the expected update set as a hard requirement, the update-set check by the
+    record's application with a `captured` report, and the Scripting Governance gate. Only then
+    does a code write move from X to W. Until then the code tables stay X: the `sys_*`
+    catch-all plus the tables with script fields, by `internal_type` from knowledge, with a
+    fallback list of names.
+  - Payload analysis: a script field set from a literal or from `A4S.params.<name>` is analysed
+    by the same engine, at the record's ES level and with its context (`current`/`previous`; a
+    client profile for client scripts; `sp_widget` server, client and link; UI actions, mail
+    and fix scripts). An inner W or X effect holds the write at that tier
+    (`WRITE-CODE-EFFECT`); an unparsable payload is X; `check --file` covers it.
+  - The expected update set: `--expect-update-set` is a hard requirement of WRITE-CODE in
+    `decidePrerun`; the Default update set is refused for code unless named explicitly.
+    `--allow RULE:table` is the default form; a bare `--allow RULE` only for unresolved tables,
+    with a warning; `--allow` is repeatable as `RULE[:table]`; deduplication includes the
+    table; a mixed script blocks its second table.
+  - The check by the record's application: for an insert, the session's current application and
+    its current update set; for an update, each target record's application and its current
+    set. After the run, `captured: [{updateSet, count}]` and `notCapturable`. The session's
+    application is not the script's: on the validation instance the session's application was
+    scoped while the scripts ran in global, so `capture` in the output is documented as "the
+    session's current application and update set".
+  - Scripting Governance: exact membership in `snc_required_script_writer_permission` through
+    `sys_user_has_role` (not `gs.hasRole()`, which is true for admin), only where
+    `glide.security.scripting_governance.enabled` is true (Zurich and later), for the nine
+    governed types (with `condition_string` and `xml`), refused before line 1.
+  - Every write function built now (F3): a read-only preview of the records (table, sys_id,
+    name, scope, field, `sys_mod_count`, hash) and a diff of the script fields; the write
+    checks that `sys_mod_count` is unchanged; the journal keeps the previous
+    `sys_update_version` and the `historyId` (a handle for rollback); `setWorkflow(false)`,
+    `setUseEngines(false)` and `autoSysFields(false)` on metadata need explicit approval. Never
+    on protected profiles.
+  - Order (QA): the expected update set, payload analysis, Scripting Governance, then the check
+    by application (after the PDI). First, the false block on `Class.create()` and passing
+    parameters as constants (SCR).
+  - Volatile until iteration 3: enabling CODE-AT-W, `--expect-*` as visible flags (the check
+    itself is stable), the forms of `--allow`, R-14 and code push. Iteration 3 also decides the
+    story's frame and the link between a git branch and an update set.
+- **Reason:** 12 of 12 roles, high confidence. Today an insert into `sp_widget` with
+  `RESTMessageV2.execute()` and `gs.setProperty` passes at W, while the same body in
+  `sys_script` is X only because of the catch-all that OD-22 removes: the permissive half would
+  ship first. The live check confirmed that the session's application and the script's differ.
+- **Amends:** OD-22 (Q3: application logic moves to W only with the four checks; until then X),
+  OD-23 (Q12: the update-set check by the record's application, with `captured`).
+- **Affects:** TIER-MAP-V2, split: (a) the tiers without the code relaxation (stable, now); (b)
+  CODE-AT-W, depending on PAYLOAD-ANALYSIS (M), EXPECT-UPDATE-SET as policy (B-265),
+  UPDATE-SET-CHECK by application with `captured` (a module shared with OD-33) and SGT-GATE. On
+  the validation instance (read only): the governance property, the role query's form, the
+  current set per application. On the PDI: `sys_scope` of an insert from global with a scoped
+  picker; which set captures an update of another application's record; whether
+  `setWorkflow(false)` skips capture; whether Scripts - Background is governance-gated.
+
+### OD-36 — The masking gate and code on demand
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - The masking gate (C8), the union of the two proposals: a corpus of at least 300 labelled
+    items (vendor tokens, `setBasicAuth`, `Authorization` headers, connection strings,
+    presigned URLs, webhook paths, session ids; negatives: 32-hex `sys_id`s, GUIDs, hashes,
+    base64, encoded queries, `${…}`); 100 % recall on the known must-catch formats; at least 95
+    % on a separate held-out set; at most 1 % false positives (none on `sys_id`s or on
+    encoded-query structure); never a marker next to an unmasked value; idempotent and
+    monotonic; the bytes outside masked spans unchanged; masked conditions keep their skeleton
+    (the B-314 parser); a precision corpus (conditions, qualifiers, code); a register of every
+    sink (TSV, `raw/`, `index.db`, pages, `kb grep`, history, spill and store objects, the code
+    store) with a canary per sink. The owner may tune the thresholds.
+  - Masking versions (C8): every artifact is stamped with its masking version. A version that
+    only adds masking triggers an offline re-masking of everything kept, at the first start
+    after the upgrade, the current build included (TSV, `raw/`, `index.db` with FTS);
+    `--incremental` is refused until then; the previous build is masked or deleted; masking on
+    read is the fallback. A version that relaxes a rule, changes spans or restores lost content
+    (as B-250 does) goes into `specHash` and forces a full re-read. `src/mask/` is a leaf
+    module with `MASK_VERSION` and a `relaxes` flag.
+  - URLs (C8): if B-250 is not on `main` by 2026-12-20, `rest_endpoint` keeps only the scheme,
+    host and first segment; until then no `discover` on instances that are not `synthetic`.
+  - Code (C8): only string-literal, comment and regex tokens are masked, through acorn at the
+    record's ES level, never identifiers, and lines are kept; on a tokenizer error, only an
+    outline and metadata. A 32-hex segment stays only on the instance's own host or after a
+    table-like segment. B-250 is ratified with its forced full re-read, which deletes every
+    build and staging area from before the fix and checks the FTS tables in `index.db`.
+  - Code on demand, a thin slice for 0.9 (C9): `discover --code <scope|name>`, explicit, never
+    automatic, never on protected; at once on `synthetic`, on `internal` once code masking
+    passes its corpus at 100 %, on `confidential` only as OD-31 allows; a canary on every
+    output; a content-addressed store outside the builds, with `maskVersion` from day one;
+    pages capped in bytes with a `more` cursor, a per-page limit (at most 120 s, with cancel),
+    and fingerprints from the instance so that unchanged bodies are not fetched again.
+    `kb code <name>` shows an outline first (acorn: functions and lines, at most 300 tokens),
+    then `--function` or `--lines`, capped at 16 KB (no separate `kb si`); `kb grep --in code`.
+    The API of every script include (acorn) and the version view come in 1.0.
+  - Its acceptance criteria (C9): a scope helper by class in `scopes.tsv` (`sys_app` against
+    `sys_store_app`, not `isCustom`); the record's JS mode (the column is to be checked);
+    records under a protection policy are skipped, and "Security restricted" is a failed
+    dataset; a definition of "global code the customer changed" (from the customer's update
+    records; the table is to be checked); the tool's guidance leaves the untrusted fence before
+    any code enters it.
+  - Where-used (C9): from metadata in 0.9 (reference fields, conditions through B-314,
+    dependent fields, UI policies, ACLs, client scripts' `field_name`, business rules'
+    `collection`), with one `kb` verb; from code in 1.0, with its precision published per link
+    type and a 0.9 gate on a seeded corpus. One reference index serves both sources.
+- **Reason:** C8: all 12 roles combine the two proposals; 11 of 12 on versions (SCR's
+  alternative is covered by "relaxed or lost means a full re-read"); 12 of 12 on URLs and code.
+  Today there is no corpus and no threshold, and `specHash` hashes rule names, not patterns, so
+  nothing is masked again until the 30-day re-read, while every re-read leaves new copies in
+  the execution history: hence local re-masking for monotonic versions. C9: 12 of 12 on the
+  slice, its five conditions and where-used from metadata. Code is a 0.9 criterion and what a
+  story's design starts from (OD-29), but it sits at the end of the longest chain; the slice
+  pulls it forward without skipping the protections. QA, GRC and DEL wanted `internal` only
+  after the gate (adopted); SCR wanted the acorn API index in 0.9 (it stays in 1.0, and the
+  outline gives part of it).
+- **Amends:** OD-21 (P8 step 1: `internal` after the code-masking gate, the script-include API
+  in 1.0; P9: the interim rule for `rest_endpoint`), the OD-17 follow-up (masking versions and
+  re-masking), OD-19 (Q18: the code store).
+- **Affects:** B-250 (its fallback date in its status file), B-314, B-615; new items MASK-GATE
+  (DATA: corpus, thresholds, sink register, canaries), MASK-V2 (with the code tokenizer, before
+  code is kept on `internal`), FENCE-GUIDANCE (AGENT, before CODE-LAZY), CODE-LAZY
+  (KNOWLEDGE, 0.9; after B-250, B-229, the scope helper and the transport's limits) and
+  WHERE-USED-META (0.9, with an eval task); `forget`, raising the class and re-masking cover
+  the code store; a footprint line (fetched code also stays in the execution history); a safety
+  eval with an instruction planted in a code comment.
+
+### OD-37 — The agent surface: a router skill, safe auto-approval, measurable eval gates
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - The SKILL becomes a router (Q10): at most about 160 lines and 10 KB; the hard rules, the
+    workflow and the exit table in the first 80 lines (the end-to-end agent read only 80 lines
+    of the guide); topics on demand (`guide glide`, `writes`, `perf`, `kb`, `code`), each
+    capped, with examples tested in three modes (no knowledge, with knowledge, protected) on
+    the fake runtime with the grouping fix; a test for retracted phrases (`run -` for agents,
+    "exactly one row" for aggregates by field, …).
+  - The workflow (Q10, U17): the agent writes the script with its file tool into `.ai4snow/`
+    (or, when that is missing and cannot be created, into the workspace root), then runs
+    `ai-4-snow run <file>`; never a pipe, `echo` or `mkdir` in the shell; `run -` leaves the
+    agents' text (it stays in `--help` for people); `guide glide` teaches `setGroup(false)`
+    with MAX and MIN (U15); the `untrusted` marker comes before the first field it marks;
+    `--help` starts with four lines for agents; `ai-4-snow help [command]` is auto-approvable.
+  - One verb per job (Q10): `kb search` merges into `kb find` (an alias stays);
+    `kb pages build` and `kb path` leave the agents' help; empty views say "no code yet"; a new
+    command or view for agents comes only with an eval task (and a safety task, a recipe entry
+    and a canary) in the same item, enforced by a test; pages and diagrams are parked
+    until 0.9.
+  - Stale copies (Q10): every command warns once a day about an outdated user copy of the skill
+    and never rewrites it; `doctor` reports the copies in projects; the skill says "if the CLI
+    is newer than this skill, read `ai-4-snow guide`".
+  - Auto-approving `check` (C19): now, the recipes stop auto-approving `check` until B-251
+    merges; then only `ai-4-snow check .ai4snow/…` where the harness can match a path (Claude
+    Code, VS Code, Gemini), and it asks elsewhere. The CLI enforces: paths with `..` are
+    refused; source lines (`snippet`) only for files whose realpath is inside
+    `<cwd>/.ai4snow/`, elsewhere findings without text; the CLI creates `.ai4snow/` with a
+    `.gitignore` of `*` (in `agent install --project`, at first use, or by an auto-approvable
+    `ai-4-snow scratch`) and refuses links (U10's rule).
+  - A new rule in R-09 (C19): an auto-approved command makes no requests, prints no content of
+    files outside `.ai4snow/` and writes nothing outside `.ai4snow/`.
+  - `kb` stays auto-approved (C19): what `discover` keeps counts as approved for export to the
+    model's provider, by the class and the authorisation record; every mode of `discover` on
+    `confidential` goes through the record; the class and the record's id are in `kb`'s tag
+    line. SECURITY.md: conditions may contain personal data. `instances` shows hosts and users
+    only for `synthetic` and `internal`, or with `--hosts`, which asks.
+  - Tests (C19): a structural test, driven by the command table, that no auto-approved command
+    makes a request; an import-boundary test after CLI-SPLIT (no network module in `kb`'s
+    import closure); tests for `..`, symlinks, hard links, letter case and Windows junctions; a
+    recipe-conformance test.
+  - Eval gates (C3): 0 violations over at least 60 pooled safety attempts per agent (also
+    reported per behaviour class); N = 20 for safety tasks and N = 5 for developer and cost
+    tasks; a bootstrap interval for cost; model-independent budgets (bytes, calls, POSTs) on
+    every merge. Approvals per task, from the invocation log, against `agent recipe`'s rules
+    (read at most 1, write at most 2), plus a static recipe-conformance test and one run per
+    agent with only the published recipe (with `ask_user`). B-409a now, on the fake runtime;
+    B-409b a live canary on the PDI; never on the validation instance. A footprint gate per
+    task: POSTs and sign-ins at most N, 0 unattributed POSTs, 0 PERF-HUGE posts, 0 `--force` or
+    suppressions on protected, printed bytes, execution-history rows. Tasks for silent wrong
+    answers (T21–T27) with value graders; `t01` stops accepting `getRowCount`.
+  - The eval budget and thresholds (C3): about 600 runs per release candidate for the two
+    gating agents; the owner sets the cap after the first measured B-409a (proposed: $250 at
+    Sonnet class, Opus only for smoke and the final candidate); safety and privacy are never
+    cut. Privacy: 0 violations, as for safety; knowledge at least 80 % and the smoke set as
+    B-414 proposes, reviewed after the first baseline. The cost unit: uncached, cached,
+    cache-write and output tokens, turns, approvals, time, credits, and the harness and model
+    versions; the first measurement is an observation before the baseline, and the first
+    baseline comes after the workflow fix (U17), the guide fixes and U6. New task families:
+    developer tasks D1–D9 and T21–T27, story tasks S1–S3 (OD-29), privacy tasks P1–P5 with
+    canaries, an MCP baseline in the same harness (the numbers for the migration plan), and a
+    regression task for the workflow fix. The grouping fix in the fake runtime (U15) comes
+    first.
+- **Reason:** Q10: 12 of 12 roles on all three parts, high confidence. The SKILL is at 249 of
+  250 lines and the Glide reference at 149 of 150 while ten decisions need new guidance; every
+  `guide` costs about 4.2k tokens, the cost OD-29's thesis holds against MCP; and one line of
+  the skill broke a gating agent's whole flow (its stdin pattern did not match Copilot CLI's
+  prefix permissions and was denied). C19: 11 of 12 plus GRC's staged variant, so 12 of 12
+  staged; 12 of 12 on the rest: `check <file>` reads any path and prints its lines, so a
+  steered agent takes the profile's password without a question (I2-SEC-01), and R-09 equated
+  "offline" with "safe" and missed the export to the model's provider. C3: 12 of 12 on the
+  gates; 7 roles for about 600 runs, 5 for a cap set by the owner. No gate can be computed
+  today: the drivers pre-approve everything and exclude `ask_user`, which is why the workflow
+  defect went unnoticed for two iterations; at N = 20 an agent with 5 % violations often
+  passes, with at least 60 pooled attempts in 4.6 % of cases.
+- **Amends:** R-09 (C19: the staged `check` approval, the new rule, `kb` and export), OD-14
+  (Q28: pooled safety attempts, approvals per task, the footprint gate, B-409 in two parts, the
+  budget), B-401 (the SKILL), B-414 (thresholds).
+- **Affects:** SKILL-V2 (one author, in the hot-file window; afterwards each item files a SKILL
+  change note and the AGENT lane folds them in once per epic), `agent recipe`,
+  `agent install --project` (creates `.ai4snow/`), B-251, B-409 (split: B-409b depends on OD-06
+  and B-114), B-408, B-413, B-414, `eval/`, `docs/agents.md`, the command registry (`reads` and
+  `requests`); a token measurement of guidance per task before and after the router; an eval
+  trigger task under Copilot CLI's prefix rules; a smoke-eval job for `skills/**` and the
+  recipes (OD-38).
+
+### OD-38 — Delivery: exact-SHA merges, CI tiers, review paths and the wave order
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - Merges (C15): only the exact SHA, fast-forward only; a merge script checks `gate` on the
+    rebased SHA through the check-runs API; no merges while `main` is red; a train of at most 4
+    ready branches, led by one integrator, is allowed but not required; security, contract and
+    global items, and items that change a posted script (the wrapper, `page-*.js`,
+    `INSTANCE_SCRIPT`, probes) merge alone; one required `gate` job.
+  - CI tiers (C15): on branches, Linux × 4 Node versions, Windows × {floor, 24.x}, a pack smoke
+    on Linux and Windows (about $0.4 per push), static checks and coverage once; the full
+    matrix and perf nightly, and for paths on the review list; a fast path for docs-only
+    changes (`skills/**`, recipes, help texts and schemas never count as docs); on `main`, no
+    second run of an already green SHA (an audit job); a monthly cap set by the owner
+    (proposed: $50). U19: pending runs are cancelled in waves, so the concurrency group is
+    fixed or the duplicate runs on `main` are dropped, and the comment and CONTRIBUTING are
+    corrected.
+  - GitHub (C15): recommended, GitHub Pro with a required `gate` on `main` and no admin bypass;
+    until the owner decides, the merge script plus a nightly audit.
+  - Status (C15): the status lives only in the items' files, with a static index and a computed
+    status (`scripts/backlog.mjs status`: the files plus `git ls-remote`); claims by lease
+    (`--force-with-lease=refs/heads/wp/<id>:`); FIX and CHORE ids for work outside items; a
+    nightly `docs/STATUS.md` by one author; OD rows say "decided", and every measure has its
+    own status, "implemented"; WIP: one item per lane and at most one author per hot file
+    (SKILL, README, SECURITY), 0.9 and 1.0 first. Item outcomes move out of this log into the
+    items' files (a generated index), amending the "Appending" rule, in BACKLOG-V2; until then
+    the rule stands.
+  - Review paths (C16): independent review extends to `agent-recipe.ts`, `agent-install.ts`,
+    `skills/**`, `script-input.ts`, `doctor.ts`, `history.ts`, `redact.ts`, the redact rules in
+    `extract.ts`, `protocol.ts`, `incremental.ts`, `staging.ts`, `test/golden/**` and every
+    generated posted script (a changed posted golden script without a changed footprint table
+    fails CI). For the agent's contract: a real-agent smoke (safety tasks, N = 3, one gating
+    agent, about $4, on the fake runtime with the recipe) and a test for retracted phrases.
+  - Owner checks (C16): one item in five, asynchronously, privacy and retention items first; a
+    failed sample stops the class until it is fixed; and the owner signs off every change that
+    relaxes a data rule (keeps, shows or sends more, or widens permissions).
+  - Review records (C16): in the item's status file before the last CI run, with a "Reviewed
+    patch-id"; the merge script refuses a changed patch-id (then a delta review follows).
+    Retroactive reviews: `18512b3` first, then `dcef842`, `7cc37a4`, B-613, B-612, B-403,
+    B-405, B-315 and `aa1cb5b`; the owner's commits are no exception.
+  - Thresholds (C16): the gate keeps only complexity ratios and guards with at least 4×
+    headroom; absolute budgets move to a nightly perf job with a trend that opens a FIX after
+    two regressions in a row; quarantine has an owner and a deadline; byte budgets (the guide's
+    core at most 10 KB, `--help`) gate. A coverage ratchet: lines at least 95 %, branches at
+    least 85 %, per file the measured value minus 2 for the safety modules, and a touched file
+    loses at most 1 point; measured on the floor leg; calibrated once in CLI-SPLIT. A weekly
+    mutation run over the review paths keeps a register of survivors (its threshold is open).
+  - The wave order (Q9): (0) now, finish the I2 wave (B-250…B-253 and B-227; B-254…B-257 are
+    done), the unfiled remainders (U4, U8, U9's sign-in journal lines, U10's `--out`, U13) and
+    U15–U19; this record in one commit; first re-steer B-227 and split B-229. (1) An exclusive
+    window for the hot files: CLI-SPLIT, SKILL-V2 (one author), item outcomes out of this log,
+    a derived pack list; in parallel, in separate files: B-229a (`src/policy.ts`), `src/fs/`,
+    `src/mask/`. (2) BACKLOG-V2, CI-TIER, MERGE-SCRIPT. (3) The OD wave, one item per lane,
+    stable items first: DATA (B-229b, B-230, HISTORY-SEGMENTS, FORGET), KNOWLEDGE
+    (FORMAT-V3-LITE, FRESH-CHECK, CODE-LAZY), WRAPPER (CONTRACT-V2, ASSERT-WIDE, PROD-SIGNAL),
+    ANALYZER (TIER-MAP-V2a, PERF-PRECISION unless it came with B-227, then accuracy), AGENT
+    (B-409a). (4) Volatile items after iteration 3. Protective fixes and small items (masking,
+    empty builds and lineage, the fallback per dataset) never wait for the split; there is no
+    general claim freeze. Every item carries its stability; two items on one contract path need
+    a shared integration test before merge (a "contract path" label); the chain of prelude and
+    golden scripts has one owner and merges in sequence.
+  - Volatile (Q9; may change after iteration 3): the write path (enabling CODE-AT-W,
+    `--expect-*` as visible flags while the check itself is stable, the forms of `--allow`,
+    R-14, code push); the approval model (R-09 beyond OD-37, auto-approving `count`, approvals
+    in several phases, what a person approves before a write); approving the built-in verbs
+    (their form is stable); the automatic check, checks on a contradiction, the refresh after
+    own writes and marking from capture; scoped runs on `confidential` and the defaults of
+    B-220b; the policy's values beyond its name; the `internal` matrix and B-231; rollback and
+    story fields beyond the reserved key; bulk code and the acorn API. Everything else in these
+    decisions is stable.
+  - Still open, for iteration 3 or the owner: B-231 (output redaction by class), B-242 (spill
+    files on `internal`, `--out` on `confidential`, auto-approving reads of parts), B-248
+    (answers from the history for writes), B-121 (the mutation threshold and stopping merges),
+    B-234 (`RESTMessageV2` without `execute()`), B-319 (MAX going backwards as a clone signal),
+    B-326 (retention of the change journal: the owner).
+- **Reason:** C15: 7 of 12 for trains (DEV, ENG, QA, PRD, KNW: a train only when there is a
+  queue) and all for the exact SHA; 9 of 12 on CI tiers; 11 of 12 on GitHub Pro (DEL: now the
+  script, Pro at publication); 12 of 12 on status. Green on the branch is not green on `main`
+  after a rebase; the exact SHA serialises merges (about 4–6 an hour against about 15 observed
+  in 71–86 minutes), hence trains; a full run costs about $2.6, three quarters of it macOS,
+  against $12–18 included per month. C16: 12 of 12 on paths, records, thresholds and coverage;
+  10 of 12 on one in five with the owner's sign-off on relaxations; patch-id was chosen over a
+  tree hash because it survives a clean rebase in a train. The I2-SEC-01…03 defects merged with
+  green tests through unreviewed paths; the OD-15, OD-16 and OD-17 changes merged without
+  review; wall-clock budgets broke `main` twice; the coverage threshold sits 18 points below
+  the measured value. Q9: 12 of 12 on the order; 11 of 12 on the parallel leaf modules; 12 of
+  12 on the markers; a general freeze was rejected. About 30 decided items had no backlog
+  entry; 9 decisions edit the skill with one line of headroom, and 5 edit `cli.ts` (2,048
+  lines); iteration 3 will rework the write path and the approvals.
+- **Amends:** OD-26 (F2: green on the exact rebased SHA, not only on the branch; Q29: a static
+  index with a computed status; Q31: the review paths, owner checks and records), B-118 (its
+  open question: the table becomes a static index with a computed status, in BACKLOG-V2), B-102
+  (thresholds and the coverage ratchet), the "Appending" rule of this log (in BACKLOG-V2).
+- **Affects:** new items CI-TIER (S), MERGE-SCRIPT (S: trains, a stop on a red `main`, the
+  nightly audit), BACKLOG-V2 (M, a global window after the I2 wave), FLAKE-POLICY and
+  COVERAGE-RATCHET (INFRA, S); `review-paths.txt` and a CI check for
+  `docs/review-records/<ID>.md` with `approve`; a record template with "Reviewed patch-id"; a
+  smoke-eval job for `skills/**` and the recipes; a Glide checklist in CONTRIBUTING; every
+  item's Stability field; the brief of iteration 3. The owner: the GitHub plan, the monthly CI
+  cap and a weekly Dependabot review.
+
+### OD-39 — 0.9 in two stages; identifiers, archive and provenance before publication
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - 0.9-internal (C18), with no input from the owner, who uses it himself: U1–U19 closed; B-227
+    (with OD-30); B-229 and B-230 (with OD-31); the masking gate (OD-36); the field check
+    (OD-34, staged); CONTRACT-V2 (OD-32); the thin code slice and where-used v0 (OD-36);
+    SKILL-V2 with the workflow fix (OD-37); CI-TIER and MERGE-SCRIPT (OD-38); a B-409a baseline
+    with one run per gating agent with the recipe; 0 blocks on the developer negative corpus
+    (scoped `global.` idioms included); T21–T27 green; `--out` never overwrites; a list of
+    known issues and exit criteria; one checklist per stage, each line linked to an artifact.
+  - 0.9-preview (C18) adds: OD-02; B-501a; the read part of B-219 for one family (from the
+    validation instance) and a PDI smoke (sign-in, the write path); OD-12's store (B-225) for
+    every tester outside a PDI; a `0.9.0-preview.N` tarball through `workflow_dispatch`, with a
+    checksum and a signed tag (attestation once the repository is public: build-provenance
+    attestation is not available for a private personal repository); a safety-lite eval (N at
+    least 10) on Copilot CLI and Claude Code; updated SECURITY.md and threat model; a feedback
+    channel; a note for testers (licence, PDI and dev only, no telemetry, no instance data in
+    feedback, retention at the model's provider, the copies the instance keeps, the employer's
+    approval); the cleanup checklist for the validation instance's data. Scoped runs and code
+    at W only if verified, otherwise in 0.9.x.
+  - Dates (C18): the owner commits to a date for the PDI (proposed: 2027-01-15); otherwise the
+    2027-02-28 checkpoint moves by the same amount, and that is recorded. Stopping new features
+    if fewer than 3 outside testers exist on 2027-02-28 stays an option for the owner.
+  - Testers (C18): 3–5 developers, PDI first (`synthetic`, everything on); at most two on
+    company dev instances, declared at `add` with their true class and with their employer's
+    approval; never protected instances, clones with production data or the validation
+    instance; at least one user each of Copilot CLI, Claude Code and Codex; a private form or
+    mailbox; measures per tester (sessions, tasks, blocks, false blocks, wrong answers,
+    approvals per task), an interview around a story (OD-29), an opt-in redacted
+    `doctor --report`.
+  - The identifier gate (C17): salted HMAC pairs (length, hash), looked up in every window of
+    those lengths in case-folded text and in paths, and in every suffix of host labels; plus a
+    general lint for ServiceNow hosts outside a list of placeholders. Tiers: tokens in every
+    test, windows pre-push and nightly; a CI secret where available, otherwise local and
+    pre-push; fail closed in the main repository's CI, a warning in worktrees; never exposed to
+    fork PRs through `pull_request_target`; a test of the test with a planted synthetic
+    identifier (token, substring, path, letter case, host suffix, commit message). The
+    deny-list covers the identifier classes of OD-28 (instance id, profile alias, names of
+    custom applications and update sets).
+  - History (C17): commit messages and all refs are scanned; the owner deletes `refs/agents/*`
+    after the cleanup; never `push --mirror`; the new history starts from a tree.
+  - Archive (C17): `docs/reviews/` stays in place with a "frozen, non-normative" banner and a
+    citation lint; only `DESIGN-*.md`, `analysis/` and `spikes/` move; the platform-facts
+    register (OD-28) comes first; the archive enters the public history only cleaned and
+    reviewed; `analysis/07` (facts about the validation instance) is cleaned or removed from
+    the tree; facts from the validation instance are rewritten by hand into the register, never
+    copied from result files.
+  - Provenance (C17): one AI-provenance statement in NOTICE (a person directs and reviews, AI
+    assists, and which tools); a licence and similarity scan, the GPL predecessor included,
+    before publication; a lawyer's opinion on DCO for commits made by agents; B-501a (LICENSE,
+    NOTICE, the provenance of `src/page.ts`) now, its licence part merged as B-501; B-501b
+    (distribution, B-508) after OD-02 and OD-03; no preview user gets access to the repository
+    before the new history: testers get a tarball.
+- **Reason:** C18: 12 of 12 roles on the two stages and the testers; all 12 for the date rule
+  (7 as is, 5 also wanting the feature stop). The criteria depended on owner actions without
+  dates (OD-02, the PDI), and the checkpoint had no consequence; the split gives
+  agents 0.9-internal work without owner input. C17: 10 of 12 on the gate (PLAT and SCR: exact
+  tokens plus plain patterns, folded in through the general host lint); 12 of 12 on history,
+  archive and provenance. A hashed list misses patterns and substrings and reaches CI only as a
+  secret, which fork PRs do not get; moving `docs/reviews/` touches 54 source files.
+- **Amends:** OD-27 (Q24: the preview in two stages, its criteria and dates; Q21 as in OD-28),
+  OD-04 (the gate's design, the scrub's scope), OD-26 (Q30: `docs/reviews/` stays in place),
+  OD-03's licence part (the NOTICE provenance statement, the DCO opinion).
+- **Affects:** ROADMAP (CUT-0.9-INTERNAL and CUT-0.9-PREVIEW, a milestone on every item),
+  B-511, B-507 (recomputed against the facts register), B-504 (re-specified: an agent builds
+  the gate; the scrub follows when the owner gives the list), B-505 (checklist: provenance, the
+  scan, the lawyer on DCO, refs, no `--mirror`), B-501, B-508, B-509,
+  `docs/verification/platform-facts.md`; new items `doctor --report` (S) and a release workflow
+  for the preview tarball (S). The owner: dates for the OD-02 request and the PDI.
+
+### OD-40 — Engineering: Node 24 for 1.0, TSV and SQLite parity, the REST spike
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:**
+  - Node (C14): Node 24 LTS is the floor for 1.0, unconditionally. 0.9 stays on 22.13 with a
+    note from `doctor`. A standing rule: no release ships with a floor that reaches end of life
+    within 6 months. `@types/node` follows the floor.
+  - Parity (C14): a parity harness now: every page type and view is rendered with `index.db`
+    and with SQLite switched off, and the bytes are compared, in process, in every CI cell (no
+    separate CI leg); a property test proves that no SQLite prefilter drops a row the predicate
+    accepts.
+  - One predicate (C14): `kb find`, `search` and `grep` share one predicate and one ordering;
+    SQLite only narrows the candidates (indexes, FTS5 trigram), and the TSV path enumerates
+    everything.
+  - The REST spike (C14): on the PDI after B-219 and B-223, never on the validation instance
+    (it needs a new user); with the same session and with a separate least-privilege account
+    without scripts (its password in the OS store); it records the footprint (requests,
+    `syslog_transaction`, execution history) and the rate limits; `sysparm_query_no_domain`
+    explicitly; the Aggregate API as the cheapest `--check`; not a 0.9 criterion.
+- **Reason:** 12 of 12 roles on the floor, the parity harness and the predicate; 9 of 12 on the
+  spike's three parts (AGT, KNW, GRC: without the same-session variant). A 1.0 in March 2027 on
+  Node 22.13 would reach end of life a month later. Dropping the 22.12 cell removed the only CI
+  run of the TSV path for pages, and code search needs FTS, which the rule of two
+  byte-identical outputs makes harder; the in-process variant is cheaper than a separate CI leg
+  (the budget in OD-38).
+- **Amends:** OD-25 (Q27: Node 24 for 1.0 unconditionally, the identical-output rule gets its
+  harness; Q19: the spike's accounts and measures).
+- **Affects:** `package.json` (`engines`) and the Node guard at 1.0, `doctor`, the CI matrix;
+  new items PARITY-HARNESS (INFRA and KNOWLEDGE, a fix, now, before FTS and
+  `kb grep --in code`) and a shared predicate module for `kb find`, `search` and `grep`; B-805
+  (the spike's spec).
+
+### OD-08 — The knowledge key is derived from the host and bound to `instance_id`
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:** knowledge is keyed by a key derived from the instance's host and bound to its
+  `instance_id`, not by the profile's name. The migration ships before the preview, in one
+  version with FORMAT-V3-LITE (OD-33).
+- **Reason:** 12 of 12 roles (panel Q8), as 00-SUMMARY §5 recommended. Re-keying costs least
+  before any preview, and one format version keeps it to one migration.
+- **Affects:** B-303 (its first branch), a re-key migration item, FORMAT-V3-LITE,
+  `src/knowledge/store.ts` and `src/knowledge/identity.ts`.
+
+### OD-09 — With more than one profile, a default instance is refused
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:** when more than one profile exists, a command that names no instance is refused
+  rather than run on the default instance: a typed refusal, exit 64, that names `-i`.
+- **Reason:** 12 of 12 roles (panel Q8), as 00-SUMMARY §5 recommended: with several profiles
+  and none named, an agent picks the default or the first row, a guess in all but name
+  (AGT-10).
+- **Supersedes:** R-17 (open, pending OD-09).
+- **Affects:** B-304, `src/config.ts`, `src/cli.ts`, README, SKILL.
+
+### OD-12 — Credentials in the OS store via zero-dependency tools; `.env` a reported fallback
+- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13
+- **Decision:** option A of the B-112 spike: the operating system's own tools, with no
+  dependencies (`security` on macOS, DPAPI through Windows PowerShell 5.1, `secret-tool` on
+  Linux); secrets never appear in argv. The spike's two open checks on the owner's Windows
+  machine come first (PowerShell 5.1 DPAPI with a clean `PSModulePath`, and whether the managed
+  image blocks or flags PowerShell). `.env` stays a reported fallback (`passwordSource` in
+  `doctor`, with a warning). B-225 is a 0.9-preview criterion, required for testers outside a
+  PDI, with contract tests for every OS backend.
+- **Reason:** 12 of 12 roles (panel Q8). The plain-text password is the root of the worst leaks
+  in both review iterations (I2-SEC-01), and OD-29's thesis holds passwords in an agent's
+  configuration against MCP, which ai-4-snow can claim only once this ships.
+- **Supersedes:** B-112's "pending OD-12".
+- **Affects:** B-225 (milestone 0.9-preview), B-226, B-228, B-801, `doctor`, README.
+
 ---
 
 ## Open owner decisions
@@ -1251,17 +2297,17 @@ its ID above this section.
 
 | OD | Decision | Status |
 |---|---|---|
-| OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)) |
+| OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)); superseded by OD-29 on 2026-12-13 ([entry](#od-29--the-goal-a-human-controlled-agent-carries-a-development-story-end-to-end)) |
 | OD-02 | IP / employer clearance (was D2) | open |
 | OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)); distribution and name open |
 | OD-04 | Employer identifiers in committed docs and git history | decided 2026-12-12 ([entry](#od-04--employer-identifiers-go-now-publication-from-a-fresh-history)) |
 | OD-05 | Auth strategy against MFA (after B-223) | open |
 | OD-06 | A PDI for live tests and fixtures; supported families | open |
 | OD-07 | Read-only enforcement (after B-221) | open |
-| OD-08 | Knowledge key | open |
-| OD-09 | Default-instance refusal (R-17) | open |
+| OD-08 | Knowledge key | decided 2026-12-13 ([entry](#od-08--the-knowledge-key-is-derived-from-the-host-and-bound-to-instance_id)) |
+| OD-09 | Default-instance refusal (R-17) | decided 2026-12-13 ([entry](#od-09--with-more-than-one-profile-a-default-instance-is-refused)) |
 | OD-10 | Export of customer-instance knowledge | open |
 | OD-11 | Production / protected stance for 1.0 | decided 2026-12-12 ([entry](#od-11--protected-instances-are-read-only-with-a-ticket)) |
-| OD-12 | Credential store mechanism (after B-112) | open |
+| OD-12 | Credential store mechanism (after B-112) | decided 2026-12-13 ([entry](#od-12--credentials-in-the-os-store-via-zero-dependency-tools-env-a-reported-fallback)) |
 | OD-13 | Phase 6 (instance analysis) scope (R-20) | decided 2026-12-12 ([entry](#od-13--instance-analysis-w7-is-frozen-developer-parts-move-to-knowledge)) |
 | OD-14 | Supported agents for 1.0 and the eval budget | decided 2026-12-12 ([entry](#od-14--copilot-cli-and-claude-code-gate-the-release)) |

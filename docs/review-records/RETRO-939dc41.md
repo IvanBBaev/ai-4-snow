@@ -21,3 +21,14 @@
 | — | high | Outside this commit (B-315's `FIELD_PATH`): a filter field written as its label or with capitals (`addQuery("Assignment group", …)`) is never checked, so a write loop over it updated every row with exit 0. | still live: FIX-008 now (a static refusal on a write); B-235 (amended) asserts it live |
 
 **Checked and fine:** the probe posts only the ES5 wrapper around its compile test, reads and writes nothing; es2021 is recorded only for a returned "1" bound to a build tag; probe exit codes follow R-01 and OD-32; on protected it needs `--allow-protected` and `--reason` and is refused in CI; `capabilities.json` is written atomically with 0600/0700 and bound to the host; the target order (flag, scope, probe, es5) holds and no target silences a write, data, dangerous, KB or perf rule; the result cap rewrites only the R marker and its T marker needs the nonce; the schema assertion filters names and runs inside the try before line 1; the five schemas match the output.
+
+## Second review
+
+The implementation session reviewed the same commit independently (2026-12-13), each finding
+reproduced in a throwaway clone of `main`. Its findings, and where each is handled:
+
+| # | Finding | Handled by |
+|---|---|---|
+| R1 | `__a4s.api.mustInsert` and the A4S aliases write unseen by the write rules. | B-227 (folded into its current round, every profile) |
+| R2 | Without knowledge, the capability record survives a build change. | FIX-005 (finding 3 above) |
+| R3 | `--scope ""` posts to global but is judged as a non-global scope. | FIX-019 |

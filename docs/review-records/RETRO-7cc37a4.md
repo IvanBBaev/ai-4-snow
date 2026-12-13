@@ -17,3 +17,13 @@
 | 3 | low | `--help`, `history --help`, docs/agents.md and the threat model's asset A7 still call the history "the local audit trail". | still live: B-512 (amended); AGENT-HELP and B-502 keep the wording |
 
 **Checked and fine:** the commit matches OD-15 (nothing expires by age or size; R-12 superseded); removing the prune also removed an unlocked rewrite that could drop a concurrent line and a crash on an unparseable first line; only `history list`, `show` and `purge` read the file; the OD-15 test fails on a revert.
+
+## Second review
+
+The implementation session reviewed the same commit independently (2026-12-13), each finding
+reproduced in a throwaway clone of `main`. Its findings, and where each is handled:
+
+| # | Finding | Handled by |
+|---|---|---|
+| H1 | An entry appended to a line without a final newline is hidden, then deleted by `purge --before` or the sweep. | FIX-022 |
+| H2 | "audit trail" wording. | B-512 (finding 3 above) |

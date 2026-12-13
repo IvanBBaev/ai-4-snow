@@ -443,7 +443,13 @@ How the table works:
 | FIX-015 | A skill copy or AGENTS.md block marked with another version is unverifiable, not outdated | FIX | AGENT | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-015--a-skill-copy-or-agentsmd-block-marked-with-another-version-is-unverifiable-not-outdated) |
 | FIX-016 | Windows: the permissions check finds broad access in every language and on paths with spaces | FIX | CORE | 0.9-preview | 2 | — | todo | [spec](BACKLOG.md#fix-016--windows-the-permissions-check-finds-broad-access-in-every-language-and-on-paths-with-spaces) |
 | FIX-017 | `doctor` and the risky-option list catch TLS key logging and an environment-chosen CA store | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-017--doctor-and-the-risky-option-list-catch-tls-key-logging-and-an-environment-chosen-ca-store) |
-| FIX-018 | `doctor`: four false results (folders through XDG, a writing knowledge check, `--use-system-ca`, a folder named ai-4-snow) | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-018--doctor-four-false-results-folders-through-xdg-a-writing-knowledge-check---use-system-ca-a-folder-named-ai-4-snow) |
+| FIX-018 | `doctor`: false results (folders through XDG, `--use-system-ca`, a folder named ai-4-snow) and crashes | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-018--doctor-false-results-folders-through-xdg---use-system-ca-a-folder-named-ai-4-snow-and-crashes) |
+| FIX-019 | An empty `--scope` is refused, never judged as a scope while it posts to global | FIX | ANALYZER | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-019--an-empty---scope-is-refused-never-judged-as-a-scope-while-it-posts-to-global) |
+| FIX-020 | A run on another host no longer clears an instance's recorded identity marks | FIX | KNOWLEDGE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-020--a-run-on-another-host-no-longer-clears-an-instances-recorded-identity-marks) |
+| FIX-021 | `discover --resume` stops at a changed identity instead of mixing two instances | FIX | KNOWLEDGE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-021--discover---resume-stops-at-a-changed-identity-instead-of-mixing-two-instances) |
+| FIX-022 | A journal line without a final newline no longer hides and then deletes the next entry | FIX | DATA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-022--a-journal-line-without-a-final-newline-no-longer-hides-and-then-deletes-the-next-entry) |
+| FIX-023 | `doctor --offline` never writes, and `-i` is validated | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-023--doctor---offline-never-writes-and--i-is-validated) |
+| FIX-024 | `doctor` refuses links below the working folder and home instead of walking them | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-024--doctor-refuses-links-below-the-working-folder-and-home-instead-of-walking-them) |
 <!-- backlog:table:end -->
 
 ---

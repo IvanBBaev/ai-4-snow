@@ -18,3 +18,13 @@
 | B | low | Against OD-33, not from this commit: one row with a future `sys_updated_on` moves the watermark ahead, and `--incremental` silently misses later edits. | B-318 and B-319 as re-specified for OD-33 (the instance clock, the 5-minute clock guard) |
 
 **Checked and fine:** the identity comparison (instance name and id, build tag), its order and the `stale=identity` exits are unchanged; one instance's knowledge cannot serve another; no `age` is left in the enums or callers; `ageDays` matches its schema; `AI4SNOW_KB_MAX_AGE_DAYS` now only sets the full re-read of `--incremental`; four of the five changed test files fail against the parent.
+
+## Second review
+
+The implementation session reviewed the same commit independently (2026-12-13), each finding
+reproduced in a throwaway clone of `main`. Its findings, and where each is handled:
+
+| # | Finding | Handled by |
+|---|---|---|
+| R5 | A run against another host overwrites `live.json` and deletes STALE.md; pointing back hides a recorded clone (`stale: false`). | FIX-020 |
+| R6 | `discover --resume` continues across a clone signal (the checkpoint has no identity) and publishes rows of two instances under the second one. | FIX-021 |

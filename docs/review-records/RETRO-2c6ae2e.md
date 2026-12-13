@@ -24,3 +24,19 @@
 | 10 | low | `shadowing` fails on a folder named `ai-4-snow` in the working folder, which no shell runs. | still live: FIX-018 |
 
 **Checked and fine:** no request without `--online`, which needs an explicit `-i`; protected profiles need the confirmation and `--reason` before any request and are refused in CI; the probe posts no script, so it leaves no execution-history row; `SN_PASSWORD` is only checked for presence and `NODE_OPTIONS` values are never shown; offline `doctor` writes no profile, history, permission or skill file (apart from finding 7); POSIX permissions are checked on the folder and every `.env` file; every check has a pass case and a fail or warn case, and every document validates against its schema.
+
+## Second review
+
+The implementation session reviewed the same commit independently (2026-12-13), each finding
+reproduced in a throwaway clone of `main`. Its findings, and where each is handled:
+
+| # | Finding | Handled by |
+|---|---|---|
+| D1 | A password in `SN_INSTANCE` is printed. | FIX-014 (finding 1 above; it also strips a query) |
+| D2 | `doctor --offline` writes files, and `-i` is not validated: `-i ../../../x` moved files outside the data folder. | FIX-023 (with finding 7 above) |
+| D3 | `doctor` follows links in the working folder, walks them and prints their file names. | FIX-024 |
+| D4 | Folders moved into the repository through `XDG_*` or `LOCALAPPDATA` pass. | FIX-018 (finding 5 above) |
+| D5 | The Windows permission check knows only English account names and skips the first entry on a path with a space. | FIX-016 (finding 3 above) |
+| D6 | An unreadable profile, folder or skill file ends `doctor` with exit 70. | FIX-018 |
+| D7 | `doctor --online` skips the proxy guard. | FIX-001 |
+| D8 | `--tls-keylog` and `--openssl-config` pass the node-options check. | FIX-017 (finding 4 above) |

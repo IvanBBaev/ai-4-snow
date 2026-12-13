@@ -6262,7 +6262,9 @@ R-xx.
      only with `--hosts`; recipes ask for `--hosts` where the harness can tell the flag apart, and
      the prefix-only recipes' limits say they cannot.
   2. `kb`'s tag line carries the class (B-271) and, on `confidential`, the record's id (B-230).
-  3. SECURITY.md and docs/agents.md: knowledge that `discover` kept is approved for export to the
+  3. `doctor --offline`, which B-421 approves, follows the same rule for the hosts it prints (the
+     second retroactive review of `2c6ae2e`).
+  4. SECURITY.md and docs/agents.md: knowledge that `discover` kept is approved for export to the
      model's provider by the class and the record; conditions may contain personal data.
 - **Acceptance criteria:**
   1. A `confidential` profile's host and user appear in no `instances` output without `--hosts`
@@ -8544,8 +8546,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   (the errors of `run`, `probe` and `instances`), `test/canary.test.js`, doctor and `instances` tests
 - **Context to read:** RETRO-2c6ae2e; B-104, B-405.
 - **What to do:**
-  1. `normalizeBaseUrl`'s messages never repeat the raw value; a value with user info says only
-     that the host must not hold one.
+  1. `normalizeBaseUrl`'s messages never repeat the raw value; user info and a query are stripped
+     in `config.ts`, and a value with user info says only that the host must not hold one.
   2. `instances` shows such a host as invalid, without the value.
   3. The canary tests plant a password in `SN_INSTANCE`
      (`https://admin:<password>@example.service-now.com`) for `doctor`, `instances`, `run` and `probe`.
@@ -8609,7 +8611,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   any request.
 - **Tests to add:** the doctor cases; the protected refusal.
 
-### FIX-018 — `doctor`: four false results (folders through XDG, a writing knowledge check, `--use-system-ca`, a folder named ai-4-snow)
+### FIX-018 — `doctor`: false results (folders through XDG, `--use-system-ca`, a folder named ai-4-snow) and crashes
 - **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the retroactive review of `2c6ae2e` ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md),
@@ -8620,15 +8622,108 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **What to do:**
   1. `folders` warns when `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` puts the folders
      inside the working folder, as for `AI4SNOW_HOME`, and names the variable.
-  2. The `knowledge` check never migrates: an old flat layout with an empty `builds/` gives the
-     "old flat layout" warning and writes nothing.
+  2. Each check catches its own file-system error and reports `fail` with the code, so an
+     unreadable profile, folder or skill file no longer ends `doctor` with exit 70 (the second
+     review's D6). The knowledge check is FIX-023.
   3. `--use-system-ca` is not called unsupported (Node refuses an unknown flag in `NODE_OPTIONS`
      at start-up); README's version note is corrected.
   4. `shadowing` counts only files a shell would run from the working folder (on Windows the
      extensions cmd.exe runs; on POSIX only with `.` or an empty entry in PATH), never a folder.
-- **Acceptance criteria:** each of the four cases gives the expected result, and a file snapshot
-  shows that `doctor` wrote nothing.
+- **Acceptance criteria:** each case gives the expected result; an unreadable profile gives a
+  `fail` line, not exit 70.
 - **Tests to add:** one case each; the snapshot.
+
+### FIX-019 — An empty `--scope` is refused, never judged as a scope while it posts to global
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the second retroactive review of `939dc41` (B-613; R3); R-22 (the target order)
+- **Files:** `src/cli.ts` (the `--scope` option), `src/analyzer/target.ts`, the CLI and target tests
+- **Context to read:** [RETRO-939dc41](review-records/RETRO-939dc41.md); the B-613 outcome.
+- **What to do:** `--scope ""` (and a scope of only spaces) exits 64 before any analysis or request;
+  the analyzer's target and the posted script never disagree about global.
+- **Acceptance criteria:** `check --scope ""` and `run --scope ""` exit 64 with zero requests; a
+  real scope behaves as before.
+- **Tests to add:** the two cases.
+
+### FIX-020 — A run on another host no longer clears an instance's recorded identity marks
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the second retroactive review of `dcef842` (R5); OD-16, OD-33 (a clone is a
+  contradiction that must stay visible)
+- **Files:** `src/knowledge/identity.ts` (`live.json`, STALE.md), `src/cli.ts` (`markLive`), the
+  identity tests
+- **Context to read:** [RETRO-dcef842](review-records/RETRO-dcef842.md); the B-613 outcome (live
+  markers).
+- **What to do:** live markers are kept per host and identity; a run against another host never
+  overwrites another instance's marker or deletes its STALE.md, so pointing a profile back still
+  shows the recorded clone.
+- **Acceptance criteria:** record a clone signal for instance A, run against host B, point back
+  to A: `kb status` still says the knowledge is stale with the clone's reason.
+- **Tests to add:** the sequence above.
+
+### FIX-021 — `discover --resume` stops at a changed identity instead of mixing two instances
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the second retroactive review of `dcef842` (R6); OD-16, OD-31 (clones)
+- **Files:** `src/knowledge/discover.ts` (the checkpoint), `src/knowledge/staging.ts`, the discover
+  tests
+- **Context to read:** [RETRO-dcef842](review-records/RETRO-dcef842.md); B-319 (the clock guard).
+- **What to do:** the checkpoint keeps `instance_name` and `instance_id`; `--resume` compares them
+  with the live identity first and, when they differ, discards the staging area and asks for a
+  full `discover`, publishing nothing.
+- **Acceptance criteria:** a resume after the identity changed exits with the clone message and
+  publishes no build; the same identity resumes as before.
+- **Tests to add:** both cases on the fake runtime.
+
+### FIX-022 — A journal line without a final newline no longer hides and then deletes the next entry
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the second retroactive review of `7cc37a4` (H1); OD-15 (people may edit the
+  journal); README and SECURITY.md (the history keeps every entry)
+- **Files:** `src/history.ts` (`appendLine`, `readHistory`, scrub, purge), `test/history.test.js`
+- **Context to read:** [RETRO-7cc37a4](review-records/RETRO-7cc37a4.md); the B-252 outcome.
+- **What to do:**
+  1. `appendLine` writes a leading newline when the file's last byte is not one (an editor that
+     saved without it, or a torn append).
+  2. Scrub, purge and `readHistory` split an unparseable line at each `{"v":` boundary and judge
+     each piece on its own, so a glued line loses neither entry.
+- **Acceptance criteria:** a journal saved without a final newline keeps the next run's entry
+  visible in `history list`, and `purge --before` and the sweep keep both entries.
+- **Tests to add:** the regression case; a torn append.
+
+### FIX-023 — `doctor --offline` never writes, and `-i` is validated
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the second retroactive review of `2c6ae2e` (D2) and [RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md)
+  finding 7; R-09 (`doctor --offline` is auto-approved and writes nothing)
+- **Files:** `src/doctor.ts`, `src/knowledge/store.ts` (a side-effect-free `currentBuild`),
+  `src/cli.ts` (`-i`), the doctor tests
+- **Context to read:** RETRO-2c6ae2e; B-421 (what an auto-approved command may write).
+- **What to do:**
+  1. The knowledge check resolves the build without side effects: an old flat layout, or one a
+     failed migration left with an empty `builds/`, gives the "old flat layout" warning and
+     writes nothing.
+  2. `-i` is validated as a profile name (no path separators, no `..`) before anything is read;
+     the auth and knowledge checks are skipped for an unknown name.
+- **Acceptance criteria:** `doctor --offline -i ../../../x` exits 64 and moves nothing; a flat
+  layout is reported and left as it was; a file snapshot shows that `doctor` wrote nothing.
+- **Tests to add:** the traversal case; the flat-layout snapshot.
+
+### FIX-024 — `doctor` refuses links below the working folder and home instead of walking them
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the second retroactive review of `2c6ae2e` (D3); B-254 (`assertNoLinks`)
+- **Files:** `src/doctor.ts` (the skill checks), `src/agent-install.ts` (`assertNoLinks`), the doctor
+  tests
+- **Context to read:** RETRO-2c6ae2e; the B-254 outcome.
+- **What to do:** the skill checks use `assertNoLinks` below the working folder and the home
+  folder: a linked `.github/skills/ai-4-snow` (or a link to `/`) is reported as `fail` and never
+  walked, so no file name from its target is printed.
+- **Acceptance criteria:** a link to a private folder fails the check and prints none of its file
+  names; a link to `/` ends at once.
+- **Tests to add:** both cases.
+- **Open points:** a link the user made among their own dotfiles at the user level: fail or warn
+  (owner).
 
 ---
 

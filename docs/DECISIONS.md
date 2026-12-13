@@ -305,10 +305,12 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** ROADMAP Phase 0 D1; ENG Q1/Q2, PRD-17/19.
 
 ### D2 — Ownership / IP
-- **Status:** open — continued as OD-02
+- **Status:** open — continued as OD-02; amended by OD-58 (I4-Q29: the reason in register form)
 - **Decision:** none yet (personal project vs employer work product). Clear before any public
   release.
-- **Reason:** the tool was exercised on an employer instance.
+- **Reason:** read-only checks on one instance of family `<family>` under a charter; agent runs
+  need the instance owner's written authorisation; paused until it exists.
+  [amended by OD-58 (I4-Q29)]
 - **Source:** ROADMAP Phase 0 D2; PRD-04.
 
 ### D3 — License
@@ -1824,16 +1826,18 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-45 (Q24: 0.9-preview testers only plan;
   company dev instances after Gate B); amended by OD-51 (I4-Q4: the milestone `story-v1`), OD-54
-  (I4-Q16: scoped runs leave the 0.9 criteria) and OD-59 (I4-Q32: Gate B in 1.1)
+  (I4-Q16: scoped runs leave the 0.9 criteria), OD-58 (I4-Q29: Q21's report and purge in register
+  form) and OD-59 (I4-Q32: Gate B in 1.1)
 - **Decision:**
   - Preview (Q24): version 0.9 for 3–5 developers, with entry criteria: written clearance
     under OD-02, a licence, B-219 on at least one family, the run-path fixes, the CI gate,
     scoped runs, code on demand and the guide fixes. [amended by OD-54 (I4-Q16)] PDI and dev
     instances only. [amended by OD-45 (Q18)] Checkpoint on 2027-02-28.
-  - Employer instances (Q21): the off-repo validation report is restricted (encrypted, or
-    deleted under the employer's policy). No employer instances from now on: PDIs and
-    synthetic data only. The local data derived from the validation instance is purged. The
-    identifier gate (OD-04) also covers fixtures, corpora and eval.
+  - Employer instances (Q21): a report of read-only checks on one instance of family `<family>`
+    under a charter stays outside the repository, restricted (encrypted, or deleted under the
+    instance owner's policy). [amended by OD-58 (I4-Q29)] No employer instances from now on: PDIs
+    and synthetic data only. Local data derived from that instance is purged.
+    [amended by OD-58 (I4-Q29)] The identifier gate (OD-04) also covers fixtures, corpora and eval.
   - `now-sdk` session (Q32): a `now-sdk` session or OAuth bearer is an observation-only row
     in B-223. It is adopted only if `sys.scripts.do` accepts it and the token never reaches
     the agent, the environment or the disk. The `now-sdk` credential store is never read.
@@ -1855,8 +1859,9 @@ or an earlier entry disagrees, the entry here wins.
   direction-D6 use has ended: no further use of the instance, its facts recorded as `provisional`,
   the owner's cleanup by hand now, and the exception to OD-27 (Q21) closed)
 - **Decision:**
-  - The owner's direction D6: the validation instance may be used for tests, with the utmost
-    care not to break anything, and only for read-only checks.
+  - The owner's direction D6: only read-only checks on one instance of family `<family>` under a
+    charter, with the utmost care not to break anything; agent runs need the instance owner's
+    written authorisation; paused until it exists.
     [amended by OD-50 (Q19), OD-58 (I4-Q29), OD-63 (E3-Q1)] The repository never names the instance,
     its host, the employer or the user.
   - The charter (its text stays outside the repository): only the lead session sends requests
@@ -1916,11 +1921,11 @@ or an earlier entry disagrees, the entry here wins.
     `discover` only with an explicit "yes". When the owner ends this use, a cleanup by checklist or
     `forget` (OD-31) and a password change follow. [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)] The
     OD-02 request mentions this use.
-- **Reason:** one hour of read-only checks gave more evidence than two review iterations: six
-  facts, four defects and the first cost measure. [amended by OD-58 (I4-Q29)] It also showed the
-  trap: a hand-written probe produced a "high" defect that the evidence does not support (the
-  shipped watermark is verified correct, OD-33). Hence generated code only, and a charter the tools
-  enforce. 12 of 12 roles on Q7.
+- **Reason:** one hour of read-only checks on one instance of family `<family>` under a charter
+  gave more evidence than two review iterations: six facts, four defects and the first cost
+  measure. [amended by OD-58 (I4-Q29)] It also showed the trap: a hand-written probe produced a
+  "high" defect that the evidence does not support (the shipped watermark is verified correct,
+  OD-33). Hence generated code only, and a charter the tools enforce. 12 of 12 roles on Q7.
 - **Amends:** OD-27 (Q21): "no employer instances" becomes "…except read-only checks on the
   validation instance under the charter, by the lead session only; never a tester instance" (C18).
   [amended by OD-63 (E3-Q1)] Its premise that the 1.0 families enforce MFA at every local sign-in
@@ -4017,12 +4022,12 @@ or an earlier entry disagrees, the entry here wins.
   probes and the next batch stop, B-125 runs now, and no authorisation is requested; E3-Q2: no OD-02
   request now)
 - **Decision:**
-  - The pause (Q19, options A and B; an owner question the panel decided): AI-agent runs on the
-    owner's validation instance (direction D6) are paused at once, until a written authorisation
-    record for direction D6 from the employer, the instance's owner, exists.
-    [amended by OD-63 (E3-Q1)] The record names the scope (read-only checks under the charter, and
-    the account), the AI providers and the data that reaches them (the egress), the retention of the
-    session files, an end date, and who may revoke it.
+  - The pause (Q19, options A and B; an owner question the panel decided): read-only checks on
+    one instance of family `<family>` under a charter (direction D6); agent runs need the instance
+    owner's written authorisation; paused until it exists.
+    [amended by OD-58 (I4-Q29), OD-63 (E3-Q1)] The record names the scope (read-only checks under
+    the charter, and the account), the AI providers and the data that reaches them (the egress), the
+    retention of the session files, an end date, and who may revoke it.
   - The lead's generated read-only probes continue, each reviewed line by line under the charter
     (OD-28): their results are counts, booleans and metadata only, but they too pass through a
     model, so the record names them. [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)]
@@ -4037,22 +4042,22 @@ or an earlier entry disagrees, the entry here wins.
     (predicting the cascade with `GlideFilter.checkRecord` on a record changed in memory,
     without `update()`) and `GlideDigest` SHA-256 with a known-answer oracle, plus the remaining
     rows of OD-28's batch. [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)]
-- **Reason:** 12 of 12 roles (high confidence in 11; SCR medium to high). The window of
-  direction D6 rests on the project owner's permission, not on a documented approval by the
-  instance's owner, and in the end-to-end run the employer's data reached a model provider
-  (I3-GRC-05); the shim lacked `--ticket`, the 60-second cap on `--timeout`, the reviewed dry
-  run's hash and the check for suppression comments, and let `--file` and `NODE_OPTIONS` through
-  (I3-QA-08); the lead's probes are generated, each with an oracle and a control, and reviewed
-  before they are sent. [amended by OD-58 (I4-Q29)]
+- **Reason:** 12 of 12 roles (high confidence in 11; SCR medium to high). Read-only checks on one
+  instance of family `<family>` under a charter rest on the project owner's permission; agent runs
+  need the instance owner's written authorisation, which names the data that reaches a model
+  provider (I3-GRC-05); paused until it exists; the shim lacked `--ticket`, the 60-second cap on
+  `--timeout`, the reviewed dry run's hash and the check for suppression comments, and let
+  `--file` and `NODE_OPTIONS` through (I3-QA-08); the lead's probes are generated, each with an
+  oracle and a control, and reviewed before they are sent. [amended by OD-58 (I4-Q29)]
 - **Amends:** OD-28 (agent tests only with the written authorisation and a tested shim; the next
   batch), and the content of the OD-02 request (OD-02 stays open).
 - **Affects:** the pause, recorded in the charter (outside the repository); GUARD-SHIM (I3-U16; its
   corpus becomes test vectors for the story's parser) [amended by OD-53 (I4-U21)]; the OD-02
   request; B-125; a line in the platform-facts register that agent runs are paused. The owner: asks
-  the employer for the written record (naming the AI providers behind Copilot CLI and Claude Code;
-  the data that may leave, which is counts, booleans and metadata and no records about people; where
-  and for how long session files are kept); files the OD-02 request; at the end of the use, B-125
-  and the password change. [amended by OD-63 (E3-Q1, E3-Q2)]
+  the instance's owner for the written record (naming the AI providers behind Copilot CLI and
+  Claude Code; the data that may leave, which is counts, booleans and metadata and no records about
+  people; where and for how long session files are kept); files the OD-02 request; at the end of
+  the use, B-125 and the password change. [amended by OD-58 (I4-Q29), OD-63 (E3-Q1, E3-Q2)]
 
 ### OD-51 — S1 in the v1 kinds; S0's table access and set; the step, the sitting and the budget; the `story-v1` milestone and rungs
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
@@ -5101,7 +5106,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Amends:** OD-45 ("company instances only after Gate B": rung-3's reads are the exception),
   OD-39 (at most two testers, read only; publication's review step; the list before the scrub),
   OD-31 (the authorisation record), OD-04 (the fresh history; the list before the scrub), OD-28
-  and OD-50 (register form; the window's end date), OD-41 (`latencyMs`; the notice under 5 s;
+  and OD-50 (register form; the window's end date), D2 (the reason) and OD-27 (Q21) (register form)
+  [corrected by OD-58 (recording correction)], OD-41 (`latencyMs`; the notice under 5 s;
   the testers; `provider` in the frame), OD-44 (what the report and the digest carry).
 - **Affects:** B-230 (two levels, `provider=`), B-519 (the testers' note and privacy notice),
   B-530, rung-3 in B-511; FIX-030, then B-509 and B-514; B-505 (the review step); B-125 (its

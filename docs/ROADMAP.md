@@ -627,6 +627,7 @@ How the table works:
 | FIX-040 | `run --kb <id>` must not use a retained build of an older masking | FIX | KNOWLEDGE | 0.9-internal | 2 | B-250 | todo | [spec](BACKLOG.md#fix-040--run---kb-id-must-not-use-a-retained-build-of-an-older-masking) |
 | FIX-041 | META-WRAPPER-INTERNAL also refuses a computed member name that does not fold to a string | FIX | ANALYZER | 0.9-internal | 1 | B-227 | todo | [spec](BACKLOG.md#fix-041--meta-wrapper-internal-also-refuses-a-computed-member-name-that-does-not-fold-to-a-string) |
 | FIX-042 | `check` with no target is analysed as protected | FIX | ANALYZER | 0.9-internal | 3 | B-227 | todo | [spec](BACKLOG.md#fix-042--check-with-no-target-is-analysed-as-protected) |
+| FIX-043 | `NODE_USE_ENV_PROXY` can route the transport around the proxy parser's refusals | FIX | CORE | 0.9-internal | 3 | FIX-001 | todo | [spec](BACKLOG.md#fix-043--node_use_env_proxy-can-route-the-transport-around-the-proxy-parsers-refusals) |
 <!-- backlog:table:end -->
 
 ---

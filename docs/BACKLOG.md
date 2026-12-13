@@ -17921,6 +17921,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** `check` without a target never offers an unlock.
 - **Tests to add:** one CLI case.
 
+### FIX-043 — `NODE_USE_ENV_PROXY` can route the transport around the proxy parser's refusals
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** FIX-001 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-001's security review (low, pre-existing, not introduced by FIX-001). Node's own
+  environment-proxy support (`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`) reads `HTTPS_PROXY` and
+  `NO_PROXY` itself. When it is on, a proxy setting that `proxySetting` refuses (an `https:` or
+  `socks5:` proxy, a malformed value) may still be used by the runtime, outside the checks this
+  item added.
+- **Files:** `src/http.ts`, `src/doctor.ts`, `src/node-guard.ts` (or the risky-flag list), tests.
+- **What to do:** verify first, on the supported Node versions, whether the transport is affected;
+  if so, `doctor` reports `NODE_USE_ENV_PROXY` and `--use-env-proxy` like the other risky
+  environment, and on a protected profile they are refused with the risky node flags; else record
+  the verification in the item's outcome and close it.
+- **Acceptance criteria:** with the variable set, a refused proxy setting is never used by the
+  transport, or the setting itself is refused.
+- **Tests to add:** one transport case with the variable set.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

@@ -450,6 +450,7 @@ How the table works:
 | FIX-022 | A journal line without a final newline no longer hides and then deletes the next entry | FIX | DATA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-022--a-journal-line-without-a-final-newline-no-longer-hides-and-then-deletes-the-next-entry) |
 | FIX-023 | `doctor --offline` never writes, and `-i` is validated | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-023--doctor---offline-never-writes-and--i-is-validated) |
 | FIX-024 | `doctor` refuses links below the working folder and home instead of walking them | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-024--doctor-refuses-links-below-the-working-folder-and-home-instead-of-walking-them) |
+| FIX-025 | The local-file guard refuses the usual credential stores, not only `~/.ssh` and `~/.aws` | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-025--the-local-file-guard-refuses-the-usual-credential-stores-not-only-ssh-and-aws) |
 <!-- backlog:table:end -->
 
 ---

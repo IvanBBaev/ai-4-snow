@@ -3706,7 +3706,8 @@ R-xx resolutions.
      it is masked.
   2. `--reason`, `--ticket`, `error`, platform messages and suppression reasons (the journal's
      blocked entries; RETRO-7ba8d03) are redacted before they reach the trailer (sent to the
-     instance) and the journal.
+     instance) and the journal. The trailer's 120-character cut of `--reason` never splits a
+     surrogate pair (left out of B-257).
 - **Acceptance criteria:** a planted secret in the script, the reason, the ticket or a platform
   message appears in neither the journal nor the posted trailer; the canary test covers both.
 - **Tests to add:** journal and trailer cases with planted secrets.
@@ -6836,7 +6837,8 @@ R-xx.
      lists "the history keeps every entry (OD-15)" as open, as SECURITY.md does.
   4. The `kb.stale` description in the four schemas drops the 30-day age limit and `age`: stale
      is false while nothing seen contradicts the knowledge; age never makes knowledge stale
-     (OD-16); `kb status` reports `ageDays`.
+     (OD-16); `kb status` reports `ageDays`. The code comments that repeat the old rule
+     (`src/output.ts`, `src/cli.ts`, `src/knowledge/schema.ts`) say the same.
   5. A test fails on the retired claims in README, `package.json`, `--help`, SKILL, SECURITY.md,
      docs/agents.md, the threat model and the schemas' descriptions ("audit trail", the age limit).
 - **Acceptance criteria:** the listed lines say what is built; the retired-claims test passes and
@@ -7824,7 +7826,11 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
      always come from `predicate.ts`; the TSV path enumerates every row.
   3. `kb search` is B-422's alias of `kb find` (its output plus a note naming `kb find`); it gets
      the predicate through `kb find`, and this item adds no alias of its own.
+  4. A `kb grep` pattern runs under a time limit per row and in all (or through a linear-time
+     matcher), so a catastrophic pattern ends with a message naming the limit, never a hang
+     (I2-QA-03, left out of B-250).
 - **Acceptance criteria:** `kb find` and `kb grep` outputs are unchanged on the fixtures (goldens);
+  `(a+)+$` against a long row ends within the limit with the message;
   B-422's alias cases still pass; B-630 passes and its property test covers every candidate
   function.
 - **Tests to add:** `test/predicate.test.js`.
@@ -8674,6 +8680,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a resume after the identity changed exits with the clone message and
   publishes no build; the same identity resumes as before.
 - **Tests to add:** both cases on the fake runtime.
+- **Open points:** whether `ageDays` counts from the oldest read of a resumed build instead of its
+  publication (a small contract change; owner).
 
 ### FIX-022 — A journal line without a final newline no longer hides and then deletes the next entry
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
@@ -8724,6 +8732,20 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** both cases.
 - **Open points:** a link the user made among their own dotfiles at the user level: fail or warn
   (owner).
+
+### FIX-025 — The local-file guard refuses the usual credential stores, not only `~/.ssh` and `~/.aws`
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-251's implementer (left out of scope); I2-SEC-01; the B-251 outcome (the guard's
+  path classes)
+- **Files:** `src/local-file.ts`, `test/script-input.test.js`, SECURITY.md
+- **Context to read:** the B-251 outcome in DECISIONS.md.
+- **What to do:** the guard's protected folders gain the usual credential stores below the home
+  folder: `.config/gcloud`, `.azure`, `.kube`, `.docker`, `.gnupg`, `.config/gh`, `.pypirc`, and on
+  Windows their `%APPDATA%` counterparts; SECURITY.md lists them.
+- **Acceptance criteria:** `check` and `run --file` on a file in each of them exit 64 and print
+  nothing of it; a script in `.ai4snow/` still runs.
+- **Tests to add:** one guard case per folder.
 
 ---
 

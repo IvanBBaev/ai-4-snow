@@ -18008,6 +18008,21 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   fails before the fix; analyzer gates (mutation recall, the false-block corpus) stay green.
 - **Tests to add:** the four scripts as analyzer tests; a bounded-memory test for long names.
 
+### FIX-046 — The store sweep's `attempts.json` rewrite and receipt counts
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-229 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-229's re-review (one medium, two low).
+- **Files:** `src/stores.ts`, `src/analyzer/attempts.ts`, `test/policy.test.js`.
+- **What to do:** (1) the sweep re-reads `attempts.json` and renames it, and the writer in
+  `attempts.ts` reads, changes and renames it without a lock shared across instances: a save
+  between the sweep's re-read and its rename is lost; take one lock in both. (2) A crashed
+  writer's `attempts.json.<pid>.tmp` is neither swept nor reported although it can hold this
+  instance's keys: parse and filter it, or report it as skipped. (3) `swept.files` and `bytes`
+  count planned removals, not the removals that succeeded: count after success.
+- **Acceptance criteria:** a concurrent save is not lost; a stray temp makes the receipt
+  incomplete or is cleaned; the counts equal what was removed.
+- **Tests to add:** one per point.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

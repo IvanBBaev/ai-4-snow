@@ -149,7 +149,7 @@ How the table works:
 | B-124 | One shared file module: atomic write, append, private folders, retry | W1 | CORE | 0.9-internal | 2 | B-123, B-250, B-252 | todo | [spec](BACKLOG.md#b-124--one-shared-file-module-atomic-write-append-private-folders-retry) |
 | B-125 | Owner action: restrict the validation report, purge the data derived from the validation instance | W1 | PLAN | 1.0 | 2 | OD-27 | blocked-owner | [spec](BACKLOG.md#b-125--owner-action-restrict-the-validation-report-purge-the-data-derived-from-the-validation-instance) |
 | B-126 | CI: no runs on `main` cancelled in waves (U19) | W1 | INFRA | 0.9-internal | 1 | B-116 | todo | [spec](BACKLOG.md#b-126--ci-no-runs-on-main-cancelled-in-waves-u19) |
-| B-127 | Two 0.9 milestones in the status files: 0.9-internal and 0.9-preview | W1 | PLAN | 0.9-internal | 1 | B-118 | todo | [spec](BACKLOG.md#b-127--two-09-milestones-in-the-status-files-09-internal-and-09-preview) |
+| B-127 | Two 0.9 milestones in the status files: 0.9-internal and 0.9-preview | W1 | PLAN | 0.9-internal | 1 | B-118 | done 55c209d | [spec](BACKLOG.md#b-127--two-09-milestones-in-the-status-files-09-internal-and-09-preview) |
 | B-201 | Vendor acorn | W2 | — | 0.9-internal | — | — | done 7ca7574 | [spec](BACKLOG.md#b-201--vendor-acorn) |
 | B-202 | Analyzer core: types, source model, parse | W2 | — | 0.9-internal | — | B-201 | done 7c77076 | [spec](BACKLOG.md#b-202--analyzer-core-types-source-model-parse) |
 | B-203 | Walker, scopes, abstract values | W2 | — | 0.9-internal | — | B-202 | done 8404bde | [spec](BACKLOG.md#b-203--walker-scopes-abstract-values) |

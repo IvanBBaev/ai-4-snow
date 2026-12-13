@@ -633,17 +633,100 @@ test("the attempt guard's file is never read or rewritten through a link, and it
   assert.deepEqual(linked.skipped, [{ location: "data", path: "state", why: "a link, never followed: nothing below it is swept" }]);
   assert.equal(readFileSync(path.join(outside, "state", "attempts.json"), "utf8"), guard);
 
-  // A file already at the rewrite's temporary name is never written through.
+  // A stale file at the rewrite's temporary name is replaced, not a reason to skip.
   const { cwd: _cwd2, ...second } = await copyOfFlow();
   const temp = `${attemptsFile(second.dataDir)}.${process.pid}.tmp`;
   writeFileSync(temp, "planted");
   const planted = sweepInstance("dev", { ...second, reason: "forget" });
-  assert.equal(planted.swept.find(({ store }) => store === "attempts").entries, 0);
-  assert.deepEqual(planted.skipped, [
-    { location: "data", path: `state/${path.basename(temp)}`, why: "cannot create it (EEXIST): the attempt guard's entries are not swept" },
-  ]);
-  assert.equal(readFileSync(temp, "utf8"), "planted");
-  assert.ok(Object.keys(JSON.parse(readFileSync(attemptsFile(second.dataDir), "utf8"))).some((key) => key.startsWith("dev\n")));
+  assert.ok(planted.swept.find(({ store }) => store === "attempts").entries > 0);
+  assert.equal(planted.complete, true);
+  assert.equal(existsSync(temp), false);
+  assert.equal(
+    Object.keys(JSON.parse(readFileSync(attemptsFile(second.dataDir), "utf8"))).some((key) => key.startsWith("dev\n")),
+    false,
+  );
+
+  // A link at that name is removed as a link; what it points to is untouched.
+  const { cwd: _cwd3, ...third } = await copyOfFlow();
+  const target = path.join(tempDir("ai4snow-policy-outside-"), "target");
+  writeFileSync(target, "theirs");
+  symlinkSync(target, `${attemptsFile(third.dataDir)}.${process.pid}.tmp`);
+  assert.equal(sweepInstance("dev", { ...third, reason: "forget" }).complete, true);
+  assert.equal(readFileSync(target, "utf8"), "theirs");
+});
+
+test(
+  "an attempt guard file that cannot be read is reported as not swept, not as complete",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 ? "POSIX modes, not as root" : false },
+  async () => {
+    const { cwd: _cwd, ...copy } = await copyOfFlow();
+    const file = attemptsFile(copy.dataDir);
+    chmodSync(file, 0o000);
+    let receipt;
+    try {
+      receipt = sweepInstance("dev", { ...copy, reason: "forget" });
+    } finally {
+      chmodSync(file, 0o600);
+    }
+    assert.equal(receipt.complete, false);
+    assert.deepEqual(receipt.skipped, [
+      { location: "data", path: "state/attempts.json", why: "cannot read it (EACCES): the attempt guard's entries are not swept" },
+    ]);
+  },
+);
+
+test("a rewrite that cannot replace a stale temporary name is reported, not thrown", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const temp = `${attemptsFile(copy.dataDir)}.${process.pid}.tmp`;
+  mkdirSync(temp); // cannot be replaced by a file
+  const receipt = sweepInstance("dev", { ...copy, reason: "forget" });
+  assert.equal(receipt.complete, false);
+  assert.equal(receipt.skipped[0].path, `state/${path.basename(temp)}`);
+});
+
+test("the registry is deeply frozen", () => {
+  const frozen = (value) => Object.isFrozen(value) && Object.values(value).every((inner) => typeof inner !== "object" || inner === null || frozen(inner));
+  assert.ok(frozen(STORES) && frozen(STORE_IDS));
+  assert.throws(() => (STORES[0].raise.sweep = true), TypeError);
+  assert.throws(() => STORES.find(({ id }) => id === "spill").locations.push("config"), TypeError);
+  assert.throws(() => STORE_IDS.push("x"), TypeError);
+});
+
+test("temporary suffixes of flat files and the history key are owned; unowned names in shared folders are reported", async () => {
+  assert.deepEqual(ownerOf("data", "knowledge/dev/meta.json.tmp-12"), { store: "builds", instance: "dev" });
+  assert.deepEqual(ownerOf("data", "knowledge/dev/tables.tsv.tmp-12"), { store: "builds", instance: "dev" });
+  assert.deepEqual(ownerOf("data", "knowledge/dev/INDEX.md.tmp-12"), { store: "builds", instance: "dev" });
+  assert.deepEqual(ownerOf("config", "history.key.tmp-12"), { store: "history-key" });
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  writeFileSync(path.join(copy.dataDir, "history", "stray.txt"), "x");
+  const receipt = sweepInstance("dev", { ...copy, reason: "forget" });
+  assert.equal(receipt.complete, false);
+  assert.deepEqual(
+    receipt.skipped.map(({ path: p }) => p),
+    ["history/stray.txt"],
+  );
+  assert.equal(
+    receipt.swept.some(({ store }) => store === "history-key"),
+    false,
+  );
+});
+
+test("a folder swapped for a link after the plan is not swept through", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const outside = tempDir("ai4snow-policy-outside-");
+  const builds = path.join(knowledgeDir("dev", copy.dataDir), BUILDS_DIR);
+  const moved = path.join(outside, BUILDS_DIR);
+  let swappedOnce = false;
+  const swap = (file) => {
+    if (swappedOnce || !file.startsWith(`${builds}${path.sep}`)) return;
+    swappedOnce = true;
+    renameSync(builds, moved);
+    linkFolder(moved, builds);
+  };
+  const receipt = sweepInstance("dev", { ...copy, reason: "forget", beforeRemove: swap });
+  assert.equal(receipt.complete, false);
+  assert.ok(receipt.skipped.some(({ why }) => why.startsWith("a folder above it")));
+  assert.ok(listTree(moved).length > 0, "what the link points to is untouched");
 });
 
 test("policy.js and stores.js are leaves: no command, network, session or runner module in their imports", () => {

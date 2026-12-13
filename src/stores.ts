@@ -17,22 +17,16 @@
 import { lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import path from "node:path";
 
-export const STORE_IDS = [
-  "journal",
-  "spill",
-  "pages",
-  "raw",
-  "index-db",
-  "builds",
-  "live",
-  "capabilities",
-  "attempts",
-  "auth-backoff",
-  "history-key",
-  "profile",
-  "locks",
-] as const;
-export type StoreId = (typeof STORE_IDS)[number];
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) deepFreeze(inner);
+  }
+  return value;
+}
+
+export type StoreId =
+  "journal" | "spill" | "pages" | "raw" | "index-db" | "builds" | "live" | "capabilities" | "attempts" | "auth-backoff" | "history-key" | "profile" | "locks";
 
 /** The folder a store's files are in: the data folder, the config folder, or a working folder (`.ai4snow/`). */
 export type Location = "data" | "config" | "working";
@@ -50,12 +44,12 @@ export interface StoreDefinition {
 
 export type Rule = { sweep: true } | { sweep: false; keeps: string };
 
-const SWEEP: Rule = { sweep: true };
+const SWEEP: Rule = deepFreeze({ sweep: true });
 
-const GUARD: Rule = { sweep: false, keeps: "a guard that holds no instance data: clearing it would weaken it" };
+const GUARD: Rule = deepFreeze({ sweep: false, keeps: "a guard that holds no instance data: clearing it would weaken it" });
 
-export const STORES: readonly StoreDefinition[] = Object.freeze([
-  {
+const REGISTRY: Record<StoreId, StoreDefinition> = {
+  journal: {
     id: "journal",
     title: "the journal (history/<instance>.jsonl)",
     locations: ["data"],
@@ -65,50 +59,53 @@ export const STORES: readonly StoreDefinition[] = Object.freeze([
     },
     forget: SWEEP,
   },
-  { id: "spill", title: "spill files (out/, and .ai4snow/out in a working folder)", locations: ["data", "working"], raise: SWEEP, forget: SWEEP },
-  { id: "pages", title: "the page cache of every build (pages/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
-  { id: "raw", title: "the rows of every build as discover read them (raw/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
-  { id: "index-db", title: "the SQLite index of every build (index.db)", locations: ["data"], raise: SWEEP, forget: SWEEP },
-  {
+  spill: { id: "spill", title: "spill files (out/, and .ai4snow/out in a working folder)", locations: ["data", "working"], raise: SWEEP, forget: SWEEP },
+  pages: { id: "pages", title: "the page cache of every build (pages/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  raw: { id: "raw", title: "the rows of every build as discover read them (raw/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  "index-db": { id: "index-db", title: "the SQLite index of every build (index.db)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  builds: {
     id: "builds",
     title: "knowledge builds (the current one and the one before it), discover's staging and the staleness notice",
     locations: ["data"],
     raise: SWEEP,
     forget: SWEEP,
   },
-  { id: "live", title: "the last identity a run reported (live.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
-  { id: "capabilities", title: "the probed ES level (capabilities.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
-  { id: "attempts", title: "the attempt guard's entries (state/attempts.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
-  { id: "auth-backoff", title: "a failed sign-in (state/<instance>/auth-fail.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
-  {
+  live: { id: "live", title: "the last identity a run reported (live.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  capabilities: { id: "capabilities", title: "the probed ES level (capabilities.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  attempts: { id: "attempts", title: "the attempt guard's entries (state/attempts.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
+  "auth-backoff": { id: "auth-backoff", title: "a failed sign-in (state/<instance>/auth-fail.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
+  "history-key": {
     id: "history-key",
     title: "the install's history key (history.key; no instance has a part of it until B-239's salt)",
     locations: ["config"],
     raise: { sweep: false, keeps: "a key protects the fingerprints and holds no data" },
     forget: SWEEP,
   },
-  {
+  profile: {
     id: "profile",
     title: "the profile (instances/<instance>.env, and default when it names the profile)",
     locations: ["config"],
     raise: { sweep: false, keeps: "the profile is configuration" },
     forget: { sweep: false, keeps: "the profile stays unless forget is given --profile" },
   },
-  {
+  locks: {
     id: "locks",
     title: "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock)",
     locations: ["data"],
     raise: { sweep: false, keeps: "a lock holds a process id and a time; its holder releases it" },
     forget: { sweep: false, keeps: "a lock holds a process id and a time; its holder releases it" },
   },
-]);
+};
+
+export const STORES: readonly StoreDefinition[] = deepFreeze(Object.values(REGISTRY));
+export const STORE_IDS: readonly StoreId[] = deepFreeze(Object.keys(REGISTRY) as StoreId[]);
 
 /** Who owns a path: a store (an instance's part, or the install's when `instance` is absent), or a folder that only holds stores. */
 export type Ownership = { store: StoreId; instance?: string } | { container: true; instance?: string };
 
 const TEMP = /\.tmp-\d+$/;
 const BUILD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
-const FLAT_FILE = /^(meta\.json|INDEX\.md|[a-z_]+\.tsv)$/;
+const FLAT_FILE = /^(?:meta\.json|INDEX\.md|[a-z_]+\.tsv)$/;
 const SPILL_FILE = /^(.+)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-\d+)?\.json$/;
 const INDEX_DB = /^index\.db(?:-journal|-wal|-shm)?$/;
 const INSTANCE_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
@@ -155,7 +152,7 @@ function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined
   if (named(entry, "live.json")) return own("live", name);
   if (named(entry, "capabilities.json")) return own("capabilities", name);
   if (entry === "lock") return own("locks", name);
-  if (named(entry, "current.txt") || named(entry, "STALE.md") || FLAT_FILE.test(entry)) return own("builds", name);
+  if (named(entry, "current.txt") || named(entry, "STALE.md") || FLAT_FILE.test(entry.replace(TEMP, ""))) return own("builds", name);
   return undefined;
 }
 
@@ -184,7 +181,7 @@ export function ownerOf(location: Location, relative: string): Ownership | undef
   }
   if (location === "config") {
     if (top === undefined || (top === "instances" && !rest.length)) return folder();
-    if (top === "history.key" && !rest.length) return own("history-key");
+    if (!rest.length && top !== undefined && named(top, "history.key")) return own("history-key");
     if (top === "default" && !rest.length) return own("profile");
     const profile = top === "instances" && rest.length === 1 ? /^(.+)\.env$/.exec(rest[0] ?? "")?.[1] : undefined;
     return profile === undefined ? undefined : own("profile", profile);
@@ -283,6 +280,9 @@ function readabilityMarker(location: Location, relative: string): boolean {
 
 interface Removal {
   file: string;
+  location: Location;
+  root: string;
+  relative: string;
   store: StoreId;
   link: boolean;
   /** Removed in the first phase: a readability marker, or a link. */
@@ -298,7 +298,8 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   const target = instance.toLowerCase();
   const dryRun = Boolean(options.dryRun);
   const { sweeps, kept } = sweepPlan(options.reason, Boolean(options.profile));
-  const counts = new Map<StoreId, SweepCount>(sweeps.map((store) => [store, { store, files: 0, bytes: 0 }]));
+  // No instance has a part of the history key until B-239's salt: it is not counted as swept.
+  const counts = new Map<StoreId, SweepCount>(sweeps.filter((store) => store !== "history-key").map((store) => [store, { store, files: 0, bytes: 0 }]));
   const skipped = new Map<string, SweepSkip>();
   const skip = (location: Location, relative: string, why: string): void => {
     const key = `${location}:${relative}`;
@@ -307,12 +308,12 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   const mine = (owner: Ownership | undefined): boolean => owner?.instance?.toLowerCase() === target;
   const removals: Removal[] = [];
   const folders: string[] = [];
-  const plan = (store: StoreId, file: string, size: number, link: boolean, first: boolean): void => {
+  const plan = (location: Location, root: string, store: StoreId, file: string, size: number, link: boolean, first: boolean): void => {
     const count = counts.get(store);
     if (!count) return;
     count.files++;
     count.bytes += link ? 0 : size;
-    removals.push({ file, store, link, first });
+    removals.push({ file, location, root, relative: path.relative(root, file).split(path.sep).join("/"), store, link, first });
   };
 
   /**
@@ -324,7 +325,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
     const owner = ownerOf(location, relative);
     const own = mine(owner);
     if (!own && !(owner && "container" in owner && owner.instance === undefined)) {
-      if (!owner && inside) skip(location, relative, "no registered store owns it: not swept");
+      if (!owner && (inside || relative.includes("/"))) skip(location, relative, "no registered store owns it: not swept");
       return;
     }
     const file = path.join(root, ...relative.split("/"));
@@ -340,7 +341,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
       // A link (or a Windows junction) is never followed: what it points to is not this sweep's.
       if (store === undefined) skip(location, relative, "a link, never followed: nothing below it is swept");
       else if (own && counts.has(store)) {
-        plan(store, file, stat.size, true, true);
+        plan(location, root, store, file, stat.size, true, true);
         skip(location, relative, "a link, never followed: the sweep removes the link only, not what it points to");
       }
       return;
@@ -357,7 +358,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
       for (const name of names) walk(location, root, `${relative}/${name}`, inside || own);
       return;
     }
-    if (own && store !== undefined) plan(store, file, stat.size, false, readabilityMarker(location, relative));
+    if (own && store !== undefined) plan(location, root, store, file, stat.size, false, readabilityMarker(location, relative));
   };
 
   for (const top of ["history", "out", "knowledge", "state"]) walk("data", options.dataDir, top, false);
@@ -374,7 +375,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
       } catch (error) {
         skip("config", "default", `cannot read it (${errorCode(error)}): not swept`);
       }
-      if (named === target) plan("profile", file, stat.size, false, false);
+      if (named === target) plan("config", options.configDir, "profile", file, stat.size, false, false);
     }
   }
 
@@ -385,10 +386,20 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
     ...removals.filter((removal) => !removal.first),
   ];
   if (!dryRun) {
-    for (const { file, link } of ordered) {
+    for (const { file, link, location, root, relative } of ordered) {
       options.beforeRemove?.(file);
-      if (link) unlinkSync(file);
-      else rmSync(file, RM);
+      // The parents were links-free when planned; a swap since then must not redirect the removal.
+      const swapped = swappedParent(root, file);
+      if (swapped) {
+        skip(location, relative, swapped);
+        continue;
+      }
+      try {
+        if (link) unlinkSync(file);
+        else rmSync(file, RM);
+      } catch (error) {
+        skip(location, relative, `cannot remove it (${errorCode(error)}): not swept`);
+      }
     }
   }
   const attempts = counts.get("attempts");
@@ -405,6 +416,27 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   }
   const skips = [...skipped.values()];
   return { instance, reason: options.reason, dryRun, swept: [...counts.values()], kept, skipped: skips, complete: skips.length === 0 };
+}
+
+/** Why a removal must not go ahead: a folder between `root` and `file` is now a link or not a folder. */
+function swappedParent(root: string, file: string): string | undefined {
+  const parts = path
+    .relative(root, path.dirname(file))
+    .split(path.sep)
+    .filter((part) => part !== "");
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    try {
+      const stat = lstatSync(current);
+      if (!stat.isDirectory()) return "a folder above it changed into a link or a file since the plan: not swept";
+    } catch (error) {
+      return errorCode(error) === "ENOENT"
+        ? "a folder above it is gone since the plan: not swept"
+        : `cannot read a folder above it (${errorCode(error)}): not swept`;
+    }
+  }
+  return undefined;
 }
 
 /** lstat, or undefined: absent (ENOENT) quietly, any other failure recorded as skipped. */
@@ -436,29 +468,64 @@ function sweepAttempts(dataDir: string, instance: string, dryRun: boolean, skip:
     skip("data", "state/attempts.json", stat.isSymbolicLink() ? "a link, never followed: the attempt guard's entries are not swept" : "not a file: not swept");
     return 0;
   }
-  let state: unknown;
-  try {
-    state = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return 0; // unreadable or not JSON: the guard starts over anyway (attempts.ts)
-  }
-  if (!state || typeof state !== "object" || Array.isArray(state)) return 0;
-  const record = state as Record<string, unknown>;
-  const theirs = Object.keys(record).filter((key) => key.split("\n")[0]?.toLowerCase() === instance);
+  const read = (): Record<string, unknown> | undefined => {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") skip("data", "state/attempts.json", `cannot read it (${errorCode(error)}): the attempt guard's entries are not swept`);
+      return undefined;
+    }
+    try {
+      const state: unknown = JSON.parse(text);
+      return state && typeof state === "object" && !Array.isArray(state) ? (state as Record<string, unknown>) : undefined;
+    } catch {
+      return undefined; // not JSON: the guard starts over anyway (attempts.ts)
+    }
+  };
+  const without = (record: Record<string, unknown>): string[] => Object.keys(record).filter((key) => key.split("\n")[0]?.toLowerCase() === instance);
+  const first = read();
+  if (!first) return 0;
+  const theirs = without(first);
   if (!theirs.length || dryRun) return theirs.length;
-  for (const key of theirs) delete record[key];
   const temp = `${file}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
-  } catch (error) {
-    skip("data", `state/${path.basename(temp)}`, `cannot create it (${errorCode(error)}): the attempt guard's entries are not swept`);
+  const fail = (what: string, error: unknown): number => {
+    try {
+      rmSync(temp, RM);
+    } catch {
+      /* the skip below says the entries stay */
+    }
+    skip("data", `state/${path.basename(temp)}`, `${what} (${errorCode(error)}): the attempt guard's entries are not swept`);
     return 0;
-  }
+  };
+  const write = (record: Record<string, unknown>): void => {
+    try {
+      writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") throw error;
+      lstatSync(temp); // a stale temporary file of an earlier run (or a link): removed, once, never followed
+      unlinkSync(temp);
+      writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+    }
+  };
+  const before = JSON.stringify(first);
+  let removed = theirs.length;
   try {
+    for (const key of theirs) delete first[key];
+    write(first);
+    // The writer (attempts.ts) may have saved since the first read: merge its entries before the rename.
+    const latest = read();
+    if (!latest) return fail("the file changed or vanished", new Error());
+    if (JSON.stringify(latest) !== before) {
+      const current = without(latest);
+      for (const key of current) delete latest[key];
+      removed = current.length;
+      rmSync(temp, RM);
+      write(latest);
+    }
     renameSync(temp, file);
   } catch (error) {
-    rmSync(temp, RM);
-    throw error;
+    return fail("cannot rewrite it", error);
   }
-  return theirs.length;
+  return removed;
 }

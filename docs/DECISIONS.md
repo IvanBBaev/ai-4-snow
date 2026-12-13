@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-61` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-62` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -29,7 +29,8 @@ wins.
     findings keep their prefixes (`I3-GRC-05`, `I4-PLAT-02`).
   - A decision epoch's labels carry the epoch: `E1-<ID>` is a point of decision epoch E1
     (OD-61), named by the ID it was raised under: a backlog item's open point (`E1-B-246`), a
-    part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`).
+    part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`);
+    `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -2544,7 +2545,10 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-36 — The masking gate and code on demand
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13;
   amended by OD-46 (code on demand on `confidential`); amended by OD-59 (I4-Q33: WHERE-USED-META
-  filed now, third in the order of daily value)
+  filed now, third in the order of daily value); amended by OD-62 (E2-Q1: a replaced build of an
+  older masking version, B-250's pre-fix build included, is deleted and recorded by the first
+  asking command once the current pointer is more than one hour old; masking on read covers it
+  only until then)
 - **Decision:**
   - The masking gate (C8), the union of the two proposals: a corpus of at least 300 labelled
     items (vendor tokens, `setBasicAuth`, `Authorization` headers, connection strings,
@@ -2560,9 +2564,9 @@ or an earlier entry disagrees, the entry here wins.
     only adds masking triggers an offline re-masking of everything kept, at the first start
     after the upgrade, the current build included (TSV, `raw/`, `index.db` with FTS);
     `--incremental` is refused until then; the previous build is masked or deleted; masking on
-    read is the fallback. A version that relaxes a rule, changes spans or restores lost content
-    (as B-250 does) goes into `specHash` and forces a full re-read. `src/mask/` is a leaf
-    module with `MASK_VERSION` and a `relaxes` flag.
+    read is the fallback. [amended by OD-62 (E2-Q1)] A version that relaxes a rule, changes spans
+    or restores lost content (as B-250 does) goes into `specHash` and forces a full re-read.
+    `src/mask/` is a leaf module with `MASK_VERSION` and a `relaxes` flag.
   - URLs (C8): if B-250 is not on `main` by 2026-12-20, `rest_endpoint` keeps only the scheme,
     host and first segment; until then no `discover` on instances that are not `synthetic`.
   - Code (C8): only string-literal, comment and regex tokens are masked, through acorn at the
@@ -2570,6 +2574,7 @@ or an earlier entry disagrees, the entry here wins.
     outline and metadata. A 32-hex segment stays only on the instance's own host or after a
     table-like segment. B-250 is ratified with its forced full re-read, which deletes every
     build and staging area from before the fix and checks the FTS tables in `index.db`.
+    [amended by OD-62 (E2-Q1)]
   - Code on demand, a thin slice for 0.9 (C9): `discover --code <scope|name>`, explicit, never
     automatic, never on protected; at once on `synthetic`, on `internal` once code masking
     passes its corpus at 100 %, on `confidential` only as OD-31 allows; a canary on every
@@ -5538,6 +5543,71 @@ or an earlier entry disagrees, the entry here wins.
   (14 partly decided, 8 undecided, and B-278's `COUNT` question), mapped against this log at
   `1556510`, and the map's five side findings (SF-1…SF-5); the answers of the 12 roles (DEV,
   PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
+
+### OD-62 — Decision epoch E2: the replaced pre-fix build (OD-36 vs B-250)
+- **Status:** decided (owner-delegated decision panel of 12 roles, decision epoch E2, convened by
+  the lead under the owner's standing direction), 2026-12-13: binding, and the owner may overrule
+  any line
+- **Decision:**
+  - The replaced build (E2-Q1, option 3): a build that a publish replaced and that is masked under
+    an older masking version, B-250's pre-fix build included, is deleted, and the deletion is
+    recorded (`deleted-builds.json`, FIX-032), by the first asking command once the current
+    pointer is more than one hour old. Masking on read covers it only until then. Asking commands
+    only: `run`, `probe`, `discover`, `story` and a person's command; never `kb`, `check`,
+    `doctor` or any other auto-approved command (R-09 as OD-55 amended it; E1-B-421). The command
+    deletes the replaced build of every instance where one is due, each under that instance's
+    knowledge try-lock, and skips an instance whose lock is held. It reuses B-250's
+    `purgeOtherMasking` and its one-hour reader guard; `doctor` counts what is left. Not option 2:
+    rewriting immutable, content-hashed builds under readers in flight stales the row index's
+    offsets, and an open `index.db` cannot be dropped on Windows.
+  - B-250 and the follow-up (E2-Q2): B-250 lands as approved. The behaviour of E2-Q1 follows as
+    one separate item, FIX-032 widened, at priority 1, with a security review, next in its lane,
+    at the latest before the 0.9-internal cut (2026-12-29) and before any tester (OD-58) or any
+    bump of `MASK_VERSION`. B-250's status file and outcome cite E2 and FIX-032 and name the gap,
+    and the 0.9-internal checklist gets the line.
+- **Reason:**
+  - The epoch, for OD-62: one question from B-250's round-6 security review, sent by the planning
+    session. OD-36 says that the previous build is "masked or deleted" and that B-250's forced
+    re-read "deletes every build and staging area from before the fix", while B-250 as approved
+    keeps the pre-fix build it replaces, neither masked nor deleted, until the next `discover`, as
+    CI caught a reader racing the swap. Every role answered both questions; support is counted
+    per question, and dissent is recorded. The tie rule (OD-51) weighed the options: rule 1, a
+    design the CLI enforces wins over one that relies on the agent; rule 2, at equal safety, the
+    smaller design that reaches a counted S1 sooner wins.
+  - E2-Q1: 10 of 12 for option 3 (DEV, PLAT, OPS, AGT, ENG, QA, KNW, GRC, DEL, SCR). Masking on
+    read guards only `kb`'s output, and only the SKILL's rule keeps an agent out of the knowledge
+    folders, so option 1, which waits for a `discover` nobody must run (R-05, OD-16), leaves an
+    unbounded gap that trusts the agent (rule 1), against OD-31's and OD-46's minimisation;
+    option 3 is enforced by the CLI and bounded, and reuses B-250's tested one-hour purge, the
+    hour that keeps a racing reader safe (DEV, ENG, QA). Option 2's "never torn" holds per file
+    but not for a TSV and its row index, which reopens the rewritten file at the old offsets
+    (ENG, SEC), and Windows cannot delete an open `index.db`, so option 2 needs option 3 anyway
+    (QA, DEL). The deletion stays out of `kb` and the other auto-approved commands, which write
+    only into `.ai4snow/`, bounded caches and a stop state (R-09 as OD-55 amended it; E1-B-421).
+    Dissent: PRD (option 2) and SEC (options 2 and 3) hold that masking on read guards only
+    `kb`'s output while the files stay readable on disk; they would re-mask the TSVs in place at
+    the publish and delete `raw/`, `index.db` and the pages.
+  - E2-Q2: 12 of 12. B-250 only shrinks the exposure against `main`, where pre-fix builds sit on
+    disk without masking on read: it masks new builds and every value `kb` shows, and its re-read
+    deletes the older staging areas and, after an hour, the other older builds (KNW, GRC, DEL). A
+    changed patch needs a new review (OD-38), and a seventh round risks 2026-12-20, when OD-36's
+    fallback (B-032) stops `discover` on every instance that is not `synthetic` (OD-57, I4-U16);
+    option 3 only adds call sites to B-250's `purgeOtherMasking`, with no rework (ENG). Dissent:
+    none.
+- **Amends:** OD-36 (E2-Q1, C8: "the previous build is masked or deleted; masking on read is the
+  fallback", and the forced re-read that "deletes every build and staging area from before the
+  fix": a replaced build of an older masking version is deleted, and recorded, by the first
+  asking command once the current pointer is more than one hour old). E2-Q2 lands B-250 under
+  OD-36 and OD-57 (I4-U16) and changes no entry.
+- **Affects:** B-250 (lands as approved; its status file and outcome cite E2 and FIX-032 and name
+  the gap; its acceptance criterion 2 is partly met until FIX-032 lands), FIX-032 (widened to
+  carry E2-Q1: priority 1, security review, next in its lane, due before the 0.9-internal cut and
+  before any tester or `MASK_VERSION` bump), B-293 (needs-respec against E2-Q1) and B-513 (the
+  0.9-internal checklist gets FIX-032's line). The planning session widens FIX-032 and writes the
+  marks on B-250 and B-293 in its `Plan:` commit; this commit changes no status file.
+- **Source:** decision epoch E2: one question (E2-Q1, with E2-Q2 on B-250's landing) from B-250's
+  round-6 security review in the implementation session, sent by the planning session; the
+  answers of the 12 roles (DEV, PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
 
 ---
 

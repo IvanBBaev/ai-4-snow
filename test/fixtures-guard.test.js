@@ -2,11 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DENY_LIST_FILE, readDenyList, scanFixtureTree } from "./support/fixture-guard.mjs";
+import { RETIRED_DENY_LIST, WITHHELD_EXCERPT, scanFixtureTree, scanText } from "./support/fixture-guard.mjs";
 import { FIXTURES_ROOT, loadScenario, replayFetch } from "./support/replay.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { main as sanitizeMain, PLACEHOLDER, sanitizeScenario } from "../scripts/sanitize-fixture.mjs";
+import { createMatcher, hashList } from "../scripts/identifier-gate.mjs";
 
 function writeJson(file, value) {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -20,6 +21,9 @@ function rulesByFile(findings) {
 }
 
 const ok = (body, headers = {}) => ({ status: 200, headers: { "content-type": "text/html", ...headers }, body });
+// Planted hosts are assembled at run time, so this file passes the identifier gate itself.
+const host = (name) => [name, "service-now", "com"].join(".");
+const escaped = (name, slashes = 1) => [name, "service-now", "com"].join(`${"\\".repeat(slashes)}.`);
 
 test("committed fixtures pass the guard", () => {
   assert.deepEqual(scanFixtureTree(FIXTURES_ROOT), []);
@@ -27,7 +31,8 @@ test("committed fixtures pass the guard", () => {
 
 test("the guard fails on planted bad fixtures (test of the test)", () => {
   const root = tempDir("ai4snow-guard-");
-  writeFileSync(path.join(root, DENY_LIST_FILE), "# local only\nAcme Widgets Corp\n");
+  // The identifier gate's hashed list and matcher (B-504), from a temporary list.
+  const matcher = createMatcher(hashList("# local only\nAcme Widgets Corp\n").list);
   const get = (pathname, response) => ({ request: { method: "GET", path: pathname }, response });
   writeJson(
     path.join(root, "bad/host.json"),
@@ -57,13 +62,20 @@ test("the guard fails on planted bad fixtures (test of the test)", () => {
     response: ok(""),
   });
   writeJson(path.join(root, "bad/deny-list.json"), get("/x.do", ok("Welcome to ACME WIDGETS CORP")));
+  writeJson(path.join(root, "bad/deny-list-variant.json"), get("/x.do", ok("<b>Acme&nbsp;Widgets_corp</b>")));
+  writeJson(path.join(root, "bad/next-to-entry.json"), get("/x.do", ok('Acme Widgets Corp <a href="https://acme.org/">wiki</a>')));
   writeFileSync(path.join(root, "bad/notes.md"), "Recorded from dev00000.service-now.com\n");
+  writeFileSync(path.join(root, "bad/host-regex.js"), `const pattern = /^${escaped("qqprod")}$/;\n`);
+  writeFileSync(path.join(root, "bad/host-string.js"), `const pattern = new RegExp("${escaped("qqprod", 2)}");\n`);
+  writeJson(path.join(root, "bad/host-pattern.json"), { pattern: escaped("qqprod") });
   writeJson(
     path.join(root, "good/clean.json"),
     get("/sys.scripts.do", ok(`<input name="sysparm_ck" value="${PLACEHOLDER.csrfToken}"> ${PLACEHOLDER.email} https://${PLACEHOLDER.host}/`)),
   );
+  writeFileSync(path.join(root, "good/escaped.js"), `/^${escaped("example")}$/;\nnew RegExp("${escaped("example", 2)}");\n`);
 
-  const byFile = rulesByFile(scanFixtureTree(root));
+  const findings = scanFixtureTree(root, { matcher });
+  const byFile = rulesByFile(findings);
   const expected = {
     "bad/host.json": "instance host",
     "bad/url-host.json": "host",
@@ -75,14 +87,72 @@ test("the guard fails on planted bad fixtures (test of the test)", () => {
     "bad/email.json": "email",
     "bad/password.json": "password",
     "bad/deny-list.json": "deny-list",
+    "bad/deny-list-variant.json": "deny-list",
+    "bad/next-to-entry.json": "host",
     "bad/notes.md": "instance host",
+    "bad/host-regex.js": "instance host",
+    "bad/host-string.js": "instance host",
+    "bad/host-pattern.json": "instance host",
   };
   for (const [file, rule] of Object.entries(expected))
     assert.ok(byFile[file]?.has(rule), `${file} trips "${rule}" (got ${[...(byFile[file] ?? [])].join(", ") || "nothing"})`);
   assert.equal(byFile["good/clean.json"], undefined, "placeholders pass");
-  assert.equal(byFile[DENY_LIST_FILE], undefined, "the deny-list itself is not scanned");
-  assert.deepEqual(readDenyList(path.join(root, DENY_LIST_FILE)), ["Acme Widgets Corp"]);
-  assert.deepEqual(readDenyList(path.join(root, "missing")), [], "the deny-list is optional");
+  assert.equal(byFile["good/escaped.js"], undefined, "the placeholder host passes with escaped dots too");
+  // A finding names the entry number; an excerpt next to an entry is withheld.
+  const entryFindings = findings.filter((f) => f.rule === "deny-list");
+  assert.deepEqual([...new Set(entryFindings.map((f) => f.file))].sort(), ["bad/deny-list-variant.json", "bad/deny-list.json", "bad/next-to-entry.json"]);
+  assert.ok(entryFindings.every((f) => f.excerpt === "(entry 1)"));
+  const nearEntry = findings.filter((f) => f.file === "bad/next-to-entry.json" && f.rule === "host");
+  assert.ok(nearEntry.length > 0 && nearEntry.every((f) => f.excerpt === WITHHELD_EXCERPT), JSON.stringify(nearEntry));
+  for (const finding of findings) assert.ok(!/widgets|dgets corp/i.test(finding.excerpt), `${finding.file}: ${finding.rule} shows (part of) the entry`);
+  assert.deepEqual(
+    scanFixtureTree(root, { matcher: null }).filter((f) => f.rule === "deny-list"),
+    [],
+    "without a list the guard checks no entry",
+  );
+});
+
+test("a text that holds a deny-list entry shows no excerpt, whatever the entry's raw form (B-504)", () => {
+  const matcher = createMatcher(hashList("Halvenor Trestle").list);
+  const forms = [`Halvenor\n${" ".repeat(40)}Trestle`, `Halvenor\\n${" ".repeat(40)}Trestle`, "Halvenor&nbsp;Trestle", "Halvenor\\u0020Trestle"];
+  forms.forEach((form, i) => {
+    const findings = scanText(`<p>Hosted on ${host("qqcust")} by ${form} Ltd</p>`, { matcher });
+    assert.deepEqual(findings.map((f) => f.rule).sort(), ["deny-list", "instance host"], `form ${i}`);
+    assert.ok(
+      findings.every((f) => !/halvenor|trestle/i.test(f.excerpt)),
+      `form ${i} shows the entry`,
+    );
+  });
+  // A JSON fixture: the structural findings' JSON paths are withheld as well.
+  const root = tempDir("ai4snow-guard-");
+  writeJson(path.join(root, "x.json"), {
+    request: { method: "POST", path: "/x.do", form: { halvenor_trestle: { password: "hunter2" } } },
+    response: ok(`by Halvenor\n${" ".repeat(40)}Trestle on ${host("qqcust")}`),
+  });
+  const findings = scanFixtureTree(root, { matcher });
+  assert.ok(findings.some((f) => f.rule === "password") && findings.some((f) => f.rule === "instance host"));
+  for (const finding of findings) assert.ok(!/halvenor|trestle/i.test(finding.excerpt), `${finding.rule} shows the entry`);
+  assert.match(scanText(`Hosted on ${host("qqcust")}`, { matcher })[0].excerpt, /^Hosted on /, "a text without an entry keeps its excerpts");
+});
+
+test("the guard prints file names as the identifier gate prints paths: a segment with an entry or a host is withheld (B-504)", () => {
+  const root = tempDir("ai4snow-guard-");
+  const matcher = createMatcher(hashList("Halvenor Trestle").list);
+  const email = { request: { method: "GET", path: "/x.do" }, response: ok("Contact jane.doe@acme.org") };
+  writeJson(path.join(root, "x_halvenor_trestle/01-form.json"), email);
+  writeJson(path.join(root, `bad/${host("qqcust")}.json`), email);
+  const findings = scanFixtureTree(root, { matcher });
+  assert.deepEqual([...new Set(findings.map((f) => `${f.file} ${f.rule}`))].sort(), ["<withheld>/01-form.json email", "bad/<withheld> email"]);
+  assert.ok(!/halvenor|trestle|qqcust/i.test(JSON.stringify(findings)));
+});
+
+test("the retired plain deny-list is reported and never read (B-504)", () => {
+  const root = tempDir("ai4snow-guard-");
+  writeFileSync(path.join(root, RETIRED_DENY_LIST), "# local only\nhttps://intranet.acme.org\n");
+  assert.deepEqual(
+    scanFixtureTree(root, { matcher: null }).map(({ file, rule }) => [file, rule]),
+    [[RETIRED_DENY_LIST, "retired deny-list"]],
+  );
 });
 
 test("the guard fails on an oversized fixture", () => {

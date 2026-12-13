@@ -48,7 +48,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run lint` | ESLint: no unused variables (prefix `_` for an intended one), no floating promises in `src/`, no `console` in `src/` outside `output.ts`. |
 | `npm run format` | Prettier over the TypeScript/JavaScript sources only (`npm run format:check` checks). Golden files, fixtures, the analyzer corpus and `vendor/` are never formatted (`.prettierignore`). |
 | `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the lcov report is in `coverage/`. Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
-| `npm test` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable, `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes; then `npm run test:perf`. |
+| `npm test` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes; then `npm run test:perf`. |
 | `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. Part of `npm test` and `npm run check`. |
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`). |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
@@ -66,13 +66,19 @@ after CI is green on its pushed `wp/<id>` branch (OD-26); a newer push to a work
 its older run, while runs on `main` always finish.
 
 - **`check`**: `npm ci --ignore-scripts`, `npm run check` and `npm audit signatures` on Linux,
-  macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x.
+  macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x. When the repository secret
+  `AI4SNOW_DENYLIST` is set, a step first writes it to a file in the runner's temp folder and
+  exports that path as `AI4SNOW_DENYLIST`; `npm run check` gets the repository variable
+  `AI4SNOW_DENYLIST_REQUIRED` ([Identifier gate](#identifier-gate)). The Linux leg with Node
+  24.x fetches every commit and ref, then runs the gate's full history scan on `main` (after
+  fetching notes and pull-request heads) and its history range on every other branch's push.
 - **`pack-smoke`** (after `check`): `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
   PowerShell 7, Windows PowerShell 5.1 and cmd.exe.
 
-Every action is pinned to a full commit SHA with its version in a comment
-(`test/repo-hygiene.test.js` checks this). Dependabot proposes npm and action updates weekly.
-`.gitattributes` keeps LF line endings on every checkout (CRLF for `.cmd` files).
+Every action is pinned to a full commit SHA with its version in a comment, and no workflow runs
+on `pull_request_target`, `workflow_run` or `issue_comment` (`test/repo-hygiene.test.js` checks
+both). Dependabot proposes npm and action updates weekly. `.gitattributes` keeps LF line endings
+on every checkout (CRLF for `.cmd` files).
 
 ## Test tiers
 
@@ -87,7 +93,7 @@ and import the compiled modules from `build/`.
 | Replay | `test/replay.test.js`, `test/fixtures/` | Recorded or synthetic instance answers replayed offline by `test/support/replay.mjs`. |
 | Fake instance | `test/fake-glide.test.js`, `eval/fake-glide/` | Scripts run for real against a fake Glide runtime (ES5 `vm`, `gs`, GlideRecord, GlideAggregate over seeded tables; writes recorded). Answers `POST sys.scripts.do` for fake fetch: [eval/fake-glide/README.md](eval/fake-glide/README.md). |
 | Golden | `test/golden/` | Every server-side script the CLI posts must match its golden file byte for byte, attribution trailer included (with `<version>` and `<id>` placeholders), and parse as ES5. Update with `npm run golden:update`. |
-| Static guards | `test/es5.test.js`, `test/canary.test.js`, `test/dataset-allowlist.test.js`, `test/repo-hygiene.test.js`, … | ES5 only on the instance, every call that posts a script passes the attribution trailer (`test/cli/attribution.test.js`, type-checked), the password never leaks to any output, discovery reads only allow-listed tables, pinned actions, LF endings, the Node floor. |
+| Static guards | `test/es5.test.js`, `test/canary.test.js`, `test/dataset-allowlist.test.js`, `test/repo-hygiene.test.js`, `test/identifier-gate.test.js`, … | ES5 only on the instance, every call that posts a script passes the attribution trailer (`test/cli/attribution.test.js`, type-checked), the password never leaks to any output, discovery reads only allow-listed tables, pinned actions, LF endings, the Node floor, no employer identifier or real instance host in the tree ([Identifier gate](#identifier-gate)). |
 | Package | `test/pack.test.js`, `test/pack-files.txt` | The `npm pack` file list must equal `test/pack-files.txt` exactly. Update that list in the same commit as any change to `package.json` `files` or to the set of source files. |
 | Live (opt-in) | `test/live/` | Read-only scenarios against a PDI only, run with `npm run test:live`. In `npm test` every live test is skipped, and the scenario bodies run offline against replay stand-ins (the dry run). Setup, refusals and limits: [test/live/README.md](test/live/README.md). |
 
@@ -109,8 +115,116 @@ The format, the sanitizer and the guard are described in
   `test/fixtures/platform/<family>/<build>/<scenario>/`.
 - Hand-written fixtures go under `test/fixtures/synthetic/` with `"synthetic": true`.
 - `test/fixtures-guard.test.js` runs in every `npm test` and fails on real hosts, cookies,
-  tokens, passwords, foreign email addresses and files over 2 MB. Put names that must never be
-  committed into the git-ignored `test/fixtures/.deny-list`.
+  tokens, passwords, foreign email addresses, entries of the identifier gate's hashed deny-list
+  and files over 2 MB. Names that must never be committed go into that list, outside the
+  repository ([Identifier gate](#identifier-gate)).
+
+## Identifier gate
+
+`test/identifier-gate.test.js` runs `scripts/identifier-gate.mjs` in every `npm test` and
+`npm run check` (B-504; OD-04, OD-39). It reads the contents and paths of every file git would
+commit (`git ls-files --cached --others --exclude-standard`; binary files by path only) and the
+output of `scripts/gen-snapshot.mjs` at its smallest scale, with two checks:
+
+- **Hashed deny-list.** The identifiers that must never be committed live in a list **outside
+  the repository**, as salted HMAC pairs; the variable `AI4SNOW_DENYLIST` names the file. Text,
+  paths and entries are normalised alike (NFKC, lower case, each run of characters outside
+  `[a-z0-9]` as one space), and every window of each listed length is checked: an entry is found
+  inside a longer word, a file name or a CamelCase name, in any case, with any punctuation or
+  line break between its words, and behind JSON, HTML or URL escapes. Every suffix of a host's
+  labels and every single label is also looked up as an exact token. Without `AI4SNOW_DENYLIST`
+  this part is skipped with one notice; `AI4SNOW_DENYLIST_REQUIRED=true` makes a missing list
+  fail. The test preload keeps both variables (B-256).
+- **Host patterns.** Every `*.service-now.com`, `*.servicenow.com` and
+  `*.servicenowservices.com` host, also with escaped dots (`dev1\.service-now\.com` in a
+  regular expression or a JSON pattern), must be allow-listed in `scripts/identifier-patterns.json`:
+  placeholders (`example*`, `acme*`, `dev00000`, …), public ServiceNow web hosts and the tests'
+  synthetic hosts, each in the group that gives its reason. Use `example.service-now.com` in new
+  text. The hits of the tree as it was when the gate arrived are accepted by path and line hash
+  in `scripts/identifier-baseline.json`. The baseline only shrinks (B-509 empties it): an edited
+  line is a new hit, and an entry that matches no hit fails until it is removed.
+
+A hit prints the file, the line and the entry number or rule, never the matched text; a path
+segment that holds a hit is printed as `<withheld>`. Export `AI4SNOW_DENYLIST` in your shell
+profile to have every `npm test` check the list. On its own, after a build:
+
+```sh
+npm run build
+AI4SNOW_DENYLIST=~/.ai4snow-denylist.txt node scripts/identifier-gate.mjs
+```
+
+The windows run in every test (about a second): stricter than OD-39's tiers, which leave them to
+pre-push and nightly runs for cost. The history has two modes:
+
+```sh
+node scripts/identifier-gate.mjs --history --range refs/remotes/origin/main..HEAD   # this branch
+node scripts/identifier-gate.mjs --history                                          # everything
+```
+
+- **The range** checks the messages and notes of the commits in the range and the current
+  branch's name. `npm test` runs it for `refs/remotes/origin/main..HEAD` wherever the checkout
+  is a git work tree, HEAD has a commit and that ref resolves (the full name, which a tag or
+  branch called `origin/main` cannot shadow); CI runs it on every push of a branch other than
+  `main`. A hit fails like a tree hit, and a range accepts no baseline entry: reword the commit
+  (`git commit --amend`, `git rebase -i`), edit its note or rename the branch before you push.
+- **The full scan**, the slower tier and never part of `npm test`, checks every commit message
+  reachable from any ref with the notes attached to it (`git log --all --notes='*'`) and every
+  ref (`git for-each-ref`: its name, and an annotated tag's message); it refuses a shallow
+  clone. CI runs it on `main`: every branch, tag, note and pull-request ref on the remote (the
+  step fetches notes and pull-request heads first). Locally it sees the local refs and the
+  remote-tracking refs fetched so far. A commit reachable only from pull-request refs
+  (`refs/remotes/pull/*`) gives a warning with its short sha, not a failure: anyone can open a
+  pull request, from a fork or long closed, and nobody here can delete its ref.
+
+A history hit names the commit's short sha (with `(note)` for its note), the ref's position in
+`git for-each-ref` output or `branch`, never the text. Commit messages that cannot change any
+more (those on `main` from before the scrub) are accepted by full sha in the baseline's
+`commits`, by the full scan only, until B-505 publishes a fresh history: at B-509, once the list
+is in CI, the owner commits the output of `--history --print-baseline` (JSON entries, full shas
+only) there. A note is never accepted, since it can be added or edited without changing the
+sha: edit or remove it (`git notes edit`, `git notes remove`). That list only shrinks too: an
+entry whose commit's message no longer hits, or whose commit is gone from the history, fails
+until it is removed. Ref and branch names are never baselined: rename or delete them.
+
+**What the list holds (owner).** The identifier classes of OD-28 and OD-39: the validation
+instance's id and its host label, the profile aliases, the names of custom applications and of
+update sets, the instance user's name, and the employer's name and scope prefixes.
+
+**Building the list (owner).** `hash` reads one entry per line on stdin (blank lines and `#`
+comments are skipped) and prints the list on stdout: a salt line, then per entry its salted HMAC
+pair (the normalised length and the HMAC-SHA256 keyed by the salt) and a prefilter value. The
+plain entries are never written to disk: the tool takes them from stdin only, writes no file,
+and names entries by number in its warnings. Pipe them in, from a password manager for example,
+and keep the output outside the repository, readable by you only:
+
+```sh
+(umask 077 && pbpaste | node scripts/identifier-gate.mjs hash > ~/.ai4snow-denylist.txt)
+```
+
+- An entry needs at least 3 letters or digits after normalisation; below 5 it also matches
+  inside unrelated words (the tool warns).
+- An entry with several words matches with any separator between them, but not joined
+  (`Acme Widgets` is not `AcmeWidgets`): add the joined form as an entry of its own where it can
+  occur, in CamelCase or host names. Accented letters count as separators: list `Café` and
+  `Cafe` both.
+- "Entry *n*" in a hit is the *n*-th entry of the input. To add an entry, hash the whole list
+  again (it gets a new salt).
+- The hashes keep the entries out of sight, not out of reach: whoever holds the file can test
+  guesses against it ([DECISIONS B-504](docs/DECISIONS.md#b-504--identifier-gate-hashed-list-format-window-matching-host-patterns-baseline-and-history)).
+  Treat the list file as a secret.
+
+**CI.** The repository secret `AI4SNOW_DENYLIST` holds the list's content: the `check` job
+writes it to a file in the runner's temp folder and exports its path, for `npm run check` and
+the history step. `AI4SNOW_DENYLIST_REQUIRED` is the owner's switch: once the list exists
+(B-509), the owner sets the repository variable to `true`, so the main repository's CI fails
+closed without the list, while a worktree without it only shows the notice. No workflow runs on
+`pull_request_target`, `workflow_run` or `issue_comment` (`test/repo-hygiene.test.js` checks
+it), so a pull request or comment from a fork never sees the secret; with the variable set, a
+fork's pull request fails for want of the list.
+
+The fixture guard and the live tier's record mode use the same list and matcher. The plain
+`test/fixtures/.deny-list` is retired: the gate and the guard fail while it exists and never read
+it. Hash it into the list above, then delete it.
 
 ## Changing the contract
 

@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createMatcher, hashList } from "../../scripts/identifier-gate.mjs";
 import { scanFixtureTree } from "../support/fixture-guard.mjs";
 import { fakeFetch, nonceOf } from "../support/fake-fetch.mjs";
 import { loadScenario } from "../support/replay.mjs";
@@ -175,6 +176,23 @@ test("a recording the sanitizer cannot clean is not written at all", () => {
     () => writeRecording({ dir, id: "leak", exchanges: [exchange], meta: { synthetic: false }, host: PDI, user: "jane.doe", password: CANARY }),
     /recording leak not written; the sanitized output still holds:\n {2}01-x-do\.json: the password/,
   );
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("a recording never prints a deny-list entry: exchange names are shown as the identifier gate prints paths (B-504)", () => {
+  const dir = tempDir("ai4snow-rec-");
+  // A synthetic entry in a scoped page's path: it reaches the exchange's file name and its content.
+  const matcher = createMatcher(hashList("Halvenor Trestle").list);
+  const exchange = { request: { method: "GET", path: "/x_halvenor_trestle_page.do" }, response: { status: 200, headers: {}, body: `pw ${CANARY}` } };
+  let message = "";
+  assert.throws(
+    () => writeRecording({ dir, id: "leak", exchanges: [exchange], meta: { synthetic: false }, host: PDI, user: "jane.doe", password: CANARY, matcher }),
+    (error) => (message = error.message).startsWith("recording leak not written"),
+  );
+  assert.match(message, /^ {2}<withheld>: a deny-list entry in the file name$/m);
+  assert.match(message, /^ {2}<withheld>: the password$/m);
+  assert.match(message, /^ {2}<withheld>: deny-list$/m);
+  assert.doesNotMatch(message, /halvenor|trestle/i);
   assert.deepEqual(readdirSync(dir), []);
 });
 

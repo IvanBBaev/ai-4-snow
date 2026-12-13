@@ -7,10 +7,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFile
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { configHome, loadInstance } from "../../build/config.js";
+import { displayPath } from "../../scripts/identifier-gate.mjs";
 import { PLACEHOLDER, formatSummary, sanitizeScenario } from "../../scripts/sanitize-fixture.mjs";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { DENY_LIST_FILE, readDenyList, scanText } from "../support/fixture-guard.mjs";
-import { FIXTURES_ROOT, loadScenario, replayFetch } from "../support/replay.mjs";
+import { denyListMatcher, scanText } from "../support/fixture-guard.mjs";
+import { loadScenario, replayFetch } from "../support/replay.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, "..", "..");
@@ -140,7 +141,7 @@ function exchangeName(exchange, index) {
  * if the sanitized text still holds the password, the host, or anything the fixture
  * guard flags, nothing is written and this throws.
  */
-export function writeRecording({ dir, id, exchanges, meta, host, user, password, denyList = readDenyList(path.join(FIXTURES_ROOT, DENY_LIST_FILE)) }) {
+export function writeRecording({ dir, id, exchanges, meta, host, user, password, matcher = denyListMatcher() }) {
   const entries = exchanges.map((exchange, i) => ({ name: exchangeName(exchange, i), exchange }));
   const result = sanitizeScenario(entries, { hosts: [host], users: [user], meta });
   const files = [...result.entries.map(({ name, exchange }) => [name, exchange]), ["scenario.json", result.meta]].map(([name, value]) => [
@@ -149,10 +150,14 @@ export function writeRecording({ dir, id, exchanges, meta, host, user, password,
   ]);
   const problems = [];
   for (const [name, text] of files) {
-    if (password && text.includes(password)) problems.push(`${name}: the password`);
-    if (text.toLowerCase().includes(host.toLowerCase()) && host !== PLACEHOLDER.host) problems.push(`${name}: the instance host`);
+    // Exchange names come from request paths: shown as the identifier gate prints paths, and a
+    // name that holds a deny-list entry is never written.
+    const shown = displayPath(name, { matcher });
+    if (matcher?.scan(name).length) problems.push(`${shown}: a deny-list entry in the file name`);
+    if (password && text.includes(password)) problems.push(`${shown}: the password`);
+    if (text.toLowerCase().includes(host.toLowerCase()) && host !== PLACEHOLDER.host) problems.push(`${shown}: the instance host`);
     for (const piece of [text, ...jsonStrings(JSON.parse(text))]) {
-      for (const finding of scanText(piece, { denyList })) problems.push(`${name}: ${finding.rule}`);
+      for (const finding of scanText(piece, { matcher })) problems.push(`${shown}: ${finding.rule}`);
     }
   }
   if (problems.length) throw new Error(`recording ${id} not written; the sanitized output still holds:\n  ${[...new Set(problems)].join("\n  ")}`);

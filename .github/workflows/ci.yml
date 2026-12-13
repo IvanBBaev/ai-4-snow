@@ -29,16 +29,60 @@ jobs:
         node: ['22.13.0', '22.x', '24.x', '26.x']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      # Whether the identifier gate's deny-list secret is set, without its value: `if:` cannot
+      # read the secrets context (B-504).
+      DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Every commit and ref on one leg, for the identifier gate's history steps below and the
+          # range check in npm test (B-504).
+          fetch-depth: ${{ (matrix.os == 'ubuntu-latest' && matrix.node == '24.x') && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --ignore-scripts
+      # The identifier gate's hashed deny-list (B-504, OD-04): the repository secret
+      # AI4SNOW_DENYLIST goes to a file in the runner's temp folder, outside the checkout, and the
+      # gate finds it through the AI4SNOW_DENYLIST variable. Without the secret the hashed part
+      # is skipped with a notice, unless the repository variable AI4SNOW_DENYLIST_REQUIRED is true.
+      - name: Identifier gate deny-list
+        if: env.DENYLIST_SET == 'true'
+        shell: bash
+        env:
+          DENYLIST: ${{ secrets.AI4SNOW_DENYLIST }}
+        run: |
+          printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/ai4snow-denylist.txt"
+          echo "AI4SNOW_DENYLIST=$RUNNER_TEMP/ai4snow-denylist.txt" >> "$GITHUB_ENV"
       - run: npm run check
+        env:
+          AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
+      # The identifier gate's slower tier (B-504, OD-39), on main only (a scheduled run on main
+      # counts too), on one leg: every commit message reachable from any ref, with its notes, and
+      # every ref name. Notes and pull-request heads are fetched first with the job's read-only
+      # token; an empty result is fine.
+      - name: Identifier gate history
+        if: github.ref == 'refs/heads/main' && matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
+        run: |
+          basic=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" fetch --no-tags origin '+refs/notes/*:refs/notes/*' '+refs/pull/*/head:refs/remotes/pull/*'
+          node scripts/identifier-gate.mjs --history
+      # On every push of another branch: the messages and notes of its commits since main, and
+      # its name. A hit fails like a tree hit; reword the commit or rename the branch. The full ref
+      # name, since a tag or branch named origin/main would shadow the short one.
+      - name: Identifier gate history range
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && matrix.os == 'ubuntu-latest' && matrix.node == '24.x'
+        run: node scripts/identifier-gate.mjs --history --range refs/remotes/origin/main..HEAD
+        env:
+          AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
       - run: npm audit signatures
 
   # Packs the tarball (prepack rebuilds build/), installs it globally into a temporary prefix

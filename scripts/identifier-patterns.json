@@ -1,0 +1,37 @@
+{
+  "$comment": [
+    "Plain host patterns of the identifier gate (B-504, scripts/identifier-gate.mjs), which a hash cannot express.",
+    "Every host under one of a rule's domains must match an allow entry: a glob over the labels before the domain,",
+    "where * stands for letters, digits and hyphens (never a dot). A label run right after `}` is a template, not a host.",
+    "Add a host only to the group that gives its reason. A real instance host never belongs here: use example.service-now.com."
+  ],
+  "rules": [
+    {
+      "name": "servicenow-host",
+      "domains": ["service-now.com", "servicenow.com", "servicenowservices.com"],
+      "allow": {
+        "placeholders": ["example*", "acme*", "*.acme", "x-acme", "x", "dev00000", "devnnnnn", "dev123", "dev12345"],
+        "public ServiceNow web hosts": ["www", "docs", "developer"],
+        "synthetic hosts of the tests": [
+          "a1",
+          "b1",
+          "b2",
+          "big1",
+          "com1",
+          "con",
+          "console",
+          "dev1",
+          "dev2",
+          "dev11111",
+          "devtest",
+          "ds1",
+          "lpt9",
+          "mini",
+          "other",
+          "plain1",
+          "prod1"
+        ]
+      }
+    }
+  ]
+}

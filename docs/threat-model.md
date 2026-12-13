@@ -130,7 +130,7 @@ items that address them ([BACKLOG traceability](BACKLOG.md)) and their state on 
 | SEC-R-18 | low | `kb` accepts an unvalidated instance name | mitigated (B-012) |
 | SEC-R-19 | low | No backoff after an auth failure | mitigated (B-108) |
 | SEC-R-20 | low (design) | CLI parameters concatenated into scripts and queries | mitigated for the wrapper (B-217: one JSON literal for `A4S.params`); applies again to B-614 helpers |
-| SEC-R-21 | medium | Committed docs identify a specific instance | open: OD-04, B-504 (identifier gate), B-505 |
+| SEC-R-21 | medium | Committed docs identify a specific instance | partly mitigated (B-504: the identifier gate in `npm test`, a hashed deny-list outside the repository and ServiceNow host patterns over the tree and the generator output; today's host hits accepted by a shrinking baseline; commit messages, notes and refs checked on `main`, and each branch's own commits before the merge, OD-39); open: B-509 (the scrub with the owner's list, the CI secret), B-505 (fresh history) |
 | SEC-R-22 | medium | Cloud and autonomous agents without a threat model | mitigated (B-011: refused in CI; this document, SECURITY.md and docs/agents.md, B-404: PDI-only, the Copilot coding agent unsupported) |
 | SEC-R-23 | medium | AI-proposed custom live checks | not reachable today: B-704 |
 | SEC-R-24 | low | Writes without rollback by default | mitigated (B-210: `--write` records rollback unless `--no-rollback`); limits in SECURITY.md |

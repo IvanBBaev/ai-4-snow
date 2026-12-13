@@ -1156,6 +1156,153 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-278; OD-34 (Q6, U15), OD-37, OD-33 (Q1: the golden test), OD-38; RESULTS L-02;
   I2-SCR, I2-DEV, I2-QA, I2-PLAT.
 
+### B-504 — Identifier gate: hashed list format, window matching, host patterns, baseline and history
+- **Status:** in effect, as OD-39 (C17) re-specifies it; the owner supplies the list, the CI
+  secret `AI4SNOW_DENYLIST` and the repository variable `AI4SNOW_DENYLIST_REQUIRED` in B-509,
+  after the scrub (OD-04). Commit messages of this private archive from before the scrub cannot
+  change: at B-509, once the list is in CI, the owner commits the output of
+  `identifier-gate.mjs --history --print-baseline` as the baseline's `commits`, accepted until
+  the fresh history of B-505.
+- **Decision:**
+  - Scope: the contents and paths of `git ls-files --cached --others --exclude-standard`, and
+    the output of `scripts/gen-snapshot.mjs` at its smallest scale (seed 1, scale
+    `MIN_TABLES / REFERENCE.tables`, the smallest at which the table count is not raised to the
+    knowledge floor), written to a temporary folder and removed. A binary file (a NUL byte in
+    the first 8,000 bytes, as git decides; UTF-16 with a BOM counts as text) is checked by its
+    path only, a symbolic link by its target. The history is a mode of its own (below).
+  - List format `ai4snow-denylist-v1`, salted HMAC pairs (OD-39): a salt line
+    `ai4snow-denylist-v1 <64 hex>` (32 random bytes per `hash` run), then one line per entry in
+    input order: `<normalised length> <prefilter, 4 hex> <HMAC-SHA256 hex>`, the HMAC of the
+    normalised entry keyed by the salt's bytes. A hit names the entry by its position. `hash`
+    reads the entries from stdin only, prints the list on stdout and writes no file; it refuses
+    an entry under 3 characters after normalisation, warns under 5 and on multi-word entries,
+    and names entries by number only. A list must resolve outside the repository; one that is
+    named but missing, unreadable, malformed or empty fails the gate, and messages never print
+    its path. The list covers the identifier classes of OD-28 and OD-39: the validation
+    instance's id and host label, profile aliases, the names of custom applications and update
+    sets, the instance user's name, the employer's name and scope prefixes.
+  - Normalisation, alike for text, paths and entries: NFKC, then lower case (`toLowerCase`, the
+    closest JavaScript has to case folding), then each run of characters outside `[a-z0-9]` as
+    one space; entries are trimmed. Letters outside `a-z` after NFKC (accents, other scripts)
+    are separators, not folded, so an accented entry needs its unaccented spelling as a second
+    entry. A multi-word entry needs a separator between its words; its joined form (CamelCase,
+    host names) is an entry of its own.
+  - Matching: every window of each listed length of the normalised text; a line break is a
+    separator, so an entry wrapped over two lines is found and reported at its first line. A
+    polynomial rolling hash mod 2^32 filters the windows; its odd base and a value per symbol
+    come from HMAC blocks keyed by the salt, and its top 16 bits are the stored prefilter
+    value. Only a window whose value is listed for its length gets the HMAC, which decides. A
+    decoded view of each text (JSON and JavaScript escapes, HTML character references,
+    percent-encoding, line for line) is checked as well. On top of the windows, every suffix of
+    a host's labels and every single label (`eu.acme.service-now.com`, `acme.service-now.com`,
+    …, `eu`, `acme`, …) is looked up as an exact token, for each host the host scan finds,
+    escaped dots included.
+  - The prefilter's secrecy trade-off: whoever holds the list file can test guesses against it,
+    prefilter or not: HMAC-SHA256 is fast and names are guessable, so the hashes keep the
+    entries out of sight (the repository, logs, screens, agent sessions), not out of reach. The
+    prefilter adds 16 bits about each entry: because the rolling hash is linear, candidates with
+    the right value can be enumerated directly, which makes an exhaustive search of short
+    entries (up to about 10 characters) up to about 65,000 times cheaper, and a dictionary
+    check somewhat cheaper. 16 bits keep the scan cheap (one HMAC per 65,536 windows and entry)
+    while saying little about an entry; a wider value would speed nothing up that matters and
+    tell more. Hence the list file is a secret: outside the repository, a CI secret, readable
+    by its owner only.
+  - Output: `file:line` (or `file (file name)`) with `deny-list entry <n>` or
+    `host rule <name>`, never the matched text; a path segment that holds a hit is printed as
+    `<withheld>`. The fixture guard names the entry number too, shows no excerpt of a text (and
+    no JSON path of a file) that holds an entry, since an entry's raw form can be longer than
+    any window around it, and prints file names as the gate prints paths. The live tier's
+    record mode prints exchange names that way and refuses one that holds an entry.
+  - Host patterns (`scripts/identifier-patterns.json`): every host under `service-now.com`,
+    `servicenow.com` or `servicenowservices.com` matches an allow glob over the labels before
+    the domain (`*` = letters, digits and hyphens), in a group that gives its reason:
+    placeholders, public ServiceNow web hosts, the tests' synthetic hosts. Any number of
+    backslashes may stand before each dot (`dev1\.service-now\.com` in a regular expression,
+    an escaped string or a JSON pattern) and is dropped before the allow test. A backslash
+    before a host never hides it: right after one, a first letter that forms an escape
+    (`b B d D s S w W n r t f v 0`, as in `/\bdev1\.service-now\.com/`) is also read away, and
+    the host passes when either reading is allowed; any other letter stays, so
+    `C:\recordings\pacme…` is not read as `acme…`. A label run right after `}` is a template
+    (`${name}1.service-now.com`), not a host; the bare domains pass. The fixture guard reads
+    escaped dots too.
+  - Baseline (`scripts/identifier-baseline.json`), two lists that only shrink, never holding
+    text. `hits`: host-pattern hits of the tree, as `{ path, lineSha256 }` (the SHA-256 of the
+    line without its line ending, or of the path for a hit in a file name); an edited line is a
+    new hit, and an entry that matches no hit fails. At B-504 it holds one line, in
+    `docs/analysis/`; B-509 empties it. Deny-list hits of the tree are never baselined.
+    `commits`: commits whose message hits, as `{ sha }` with the full sha, accepted by the full
+    scan only (on `main`), until B-505's fresh history. The commits on `main` passed their own
+    range check before they landed, so a range accepts nothing: a baseline entry for a commit
+    of the range fails ("commits of this branch cannot be baselined: reword them"). A note is
+    never accepted, not even on a baselined commit: it can be added or edited without changing
+    the sha. An entry whose commit's message no longer hits, or that the full scan does not
+    find in the history, is stale and fails until it is removed. It is empty at B-504;
+    `--history --print-baseline` (full scan only) prints the full shas of the commits whose
+    message hits as JSON entries, for the owner to commit at B-509. Ref and branch names are
+    never baselined: they are renamed or deleted.
+  - History (OD-39, C17): `identifier-gate.mjs --history` checks, with the same matcher and
+    host rule, every commit message reachable from any ref with the notes attached to it
+    (`git log --all --notes='*'`), and every ref (`git for-each-ref`: its name, and an annotated
+    tag's message); it refuses a shallow clone. In CI on `main` that is every branch, tag, note
+    and pull-request ref on the remote; where it runs locally, the local refs and the
+    remote-tracking refs fetched so far. A hit names `commit <short sha>`,
+    `commit <short sha> (note)` or `ref <n>` (the position in `git for-each-ref` output), never
+    the text. A commit reachable only from pull-request refs (`refs/remotes/pull/*`), and such
+    a ref's name, give a warning with the short sha instead of a failure: the fetch stays (all
+    refs are scanned, OD-39), but anyone can open a pull request, from a fork or long closed,
+    and the owner cannot delete its ref, so it must not turn `main` red.
+  - History range: `--history --range <rev-range>` checks the messages and notes of the commits
+    in the range and the current branch's name (a hit there names `branch`). `npm test` runs it
+    for `refs/remotes/origin/main..HEAD` wherever the checkout is a git work tree, HEAD has a
+    commit (not so on the orphan branch that starts B-505's fresh history) and that ref
+    resolves, and skips it otherwise (a tarball has no `.git`). The full ref name, because git
+    resolves a tag or branch called `origin/main` first. A hit fails like a tree hit, so a
+    message is reworded, a note edited or a branch renamed before the push; a range accepts no
+    baseline entry.
+  - Tiers, a deliberate choice: OD-39 runs tokens in every test and windows pre-push and nightly;
+    here the windows run in every `npm test` and `npm run check`, since they cost about a
+    second, which is stricter than a tiering that exists for cost. The same holds for the range
+    of the branch's own commits. The full history is the slower tier: CI runs it on `main` only
+    (a scheduled run on `main` meets the same condition once the workflow gets a schedule),
+    never in `npm test`.
+  - CI: a job-level `DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}` lets a step's `if:`
+    see whether the secret exists without its value; that step gets the secret through its own
+    `env`, writes it to `$RUNNER_TEMP/ai4snow-denylist.txt` and exports `AI4SNOW_DENYLIST`
+    through `$GITHUB_ENV`. `npm run check` gets `AI4SNOW_DENYLIST_REQUIRED` from the repository
+    variable. The Linux leg with Node 24.x checks out every commit and ref (`fetch-depth: 0`)
+    on every event, so its `npm test` runs the range check. After `npm run check` it runs, on
+    `main`, the full history step, which first fetches `+refs/notes/*:refs/notes/*` and
+    `+refs/pull/*/head:refs/remotes/pull/*` with the job's read-only token (an empty result is
+    fine); on a push of any other branch,
+    `--history --range refs/remotes/origin/main..HEAD`. These are steps, so the workflow keeps
+    one job-level `if:` (B-118). Without a list the hashed part is skipped with one notice (a
+    skipped sub-test and one stderr line); `AI4SNOW_DENYLIST_REQUIRED=true` makes that a
+    failure. The B-256 preload keeps both variables and clears every other `AI4SNOW_*`.
+  - Fail closed in the main repository's CI, a warning in worktrees (OD-39):
+    `AI4SNOW_DENYLIST_REQUIRED` stays the owner's switch, which he sets once the list exists;
+    a worktree without a list shows the notice. No workflow runs on `pull_request_target`,
+    `workflow_run` or `issue_comment` (a repo-hygiene test), so a fork's pull request or comment
+    never gets the secret; with the switch on, a fork's pull request fails for want of the list.
+  - The fixture guard and the live tier's record mode use the same list and matcher. The plain
+    `test/fixtures/.deny-list` is retired: the gate and the guard report it, and fail, without
+    reading it; its `.gitignore` line stays, so a leftover copy is never committed.
+- **Reason:** OD-04 asks for a hashed deny-list outside the repository plus host patterns,
+  OD-27 (Q21) extends the gate to fixtures, corpora and eval, and OD-39 (C17) re-specifies it:
+  HMAC pairs, label suffixes, the history, the tiers and the fork rule. One normalisation with
+  window matching catches the variants I2-SEC and I2-QA named (file names, case, joins inside
+  longer words) without a list of variants per entry, and the prefilter keeps the scan short:
+  about 0.5 s for the tree and the generator output without a list, under 1 s with 80 entries of
+  38 lengths (warm, on the development machine). The baseline lets the gate land before the
+  scrub without accepting a new hit. The history scan covers commit messages, notes and refs
+  (I2-GRC-09) before and after B-505 publishes a history that starts from a tree. A scan on
+  `main` alone would see a leak only after it landed, and from B-509 to B-505 the full scan
+  fails on the old messages anyway, so a new leak would look like the old ones: hence the range
+  check before the merge, and the shrink-only commit baseline (round 2 of the independent
+  review), keyed by sha and therefore limited to what a sha fixes: messages on `main`, in the
+  full scan (round 3).
+- **Source:** B-504; OD-04, OD-27 (Q21), OD-28, OD-39 (C17); PRD-03, SEC-R-21; I2-DEL §3.1,
+  I2-GRC-09, I2-SEC, I2-QA.
+
 ---
 
 ## Owner decisions

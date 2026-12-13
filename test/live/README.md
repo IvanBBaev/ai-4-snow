@@ -80,7 +80,9 @@ Recording works like this:
 - The result is written to `<dir>/<scenario>/`, in the fixture format with a `scenario.json`,
   and the sanitizer summary to `<dir>/<scenario>.summary.txt`.
 - If the sanitized text still holds the password, the host, or anything the fixture guard flags
-  (the optional `test/fixtures/.deny-list` included), nothing is written and the test fails.
+  (an entry of the identifier gate's hashed deny-list included, when `AI4SNOW_DENYLIST` names
+  one), or an exchange's file name (taken from the request path) holds an entry, nothing is
+  written and the test fails. The error shows such a name as `<withheld>`, never the entry.
 
 Then review the files and the summary. Copy only the reviewed scenario folders to
 `test/fixtures/platform/<family>/<build>/<scenario>/` and fill in `family` and `buildTag`. Run

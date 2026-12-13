@@ -7,7 +7,8 @@ build/
 *.log
 .DS_Store
 
-# Local fixture-guard deny-list (never committed)
+# The retired plain deny-list of the fixture guard (B-504): never committed; the identifier gate
+# fails while it exists. The hashed list lives outside the repository (AI4SNOW_DENYLIST).
 test/fixtures/.deny-list
 .ai4snow/
 

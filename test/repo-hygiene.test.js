@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MIN_NODE } from "../build/node-guard.js";
+import { tempDir } from "./support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...parts) => readFileSync(path.join(root, ...parts), "utf8");
@@ -59,11 +60,29 @@ test("CI runs on work branches before merge, and runs on main are never cancelle
 
 test("a claim push (a new wp/** branch without commits) runs no CI job, every other push does (B-118)", () => {
   const ci = read(".github", "workflows", "ci.yml");
-  const guards = ci.match(/^\s+if: .*$/gm) ?? [];
+  const guards = ci.match(/^ {4}if: .*$/gm) ?? [];
   assert.deepEqual(guards, ["    if: ${{ !(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]') }}"]);
   // The guard sits on the first job; pack-smoke needs it, so it is skipped with it.
   assert.match(ci, /^jobs:\n(?:\s+#.*\n)*?  check:\n(?:\s+#.*\n)*\s+if: /m);
   assert.match(ci, /^\s+needs: check$/m);
+});
+
+/** The workflows in `dir` with a trigger that lets a fork's pull request or comment run with the repository's secrets. */
+function forkUnsafeWorkflows(dir) {
+  return readdirSync(dir)
+    .filter((name) => /\.ya?ml$/.test(name))
+    .filter((name) => /\b(?:pull_request_target|workflow_run|issue_comment)\b/.test(readFileSync(path.join(dir, name), "utf8").replace(/(^|\s)#.*$/gm, "$1")))
+    .sort();
+}
+
+test("no workflow runs on pull_request_target, workflow_run or issue_comment, so a fork's pull request or comment never gets a secret (OD-39, B-504)", () => {
+  assert.deepEqual(forkUnsafeWorkflows(workflowsDir), []);
+  const planted = tempDir("ai4snow-workflows-");
+  writeFileSync(path.join(planted, "target.yml"), "on:\n  pull_request_target:\n    types: [opened]\n");
+  writeFileSync(path.join(planted, "after-ci.yaml"), "on:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\n");
+  writeFileSync(path.join(planted, "comments.yml"), "on:\n  issue_comment:\n    types: [created]\n");
+  writeFileSync(path.join(planted, "safe.yml"), "# never pull_request_target, workflow_run or issue_comment here\non: [push, pull_request]\n");
+  assert.deepEqual(forkUnsafeWorkflows(planted), ["after-ci.yaml", "comments.yml", "target.yml"]);
 });
 
 test("installs never run package scripts", () => {

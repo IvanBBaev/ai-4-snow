@@ -2,7 +2,8 @@
 
 Recorded answers of an instance, replayed offline by `test/support/replay.mjs`.
 Everything under `test/fixtures/` is scanned by the fixture guard
-(`test/fixtures-guard.test.js`) on every `npm test`.
+(`test/fixtures-guard.test.js`) and the identifier gate (`test/identifier-gate.test.js`) on
+every `npm test`.
 
 ## Where fixtures come from
 
@@ -121,16 +122,27 @@ replay.assertComplete(); // throws on an out-of-order, unexpected or unused exch
 
 `test/fixtures-guard.test.js` fails when any file under `test/fixtures/` contains:
 
-- an instance host other than `example.service-now.com`, or a URL host outside `example.com`
+- an instance host other than `example.service-now.com` (also with escaped dots, as a regular
+  expression or a JSON pattern writes it), or a URL host outside `example.com`
   (XHTML namespaces on `www.w3.org` are allowed);
 - a session cookie value (`JSESSIONID`, `glide_session_store`, `glide_user_route`, BIG-IP pool
   cookies, …) or a `sysparm_ck` / `g_ck` token that is not the placeholder;
 - a password value that is not the placeholder;
 - an email address outside `example.com`;
-- any string from `test/fixtures/.deny-list` (optional and git-ignored: one string per line, `#`
-  for comments, case-insensitive). Put the names you must never commit there, such as employer
-  or instance names;
+- an entry of the identifier gate's hashed deny-list, when `AI4SNOW_DENYLIST` names one: the
+  same list and matcher as `scripts/identifier-gate.mjs` (B-504), kept outside the repository,
+  so an entry is found in any case, inside longer words and behind escapes. Put the names you
+  must never commit there, such as employer or instance names
+  ([CONTRIBUTING → Identifier gate](../../CONTRIBUTING.md#identifier-gate)). A finding names the
+  entry number, never the text; no excerpt of a text that holds an entry is shown, and file
+  names are printed as the identifier gate prints paths (a segment with an entry is `<withheld>`);
 - a file larger than 2 MB.
+
+The plain `test/fixtures/.deny-list` of earlier versions is retired: the guard reports it as a
+finding and never reads it. Hash it into the list outside the repository, then delete it.
+
+The identifier gate also covers every fixture, with the host patterns of
+`scripts/identifier-patterns.json`.
 
 Script answers store the wrapper markers as `@@A4S:{{NONCE}}:R@@` / `@@A4S:{{NONCE}}:E@@` (also
 the meta marker `M` and result chunks such as `R#2/4`): the

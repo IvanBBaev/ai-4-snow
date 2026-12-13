@@ -181,7 +181,7 @@ How the table works:
 | B-229 | Data class: the pure policy and configuration (B-229a) | W2 | DATA | 0.9-internal | 2 | B-011, B-104, B-252, B-312 | todo | [spec](BACKLOG.md#b-229--data-class-the-pure-policy-and-configuration-b-229a) |
 | B-230 | Authorisation record for confidential profiles | W2 | DATA | 0.9-internal | 2 | B-271 | todo | [spec](BACKLOG.md#b-230--authorisation-record-for-confidential-profiles) |
 | B-231 | Personal data on protected and confidential profiles | W2 | DATA | 1.0 | 2 | B-216, B-227, B-229 | todo | [spec](BACKLOG.md#b-231--personal-data-on-protected-and-confidential-profiles) |
-| B-232 | A completed page without the M marker is an unknown outcome | W2 | WRAPPER | 0.9-internal | 1 | B-255 | todo | [spec](BACKLOG.md#b-232--a-completed-page-without-the-m-marker-is-an-unknown-outcome) |
+| B-232 | A completed page without the M marker is an unknown outcome | W2 | WRAPPER | 0.9-internal | 1 | B-255 | done b3740b4 | [spec](BACKLOG.md#b-232--a-completed-page-without-the-m-marker-is-an-unknown-outcome) |
 | B-233 | `--timeout` 1–290 s; a cancel after every unknown outcome; 120 s discover pages | W2 | CORE | 0.9-internal | 2 | B-123, B-122, B-232, B-255 | todo | [spec](BACKLOG.md#b-233----timeout-1290-s-a-cancel-after-every-unknown-outcome-120-s-discover-pages) |
 | B-234 | No more false blocks on common developer idioms | W2 | ANALYZER | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#b-234--no-more-false-blocks-on-common-developer-idioms) |
 | B-235 | The field check runs without knowledge and is mandatory for filtered writes | W2 | WRAPPER | 0.9-internal | 2 | B-253, B-123 | todo | [spec](BACKLOG.md#b-235--the-field-check-runs-without-knowledge-and-is-mandatory-for-filtered-writes) |

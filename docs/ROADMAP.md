@@ -219,7 +219,7 @@ How the table works:
 | B-275 | The dry run goes through the output budget; its exit follows the verdict (U4) | W2 | CORE | 0.9-internal | 1 | B-251 | todo | [spec](BACKLOG.md#b-275--the-dry-run-goes-through-the-output-budget-its-exit-follows-the-verdict-u4) |
 | B-276 | Secrets never reach the journal or the trailer (rest of U5) | W2 | DATA | 0.9-internal | 1 | B-250, B-252 | todo | [spec](BACKLOG.md#b-276--secrets-never-reach-the-journal-or-the-trailer-rest-of-u5) |
 | B-277 | Sign-in journal lines for `probe` and `doctor --online` (rest of U9) | W2 | CORE | 0.9-internal | 1 | B-257 | todo | [spec](BACKLOG.md#b-277--sign-in-journal-lines-for-probe-and-doctor---online-rest-of-u9) |
-| B-278 | Aggregates without `setGroup(false)`: the guide, the fake runtime and a rule (U15) | W2 | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#b-278--aggregates-without-setgroupfalse-the-guide-the-fake-runtime-and-a-rule-u15) |
+| B-278 | Aggregates without `setGroup(false)`: the guide, the fake runtime and a rule (U15) | W2 | ANALYZER | 0.9-internal | 1 | — | done 121cbce | [spec](BACKLOG.md#b-278--aggregates-without-setgroupfalse-the-guide-the-fake-runtime-and-a-rule-u15) |
 | B-301 | Identity module and instance.json | W3 | — | 0.9-internal | — | B-107, B-012 | done f3d6cc9 | [spec](BACKLOG.md#b-301--identity-module-and-instancejson) |
 | B-302 | Host binding, instance tag line, code-point ordering | W3 | — | 0.9-internal | — | B-301, B-214 | done e268cf4 | [spec](BACKLOG.md#b-302--host-binding-instance-tag-line-code-point-ordering) |
 | B-303 | Re-key knowledge by instance key, with migration | W3 | KNOWLEDGE | 1.0 | 2 | OD-08, B-302 | todo | [spec](BACKLOG.md#b-303--re-key-knowledge-by-instance-key-with-migration) |

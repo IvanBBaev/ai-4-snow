@@ -35,6 +35,9 @@ export const UNKNOWN: AbstractValue = Object.freeze({ kind: "Unknown" });
 /** Unions larger than this collapse to `Unknown`. */
 export const MAX_UNION = 16;
 
+/** A variable whose value is reached through more variables than this (`a2 = a1`, …) is `Unknown`. */
+const MAX_CHAIN = 256;
+
 const GLIDE_RECORD_CLASSES = new Set<string>(["GlideRecord", "GlideRecordSecure", "GlideAggregate"]);
 
 /** A short, stable rendering, e.g. `GR{GlideRecord,incident}` or `Str{"active=true"}`. */
@@ -139,8 +142,9 @@ export function createValues(scopes: ScopeAnalysis): Values {
   const bindingValue = (binding: Binding): ValueSet => {
     const cached = memo.get(binding);
     if (cached) return cached;
-    // A binding whose value depends on itself (`s = s + 'x'`) is unknown on that path.
-    if (inProgress.has(binding)) return [UNKNOWN];
+    // A binding whose value depends on itself (`s = s + 'x'`) is unknown on that path, and so is
+    // one at the end of too long a chain of variables: the recursion stays within the stack.
+    if (inProgress.has(binding) || inProgress.size >= MAX_CHAIN) return [UNKNOWN];
     inProgress.add(binding);
     const sets = binding.definitions.map((definition) =>
       (definition.kind === "init" || definition.kind === "assign") && definition.value ? valueOf(definition.value) : [UNKNOWN],

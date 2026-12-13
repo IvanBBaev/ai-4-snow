@@ -301,6 +301,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   its value, instead of failing in the transport with a misleading error; an IPv6 proxy address
   (`http://[::1]:3128`) works; and a refused setting no longer stops a `run`, `probe` or
   `discover` that `NO_PROXY` sends directly to the instance (FIX-001).
+- The analyzer no longer fails on a value that holds itself (`item = {prev: item}` in a `next()`
+  loop) or on a long chain of variables, and two long names no longer exhaust the heap before any
+  JSON is printed: `CORR-UNDEFINED-VAR` takes a name for a typo only up to 64 characters, in
+  bounded memory. An earlier finding of a rule no longer hides a later one on the same line (a
+  block after a warning), the `CORR-STRICT-EQ-ELEMENT` fix reads the element's field
+  (`gr.getElement('state') === '6'` → `gr.getValue('state')`), and when the analyzer itself fails,
+  `next` says so and to report it, naming `--force --write` only for a script that writes (FIX-026).
 
 ### Security
 

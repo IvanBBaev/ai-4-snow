@@ -162,7 +162,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
-    const key = `${r.rule}@${line}`;
+    // One finding per occurrence: an earlier finding of the rule elsewhere on the line never hides it.
+    const key = `${r.rule}@${line}:${column}`;
     if (reported.has(key)) return;
     reported.add(key);
     const finding: PolicyFinding = {

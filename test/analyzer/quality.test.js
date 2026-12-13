@@ -1,10 +1,15 @@
 // Correctness and performance rules (SAN-13, SAN-14, ARCH-19): the parts that use the
 // knowledge build of the instance (kb-mini plus a script include, through the real access
-// layer), the negative corpus with that knowledge, and the policy escalations end to end.
+// layer), the negative corpus with that knowledge, and the policy escalations end to end; and
+// the rules' robustness (FIX-026): long names, deep chains, one finding per occurrence.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
+import { editDistance } from "../../build/analyzer/rules/correctness.js";
 import { perfRule } from "../../build/analyzer/rules/perf.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { walk } from "../../build/analyzer/walk.js";
@@ -12,7 +17,11 @@ import { openSchema } from "../../build/knowledge/schema.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, negativeCorpus } from "../support/analyzer-corpus.mjs";
 import { plausible } from "../support/knowledge.mjs";
+import { assertSchema } from "../support/schema.mjs";
+import { budgetMs } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
+
+const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "build", "bin.js");
 
 /** kb-mini, optionally with script includes, as the CLI hands a build to the analyzer. */
 function miniKnowledge(scriptIncludes) {
@@ -147,4 +156,75 @@ test("escalations: PERF warnings block on a protected instance; runtime-failure 
   const write = read.replace("gs.info(helper(gr))", "{ gr.setValue('state', helper(gr)); gr.update(); }");
   const verdict = judge(write, { write: true, reason: "r" });
   assert.deepEqual([verdict.decision, actionOf(verdict, "CORR-UNDEFINED-VAR")], ["block", "block"]);
+});
+
+// --- Robustness (FIX-026: the retroactive review of B-612, findings 5, 6, 7 and 10) ----------
+
+test("names longer than 64 characters are never a typo: two 24 000-character names are judged at once, in bounded memory", () => {
+  const name = (length, last) => `v${"a".repeat(length - 2)}${last}`;
+  const script = (length) => `var ${name(length, "a")} = 1;\nreturn ${name(length, "b")};`;
+  // A full distance matrix of these names exhausted any heap: the process died without its JSON.
+  const child = spawnSync(process.execPath, ["--max-old-space-size=64", bin, "check", "-"], {
+    input: script(24_000),
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, AI4SNOW_HOME: tempDir("ai4snow-quality-cli-") },
+  });
+  assert.equal(child.status, 0, child.stderr.slice(0, 500));
+  const doc = JSON.parse(child.stdout);
+  assertSchema(doc, 0);
+  assert.deepEqual(
+    doc.analysis.findings.map((f) => `${f.rule}:${f.action}`),
+    ["CORR-UNDEFINED-VAR:warn"],
+  );
+  const started = performance.now();
+  assert.equal(judge(script(24_000)).decision, "warn");
+  assert.ok(performance.now() - started < budgetMs(1000), `${Math.round(performance.now() - started)} ms`);
+  // Up to 64 characters a near name is still the typo that blocks.
+  assert.equal(actionOf(judge(script(64)), "CORR-UNDEFINED-VAR"), "block");
+  assert.equal(actionOf(judge(script(65)), "CORR-UNDEFINED-VAR"), "warn");
+});
+
+test("the did-you-mean distance equals the full optimal-string-alignment distance within its cap", () => {
+  const full = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+    for (let i = 1; i <= a.length; i++)
+      for (let j = 1; j <= b.length; j++) {
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    return d[a.length][b.length];
+  };
+  let seed = 7;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const word = () => Array.from({ length: random(9) }, () => "abc"[random(3)]).join("");
+  for (let n = 0; n < 4000; n++) {
+    const [a, b, max] = [word(), word(), n % 4];
+    assert.equal(editDistance(a, b, max), Math.min(full(a, b), max + 1), `${a} ${b} ${max}`);
+  }
+});
+
+test("a chain of thousands of variables is judged, not a stack overflow, and a write at its end still blocks", () => {
+  const chain = Array.from({ length: 3000 }, (_, i) => `var a${i + 1} = a${i};`).join("\n");
+  const verdict = judge(`var a0 = new GlideRecord('incident');\n${chain}\na3000.addQuery('active', true);\na3000.deleteMultiple();\nreturn 1;`);
+  assert.deepEqual([verdict.decision, actionOf(verdict, "ANALYZER-INTERNAL"), actionOf(verdict, "WRITE-BULK")], ["block", undefined, "block"]);
+});
+
+test("a block is never hidden by an earlier finding of its rule on the same line", () => {
+  const loops = judge("var n = 0; for (var i = 0; i < 200000; i++) { n++; } while (true) { n++; } return n;");
+  assert.deepEqual(found(loops, "PERF-LONG-LOOP"), ["PERF-LONG-LOOP@1:block", "PERF-LONG-LOOP@1:warn"]);
+  assert.equal(loops.decision, "block");
+  const names = judge("var total = 0; total = helper(totl); return total;");
+  assert.deepEqual(found(names, "CORR-UNDEFINED-VAR"), ["CORR-UNDEFINED-VAR@1:block", "CORR-UNDEFINED-VAR@1:warn"]);
+  assert.deepEqual([names.decision, names.findings[0].suggestions], ["block", ["total"]]);
+});
+
+test("CORR-STRICT-EQ-ELEMENT's fix reads the element's own field", () => {
+  const fixOf = (condition) =>
+    judge(`var gr = new GlideRecord('incident');\ngr.setLimit(1);\ngr.query();\nif (gr.next() && ${condition}) return 'yes';\nreturn 'no';`).findings.find(
+      (f) => f.rule === "CORR-STRICT-EQ-ELEMENT",
+    )?.fix;
+  assert.equal(fixOf("gr.getElement('state') === '6'"), "Compare the value: gr.getValue('state') === …");
+  assert.equal(fixOf("gr.getElement('caller_id.manager') !== ''"), "Compare the value: gr.getValue('caller_id.manager') !== …");
+  assert.equal(fixOf("gr['state'] === '6'"), "Compare the value: gr.getValue('state') === …");
+  assert.equal(fixOf("gr.caller_id.manager === ''"), "Compare the value: gr.getValue('caller_id.manager') === …");
 });

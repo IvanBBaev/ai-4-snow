@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ANALYZER_INTERNAL, FALLBACK_RULES, analyzeFailClosed, analyzeScript, createSource, fallbackFindings, maskSource } from "../../build/analyzer/index.js";
 import { CATALOGUE } from "../../build/analyzer/api.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { RULE_CATALOG, nextStep } from "../../build/analyzer/verdict.js";
 import { budgetMs } from "../support/timing.mjs";
 
 // Every script below ends in an unclosed `if (`, so acorn rejects it.
@@ -171,4 +172,26 @@ test("the policy sends an ANALYZER-INTERNAL script only with --force and --write
   assert.equal(decide({ force: true }), "block");
   assert.equal(decide({ write: true, reason: "r" }), "block");
   assert.equal(decide({ force: true, write: true, reason: "r" }), "warn");
+});
+
+test("an analyzer failure's next says to report it and names --force --write only for a script that writes", () => {
+  const failed = (script, flags = {}) => {
+    const { findings } = analyzeFailClosed(createSource(script), {}, () => {
+      throw new RangeError("Maximum call stack size exceeded");
+    });
+    const policy = decidePrerun({
+      findings,
+      rules: RULE_CATALOG,
+      flags: { write: false, allow: [], force: false, allowProtected: false, ...flags },
+      context: { protected: false },
+    });
+    return [policy.decision, nextStep(policy.findings, policy.refused, policy.decision)];
+  };
+  const report = "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent. Report the failure to the user.";
+  assert.deepEqual(failed("var gr = new GlideRecord('incident');\ngr.query();\nreturn gr.getRowCount();"), ["block", report]);
+  // Only the user may send a script that writes unchecked (--write with --force).
+  const unchecked = `${report} This script writes data or calls out. Show it to the user; only if they approve, rerun with --force --write --reason "<why>".`;
+  const write = "var gr = new GlideRecord('incident');\ngr.deleteMultiple();";
+  assert.deepEqual(failed(write), ["block", unchecked]);
+  assert.deepEqual(failed(write, { write: true, reason: "r" }), ["block", unchecked]);
 });

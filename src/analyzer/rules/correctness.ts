@@ -235,20 +235,38 @@ function sourceName(node: AnyNode): string {
   return "";
 }
 
-/** Damerau-Levenshtein distance (optimal string alignment), capped at `max + 1`. */
+/** A name longer than this is never a typo of another: the did-you-mean compares only shorter names. */
+const MAX_TYPO_NAME = 64;
+
+/**
+ * Damerau-Levenshtein distance (optimal string alignment), capped at `max + 1`, which is also the
+ * answer when either name is longer than {@link MAX_TYPO_NAME}. It keeps rolling rows (the row
+ * before the last too, for a transposition), computes only the cells within `max` of the
+ * diagonal and stops at the first row past `max`, so memory and time stay bounded.
+ */
 export function editDistance(a: string, b: string, max = 2): number {
-  if (Math.abs(a.length - b.length) > max) return max + 1;
-  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array<number>(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0]![j] = j;
+  const over = max + 1;
+  if (a.length > MAX_TYPO_NAME || b.length > MAX_TYPO_NAME || Math.abs(a.length - b.length) > max) return over;
+  // A cell outside the band is past `max` (its distance is at least |i - j|): it stays `over`.
+  let before = new Array<number>(b.length + 1).fill(over);
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => Math.min(j, over));
+  let current = new Array<number>(b.length + 1);
   for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
+    current.fill(over);
+    let best = Math.min(i, over);
+    current[0] = best;
+    for (let j = Math.max(1, i - max); j <= Math.min(b.length, i + max); j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let v = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, d[i - 2]![j - 2]! + 1);
-      d[i]![j] = v;
+      let v = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, before[j - 2]! + 1);
+      const cell = Math.min(v, over);
+      current[j] = cell;
+      if (cell < best) best = cell;
     }
+    if (best > max) return over;
+    [before, previous, current] = [previous, current, before];
   }
-  return Math.min(d[a.length]![b.length]!, max + 1);
+  return previous[b.length]!;
 }
 
 /** The identifier an element or record expression starts from: `gr` of `gr.a.b`, `gr.getElement('x')`. */
@@ -263,6 +281,29 @@ function rootBinding(expr: AnyNode, ctx: WalkContext): Binding | undefined {
 }
 
 const isElement = (values: readonly AbstractValue[]): boolean => values.length > 0 && values.every((v) => v.kind === "Element");
+
+/** How many object or array literals and variables CORR-PUSH-ELEMENT follows into one stored value. */
+const MAX_VALUE_DEPTH = 32;
+
+/**
+ * `gr.getValue('<field>')` for an element read from a record (`gr.state`, `gr.getElement('state')`,
+ * `gr.caller_id.manager`), built from the element's field path; undefined when the record or the
+ * field is not one known name.
+ */
+function valueRead(element: AnyNode, ctx: WalkContext): string | undefined {
+  const fields = new Set(ctx.valueOf(element).map((v) => (v.kind === "Element" ? v.field : "")));
+  const [field] = fields;
+  if (fields.size !== 1 || !field) return undefined;
+  let n = unwrap(element);
+  for (;;) {
+    const object = n.type === "MemberExpression" ? n.object : n.type === "CallExpression" && n.callee.type === "MemberExpression" ? n.callee.object : undefined;
+    if (!object) return undefined;
+    n = unwrap(object);
+    if (ctx.valueOf(n).some((v) => v.kind === "GR")) break;
+  }
+  const record = sourceName(n);
+  return record ? `${record}.getValue('${field}')` : undefined;
+}
 
 type CallUse = MemberUse & { call: CallExpression };
 
@@ -342,7 +383,8 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
-    const key = `${r.rule}@${line}`;
+    // One finding per occurrence: an earlier finding of the rule elsewhere on the line never hides it.
+    const key = `${r.rule}@${line}:${column}`;
     if (reported.has(key)) return;
     reported.add(key);
     const finding: PolicyFinding = {
@@ -476,24 +518,30 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       ctx.loops.filter((l) => l.driverRole === "iterator" && (l.driverMethod === "next" || l.driverMethod === "_next") && l.driver).map((l) => l.driver!),
     );
 
-  /** An element of the record a surrounding next() loop advances: the object is reused for every row. */
-  const reusedElement = (expr: AnyNode, ctx: WalkContext, drivers: Set<Binding>): AnyNode | undefined => {
+  /**
+   * An element of the record a surrounding next() loop advances: the object is reused for every
+   * row. Each literal is searched once, so a value that holds itself (`item = {prev: item}`) ends,
+   * and at most {@link MAX_VALUE_DEPTH} literals and variables deep.
+   */
+  const reusedElement = (expr: AnyNode, ctx: WalkContext, drivers: Set<Binding>, seen = new Set<AnyNode>(), depth = 0): AnyNode | undefined => {
     const e = unwrap(expr);
     if (isElement(ctx.valueOf(e))) {
       const root = rootBinding(e, ctx);
       return root && drivers.has(root) ? e : undefined;
     }
+    if (seen.has(e) || depth >= MAX_VALUE_DEPTH) return undefined;
+    seen.add(e);
     if (e.type === "ObjectExpression") {
       for (const p of e.properties)
         if (p.type === "Property" && !p.computed) {
-          const found = reusedElement(p.value, ctx, drivers);
+          const found = reusedElement(p.value, ctx, drivers, seen, depth + 1);
           if (found) return found;
         }
     }
     if (e.type === "ArrayExpression") {
       for (const el of e.elements)
         if (el && el.type !== "SpreadElement") {
-          const found = reusedElement(el, ctx, drivers);
+          const found = reusedElement(el, ctx, drivers, seen, depth + 1);
           if (found) return found;
         }
     }
@@ -501,7 +549,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       const binding = ctx.binding(e);
       const definition = binding?.definitions.length === 1 ? binding.definitions[0] : undefined;
       const value = definition?.value ? unwrap(definition.value) : undefined;
-      if (value && (value.type === "ObjectExpression" || value.type === "ArrayExpression")) return reusedElement(value, ctx, drivers);
+      if (value && (value.type === "ObjectExpression" || value.type === "ArrayExpression")) return reusedElement(value, ctx, drivers, seen, depth + 1);
     }
     return undefined;
   };
@@ -655,7 +703,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
         action: "warn",
         message: `${name} is a GlideElement object, so ${node.operator} with a primitive is always ${node.operator === "===" ? "false" : "true"}.`,
         position: positionOf(node),
-        fix: `Compare the value: ${name.includes(".") ? `${name.slice(0, name.indexOf("."))}.getValue('${name.slice(name.indexOf(".") + 1)}')` : `String(${name})`} ${node.operator} …`,
+        fix: `Compare the value: ${valueRead(element, ctx) ?? `String(${name})`} ${node.operator} …`,
       });
       return;
     }

@@ -17952,6 +17952,31 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   existing negative fixtures stay quiet.
 - **Tests to add:** two fixtures.
 
+### FIX-026 — The analyzer never crashes on cyclic objects or long names, and keeps the strongest finding
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of B-612 (OD-38 C16), findings 5, 6, 7 and 10
+- **Files:** `src/analyzer/rules/correctness.ts` (`reusedElement`, the edit distance behind
+  `closestDeclared`, the CORR-STRICT-EQ-ELEMENT fix text), `src/analyzer/rules/perf.ts` and
+  `correctness.ts` (finding de-duplication), the ANALYZER-INTERNAL `next`, `test/analyzer/`
+- **What to do:**
+  1. `reusedElement` (and any other recursive walk over abstract values) has a visited set or a depth cap:
+     `while (gr.next()) { var item = {n: gr.getValue('number'), prev: item}; list.push(item); }` is
+     judged, not a stack overflow.
+  2. The edit distance used for did-you-mean compares only names of at most 64 characters and uses two
+     rows within the distance cap: two 24 000-character names that differ in the last character are
+     judged in well under a second and memory stays bounded (no heap exhaustion; the process always
+     prints its JSON).
+  3. De-duplication keeps the strongest action for a rule on a line (or keys on line and column), so a
+     block on a line is never hidden by a warning of the same rule earlier on that line.
+  4. ANALYZER-INTERNAL's `next` never suggests `--force` or `--write` for a script without a write
+     finding; it says the analyzer failed and to report it, and the run is not sent.
+  5. The CORR-STRICT-EQ-ELEMENT fix text is built from the element's field path
+     (`gr.getElement('state') === '6'` → `gr.getValue('state') === '6'`).
+- **Acceptance criteria:** each failing script of the retro review (findings 5, 6, 7, 10) is a test that
+  fails before the fix; analyzer gates (mutation recall, the false-block corpus) stay green.
+- **Tests to add:** the four scripts as analyzer tests; a bounded-memory test for long names.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

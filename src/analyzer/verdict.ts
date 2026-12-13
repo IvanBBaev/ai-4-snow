@@ -4,7 +4,7 @@
 // Pure: no I/O.
 
 import { createHash } from "node:crypto";
-import { FALLBACK_RULES } from "./fallback.js";
+import { ANALYZER_INTERNAL, FALLBACK_RULES } from "./fallback.js";
 import { groupFindings } from "./group.js";
 import { analyzeWithComments } from "./index.js";
 import {
@@ -43,6 +43,9 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
 );
 
 export const MAX_SHOWN_FINDINGS = 10;
+
+/** The first sentence of `next` when the analyzer failed (ANALYZER-INTERNAL): nothing was sent. */
+const ANALYZER_FAILED = "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent. Report the failure to the user.";
 
 export interface Verdict {
   decision: Decision;
@@ -114,8 +117,12 @@ export function nextStep(findings: readonly Finding[], refused: readonly string[
   // Counted as the agent sees them: one entry per rule and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
   const fix = blocks.filter((f) => f.resolve === "fix");
-  const approve = blocks.filter((f) => f.resolve === "approve" && f.unlock);
-  const parts: string[] = [];
+  // A script the analyzer failed on is sent unchecked only as an approved write (--force
+  // --write): without a write finding, `next` names no flag, only the bug to report.
+  const failed = blocks.some((f) => f.rule === ANALYZER_INTERNAL);
+  const writes = findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R");
+  const approve = blocks.filter((f) => f.resolve === "approve" && f.unlock && (writes || !failed));
+  const parts: string[] = failed ? [ANALYZER_FAILED] : [];
   if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
   if (approve.length) {
     const flags = [...new Set(approve.flatMap((f) => (f.unlock ?? "").split(" --").map((part, i) => (i ? `--${part}` : part))))].filter(Boolean);

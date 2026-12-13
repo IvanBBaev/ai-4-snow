@@ -34,6 +34,15 @@ test("every workflow action is pinned to a full commit SHA with its version in a
   assert.ok(pinned > 0);
 });
 
+test("the licence is MIT in LICENSE and package.json, and the tarball carries it (OD-03, B-501)", () => {
+  const pkg = JSON.parse(read("package.json"));
+  assert.equal(pkg.license, "MIT");
+  assert.equal(pkg.private, true);
+  assert.ok(pkg.files.includes("LICENSE"));
+  assert.match(read("LICENSE"), /^MIT License\n\nCopyright \(c\) \d{4} \S/);
+  assert.ok(read("LICENSE").includes(pkg.author.replace(/ <.*>$/, "")), "the copyright line names the package author");
+});
+
 test("the Node floor agrees across engines, the runtime guard and the CI matrix", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.engines.node, ">=22.13");

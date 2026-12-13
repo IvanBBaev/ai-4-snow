@@ -12,6 +12,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Added
 
+- The MIT licence: a `LICENSE` file, the `license` field, and the contribution terms (a DCO
+  sign-off by a person for outside contributions) (B-501).
 - Exit-code contract keyed to the agent's next action (0, 1, 2, 3, 4, 64, 70) and a JSON error
   envelope on every failure (B-002).
 - Output contract v1: one compact JSON document per invocation, starting with

@@ -4,8 +4,9 @@ This file covers how the project is built, tested and changed. Releases are in
 [docs/RELEASING.md](docs/RELEASING.md); binding decisions are in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
-Contribution terms (licence of contributions, DCO or CLA) are not set yet: they follow the open
-owner decisions OD-02 (IP clearance) and OD-03 (licence and distribution).
+Contributions are under the MIT licence ([LICENSE](LICENSE); OD-03). An outside contribution
+needs a [DCO 1.1](https://developercertificate.org/) sign-off by a person (`git commit -s`): an
+agent never signs off, and the person who submits agent-assisted work signs off for it.
 
 ## Never put instance data in issues, pull requests or commits
 

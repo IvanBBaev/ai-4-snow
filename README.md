@@ -836,3 +836,7 @@ reach an instance: see [test/live/README.md](test/live/README.md).
 The agent-eval harness (`eval/`: a PATH shim that logs every call, mock instances,
 deterministic graders, the tasks T1–T20 and headless drivers for Claude Code, Codex and Copilot
 CLI) is described in [eval/README.md](eval/README.md).
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). Third-party code and its licences are listed in [NOTICE](NOTICE).

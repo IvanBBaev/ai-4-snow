@@ -1,5 +1,6 @@
 # Exact file list of the npm tarball, checked by test/pack.test.js. Update it in the same commit
 # as any change to package.json "files" or to the set of source files.
+LICENSE
 NOTICE
 README.md
 build/agent-install.js

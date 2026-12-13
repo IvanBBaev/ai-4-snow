@@ -9,10 +9,11 @@ outside the project.
 
 - Nothing has been published or tagged. `package.json` has `"private": true`, which makes
   `npm publish` refuse; it stays until the v1.0 cut (B-507).
-- **Licence and distribution are open owner decisions.** OD-02 (IP / employer clearance) and
-  OD-03 (licence, public or private distribution, package name) are not decided; see
-  [DECISIONS → Open owner decisions](DECISIONS.md#open-owner-decisions). There is no `LICENSE`
-  file yet (B-501 adds it once OD-03 is answered). No step below may assume their answer.
+- **The licence is MIT** (OD-03, licence part): `LICENSE` and the `license` field exist
+  (B-501). Distribution (public or private) and the package name stay open under OD-03, and
+  OD-02 (IP / employer clearance) is open; see
+  [DECISIONS → Open owner decisions](DECISIONS.md#open-owner-decisions). No step below may
+  assume their answer. Releases carry an SBOM and npm provenance (B-506).
 - OD-04 (employer identifiers in the docs and in the git history) must be settled, and B-504
   (identifier gate) and B-505 (fresh-history publication) done, before any repository or
   package becomes public.
@@ -34,10 +35,12 @@ outside the project.
 
 Each step is done once, by the owner, after the decisions it depends on.
 
-1. Decide OD-02 and OD-03, and record the answers in `docs/DECISIONS.md`.
+1. Decide OD-02 and the rest of OD-03 (distribution and name), and record the answers in
+   `docs/DECISIONS.md`.
 2. Decide OD-04; then B-504 and B-505 are done, and the repository is published from the fresh
    history if OD-03 makes it public. npm provenance is attached only for a public repository.
-3. Merge B-501 (licence, `NOTICE`, package metadata per OD-03) and B-506 (`release.yml`).
+3. Merge B-508 (package metadata per OD-03; the MIT licence is in already, B-501) and B-506
+   (`release.yml`).
 4. On npmjs.com, with two-factor authentication on the account: own the package name chosen in
    OD-03 (and any typo names OD-03 asks to reserve), and add a **trusted publisher** for it:
    this GitHub repository, workflow file `release.yml`, environment `release`. No `NPM_TOKEN`

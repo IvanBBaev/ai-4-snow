@@ -628,6 +628,7 @@ How the table works:
 | FIX-041 | META-WRAPPER-INTERNAL also refuses a computed member name that does not fold to a string | FIX | ANALYZER | 0.9-internal | 1 | B-227 | todo | [spec](BACKLOG.md#fix-041--meta-wrapper-internal-also-refuses-a-computed-member-name-that-does-not-fold-to-a-string) |
 | FIX-042 | `check` with no target is analysed as protected | FIX | ANALYZER | 0.9-internal | 3 | B-227 | todo | [spec](BACKLOG.md#fix-042--check-with-no-target-is-analysed-as-protected) |
 | FIX-043 | `NODE_USE_ENV_PROXY` can route the transport around the proxy parser's refusals | FIX | CORE | 0.9-internal | 3 | FIX-001 | todo | [spec](BACKLOG.md#fix-043--node_use_env_proxy-can-route-the-transport-around-the-proxy-parsers-refusals) |
+| FIX-044 | An `isValidField` guard vouches for a field only on the paths it guards | FIX | ANALYZER | 0.9-internal | 3 | FIX-010 | todo | [spec](BACKLOG.md#fix-044--an-isvalidfield-guard-vouches-for-a-field-only-on-the-paths-it-guards) |
 <!-- backlog:table:end -->
 
 ---

@@ -17938,6 +17938,20 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   transport, or the setting itself is refused.
 - **Tests to add:** one transport case with the variable set.
 
+### FIX-044 — An `isValidField` guard vouches for a field only on the paths it guards
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** FIX-010 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-010's security review (low, informational). `isValidField(name)` vouches for the
+  name on that record's table for the whole script, whatever branch it sits in (FIX-010's scope,
+  pinned by `neg-guarded-field.js`); a misspelt field guarded only in an unrelated branch is not
+  reported.
+- **Files:** `src/analyzer/rules/kb.ts`, `test/analyzer/kb-mini/KB-UNKNOWN-FIELD/`.
+- **What to do:** make the vouching flow-sensitive: it holds in the branch the guard dominates
+  and after an early exit on its negation, and nowhere else.
+- **Acceptance criteria:** a field guarded in one branch and written in another is reported; the
+  existing negative fixtures stay quiet.
+- **Tests to add:** two fixtures.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

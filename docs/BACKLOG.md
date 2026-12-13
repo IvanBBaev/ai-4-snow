@@ -6301,6 +6301,10 @@ R-xx resolutions.
      requests throughout.
 - **Tests to add:** the re-mask of each artefact kind, the refusal, the spec-hash epoch, the
   interruption cases, the zero-request assertion.
+- **Needs re-specification (OD-62 E2-Q1):** OD-62 chose deleting a replaced build over re-masking it in
+  place, because rewriting immutable, content-hashed builds under in-flight readers stales the row
+  index's offsets and cannot drop an open `index.db` on Windows; this item re-masks the current build
+  at rest and is re-specified against that reasoning before anyone claims it.
 
 ### B-294 — The journal in monthly segments under an instance lock, a tolerant reader, a tested migration from the single file
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -10109,10 +10113,11 @@ R-xx.
      U16 B-227; U13, U18 B-512; U14 the filed items; U15 B-278; U17 B-415; U19 B-126); B-227; B-229,
      B-271, B-230; the masking gate (B-245); the field check as OD-34 stages it (B-235); B-279; the
      thin code slice (B-615, B-616, B-618) and B-628; B-410 with the workflow fix (B-415); B-128 and
-     B-119; B-409's baseline (OD-45: the fake runtime with the REST facade), one run per gating
+     B-119; B-409's baseline (OD-45 as OD-60 I4-Q35 amends it: the fake runtime, no REST facade), one run per gating
      agent with the recipe; 0 blocks on the developer negative corpus, scoped `global.` idioms
      included (B-234); T21–T27 green for both gating agents (B-419, B-278, B-409); `--out` never
-     overwrites (B-238).
+     overwrites (B-238); FIX-032 done: the replaced older-masked build deleted and recorded by the first
+     asking command after an hour (OD-62 E2-Q1, E2-Q2: before this cut, 2026-12-29).
   2. Story v0 (OD-49, Q16) is offline and behind its switch, as B-901 defines it. Its
      artifact is the CI run in which the walking skeleton passes S1 on the fake runtime
      (B-902).
@@ -15749,6 +15754,9 @@ waits for them. Sources name the iteration-2 findings (I2-*), kept outside the r
 - **Tests to add:** the corpus test, tokenizer property tests, `kb grep` masking, the
   incremental re-read.
 - **Checked against OD-51…OD-60:** built on wp/b-250 as masking v2's first part (the URL rule, the comparison tokenizer, query terms, the masking version in the hashes); the integration session lands it in a train before 2026-12-20; on 2026-12-20 the owner checks that it is on main and otherwise orders OD-36's fallback (B-032), and the order is recorded (OD-57 (I4-U16)).
+- **Decided by OD-62 (E2-Q2):** B-250 lands as approved. Its AC 2 is partly met until FIX-032 lands: the
+  replaced pre-fix build stays on disk, covered by masking on read, until the first asking command
+  deletes it after an hour (E2-Q1); its outcome cites OD-62 and FIX-032 and names that gap.
 
 ### B-251 — One local-file guard for `check` and `--file`; redacted finding snippets
 - **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
@@ -16412,27 +16420,44 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   item's branch, before and after a rebase, keeps the outcome; both cases fail on the old code.
 - **Tests to add:** the round-trip and `done` cases in `test/backlog.test.js`.
 
-### FIX-032 — A publish's prune records every build it deletes, so `run --kb <id>` names the masking
-- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·
-  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** B-250's round-6 security review (the implementation session, 2026-12-13, finding a);
-  OD-36 (the previous build masked or deleted); B-250
-- **Files:** `src/knowledge/store.ts` (`prune`, the publish), `deleted-builds.json`, the knowledge
-  store tests, the CLI tests of `run --kb`
-- **Context to read:** the B-250 outcome (its status file); OD-36 in DECISIONS.md.
+### FIX-032 — A replaced build under an older masking is deleted, and recorded, by the first asking command once the pointer is an hour old (OD-62 E2-Q1)
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-250 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-62 (decision epoch E2: E2-Q1, option 3, 10 of 12, with PRD and SEC for re-masking
+  in place; E2-Q2: B-250 lands as approved, and this item follows at priority 1, security review,
+  next in its lane, before the 0.9-internal cut of 2026-12-29, before any tester (OD-58) and before
+  any MASK_VERSION bump), amending OD-36 (C8: "the previous build is masked or deleted"; the forced
+  re-read "deletes every build and staging area from before the fix"); B-250's round-6 security
+  review (finding a: a publish's prune deleted older-masked builds without recording them); R-09
+  as OD-55 amends it; checked against OD-30…OD-62
+- **Files:** `src/knowledge/store.ts` (`prune`, the publish, `purgeOtherMasking`),
+  `deleted-builds.json`, the asking commands' start (`run`, `probe`, `discover`, the `story` verbs,
+  a person's command), `src/doctor.ts` (the count), the knowledge store and CLI tests
+- **Context to read:** OD-62 and OD-36 (C8) in DECISIONS.md; B-250's outcome (its status file);
+  R-09 and the command table (B-316, B-442).
 - **What to do:**
-  1. Every build a publish's prune deletes gets an entry in `deleted-builds.json`, with its id, the
-     reason (`older-masked` for a masking version older than the current one) and the time, as the
-     deletions at the start of B-250's forced re-read do.
-  2. `run --kb <id>` of such a build answers with the masking message, not "is not a build of
-     instance".
-- **Acceptance criteria:** a publish that prunes an older-masked build records it, and
-  `run --kb <that id>` exits with the masking message and sends nothing; a build pruned for
-  another reason keeps its own record.
-- **Tests to add:** the prune and the `run --kb` cases.
-- **Open points:** when the pre-fix build that B-250 keeps is deleted (OD-36 against B-250's
-  timing) is a question for a decision epoch, sent to the owner and the decisions session on
-  2026-12-13.
+  1. A build that a publish replaced and that is masked under an older masking version, B-250's
+     pre-fix build included, is deleted by the first asking command once the current pointer is
+     more than one hour old; until then masking on read covers it. Asking commands only: `run`,
+     `probe`, `discover`, the `story` verbs and a person's command; never `kb`, `check`, `doctor` or
+     any auto-approved command (R-09).
+  2. The command handles every instance whose replaced build is due, each under that instance's
+     knowledge try-lock, skipping an instance whose lock is held; it reuses B-250's
+     `purgeOtherMasking` and its one-hour reader guard.
+  3. Every deletion, here and in a publish's prune, gets an entry in `deleted-builds.json` (id,
+     reason `older-masked`, time), so `run --kb <id>` answers with the masking message, not "is not
+     a build of instance".
+  4. `doctor` counts the replaced builds still waiting, without deleting anything.
+- **Acceptance criteria:**
+  1. With a replaced older-masked build and a pointer 61 minutes old, the first `run` deletes it,
+     records it, and `run --kb <id>` names the masking; at 59 minutes nothing is deleted.
+  2. `kb`, `check` and `doctor` never delete; `doctor` reports the count.
+  3. Two instances with due builds are both handled; an instance whose knowledge lock is held is
+     skipped and handled by a later asking command.
+  4. A publish's prune records each build it deletes.
+- **Tests to add:** the cases above in the knowledge store and CLI tests, with a fake clock.
+- **Open points:** none; B-293 (the current build after a masking upgrade) is re-specified
+  separately (OD-62 marks it).
 
 ### FIX-033 — One build per command: `run` and `check` resolve the current build once
 - **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·

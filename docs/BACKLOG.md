@@ -11246,7 +11246,7 @@ IDs from B-901.
 
 ### B-955 — `story report`: Markdown and JSON from the journal only, "development evidence, not an audit log" (STORY-REPORT)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 1 ·
-  **Depends on:** B-902, B-907, B-954, B-248, B-959, B-940, B-238, B-025 (protection: B-959, B-238) ·
+  **Depends on:** B-902, B-907, B-918, B-248, B-959, B-940, B-238, B-025 (protection: B-959, B-238) ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-44 (D13: generated from the journal, never from the agent's memory; the label;
   `--out` with `wx` on `synthetic` and `internal`, on `confidential` only into the store; the ITGC
@@ -11295,7 +11295,7 @@ IDs from B-901.
 
 ### B-956 — EVIDENCE-PACK v0: the report, the chain's final digest and the audit, for a ticket
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** B-955, B-954, B-918, B-908, B-959 (protection: B-959) · **Effort:** S ·
+  **Depends on:** B-955, B-918, B-908, B-959 (protection: B-959) · **Effort:** S ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-44 (D13: the final digest into the evidence pack and the ticket; the journal
   exported for a ticket; the ITGC wording), OD-41 (the ticket digest, required on `internal` and

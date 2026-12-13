@@ -318,14 +318,22 @@ function receiversOf(object: AnyNode, ctx: EffectContext): Receiver[] {
   return receivers;
 }
 
-/** The wrapper's write helpers: `A4S.mustInsert(gr)` writes like `gr.insert()` (B-614). */
+/**
+ * The wrapper's write helpers: `A4S.mustInsert(gr)` writes like `gr.insert()` (B-614), also
+ * through a local alias of `A4S`. Through any other receiver the catalogue's `A4S` entries
+ * match them by name, so an untyped receiver still writes (fail closed, B-227).
+ */
 const A4S_WRITE_HELPERS: Readonly<Record<string, string>> = { mustInsert: "insert", mustUpdate: "update" };
 
 function methodEffects(node: CallExpression, ctx: EffectContext): EffectMatch[] {
   const callee = node.callee.type === "ParenthesizedExpression" ? node.callee.expression : node.callee;
   if (callee.type !== "MemberExpression") return [];
   const helper = staticPropertyName(callee);
-  if (helper !== undefined && Object.hasOwn(A4S_WRITE_HELPERS, helper) && globalName(callee.object, ctx.scopes) === "A4S") {
+  if (
+    helper !== undefined &&
+    Object.hasOwn(A4S_WRITE_HELPERS, helper) &&
+    (globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes)) === "A4S"
+  ) {
     const record = node.arguments[0];
     const receivers: Receiver[] = !record || record.type === "SpreadElement" ? [{ table: null }] : receiversOf(record, ctx);
     return effectsOn(receivers.length ? receivers : [{ table: null }], A4S_WRITE_HELPERS[helper]!, undefined, ctx);

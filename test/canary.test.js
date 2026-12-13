@@ -99,7 +99,7 @@ const CASES = [
   { name: "run: protected instance", argv: run(), profile: { protected: true }, answers: {}, exit: EXIT.notSent },
   {
     name: "run: protected instance from CI",
-    argv: run("--allow-protected", "--reason", "user confirmed"),
+    argv: run("--allow-protected", "--reason", "user confirmed", "--ticket", "CHG0000001"),
     profile: { protected: true },
     env: { CI: "true" },
     answers: {},

@@ -95,7 +95,9 @@
               "prod",
               "--allow-protected",
               "--reason",
-              "count"
+              "count",
+              "--ticket",
+              "INC0000000"
             ]
           },
           {

@@ -9,8 +9,11 @@ import type { AnalyzerKnowledge } from "./rules/kb.js";
 /** `block` stops the run, `warn` runs and reports, `info` is shown only by `check`/`--verbose`. */
 export type Action = "block" | "warn" | "info";
 
-/** `fix`: the agent rewrites the script. `approve`: only the user can unlock it (see `unlock`). */
-export type Resolve = "fix" | "approve";
+/**
+ * `fix`: the agent rewrites the script. `approve`: only the user can unlock it (see `unlock`).
+ * `none`: nothing unlocks it (a write refused on a protected instance, B-227).
+ */
+export type Resolve = "fix" | "approve" | "none";
 
 /** Target ES level. ES5 everywhere unless a capability probe proved otherwise (R-22). */
 export type EsLevel = "es5" | "es2021";

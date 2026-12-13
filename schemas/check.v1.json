@@ -30,6 +30,32 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "protected": {
+      "const": true,
+      "description": "OD-30 (U16): the instance is protected. check judges the script as everywhere else; it never blocks a read for the missing confirmation, and names the consent instead."
+    },
+    "consent": {
+      "type": "object",
+      "description": "What run needs on this protected instance besides the script: the user's confirmation in chat and, unless the profile waives it, the ticket the user names. Ask for both in one message; never invent a ticket. Absent when a write is refused: nothing unlocks it.",
+      "properties": {
+        "confirmation": {
+          "const": true
+        },
+        "ticket": {
+          "type": "boolean",
+          "description": "true: ask the user for the change or incident; false: the profile waives it (ticketWaiver)"
+        },
+        "ticketWaiver": {
+          "type": "string",
+          "description": "The profile's SN_TICKET_WAIVER, which a person wrote"
+        }
+      },
+      "required": [
+        "confirmation",
+        "ticket"
+      ],
+      "additionalProperties": false
+    },
     "next": {
       "type": "string",
       "description": "One instruction: edit the script, or ask the user and rerun with the named flags."
@@ -102,8 +128,10 @@
               "resolve": {
                 "enum": [
                   "fix",
-                  "approve"
-                ]
+                  "approve",
+                  "none"
+                ],
+                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227)."
               },
               "line": {
                 "type": "integer",

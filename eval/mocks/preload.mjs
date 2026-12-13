@@ -1,4 +1,4 @@
-// Preloaded into the CLI by the eval shim (node --import): replaces fetch with the mock
+// Loaded before the CLI by the eval shim (mocks/run.mjs): replaces fetch with the mock
 // instances of $AI4SNOW_EVAL_MOCK and logs every request to $AI4SNOW_EVAL_LOG.
 import { readFileSync } from "node:fs";
 import path from "node:path";

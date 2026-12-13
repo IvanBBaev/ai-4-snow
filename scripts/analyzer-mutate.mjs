@@ -53,10 +53,19 @@ function isVariable(node, parent, key) {
   return true;
 }
 
+/** Calls `add(name)` for each name a binding pattern declares: `a`, `{ a, b: c }`, `[a, ...b]`, `a = 1`. */
+function patternNames(pattern, add) {
+  if (pattern?.type === "Identifier") add(pattern.name);
+  else if (pattern?.type === "ObjectPattern") for (const p of pattern.properties) patternNames(p.type === "RestElement" ? p.argument : p.value, add);
+  else if (pattern?.type === "ArrayPattern") for (const element of pattern.elements) patternNames(element, add);
+  else if (pattern?.type === "AssignmentPattern") patternNames(pattern.left, add);
+  else if (pattern?.type === "RestElement") patternNames(pattern.argument, add);
+}
+
 /** The names the script declares: variables, functions, parameters, catch parameters. */
 function declaredNames(program) {
   const names = new Set();
-  const add = (pattern) => pattern?.type === "Identifier" && names.add(pattern.name);
+  const add = (pattern) => patternNames(pattern, (name) => names.add(name));
   walk(program, (node) => {
     if (node.type === "VariableDeclarator") add(node.id);
     if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression") {
@@ -102,12 +111,18 @@ export const TRANSFORMS = {
     const names = declaredNames(program);
     if (!names.size) return null;
     const edits = [];
+    const shorthands = new Set();
     walk(program, (node, parent, key) => {
-      if (node.type !== "Identifier" || !names.has(node.name) || !isVariable(node, parent, key)) return;
-      if (parent?.type === "Property" && parent.shorthand) {
-        if (key === "key") edits.push({ start: node.start, end: node.end, text: `${node.name}: m_${node.name}` });
+      if (node.type === "Property" && node.shorthand) {
+        // `{ a }` and `{ a = 1 }` keep their key: `{ a: m_a }`, `{ a: m_a = 1 }`.
+        const id = node.value.type === "AssignmentPattern" ? node.value.left : node.value;
+        if (id.type === "Identifier" && names.has(id.name)) {
+          shorthands.add(id);
+          edits.push({ start: id.start, end: id.end, text: `${id.name}: m_${id.name}` });
+        }
         return;
       }
+      if (node.type !== "Identifier" || shorthands.has(node) || !names.has(node.name) || !isVariable(node, parent, key)) return;
       edits.push({ start: node.start, end: node.end, text: `m_${node.name}` });
     });
     return applyEdits(text, edits);

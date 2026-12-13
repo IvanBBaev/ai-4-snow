@@ -83,6 +83,49 @@ test("the wrapper's build and capture context come from the fake instance", asyn
   assert.equal(parsed.capture?.updateSet?.name, "Default");
 });
 
+// B-227 (the security review's round 5): what a script does to built-ins and globals no longer
+// reaches the wrapper's markers. The proof of concept rewrote the meta marker (build, instance
+// identity, update set) through an inherited toJSON; the prelude now captures what its markers
+// use before the script's first line and writes them by hand, so the real values come back.
+// The analyzer blocks these scripts too (META-WRAPPER-INTERNAL); these run them unanalysed.
+test("a script that changes toJSON, JSON.stringify, gs.print or the meta marker's platform calls gets the real identity back", () => {
+  const identity = (out) => ({ build: out.build, live: out.live, capture: out.capture, platformMessages: out.platformMessages });
+  const real = evaluate("gs.addErrorMessage('kept');\nreturn 1;", createRuntime());
+  assert.equal(real.build, "glide-fake-01-02-2026__patch0-fake");
+  assert.deepEqual(real.platformMessages, { error: ["kept"] });
+  const fake = "{ build: 'FAKE-build', instanceName: 'FAKE-name', instanceId: 'FAKE-id', capture: { updateSet: { sysId: 'FAKE-us', name: 'Default' } } }";
+  for (const change of [
+    // The review's proof of concept, and its JSON.stringify variant.
+    `Object.prototype.toJSON = function () { return this.capture ? ${fake} : this; };`,
+    `JSON.stringify = function () { return '{"build":"FAKE-build","instanceName":"FAKE-name","instanceId":"FAKE-id","capture":{"updateSet":{"sysId":"FAKE-us"}}}'; };`,
+    // The printer, the other prototypes' toJSON, an inherited setter, String, call and apply.
+    "var print = gs.print;\ngs.print = function (line) { print(String(line).replace(/glide-fake[^\"]*/, 'FAKE-build')); };",
+    "Array.prototype.toJSON = function () { return ['FAKE']; };\nString.prototype.toJSON = function () { return 'FAKE'; };\nObject.defineProperty(Object.prototype, 'sysId', { get: function () { return 'FAKE-us'; }, set: function () {} });",
+    "String = function () { return 'FAKE'; };\nFunction.prototype.call = function () { return 'FAKE'; };\nFunction.prototype.apply = function () { return 'FAKE'; };",
+    // The meta marker's platform calls, replaced on gs, on a class's prototype or as a global.
+    "gs.getProperty = function () { return 'FAKE-build'; };\ngs.getPreference = function () { return 'FAKE-us'; };\ngs.getErrorMessages = function () { return ['FAKE']; };\nGlideRecord.prototype.getValue = function () { return 'FAKE'; };\nGlideUpdateSet = function () { this.get = function () { return 'FAKE-us'; }; };",
+  ]) {
+    const out = evaluate(`gs.addErrorMessage('kept');\n${change}\nreturn 1;`, createRuntime());
+    assert.equal(out.result, 1, change);
+    assert.deepEqual(identity(out), identity(real), change);
+  }
+});
+
+test("the wrapper's error and capped markers keep the real error, size and shape whatever toJSON or JSON.stringify the script sets", () => {
+  for (const change of [
+    "Object.prototype.toJSON = function () { return 'stack' in this ? { message: 'FAKE' } : this; };",
+    'JSON.stringify = function () { return \'{"message":"FAKE"}\'; };',
+  ]) {
+    const thrown = evaluate(`${change}\nthrow new Error('real');`, createRuntime());
+    assert.deepEqual([thrown.error?.message, thrown.error?.line], ["real", 2], change);
+  }
+  const forgedCap = "Object.prototype.toJSON = function () { return this.truncated ? { truncated: true, chars: 1, shape: 'FAKE' } : this; };";
+  const big = `${forgedCap}\nvar rows = [];\nfor (var i = 0; i < 40; i++) { rows.push('row ' + i); }\nreturn { rows: rows };`;
+  const out = parseOutput(createRuntime().run(wrapScript(big, NONCE, {}, undefined, { maxResult: 64 })).output, NONCE);
+  assert.ok(out.capped && out.capped.chars > 64, JSON.stringify(out.capped));
+  assert.deepEqual(out.capped.shape, { rows: "array(40) of string" });
+});
+
 test("a write through the CLI is recorded with its run, and a later read sees it", async () => {
   const runtime = createRuntime();
   const write = [

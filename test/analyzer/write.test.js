@@ -132,15 +132,16 @@ test("policy: the tier-W findings block until --write, which unlocks them all", 
   assert.equal(unlocked.decision, "pass");
 });
 
-test("policy: WRITE-NO-ROLLBACK warns, --write does not silence it, and it blocks on a protected instance", () => {
+test("policy: WRITE-NO-ROLLBACK warns and --write does not silence it; a protected instance refuses the write instead", () => {
   const rules = new Map(WRITE_TIER_RULES.map((r) => [r.id, r]));
   const findings = analyze("var gr = new GlideRecord('incident'); gr.insert();");
   const run = decidePrerun({ findings, rules, flags: flags({ write: true, reason: "x" }), context: { protected: false } });
   assert.equal(run.decision, "warn");
   assert.equal(run.findings.find((f) => f.rule === "WRITE-NO-ROLLBACK").action, "warn");
+  // B-227: no write runs on a protected instance, so its rollback (and the flag that records it) is moot.
   const prot = decidePrerun({ findings, rules, flags: flags({ write: true, reason: "x", allowProtected: true }), context: { protected: true } });
-  const rollback = prot.findings.find((f) => f.rule === "WRITE-NO-ROLLBACK");
-  assert.deepEqual([rollback.action, rollback.unlock], ["block", "--rollback"]);
+  assert.deepEqual([prot.decision, prot.writeRefused, prot.refused], ["protected", true, ["WRITE-DML"]]);
+  assert.ok(!prot.findings.some((f) => f.rule === "WRITE-NO-ROLLBACK" || f.unlock));
 });
 
 test("policy: a bulk write's binding meets KB-UNKNOWN-FIELD for WRITE-UNVERIFIED-FILTER", () => {

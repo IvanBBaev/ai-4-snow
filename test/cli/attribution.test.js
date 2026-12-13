@@ -65,6 +65,9 @@ test("--raw gets the trailer as its only addition", async () => {
 test("the trailer is one line without a comment terminator, user name or host", () => {
   assert.equal(sanitiseReason("a\r\nb\u2028c */ d\u0007"), "a b c * / d");
   assert.equal(sanitiseReason("x".repeat(500)).length, 120);
+  // B-227: NFKC first, then no invisible format character; a full-width "*/" is escaped as well.
+  assert.equal(sanitiseReason("C\u200bH\u00adG\ufeff1\u2060\u202e2"), "CHG12");
+  assert.equal(sanitiseReason("ＣＨＧ１ ＊／ x"), "CHG1 * / x");
   const run = { version: "1.2.3", command: "run", id: "r1" };
   assert.equal(attributionTrailer({ ...run, reason: "why\n*/ now" }), "// ai-4-snow 1.2.3 run r1 reason: why * / now");
   assert.equal(attributionTrailer(run), "// ai-4-snow 1.2.3 run r1");

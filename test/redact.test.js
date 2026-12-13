@@ -184,10 +184,13 @@ test("--allow DATA-SECRET-FIELD shows secrets for that run only; history and pro
   const again = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: answers() });
   assert.equal(again.json.result.password, REDACTED);
 
-  const prod = await runCli(["run", script, "-i", "prod", "--allow", "DATA-SECRET-FIELD", "--allow-protected", "--reason", "user confirmed"], {
-    env,
-    fetchImpl: answers(),
-  });
+  const prod = await runCli(
+    ["run", script, "-i", "prod", "--allow", "DATA-SECRET-FIELD", "--allow-protected", "--reason", "user confirmed", "--ticket", "CHG1"],
+    {
+      env,
+      fetchImpl: answers(),
+    },
+  );
   assert.equal(prod.exit, 0);
   assert.equal(prod.json.result.password, REDACTED);
   assert.ok(!prod.stdout.includes(PASSWORD));

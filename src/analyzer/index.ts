@@ -58,7 +58,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             ],
             { source },
           ).findings
-        : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source)],
+        : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw })],
     };
   });
   return { analysis, comments, source };

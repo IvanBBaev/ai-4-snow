@@ -14,7 +14,7 @@ const HINT = "if the change is intended, run `npm run golden:update` and review 
 
 test("the golden set matches the generated scripts: none missing, none stale", () => {
   const files = goldenFiles();
-  assert.ok("wrapper-v2.js" in files && "instance.js" in files);
+  assert.ok("wrapper-v2.js" in files && "wrapper-v2-read-only.js" in files && "instance.js" in files);
   assert.deepEqual(readdirSync(dir).filter(isGolden).sort(), Object.keys(files).sort(), HINT);
 });
 
@@ -30,7 +30,7 @@ test("every golden script carries the attribution trailer right after its last l
   for (const name of readdirSync(dir).filter(isGolden)) {
     const lines = readFileSync(path.join(dir, name), "utf8").split("\n");
     // A discovery script ends with it; the wrapper's epilogue closes the run's script after it.
-    const trailer = name === "wrapper-v2.js" ? lines.at(-3) : lines.at(-2);
+    const trailer = name.startsWith("wrapper-") ? lines.at(-3) : lines.at(-2);
     assert.match(trailer, /^\/\/ ai-4-snow <version> (run <id>|discover <id> (info|[a-z_]+ p[12]))$/, name);
     assert.equal(lines.filter((line) => line.includes("ai-4-snow")).length, 1, name);
   }
@@ -110,4 +110,22 @@ test("every posted aggregate on a field is on a record that calls setGroup(false
     }
   }
   for (const name of ["instance", "page-fields", "page-fields-since", "page-tables"]) assert.ok(checked.has(name), `${name} reads no aggregate on a field`);
+});
+
+// B-227: a protected instance is read-only, so its wrapper carries no write path of its own: A4S
+// has no mustInsert or mustUpdate, and the prelude calls no insert() or update(). Everything else
+// is the wrapper every other instance gets.
+test("the wrapper of a protected instance has no A4S write helpers and nothing else changed", () => {
+  const full = readFileSync(path.join(dir, "wrapper-v2.js"), "utf8");
+  const readOnly = readFileSync(path.join(dir, "wrapper-v2-read-only.js"), "utf8");
+  for (const name of ["mustInsert", "mustUpdate", ".insert(", ".update(", "function failed("]) {
+    assert.ok(full.includes(name), `the full wrapper has ${name}`);
+    assert.ok(!readOnly.includes(name), `the read-only wrapper has no ${name}`);
+  }
+  const api = (text) => /api: \{([^}]*)\}/.exec(text)?.[1];
+  assert.equal(api(readOnly), " version: 2, params: P.params, table: table, count: count, assertSchema: assertSchema ");
+  const helpers = /function tableOf\(gr\) \{[\s\S]*?function mustUpdate\(gr\) \{[^\n]*?return str\(id\); \} /.exec(full)?.[0];
+  assert.ok(helpers, "the full wrapper's write helpers are one block");
+  assert.equal(full.replace(helpers, "").replace("mustInsert: mustInsert, mustUpdate: mustUpdate, ", ""), readOnly);
+  assert.doesNotThrow(() => parseEs5(readOnly));
 });

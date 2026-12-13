@@ -18,7 +18,8 @@
 // built-ins (`Object.create`, `JSON.parse`) have no effects.
 
 import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
-import type { RuleDef } from "./policy/prerun.js";
+import type { PolicyFinding, RuleDef } from "./policy/prerun.js";
+import { printPathFinding, printPathMember, SCOPE_MEMBERS, scopeMemberFinding, WRAPPER_INTERNALS, wrapperInternalFinding } from "./rules/correctness.js";
 import type { Source } from "./source.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
 
@@ -207,7 +208,7 @@ interface Hit {
 }
 
 /** The safety findings of an unparseable script, in source order. */
-export function fallbackFindings(source: Source): Finding[] {
+export function fallbackFindings(source: Source, options: { raw?: boolean } = {}): Finding[] {
   const { text: m, strings } = maskSource(source.text);
   const stringAt = new Map(strings.map((s) => [s.start, s]));
   const skip = (k: number): number => {
@@ -310,6 +311,86 @@ export function fallbackFindings(source: Source): Finding[] {
     return (word === "call" || word === "apply") && m[skip(w + word.length)] === "(" ? {} : undefined;
   }
 
+  // The wrapper's internals, named anywhere outside comments and literals, and the Rhino members
+  // that reach them (`.__parent__`, `.__proto__`, a read of `.caller`) (B-227): a certain block.
+  const internals: PolicyFinding[] = [];
+  const internal = (offset: number, finding: (position: { line: number; column: number }, snippet: string) => PolicyFinding): void => {
+    const { line, column } = source.positionAt(offset);
+    if (!internals.some((f) => f.line === line)) internals.push(finding({ line, column }, source.snippet(line, column)));
+  };
+  const assigned = (end: number): boolean => m[skip(end)] === "=" && m[skip(end) + 1] !== "=";
+
+  /** A receiver as printPathMember reads it: `this` for the global object, `this.JSON` as `JSON`. */
+  const ownerName = (receiver: string | undefined): string | undefined =>
+    receiver === "this" || receiver === "globalThis" || receiver === "global" ? "this" : receiver?.replace(/^(?:this|globalThis|global)\./, "");
+
+  /** The dotted name that starts at offset `k` (`Object.prototype` in `(Object.prototype, …`) and the offset after it. */
+  function chainAt(k: number): { name: string; end: number } | undefined {
+    const names: string[] = [];
+    let at = skip(k);
+    for (;;) {
+      const word = wordAt(at);
+      if (word === undefined || /^\d/.test(word)) return undefined;
+      names.push(decodeEscapes(word));
+      const next = skip(at + word.length);
+      if (m[next] !== "." || m[next + 1] === ".") return { name: names.join("."), end: next };
+      at = skip(next + 1);
+    }
+  }
+
+  /** The offset of the bracket that closes the one at `open` (the end of the text when none does). */
+  function closing(open: number): number {
+    let depth = 0;
+    for (let k = open; k < m.length; k++) {
+      if ("([{".includes(m[k]!)) depth++;
+      else if (")]}".includes(m[k]!) && --depth === 0) return k;
+    }
+    return m.length;
+  }
+
+  /**
+   * A change of the wrapper's print path (B-227), named by the word at `start`: `JSON = …`,
+   * `JSON.stringify = …`, `Object.prototype.toJSON = …`, `gs.print = …`, `x.__defineGetter__('toJSON', …)`,
+   * `Object.defineProperty(JSON, 'stringify', …)`, `Object.defineProperties` or `Object.assign` that
+   * names one (any word or literal of the call, fail closed).
+   */
+  function printPathWrite(start: number, end: number, name: string, isMember: boolean, before: number): void {
+    const found = (what: string | undefined, through?: string): void => {
+      if (what) internal(start, (at, snippet) => printPathFinding(what, at, snippet, through));
+    };
+    if (!isMember) {
+      if (name === "JSON" && assigned(end)) found("JSON");
+      return;
+    }
+    const owner = ownerName(receiverBefore(m[before - 1] === "?" ? before - 1 : before));
+    if (owner === undefined) return;
+    if (assigned(end)) return found(printPathMember(owner, name));
+    const paren = skip(end);
+    if (m[paren] !== "(") return;
+    if (name === "__defineGetter__" || name === "__defineSetter__") {
+      const literal = stringAt.get(skip(paren + 1));
+      return found(literal && printPathMember(owner, literal.value), name);
+    }
+    const fn = `${owner}.${name}`;
+    const target = chainAt(paren + 1);
+    const targetOwner = ownerName(target?.name);
+    if (!target || targetOwner === undefined) return;
+    if (fn === "Object.defineProperty" || fn === "Reflect.defineProperty") {
+      const comma = skip(target.end);
+      const literal = m[comma] === "," ? stringAt.get(skip(comma + 1)) : undefined;
+      return found(literal && printPathMember(targetOwner, literal.value), fn);
+    }
+    if (fn !== "Object.defineProperties" && fn !== "Object.assign") return;
+    const close = closing(paren);
+    const names = [
+      ...[...m.slice(target.end, close).matchAll(WORD)].map((w) => decodeEscapes(w[0])),
+      ...strings.filter((lit) => lit.start > target.end && lit.start < close).map((lit) => lit.value),
+    ];
+    found(
+      names.map((n) => printPathMember(targetOwner, n)).find((w) => w !== undefined),
+      fn,
+    );
+  }
   for (const match of m.matchAll(WORD)) {
     const start = match.index;
     const raw = match[0];
@@ -317,6 +398,11 @@ export function fallbackFindings(source: Source): Finding[] {
     const name = decodeEscapes(raw);
     const before = back(start - 1);
     const isMember = m[before] === "." && m[before - 1] !== ".";
+    if (!isMember && !options.raw && WRAPPER_INTERNALS.includes(name)) internal(start, (at, snippet) => wrapperInternalFinding(name, at, snippet));
+    if (!options.raw && SCOPE_MEMBERS.has(name) && (name !== "caller" || (isMember && !assigned(start + raw.length)))) {
+      internal(start, (at, snippet) => scopeMemberFinding(name, at, snippet));
+    }
+    if (!options.raw) printPathWrite(start, start + raw.length, name, isMember, before);
     if (isMember) {
       const call = callAfter(start + raw.length);
       if (!call) continue;
@@ -340,30 +426,37 @@ export function fallbackFindings(source: Source): Finding[] {
     }
   }
 
-  // Computed calls with a literal name: `gr['deleteRecord']()`.
+  // Computed calls with a literal name: `gr['deleteRecord']()`; a scope member by a literal name.
   for (const s of strings) {
     const open = back(s.start - 1);
     const close = skip(s.end);
     if (m[open] !== "[" || m[close] !== "]" || !/^[\w$]+$/.test(s.value)) continue;
+    if (!options.raw && SCOPE_MEMBERS.has(s.value)) internal(s.start, (at, snippet) => scopeMemberFinding(s.value, at, snippet));
+    const owner = options.raw || !assigned(close + 1) ? undefined : ownerName(receiverBefore(open));
+    const what = owner === undefined ? undefined : printPathMember(owner, s.value);
+    if (what) internal(s.start, (at, snippet) => printPathFinding(what, at, snippet));
     const call = callAfter(close + 1);
     if (call) methodCall(s.start, s.value, receiverBefore(open), call.paren);
   }
 
-  return [...hits.values()]
-    .sort((a, b) => a.offset - b.offset)
-    .map((h): Finding => {
-      const { line, column } = source.positionAt(h.offset);
-      return {
-        rule: h.rule,
-        action: "block",
-        resolve: "approve",
-        line,
-        column,
-        snippet: source.snippet(line, column),
-        message: `${h.what}: ${h.effects.join("; or ")}. The script does not parse, so a text scan found this; ` + "fix the syntax for an exact check.",
-        confidence: "medium",
-      };
-    });
+  return [
+    ...internals.sort((a, b) => a.line - b.line || a.column - b.column),
+    ...[...hits.values()]
+      .sort((a, b) => a.offset - b.offset)
+      .map((h): Finding => {
+        const { line, column } = source.positionAt(h.offset);
+        return {
+          rule: h.rule,
+          action: "block",
+          resolve: "approve",
+          line,
+          column,
+          snippet: source.snippet(line, column),
+          message: `${h.what}: ${h.effects.join("; or ")}. The script does not parse, so a text scan found this; ` + "fix the syntax for an exact check.",
+          confidence: "medium",
+        };
+      }),
+  ];
 }
 
 // ---------------------------------------------------------------------------------------
@@ -396,7 +489,7 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
   } catch (error) {
     let findings: Finding[] = [];
     try {
-      findings = fallbackFindings(source);
+      findings = fallbackFindings(source, { raw: options.raw });
     } catch {
       // The internal finding alone still blocks.
     }

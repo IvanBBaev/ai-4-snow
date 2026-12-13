@@ -3,14 +3,14 @@
 //
 // Secrets read by a script would leave the instance in the result or the logs, so a read is
 // tier X: only the user unlocks it, with `--allow <RULE>`, and on a protected instance it is
-// refused (R-23). `--allow DATA-SECRET-FIELD` also turns off the CLI's secret redaction for
+// refused (R-23, OD-11). `--allow DATA-SECRET-FIELD` also turns off the CLI's secret redaction for
 // that run (src/redact.ts). DATA-SECRET-* findings are never lowered by a suppression comment.
 //
 // Without knowledge a secret field is recognised by its name (secret-patterns.json
 // fieldNames, confidence medium) or by `getDecryptedValue()`, which only works on an
 // encrypted (password2) field. The dictionary-type check (`password`, `password2`) waits for
 // the knowledge-backed rules (B-315). DATA-RETURN-RECORD, DATA-PII-BULK and DATA-BULK-EXPORT
-// are not implemented yet (PII is B-227).
+// are not implemented yet (PII is B-231).
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../../vendor/acorn/acorn.mjs";
 import { isCredentialTable, isSecretFieldName, stripGlobal } from "../api.js";
@@ -51,7 +51,8 @@ const FIELD_READ_METHODS: ReadonlySet<string> = new Set(["getValue", "getDisplay
 const GLIDE_QUERY_SELECT: ReadonlySet<string> = new Set(["select", "selectOne"]);
 
 const SECRET_FIX = "To test whether the field is set, use .nil() instead of reading its value.";
-const REDACTION_NOTE = "If the user approves with --allow DATA-SECRET-FIELD, the run's output is not redacted either.";
+/** The last sentence of a DATA-SECRET-* message; dropped on a protected instance, where no flag unlocks the rule (B-227). */
+export const REDACTION_NOTE = "If the user approves with --allow DATA-SECRET-FIELD, the run's output is not redacted either.";
 
 const unwrap = (node: AnyNode): AnyNode => (node.type === "ChainExpression" || node.type === "ParenthesizedExpression" ? unwrap(node.expression) : node);
 

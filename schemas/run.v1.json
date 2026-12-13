@@ -23,7 +23,8 @@
         "script",
         "extract",
         "unknown",
-        "interrupted"
+        "interrupted",
+        "io"
       ]
     },
     "reason": {
@@ -48,6 +49,22 @@
     },
     "cause": {
       "$ref": "#/$defs/cause"
+    },
+    "io": {
+      "type": "object",
+      "description": "B-227: with failure io, the history line that a protected instance needs before anything is sent could not be written, so nothing was sent (exit 2). code: the errno (absent when the error had none); path: the history file, relative to the data folder.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
     },
     "hint": {
       "type": "string"
@@ -357,6 +374,7 @@
     },
     "target": {
       "type": "object",
+      "description": "Where the script runs (run --dry-run). A run on a protected instance whose ticket the profile waives (SN_TICKET_WAIVER) carries it too, with ticketWaiver (B-227).",
       "properties": {
         "host": {
           "type": "string"
@@ -372,6 +390,10 @@
         },
         "rollback": {
           "type": "boolean"
+        },
+        "ticketWaiver": {
+          "type": "string",
+          "description": "B-227: the profile's SN_TICKET_WAIVER (who waived the ticket, and why), when a run on a protected instance used it instead of --ticket; the trailer then reads ticket: waived."
         }
       },
       "required": [
@@ -542,6 +564,23 @@
           "next"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "failure": {
+            "const": "io"
+          }
+        },
+        "required": [
+          "failure"
+        ]
+      },
+      "then": {
+        "required": [
+          "io"
+        ]
+      }
     }
   ],
   "$defs": {
@@ -647,8 +686,10 @@
               "resolve": {
                 "enum": [
                   "fix",
-                  "approve"
-                ]
+                  "approve",
+                  "none"
+                ],
+                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227)."
               },
               "line": {
                 "type": "integer",

@@ -32,7 +32,7 @@ import {
   type EffectMatch,
   type TableEntry,
 } from "../api.js";
-import { staticPropertyName } from "../ast.js";
+import { staticPropertyName, valueFlow } from "../ast.js";
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
@@ -240,57 +240,9 @@ function isDirectCallee(node: AnyNode, ctx: WalkContext): boolean {
   return (parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node;
 }
 
-/**
- * Where the value of `node` flows: `stored` (a variable, property, array, return value),
- * `function` (called indirectly, passed as an argument, or the object of `.call`/`.apply`/
- * `.bind`), or undefined when it is only tested, compared or read.
- */
+/** Where the value of `node` flows (ast.ts `valueFlow`), from the walk's ancestors. */
 function flowOf(node: AnyNode, ctx: WalkContext): "stored" | "function" | undefined {
-  const ancestors = ctx.ancestors;
-  let child: AnyNode = node;
-  for (let i = ancestors.length - 1; i >= 0; i--) {
-    const p = ancestors[i]!;
-    switch (p.type) {
-      case "LogicalExpression":
-      case "ChainExpression":
-      case "ParenthesizedExpression":
-        child = p;
-        continue;
-      case "ConditionalExpression":
-        if (p.test === child) return undefined;
-        child = p;
-        continue;
-      case "SequenceExpression":
-        if (p.expressions[p.expressions.length - 1] !== child) return undefined;
-        child = p;
-        continue;
-      case "CallExpression":
-      case "NewExpression":
-        if (p.callee === child) return child === node ? undefined : "function";
-        return "function";
-      case "MemberExpression": {
-        if (p.object !== child) return undefined;
-        const name = staticPropertyName(p);
-        return name !== undefined && FUNCTION_METHODS.has(name) ? "function" : undefined;
-      }
-      case "VariableDeclarator":
-        return p.init === child ? "stored" : undefined;
-      case "AssignmentExpression":
-      case "AssignmentPattern":
-        return p.right === child ? "stored" : undefined;
-      case "Property":
-        return p.value === child ? "stored" : undefined;
-      case "ArrayExpression":
-      case "ReturnStatement":
-      case "ArrowFunctionExpression":
-      case "SpreadElement":
-      case "YieldExpression":
-        return "stored";
-      default:
-        return undefined;
-    }
-  }
-  return undefined;
+  return valueFlow(node, ctx.ancestors);
 }
 
 /** The variable a stored value is written to (`var f = …`, `f = …`), if any. */

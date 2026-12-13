@@ -101,7 +101,7 @@ test("history keeps the result's shape, size and an HMAC under a key per profile
     runCli(["run", script, "-i", name, ...extra], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(value))).fetchImpl });
   await run("dev");
   await run("dev");
-  await run("prod", ["--allow-protected", "--reason", "user confirmed"]);
+  await run("prod", ["--allow-protected", "--reason", "user confirmed", "--ticket", "CHG1"]);
   const resultJson = JSON.stringify(value);
   const keyFile = path.join(configHome(env), HISTORY_KEY_FILE);
   const secret = Buffer.from(readFileSync(keyFile, "utf8").trim(), "hex");
@@ -146,7 +146,7 @@ test("no key name reaches the history, on protected and unprotected profiles: no
   ];
   for (const [name, extra] of [
     ["dev", []],
-    ["prod", ["--allow-protected", "--reason", "user confirmed"]],
+    ["prod", ["--allow-protected", "--reason", "user confirmed", "--ticket", "CHG1"]],
   ]) {
     for (const [script, value] of cases) {
       const run = await runCli(["run", path.join(dir, `${script}.js`), "-i", name, ...extra], {

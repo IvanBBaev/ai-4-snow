@@ -36,7 +36,9 @@
         "prod",
         "--allow-protected",
         "--reason",
-        "count needed"
+        "count needed",
+        "--ticket",
+        "INC0000000"
       ]
     }
   ],

@@ -132,11 +132,11 @@ test("policy: --force never unlocks tier X", () => {
   assert.deepEqual(result.forced, []);
 });
 
-test("policy: tier X on a protected instance is refused even with --allow and --force (R-23)", () => {
+test("policy: tier X (and W) on a protected instance is refused even with --allow and --force (R-23, OD-11)", () => {
   const findings = analyze("var r = new GlideRecord('sys_user_has_role'); r.insert();");
   const result = decide(findings, { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SECURITY-TABLE"] }, { protected: true });
   assert.equal(result.decision, "protected");
-  assert.deepEqual(result.refused, ["WRITE-SECURITY-TABLE"]);
+  assert.deepEqual(result.refused, ["WRITE-DML", "WRITE-SECURITY-TABLE"]);
   assert.equal(result.findings.find((f) => f.rule === "WRITE-SECURITY-TABLE").unlock, undefined);
 });
 

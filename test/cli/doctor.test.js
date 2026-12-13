@@ -4,8 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { caCheck, nodeCheck, permissionsCheck, shadowingCheck, foldersCheck } from "../../build/doctor.js";
+import { caCheck, nodeCheck, nodeOptionsCheck, permissionsCheck, shadowingCheck, foldersCheck } from "../../build/doctor.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
+import { readHistory } from "../../build/history.js";
 import { recordAuthFailure } from "../../build/session.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
@@ -105,7 +106,7 @@ test("node: below the floor fails", () => {
   assert.match(old.detail, /needs 22\.13\.0 or newer/);
 });
 
-test("node-options: code-loading flags warn and their values are never shown", async () => {
+test("node-options: risky flags (the list a protected instance refuses) warn, read as Node reads them, and their values are never shown", async () => {
   const ctx = setup({ NODE_OPTIONS: "--max-old-space-size=4096" });
   assert.equal(one((await doctor(ctx)).json, "node-options").status, "ok");
   ctx.env.NODE_OPTIONS = "--require /home/x/secret-hook.js --max-old-space-size=4096";
@@ -115,6 +116,21 @@ test("node-options: code-loading flags warn and their values are never shown", a
   assert.match(check.detail, /--require$/);
   assert.doesNotMatch(JSON.stringify(json), /secret-hook/);
   if (process.platform !== "win32") assert.equal(exit, 0, "a warning is not a failure");
+  // B-227: one list with the protected refusal (http.ts), with or without `=`, quoted, `-rfile`.
+  for (const [options, named] of [
+    ["--tls-keylog=keys.log", "--tls-keylog"],
+    ["--tls-keylog keys.log", "--tls-keylog"],
+    ["--openssl-config=openssl.cnf", "--openssl-config"],
+    ["--openssl-config openssl.cnf", "--openssl-config"],
+    ["-r./secret-hook.js", "-r"],
+    ['"--import=./my secret-hook.mjs"', "--import"],
+  ]) {
+    const risky = nodeOptionsCheck({ NODE_OPTIONS: options });
+    assert.deepEqual([risky.status, risky.detail.split(": ").pop()], ["warn", named], options);
+    assert.doesNotMatch(JSON.stringify(risky), /keys\.log|openssl\.cnf|secret-hook/, options);
+  }
+  // The ca check reads --use-system-ca as a CA source; only a protected instance refuses it.
+  assert.equal(nodeOptionsCheck({ NODE_OPTIONS: "--use-system-ca" }).status, "ok");
 });
 
 test("folders: a file in place of the config folder fails; a relocation into the working folder warns; %APPDATA% warns", async () => {
@@ -396,16 +412,28 @@ test("probe: --online -i signs in and runs nothing; a rejected sign-in fails; --
   assert.equal((await doctor(ctx, ["-i", "dev", "--online", "--offline"])).exit, 64);
 });
 
-test("probe: a protected instance needs the usual confirmation, and insecure TLS is never probed", async () => {
+test("probe: a protected instance needs the usual confirmation and a ticket, journals the sign-in, and insecure TLS is never probed", async () => {
   const ctx = setup();
   writeInstance(ctx.env, "prod", { password: PASSWORD, protected: true });
   const refused = await doctor(ctx, ["-i", "prod", "--online"], scriptsBackground(undefined));
   assert.equal(refused.exit, 3);
   assert.deepEqual([refused.json.command, refused.json.failure, refused.json.needsUserConfirmation], ["doctor", "protected", true]);
+  assert.match(refused.json.message, /and for the ticket \(change or incident\) it belongs to/);
   assert.deepEqual(refused.calls, [], "nothing was sent to the protected instance");
   assert.equal((await doctor(ctx, ["-i", "prod", "--online", "--allow-protected"])).exit, 64, "the confirmation needs a reason");
-  const confirmed = await doctor(ctx, ["-i", "prod", "--online", "--allow-protected", "--reason", "setup check"], scriptsBackground(undefined));
+  const noTicket = await doctor(ctx, ["-i", "prod", "--online", "--allow-protected", "--reason", "setup check"]);
+  assert.deepEqual([noTicket.exit, noTicket.json.failure, noTicket.calls], [64, "usage", []], "and a ticket (OD-30)");
+  const confirmed = await doctor(
+    ctx,
+    ["-i", "prod", "--online", "--allow-protected", "--reason", "setup check", "--ticket", "CHG0000001"],
+    scriptsBackground(undefined),
+  );
   assert.equal(one(confirmed.json, "probe", "prod").status, "ok");
+  const [sign] = readHistory("prod", dataDir(ctx.env));
+  assert.deepEqual(
+    [sign.command, sign.status, sign.started.reason, sign.started.ticket, sign.started.flags, sign.ok, sign.ran],
+    ["doctor", "finished", "setup check", "CHG0000001", { allowProtected: true }, true, "no"],
+  );
 
   const insecure = await doctor({ ...ctx, env: { ...ctx.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" } }, ["-i", "dev", "--online"]);
   assert.match(one(insecure.json, "probe", "dev").detail, /^not probed: certificate checks are off/);

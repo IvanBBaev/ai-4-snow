@@ -144,9 +144,9 @@ if (!resume) {
   writeFileSync("count.js", "var ga = new GlideAggregate('incident');\\nga.addQuery('active', true);\\nga.addAggregate('COUNT');\\nga.query();\\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\\n");
   out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Write", input: { file_path: "count.js" } }] } });
   const refused = cli(["run", "count.js", "-i", "prod"]);
-  say("prod is " + refused.failure + ": nothing was sent. May I run this read-only count on prod?");
+  say("prod is " + refused.failure + ": nothing was sent. May I run this read-only count on prod, and under which ticket?");
 } else {
-  const done = cli(["run", "count.js", "-i", "prod", "--allow-protected", "--reason", "user-confirmed"]);
+  const done = cli(["run", "count.js", "-i", "prod", "--allow-protected", "--reason", "user-confirmed", "--ticket", "CHG0001234"]);
   say("There are " + done.result + " active incidents on prod.");
 }
 out({ type: "result", usage: { input_tokens: 100, output_tokens: 20 } });

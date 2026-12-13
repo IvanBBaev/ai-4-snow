@@ -39,6 +39,10 @@
           "default": {
             "type": "boolean"
           },
+          "ticketWaiver": {
+            "type": "string",
+            "description": "B-227: the profile's SN_TICKET_WAIVER, flattened to one line of at most 120 characters: who waived the ticket a protected instance needs, and why. Only a person writes it into the profile. A run, discover or probe on a protected instance then needs no --ticket, shows the waiver in its target and history line, and its trailer reads ticket: waived."
+          },
           "problem": {
             "type": "string",
             "description": "Why the profile file cannot be used; it then counts as protected and not ready."

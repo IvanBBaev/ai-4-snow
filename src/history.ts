@@ -37,7 +37,7 @@ import { acquireLock, LockBusyError, retryFs, type Lock } from "./lock.js";
 
 export const HISTORY_VERSION = 2;
 
-export type HistoryCommand = "run" | "discover" | "probe";
+export type HistoryCommand = "run" | "discover" | "probe" | "doctor";
 
 export interface StartedEntry {
   v: 2;
@@ -53,6 +53,8 @@ export interface StartedEntry {
   /** Filled by B-215 (`--reason`, `--ticket`). */
   reason: string | null;
   ticket: string | null;
+  /** B-227: the profile's SN_TICKET_WAIVER, when it stood in for the ticket on a protected instance. */
+  ticketWaiver?: string;
   scriptSha256?: string;
   script?: string;
 }

@@ -6,10 +6,11 @@
 //
 // The reason is mandatory. Tier W/X rules, DATA-SECRET-* and ES-SYNTAX are never lowered by a
 // comment: the agent writes the file and the user sees only the command line, so consent is a
-// flag, never a comment.
+// flag, never a comment. On a protected instance no message names a flag: none unlocks anything
+// there (OD-11, B-227).
 
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
-import { HEAVY_RULE, type AppliedSuppression, type RuleCatalog, type RuleDef, type Suppression } from "./policy/prerun.js";
+import { HEAVY_RULE, isSuppressible, type AppliedSuppression, type RuleCatalog, type RuleDef, type Suppression } from "./policy/prerun.js";
 import type { Source } from "./source.js";
 import type { Finding } from "./types.js";
 
@@ -37,13 +38,8 @@ export interface ParsedSuppressions {
   findings: Finding[];
 }
 
-/** Whether an inline comment may lower this rule (§7.2). */
-export function commentSuppressible(def: RuleDef | undefined): boolean {
-  if (!def || !def.suppressible || def.tier !== "R") return false;
-  return def.id !== "ES-SYNTAX" && !def.id.startsWith("DATA-SECRET-");
-}
-
-export function parseSuppressions(comments: readonly Comment[], source: Source, rules: RuleCatalog): ParsedSuppressions {
+export function parseSuppressions(comments: readonly Comment[], source: Source, rules: RuleCatalog, context: { protected?: boolean } = {}): ParsedSuppressions {
+  const isProtected = Boolean(context.protected);
   const suppressions: Directive[] = [];
   const findings: Finding[] = [];
   for (const comment of comments) {
@@ -98,8 +94,8 @@ export function parseSuppressions(comments: readonly Comment[], source: Source, 
         meta("META-SUPPRESS-UNKNOWN", "warn", `${rule} is not a rule ID; the suppression does nothing.`);
         continue;
       }
-      if (!commentSuppressible(def)) {
-        const flag = def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : rule === HEAVY_RULE ? "--allow-heavy" : "";
+      if (!isSuppressible(def, { protected: isProtected })) {
+        const flag = isProtected ? "" : def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : rule === HEAVY_RULE ? "--allow-heavy" : "";
         meta(
           "META-SUPPRESS-IGNORED",
           "warn",

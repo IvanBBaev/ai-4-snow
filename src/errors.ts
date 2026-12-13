@@ -61,12 +61,22 @@ export class ConfigError extends CliError {
 }
 
 /**
- * A protected instance refused the command before any request (exit 3). The message
- * steers the agent to the user and never names the bypass flag.
+ * A protected instance refused the command before any request (exit 3). The message steers the
+ * agent to the user and never names the bypass flag. With `refusal`, the instance is read-only
+ * and the command would write (OD-11, B-227): no confirmation helps (`needsUserConfirmation:
+ * false`), and `next` says that no flag unlocks it.
  */
 export class ProtectedError extends CliError {
-  constructor(instance: string, message: string) {
-    super(message, EXIT.notSent, "protected", undefined, { instance, needsUserConfirmation: true });
+  constructor(instance: string, message: string, refusal?: { next: string; analysis?: Record<string, unknown> }) {
+    super(
+      message,
+      EXIT.notSent,
+      "protected",
+      undefined,
+      refusal
+        ? { instance, needsUserConfirmation: false, ran: "no", next: refusal.next, ...(refusal.analysis ? { analysis: refusal.analysis } : {}) }
+        : { instance, needsUserConfirmation: true },
+    );
   }
 }
 
@@ -104,7 +114,7 @@ export interface ErrorEnvelope {
   message: string;
   hint?: string;
   instance?: string;
-  needsUserConfirmation?: true;
+  needsUserConfirmation?: boolean;
   ran?: "no";
   next?: string;
   stopRetrying?: true;

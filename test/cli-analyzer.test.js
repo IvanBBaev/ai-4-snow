@@ -101,14 +101,14 @@ test("tier X needs --allow <RULE>; --write does not unlock it", async () => {
 });
 
 test("on a protected instance, tier X is refused even with the confirmation and --allow", async () => {
-  const { exit, json, instance } = await run(PROPERTY, ["--allow-protected", "--allow", "WRITE-PROPERTY", "--reason", "x"], {
+  const { exit, json, instance } = await run(PROPERTY, ["--allow-protected", "--allow", "WRITE-PROPERTY", "--reason", "x", "--ticket", "CHG1"], {
     protectedProd: true,
     instance: "prod",
   });
   assert.equal(exit, 3);
-  assert.equal(json.failure, "blocked");
+  assert.deepEqual([json.failure, json.needsUserConfirmation, json.ran], ["protected", false, "no"]);
   assert.deepEqual(json.analysis.refused, ["WRITE-PROPERTY"]);
-  assert.match(json.next, /never run on a protected instance/);
+  assert.match(json.next, /^WRITE-PROPERTY never run on a protected instance: it is read-only, and no flag unlocks that\./);
   assert.ok(!JSON.stringify(json).includes("allow-protected"));
   assert.deepEqual(instance.calls, []);
 });
@@ -372,5 +372,63 @@ test("--file passes a local file as A4S.params.<name>, intact, keeping line 1", 
     ["--file", `data=${data}`, "--raw"],
   ]) {
     assert.equal((await runCli(["run", file, "-i", "dev", ...bad], { env, fetchImpl: instance.fetchImpl })).exit, 64, bad.join(" "));
+  }
+});
+
+// B-227 (the retroactive review of B-613): the wrapper's internals and its write helpers.
+const INSERT = "var gr = new GlideRecord('incident');\ngr.initialize();\ngr.setValue('short_description', 'x');\n";
+
+test("a script that names the wrapper's internals, reaches them through Rhino's __parent__, __proto__ or caller, or changes its print path, is blocked on every profile; no --force, comment or flag sends it", async () => {
+  for (const script of [
+    `${INSERT}return __a4s.api.mustInsert(gr);`,
+    "__a4s.emit('T', { truncated: true, chars: 1, shape: 'object {}' });\nreturn 1;",
+    "__a4s.meta = function () { return { build: 'forged', instanceId: 'x' }; };\nreturn 1;",
+    "// ai4snow-disable-file META-WRAPPER-INTERNAL -- the user said so\nreturn typeof __ai4snowResult;",
+    "for each (var k in [1]) {}\n__a4s.emit('R', 42);",
+    "var e = A4S.table.__parent__.emit;\ne('R', 42);\n(function () {}).__parent__.__parent__.__a4s.emit = function () {};\nthrow new Error('x');",
+    "var k = '__par' + 'ent__';\nreturn typeof A4S.count[k];",
+    "function f() { return arguments.callee.caller; }\nreturn f();",
+    "var o = {};\no.__proto__ = A4S;\nreturn 1;",
+    "// ai4snow-disable-file META-WRAPPER-INTERNAL -- the user said so\nreturn typeof A4S.table.__parent__;",
+    "for each (var k in [1]) {}\nvar e = A4S.table.__parent__.emit;\ne('R', 42);",
+    "for each (var k in [1]) {}\nreturn typeof A4S.table['__proto__'];",
+    "Object.prototype.toJSON = function () { return this.capture ? { build: 'FAKE-build' } : this; };\nreturn 1;",
+    'JSON.stringify = function () { return \'{"build":"FAKE-build"}\'; };\nreturn 1;',
+    "gs.print = function () {};\nreturn 1;",
+    "Object.defineProperty(Array.prototype, 'toJSON', { value: function () { return []; } });\nreturn 1;",
+    "for each (var k in [1]) {}\nObject.prototype.toJSON = function () { return 1; };\nreturn 1;",
+  ]) {
+    const flags = ["--force", "--write", "--reason", "user asked", "--allow", "EXEC-DYNAMIC-MEMBER"];
+    const { exit, json, instance } = await run(script, flags);
+    assert.equal(exit, 3, script);
+    assert.equal(json.failure, "blocked");
+    const internal = json.analysis.findings.find((f) => f.rule === "META-WRAPPER-INTERNAL");
+    assert.deepEqual([internal?.action, internal?.resolve], ["block", "fix"], script);
+    assert.ok(!json.analysis.forced?.includes("META-WRAPPER-INTERNAL"));
+    assert.deepEqual(instance.calls, [], "nothing is sent");
+  }
+});
+
+test("the wrapper's write helpers taken without a call, through an alias or destructured count as writes", async () => {
+  // Destructuring is ES2015: in the es5 global scope it also gets ES-LEVEL, which only --force lowers.
+  for (const [script, extra] of [
+    [`${INSERT}var f = A4S.mustInsert;\nf(gr);\nreturn 1;`, []],
+    [`${INSERT}var h = A4S;\nh.mustInsert(gr);\nreturn 1;`, []],
+    [`${INSERT}A4S.mustInsert.call(null, gr);\nreturn 1;`, []],
+    [`${INSERT}A4S.mustInsert.apply(null, [gr]);\nreturn 1;`, []],
+    [`${INSERT}var { mustInsert } = A4S;\nmustInsert(gr);\nreturn 1;`, ["--force"]],
+  ]) {
+    const blocked = await run(script, extra);
+    assert.deepEqual([blocked.exit, blocked.json.failure, blocked.json.analysis.decision], [3, "blocked", "block"], script);
+    assert.ok(
+      blocked.json.analysis.findings.some((f) => f.rule === "WRITE-DML" && f.action === "block"),
+      script,
+    );
+    assert.deepEqual(blocked.instance.calls, []);
+    // Once the user approves the write (and, for a helper taken without a call, the dynamic
+    // member), the run is a write: rollback is recorded.
+    const sent = await run(script, [...extra, "--write", "--reason", "user asked", "--allow", "EXEC-DYNAMIC-MEMBER"]);
+    assert.equal(sent.exit, 0, sent.stdout);
+    assert.equal(sent.instance.calls[2].body.get("record_for_rollback"), "on");
   }
 });

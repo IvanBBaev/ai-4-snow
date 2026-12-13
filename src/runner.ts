@@ -275,10 +275,19 @@ function backoff(profile: InstanceProfile, options: SessionOptions): SessionOutc
   };
 }
 
-async function postScript(session: UiSession, tracker: Tracker, csrfToken: string, script: string, options: ExecOptions): Promise<ExecResult> {
+/** Posts one script; on a protected instance (`readOnly`) its wrapper has no write helpers (B-227). */
+async function postScript(
+  session: UiSession,
+  tracker: Tracker,
+  csrfToken: string,
+  script: string,
+  options: ExecOptions,
+  readOnly: boolean,
+): Promise<ExecResult> {
   const nonce = newNonce();
+  const hooks: WrapHooks = { ...options.hooks, ...(readOnly ? { readOnly: true } : {}) };
   const fields: Record<string, string> = {
-    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer, options.hooks),
+    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer, hooks),
     runscript: "Run script",
     sysparm_ck: csrfToken,
     sys_scope: options.scope ?? "global",
@@ -403,7 +412,7 @@ export async function withExecutor<T>(
     }
     if (options.home) clearAuthFailure(options.home, profile.name);
     const executor: ScriptExecutor = {
-      exec: (script, execOptions) => postScript(session, tracker, form.csrfToken, script, execOptions),
+      exec: (script, execOptions) => postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected),
       formFields: form.fields.filter((name) => name !== "sysparm_ck"),
     };
     return { ok: true, value: await work(executor) };

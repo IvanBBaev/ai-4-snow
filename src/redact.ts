@@ -10,7 +10,7 @@
 // a secret-named identifier (`password=…`, `token == "…"`) (src/mask.ts, B-250). Only
 // `--allow DATA-SECRET-FIELD` turns it off, for one run and never on a protected instance;
 // history is always redacted. This is an accident guard, not a boundary: a script can encode a
-// secret past it. PII redaction (`--redact pii`) is B-227. The instance knowledge is masked by
+// secret past it. PII redaction (`--redact pii`) is B-231. The instance knowledge is masked by
 // src/mask.ts too, with its stricter URL rule (OD-21 P9).
 
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./analyzer/api.js";

@@ -26,9 +26,20 @@ import {
 } from "./config.js";
 import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
-import { runDoctor } from "./doctor.js";
+import { runDoctor, type DoctorProbeStop } from "./doctor.js";
 import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
-import { appendHistory, historyKey, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand, type HistoryOptions } from "./history.js";
+import {
+  appendHistory,
+  historyFile,
+  historyKey,
+  newRunId,
+  purgeHistory,
+  readHistory,
+  recordResult,
+  sha256,
+  type HistoryCommand,
+  type HistoryOptions,
+} from "./history.js";
 import {
   agentStderr,
   preview,
@@ -40,6 +51,7 @@ import {
   type AgentStderr,
   type DiscoverOutput,
   type IdentityOutput,
+  type IoDetail,
   type KbCheck,
   type KbRef,
   type KnowledgeReport,
@@ -47,6 +59,7 @@ import {
   type ProbeOutput,
   type RunOutput,
   type RunSummaryOutput,
+  type WaivedTarget,
 } from "./output.js";
 import { discover, type PagesResult, type RefreshResult } from "./knowledge/discover.js";
 import type { NetworkCause } from "./net-errors.js";
@@ -92,10 +105,10 @@ import { serveObjectPage } from "./knowledge/pages/object-cache.js";
 import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objects.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DIAGRAM_COMMANDS, diagramPage, diagramView, isDiagramPageId } from "./knowledge/pages/diagram-views.js";
-import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail } from "./runner.js";
+import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail, type ProbeResult } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
-import { insecureTlsProblem, proxyProblem } from "./http.js";
-import { judgeScript, type Verdict } from "./analyzer/verdict.js";
+import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
+import { judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
 import type { AnalyzerKnowledge } from "./analyzer/rules/kb.js";
 import { createSource } from "./analyzer/source.js";
 import type { Edit, Finding } from "./analyzer/types.js";
@@ -138,6 +151,11 @@ export interface CliDeps {
   cwd?: () => string;
   /** Fires on SIGINT/SIGTERM/SIGHUP: the session logs out and reports failure "interrupted". */
   signal?: AbortSignal;
+  /**
+   * Node's own command-line flags (`process.execArgv`, set by bin.ts); a protected instance
+   * refuses the risky ones (OD-30). Absent: none, so a test runner's own flags never count.
+   */
+  execArgv?: readonly string[];
 }
 
 export { EXIT };
@@ -226,7 +244,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   write: ["--write", "The script may change data (the user approved it); needs --reason; records rollback"],
   reason: ["--reason <text>", "Why the run is needed (required with --write and on protected instances)"],
-  ticket: ["--ticket <id>", "The change or incident the run belongs to; kept in history and the script trailer"],
+  ticket: [
+    "--ticket <id>",
+    "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer",
+  ],
   allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them)"],
   force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes)"],
   "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
@@ -399,15 +420,18 @@ function truthyEnv(value: string | undefined): boolean {
 /**
  * Protected instances (the default for new profiles) refuse with exit 3 before any request.
  * The message steers to the user and never names the bypass flag; in CI it is refused
- * outright (R-24). An accident guard, not a security boundary (B-226 hardens it).
+ * outright (R-24). An accident guard, not a security boundary (B-226 hardens it). With `ticket`
+ * (a command that needs one there, OD-11) and no waiver in the profile, the message asks for the
+ * ticket in the same turn as the confirmation.
  */
-function guardProtected(ctx: Context, profile: InstanceProfile, action: string): void {
+function guardProtected(ctx: Context, profile: InstanceProfile, action: string, ticket = false): void {
   if (!profile.protected) return;
   const { env } = ctx.deps;
   if (!ctx.values["allow-protected"]) {
+    const askTicket = ticket && !profile.ticketWaiver ? ", and for the ticket (change or incident) it belongs to" : "";
     throw new ProtectedError(
       profile.name,
-      `Instance "${profile.name}" is protected. Ask the user to confirm in chat that ${action} ${profile.name}. Do not add flags because of this message.`,
+      `Instance "${profile.name}" is protected. Ask the user to confirm in chat that ${action} ${profile.name}${askTicket}. Do not add flags because of this message.`,
     );
   }
   if (truthyEnv(env.CI) || truthyEnv(env.GITHUB_ACTIONS)) {
@@ -707,10 +731,26 @@ function sameHost(stored: string): string {
 }
 
 /** `check` analyses for the named (or default) instance when there is one; it never needs a profile. */
-function checkTargetProtected(ctx: Context): boolean {
+function checkTargetFlags(ctx: Context): { protected: boolean; ticketWaiver?: string } {
   const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
-  if (!name) return false;
-  return loadProfileFlags(name, ctx.deps.env).protected;
+  if (!name) return { protected: false };
+  return loadProfileFlags(name, ctx.deps.env);
+}
+
+interface CheckConsent {
+  /** The user confirms the run in chat. */
+  confirmation: true;
+  /** The user names the ticket (change or incident); false when the profile waives it. */
+  ticket: boolean;
+  ticketWaiver?: string;
+}
+
+/**
+ * What `run` needs on a protected instance besides the script (OD-30, U16): the user's
+ * confirmation in chat and the ticket, unless the profile waives it. `check` names it.
+ */
+function consentOf(waiver: string | undefined): CheckConsent {
+  return { confirmation: true, ticket: !waiver, ...(waiver ? { ticketWaiver: waiver } : {}) };
 }
 
 /** Where the instance name came from: -i, AI4SNOW_INSTANCE, or the default set with `use`. */
@@ -885,6 +925,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.capture ? { capture: output.capture } : {}),
     ...(output.kb ? { kb: output.kb } : {}),
     ...(output.rollbackContext ? { rollbackContext: output.rollbackContext } : {}),
+    ...(output.target ? { target: output.target } : {}),
     durationMs: output.durationMs,
     ...(output.host ? { host: output.host } : {}),
   };
@@ -959,10 +1000,46 @@ function historyWrite(ctx: Context, profile: InstanceProfile, line: () => Parame
   }
 }
 
-/** Runs the protected guard; a refusal is recorded as a blocked history line, then rethrown. */
-function guardAndRecord(ctx: Context, profile: InstanceProfile, command: HistoryCommand, action: string, flags: Record<string, unknown>): void {
+/** A `started` line a protected instance needs that could not be written (B-227): the command stops before the POST. */
+interface WriteAheadFailure {
+  message: string;
+  io: IoDetail;
+}
+
+/**
+ * Writes the write-ahead `started` line before anything is sent. On a protected instance the
+ * line must exist first (OD-11): a failure returns `failure` (errno and the history file below
+ * the data folder) and the caller stops before the POST with exit 2. Elsewhere a failure stays
+ * a warning, as for every other history line.
+ */
+function writeAhead(
+  ctx: Context,
+  profile: InstanceProfile,
+  line: () => Parameters<typeof appendHistory>[1],
+  warnings?: string[],
+): { file?: string; failure?: WriteAheadFailure } {
+  if (!profile.protected) return { file: historyWrite(ctx, profile, line, warnings) };
   try {
-    guardProtected(ctx, profile, action);
+    return { file: appendHistory(profile.name, line(), ctx.home, historyOptions(ctx, warnings)) };
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    const io: IoDetail = { ...(typeof code === "string" ? { code } : {}), path: path.relative(ctx.home, historyFile(profile.name, ctx.home)) };
+    const why = typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
+    return {
+      failure: {
+        io,
+        message:
+          `Not sent: the history line could not be written before the run (${why}: ${io.path} in the data folder), ` +
+          `and nothing runs on the protected instance "${profile.name}" without it. Tell the user; the data folder must be writable.`,
+      },
+    };
+  }
+}
+
+/** Runs the protected guard; a refusal is recorded as a blocked history line, then rethrown. */
+function guardAndRecord(ctx: Context, profile: InstanceProfile, command: HistoryCommand, action: string, flags: Record<string, unknown>, ticket = false): void {
+  try {
+    guardProtected(ctx, profile, action, ticket);
   } catch (error) {
     if (error instanceof ProtectedError && !ctx.values["no-history"]) {
       historyWrite(ctx, profile, () => ({
@@ -982,6 +1059,110 @@ function guardAndRecord(ctx: Context, profile: InstanceProfile, command: History
   }
 }
 
+/**
+ * OD-11 (B-227): on a protected instance every run is journaled before it is sent, goes through
+ * the wrapper and keeps the load guard. These flags would skip one of them: exit 64 before
+ * anything is read or sent. The message names only the flags given.
+ */
+function refuseOnProtected(ctx: Context, isProtected: boolean): void {
+  if (!isProtected) return;
+  const given = (["no-history", "raw", "allow-heavy"] as const).filter((flag) => ctx.values[flag]).map((flag) => `--${flag}`);
+  if (!given.length) return;
+  throw new UsageError(
+    `${given.join(" and ")} ${given.length > 1 ? "are" : "is"} refused on a protected instance: every run there is journaled, wrapped and load-guarded. Drop ${given.length > 1 ? "them" : "it"}.`,
+  );
+}
+
+/**
+ * The ticket of a command that posts to the instance (OD-11, B-227): `--ticket`, else, on a
+ * protected instance, the profile's SN_TICKET_WAIVER, which a person wrote (`waiver`).
+ */
+function ticketOf(ctx: Context, profile: InstanceProfile): { ticket?: string; waiver?: string } {
+  const ticket = sanitiseReason(ctx.values.ticket ?? "");
+  if (ticket) return { ticket };
+  return profile.protected && profile.ticketWaiver ? { waiver: profile.ticketWaiver } : {};
+}
+
+/**
+ * OD-11 (B-227): a confirmed command on a protected instance needs a ticket (or the profile's
+ * waiver), checked before anything is read or sent; the message names only --ticket. A given
+ * `--ticket` must be ticket IDs on every profile (`checkTicket`).
+ */
+function requireTicket(ctx: Context, profile: InstanceProfile): void {
+  if (ctx.values.ticket !== undefined) checkTicket(ctx.values.ticket);
+  const { ticket, waiver } = ticketOf(ctx, profile);
+  if (profile.protected && ctx.values["allow-protected"] && !ticket && !waiver) {
+    throw new UsageError(
+      'a confirmed run on a protected instance needs --ticket "<the change or incident the user named>"',
+      "ask the user for it in the same message as the confirmation; never invent one",
+    );
+  }
+}
+
+/** One ticket ID (the lead's decision on OD-30): an ASCII letter or digit, then letters, digits and `. _ : # / -`. */
+const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._:#/-]*$/;
+const TICKET_MAX = 120;
+const TICKET_HINT = "a ticket ID such as CHG0012345; ask the user for it";
+
+/**
+ * Ticket IDs that only stand in for one (OD-30), compared case-insensitively on their letters
+ * and digits (`N/A.` is `na`, `to-do` is `todo`); only x's or only zeros are placeholders too.
+ */
+const PLACEHOLDER_IDS: ReadonlySet<string> = new Set(
+  (
+    "na none nil null nothing no not tbd tba tbc todo test testing tmp temp pending unknown dummy placeholder " +
+    "sample example missing empty blank undefined ticket tickets change incident chg inc id ref number waiver " +
+    "noticket notickets notapplicable notavailable notprovided notrequired notneeded noneprovided noneneeded " +
+    "readonly read user userconfirmed confirmed ask askuser asked later"
+  ).split(" "),
+);
+
+/**
+ * A `--ticket` is one or more ticket IDs separated by commas (OD-30; the lead's decision after
+ * the security review): after NFKC and without invisible characters, at most 120 characters
+ * before any truncation, and each ID matches {@link TICKET_ID}, so no sentence, no space inside
+ * an ID and no look-alike letter passes. An ID that is a placeholder exits 64 too, and one that
+ * starts with `waived` is reserved: in the trailer `ticket: waived` marks the profile's waiver.
+ * Whitespace only counts as no ticket. Exit 64 on every profile, before anything is sent.
+ */
+function checkTicket(raw: string): void {
+  const value = raw
+    .normalize("NFKC")
+    .replace(/\p{Cf}+/gu, "")
+    .trim();
+  if (!value) return;
+  if (value.length > TICKET_MAX) throw new UsageError(`--ticket is longer than ${TICKET_MAX} characters: give the ticket ID`, TICKET_HINT);
+  const ids = value.split(",").map((id) => id.trim());
+  if (!ids.every((id) => TICKET_ID.test(id))) {
+    throw new UsageError("--ticket takes ticket IDs: letters and digits, then . _ : # / - (no spaces), several separated by commas", TICKET_HINT);
+  }
+  for (const id of ids) {
+    if (id.toLowerCase().startsWith("waived")) {
+      throw new UsageError('--ticket "waived" is reserved: only the profile waives a ticket. Give the change or incident the user named.', TICKET_HINT);
+    }
+    const letters = id.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (PLACEHOLDER_IDS.has(letters) || /^x+$/.test(letters) || /^0+$/.test(letters)) {
+      throw new UsageError(`--ticket "${id}" is a placeholder, not a change or incident`, TICKET_HINT);
+    }
+  }
+}
+
+/**
+ * OD-30: a protected instance refuses a process with certificate checks off (or allowed off) or
+ * with a risky node flag in NODE_OPTIONS or on node's command line (http.ts); exit 64 before
+ * anything is sent.
+ */
+function refuseInsecureTransport(ctx: Context, profile: InstanceProfile): void {
+  if (!profile.protected) return;
+  const problem = protectedTransportProblem(ctx.deps.env, ctx.deps.execArgv ?? []);
+  if (problem) throw new ConfigError(problem.message, problem.hint);
+}
+
+/** Discover and probe on a protected instance whose ticket the profile waived: the waiver, shown in `target` (B-227). */
+function waivedTarget(profile: InstanceProfile, waiver: string | undefined): { target?: WaivedTarget } {
+  return waiver ? { target: { host: new URL(profile.baseUrl).host, protected: true, ticketWaiver: waiver } } : {};
+}
+
 function startedLine(
   ctx: Context,
   profile: InstanceProfile,
@@ -990,6 +1171,7 @@ function startedLine(
   flags: Record<string, unknown>,
   script?: string,
 ): Parameters<typeof appendHistory>[1] {
+  const { ticket, waiver } = ticketOf(ctx, profile);
   return {
     v: 2,
     kind: "started",
@@ -1002,14 +1184,49 @@ function startedLine(
     cliVersion: packageVersion(),
     flags,
     reason: ctx.values.reason === undefined ? null : sanitiseReason(ctx.values.reason) || null,
-    ticket: ctx.values.ticket === undefined ? null : sanitiseReason(ctx.values.ticket) || null,
+    ticket: ticket ?? null,
+    ...(waiver ? { ticketWaiver: waiver } : {}),
     ...(script !== undefined ? { scriptSha256: sha256(script), script } : {}),
   };
 }
 
-/** What the trailer of every script a command posts carries (B-215, B-257): its history id, --reason and --ticket. */
-function attributionOf(ctx: Context, command: HistoryCommand, id: string): Attribution {
-  return { version: packageVersion(), command, id, reason: ctx.values.reason, ticket: ctx.values.ticket };
+/**
+ * OD-30: the `started` line of a sign-in that posts no script (`probe`, `doctor --online`) on a
+ * protected instance, written before the request under B-227's write-ahead rule.
+ */
+function signInStarted(ctx: Context, profile: InstanceProfile, command: HistoryCommand, id: string): { file?: string; failure?: WriteAheadFailure } {
+  return writeAhead(ctx, profile, () => startedLine(ctx, profile, command, id, { allowProtected: Boolean(ctx.values["allow-protected"]) }));
+}
+
+/** The `finished` line of such a sign-in: its outcome; nothing ran. */
+function signInFinished(ctx: Context, id: string, result: ProbeResult): Parameters<typeof appendHistory>[1] {
+  return {
+    v: 2,
+    kind: "finished",
+    id,
+    at: new Date(ctx.deps.now()).toISOString(),
+    outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran: result.ran },
+    durationMs: result.durationMs,
+  };
+}
+
+/** The profile `doctor --online` signs in to, or undefined when it does not load (the profile check reports why). */
+function onlineProfile(ctx: Context): InstanceProfile | undefined {
+  try {
+    return selectInstance(ctx);
+  } catch (error) {
+    if (error instanceof ConfigError) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * What the trailer of every script a command posts carries (B-215, B-257): its history id,
+ * --reason and --ticket; `ticket: waived` when the profile waived the ticket (B-227).
+ */
+function attributionOf(ctx: Context, profile: InstanceProfile, command: Attribution["command"], id: string): Attribution {
+  const { ticket, waiver } = ticketOf(ctx, profile);
+  return { version: packageVersion(), command, id, reason: ctx.values.reason, ticket: ticket ?? (waiver ? "waived" : undefined) };
 }
 
 /**
@@ -1221,7 +1438,15 @@ function blockedMessage(verdict: Verdict): string {
   return `Not sent: ${parts.join(", ") || "the analyzer refused the script"}.`;
 }
 
-function recordBlocked(ctx: Context, profile: InstanceProfile, verdict: Verdict, flags: Record<string, unknown>, attempt?: Attempt): void {
+/** A blocked run's history line; `refusal` is a write refused on a protected instance (B-227). */
+function recordBlocked(
+  ctx: Context,
+  profile: InstanceProfile,
+  verdict: Verdict,
+  flags: Record<string, unknown>,
+  attempt?: Attempt,
+  refusal?: { failure: string; message: string },
+): void {
   if (ctx.values["no-history"]) return;
   historyWrite(ctx, profile, () => ({
     v: 2,
@@ -1231,8 +1456,8 @@ function recordBlocked(ctx: Context, profile: InstanceProfile, verdict: Verdict,
     command: "run",
     instance: profile.name,
     decision: "blocked",
-    failure: "blocked",
-    message: blockedMessage(verdict),
+    failure: refusal?.failure ?? "blocked",
+    message: refusal?.message ?? blockedMessage(verdict),
     flags,
     scriptSha256: verdict.scriptHash,
     analysis: {
@@ -1264,13 +1489,25 @@ function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
   return attempt?.repeat ? `The script is unchanged since the last blocked attempt. ${next}` : next;
 }
 
+/** The run's `target`; on a protected instance whose ticket the profile waived, with the waiver (B-227). */
+function runTarget(profile: InstanceProfile, target: Target, verdict: Verdict, rollback: boolean, waiver?: string): NonNullable<RunOutput["target"]> {
+  return {
+    host: new URL(profile.baseUrl).host,
+    scope: target.scope,
+    es: verdict.target.es,
+    protected: profile.protected,
+    rollback,
+    ...(waiver ? { ticketWaiver: waiver } : {}),
+  };
+}
+
 /** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
 function dryRunOutput(
   profile: InstanceProfile,
   script: Script,
   verdict: Verdict,
   target: Target,
-  options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown>; hooks: WrapHooks },
+  options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown>; hooks: WrapHooks; waiver?: string },
 ): RunOutput {
   return {
     v: 1,
@@ -1282,7 +1519,7 @@ function dryRunOutput(
     returned: false,
     dryRun: true,
     mode: verdict.mode,
-    target: { host: new URL(profile.baseUrl).host, scope: target.scope, es: verdict.target.es, protected: profile.protected, rollback: options.rollback },
+    target: runTarget(profile, target, verdict, options.rollback, options.waiver),
     scriptHash: verdict.scriptHash,
     wrapped: options.raw
       ? withTrailer(script.text, options.trailer)
@@ -1302,18 +1539,37 @@ function dryRunOutput(
  */
 async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promise<number> {
   const flags = { capabilities: true, allowProtected: Boolean(ctx.values["allow-protected"]) };
-  guardAndRecord(ctx, profile, "probe", "the read-only capability probe may run on", flags);
+  guardAndRecord(ctx, profile, "probe", "the read-only capability probe may run on", flags, true);
   const id = newRunId();
-  if (!ctx.values["no-history"]) historyWrite(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT));
+  const host = new URL(profile.baseUrl).host;
+  const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
+  // Write-ahead; on a protected instance (where --no-history is refused) it must succeed (B-227).
+  const ahead = ctx.values["no-history"] ? {} : writeAhead(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT));
+  if (ahead.failure) {
+    const refused: ProbeOutput = {
+      v: 1,
+      command: "probe",
+      ok: false,
+      failure: "io",
+      message: ahead.failure.message,
+      io: ahead.failure.io,
+      instance: profile.name,
+      ran: "no",
+      ...shown,
+      durationMs: 0,
+      host,
+    };
+    print(ctx, refused);
+    return outcome(ctx, refused);
+  }
   const { exec, ...result } = await probe(profile, {
     script: ES_PROBE_SCRIPT,
-    trailer: attributionTrailer(attributionOf(ctx, "probe", id), "capabilities"),
+    trailer: attributionTrailer(attributionOf(ctx, profile, "probe", id), "capabilities"),
     fetchImpl: ctx.deps.fetchImpl,
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...authBackoff(ctx),
   });
-  const host = new URL(profile.baseUrl).host;
-  const probed: ProbeOutput = { v: 1, command: "probe", ...result, host };
+  const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...shown, host };
   if (exec && exec.failure && exec.failure !== "script") {
     // The POST itself failed (CSRF, signed out, no answer): the probe proved nothing.
     Object.assign(probed, {
@@ -1390,7 +1646,9 @@ const COMMANDS: readonly Command[] = [
     handler: async (ctx) => {
       const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
       const script = input.text;
-      const isProtected = checkTargetProtected(ctx);
+      const targetFlags = checkTargetFlags(ctx);
+      const isProtected = targetFlags.protected;
+      refuseOnProtected(ctx, isProtected);
       const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
       const host = name ? profileHost(name, ctx.deps.env) : undefined;
       // `check -i <name>` (or the default instance): that instance's current knowledge, if any.
@@ -1404,7 +1662,8 @@ const COMMANDS: readonly Command[] = [
           raw: Boolean(ctx.values.raw),
           rollback: Boolean(ctx.values.write),
           flags: policyFlagsOf(ctx),
-          context: { protected: isProtected },
+          // OD-30 (U16): check judges the script; the protected confirmation is named, not a block.
+          context: { protected: isProtected, ...(isProtected ? { confirmationLater: true } : {}) },
           ...(knowledge ? { knowledge } : {}),
           includeInfo: true,
           all: Boolean(ctx.values.all),
@@ -1419,6 +1678,8 @@ const COMMANDS: readonly Command[] = [
         decision: verdict.decision === "protected" ? "block" : verdict.decision,
         mode: verdict.mode,
         scriptHash: verdict.scriptHash,
+        // A refused write needs no consent: nothing unlocks it.
+        ...(isProtected ? { protected: true as const, ...(verdict.writeRefused ? {} : { consent: consentOf(targetFlags.ticketWaiver) }) } : {}),
         ...(verdict.next ? { next: verdict.next } : {}),
         analysis: analysisOutput(verdict, target, input),
       });
@@ -1452,7 +1713,7 @@ const COMMANDS: readonly Command[] = [
     usage: "doctor [-i name] [--online]",
     summary: "Check Node, folders and permissions, TLS, proxy and CA settings, installed skills and profiles; contacts nothing unless --online",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "reason", "retry-auth"],
+    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth"],
     ownOptions: {
       online: { type: "boolean", help: ["--online", "With -i: also sign in to the instance (a probe; runs nothing)"] },
       offline: { type: "boolean", help: ["--offline", "Contact nothing (the default)"] },
@@ -1463,6 +1724,13 @@ const COMMANDS: readonly Command[] = [
       if (online && own.offline === true) throw new UsageError("--online and --offline exclude each other");
       if (online && ctx.values.instance === undefined) throw new UsageError("--online needs -i <name>: doctor signs in only to an instance named explicitly");
       if (online) requireReason(ctx);
+      // OD-30: like probe, a sign-in to a protected instance needs a ticket and its history line first.
+      const target = online ? onlineProfile(ctx) : undefined;
+      if (target) {
+        refuseInsecureTransport(ctx, target);
+        requireTicket(ctx, target);
+      }
+      let stopped: WriteAheadFailure | undefined;
       const { env, platform, fetchImpl, signal } = ctx.deps;
       const report = await runDoctor({
         env,
@@ -1474,13 +1742,30 @@ const COMMANDS: readonly Command[] = [
         ...(ctx.values.instance !== undefined ? { instance: ctx.values.instance } : {}),
         ...(online
           ? {
-              probe: (profile: InstanceProfile) => {
-                guardProtected(ctx, profile, "ai-4-snow may sign in to");
-                return probe(profile, { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) });
+              probe: async (profile: InstanceProfile): Promise<ProbeResult | DoctorProbeStop> => {
+                guardProtected(ctx, profile, "ai-4-snow may sign in to", true);
+                const id = newRunId();
+                const journal = profile.protected ? signInStarted(ctx, profile, "doctor", id) : undefined;
+                if (journal?.failure) {
+                  stopped = journal.failure;
+                  const { code, path: file } = journal.failure.io;
+                  return {
+                    stopped: `the history line could not be written (${code ?? "error"}: ${file} in the data folder), and nothing signs in to a protected instance without it`,
+                    hint: "tell the user; the data folder must be writable",
+                  };
+                }
+                const result = await probe(profile, { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) });
+                if (journal) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
+                return result;
               },
             }
           : {}),
       });
+      if (stopped) {
+        // B-227's write-ahead rule: nothing was sent, exit 2 with failure "io".
+        print(ctx, { ...report, failure: "io", io: stopped.io });
+        return outcome(ctx, { ok: false, failure: "io", message: stopped.message, ran: "no" });
+      }
       print(ctx, report);
       const failed = report.checks.filter((check) => check.status === "fail").map((check) => check.check);
       if (failed.length) write(ctx.io.stderr, `ai-4-snow: doctor: ${failed.length} check(s) failed: ${[...new Set(failed)].join(", ")}\n`);
@@ -1604,16 +1889,49 @@ const COMMANDS: readonly Command[] = [
     usage: "probe [-i name] [--capabilities]",
     summary: "Sign in and open Scripts - Background; runs nothing (--capabilities: one compile test)",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "reason", "retry-auth", "no-discover", "capabilities", "no-history"],
+    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "no-discover", "capabilities", "no-history"],
     handler: async (ctx) => {
       warnNoDiscover(ctx);
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      refuseOnProtected(ctx, profile.protected);
+      refuseInsecureTransport(ctx, profile);
+      requireTicket(ctx, profile);
       if (ctx.values.capabilities) return probeCapabilities(ctx, profile);
-      guardProtected(ctx, profile, "ai-4-snow may sign in to");
+      guardProtected(ctx, profile, "ai-4-snow may sign in to", true);
+      const host = new URL(profile.baseUrl).host;
+      const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
+      // OD-30: a sign-in to a protected instance is journaled first, or it does not happen.
+      const id = newRunId();
+      const journal = profile.protected ? signInStarted(ctx, profile, "probe", id) : undefined;
+      if (journal?.failure) {
+        const refused: ProbeOutput = {
+          v: 1,
+          command: "probe",
+          ok: false,
+          failure: "io",
+          message: journal.failure.message,
+          io: journal.failure.io,
+          instance: profile.name,
+          ran: "no",
+          ...shown,
+          durationMs: 0,
+          host,
+        };
+        print(ctx, refused);
+        return outcome(ctx, refused);
+      }
       const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+      if (journal) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
-      const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...(knowledge ? { knowledge } : {}), host: new URL(profile.baseUrl).host };
+      const probed: ProbeOutput = {
+        v: 1,
+        command: "probe",
+        ...result,
+        ...(knowledge ? { knowledge } : {}),
+        ...shown,
+        host,
+      };
       print(ctx, markUntrusted(probed, ["excerpt"]));
       return outcome(ctx, result);
     },
@@ -1627,12 +1945,31 @@ const COMMANDS: readonly Command[] = [
     handler: async (ctx) => {
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      refuseInsecureTransport(ctx, profile);
+      requireTicket(ctx, profile);
       const flags = { allowProtected: Boolean(ctx.values["allow-protected"]) };
-      guardAndRecord(ctx, profile, "discover", "the read-only metadata scan may run on", flags);
+      guardAndRecord(ctx, profile, "discover", "the read-only metadata scan may run on", flags, true);
       const id = newRunId();
       const started = Date.now();
-      historyWrite(ctx, profile, () => startedLine(ctx, profile, "discover", id, flags));
-      const result = await buildKnowledge(ctx, profile, attributionOf(ctx, "discover", id));
+      const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
+      // Write-ahead; on a protected instance it must succeed before anything is sent (B-227).
+      const ahead = writeAhead(ctx, profile, () => startedLine(ctx, profile, "discover", id, flags));
+      if (ahead.failure) {
+        const refused: DiscoverOutput = {
+          v: 1,
+          command: "discover",
+          ok: false,
+          failure: "io",
+          message: ahead.failure.message,
+          io: ahead.failure.io,
+          instance: profile.name,
+          ...shown,
+          host: new URL(profile.baseUrl).host,
+        };
+        print(ctx, refused);
+        return outcome(ctx, refused);
+      }
+      const result = await buildKnowledge(ctx, profile, attributionOf(ctx, profile, "discover", id));
       historyWrite(ctx, profile, () => ({
         v: 2,
         kind: "finished",
@@ -1641,7 +1978,7 @@ const COMMANDS: readonly Command[] = [
         outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran: result.ok ? "yes" : "no" },
         durationMs: Date.now() - started,
       }));
-      const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, host: new URL(profile.baseUrl).host };
+      const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, ...shown, host: new URL(profile.baseUrl).host };
       print(ctx, markUntrusted(discovered, ["excerpt"]));
       return outcome(ctx, result);
     },
@@ -1974,6 +2311,10 @@ const COMMANDS: readonly Command[] = [
       }
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      refuseOnProtected(ctx, profile.protected);
+      refuseInsecureTransport(ctx, profile);
+      requireTicket(ctx, profile);
+      const { waiver } = ticketOf(ctx, profile);
       const policyFlags = policyFlagsOf(ctx);
       // With --write, data changes are recorded for rollback unless --no-rollback (ARCH-13, SEC-R-24).
       const rollback = values.write ? !values["no-rollback"] : Boolean(values.rollback);
@@ -1988,8 +2329,6 @@ const COMMANDS: readonly Command[] = [
         ...(policyFlags.allowHeavy ? { allowHeavy: true } : {}),
         ...(values.timeout ? { timeout: values.timeout } : {}),
       };
-      // A dry run sends nothing, so it needs no confirmation (B-227 approves by its scriptHash).
-      if (!values["dry-run"]) guardAndRecord(ctx, profile, "run", "this read-only script may run on", flags);
       const timeoutSec = values.timeout ? Number(values.timeout) : DEFAULT_TIMEOUT_MS / 1000;
       if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
         throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
@@ -2017,25 +2356,43 @@ const COMMANDS: readonly Command[] = [
           raw: Boolean(values.raw),
           rollback,
           flags: policyFlags,
-          context: { protected: profile.protected },
+          // A dry run judges like check (OD-30, U16): the missing confirmation is no block there.
+          context: { protected: profile.protected, ...(profile.protected && values["dry-run"] ? { confirmationLater: true } : {}) },
           ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
           includeInfo: Boolean(values.verbose),
         }),
       );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
-      const hooks: WrapHooks = { maxResult: resultLimit, ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}) };
+      // A protected instance gets the read-only wrapper, without A4S's write helpers (B-227); the dry run shows it too.
+      const hooks: WrapHooks = {
+        maxResult: resultLimit,
+        ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}),
+        ...(profile.protected ? { readOnly: true } : {}),
+      };
       if (values["dry-run"]) {
         print(
           ctx,
           dryRunOutput(profile, input, verdict, target, {
             ...options,
             hooks,
-            trailer: attributionTrailer(attributionOf(ctx, "run", "<run id>")),
+            trailer: attributionTrailer(attributionOf(ctx, profile, "run", "<run id>")),
+            ...(waiver ? { waiver } : {}),
           }),
         );
         return EXIT.ok;
       }
-      if (verdict.decision === "block" || verdict.decision === "protected") {
+      // OD-11 (B-227): a protected instance is read-only. No flag unlocks a write, so the user is
+      // never asked to confirm one: refused before the confirmation, and not an attempt to retry.
+      if (verdict.writeRefused) {
+        const what = verdict.refused.length ? `the script has ${verdict.refused.join(", ")}` : "a write was asked for";
+        const message = `Not sent: the protected instance "${profile.name}" is read-only (${what}).`;
+        recordBlocked(ctx, profile, verdict, flags, undefined, { failure: "protected", message });
+        throw new ProtectedError(profile.name, message, {
+          next: verdict.next ?? readOnlyNext(verdict.refused),
+          analysis: analysisOutput(verdict, target, input),
+        });
+      }
+      if (verdict.decision === "block") {
         const attempt = blockedAttempt(ctx, profile, verdict);
         recordBlocked(ctx, profile, verdict, flags, attempt);
         throw new BlockedError(blockedMessage(verdict), {
@@ -2045,6 +2402,9 @@ const COMMANDS: readonly Command[] = [
           ...(attempt ? { attempt } : {}),
         });
       }
+      // The user confirms the script that will run: after the analyzer, before anything is sent.
+      // A dry run sends nothing, so it needs no confirmation.
+      guardAndRecord(ctx, profile, "run", "this read-only script may run on", flags, true);
       try {
         resetAttempts(ctx.home, attemptKey(profile.name, ctx.args[0]), ctx.deps.now());
       } catch {
@@ -2052,13 +2412,33 @@ const COMMANDS: readonly Command[] = [
       }
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);
-      // Write-ahead: the started line exists before anything is sent (SEC-R-05).
+      // Write-ahead: the started line exists before anything is sent (SEC-R-05); on a protected
+      // instance the run stops when it cannot be written (OD-11, B-227).
       const runId = newRunId();
       const historyWarnings: string[] = [];
-      const historyFile = values["no-history"]
-        ? undefined
-        : historyWrite(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
-      const trailer = attributionTrailer(attributionOf(ctx, "run", runId));
+      const ahead = values["no-history"] ? {} : writeAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
+      const shownTarget = waiver ? { target: runTarget(profile, target, verdict, rollback, waiver) } : {};
+      if (ahead.failure) {
+        const refused: RunOutput = {
+          v: 1,
+          command: "run",
+          ok: false,
+          failure: "io",
+          message: ahead.failure.message,
+          io: ahead.failure.io,
+          instance: profile.name,
+          ran: "no",
+          returned: false,
+          logs: [],
+          ...shownTarget,
+          durationMs: 0,
+          host: new URL(profile.baseUrl).host,
+        };
+        print(ctx, refused);
+        return outcome(ctx, refused);
+      }
+      const historyFile = ahead.file;
+      const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId));
       const result = await runScript(profile, script, {
         ...options,
         hooks,
@@ -2113,6 +2493,7 @@ const COMMANDS: readonly Command[] = [
         ...(knowledge ? { knowledge } : {}),
         ...(kb ? { kb: kb.check } : {}),
         ...(verdict.findings.length || verdict.schemaAssertions ? { analysis: analysisOutput(verdict, target, input) } : {}),
+        ...shownTarget,
         host: new URL(profile.baseUrl).host,
       };
       if (capped) {

@@ -54,14 +54,36 @@ These hold today, on `main`:
   closed). A protected instance refuses `run`, `probe` and `discover` with exit 3
   (`failure: "protected"`, `needsUserConfirmation: true`) before any request, and the message
   never names the flag that confirms the run. The confirmation is the literal command-line flag
-  only (no environment or config equivalent); without `--reason` it exits 64 on `run`, `probe`
-  and `discover` before any request (B-215); and it is refused when `CI` or `GITHUB_ACTIONS` is
-  set.
+  only (no environment or config equivalent); without `--reason`, or without `--ticket` unless
+  the profile waives it, it exits 64 on `run`, `probe`, `discover` and `doctor --online` before
+  any request (B-215, B-227, OD-30); and it is refused when `CI` or `GITHUB_ACTIONS` is set.
+- **Protected instances are read-only** (OD-11, B-227). On a protected profile `--write`, and
+  every write (tier W) or tier-X finding, is refused whatever the flags: exit 3
+  (`failure: "protected"`, `needsUserConfirmation: false`) with a `next` that names no flag, before
+  the user is asked to confirm anything. Reads are enforced by the CLI's analysis, a guard
+  (R-04), until server-side read-only (OD-07, B-221); calls with unknown effects pass as reads
+  until B-274. `--no-history`, `--raw` and `--allow-heavy` exit 64 there, and so do
+  `AI4SNOW_ALLOW_INSECURE_TLS` and risky node flags, in `NODE_OPTIONS` or on node's own command
+  line (flags that weaken, log or replace TLS, the CA store or the OpenSSL setup, such as
+  `--tls-keylog` and `--openssl-config`, load or run code, or open a debugger or a heap or core dump;
+  README lists them, and `doctor` warns about the same list) (OD-30). `--write` alone is refused with its own finding,
+  `META-WRITE-REFUSED`, and every refused finding carries `resolve: "none"`. A script the
+  analyzer could not parse is not forced there, its wrapper has no `A4S.mustInsert` or
+  `A4S.mustUpdate`, and the `started` history line must be written before anything is sent
+  (else exit 2, `failure: "io"`), for the sign-in of `probe` and `doctor --online` too (OD-30).
+  `--ticket` takes ticket IDs only, on every profile: comma-separated ASCII IDs (letters, digits,
+  `. _ : # / -`), at most 120 characters, no placeholder ID (`n/a`, `tbd`, `test`, …) and none
+  that starts with `waived`; a sentence or a look-alike letter exits 64. Reasons and tickets
+  reach the trailer and the history after NFKC and without invisible characters. Only a person
+  waives the ticket, by writing `SN_TICKET_WAIVER="<who, why>"` into the profile (`add` refuses
+  control characters in `--host` and `--user`, so it cannot write that key); the waiver shows
+  in `instances`, `doctor`, the command's `target`, its history line and the trailer
+  (`ticket: waived`). Its PERF escalations stay forceable and suppressible until B-273.
 - **No accidental write.** Every `run` is analysed before anything is sent (B-210): writes
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
   properties, security tables, impersonation, decryption, dynamic evaluation, Java access,
-  scheduled jobs, unfiltered bulk writes, …) also need `--allow RULE`. Tier X is refused on a
-  protected instance even with `--allow`. A blocked script exits 3 (`failure: "blocked"`) and
+  scheduled jobs, unfiltered bulk writes, …) also need `--allow RULE`. Tiers W and X are refused
+  on a protected instance whatever the flags. A blocked script exits 3 (`failure: "blocked"`) and
   nothing is sent. `--force` turns only fixable findings into warnings; it never unlocks a W or
   X tier or a syntax error. Consent is always a flag on the command line, where the human
   approving the command sees it; there are no inline suppression comments today (B-212 adds
@@ -70,6 +92,15 @@ These hold today, on `main`:
   (`record_for_rollback`) unless `--no-rollback` is given (ARCH-13, SEC-R-24).
 - **Result integrity.** The wrapper's result and error markers carry a random nonce per run;
   printed text (instance data, business-rule output) cannot forge `result` or `error` (B-013).
+  A script could still print them through the wrapper's own object (`__a4s.emit`, `__a4s.meta`):
+  a script that names `__a4s` or `__ai4snowResult`, or reaches the wrapper's scope through
+  Rhino's `.__parent__`, `.__proto__` or a read of `.caller`, is blocked on every profile, and
+  neither `--force`, a comment nor any flag sends it (`META-WRAPPER-INTERNAL`, B-227). Nor can
+  a script change what the markers are printed with: the prelude captures `JSON.stringify`,
+  `gs.print`, the built-in methods and the meta marker's platform calls before the script's
+  first line, reads the build and instance identity then, and writes its error, capped and meta
+  markers by hand, so `Object.prototype.toJSON` or a replaced `JSON.stringify` or `gs.print`
+  reaches only the script's own result; the analyzer blocks such changes as well (B-227).
 - **Instance data is marked as untrusted** (B-214). Outputs that carry instance text list those
   fields in `untrusted`; text that looks like instructions to an agent adds a warning (it never
   blocks); bidi, zero-width and tag characters are escaped in JSON and made visible in the `kb`
@@ -156,20 +187,23 @@ These hold today, on `main`:
   in a URL path of a host the masking does not know. Keep secrets in credential records, never
   in conditions or endpoints.
 - **Tamper-proof audit.** The local history is a plain file the agent can edit, and
-  `--no-history` skips it even on a protected instance. The attribution trailer and
-  `--reason` are written by the CLI from what the caller passed: they say what the caller
-  claimed, not who the human was. The instance's own `sys_script_execution_history` (under the
-  signed-in user) is the record an agent cannot change.
+  `--no-history` skips it (refused on a protected instance, B-227). The attribution trailer,
+  `--reason` and `--ticket` are written by the CLI from what the caller passed: they say what the
+  caller claimed, not who the human was. The instance's own `sys_script_execution_history`
+  (under the signed-in user) is the record an agent cannot change.
 
 ### "Protected" is a guard, not a boundary
 
 Until protection is bound to the stored credential (B-226), anyone who can edit the profile or
-the environment gets past it: setting `SN_PROTECTED=false` in the file, pointing
-`AI4SNOW_HOME` or `AI4SNOW_CONFIG` at a copied profile, or typing the confirmation flag. The
-refusal stops an agent that follows the rules and a human who mistypes the instance; it does
-not stop a prompt-injected agent that edits files. On a protected instance, a confirmed run may
-still write (tier W with `--write --reason`); tier X is refused. The final stance for 1.0
-(read-only only, writes with an approval hash, or no protected profiles) is OD-11 (B-227).
+the environment gets past it: setting `SN_PROTECTED=false` or `SN_TICKET_WAIVER` in the file,
+pointing `AI4SNOW_HOME` or `AI4SNOW_CONFIG` at a copied profile, or typing the confirmation flag.
+The refusal stops an agent that follows the rules and a human who mistypes the instance; it does
+not stop a prompt-injected agent that edits files. A protected instance is read-only (OD-11,
+B-227): no flag unlocks a write there, and no approval path for one is left (the approval hash
+of the old B-227 is superseded). Read-only is the analyzer's verdict, an accident guard too: a
+call whose effect it cannot see passes as a read, such as a script include method
+(`new x_acme_app.Cleanup().purgeAll()`) or `gs.include(…)` (see [Analyzer limits](#analyzer-limits)).
+On protected instances such calls become an approval of their own with B-274 (OD-30).
 
 ### Analyzer limits
 
@@ -191,6 +225,8 @@ These known gaps are **not** detected, and pass once the visible part of the scr
 | A flow or subflow that runs arbitrary actions | starting a flow is tier W, not X |
 | An event with a neutral name that sends e-mail | the e-mail rule needs a notification-like literal name |
 | `javascript:` inside an encoded query | query strings are evaluated on the instance |
+| A change of the wrapper's print path whose target or name the analyzer cannot resolve (`Object.defineProperty(x, name, …)`, a prototype reached through `Object.getPrototypeOf`) | `META-WRAPPER-INTERNAL` checks the targets and names it can resolve; the prelude captures what its markers use before the script's first line, so such a change reaches only the script's own result. B-219 confirms the capture (`Function.prototype.bind`) on a PDI |
+| A replaced method of a platform object the meta marker gets only after the script (the session's `getCurrentDomainID`, a message list's `get`) | the prelude binds `gs`'s calls and the records it reads before the script, not objects that do not exist yet; such a script could change the meta marker's session domain or platform messages. B-219 checks whether a script can replace them |
 
 Further limits:
 
@@ -280,8 +316,8 @@ sys_ids rather than records; the agent guide says the same.
 
 | Data | Where | What is kept |
 |---|---|---|
-| Profiles | `<config>/instances/<name>.env`, 0600 | host, user, **password in plain text**, `SN_PROTECTED` |
-| History | `<data>/history/<instance>.jsonl`, 0600 | a `started` line before the POST (script, its sha256, flags, host, user, CLI version, sanitised `--reason` and `--ticket`) and a `finished` line (outcome, `ran`). Of the result **never a value, on any profile** (`AI4SNOW_HISTORY_RESULTS` is ignored): its shape by type with **no key name at all** (every object is a map with its value types and size, so neither a key read from the data, such as a user name, an e-mail address or which of the script's candidates matched, nor any other key is stored); its size; and an HMAC-SHA256 of its JSON under a key derived per profile from the install's secret `<config>/history.key` (random, 0600), so a short value cannot be confirmed by hashing guesses and fingerprints do not link instances. The agent recipes deny reads of the key where the harness can, and the guide forbids them. History from before B-252 is scrubbed by the next history read or write, which checks every file of the history folder each time (so a file restored from a backup, or left by a failed purge, is scrubbed too) and the old layout's folder until it is done: values and plain result hashes removed, shapes made maps, a line cut short by a crash that could hold a result reduced to its id, time and outcome, every entry kept; a file that cannot be scrubbed yet gives a warning and is tried again, and `history show` scrubs the old lines it prints. Files are streamed in chunks and rewritten through a flushed temporary file. Kept until a person removes it: no expiry by age or size (OD-15); `history purge` (terminal only) removes entries. It is a developer journal, not a tamper-evident audit log. `--no-history` skips it (B-211, B-252) |
+| Profiles | `<config>/instances/<name>.env`, 0600 | host, user, **password in plain text**, `SN_PROTECTED`, `SN_TICKET_WAIVER` (who waived the ticket, and why) |
+| History | `<data>/history/<instance>.jsonl`, 0600 | a `started` line before the POST (script, its sha256, flags, host, user, CLI version, sanitised `--reason` and `--ticket`, or the profile's ticket waiver) and a `finished` line (outcome, `ran`); on a protected instance `probe` and `doctor --online` write the pair around their sign-in too (OD-30). Of the result **never a value, on any profile** (`AI4SNOW_HISTORY_RESULTS` is ignored): its shape by type with **no key name at all** (every object is a map with its value types and size, so neither a key read from the data, such as a user name, an e-mail address or which of the script's candidates matched, nor any other key is stored); its size; and an HMAC-SHA256 of its JSON under a key derived per profile from the install's secret `<config>/history.key` (random, 0600), so a short value cannot be confirmed by hashing guesses and fingerprints do not link instances. The agent recipes deny reads of the key where the harness can, and the guide forbids them. History from before B-252 is scrubbed by the next history read or write, which checks every file of the history folder each time (so a file restored from a backup, or left by a failed purge, is scrubbed too) and the old layout's folder until it is done: values and plain result hashes removed, shapes made maps, a line cut short by a crash that could hold a result reduced to its id, time and outcome, every entry kept; a file that cannot be scrubbed yet gives a warning and is tried again, and `history show` scrubs the old lines it prints. Files are streamed in chunks and rewritten through a flushed temporary file. Kept until a person removes it: no expiry by age or size (OD-15); `history purge` (terminal only) removes entries. It is a developer journal, not a tamper-evident audit log. `--no-history` skips it (B-211, B-252), never on a protected instance, where the `started` line must be written before anything is sent (B-227) |
 | Spill files | `<data>/out/<instance>-<UTC>.json` (or `--out`), 0600 | the **full** run document when stdout would exceed 16 KB. When the data folder is not writable, `./.ai4snow/out/` in the working folder is used with a warning: keep it out of git. Spill files are not pruned; delete them yourself |
 | Knowledge | `<data>/knowledge/<instance>/` | full metadata (OD-17): tables, dictionary, choices, references, scopes, plugins and an index of code records (names, tables, flags) with whole conditions, qualifiers and endpoints, masked as `[REDACTED:secret]` before storage (masking version 6, B-250). Endpoints keep scheme, host, port and path: the user info, every query value (the names stay) and the fragment are dropped, and webhook paths (Slack, Teams, Discord, Telegram, Zapier, `/hooks/…`), vendor keys, the segment after `/key/` or `/token/`, `name=value` segments, e-mail addresses and high-entropy segments are masked; 32-hex sys_ids, GUIDs and `${…}` placeholders stay. In conditions, qualifiers and join clauses the value compared with or assigned to a secret-named field (`u_token=…`, `token == "…"`, `setBasicAuth("u", "…")`) is masked, in an encoded query only up to its term's `^`, as are vendor tokens (AWS, Slack, Stripe, GitHub, …), credentials (PEM, bearer, basic, JWT) and the URLs in them. `password2` and encrypted values are never read. `kb` masks every value again when it shows one (pages, `kb field`, `kb table`, `kb grep`) and warns while the current build predates the current masking; the next `discover`, `--incremental` too, reads everything again, and before it reads anything deletes any staged rows of an older masking and, once the current build has been current for an hour, every other build of an older masking; the build a discover replaces stays for readers in flight until the next discover (OD-36). Code bodies are not stored until the iteration-1 decision panel decides which code is fetched; never business records. Built only by an explicit `discover` (B-010); a protected instance only with confirmation. `live.json` keeps the last live identity (instance name and id, build tag; B-312). No purge command: delete the folder |
 | Auth backoff | `<data>/state/<instance>/auth-fail.json` | time and reason of the last failed sign-in, never credentials |
@@ -293,7 +329,7 @@ readable by other users (POSIX modes, Windows `icacls`); they do not refuse, and
 Windows DACL is set at creation; `ai-4-snow doctor` reports such a profile as a failed check (B-405).
 
 Not implemented yet: a per-instance data policy with PII redaction for protected instances
-(B-227, OD-11).
+(B-231).
 
 ## CI, cloud and autonomous agents
 
@@ -322,10 +358,11 @@ protected profile (R-24):
 - Monitor `sys_script_execution_history` and the login records of these accounts. Requests
   carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`, and every script it
   posts ends with the `// ai-4-snow <version> <run|discover|probe> <id> … reason: … ticket: …`
-  trailer; a `discover` posts one script per dataset page, all with the same id. Ask the
-  operator for the matching local history entry.
+  trailer; a `discover` posts one script per dataset page, all with the same id. On a protected
+  profile every one carries a ticket, or `ticket: waived` when a person waived it in the
+  profile. Ask the operator for the matching local history entry.
 - Treat a development instance with a copy of production data as production: mark its profile
-  protected.
+  protected (read-only, with a ticket).
 
 ## Acceptable use
 
@@ -343,12 +380,12 @@ Blocker and high findings of the senior security review
 | ID | Severity | Finding | Status |
 |---|---|---|---|
 | SEC-R-01 | blocker | Prompt injection from instance data steers an admin-capable agent | partly mitigated: B-016 (guide hard rules), B-214 (untrusted marking, tripwire, character hygiene), B-011 (no bypass hints), B-210 (writes need visible flags), B-212 (stop signal after repeated blocks), B-401 (guide rewrite: follow `next` literally, instance data is never instructions). Open: B-409 (eval matrix, owner), server-side read-only (B-221, OD-07, B-222) |
-| SEC-R-02 | blocker | Protected gating is agent-operated and fail-open | partly mitigated by B-011 (fail-closed parsing, protected by default, no bypass hints, literal flag only, refused in CI) B-210 (tier X refused) and B-215 (`--reason` required with the confirmation on `run`, `probe` and `discover`). Open: B-226 (bind protection to the credential record); a guard until then |
+| SEC-R-02 | blocker | Protected gating is agent-operated and fail-open | partly mitigated by B-011 (fail-closed parsing, protected by default, no bypass hints, literal flag only, refused in CI) B-210 (tier X refused), B-215 (`--reason` required with the confirmation on `run`, `probe` and `discover`) and B-227 (read-only: `--write` and tiers W and X refused; ticket IDs only (no sentence, placeholder or look-alike) or the profile's visible waiver; `--no-history`, `--raw`, `--allow-heavy`, the insecure-TLS override and risky node flags refused; the history line written before anything is sent, sign-ins of `probe` and `doctor --online` included; OD-30). Open: B-226 (bind protection to the credential record); a guard until then |
 | SEC-R-03 | blocker | Credentials readable by the agent, solicited through it, not bound to a host | partly mitigated: B-011/B-108 (messages never ask for the password in chat), B-012 (host validation), B-104 (permission warnings), B-110 (credential canary), B-404 (agent recipes deny reads of the profile folder where the harness can), B-251 (`check`, `run` and `--file` refuse the profile folders, credential folders and secret files, also through links, and `..` paths; findings mask secrets and quote only scripts in `.ai4snow/`; recipes auto-approve `check` only under `.ai4snow/`). Open: plain-text profiles readable by same-user processes; B-225 (credential store, OD-12), B-226 (human-only login, host binding) |
-| SEC-R-04 | blocker | Read-only guard is bypassable | partly mitigated: B-208 (fail-closed analyzer, bypass suite, known gaps above), B-210 (run gate); the analyzer stays an accident guard and never makes `run` auto-approvable; B-404 (no agent recipe approves `run`). Open: B-221 (owner), OD-07, B-222 |
+| SEC-R-04 | blocker | Read-only guard is bypassable | partly mitigated: B-208 (fail-closed analyzer, bypass suite, known gaps above), B-210 (run gate), B-227 (the wrapper's write helpers count as writes when aliased, taken, called through `.call`/`.apply`/`.bind` or destructured; a script that names the wrapper's internals never runs); the analyzer stays an accident guard and never makes `run` auto-approvable; B-404 (no agent recipe approves `run`). Open: B-221 (owner), OD-07, B-222 |
 | SEC-R-05 | high | Logout and audit not crash-safe | mitigated: B-005 (phase-aware outcome), B-007 (sign-out deadlines, signal handlers, server-side cancel), B-211 (write-ahead history), 110 s default timeout. Residual: `taskkill /F` or closing a Windows console skips the sign-out |
 | SEC-R-07 | high (blocker for Phase 6) | Analysis output has no handling rules | open, not reachable today (no analysis or `document` command exists): OD-10, B-610, B-704 |
 | SEC-R-08 | high (blocker for Phase 6) | No authorisation guardrails for analysing instances you do not own | open, not reachable today: B-704. Acceptable-use statement above |
 | SEC-R-09 | high | Requires an MFA-exempt local admin | open: OD-05, B-223 (owner), B-224, B-228. Browser-cookie import: never (R-21). B-108 classifies MFA and SSO answers |
 | SEC-R-14 | high | Windows storage roams; POSIX modes are no-ops | mostly mitigated by B-104 (`%LOCALAPPDATA%`, nothing roams, permission warnings with `icacls`). `doctor` fails on an exposed profile (B-405). Open: warnings do not refuse, no explicit DACL at creation |
-| SEC-R-17 | high | Business data flows to the model provider and unbounded history | partly mitigated: B-211 (`history purge`), B-252 (no result values in history on any profile, shapes without any key name, keyed result fingerprints per profile, every older history file scrubbed once, the old layout's included), B-014 (16 KB stdout cap, 0600 spill), B-016 (minimise-data rule), B-216 (secret rules `DATA-*` and secret redaction on stdout and spill files), B-250 (also comparisons with secret-named identifiers, vendor tokens, URL credentials and webhook paths; the knowledge masked before storage and when shown). Open: B-227 (data policy, PII, OD-11); the history keeps every entry (OD-15) with scripts, reasons and tickets as written; spill files are not pruned |
+| SEC-R-17 | high | Business data flows to the model provider and unbounded history | partly mitigated: B-211 (`history purge`), B-252 (no result values in history on any profile, shapes without any key name, keyed result fingerprints per profile, every older history file scrubbed once, the old layout's included), B-014 (16 KB stdout cap, 0600 spill), B-016 (minimise-data rule), B-216 (secret rules `DATA-*` and secret redaction on stdout and spill files), B-250 (also comparisons with secret-named identifiers, vendor tokens, URL credentials and webhook paths; the knowledge masked before storage and when shown). Open: B-231 (personal data on protected and confidential profiles); the history keeps every entry (OD-15) with scripts, reasons and tickets as written; spill files are not pruned |

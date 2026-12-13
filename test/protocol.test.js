@@ -384,9 +384,11 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   assert.deepEqual([forged.kind, forged.missing], [undefined, undefined]);
   // But the script can print a schema error through the wrapper's own emitter, after a write: the
   // kind is the instance's report, untrusted like the rest of `error`, never proof that nothing ran.
+  // (The analyzer blocks such a script before it is sent: META-WRAPPER-INTERNAL, B-227. The
+  // emitter prints an error or meta marker only from the JSON text its epilogue builds.)
   const writes = helperRuntime.writes.length;
   const emitted = runHelpers(
-    "var gr = A4S.table('incident');\ngr.initialize();\ngr.insert();\n__a4s.emit('E', { kind: 'schema', message: 'A4S_SCHEMA: incident.x', missing: ['incident.x'] });\nreturn;",
+    'var gr = A4S.table(\'incident\');\ngr.initialize();\ngr.insert();\n__a4s.emit(\'E\', \'{"kind":"schema","message":"A4S_SCHEMA: incident.x","missing":["incident.x"]}\');\nreturn;',
   );
   assert.deepEqual([emitted.error.kind, emitted.error.missing], ["schema", [{ table: "incident", field: "x" }]]);
   assert.equal(helperRuntime.writes.length, writes + 1);

@@ -244,3 +244,88 @@ export function insecureTlsProblem(env: Env): string | undefined {
   if (env.AI4SNOW_ALLOW_INSECURE_TLS === "1") return undefined;
   return "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks for the instance connection";
 }
+
+/**
+ * Risky node flags (SEC-R-10, OD-30): they weaken, log or replace TLS verification, the CA
+ * store or the OpenSSL setup (`--tls-keylog` writes the session keys to a file, so a captured
+ * sign-in can be decrypted; `--openssl-config` can load a provider module), load or run code
+ * (`--watch` reruns it), or open the process to a debugger or a memory dump (a heap snapshot,
+ * or a core dump from `--abort-on-uncaught-exception` where core dumps are on: the password
+ * with it). One list: `doctor` warns about these in NODE_OPTIONS, and a protected instance
+ * refuses them there and on node's own command line. It is conservative; NODE_EXTRA_CA_CERTS
+ * stays the way to trust a CA.
+ */
+export const RISKY_NODE_FLAG =
+  /^(?:--tls-.+|--openssl-.+|--use-openssl-ca|--use-bundled-ca|--insecure-http-parser|--security-revert|-r|--require|--import|--loader|--experimental-loader|--experimental-config-file|--experimental-default-config-file|-e|--eval|-p|--print|--snapshot-blob|--watch.*|--inspect.*|--debug-port|--heapsnapshot-.+|--abort-on-uncaught-exception)$/;
+
+/**
+ * A protected instance also refuses `--use-system-ca`, which replaces the CA store with the
+ * system's; elsewhere it is a way to trust a CA (doctor's `ca` check, the TLS error's hint).
+ */
+const refusedOnProtected = (name: string): boolean => name === "--use-system-ca" || RISKY_NODE_FLAG.test(name);
+
+/** A flag's name as Node reads it: `--name` before any `=`, `_` read as `-`; `-rfile` is `-r`. */
+function flagName(token: string): string {
+  return token.startsWith("--") ? (token.split("=")[0] as string).replace(/_/g, "-") : token.slice(0, 2);
+}
+
+/**
+ * The flag names in NODE_OPTIONS, split as Node splits it (spaces; double quotes with backslash
+ * escapes), with `_` read as `-` as Node does; `-rfile` is `-r`. Values are never kept.
+ */
+export function nodeOptionNames(raw: string | undefined): string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let quoted = false;
+  let started = false;
+  const text = raw ?? "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string;
+    if (quoted && c === "\\" && i + 1 < text.length) {
+      token += text[++i];
+    } else if (c === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (!quoted && /\s/.test(c)) {
+      if (started) tokens.push(token);
+      token = "";
+      started = false;
+    } else {
+      token += c;
+      started = true;
+    }
+  }
+  if (started) tokens.push(token);
+  return tokens.filter((t) => /^--?[A-Za-z]/.test(t)).map(flagName);
+}
+
+/**
+ * Why this process may not talk to a protected instance (OD-30), or undefined: certificate
+ * checks switched off or allowed off, or a flag from the list above in NODE_OPTIONS or in
+ * `execArgv` (node's own command line, `process.execArgv`). Exit 64.
+ */
+export function protectedTransportProblem(env: Env, execArgv: readonly string[] = []): { message: string; hint: string } | undefined {
+  const tls = [
+    ...(env.AI4SNOW_ALLOW_INSECURE_TLS === "1" ? ["AI4SNOW_ALLOW_INSECURE_TLS=1"] : []),
+    ...(env.NODE_TLS_REJECT_UNAUTHORIZED === "0" ? ["NODE_TLS_REJECT_UNAUTHORIZED=0"] : []),
+  ];
+  const refused = (names: string[]): string[] => [...new Set(names.filter(refusedOnProtected))];
+  const options = refused(nodeOptionNames(env.NODE_OPTIONS));
+  const command = refused(execArgv.filter((arg) => /^--?[A-Za-z]/.test(arg)).map(flagName));
+  if (!tls.length && !options.length && !command.length) return undefined;
+  const risk = "(code loaded into the process, a debugger, a memory dump or weaker TLS)";
+  const parts = [
+    ...(tls.length ? [`${tls.join(" and ")} (certificate checks stay on there)`] : []),
+    ...(options.length ? [`NODE_OPTIONS with ${options.join(", ")} ${risk}`] : []),
+    ...(command.length ? [`node started with ${command.join(", ")} ${risk}`] : []),
+  ];
+  const without = [
+    ...tls.map((t) => t.split("=")[0]),
+    ...(options.length ? ["those NODE_OPTIONS flags"] : []),
+    ...(command.length ? ["those node flags (run ai-4-snow itself)"] : []),
+  ];
+  return {
+    message: `A protected instance refuses ${parts.join(", and ")}; nothing was sent.`,
+    hint: `run it without ${without.join(", ")}; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file`,
+  };
+}

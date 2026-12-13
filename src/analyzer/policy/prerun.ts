@@ -4,6 +4,12 @@
 // `usage` → 64; `block` → 3 `failure:"blocked"`; `protected` → 3 `failure:"protected"`;
 // `warn`/`pass` → the script is sent.
 //
+// A protected instance is read-only (OD-11, B-227): `--write`, and every W or X finding, is
+// refused whatever the flags, no finding names a flag there, and `--allow-heavy` lifts nothing.
+// A script the analyzer could not parse is never forced onto a protected instance: only a text
+// scan judged it, so neither the load guard nor the exact write rules ran. Its PERF escalations
+// stay forceable and suppressible until PERF-PRECISION (OD-30).
+//
 // The policy runs on ungrouped findings, one per occurrence; grouping into `lines` is
 // done later by the output layer.
 
@@ -60,6 +66,16 @@ export interface PolicyContext {
   kbUnverified?: boolean;
   /** `--raw`: no wrapper, so nothing checks the names the knowledge lacks before the script runs (B-253). */
   raw?: boolean;
+  /**
+   * The script did not parse (Rhino-only syntax, or an analyzer failure): its safety findings
+   * come from a text scan (fallback.ts), and no rule that needs the parsed code ran.
+   */
+  unparsed?: boolean;
+  /**
+   * `check` (OD-30, U16): the protected confirmation is not part of the verdict, so a read is
+   * never blocked for it; the output names the consent instead. A refused write still is.
+   */
+  confirmationLater?: boolean;
 }
 
 /** An inline suppression, already parsed and validated (reason present) by the caller. */
@@ -70,22 +86,12 @@ export interface Suppression {
   reason: string;
 }
 
-export interface PolicyOptions {
-  /**
-   * Tier X on a protected instance. `refuse` (default) refuses it even with `--allow` and
-   * `--force` (R-23, pending OD-11; the approval path is B-227). `allow-flag` applies the
-   * non-protected rule: `--allow <RULE>` unlocks it.
-   */
-  protectedTierX?: "refuse" | "allow-flag";
-}
-
 export interface PolicyInput {
   findings: readonly PolicyFinding[];
   rules: RuleCatalog;
   flags: PolicyFlags;
   context: PolicyContext;
   suppressions?: readonly Suppression[];
-  options?: PolicyOptions;
 }
 
 export type Decision = "pass" | "warn" | "block" | "protected" | "usage";
@@ -102,8 +108,13 @@ export interface PolicyResult {
   findings: PolicyFinding[];
   /** Rule IDs whose block was turned into a warning by `--force` (§7.3). */
   forced: string[];
-  /** Tier X rule IDs refused on a protected instance; no flag unlocks them. */
+  /** Tier W and X rule IDs refused on a protected instance; no flag unlocks them (OD-11). */
   refused: string[];
+  /**
+   * The protected instance is read-only (OD-11, B-227): `--write`, or a W or X finding, refused
+   * the script, and no flag unlocks it. `decision` is then `protected`.
+   */
+  writeRefused: boolean;
   suppressed: AppliedSuppression[];
   /** Command-line errors; non-empty exactly when `decision` is `usage`. */
   usage: string[];
@@ -129,6 +140,7 @@ export const POLICY_RULES: readonly RuleDef[] = [
   { id: "WRITE-UNVERIFIED-FILTER", tier: "X", suppressible: false },
   { id: "META-UNUSED-ALLOW", tier: "R", suppressible: false },
   { id: "META-UNUSED-WRITE", tier: "R", suppressible: false },
+  { id: "META-WRITE-REFUSED", tier: "R", suppressible: false },
 ];
 
 const BULK_WRITE_RULES: ReadonlySet<string> = new Set(["WRITE-BULK", "WRITE-UNFILTERED-BULK"]);
@@ -152,10 +164,11 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     return def.tier;
   };
 
-  const usage = usageErrors(flags, rules);
+  const usage = usageErrors(flags, rules, context);
 
-  // 1. Default actions come from the rules, for the context they ran in.
-  let findings: PolicyFinding[] = input.findings.map((f) => ({ ...f }));
+  // 1. Default actions come from the rules, for the context they ran in. No write runs on a
+  // protected instance, so whether it could be rolled back does not matter there.
+  let findings: PolicyFinding[] = input.findings.filter((f) => !(context.protected && f.rule === "WRITE-NO-ROLLBACK")).map((f) => ({ ...f }));
   const hasWriteTier = findings.some((f) => tierOf(f.rule) !== "R");
 
   // 2. Escalations.
@@ -165,10 +178,6 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule)) escalate(f, "fix");
     else if (flags.write && KB_WRITE_REFUSAL.has(f.rule)) escalate(f, "fix");
     else if (hasWriteTier && RUNTIME_FAILURE_CORR.has(f.rule)) escalate(f, "fix");
-    else if (context.protected && f.rule === "WRITE-NO-ROLLBACK") {
-      escalate(f, "approve");
-      f.unlock = "--rollback";
-    }
   }
 
   // 3. Downgrades: knowledge findings that cannot be trusted become information (B-315),
@@ -182,31 +191,41 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   const suppressed: AppliedSuppression[] = [];
   findings = findings.filter((f) => {
     const s = input.suppressions?.find((s) => s.rule === f.rule && (s.line === undefined || s.line === f.line));
-    if (!s || !isSuppressible(rules.get(f.rule)) || f.certain || rawRefusal(f, context)) return true;
+    if (!s || !isSuppressible(rules.get(f.rule), context) || f.certain || rawRefusal(f, context)) return true;
     suppressed.push({ rule: f.rule, line: f.line, reason: s.reason });
     return false;
   });
 
   // 5. Tier unlocks. A flag on the command line is the only consent; --force never unlocks.
-  const refuseX = context.protected && (input.options?.protectedTierX ?? "refuse") === "refuse";
+  // A protected instance is read-only (OD-11): every W and X finding is refused, whatever the
+  // flags, so nothing resolves it there (`resolve: "none"`, like META-WRITE-REFUSED).
   const refused = new Set<string>();
   for (const f of findings) {
     const tier = tierOf(f.rule);
     if (tier === "R") continue;
-    f.resolve = "approve";
-    if (tier === "X" && refuseX) {
+    if (context.protected) {
       f.action = "block";
-      delete f.unlock;
+      f.resolve = "none";
       refused.add(f.rule);
       continue;
     }
+    f.resolve = "approve";
     f.unlock = tier === "W" ? "--write" : `--allow ${f.rule}`;
     const unlocked = tier === "W" ? flags.write : flags.allow.includes(f.rule);
     f.action = unlocked ? "info" : "block";
   }
+  // Nothing a flag unlocks elsewhere (a write, a call-out, the full scan, an unchecked script)
+  // runs on a protected instance, so no finding there names a flag or waits for an approval.
+  if (context.protected) {
+    for (const f of findings) {
+      delete f.unlock;
+      if (f.resolve === "approve") f.resolve = "none";
+    }
+  }
 
-  // The full scan the user accepted with --allow-heavy runs, with a warning.
-  if (flags.allowHeavy) for (const f of findings) if (f.rule === HEAVY_RULE && f.action === "block") f.action = "warn";
+  // The full scan the user accepted with --allow-heavy runs, with a warning; never on a
+  // protected instance (OD-11), where the CLI refuses the flag.
+  if (flags.allowHeavy && !context.protected) for (const f of findings) if (f.rule === HEAVY_RULE && f.action === "block") f.action = "warn";
 
   // 6. --force: blocks the agent could fix become warnings, within the limits of §7.3.
   const forced = new Set<string>();
@@ -219,22 +238,29 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     }
   }
 
-  findings.push(...unusedFlagFindings(findings, flags, tierOf, rules));
+  // No flag unlocks anything on a protected instance, so there is nothing to report as unused.
+  if (!context.protected) findings.push(...unusedFlagFindings(findings, flags, tierOf, rules));
 
-  // 7. Decide.
+  // 7. Decide. A refused write comes first: no flag and no fix of another finding sends it. A
+  // block comes before the protected confirmation, so the user confirms the script that runs.
+  const writeRefused = context.protected && (flags.write || refused.size > 0);
+  // OD-30 (U16): no block without a finding. --write alone, refused, gets one of its own.
+  if (writeRefused && refused.size === 0) findings.push(writeRefusedFinding());
   let decision: Decision = "pass";
   if (usage.length > 0) decision = "usage";
-  else if ((context.protected && !flags.allowProtected) || refused.size > 0) decision = "protected";
+  else if (writeRefused) decision = "protected";
   else if (findings.some((f) => f.action === "block")) decision = "block";
+  else if (context.protected && !flags.allowProtected && !context.confirmationLater) decision = "protected";
   else if (findings.some((f) => f.action === "warn")) decision = "warn";
 
-  return { decision, findings, forced: [...forced], refused: [...refused], suppressed, usage };
+  return { decision, findings, forced: [...forced], refused: [...refused], writeRefused, suppressed, usage };
 }
 
-function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>): string[] {
+function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, context: PolicyContext): string[] {
   const errors: string[] = [];
   const hasReason = (flags.reason ?? "").trim() !== "";
-  if (flags.write && !hasReason) errors.push('--write needs --reason "<why the change is made>"');
+  // A protected instance refuses the write itself (OD-11), so it never asks for its reason.
+  if (flags.write && !hasReason && !context.protected) errors.push('--write needs --reason "<why the change is made>"');
   if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
   for (const id of flags.allow) {
     if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
@@ -247,8 +273,17 @@ function escalate(f: PolicyFinding, resolve: Resolve): void {
   f.resolve = resolve;
 }
 
-function isSuppressible(def: RuleDef | undefined): boolean {
+/** Findings that mean the script did not parse, so only the text scan judged it. */
+const UNPARSED_RULES: ReadonlySet<string> = new Set(["ES-SYNTAX", "ES-RHINO-EXT", "ANALYZER-INTERNAL"]);
+
+/**
+ * Whether an inline comment may lower this rule (§7.2): suppressible tier-R rules only, never
+ * ES-SYNTAX or DATA-SECRET-*, and on a protected instance never a finding that the script did
+ * not parse (B-227).
+ */
+export function isSuppressible(def: RuleDef | undefined, context: Pick<PolicyContext, "protected">): boolean {
   if (!def || !def.suppressible || def.tier !== "R") return false;
+  if (context.protected && UNPARSED_RULES.has(def.id)) return false;
   return def.id !== "ES-SYNTAX" && !def.id.startsWith("DATA-SECRET-");
 }
 
@@ -261,6 +296,9 @@ function rawRefusal(f: PolicyFinding, context: PolicyContext): boolean {
 }
 
 function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContext): boolean {
+  // A protected instance never takes a script that was not fully parsed (B-227).
+  if (context.protected && (context.unparsed || UNPARSED_RULES.has(f.rule))) return false;
+  // An unchecked script is sent only as an approved write.
   if (f.rule === "ANALYZER-INTERNAL") return flags.write;
   if (f.certain || rawRefusal(f, context) || f.resolve !== "fix" || f.rule === "ES-SYNTAX" || f.rule === HEAVY_RULE) return false;
   return !(context.protected && f.rule.startsWith("KB-UNKNOWN-"));
@@ -288,6 +326,22 @@ function unverifiedFilterFindings(findings: readonly PolicyFinding[]): PolicyFin
     });
   }
   return out;
+}
+
+/**
+ * `--write` refused on a protected instance for a script with no W or X finding (OD-30, U16): the
+ * block's own finding. Line 0: not tied to a source line; nothing resolves it, and it names no flag.
+ */
+function writeRefusedFinding(): PolicyFinding {
+  return {
+    rule: "META-WRITE-REFUSED",
+    action: "block",
+    resolve: "none",
+    line: 0,
+    column: 0,
+    snippet: "",
+    message: "A write was asked for, and a protected instance is read-only: no write runs there, whatever the flags.",
+  };
 }
 
 /** Notices for flags that unlocked nothing (§5.3). Line 0: not tied to a source line. */

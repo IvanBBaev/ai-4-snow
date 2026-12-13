@@ -19,10 +19,10 @@ import {
 } from "./policy/prerun.js";
 import { CORRECTNESS_RULES } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
-import { DATA_RULES } from "./rules/data.js";
+import { DATA_RULES, REDACTION_NOTE } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
-import { PERF_RULES } from "./rules/perf.js";
+import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { EsLevel, Finding } from "./types.js";
@@ -55,11 +55,13 @@ export interface Verdict {
   omitted: number;
   forced: string[];
   refused: string[];
+  /** The protected instance is read-only and the script (or `--write`) would write: no flag unlocks it (OD-11, B-227). */
+  writeRefused?: true;
   /** Findings lowered by an inline suppression comment (§7.2). */
   suppressed: AppliedSuppression[];
   usage: string[];
   next?: string;
-  /** SHA-256 of the script as decoded (what the user approves, B-227). */
+  /** SHA-256 of the script as decoded: the script the analyzer judged and the user is shown. */
   scriptHash: string;
   /** The knowledge build the KB rules checked the script against; absent when they did not run. */
   knowledge?: { build: string; stale: boolean };
@@ -95,9 +97,20 @@ export function scriptHash(script: string): string {
 
 const ACTION_ORDER: Record<string, number> = { block: 0, warn: 1, info: 2 };
 
+/**
+ * The `next` of a write refused on a protected instance (OD-11, B-227): `refused` are its W and X
+ * rules, none when `--write` alone was refused. It names no flag: none unlocks a write there, so
+ * the agent must not look for one.
+ */
+export function readOnlyNext(refused: readonly string[]): string {
+  const what = refused.length ? `${refused.join(", ")} never run` : "A write never runs";
+  return `${what} on a protected instance: it is read-only, and no flag unlocks that. Tell the user; use an unprotected development instance instead.`;
+}
+
 /** The one-sentence instruction for the agent (§8.2), or undefined when nothing blocks. */
-export function nextStep(findings: readonly Finding[], refused: readonly string[], decision: Decision): string | undefined {
+export function nextStep(findings: readonly Finding[], refused: readonly string[], decision: Decision, writeRefused = false): string | undefined {
   if (decision !== "block" && decision !== "protected") return undefined;
+  if (writeRefused) return readOnlyNext(refused);
   // Counted as the agent sees them: one entry per rule and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
   const fix = blocks.filter((f) => f.resolve === "fix");
@@ -116,7 +129,6 @@ export function nextStep(findings: readonly Finding[], refused: readonly string[
     const reason = others.includes("--write") || allowed.length ? ' --reason "<why>"' : "";
     parts.push(`This script writes data or calls out. Show it to the user; only if they approve, rerun with ${unlock.join(" ")}${reason}.`);
   }
-  if (refused.length) parts.push(`${refused.join(", ")} never run on a protected instance: tell the user; no flag unlocks it.`);
   return parts.join(" ") || "Do not send this script; report the findings to the user.";
 }
 
@@ -127,6 +139,16 @@ const assertable = (f: PolicyFinding): PolicyFinding["schemaRef"] => {
   const ref = f.schemaRef;
   return ref && SCHEMA_NAME.test(ref.table) && (ref.field === undefined || SCHEMA_NAME.test(ref.field)) ? ref : undefined;
 };
+
+/** A protected instance refuses every flag these sentences offer (B-227), so its findings drop them. */
+const FLAG_ADVICE = [` ${REDACTION_NOTE}`, ` ${FULL_SCAN_CONSENT}`];
+
+function withoutFlagAdvice(f: PolicyFinding): void {
+  for (const advice of FLAG_ADVICE) {
+    f.message = f.message.replace(advice, "");
+    if (f.fix !== undefined) f.fix = f.fix.replace(advice, "");
+  }
+}
 
 /** table → fields of the KB-UNKNOWN-* findings (suppressed ones too: the platform decides). */
 export function schemaAssertions(findings: readonly PolicyFinding[]): Record<string, string[]> | undefined {
@@ -164,22 +186,28 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     ...(knowledge ? { knowledge } : {}),
     ...(target ? { es: target.es, scope: target.scope } : {}),
   });
-  const inline = parseSuppressions(comments, source, RULE_CATALOG);
+  const inline = parseSuppressions(comments, source, RULE_CATALOG, { protected: options.context.protected });
   const policy = decidePrerun({
     findings: [...analysis.findings, ...inline.findings],
     rules: RULE_CATALOG,
     flags: options.flags,
-    context: { ...options.context, ...(knowledge?.stale ? { knowledgeStale: true } : {}), ...(options.raw ? { raw: true } : {}) },
+    context: {
+      ...options.context,
+      ...(knowledge?.stale ? { knowledgeStale: true } : {}),
+      ...(options.raw ? { raw: true } : {}),
+      ...(analysis.parsed ? {} : { unparsed: true }),
+    },
     suppressions: inline.suppressions,
   });
   policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
+  if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
   const mode = analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, ...finding }) => finding)).sort(
     (a, b) => (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) || a.line - b.line || a.column - b.column,
   );
   const shown = options.all ? grouped : grouped.slice(0, MAX_SHOWN_FINDINGS);
-  const next = nextStep(policy.findings, policy.refused, policy.decision);
+  const next = nextStep(policy.findings, policy.refused, policy.decision, policy.writeRefused);
   // B-253: every name the knowledge flags is asserted, stale or not, forced, suppressed or not;
   // --raw posts no wrapper, so nothing can assert.
   const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings) : undefined;
@@ -193,6 +221,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     omitted: grouped.length - shown.length,
     forced: policy.forced,
     refused: policy.refused,
+    ...(policy.writeRefused ? { writeRefused: true as const } : {}),
     suppressed: policy.suppressed,
     usage: policy.usage,
     ...(next ? { next } : {}),

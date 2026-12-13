@@ -31,15 +31,17 @@ import {
   pathsFor,
   permissionWarnings,
   readInstanceFile,
+  ticketWaiverOf,
   type AclReader,
   type Env,
   type InstanceProfile,
 } from "./config.js";
 import { CliError } from "./errors.js";
-import { insecureTlsProblem } from "./http.js";
+import { insecureTlsProblem, nodeOptionNames, RISKY_NODE_FLAG } from "./http.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
 import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
+import type { IoDetail } from "./output.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import type { ProbeResult } from "./runner.js";
 import { activeAuthFailure } from "./session.js";
@@ -65,11 +67,20 @@ export interface DoctorOutput {
   command: "doctor";
   /** False when any check failed (exit 64). */
   ok: boolean;
+  /** `--online` on a protected instance could not write its history line, so it did not sign in (exit 2, B-227). */
+  failure?: "io";
+  io?: IoDetail;
   /** The instance named with -i. */
   instance?: string;
   version: string;
   online: boolean;
   checks: DoctorCheck[];
+}
+
+/** `--online` did not sign in: why, and what to do (B-227). */
+export interface DoctorProbeStop {
+  stopped: string;
+  hint: string;
 }
 
 export interface DoctorInputs {
@@ -89,7 +100,7 @@ export interface DoctorInputs {
    * `--online`: signs in to the profile. The CLI applies the protected confirmation first; a
    * refusal is thrown and becomes the usual exit-3 envelope.
    */
-  probe?: (profile: InstanceProfile) => Promise<ProbeResult>;
+  probe?: (profile: InstanceProfile) => Promise<ProbeResult | DoctorProbeStop>;
 }
 
 const ok = (check: string, detail: string, extra: Partial<DoctorCheck> = {}): DoctorCheck => ({ check, status: "ok", detail, ...extra });
@@ -129,26 +140,18 @@ export function nodeCheck(nodeVersion: string, platform: NodeJS.Platform): Docto
   return ok("node", `Node ${nodeVersion} on ${platform} (needs ${MIN_NODE} or newer)`);
 }
 
-/** NODE_OPTIONS flags that load code into the process or weaken TLS (SEC-R-10). */
-const RISKY_NODE_OPTION =
-  /^(?:-r|--require|--import|--loader|--experimental-loader|--inspect(?:-brk|-wait)?|--insecure-http-parser|--security-revert|--openssl-legacy-provider|--tls-min-v1\.[01]|--tls-max-v1\.[0-2]|--tls-cipher-list)$/;
-
-/** The flag names of NODE_OPTIONS; values (paths, numbers) are never shown. */
-export function nodeOptionFlags(raw: string | undefined): string[] {
-  return (raw ?? "")
-    .split(/\s+/)
-    .filter((token) => /^--?[a-z]/i.test(token))
-    .map((token) => token.split("=")[0] as string);
-}
-
+/**
+ * NODE_OPTIONS's flags, by name only (never their values): a warning for the risky ones, the
+ * list a protected instance refuses (http.ts, SEC-R-10).
+ */
 export function nodeOptionsCheck(env: Env): DoctorCheck {
-  const flags = nodeOptionFlags(env.NODE_OPTIONS);
+  const flags = nodeOptionNames(env.NODE_OPTIONS);
   if (!flags.length) return ok("node-options", env.NODE_OPTIONS?.trim() ? "NODE_OPTIONS holds no flags" : "NODE_OPTIONS is not set");
-  const risky = flags.filter((flag) => RISKY_NODE_OPTION.test(flag));
+  const risky = [...new Set(flags.filter((flag) => RISKY_NODE_FLAG.test(flag)))];
   if (risky.length) {
     return warn(
       "node-options",
-      `NODE_OPTIONS loads code into or changes the TLS of every Node process: ${risky.join(", ")}`,
+      `NODE_OPTIONS loads code into every Node process, opens it to a debugger or a memory dump, or changes its TLS, and a protected instance refuses it: ${risky.join(", ")}`,
       "make sure you set NODE_OPTIONS yourself (a repository's editor or terminal settings can set it); unset what you do not need",
     );
   }
@@ -233,7 +236,7 @@ export function tlsCheck(env: Env): DoctorCheck {
 
 export function caCheck(env: Env, nodeVersion: string): DoctorCheck {
   const sources: string[] = [];
-  const systemCa = nodeOptionFlags(env.NODE_OPTIONS).includes("--use-system-ca");
+  const systemCa = nodeOptionNames(env.NODE_OPTIONS).includes("--use-system-ca");
   if (systemCa) {
     if (!versionAtLeast(nodeVersion, 23, 8))
       return warn(
@@ -458,7 +461,9 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
   }
   const missing = ["SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   const protection = values.SN_PROTECTED === undefined ? "protected (SN_PROTECTED missing: protected by default)" : isProtected ? "protected" : "not protected";
-  const detail = `${host}, ${protection}, credentials from the instance file`;
+  // The waiver a person wrote into the profile (B-227) is always shown.
+  const waiver = ticketWaiverOf(values);
+  const detail = `${host}, ${protection}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
   if (missing.length) {
     return {
       check: fail(
@@ -525,6 +530,7 @@ async function probeCheck(inputs: DoctorInputs, name: string, profileOk: boolean
   if (!tlsOk) return fail("probe", "not probed: certificate checks are off", "fix the tls check first", at);
   const profile = loadInstance(name, inputs.env);
   const result = await (inputs.probe as NonNullable<DoctorInputs["probe"]>)(profile);
+  if ("stopped" in result) return fail("probe", `not probed: ${result.stopped}`, result.hint, at);
   if (result.ok) return ok("probe", `signed in and opened Scripts - Background in ${result.durationMs} ms; nothing ran`, at);
   const what = `${result.failure ?? "failed"}${result.reason ? ` (${result.reason})` : ""}: ${result.message ?? ""}`.trim();
   return fail("probe", what, result.hint ?? result.cause?.hint ?? `ai-4-snow probe -i ${name}`, at);

@@ -78,6 +78,7 @@ if (tooOld) {
         env: process.env,
         platform: process.platform,
         signal: interrupt.signal,
+        execArgv: process.execArgv,
       },
     ).then((code) => {
       process.exitCode = code;

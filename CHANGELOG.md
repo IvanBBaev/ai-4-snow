@@ -232,6 +232,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - `discover --refresh` exits 64 with a message that names `--incremental`, the refresh that
   exists; no alias is added. `kb` with a subcommand it does not list is a usage error before the
   profile or the knowledge is read (B-316).
+- `run` on a protected instance asks for the user's confirmation only after the analyzer: a
+  script that must change, or that would write, is reported first, so the user confirms the
+  script that runs. The confirmation message also asks for the ticket (B-227).
 
 ### Fixed
 
@@ -355,6 +358,65 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   secret-named `KEY=value` value whole), and edits that would copy a secret are dropped. `check`
   makes no request and writes nothing, not even a knowledge cache, and agent recipes
   auto-approve it only for a script in `.ai4snow/`, as OD-37 decides (B-251).
+- A protected instance is read-only (OD-11): `--write`, and every write or tier-X finding,
+  exits 3 with `failure: "protected"`, `needsUserConfirmation: false` and a `next` that names no
+  flag, whatever the flags; `check -i <protected>` refuses the same writes. `--write` alone
+  carries a finding of its own, `META-WRITE-REFUSED` (line 0), so no block comes without a
+  finding, and every refused finding there carries the new `resolve: "none"` instead of
+  `"approve"`: nothing unlocks it. `--no-history`, `--raw` and `--allow-heavy` exit 64 there
+  (OD-30, B-227).
+- `check -i <protected>` judges the script as anywhere else: a read is no longer blocked for the
+  missing confirmation (nor in `run --dry-run`), and the output adds `protected: true` and
+  `consent`, the confirmation and the ticket the run will need (OD-30, B-227).
+- A confirmed `run`, `discover` (every mode), `probe` (with `--capabilities` or not) or
+  `doctor --online` on a protected instance needs `--ticket`, unless a person wrote
+  `SN_TICKET_WAIVER="<who, why>"` into the profile; `probe` and `doctor` take `--ticket`. The
+  waiver shows in `instances` (`ticketWaiver`), `doctor`, the command's `target`, the history line
+  and the trailer (`ticket: waived`). `--ticket` takes ticket IDs only, on every profile:
+  one or more comma-separated IDs, at most 120 characters, each an ASCII letter or digit and then
+  letters, digits and `. _ : # / -`; a sentence (`N/A for read-only`, `No ticket provided`), a
+  look-alike letter, a placeholder ID (`n/a`, `tbd`, `test`, `x`, `0`, …) or an ID that starts
+  with `waived` exits 64 (OD-30, B-227).
+- Reasons, tickets and the ticket waiver are normalised (NFKC) and lose invisible characters
+  (zero-width spaces, the soft hyphen, bidi controls) before the trailer and the history
+  (B-227).
+- On a protected instance `AI4SNOW_ALLOW_INSECURE_TLS=1` and node flags that weaken, log or
+  replace TLS or the CA store (`--tls-keylog` and `--openssl-config` among them), load or run
+  code, or open a debugger or a heap or core dump (`--abort-on-uncaught-exception`), in
+  `NODE_OPTIONS` or on node's own command line, exit 64 before any request (OD-30, B-227).
+- `doctor`'s `node-options` check warns about the same list, read as Node reads `NODE_OPTIONS`:
+  it missed `--tls-keylog`, `--openssl-config` and quoted flags, and showed `-r./file` with its
+  path (B-227).
+- On a protected instance the history line is written before anything is sent, or nothing is
+  sent: exit 2 with the new `failure: "io"` and `io: {code, path}`; `probe` and
+  `doctor --online` journal their sign-in there the same way (OD-30, B-227).
+- On a protected instance `--force` lowers nothing in a script the analyzer could not parse
+  (`ES-RHINO-EXT`, `ANALYZER-INTERNAL`): only a text scan judged it, so no PERF rule ran and a
+  write inside `with` went unseen. Its wrapper has no `A4S.mustInsert` or `A4S.mustUpdate`
+  (B-227). Its PERF blocks stay forceable and suppressible until B-273 (OD-30).
+- `A4S.mustInsert` and `A4S.mustUpdate` reached through an alias or a parameter
+  (`var h = A4S; h.mustInsert(gr)`, `function save(api, gr) { api.mustUpdate(gr); }`), taken
+  without a call (`var f = A4S.mustInsert`, `.call`, `.apply`, `.bind`), destructured
+  (`var { mustInsert } = A4S`), and in the text scan of a script that did not parse, are writes;
+  they passed as reads, so such a run needed no `--write` and recorded no rollback (B-227).
+- A script that names the wrapper's internals, `__a4s` or `__ai4snowResult`, or reaches them
+  through Rhino's `.__parent__`, `.__proto__` or a read of `.caller`, is blocked on every profile
+  with `META-WRAPPER-INTERNAL`, which neither `--force`, a comment nor any flag lowers: through
+  `__a4s` it could insert past the analyzer (`__a4s.api.mustInsert(gr)`), or print a forged
+  result (`A4S.table.__parent__.emit('R', …)`), a forged capped result (`__a4s.emit('T', …)`) or
+  forged instance identity (`__a4s.meta = …`, which reached `live.json`) (B-227).
+- The wrapper's error, capped and meta markers no longer change with what the script does to
+  built-ins and globals: the prelude captures `JSON.stringify`, `gs.print`, the built-in methods
+  and the meta marker's platform calls before the script's first line, reads the build and
+  instance identity then, and writes those markers by hand. A script that set
+  `Object.prototype.toJSON` (or replaced `JSON.stringify` or `gs.print`) could forge the build,
+  instance identity and update set that `live.json` keeps. `META-WRAPPER-INTERNAL` also blocks a
+  change of `JSON`, `JSON.stringify`, `gs.print`, a `toJSON` on a built-in's prototype, or
+  `Function.prototype.call`/`apply`, assigned or defined; polyfills of other methods stay
+  allowed (B-227).
+- `add` refuses line breaks and other control characters in `--host` and `--user` (exit 64): a
+  user name with a line break wrote a key of its own, such as `SN_TICKET_WAIVER`, into the
+  profile (B-227).
 
 ## [0.1.0] - 2026-12-12
 

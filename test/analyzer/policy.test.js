@@ -5,6 +5,7 @@ import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 const RULES = new Map(
   [
     ["ES-SYNTAX", "R", false],
+    ["ES-RHINO-EXT", "R", true],
     ["ES-LEVEL", "R", true],
     ["ANALYZER-INTERNAL", "R", false],
     ["PERF-UNBOUNDED-QUERY", "R", true],
@@ -25,6 +26,7 @@ const RULES = new Map(
 
 const DEFAULTS = {
   "ES-SYNTAX": ["block", "fix"],
+  "ES-RHINO-EXT": ["block", "fix"],
   "ES-LEVEL": ["block", "fix"],
   "ANALYZER-INTERNAL": ["block", "approve"],
   "PERF-UNBOUNDED-QUERY": ["warn", "fix"],
@@ -74,6 +76,8 @@ const INSTANCES = {
   "protected, no --allow-protected": { context: { protected: true }, flags: {} },
 };
 // Columns follow FLAG_SETS: none, write, allow, write+allow, force, write+allow+force.
+// A protected instance is read-only (OD-11, B-227): --write and every W/X finding are refused; a
+// block comes before the confirmation. Its PERF escalation stays forceable until PERF-PRECISION (OD-30).
 const MATRIX = {
   open: {
     R: ["warn", "warn", "warn", "warn", "warn", "warn"],
@@ -81,12 +85,12 @@ const MATRIX = {
     X: ["block", "block", "pass", "pass", "block", "pass"],
   },
   protected: {
-    R: ["block", "block", "block", "block", "warn", "warn"],
-    W: ["block", "pass", "block", "pass", "block", "pass"],
+    R: ["block", "protected", "block", "protected", "warn", "protected"],
+    W: ["protected", "protected", "protected", "protected", "protected", "protected"],
     X: ["protected", "protected", "protected", "protected", "protected", "protected"],
   },
   "protected, no --allow-protected": {
-    R: ["protected", "protected", "protected", "protected", "protected", "protected"],
+    R: ["block", "protected", "block", "protected", "protected", "protected"],
     W: ["protected", "protected", "protected", "protected", "protected", "protected"],
     X: ["protected", "protected", "protected", "protected", "protected", "protected"],
   },
@@ -104,6 +108,9 @@ for (const [instance, setup] of Object.entries(INSTANCES)) {
         });
         assert.equal(r.decision, expected);
         assert.deepEqual(r.usage, []);
+        // A refused write is the only protected decision a confirmation cannot lift; no finding names a flag there.
+        assert.equal(r.writeRefused, setup.context.protected && (tier !== "R" || Boolean(flags.write)));
+        if (setup.context.protected) assert.ok(r.findings.every((f) => f.unlock === undefined));
       });
     });
   }
@@ -139,32 +146,43 @@ test("--write never unlocks X and --allow never unlocks another rule", () => {
   assert.equal(r.decision, "block");
 });
 
-test("protected × X is refused even with --allow, --write and --force, with no unlock offered", () => {
+test("protected × W and X are refused even with --allow, --write and --force, with no unlock offered", () => {
   const r = decide({
-    findings: [finding("SEC-IMPERSONATE"), finding("PERF-GR-IN-LOOP")],
+    findings: [finding("SEC-IMPERSONATE"), finding("WRITE-DML"), finding("PERF-GR-IN-LOOP")],
     flags: { allowProtected: true, write: true, force: true, reason: "r", allow: ["SEC-IMPERSONATE"] },
     context: { protected: true },
   });
   assert.equal(r.decision, "protected");
-  assert.deepEqual(r.refused, ["SEC-IMPERSONATE"]);
-  const x = byRule(r, "SEC-IMPERSONATE");
-  assert.equal(x.action, "block");
-  assert.equal(x.unlock, undefined);
+  assert.equal(r.writeRefused, true);
+  assert.deepEqual(r.refused, ["SEC-IMPERSONATE", "WRITE-DML"]);
+  // Nothing resolves a refused write there: no flag, no approval (OD-11, OD-30).
+  for (const rule of r.refused) assert.deepEqual([byRule(r, rule).action, byRule(r, rule).resolve, byRule(r, rule).unlock], ["block", "none", undefined]);
   assert.deepEqual(r.forced, []);
   assert.ok(!rulesOf(r).includes("META-UNUSED-ALLOW"));
 });
 
-test("protectedTierX 'allow-flag' applies the --allow rule on a protected instance", () => {
-  const run = (allow) =>
-    decide({
-      findings: [finding("SEC-IMPERSONATE")],
-      flags: { allowProtected: true, reason: "r", allow },
-      context: { protected: true },
-      options: { protectedTierX: "allow-flag" },
-    });
-  assert.equal(run([]).decision, "block");
-  assert.equal(run(["SEC-IMPERSONATE"]).decision, "pass");
-  assert.deepEqual(run(["SEC-IMPERSONATE"]).refused, []);
+test("check on a protected instance (confirmationLater): a read is not blocked for the confirmation; findings and writes still decide", () => {
+  const context = { protected: true, confirmationLater: true };
+  assert.equal(decide({ findings: [], flags: {}, context }).decision, "pass");
+  assert.equal(decide({ findings: [finding("PERF-GR-IN-LOOP")], flags: {}, context }).decision, "warn");
+  assert.equal(decide({ findings: [finding("PERF-UNBOUNDED-QUERY")], flags: {}, context }).decision, "block");
+  const write = decide({ findings: [finding("WRITE-DML")], flags: {}, context });
+  assert.deepEqual([write.decision, write.writeRefused], ["protected", true]);
+});
+
+test("protected: --write alone is a refused write, with a finding of its own; a read is not", () => {
+  const write = decide({ findings: [], flags: { allowProtected: true, write: true, reason: "r" }, context: { protected: true } });
+  assert.deepEqual([write.decision, write.writeRefused, write.refused], ["protected", true, []]);
+  // OD-30 (U16): no block without a finding; nothing resolves this one.
+  const meta = byRule(write, "META-WRITE-REFUSED");
+  assert.deepEqual([meta.action, meta.resolve, meta.line, meta.unlock], ["block", "none", 0, undefined]);
+  assert.doesNotMatch(meta.message, /--/, "it names no flag");
+  const withFinding = decide({ findings: [finding("WRITE-DML")], flags: { allowProtected: true, write: true, reason: "r" }, context: { protected: true } });
+  assert.ok(!rulesOf(withFinding).includes("META-WRITE-REFUSED"), "a W or X finding explains the block itself");
+  const read = decide({ findings: [], flags: { allowProtected: true, reason: "r" }, context: { protected: true } });
+  assert.deepEqual([read.decision, read.writeRefused], ["pass", false]);
+  const unconfirmed = decide({ findings: [], flags: {}, context: { protected: true } });
+  assert.deepEqual([unconfirmed.decision, unconfirmed.writeRefused], ["protected", false]);
 });
 
 // --- Usage: --reason (R-26) and --allow validation -------------------------------------
@@ -181,10 +199,13 @@ test("--write without --reason is decision usage", () => {
 test("usage wins over every other decision", () => {
   const r = decide({
     findings: [finding("SEC-IMPERSONATE"), finding("ES-SYNTAX")],
-    flags: { write: true },
+    flags: { write: true, allow: ["NO-SUCH-RULE"] },
     context: { protected: true },
   });
   assert.equal(r.decision, "usage");
+  // A protected instance refuses the write itself, so it never asks for the write's reason (B-227).
+  const refused = decide({ findings: [finding("WRITE-DML")], flags: { write: true }, context: { protected: true } });
+  assert.deepEqual([refused.decision, refused.usage], ["protected", []]);
 });
 
 test("--allow-protected without --reason is decision usage", () => {
@@ -290,15 +311,13 @@ test("no WRITE-UNVERIFIED-FILTER for another binding or without a binding", () =
   assert.ok(!rulesOf(r).includes("WRITE-UNVERIFIED-FILTER"));
 });
 
-test("WRITE-NO-ROLLBACK blocks on a protected instance and --force does not lift it", () => {
+test("WRITE-NO-ROLLBACK warns; on a protected instance the write is refused and the rollback finding dropped", () => {
   const r = decide({
     findings: [finding("WRITE-DML"), finding("WRITE-NO-ROLLBACK")],
     flags: { allowProtected: true, write: true, force: true, reason: "r" },
     context: { protected: true },
   });
-  const f = byRule(r, "WRITE-NO-ROLLBACK");
-  assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "approve", "--rollback"]);
-  assert.equal(r.decision, "block");
+  assert.deepEqual([r.decision, rulesOf(r)], ["protected", ["WRITE-DML"]]);
   const open = decide({ findings: [finding("WRITE-DML"), finding("WRITE-NO-ROLLBACK")], flags: { write: true, reason: "r" } });
   assert.equal(open.decision, "warn");
 });
@@ -309,8 +328,9 @@ test("PERF-HUGE-TABLE: only --allow-heavy lowers it to a warning, not --force or
   assert.deepEqual([refused.decision, byRule(refused, "PERF-HUGE-TABLE").action, refused.forced, refused.suppressed], ["block", "block", [], []]);
   const allowed = decide({ findings: [huge], flags: { allowHeavy: true } });
   assert.deepEqual([allowed.decision, byRule(allowed, "PERF-HUGE-TABLE").action], ["warn", "warn"]);
+  // OD-11: --allow-heavy lifts nothing on a protected instance (the CLI refuses the flag there).
   const prot = decide({ findings: [huge], flags: { allowHeavy: true, allowProtected: true, reason: "r" }, context: { protected: true } });
-  assert.equal(prot.decision, "warn");
+  assert.deepEqual([prot.decision, byRule(prot, "PERF-HUGE-TABLE").unlock], ["block", undefined]);
   const unused = decide({ findings: [finding("PERF-GR-IN-LOOP")], flags: { allowHeavy: true } });
   assert.match(byRule(unused, "META-UNUSED-ALLOW").message, /^--allow-heavy unlocked nothing/);
 });
@@ -418,6 +438,16 @@ test("--force never overrides KB-UNKNOWN-* on a protected instance", () => {
     context: { protected: true },
   });
   assert.equal(r.decision, "block");
+});
+
+test("--force never overrides ES-RHINO-EXT, or anything in a script that did not parse, on a protected instance", () => {
+  const flags = { force: true, allowProtected: true, reason: "r" };
+  assert.deepEqual(decide({ findings: [finding("ES-RHINO-EXT")], flags: { force: true } }).forced, ["ES-RHINO-EXT"]);
+  const rhino = decide({ findings: [finding("ES-RHINO-EXT")], flags, context: { protected: true } });
+  assert.deepEqual([rhino.decision, rhino.forced], ["block", []]);
+  assert.equal(decide({ findings: [finding("ES-LEVEL")], flags, context: { protected: true } }).decision, "warn");
+  const unparsed = decide({ findings: [finding("ES-LEVEL")], flags, context: { protected: true, unparsed: true } });
+  assert.deepEqual([unparsed.decision, unparsed.forced], ["block", []]);
 });
 
 test("--force overrides ANALYZER-INTERNAL only together with --write", () => {

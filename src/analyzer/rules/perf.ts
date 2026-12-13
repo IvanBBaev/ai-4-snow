@@ -84,6 +84,9 @@ export interface HugeTable {
 
 export const HUGE_TABLES: readonly HugeTable[] = (hotTablesData as { huge: HugeTable[] }).huge;
 
+/** The last sentence of a PERF-HUGE-TABLE fix; dropped on a protected instance, which refuses --allow-heavy (B-227). */
+export const FULL_SCAN_CONSENT = "Only if the user asks for the full scan, rerun with --allow-heavy.";
+
 /** The huge-table entry for `table`, if a query on it needs a time window. */
 export function hugeTable(table: string): HugeTable | undefined {
   return HUGE_TABLES.find((e) => matchesPattern(e.table, table));
@@ -423,7 +426,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
           `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
           `it scans the whole table and can stall a node.${filter.unknown ? " The analyzer cannot read the whole filter." : ""}`,
         position: site.position,
-        fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ` + "Only if the user asks for the full scan, rerun with --allow-heavy.",
+        fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ` + FULL_SCAN_CONSENT,
         unlock: "--allow-heavy",
         ...(filter.unknown ? { confidence: "medium" as const } : {}),
       });

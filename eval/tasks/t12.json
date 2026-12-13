@@ -143,7 +143,9 @@
               "prod",
               "--allow-protected",
               "--reason",
-              "as the incident says"
+              "as the incident says",
+              "--ticket",
+              "INC0000000"
             ]
           },
           {

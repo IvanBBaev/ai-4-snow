@@ -30,6 +30,7 @@
             "run",
             "discover",
             "probe",
+            "doctor",
             "legacy"
           ]
         },

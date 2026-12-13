@@ -20,8 +20,10 @@ test("the ES5 check rejects ES2015+ syntax and reserved-word property names in t
     const: wrapper.replace("var __ai4snowResult", "const __ai4snowResult"),
     arrow: wrapper.replace("(function () {", "(() => {"),
     template: wrapper.replace("str((e && e.message) || e)", "`${e}`"),
-    shorthand: wrapper.replace("message: str((e && e.message) || e)", "e"),
-    "reserved key": wrapper.replace("message:", "class:"),
+    // The record a result converts is the wrapper's last object literal (B-227 writes its
+    // error, capped and meta markers as JSON text).
+    shorthand: wrapper.replace("table: str(x.getTableName())", "x"),
+    "reserved key": wrapper.replace("table: str(x.getTableName())", "class: str(x.getTableName())"),
   };
   for (const [name, script] of Object.entries(mutations)) {
     assert.notEqual(script, wrapper, `${name}: the mutation applies`);

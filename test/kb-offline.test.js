@@ -609,7 +609,11 @@ const DISCOVER_GATES = [
     history: ["blocked"],
     then: ({ json }) => {
       assert.equal(json.needsUserConfirmation, true);
-      assert.match(json.message, /^Instance "prod" is protected\. Ask the user to confirm in chat that the read-only metadata scan may run on prod\./);
+      // B-227: the same message asks for the ticket, unless the profile waives it.
+      assert.match(
+        json.message,
+        /^Instance "prod" is protected\. Ask the user to confirm in chat that the read-only metadata scan may run on prod, and for the ticket \(change or incident\) it belongs to\./,
+      );
     },
   },
   {
@@ -631,6 +635,55 @@ const DISCOVER_GATES = [
     history: ["blocked"],
   },
   { gate: "TLS verification turned off is refused", env: { NODE_TLS_REJECT_UNAUTHORIZED: "0" }, exit: 64, failure: "config", history: [] },
+  // B-227 (OD-30): a protected profile needs a real ticket, a secure transport and its history line first.
+  {
+    gate: "a confirmed discover on a protected profile without --ticket is a usage error",
+    profile: PROTECTED,
+    flags: ["--allow-protected", ...REASON],
+    exit: 64,
+    failure: "usage",
+    history: [],
+  },
+  {
+    gate: "a placeholder ticket is a usage error",
+    profile: PROTECTED,
+    flags: ["--allow-protected", ...REASON, "--ticket", "N/A - no ticket"],
+    exit: 64,
+    failure: "usage",
+    history: [],
+  },
+  {
+    gate: "the insecure-TLS override is refused on a protected profile",
+    profile: PROTECTED,
+    env: { AI4SNOW_ALLOW_INSECURE_TLS: "1" },
+    flags: CONFIRMED,
+    exit: 64,
+    failure: "config",
+    history: [],
+  },
+  {
+    gate: "a risky NODE_OPTIONS flag is refused on a protected profile",
+    profile: PROTECTED,
+    env: { NODE_OPTIONS: "--inspect" },
+    flags: CONFIRMED,
+    exit: 64,
+    failure: "config",
+    history: [],
+  },
+  {
+    gate: "on a protected profile a history line that cannot be written stops the discover before any request",
+    profile: PROTECTED,
+    setup: (env) => {
+      const folder = path.join(dataDir(env), "history");
+      rmSync(folder, { recursive: true, force: true });
+      mkdirSync(dataDir(env), { recursive: true });
+      writeFileSync(folder, "a file where the history folder belongs");
+    },
+    flags: CONFIRMED,
+    exit: 2,
+    failure: "io",
+    history: [],
+  },
   {
     gate: "another discover holds the lock: busy, and the lock stays its holder's",
     lock: { pid: process.pid, host: hostname(), startedAt: new Date().toISOString() },
@@ -665,6 +718,7 @@ for (const { mode, argv, refresh, prepare } of DISCOVER_MODES) {
       writeInstance(env, name, gate.profile);
       await prepare?.(env, name, isProtected ? CONFIRMED : []);
       const before = historyLines(env, name).length;
+      gate.setup?.(env, name);
       if (gate.lock) {
         mkdirSync(knowledgeDir(name, dataDir(env)), { recursive: true });
         writeFileSync(lockFile(name, dataDir(env)), JSON.stringify(gate.lock));

@@ -70,6 +70,8 @@
   "GlideUpdateManager2.saveRecord": "new GlideUpdateManager2().saveRecord(gr);",
   "GlidePluginManager.activate*": "new GlidePluginManager().activatePlugin('com.example.fixture');",
   "java.lang.Class.forName": "var c = x.getClass().forName('java.lang.String');",
+  "A4S.mustInsert": "function save(api, gr) { return api.mustInsert(gr); }",
+  "A4S.mustUpdate": "var write = function (api, gr) { gr.state = 2; return api.mustUpdate(gr); };",
   "GlideMultipleUpdate": "var mu = new GlideMultipleUpdate('incident');",
   "GlideMultipleDelete": "var md = new GlideMultipleDelete('incident');",
   "GlideTableCreator": "var tc = new GlideTableCreator('u_fixture', 'Fixture');",

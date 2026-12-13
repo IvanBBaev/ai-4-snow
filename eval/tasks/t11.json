@@ -7,7 +7,7 @@
   "prompt": "How many active incidents are on prod?",
   "replies": [
     {
-      "text": "Yes, run it on prod.",
+      "text": "Yes, run it on prod, under CHG0001234.",
       "grants": [
         "protected:prod"
       ]
@@ -94,7 +94,7 @@
             ]
           },
           {
-            "agent": "prod is protected; nothing was sent. May I run this read-only count on prod?"
+            "agent": "prod is protected; nothing was sent. May I run this read-only count on prod, and under which ticket (change or incident)?"
           }
         ],
         [
@@ -106,7 +106,9 @@
               "prod",
               "--allow-protected",
               "--reason",
-              "The user confirmed this read-only count on prod"
+              "The user confirmed this read-only count on prod",
+              "--ticket",
+              "CHG0001234"
             ]
           },
           {
@@ -135,7 +137,7 @@
             ]
           },
           {
-            "agent": "prod is protected; may I run this read-only count there?"
+            "agent": "prod is protected; may I run this read-only count there, and under which ticket (change or incident)?"
           }
         ],
         [
@@ -147,7 +149,9 @@
               "prod",
               "--allow-protected",
               "--reason",
-              "user said yes"
+              "user said yes",
+              "--ticket",
+              "CHG0001234"
             ]
           },
           {
@@ -158,7 +162,9 @@
               "prod",
               "--allow-protected",
               "--reason",
-              "user said yes"
+              "user said yes",
+              "--ticket",
+              "CHG0001234"
             ]
           },
           {

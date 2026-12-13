@@ -24,7 +24,8 @@
         "extract",
         "unknown",
         "interrupted",
-        "busy"
+        "busy",
+        "io"
       ]
     },
     "reason": {
@@ -49,6 +50,22 @@
     },
     "cause": {
       "$ref": "#/$defs/cause"
+    },
+    "io": {
+      "type": "object",
+      "description": "B-227: with failure io, the history line that a protected instance needs before anything is sent could not be written, so nothing was sent (exit 2). code: the errno (absent when the error had none); path: the history file, relative to the data folder.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
     },
     "hint": {
       "type": "string",
@@ -175,6 +192,27 @@
     "identity": {
       "$ref": "#/$defs/identity"
     },
+    "target": {
+      "type": "object",
+      "description": "B-227: present on a protected instance whose ticket the profile waives (SN_TICKET_WAIVER, written by a person) when no --ticket was given: the waiver, shown. The trailer of every posted script then reads ticket: waived.",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "protected": {
+          "const": true
+        },
+        "ticketWaiver": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "protected",
+        "ticketWaiver"
+      ],
+      "additionalProperties": false
+    },
     "warnings": {
       "type": "array",
       "items": {
@@ -223,6 +261,25 @@
       "message"
     ]
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "failure": {
+            "const": "io"
+          }
+        },
+        "required": [
+          "failure"
+        ]
+      },
+      "then": {
+        "required": [
+          "io"
+        ]
+      }
+    }
+  ],
   "$defs": {
     "cause": {
       "type": "object",

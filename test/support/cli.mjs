@@ -58,6 +58,7 @@ export async function runCli(
     stderrIsTTY = false,
     validate = true,
     cwd,
+    execArgv,
   } = {},
 ) {
   let stdout = "";
@@ -71,7 +72,8 @@ export async function runCli(
     stdoutIsTTY: false,
     stderrIsTTY,
   };
-  const deps = { fetchImpl: fetchImpl ?? ((...args) => fetch(...args)), now, env, platform, ...(cwd ? { cwd } : {}) };
+  // execArgv: node's own flags as bin.ts passes them; none unless a test gives some (never the runner's).
+  const deps = { fetchImpl: fetchImpl ?? ((...args) => fetch(...args)), now, env, platform, ...(cwd ? { cwd } : {}), ...(execArgv ? { execArgv } : {}) };
   const exit = await main(argv, io, deps);
   let json;
   try {

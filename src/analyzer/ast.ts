@@ -158,3 +158,58 @@ export function staticPropertyName(node: NodeOf<"MemberExpression">): string | u
   }
   return undefined;
 }
+
+/** Function methods that call (or bind) the function they are read from. */
+const CALL_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
+
+/**
+ * Where the value of `node` flows, given its ancestors (innermost last): `stored` (a variable,
+ * property, array, return value), `function` (called indirectly, passed as an argument, or the
+ * object of `.call`/`.apply`/`.bind`), or undefined when it is only tested, compared or read.
+ */
+export function valueFlow(node: AnyNode, ancestors: readonly AnyNode[]): "stored" | "function" | undefined {
+  let child: AnyNode = node;
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const p = ancestors[i]!;
+    switch (p.type) {
+      case "LogicalExpression":
+      case "ChainExpression":
+      case "ParenthesizedExpression":
+        child = p;
+        continue;
+      case "ConditionalExpression":
+        if (p.test === child) return undefined;
+        child = p;
+        continue;
+      case "SequenceExpression":
+        if (p.expressions[p.expressions.length - 1] !== child) return undefined;
+        child = p;
+        continue;
+      case "CallExpression":
+      case "NewExpression":
+        if (p.callee === child) return child === node ? undefined : "function";
+        return "function";
+      case "MemberExpression": {
+        if (p.object !== child) return undefined;
+        const name = staticPropertyName(p);
+        return name !== undefined && CALL_METHODS.has(name) ? "function" : undefined;
+      }
+      case "VariableDeclarator":
+        return p.init === child ? "stored" : undefined;
+      case "AssignmentExpression":
+      case "AssignmentPattern":
+        return p.right === child ? "stored" : undefined;
+      case "Property":
+        return p.value === child ? "stored" : undefined;
+      case "ArrayExpression":
+      case "ReturnStatement":
+      case "ArrowFunctionExpression":
+      case "SpreadElement":
+      case "YieldExpression":
+        return "stored";
+      default:
+        return undefined;
+    }
+  }
+  return undefined;
+}

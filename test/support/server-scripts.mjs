@@ -46,17 +46,32 @@ export function discoveryScripts(datasets = DATASETS) {
   return scripts;
 }
 
-/** Every generated script exactly as it is posted to sys.scripts.do (the runner wraps them; a run adds its trailer). */
+/**
+ * Every generated script exactly as it is posted to sys.scripts.do (the runner wraps them; a run adds its trailer),
+ * with the wrapper of a protected instance (read-only: no A4S write helpers, B-227) as well.
+ */
 export function postedScripts() {
   const posted = {};
-  for (const [name, body] of Object.entries(WRAPPER_BODIES)) posted[`wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER);
-  for (const [name, body] of Object.entries(discoveryScripts())) posted[name] = wrapScript(body, GOLDEN_NONCE);
+  for (const [name, body] of Object.entries(WRAPPER_BODIES)) {
+    posted[`wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER);
+    posted[`read-only wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { readOnly: true });
+  }
+  for (const [name, body] of Object.entries(discoveryScripts())) {
+    posted[name] = wrapScript(body, GOLDEN_NONCE);
+    posted[`${name} (read-only)`] = wrapScript(body, GOLDEN_NONCE, {}, undefined, { readOnly: true });
+  }
   return posted;
 }
 
-/** The committed golden files (test/golden/*.js) by file name: the wrapper around a run and the discovery scripts. */
+/**
+ * The committed golden files (test/golden/*.js) by file name: the wrapper around a run, the wrapper a protected
+ * instance gets (B-227) and the discovery scripts.
+ */
 export function goldenFiles() {
-  const files = { "wrapper-v2.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER)}\n` };
+  const files = {
+    "wrapper-v2.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER)}\n`,
+    "wrapper-v2-read-only.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER, { readOnly: true })}\n`,
+  };
   for (const [name, body] of Object.entries(discoveryScripts())) files[`${name}.js`] = `${body}\n`;
   return files;
 }

@@ -43,6 +43,8 @@ export const CORRECTNESS_RULES: readonly RuleDef[] = [
   { id: "CORR-NO-OUTPUT", tier: "R", suppressible: true },
   { id: "CORR-EMPTY-CATCH", tier: "R", suppressible: true },
   { id: "CORR-DOTWALK-UNKNOWN", tier: "R", suppressible: true },
+  // B-227: the script names the wrapper's internals. A certain block: nothing lowers it.
+  { id: "META-WRAPPER-INTERNAL", tier: "R", suppressible: false },
 ];
 
 export interface CorrectnessRuleOptions extends Pick<KnowledgeHooks, "isScriptInclude" | "walkPath"> {
@@ -54,6 +56,100 @@ export interface CorrectnessRuleOptions extends Pick<KnowledgeHooks, "isScriptIn
 
 /** Names the wrapper declares around the script (src/protocol.ts). */
 export const WRAPPER_NAMES: readonly string[] = ["A4S", "__a4s", "__ai4snowResult"];
+
+/** The wrapper's internals: its prelude object (emit, meta, the API with the write helpers) and its result slot. */
+export const WRAPPER_INTERNALS: readonly string[] = ["__a4s", "__ai4snowResult"];
+
+/**
+ * META-WRAPPER-INTERNAL (B-227): a script that names the wrapper's internals reaches the write
+ * helpers past the analyzer and can print the wrapper's own result, error, capped and meta
+ * markers, which the CLI trusts. It is a certain block on every profile: no --force, no
+ * comment and no flag lowers it.
+ */
+export function wrapperInternalFinding(name: string, position: Position, snippet: string): PolicyFinding {
+  return {
+    rule: "META-WRAPPER-INTERNAL",
+    action: "block",
+    resolve: "fix",
+    line: position.line,
+    column: position.column,
+    snippet,
+    message:
+      `${name} belongs to the run's wrapper, not to the script: through it a script could write past the analyzer ` +
+      "and print the wrapper's own result and meta markers, so nothing sends a script that names it.",
+    fix: name === "__ai4snowResult" ? "Return the result instead." : "Use A4S (A4S.params, A4S.count, A4S.table, …) and return the result.",
+    certain: true,
+  };
+}
+
+/**
+ * Rhino members that reach past the script (B-227): `__parent__` a function's scope (the
+ * wrapper's and the prelude's, with the markers' emitter and nonce), `__proto__` an object's
+ * prototype, which it can also rewire, and `caller` the calling function (on `arguments`, the
+ * caller's arguments). Whether ServiceNow's Rhino exposes `__parent__` is for B-219 to
+ * confirm; until then they block (fail closed). A Map: `__proto__` cannot key an object literal.
+ */
+export const SCOPE_MEMBERS: ReadonlyMap<string, string> = new Map([
+  ["__parent__", "a function's scope"],
+  ["__proto__", "an object's prototype"],
+  ["caller", "the calling function"],
+]);
+
+/** META-WRAPPER-INTERNAL for one of {@link SCOPE_MEMBERS}: a certain block, like a named internal. */
+export function scopeMemberFinding(name: string, position: Position, snippet: string): PolicyFinding {
+  return {
+    rule: "META-WRAPPER-INTERNAL",
+    action: "block",
+    resolve: "fix",
+    line: position.line,
+    column: position.column,
+    snippet,
+    message:
+      `.${name} reaches ${SCOPE_MEMBERS.get(name) ?? "past the script"} in Rhino, and through it the run's wrapper: a script could ` +
+      "print the wrapper's own result and meta markers, which the CLI trusts, so nothing sends a script that uses it.",
+    fix:
+      name === "caller"
+        ? "Pass what the function needs as an argument; for a property of your own data, use another name (row.callerName)."
+        : name === "__proto__"
+          ? "Use Object.create() or Object.getPrototypeOf() instead."
+          : "Remove it: a script needs no scope object.",
+    certain: true,
+  };
+}
+
+/**
+ * The run's wrapper prints its markers with these (B-227): `JSON` and `JSON.stringify`, a
+ * `toJSON` on a built-in's prototype (JSON consults it), `gs.print`, and `Function.prototype.call`
+ * and `apply` (the prelude's fallback without `bind`). The prelude captures them before the
+ * script's first line, so a change reaches only the script's own result; changing one is a
+ * certain block as well (defence in depth). `owner` is the global the member is on (`this` for
+ * the global object); the description, or undefined for any other member.
+ */
+export function printPathMember(owner: string, name: string): string | undefined {
+  if (owner === "JSON" && name === "stringify") return "JSON.stringify";
+  if (owner === "this" && name === "JSON") return "JSON";
+  if (owner === "gs" && name === "print") return "gs.print";
+  if (owner === "Function.prototype" && (name === "call" || name === "apply")) return `Function.prototype.${name}`;
+  if (owner.endsWith(".prototype") && name === "toJSON") return `${owner}.toJSON`;
+  return undefined;
+}
+
+/** META-WRAPPER-INTERNAL for a change to the wrapper's print path; `through` names a define call. */
+export function printPathFinding(what: string, position: Position, snippet: string, through?: string): PolicyFinding {
+  return {
+    rule: "META-WRAPPER-INTERNAL",
+    action: "block",
+    resolve: "fix",
+    line: position.line,
+    column: position.column,
+    snippet,
+    message:
+      `The script changes ${what}${through ? ` through ${through}` : ""}: the run's wrapper prints the markers the CLI trusts ` +
+      "(result, error, meta) with it, so nothing sends a script that changes it.",
+    fix: "Leave it as it is and return the value you want to see; a toJSON method on an object of your own is fine.",
+    certain: true,
+  };
+}
 
 /** Calls whose output reaches the run's `logs`. */
 const OUTPUT_CALLS = new Set(["print", "info", "log", "warn", "error", "debug", "addInfoMessage", "addErrorMessage"]);
@@ -263,6 +359,117 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     ctx.report(finding);
   };
 
+  /** META-WRAPPER-INTERNAL, once per line (B-227). */
+  const reportInternal = (ctx: WalkContext | FinishContext, finding: PolicyFinding): void => {
+    const key = `META-WRAPPER-INTERNAL@${finding.line}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    ctx.report(finding);
+  };
+
+  /** The names a member key may have: its own, or every string a computed key may evaluate to. */
+  const keyNames = (key: AnyNode, computed: boolean, ctx: WalkContext): string[] => {
+    if (computed) return ctx.valueOf(key).flatMap((v) => (v.kind === "Str" ? [v.value] : []));
+    if (key.type === "Identifier") return [key.name];
+    return key.type === "Literal" && typeof key.value === "string" ? [key.value] : [];
+  };
+
+  /**
+   * META-WRAPPER-INTERNAL for a scope member (B-227) at `key`. `caller` only on a read from a
+   * value that may be a function or `arguments` (unknown or absent `receiver`): a property of
+   * an object literal is data (`row.caller`).
+   */
+  const scopeMember = (key: AnyNode, computed: boolean, receiver: AnyNode | undefined, written: boolean, ctx: WalkContext): void => {
+    const name = keyNames(key, computed, ctx).find(
+      (n) => SCOPE_MEMBERS.has(n) && (n !== "caller" || (!written && (!receiver || ctx.valueOf(receiver).some((v) => v.kind === "Unknown")))),
+    );
+    if (name === undefined) return;
+    const at = positionOf(key);
+    reportInternal(ctx, scopeMemberFinding(name, at, ctx.source?.snippet(at.line, at.column) ?? ""));
+  };
+
+  /**
+   * Every global `node` may name (fail closed), through aliases, either branch of a condition
+   * and computed names the analyzer resolves (`Object.prototype`, `var j = JSON` → `JSON`):
+   * `this` for the global object, and `this.JSON` is `JSON`. A name the script assigns without
+   * declaring it is still the global.
+   */
+  const ownersOf = (node: AnyNode, ctx: WalkContext, seen: Set<Binding> = new Set()): string[] => {
+    switch (node.type) {
+      case "ThisExpression":
+        return ["this"];
+      case "MemberExpression": {
+        const names = keyNames(node.property, node.computed, ctx);
+        return ownersOf(node.object, ctx, seen).flatMap((base) => names.map((name) => (base === "this" ? name : `${base}.${name}`)));
+      }
+      case "ConditionalExpression":
+        return [...ownersOf(node.consequent, ctx, seen), ...ownersOf(node.alternate, ctx, seen)];
+      case "LogicalExpression":
+        return [...ownersOf(node.left, ctx, seen), ...ownersOf(node.right, ctx, seen)];
+      case "SequenceExpression":
+        return ownersOf(node.expressions[node.expressions.length - 1]!, ctx, seen);
+      case "AssignmentExpression":
+        return ownersOf(node.right, ctx, seen);
+      case "Identifier": {
+        const binding = ctx.binding(node);
+        if (!binding || binding.kind === "implicit") return [node.name === "globalThis" || node.name === "global" ? "this" : node.name];
+        if (seen.has(binding)) return [];
+        seen.add(binding);
+        return binding.definitions.flatMap((d) => ((d.kind === "init" || d.kind === "assign") && d.value ? ownersOf(d.value, ctx, seen) : []));
+      }
+      default:
+        return [];
+    }
+  };
+
+  /** True when `node` is written: assigned, updated, or a for-in/of or destructuring target. */
+  const isWritten = (node: AnyNode, ctx: WalkContext): boolean => {
+    const parent = ctx.parent;
+    switch (parent?.type) {
+      case "AssignmentExpression":
+      case "AssignmentPattern":
+      case "ForInStatement":
+      case "ForOfStatement":
+        return parent.left === node;
+      case "UpdateExpression":
+      case "ArrayPattern":
+      case "RestElement":
+        return true;
+      case "Property":
+        return parent.value === node && ctx.ancestors[ctx.ancestors.length - 2]?.type === "ObjectPattern";
+      default:
+        return false;
+    }
+  };
+
+  /** META-WRAPPER-INTERNAL for a change of the wrapper's print path (B-227): `names` of `owner`. */
+  const printPath = (owner: AnyNode, names: readonly string[], at: AnyNode, ctx: WalkContext, through?: string): void => {
+    const what = ownersOf(owner, ctx)
+      .flatMap((base) => names.map((name) => printPathMember(base, name)))
+      .find((w) => w !== undefined);
+    if (what === undefined) return;
+    const position = positionOf(at);
+    reportInternal(ctx, printPathFinding(what, position, ctx.source?.snippet(position.line, position.column) ?? "", through));
+  };
+
+  /** `Object.defineProperty(JSON, 'stringify', …)` and the other ways to define a member. */
+  const definePrintPath = (node: CallExpression, callee: MemberExpression, method: string, ctx: WalkContext): void => {
+    const [target, second] = node.arguments;
+    if (!target) return;
+    if (method === "__defineGetter__" || method === "__defineSetter__") {
+      printPath(callee.object, keyNames(target, true, ctx), target, ctx, method);
+      return;
+    }
+    for (const fn of new Set(ownersOf(callee, ctx))) {
+      if ((fn === "Object.defineProperty" || fn === "Reflect.defineProperty") && second) printPath(target, keyNames(second, true, ctx), second, ctx, fn);
+      if (fn !== "Object.defineProperties" && fn !== "Object.assign") continue;
+      for (const source of node.arguments.slice(1)) {
+        if (source.type !== "ObjectExpression") continue;
+        for (const p of source.properties) if (p.type === "Property") printPath(target, keyNames(p.key, p.computed, ctx), p.key, ctx, fn);
+      }
+    }
+  };
+
   /** The `next()` loops the walk is in, by their record binding. */
   const nextLoopDrivers = (ctx: WalkContext): Set<Binding> =>
     new Set(
@@ -328,6 +535,8 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       return;
     }
     if (undefinedNames.has(name)) return;
+    // The wrapper defines its internals; META-WRAPPER-INTERNAL reports every use of them.
+    if (!options.raw && WRAPPER_INTERNALS.includes(name)) return;
     const group = serverGlobal(name);
     if (group && !group.available && group.rule) {
       undefinedNames.add(name);
@@ -390,6 +599,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     if (callee.type !== "MemberExpression") return;
     const method = staticPropertyName(callee);
     if (method === undefined) return;
+    if (!options.raw) definePrintPath(node, callee, method, ctx);
     const receiver = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
     if (receiver === "gs" && OUTPUT_CALLS.has(method)) output = true;
     if (options.scoped && receiver === "gs" && GLOBAL_ONLY_GS.has(method)) {
@@ -413,6 +623,11 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
   };
 
   const visitAssignment = (node: AnyNode & { type: "AssignmentExpression" }, ctx: WalkContext): void => {
+    // `JSON = …` replaces the global the wrapper prints with (B-227); a declared JSON is the script's own.
+    if (!options.raw && node.left.type === "Identifier" && node.left.name === "JSON" && (ctx.binding(node.left)?.kind ?? "implicit") === "implicit") {
+      const position = positionOf(node.left);
+      reportInternal(ctx, printPathFinding("JSON", position, ctx.source?.snippet(position.line, position.column) ?? ""));
+    }
     if (node.operator !== "=" || node.left.type !== "MemberExpression" || !ctx.loops.length) return;
     const drivers = nextLoopDrivers(ctx);
     if (!drivers.size) return;
@@ -506,8 +721,13 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
   /** `gr.short_description.name`: a walk through a field that is not a reference (knowledge). */
   const visitMember = (node: MemberExpression, ctx: WalkContext): void => {
-    if (!options.walkPath) return;
     const parent = ctx.parent;
+    if (!options.raw) {
+      const written = parent?.type === "AssignmentExpression" && parent.left === node && parent.operator === "=";
+      scopeMember(node.property, node.computed, node.object, written, ctx);
+      if (isWritten(node, ctx)) printPath(node.object, keyNames(node.property, node.computed, ctx), node.property, ctx);
+    }
+    if (!options.walkPath) return;
     if (parent?.type === "MemberExpression" && parent.object === node) return;
     const called = parent?.type === "CallExpression" && parent.callee === node;
     for (const value of ctx.valueOf(node)) {
@@ -531,8 +751,17 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
   const finish = (ctx: FinishContext): void => {
     if (!options.raw) {
+      // Every use of the internals, declared, assigned or only read (B-227).
+      const internals = [
+        ...ctx.scopes.bindings.filter((b) => WRAPPER_INTERNALS.includes(b.name)).flatMap((b) => b.references),
+        ...ctx.scopes.unresolved.filter((id) => WRAPPER_INTERNALS.includes(id.name)),
+      ].sort((a, b) => a.start - b.start);
+      for (const id of internals) {
+        const at = positionOf(id);
+        reportInternal(ctx, wrapperInternalFinding(id.name, at, ctx.source?.snippet(at.line, at.column) ?? ""));
+      }
       for (const binding of ctx.scopes.bindings) {
-        if (!WRAPPER_NAMES.includes(binding.name)) continue;
+        if (!WRAPPER_NAMES.includes(binding.name) || WRAPPER_INTERNALS.includes(binding.name)) continue;
         const at = binding.declarations[0] ?? binding.definitions[0]?.target;
         if (!at) continue;
         report(ctx, {
@@ -547,6 +776,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     // `n++` or `n += 1` on a name never declared nor assigned with `=` reads it first.
     for (const binding of ctx.scopes.bindings) {
       if (binding.kind !== "implicit" || undefinedNames.has(binding.name) || serverGlobal(binding.name)) continue;
+      if (!options.raw && WRAPPER_INTERNALS.includes(binding.name)) continue;
       if (!binding.definitions.every((d) => d.kind === "update" || d.kind === "compound")) continue;
       const typo = closestDeclared(binding.name, ctx.scopes.bindings);
       undefinedNames.add(binding.name);
@@ -678,6 +908,18 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       ReturnStatement: visitReturn,
       CatchClause: visitCatch,
       MemberExpression: visitMember,
+      ObjectPattern(node, ctx) {
+        if (options.raw) return;
+        // `var { __parent__: p } = f` reads f.__parent__; the source is unknown in a parameter.
+        const parent = ctx.parent;
+        const source =
+          parent?.type === "VariableDeclarator" && parent.id === node
+            ? (parent.init ?? undefined)
+            : parent?.type === "AssignmentExpression" && parent.left === node
+              ? parent.right
+              : undefined;
+        for (const p of node.properties) if (p.type === "Property") scopeMember(p.key, p.computed, source, false, ctx);
+      },
       Program(node) {
         lastStatement = node.body[node.body.length - 1];
       },

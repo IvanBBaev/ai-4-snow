@@ -42,6 +42,19 @@ export interface RunKb extends Partial<KbCheck> {
 /** Instance identity as reported by discover and kb status. */
 export type IdentityOutput = Omit<InstanceIdentity, "format">;
 
+/** A local file the command could not write (`failure: "io"`, B-227): errno and the path below the data folder. */
+export interface IoDetail {
+  code?: string;
+  path: string;
+}
+
+/** Discover and probe on a protected instance whose ticket the profile waived (B-227): the waiver, shown. */
+export interface WaivedTarget {
+  host: string;
+  protected: true;
+  ticketWaiver: string;
+}
+
 /** Fields shown only with --verbose. */
 export interface VerboseFields {
   host?: string;
@@ -56,8 +69,9 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   /** `run --dry-run`: nothing was sent; the fields below describe what would be. */
   dryRun?: true;
   mode?: "read" | "write";
-  target?: { host: string; scope: string; es: string; protected: boolean; rollback: boolean };
-  /** SHA-256 of the decoded script (the user approves this, B-227). */
+  /** Where it runs. A run on a protected instance whose ticket the profile waived carries it too, with the waiver (B-227). */
+  target?: { host: string; scope: string; es: string; protected: boolean; rollback: boolean; ticketWaiver?: string };
+  /** SHA-256 of the decoded script: the script the analyzer judged, as the user is shown it. */
   scriptHash?: string;
   /** The exact text that would be posted. */
   wrapped?: string;
@@ -79,6 +93,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   message?: string;
   /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
   cause?: NetworkCause;
+  /** `failure: "io"`: the history line a protected instance needs before the POST was not written (B-227). */
+  io?: IoDetail;
   instance: string;
   /** "no": proven not to have run; "yes": it ran; "unknown": sent, no result came back. */
   ran: Ran;
@@ -146,6 +162,7 @@ export interface RunSummaryOutput extends VerboseFields {
   capture?: CaptureContext;
   kb?: RunKb;
   rollbackContext?: string;
+  target?: RunOutput["target"];
   durationMs: number;
 }
 
@@ -213,6 +230,8 @@ export interface ProbeOutput extends VerboseFields, FailureDetail {
   message?: string;
   /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
   cause?: NetworkCause;
+  /** `failure: "io"`: the history line a protected instance needs before the POST was not written (B-227). */
+  io?: IoDetail;
   instance: string;
   /** "no" unless `--capabilities` posted its compile test (a compilation error: "no" too). */
   ran: Ran;
@@ -221,6 +240,7 @@ export interface ProbeOutput extends VerboseFields, FailureDetail {
   warnings?: string[];
   formFields?: string[];
   knowledge?: KnowledgeReport;
+  target?: WaivedTarget;
   durationMs: number;
 }
 
@@ -234,6 +254,8 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   message?: string;
   /** The network error code behind the failure, with a hint (transport, timeout, unknown). */
   cause?: NetworkCause;
+  /** `failure: "io"`: the history line a protected instance needs before the POST was not written (B-227). */
+  io?: IoDetail;
   instance: string;
   /** busy: when the discover holding the instance lock started. */
   startedAt?: string;
@@ -259,6 +281,7 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   /** The build's instance.json without its format field. */
   identity?: IdentityOutput;
   warnings?: string[];
+  target?: WaivedTarget;
   durationMs?: number;
 }
 

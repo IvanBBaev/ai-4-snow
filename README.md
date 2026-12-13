@@ -17,7 +17,8 @@ What it gives the agent, and you:
   explicit consent flags on the command line (`--write --reason`, `--allow`,
   `--allow-protected`), which you see when you approve the command. The guide tells the agent
   never to add them on its own; never let an agent harness auto-approve commands that carry
-  them. This is an accident guard, not a security boundary (see SECURITY.md).
+  them. This is an accident guard, not a security boundary (see SECURITY.md). A protected
+  instance takes reads only, with a ticket.
 - **An audited run.** Approved work runs through the platform's own Scripts - Background path
   (`login.do` → `sys.scripts.do`), the same access an admin has in the browser. Every posted
   script carries a run id, reason and ticket, recorded in the instance's execution history and
@@ -65,13 +66,56 @@ SN_PROTECTED=false
 - New profiles are **protected** unless `add` gets `--unprotected`. `SN_PROTECTED` accepts only
   `true` or `false` (an inline `# comment` is fine); anything else, a missing value is treated
   as protected, and a key defined twice is a configuration error.
-- A protected instance refuses `run`, `probe` and `discover` with exit 3 and
+- A protected instance refuses `run`, `probe`, `discover` and `doctor --online` with exit 3 and
   `{"failure":"protected","needsUserConfirmation":true}` before any request. The message asks
-  the agent to get your confirmation in chat and never names the bypass flag. You pass
-  `--allow-protected` yourself (or approve an agent's command that has it); it has no
-  environment or config equivalent and is refused when `CI` or `GITHUB_ACTIONS` is set.
+  the agent to get your confirmation, and the ticket, in chat and never names the bypass flag.
+  You pass `--allow-protected` yourself (or approve an agent's command that has it), with
+  `--reason` and `--ticket <change or incident>`; it has no environment or config equivalent and
+  is refused when `CI` or `GITHUB_ACTIONS` is set. `check -i <protected>` sends nothing: it
+  judges the script as anywhere else (a read passes; `run --dry-run` too) and adds
+  `protected: true` and `consent`, what the run will need (`confirmation`, and `ticket` unless
+  the profile waives it).
+- A protected instance is **read-only** (OD-11): `--write`, and any write or tier-X finding of
+  the analyzer, exits 3 with `needsUserConfirmation: false` and a `next` that says no flag
+  unlocks it (use an unprotected development instance). Reads are enforced by the CLI's
+  analysis, a guard (R-04), until server-side read-only (OD-07, B-221).
+- On a protected instance these exit 64 before any request (OD-30): `--no-history`, `--raw` and
+  `--allow-heavy`; a confirmed `run`, `discover` (every mode), `probe` (with `--capabilities` or
+  not) or `doctor --online` without `--ticket`; `AI4SNOW_ALLOW_INSECURE_TLS=1` (or
+  `NODE_TLS_REJECT_UNAUTHORIZED=0`); and a node flag, in `NODE_OPTIONS` or on node's own command
+  line (`node <flags> …/bin.js`), that weakens, logs or replaces TLS verification, the CA store
+  or the OpenSSL setup (`--tls-*`, among them `--tls-keylog`, which writes the session keys to a
+  file; `--openssl-*`, among them `--openssl-config`, which can load a provider module;
+  `--use-openssl-ca`, `--use-bundled-ca`, `--use-system-ca`, `--insecure-http-parser`,
+  `--security-revert`), loads or runs code (`-r`/`--require`, `--import`, `--loader`,
+  `--experimental-loader`, `--experimental-config-file`, `--experimental-default-config-file`,
+  `-e`/`--eval`, `-p`/`--print`, `--snapshot-blob`, `--watch*`) or opens the process
+  (`--inspect*`, `--debug-port`, `--heapsnapshot-*`, `--abort-on-uncaught-exception`, whose core
+  dump holds the password). `doctor` warns about the same flags in `NODE_OPTIONS`, except
+  `--use-system-ca`, which it reads as a CA source. Trust a corporate CA with
+  `NODE_EXTRA_CA_CERTS` instead.
+- `--ticket` takes ticket IDs only, on every profile (exit 64 otherwise, before any request):
+  one or more IDs separated by commas, at most 120 characters in all, each an ASCII letter or
+  digit followed by letters, digits and `. _ : # / -` (no spaces, no look-alike letters; NFKC
+  and invisible characters removed first). `CHG0012345`, `CHG-ALPHA`, `CHG0012345,INC0000123`
+  and `https://jira.example.com/browse/ABC-123` pass; a sentence (`N/A for read-only`,
+  `No ticket provided`) does not, nor a placeholder ID (`n/a`, `na`, `none`, `tbd`, `todo`,
+  `test`, `pending`, `unknown`, `x`…, `0`…), nor an ID that starts with `waived`, which marks
+  the profile's waiver in the trailer.
+- The history line is written before anything is sent, and on a protected instance it must be:
+  otherwise the command stops with exit 2 and `failure: "io"`. There `probe` and
+  `doctor --online` journal their sign-in too. A `discover` page cancelled there (a timeout, an
+  interrupt) keeps the checkpoint and stops; nothing is retried on its own.
+- Only a person waives the ticket, by writing `SN_TICKET_WAIVER="<who, why>"` into the profile;
+  no flag or command sets it (`add` refuses line breaks and other control characters in `--host`
+  and `--user`). The waiver shows in `instances` (`ticketWaiver`), `doctor`, the
+  command's `target`, its history line and the trailer of every script it posts
+  (`ticket: waived`); a `--ticket` given anyway is used instead.
 - Protection is an **accident guard, not a security boundary**: anyone who can edit the file or
-  type the flag gets through. Binding it to the stored credential comes with B-226.
+  type the flag gets through, and read-only is the analyzer's verdict: a call whose effect it
+  cannot see (a script include method such as `new x_acme_app.Cleanup().purgeAll()`,
+  `gs.include(…)`) passes as a read until B-274. Binding protection to the stored credential
+  comes with B-226.
 - With no `-i` and no default, nothing runs: the CLI never guesses the instance.
 - The host is a bare `https` host: no user info, path, query, fragment or port other than 443.
   A host outside `*.service-now.com` / `*.servicenowservices.com` needs `add --custom-domain`,
@@ -109,13 +153,15 @@ with `status` `ok`, `warn` or `fail`, and exits 64 when any check fails. It chec
 version, the config and data folders (relocated into the working folder, under `%APPDATA%`),
 files of the old layout, who can read the profiles, `NODE_TLS_REJECT_UNAUTHORIZED`,
 `NODE_EXTRA_CA_CERTS` and `--use-system-ca`, the proxy (its credentials are never shown),
-`AI4SNOW_TRANSPORT`, code-loading `NODE_OPTIONS` flags (names only), an `ai-4-snow` program in
+`AI4SNOW_TRANSPORT`, risky `NODE_OPTIONS` flags (names only), an `ai-4-snow` program in
 the working folder that a shell would run instead, the installed skill copies (user level and
 the working folder, with its `AGENTS.md` block: changed after install, a recomputed hash, or not
 written by ai-4-snow fails; an older version warns), the default instance, and per profile the
-host, protection and credentials (present or empty, never the value), a recent failed sign-in
-and the knowledge's staleness. It writes nothing and sends nothing unless `--online` is given
-with `-i`; a protected instance then asks for the user's confirmation like `probe`.
+host, protection (with the ticket waiver, if any) and credentials (present or empty, never the
+value), a recent failed sign-in and the knowledge's staleness. It writes nothing and sends
+nothing unless `--online` is given with `-i`; a protected instance then asks for the user's
+confirmation and the ticket like `probe`, and journals the sign-in first (OD-30): when that
+line cannot be written, doctor does not sign in and exits 2 with `failure: "io"`.
 
 ## Authentication
 
@@ -231,10 +277,23 @@ refused for these findings. A table name no instance can have (other characters 
 digits and `_`) cannot be checked either: its `KB-UNKNOWN-TABLE` blocks (exit 3), and neither
 stale knowledge, a suppression comment nor `--force` lowers it.
 
-The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table, and
-`A4S.count(table, query)` as `new GlideAggregate(table)` with `addEncodedQuery(query)`: the
-`KB-*` checks, the encoded-query checks and the table rules (`PERF-HUGE-TABLE`,
-`PERF-HOT-TABLE-SCAN`) apply to it as to that GlideAggregate.
+The analyzer treats `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` as writes on `gr`'s table (the
+helpers reached through an alias or a parameter too; taken without a call, through
+`.call`/`.apply`/`.bind` or destructured, as a write of an unknown table, plus
+`EXEC-DYNAMIC-MEMBER` when taken), and `A4S.count(table, query)` as
+`new GlideAggregate(table)` with `addEncodedQuery(query)`: the `KB-*` checks, the encoded-query
+checks and the table rules (`PERF-HUGE-TABLE`, `PERF-HOT-TABLE-SCAN`) apply to it as to that
+GlideAggregate. The wrapper of a protected instance has neither write helper: it is read-only.
+A script that names the wrapper's internals, `__a4s` or `__ai4snowResult` (outside comments,
+strings and property names), or reaches them through Rhino's `.__parent__`, `.__proto__` or a
+read of `.caller` (on a function, `arguments` or a parameter; `row.caller` on an object literal
+is data), or changes what the wrapper prints its markers with (`JSON`, `JSON.stringify`,
+`gs.print`, a `toJSON` on a built-in's prototype, `Function.prototype.call` or `apply`; a
+polyfill of another method is fine), is blocked on every profile with `META-WRAPPER-INTERNAL`,
+which neither `--force`, a comment nor any flag lowers: through them a script could write past
+the analyzer or print the wrapper's own result, error, capped and meta markers. The wrapper
+itself captures its print path before the script's first line and writes its error, capped and
+meta markers by hand, so a change reaches at most the script's own result.
 
 The script comes from a file, or from stdin when the file is omitted or is `-` (piped, at most
 5 MB; with no file and a terminal on stdin, `run` exits 64 instead of waiting for input). UTF-8,
@@ -277,19 +336,19 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--max-result <KB>` | A result whose JSON is longer stays on the instance (default 1024); see [Large results](#large-results-and-compile-errors) |
 | `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)) |
 | `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the trailer of every script the command posts) |
-| `--ticket <id>` | The change or incident the run or discover belongs to (optional, `run` and `discover` only; kept in history and in the trailer of every script the command posts) |
+| `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts |
 | `--no-rollback` | With `--write`: do not record the run for rollback |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
-| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, or an unknown table or field that nothing would check: with `--raw`, or a name no table can have) |
-| `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning) |
+| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
+| `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file) |
-| `--raw` | Post the script as written (no wrapper; only the attribution trailer is added) |
+| `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
 | `--timeout <seconds>` | Default 110; accepted range 1–3600 |
-| `--allow-protected` | Required for protected instances, with `--reason` |
+| `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
-| `--no-history` | Skip the local history file |
+| `--no-history` | Skip the local history file; refused on a protected instance |
 | `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` and is the build the analyzer's KB rules check the script against |
 | `--resume` | `discover` only: continue an interrupted discover from its last stored page |
 | `--incremental` | `discover` only: read only the rows changed since the current build (a full discover when that is not safe) |
@@ -304,8 +363,8 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | 0 | ok |
 | 1 | the script ran and threw, or did not compile, or the wrapper reported a table or field it names missing before its first line (`failure: "script"`); the only source of 1: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
-| 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
-| 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
+| 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `ran: "no"` |
+| 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`); `ran: "unknown"`. Never re-run a write before checking its effects; in write mode `next` says so |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
@@ -322,12 +381,19 @@ Every `run` is analysed before anything is sent (parsing, ES level, writes, side
 A script that fails the gate exits 3 with `failure: "blocked"`, `ran: "no"`, the findings in
 `analysis` (blocks first) and a `next` sentence that says exactly what to do: fix the findings
 with `resolve: "fix"`, or show the script to the user and rerun with the flags it names. Syntax
-errors are never forceable. Warnings do not stop the run; they come back in `analysis`.
+errors are never forceable, and on a protected instance nothing in a script the analyzer could
+not parse is (`ES-RHINO-EXT`, `ANALYZER-INTERNAL`: only a text scan judged it). Warnings do not
+stop the run; they come back in `analysis`.
 
 - Writes (`insert`, `update`, `deleteRecord`, `setWorkflow(false)`, …) need
   `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need
-  `--allow RULE` as well. On a protected instance the `--allow` tier is refused whatever the
-  flags; a confirmed write still needs `--write --reason`.
+  `--allow RULE` as well. A protected instance is read-only: `--write` and every W or X
+  finding are refused there whatever the flags (exit 3, `failure: "protected"`,
+  `needsUserConfirmation: false`), before the protected confirmation is asked for. `--write`
+  alone, for a script with no W or X finding, is refused with a finding of its own,
+  `META-WRITE-REFUSED` (line 0), so no block comes without a finding. There no finding waits
+  for an approval: the refused ones carry `resolve: "none"` (nothing unlocks them), not
+  `"approve"`.
 - Secrets: reading a field whose name says it holds a secret (`password`, `api_key`,
   `client_secret`, …), `getDecryptedValue()`, a secret-looking system property or a credential
   table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:
@@ -355,16 +421,17 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   undeclared name, an empty `catch`, `===` on a GlideElement, a query in a
   loop or without `setLimit`, a scan of a large table, `getRowCount()`, `gs.sleep`). On a
   protected instance `PERF-UNBOUNDED-QUERY`, `PERF-HOT-TABLE-SCAN`, `PERF-NESTED-QUERY` and
-  `PERF-GETROWCOUNT` block; in a script that writes, the CORR rules that predict a runtime error
-  block too. With knowledge they also use its script includes (an unknown capitalised name is
+  `PERF-GETROWCOUNT` block (`--force` or a suppression comment still lowers them, until
+  B-273); in a script that writes, the CORR rules that predict a runtime error block too. With
+  knowledge they also use its script includes (an unknown capitalised name is
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);
   while it is stale, only the hierarchy.
 - Huge tables: a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or `ecc_queue`
   without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and
   `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. Add the
-  window; only `--allow-heavy` sends the full scan (as a warning). `--force` and suppression
-  comments do not.
+  window; only `--allow-heavy` sends the full scan (as a warning), never on a protected instance.
+  `--force` and suppression comments do not.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
   given; the output carries `rollbackContext` when the run asked for rollback recording and the
   page's own status header (above the output) links one. The execution history link (`historyId`)
@@ -386,8 +453,9 @@ errors are never forceable. Warnings do not stop the run; they come back in `ana
   kept in `<data>/state/attempts.json`, so it works with `--no-history` too.
 - `ai-4-snow check [file|-]` runs the same analysis offline, with no credentials (`-i <name>`
   adds that instance's protection and knowledge): exit 0 for pass or warn, 3 for block, 64 for
-  usage errors. It sends nothing and writes nothing, not even a knowledge cache. A finding's
-  `snippet`, `message`, `fix` and `suggestions` show secrets masked
+  usage errors. It sends nothing and writes nothing, not even a knowledge cache. On a protected
+  instance a read passes too, and the document names the `consent` the run will need (OD-30). A
+  finding's `snippet`, `message`, `fix` and `suggestions` show secrets masked
   ([Secret redaction](#secret-redaction)), in every output that carries findings.
 - Findings quote the script (`snippet`, `edits` and a suppression's `reason`) only when it is a
   file in the working folder's `.ai4snow/` folder (by its resolved path, OD-37). For any other
@@ -524,11 +592,15 @@ fields, new commands) keep `v`. Removing or renaming a field, changing its type,
 changing the meaning of an exit code bumps `v`; the old version then stays available for
 one minor release.
 
-Every `run`, `discover` and `probe --capabilities` is recorded in `<data>/history/<instance>.jsonl` (file 0600,
+Every `run`, `discover` and `probe --capabilities`, and on a protected instance every `probe` and
+`doctor --online` sign-in, is recorded in `<data>/history/<instance>.jsonl` (file 0600,
 folder 0700): a `started` line before anything is sent (script, its sha256, flags, host,
-user, CLI version; never credentials) and a `finished` line with the outcome and `ran`. A run
-with no `finished` line (the CLI was killed) reads back as `ran: "unknown"`; a refusal on a
-protected instance is a `blocked` line. Result values are never kept, on any profile, and
+user, CLI version, reason, ticket or the profile's `ticketWaiver`; never credentials) and a
+`finished` line with the outcome and `ran`. A run with no `finished` line (the CLI was killed)
+reads back as `ran: "unknown"`; a refusal on a protected instance is a `blocked` line. On a
+protected instance the `started` line must be written first: otherwise nothing is sent (exit 2,
+`failure: "io"`); elsewhere a history that cannot be written is a warning. Result values are
+never kept, on any profile, and
 `AI4SNOW_HISTORY_RESULTS` is ignored. A `finished` line holds the result's shape, its size and
 `hmac`. The shape gives types, two levels deep, and never a key name: every object is a map,
 `{"<map>":"number","size":120}` (below the top level `"map(120) of number"`), and an array gives
@@ -556,16 +628,19 @@ person at a terminal. The instance also records each run in `sys_script_executio
 Every script the CLI posts ends with one attribution comment after the script, so its line
 numbers are unchanged:
 `// ai-4-snow <version> <command> <id> [<what>] reason: <reason> ticket: <ticket>`, with reason
-and ticket only when given. `<id>` is the local history id of the `run`, `discover` or `probe`,
-so an instance admin can tie each `sys_script_execution_history` row to the local record.
+and ticket only when given (`ticket: waived` when a protected profile waives it). `<id>` is the
+local history id of the `run`, `discover` or `probe`, so an instance admin can tie each
+`sys_script_execution_history` row to the local record.
 `<what>` names the script within its command: a `discover` posts its instance info script
 (`info`) and one script per dataset page (`<dataset> p<n>`, e.g. `fields p3`), all with the
 discover's id, reason and ticket; `probe --capabilities` posts one compile test
-(`capabilities`); a `run` has none. The reason and ticket are flattened to one line of at most
-120 characters with `*/` broken up; the trailer never holds the machine user name or the
-host. Requests carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`.
-`--allow-protected` without `--reason` exits 64 on `run`, `probe` and `discover`, before any
-request.
+(`capabilities`); a `run` has none. The reason and ticket are normalised (NFKC, invisible
+characters such as zero-width spaces, the soft hyphen and bidi controls removed) and flattened
+to one line of at most 120 characters with `*/` broken up, in the history too; the trailer never
+holds the machine user name or the host. Requests carry the User-Agent
+`ai-4-snow/<version> (node/<version>; <platform>)`. `--allow-protected` without `--reason`, or
+without `--ticket` on a protected instance whose profile does not waive it, exits 64 on `run`,
+`probe`, `discover` and `doctor --online`, before any request.
 
 ## Instance knowledge
 
@@ -595,7 +670,8 @@ current build predates the current masking, `kb` adds one warning (a second `[ai
 business records, and no script bodies yet (which code is fetched awaits a decision). `run` and
 `probe` never build it: while it is missing their output carries `knowledge: {status: "missing", hint}`, and the
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
-Protected instances are only scanned on an explicit `discover --allow-protected --reason "<why>"`.
+Protected instances are only scanned on an explicit
+`discover --allow-protected --reason "<why>" --ticket <id>`.
 
 `kb` reads local files only: no `kb` command signs in or sends anything, whatever state the
 knowledge is in (missing, stale, in an older layout, with or without cached pages). A test runs

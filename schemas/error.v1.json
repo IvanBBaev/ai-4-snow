@@ -35,15 +35,15 @@
       "type": "string"
     },
     "needsUserConfirmation": {
-      "const": true,
-      "description": "The user must confirm in chat before anything is sent; never add flags because of this message."
+      "type": "boolean",
+      "description": "true: the user must confirm in chat before anything is sent; never add flags because of this message. false (B-227): the protected instance is read-only and the command would write; no confirmation and no flag unlocks it (next says what to do)."
     },
     "ran": {
       "const": "no"
     },
     "next": {
       "type": "string",
-      "description": "One instruction: edit the script, or ask the user and rerun with the named flags."
+      "description": "One instruction: edit the script, ask the user and rerun with the named flags, or (a write refused on a protected instance) tell the user."
     },
     "stopRetrying": {
       "const": true,
@@ -83,6 +83,28 @@
         "required": [
           "instance",
           "needsUserConfirmation"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "failure": {
+            "const": "protected"
+          },
+          "needsUserConfirmation": {
+            "const": false
+          }
+        },
+        "required": [
+          "failure",
+          "needsUserConfirmation"
+        ]
+      },
+      "then": {
+        "required": [
+          "ran",
+          "next"
         ]
       }
     },
@@ -161,8 +183,10 @@
               "resolve": {
                 "enum": [
                   "fix",
-                  "approve"
-                ]
+                  "approve",
+                  "none"
+                ],
+                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227)."
               },
               "line": {
                 "type": "integer",

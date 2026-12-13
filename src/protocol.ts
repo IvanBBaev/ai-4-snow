@@ -143,6 +143,8 @@ export interface WrapHooks {
   maxResult?: number;
   /** table → fields asserted to exist before the script runs (A4S.assertSchema). */
   schema?: Record<string, string[]>;
+  /** The instance is protected, so read-only (OD-11, B-227): `A4S` has no write helpers. */
+  readOnly?: boolean;
 }
 
 /**
@@ -158,7 +160,8 @@ export function scriptLiteral(value: unknown): string {
 // ES5 only; no line comments, every statement ends in ";". Every platform call is
 // feature-checked and inside try/catch, except in the helpers the script calls itself
 // (A4S.mustInsert, mustUpdate, table, count: B-614), which throw on purpose so a failed
-// write or an unknown table is an error, never ok:true. Global scope only: gs.print is the printer,
+// write or an unknown table is an error, never ok:true. The wrapper of a protected instance
+// has no mustInsert or mustUpdate at all (B-227). Global scope only: gs.print is the printer,
 // since scoped runs are refused until B-220 (R-03). The replacer uses no Java
 // reflection (R-03): host objects are told apart by their [[Class]] tag and by
 // duck typing. verify with B-219: Rhino's [[Class]] of Java/Glide objects
@@ -166,53 +169,127 @@ export function scriptLiteral(value: unknown): string {
 // the instance_name/instance_id properties, gs.getSession().getCurrentDomainID(),
 // gs.getErrorMessages()/getInfoMessages() in global, and that a 500 KB gs.print line
 // and a 2 MB page answer come back whole.
-const PRELUDE = [
+//
+// B-227: what the script does to built-ins and globals must not change the wrapper's own
+// markers (error, capped, meta, and the records a result converts). Before the script's first
+// line the prelude captures JSON.stringify, String, the Object and String methods it calls
+// (uncurried with Function.prototype.bind), gs.print and the platform calls of the meta marker
+// (bound to gs, to a GlideUpdateSet and to the two records it reads names with, made then and
+// read after the script), and reads the build and instance identity. It writes the error,
+// capped and meta markers by hand from strings, so no toJSON, setter or replaced global
+// reaches them, and prints nothing for a non-string E or M (only its own epilogue calls emit).
+// The script's result goes through the captured JSON.stringify, so a toJSON of its own still
+// applies to it. verify with B-219: Function.prototype.bind in the global scope (without it,
+// the uncurried calls fall back to .call) and bound Java methods.
+const PRELUDE_START = [
   "(function (P) {",
-  "var converted = 0;",
-  "var JS_TAGS = { '[object Object]': 1, '[object Array]': 1, '[object String]': 1, '[object Number]': 1, '[object Boolean]': 1, '[object Date]': 1, '[object Error]': 1, '[object Arguments]': 1, '[object RegExp]': 1, '[object Math]': 1, '[object JSON]': 1 };",
+  "var NONCE = P.nonce, CHUNK = P.chunk, MAX = P.max, converted = 0;",
+  "var STRINGIFY = JSON.stringify, STRING = String, BIND = Function.prototype.bind, CALL = Function.prototype.call;",
+  "function uncurry(f) { if (typeof BIND === 'function') { return BIND.call(CALL, f); } return function (t, a, b) { return CALL.call(f, t, a, b); }; }",
+  "function bound(o, name) { var f = null; try { f = o ? o[name] : null; } catch (e) {} if (typeof f !== 'function') { return null; } if (typeof BIND === 'function') { return BIND.call(f, o); } return function (a) { return CALL.call(f, o, a); }; }",
+  "var TAG = uncurry(Object.prototype.toString), OWN = uncurry(Object.prototype.hasOwnProperty), SUBSTRING = uncurry(String.prototype.substring), CODE_AT = uncurry(String.prototype.charCodeAt);",
+  "var G = typeof gs === 'undefined' ? null : gs, PRINT = bound(G, 'print'), PROPERTY = bound(G, 'getProperty'), PREFERENCE = bound(G, 'getPreference'), SESSION = bound(G, 'getSession'), APPLICATION = bound(G, 'getCurrentApplicationId'), ERRORS = bound(G, 'getErrorMessages'), INFO = bound(G, 'getInfoMessages');",
+  "var US = null, US_RECORD = null, SCOPE_RECORD = null;",
+  "try { if (typeof GlideUpdateSet !== 'undefined') { US = new GlideUpdateSet(); } } catch (e) {}",
+  "try { if (typeof GlideRecord !== 'undefined') { US_RECORD = new GlideRecord('sys_update_set'); SCOPE_RECORD = new GlideRecord('sys_scope'); } } catch (e) {}",
+  "var US_GET = bound(US, 'get'), US_RECORD_GET = bound(US_RECORD, 'get'), US_RECORD_VALUE = bound(US_RECORD, 'getValue'), SCOPE_GET = bound(SCOPE_RECORD, 'get'), SCOPE_VALUE = bound(SCOPE_RECORD, 'getValue');",
   "function has(x, name) { try { return x !== null && x !== undefined && typeof x[name] === 'function'; } catch (e) { return false; } }",
-  "function str(x) { try { return String(x); } catch (e) { return '[unprintable]'; } }",
+  "function str(x) { try { return STRING(x); } catch (e) { return '[unprintable]'; } }",
+  "function q(x) { return STRINGIFY(str(x)); }",
+  "function field(o, key, json) { return o + (o ? ',' : '') + q(key) + ':' + json; }",
+  "function prop(name) { try { if (PROPERTY) { var v = PROPERTY(name); if (v) { return str(v); } } } catch (e) {} return ''; }",
+  "var BUILD = prop('glide.buildtag'), INSTANCE_NAME = prop('instance_name'), INSTANCE_ID = prop('instance_id');",
   "function isRecord(x) { return has(x, 'getUniqueValue') && has(x, 'getTableName') && has(x, 'next'); }",
   "function isElement(x) { return has(x, 'getED') || (has(x, 'nil') && has(x, 'getDisplayValue')); }",
+  "function jsTag(t) { return t === '[object Object]' || t === '[object Array]' || t === '[object String]' || t === '[object Number]' || t === '[object Boolean]' || t === '[object Date]' || t === '[object Error]' || t === '[object Arguments]' || t === '[object RegExp]' || t === '[object Math]' || t === '[object JSON]'; }",
   "function replacer(k, x) {",
   "if (x === null || typeof x !== 'object') { return x; }",
   "try {",
   "if (isRecord(x)) { converted++; return { table: str(x.getTableName()), sys_id: str(x.getUniqueValue()) }; }",
-  "if (isElement(x) || !JS_TAGS[Object.prototype.toString.call(x)]) { converted++; return str(x); }",
+  "if (isElement(x) || !jsTag(TAG(x))) { converted++; return str(x); }",
   "} catch (e) { converted++; return str(x); }",
   "return x;",
   "}",
-  "var TAG = Object.prototype.toString, OWN = Object.prototype.hasOwnProperty;",
-  "function isArray(x) { return TAG.call(x) === '[object Array]'; }",
-  "function isPlain(x) { return x !== null && typeof x === 'object' && TAG.call(x) === '[object Object]'; }",
+  "function isArray(x) { return TAG(x) === '[object Array]'; }",
+  "function isPlain(x) { return x !== null && typeof x === 'object' && TAG(x) === '[object Object]'; }",
   "function plain(x) { var c = converted, v = replacer('', x); converted = c; return v; }",
-  "function kindOf(x) { if (x === null) { return 'null'; } if (isArray(x)) { return 'array(' + x.length + ')'; } return TAG.call(x) === '[object Date]' ? 'string' : typeof x; }",
-  "function keyList(o) { var k = [], n = 0, p; for (p in o) { if (OWN.call(o, p)) { n++; if (k.length < 30) { k.push(p); } } } return '{' + k.join(',') + (n > 30 ? ',\\u2026' : '') + '}'; }",
+  "function kindOf(x) { if (x === null) { return 'null'; } if (isArray(x)) { return 'array(' + x.length + ')'; } return TAG(x) === '[object Date]' ? 'string' : typeof x; }",
+  "function keyList(o) { var k = '', n = 0, p; for (p in o) { if (OWN(o, p)) { n++; if (n <= 30) { k = k + (n > 1 ? ',' : '') + p; } } } return '{' + k + (n > 30 ? ',\\u2026' : '') + '}'; }",
   "function describe(x) {",
   "x = plain(x);",
   "if (isArray(x)) { if (!x.length) { return 'array(0)'; } var f = plain(x[0]); return 'array(' + x.length + ') of ' + (isPlain(f) ? keyList(f) : kindOf(f)); }",
   "return isPlain(x) ? 'object ' + keyList(x) : kindOf(x);",
   "}",
-  "function shape(x) { x = plain(x); if (!isPlain(x)) { return describe(x); } var out = {}, n = 0, p; for (p in x) { if (OWN.call(x, p)) { if (n < 30) { out[p] = describe(x[p]); } n++; } } if (n > 30) { out['\\u2026'] = (n - 30) + ' more keys'; } return out; }",
-  "function marker(kind, part) { return '@@A4S:' + P.nonce + ':' + kind + part + '@@'; }",
+  "function shape(x) { x = plain(x); if (!isPlain(x)) { return q(describe(x)); } var o = '', n = 0, p; for (p in x) { if (OWN(x, p)) { if (n < 30) { o = field(o, p, q(describe(x[p]))); } n++; } } if (n > 30) { o = field(o, '\\u2026', q((n - 30) + ' more keys')); } return '{' + o + '}'; }",
+  "function marker(kind, part) { return '@@A4S:' + NONCE + ':' + kind + part + '@@'; }",
+  "function cut(s, i) { var end = i + CHUNK < s.length ? i + CHUNK : s.length, c = CODE_AT(s, end - 1); if (end < s.length && c >= 0xD800 && c <= 0xDBFF) { end--; } return end; }",
+  "function out(kind, s) {",
+  "if (s.length <= CHUNK) { PRINT(marker(kind, '') + s); return; }",
+  "var total = 0, n = 0, i = 0, end;",
+  "while (i < s.length) { i = cut(s, i); total++; }",
+  "for (i = 0; i < s.length; i = end) { end = cut(s, i); n++; PRINT(marker(kind, '#' + n + '/' + total) + SUBSTRING(s, i, end)); }",
+  "}",
   "function emit(kind, value) {",
+  "if (kind !== 'R') { if (typeof value === 'string') { out(kind, value); } return; }",
   "var s;",
-  "try { s = JSON.stringify(value, replacer); } catch (e) {",
-  "if (kind !== 'R') { throw e; }",
-  "kind = 'E'; s = JSON.stringify({ message: 'The returned value is not JSON-serialisable: ' + str((e && e.message) || e) });",
-  "}",
+  "try { s = STRINGIFY(value, replacer); } catch (e) { out('E', '{\"message\":' + q('The returned value is not JSON-serialisable: ' + str((e && e.message) || e)) + '}'); return; }",
   "if (typeof s !== 'string') { s = 'null'; }",
-  "if (kind === 'R' && P.max && s.length > P.max) { var sh; try { sh = shape(value); } catch (e) { sh = 'unknown'; } kind = 'T'; s = JSON.stringify({ truncated: true, chars: s.length, shape: sh }); }",
-  "if (s.length <= P.chunk) { gs.print(marker(kind, '') + s); return; }",
-  "var parts = [], i = 0, end, c;",
-  "while (i < s.length) {",
-  "end = Math.min(i + P.chunk, s.length); c = s.charCodeAt(end - 1);",
-  "if (end < s.length && c >= 0xD800 && c <= 0xDBFF) { end--; }",
-  "parts.push(s.substring(i, end)); i = end;",
+  "if (MAX && s.length > MAX) { var sh; try { sh = shape(value); } catch (e) { sh = q('unknown'); } out('T', '{\"truncated\":true,\"chars\":' + s.length + ',\"shape\":' + sh + '}'); return; }",
+  "out('R', s);",
   "}",
-  "for (var n = 0; n < parts.length; n++) { gs.print(marker(kind, '#' + (n + 1) + '/' + parts.length) + parts[n]); }",
+  "function strings(a) { var o = '', i; for (i = 0; i < a.length; i++) { o = o + (i ? ',' : '') + q(a[i]); } return '[' + o + ']'; }",
+  "function err(e) {",
+  'if (e && e === failedBefore) { return \'{"kind":"schema","message":\' + q(e.message) + \',"missing":\' + strings(e.a4sMissing) + \'}\'; }',
+  "if (e && e.a4sSchema) { return '{\"message\":' + q(e.message) + '}'; }",
+  "var line = e && e.lineNumber, o = '{\"message\":' + q((e && e.message) || e);",
+  "if (typeof line === 'number' && line === line && line !== 1 / 0 && line !== -1 / 0) { o = o + ',\"line\":' + line; }",
+  "return o + ',\"stack\":' + q(e && e.stack ? str(e.stack) : '') + '}';",
   "}",
-  "function err(e) { if (e && e === failedBefore) { return { kind: 'schema', message: str(e.message), missing: e.a4sMissing }; } if (e && e.a4sSchema) { return { message: str(e.message) }; } return { message: str((e && e.message) || e), line: e && e.lineNumber, stack: e && e.stack ? str(e.stack) : '' }; }",
+  "function list(get) {",
+  "var o = '', n = 0, m, i;",
+  "try {",
+  "m = get ? get() : null;",
+  "if (m === null || m === undefined) { return ''; }",
+  "if (has(m, 'size') && has(m, 'get')) { for (i = 0; i < m.size(); i++) { o = o + (n++ ? ',' : '') + q(m.get(i)); } }",
+  "else if (typeof m === 'object' && typeof m.length === 'number') { for (i = 0; i < m.length; i++) { o = o + (n++ ? ',' : '') + q(m[i]); } }",
+  "else if (str(m) !== '') { o = q(m); n = 1; }",
+  "} catch (e) {}",
+  "return n ? '[' + o + ']' : '';",
+  "}",
+  "function named(id, get, value) {",
+  "var o = field('', 'sysId', q(id));",
+  "try { if (get && value && get(id)) { o = field(o, 'name', q(value('name'))); } } catch (e) {}",
+  "return '{' + o + '}';",
+  "}",
+  "function updateSetId() {",
+  "var id = '';",
+  "try { if (US_GET) { id = str(US_GET() || ''); } } catch (e) {}",
+  "try { if (!id && PREFERENCE) { id = str(PREFERENCE('sys_update_set') || ''); } } catch (e) {}",
+  "return id;",
+  "}",
+  "function sessionDomain() { try { if (SESSION) { var s = SESSION(); if (has(s, 'getCurrentDomainID')) { return str(s.getCurrentDomainID() || ''); } } } catch (e) {} return ''; }",
+  "function meta() {",
+  "var c = '', o, id, mm = '', domain = sessionDomain(), errors, info;",
+  "id = updateSetId(); if (id) { c = field(c, 'updateSet', named(id, US_RECORD_GET, US_RECORD_VALUE)); }",
+  "try { if (APPLICATION) { id = str(APPLICATION() || ''); if (id) { c = field(c, 'application', named(id, SCOPE_GET, SCOPE_VALUE)); } } } catch (e) {}",
+  "errors = list(ERRORS); info = list(INFO);",
+  "o = field('', 'capture', '{' + c + '}');",
+  "if (BUILD) { o = field(o, 'build', q(BUILD)); }",
+  "if (INSTANCE_NAME) { o = field(o, 'instanceName', q(INSTANCE_NAME)); }",
+  "if (INSTANCE_ID) { o = field(o, 'instanceId', q(INSTANCE_ID)); }",
+  "if (domain) { o = field(o, 'sessionDomain', q(domain)); }",
+  "if (errors) { mm = field(mm, 'error', errors); }",
+  "if (info) { mm = field(mm, 'info', info); }",
+  "if (mm) { o = field(o, 'messages', '{' + mm + '}'); }",
+  "if (converted) { o = field(o, 'converted', '' + converted); }",
+  "return '{' + o + '}';",
+  "}",
+];
+
+// A4S.mustInsert and mustUpdate (B-614): the wrapper's own write path. The wrapper of a
+// protected instance leaves them out, since it is read-only (OD-11, B-227).
+const PRELUDE_WRITE_HELPERS = [
+  "function tableOf(gr) { try { return str(gr.getTableName()); } catch (e) { return 'the record'; } }",
   "function messages(name) {",
   "var out = [];",
   "try {",
@@ -225,33 +302,6 @@ const PRELUDE = [
   "} catch (e) {}",
   "return out;",
   "}",
-  "function named(id, open) {",
-  "var r = { sysId: id };",
-  "try { if (typeof GlideRecord !== 'undefined') { var g = open(); if (g.get(id)) { r.name = str(g.getValue('name')); } } } catch (e) {}",
-  "return r;",
-  "}",
-  "function updateSetId() {",
-  "var id = '';",
-  "try { if (typeof GlideUpdateSet !== 'undefined') { id = str(new GlideUpdateSet().get() || ''); } } catch (e) {}",
-  "try { if (!id && has(gs, 'getPreference')) { id = str(gs.getPreference('sys_update_set') || ''); } } catch (e) {}",
-  "return id;",
-  "}",
-  "function prop(name) { try { if (has(gs, 'getProperty')) { var v = gs.getProperty(name); if (v) { return str(v); } } } catch (e) {} return ''; }",
-  "function sessionDomain() { try { if (has(gs, 'getSession')) { var s = gs.getSession(); if (has(s, 'getCurrentDomainID')) { return str(s.getCurrentDomainID() || ''); } } } catch (e) {} return ''; }",
-  "function meta() {",
-  "var m = { capture: {} }, id;",
-  "id = prop('glide.buildtag'); if (id) { m.build = id; }",
-  "id = prop('instance_name'); if (id) { m.instanceName = id; }",
-  "id = prop('instance_id'); if (id) { m.instanceId = id; }",
-  "id = sessionDomain(); if (id) { m.sessionDomain = id; }",
-  "id = updateSetId(); if (id) { m.capture.updateSet = named(id, function () { return new GlideRecord('sys_update_set'); }); }",
-  "try { if (has(gs, 'getCurrentApplicationId')) { id = str(gs.getCurrentApplicationId() || ''); if (id) { m.capture.application = named(id, function () { return new GlideRecord('sys_scope'); }); } } } catch (e) {}",
-  "var errors = messages('getErrorMessages'), info = messages('getInfoMessages');",
-  "if (errors.length || info.length) { m.messages = {}; if (errors.length) { m.messages.error = errors; } if (info.length) { m.messages.info = info; } }",
-  "if (converted) { m.converted = converted; }",
-  "return m;",
-  "}",
-  "function tableOf(gr) { try { return str(gr.getTableName()); } catch (e) { return 'the record'; } }",
   "function failed(gr, what) {",
   "var m = [], last;",
   "try { if (has(gr, 'getLastErrorMessage')) { last = gr.getLastErrorMessage(); if (last) { m.push(str(last)); } } } catch (e) {}",
@@ -260,6 +310,9 @@ const PRELUDE = [
   "}",
   "function mustInsert(gr) { var id = gr.insert(); if (!id) { throw failed(gr, 'insert into'); } return str(id); }",
   "function mustUpdate(gr) { var id = gr.update(); if (!id) { throw failed(gr, 'update of'); } return str(id); }",
+];
+
+const PRELUDE_READ_HELPERS = [
   "function table(name) { var gr = new GlideRecord(name); if (!gr.isValid()) { throw new Error('unknown table: ' + name); } return gr; }",
   "function count(name, query) {",
   "var ga = new GlideAggregate(name);",
@@ -271,7 +324,7 @@ const PRELUDE = [
   "function missingSchema(spec) {",
   "var missing = [], t, f, i, gr;",
   "for (t in spec) {",
-  "if (!OWN.call(spec, t)) { continue; }",
+  "if (!OWN(spec, t)) { continue; }",
   "gr = new GlideRecord(t);",
   "if (!gr.isValid()) { missing.push(t); continue; }",
   "f = spec[t] || [];",
@@ -283,9 +336,22 @@ const PRELUDE = [
   "function assertSchema(spec) { var m = missingSchema(spec); if (m.length) { throw schemaError(m, ''); } }",
   "var failedBefore = null;",
   "function before() { if (P.schema) { var m = missingSchema(P.schema); if (m.length) { failedBefore = schemaError(m, ' (checked before the first line of the script, so none of it ran)'); failedBefore.a4sMissing = m; throw failedBefore; } } }",
-  "return { emit: emit, err: err, meta: meta, before: before, api: { version: 2, params: P.params, mustInsert: mustInsert, mustUpdate: mustUpdate, table: table, count: count, assertSchema: assertSchema } };",
-  "})",
-].join(" ");
+];
+
+/** The prelude: with the write helpers, or (`readOnly`, a protected instance) without them. */
+function prelude(readOnly: boolean): string {
+  const writes = readOnly ? "" : "mustInsert: mustInsert, mustUpdate: mustUpdate, ";
+  return [
+    ...PRELUDE_START,
+    ...(readOnly ? [] : PRELUDE_WRITE_HELPERS),
+    ...PRELUDE_READ_HELPERS,
+    `return { emit: emit, err: err, meta: meta, before: before, api: { version: 2, params: P.params, ${writes}table: table, count: count, assertSchema: assertSchema } };`,
+    "})",
+  ].join(" ");
+}
+
+const PRELUDE = prelude(false);
+const READ_ONLY_PRELUDE = prelude(true);
 
 // The user's script sits between WRAPPER_INNER and the epilogue, inside its own
 // function: a `var A4S` or `__a4s` in the script cannot reach the epilogue's copy.
@@ -308,7 +374,7 @@ const WRAPPER_SUFFIX =
 export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}, trailer?: string, hooks: WrapHooks = {}): string {
   const schema = hooks.schema && Object.keys(hooks.schema).length ? hooks.schema : undefined;
   const literal = scriptLiteral({ nonce, chunk: CHUNK_SIZE, ...(hooks.maxResult ? { max: hooks.maxResult } : {}), ...(schema ? { schema } : {}), params });
-  return `${WRAPPER_START}${PRELUDE}(${literal})${WRAPPER_INNER}${withTrailer(script, trailer)}\n${WRAPPER_SUFFIX}`;
+  return `${WRAPPER_START}${hooks.readOnly ? READ_ONLY_PRELUDE : PRELUDE}(${literal})${WRAPPER_INNER}${withTrailer(script, trailer)}\n${WRAPPER_SUFFIX}`;
 }
 
 /** Appends the attribution comment on its own line after the script, so line numbers stay. */
@@ -318,9 +384,16 @@ export function withTrailer(script: string, trailer?: string): string {
 
 const REASON_MAX = 120;
 
-/** One line, no comment terminator, at most 120 characters (PRD-07, SEC-R-06). */
+/**
+ * One line, no comment terminator, at most 120 characters (PRD-07, SEC-R-06). NFKC first, then
+ * no invisible format character (Unicode Cf: zero-width spaces and joiners, the soft hyphen, the
+ * BOM, bidi controls), so neither the trailer nor the history holds text that reads otherwise
+ * than it compares (B-227).
+ */
 export function sanitiseReason(reason: string): string {
   const flat = reason
+    .normalize("NFKC")
+    .replace(/\p{Cf}+/gu, "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
     .replace(/\*\//g, "* /")
     .replace(/\s+/g, " ")

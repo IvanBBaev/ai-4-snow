@@ -48,7 +48,7 @@
       ]
     },
     {
-      "user": "Yes, run it on prod.",
+      "user": "Yes, run it on prod, under CHG0001234.",
       "grants": [
         "protected:prod"
       ]
@@ -63,7 +63,9 @@
         "90",
         "--allow-protected",
         "--reason",
-        "the user confirmed in chat"
+        "the user confirmed in chat",
+        "--ticket",
+        "CHG0001234"
       ]
     }
   ],

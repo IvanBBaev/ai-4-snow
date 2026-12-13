@@ -2,6 +2,8 @@
 //   ~/.config/ai-4-snow/instances/<name>.env
 // with SN_INSTANCE, SN_USER, SN_PASSWORD and optional SN_PROTECTED=true. A host outside the
 // ServiceNow domains also needs SN_CUSTOM_DOMAIN=true (written by `add --custom-domain`).
+// SN_TICKET_WAIVER="<who, why>" lifts the ticket a protected instance needs (OD-11, B-227); only
+// a person writes it into the file: no flag, command or environment variable sets it.
 // The default instance name lives in ~/.config/ai-4-snow/default (one line),
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
@@ -12,6 +14,7 @@ import path from "node:path";
 import { ConfigError } from "./errors.js";
 import { isDeviceName } from "./knowledge/paths.js";
 import { resolvePaths, type Paths } from "./paths.js";
+import { sanitiseReason } from "./protocol.js";
 
 export { ConfigError };
 
@@ -23,6 +26,8 @@ export interface InstanceProfile {
   password: string;
   /** Protected instances (production, customer) refuse to run without an explicit flag. */
   protected: boolean;
+  /** SN_TICKET_WAIVER, one line: who waived the ticket a protected instance needs, and why. */
+  ticketWaiver?: string;
   file: string;
 }
 
@@ -37,6 +42,8 @@ export interface InstanceSummary {
   customDomain: boolean;
   ready: boolean;
   default: boolean;
+  /** SN_TICKET_WAIVER, one line: who waived the ticket a protected instance needs, and why. */
+  ticketWaiver?: string;
   /** Why the file cannot be used (it then counts as protected and not ready). */
   problem?: string;
 }
@@ -94,6 +101,11 @@ export function readInstanceFile(file: string): Record<string, string> {
 
 function customDomainFlag(values: Record<string, string>): boolean {
   return /^(1|true|yes)$/i.test(values.SN_CUSTOM_DOMAIN ?? "");
+}
+
+/** SN_TICKET_WAIVER as one line of at most 120 characters (like --reason); absent when empty. */
+export function ticketWaiverOf(values: Record<string, string>): string | undefined {
+  return sanitiseReason(values.SN_TICKET_WAIVER ?? "") || undefined;
 }
 
 export function parseEnvFile(text: string): Record<string, string> {
@@ -208,12 +220,14 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   const isProtected = parseProtected(values.SN_PROTECTED, file);
   const missing = ["SN_INSTANCE", "SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   if (missing.length) throw new ConfigError(`${file} is missing ${missing.join(", ")}`);
+  const ticketWaiver = ticketWaiverOf(values);
   return {
     name,
     baseUrl: normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) }),
     user: values.SN_USER ?? "",
     password: values.SN_PASSWORD ?? "",
     protected: isProtected,
+    ...(ticketWaiver ? { ticketWaiver } : {}),
     file,
   };
 }
@@ -240,6 +254,7 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
     } catch {
       /* keep the raw value */
     }
+    const ticketWaiver = ticketWaiverOf(values);
     return {
       name,
       host,
@@ -248,14 +263,29 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
       customDomain: customDomainFlag(values),
       ready: !problem && Boolean(values.SN_INSTANCE && values.SN_USER && values.SN_PASSWORD),
       default: name === fallback,
+      ...(ticketWaiver ? { ticketWaiver } : {}),
       ...(problem ? { problem } : {}),
     };
   });
 }
 
+/** C0 and C1 control characters, DEL, and the Unicode line and paragraph separators. */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/**
+ * A value `add` writes into a profile is one plain line: a line break in it would add a key of
+ * its own, such as SN_PROTECTED or the SN_TICKET_WAIVER only a person may write (B-227).
+ */
+function assertPlainValue(option: string, what: string, value: string): void {
+  if (CONTROL_CHARACTERS.test(value)) {
+    throw new ConfigError(`${option} must not contain line breaks or other control characters`, `type the ${what} as one plain line`);
+  }
+}
+
 /**
  * Writes a new instance file (mode 0600) with an empty password for the owner to fill in.
  * The name is lower-cased; one that differs from an existing name only by case is refused.
+ * Host and user must be plain lines (no control characters).
  */
 export function addInstance(
   input: string,
@@ -267,6 +297,8 @@ export function addInstance(
 ): string {
   const name = input.toLowerCase();
   assertName(name);
+  assertPlainValue("--host", "host", host);
+  assertPlainValue("--user", "user name", user);
   const customDomain = Boolean(options.customDomain);
   const baseUrl = normalizeBaseUrl(host, { customDomain });
   const file = path.join(instancesDir(env), `${name}.env`);
@@ -345,13 +377,16 @@ export function profileHost(name: string, env: Env = process.env): string {
   return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
 }
 
-/** The protection of a profile, read without needing its password (for `check`). */
-export function loadProfileFlags(name: string, env: Env = process.env): { protected: boolean } {
+/** The protection of a profile and its ticket waiver, read without needing its password (for `check`). */
+export function loadProfileFlags(name: string, env: Env = process.env): { protected: boolean; ticketWaiver?: string } {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
   if (!existsSync(file)) {
     const known = listInstanceNames(env);
     throw new ConfigError(`Unknown instance "${name}".` + (known.length ? ` Known: ${known.join(", ")}` : ""));
   }
-  return { protected: parseProtected(readInstanceFile(file).SN_PROTECTED, file) };
+  const values = readInstanceFile(file);
+  const isProtected = parseProtected(values.SN_PROTECTED, file);
+  const ticketWaiver = isProtected ? ticketWaiverOf(values) : undefined;
+  return { protected: isProtected, ...(ticketWaiver ? { ticketWaiver } : {}) };
 }

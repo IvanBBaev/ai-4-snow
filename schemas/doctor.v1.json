@@ -12,7 +12,27 @@
     },
     "ok": {
       "type": "boolean",
-      "description": "False when any check failed (exit 64)"
+      "description": "False when any check failed (exit 64), or with failure io (exit 2)"
+    },
+    "failure": {
+      "const": "io",
+      "description": "B-227 (OD-30): --online on a protected instance stopped before signing in, since its history line could not be written (exit 2); the probe check says why."
+    },
+    "io": {
+      "type": "object",
+      "description": "B-227 (OD-30): with failure io, --online on a protected instance could not write its history line, so it did not sign in (exit 2). code: the errno (absent when the error had none); path: the history file, relative to the data folder.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
     },
     "instance": {
       "type": "string",

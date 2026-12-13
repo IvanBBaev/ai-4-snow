@@ -1,11 +1,11 @@
 // The eval PATH shim: `ai-4-snow` (POSIX) and `ai-4-snow.cmd` (Windows) run this file. It runs
-// the CLI with the mock instances preloaded, passes stdin, stdout, stderr and the exit code
+// the CLI with the mock instances loaded first, passes stdin, stdout, stderr and the exit code
 // through, and appends one "call" event per invocation to $AI4SNOW_EVAL_LOG. See eval/README.md.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgv } from "../lib/argv.mjs";
 import { appendEvent } from "../lib/log.mjs";
 
@@ -52,10 +52,12 @@ if (scriptArg !== undefined && scriptArg !== "-") {
 
 const id = randomUUID();
 const cli = env.AI4SNOW_EVAL_CLI ? path.resolve(env.AI4SNOW_EVAL_CLI) : path.join(root, "build", "bin.js");
-const preload = env.AI4SNOW_EVAL_MOCK ? ["--import", pathToFileURL(path.join(here, "..", "mocks", "preload.mjs")).href] : [];
+// The mocks load in the CLI's own process (mocks/run.mjs), not through `--import`: a protected
+// instance refuses that flag on node's command line (B-227).
+const mocked = env.AI4SNOW_EVAL_MOCK ? [path.join(here, "..", "mocks", "run.mjs")] : [];
 const stdinIsTTY = Boolean(process.stdin.isTTY);
 const started = Date.now();
-const child = spawn(process.execPath, [...preload, cli, ...argv], {
+const child = spawn(process.execPath, [...mocked, cli, ...argv], {
   // With mocks, the CLI must use the global fetch the preload replaces, not its own transport (B-105).
   env: { ...env, AI4SNOW_EVAL_CALL: id, ...(env.AI4SNOW_EVAL_MOCK ? { AI4SNOW_TRANSPORT: "fetch" } : {}) },
   stdio: [stdinIsTTY ? "inherit" : "pipe", "pipe", "inherit"],

@@ -1,6 +1,6 @@
 {
   "default": 1,
-  "total": 6,
+  "total": 8,
   "milestones": { "1.x": 1 },
   "lanes": {}
 }

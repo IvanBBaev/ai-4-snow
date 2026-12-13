@@ -18023,6 +18023,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   incomplete or is cleaned; the counts equal what was removed.
 - **Tests to add:** one per point.
 
+### FIX-047 — `src/fs/` edge cases: a FIFO at the journal path, the temp name and the folder fsync
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-124 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-124 part a's review (four low) and the implementer's notes.
+- **Files:** `src/fs/append.ts`, `src/fs/atomic.ts`, `src/fs/dirs.ts`, `test/fs/`.
+- **What to do:** (1) `appendLine` opens an existing file without `O_NONBLOCK`, so a FIFO planted
+  at the journal path blocks the open until a reader appears: open with `O_NONBLOCK` or `lstat`
+  first. (2) `writeFileAtomic` unlinks `temp` in its catch even when the exclusive open failed
+  with EEXIST on a name this call did not create: set `temp` only after the open succeeds.
+  (3) Document that a failed folder fsync after the rename reports failure although the new file
+  is in place. (4) A target whose base name is near 255 bytes makes the temp name too long:
+  shorten the temp name. (5) `mkdirPrivate` leaves the mode of an existing folder alone; the
+  decision to tighten one belongs to B-987.
+- **Acceptance criteria:** a FIFO at the append path is refused without blocking; a colliding temp
+  name is never removed; a long base name is written.
+- **Tests to add:** one per point (1, 2, 4).
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

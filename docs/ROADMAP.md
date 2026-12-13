@@ -632,6 +632,7 @@ How the table works:
 | FIX-043 | `NODE_USE_ENV_PROXY` can route the transport around the proxy parser's refusals | FIX | CORE | 0.9-internal | 3 | FIX-001 | todo | [spec](BACKLOG.md#fix-043--node_use_env_proxy-can-route-the-transport-around-the-proxy-parsers-refusals) |
 | FIX-044 | An `isValidField` guard vouches for a field only on the paths it guards | FIX | ANALYZER | 0.9-internal | 3 | FIX-010 | todo | [spec](BACKLOG.md#fix-044--an-isvalidfield-guard-vouches-for-a-field-only-on-the-paths-it-guards) |
 | FIX-046 | The store sweep's `attempts.json` rewrite and receipt counts | FIX | CORE | 0.9-internal | 3 | B-229 | todo | [spec](BACKLOG.md#fix-046--the-store-sweeps-attemptsjson-rewrite-and-receipt-counts) |
+| FIX-047 | "`src/fs/` edge cases: a FIFO at the journal path, the temp name and the folder fsync" | FIX | CORE | 0.9-internal | 3 | B-124 | todo | [spec](BACKLOG.md#fix-047--srcfs-edge-cases-a-fifo-at-the-journal-path-the-temp-name-and-the-folder-fsync) |
 <!-- backlog:table:end -->
 
 ---

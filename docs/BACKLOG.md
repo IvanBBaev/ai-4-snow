@@ -3497,7 +3497,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   1. `decisions.mjs lint` checks the pairs both ways: an entry an `Amends:` line names has
      "amended by <amender>" in its Status line; an entry a `Supersedes:` line names has
      "superseded by <ID>"; each such pointer names an entry whose `Amends:` or `Supersedes:` line
-     names it back. A section target ("How to use this log") is checked for markers only.
+     names it back. A section target ("How to use this log") is checked for markers only. An
+     `[amended by …]` or `[corrected by …]` marker inside an `Amends:` or `Supersedes:` line is
+     not a name (FIX-036's recording correction of OD-58 holds one), and markers are matched on
+     the text with white space collapsed, so one wrapped across lines still counts.
   2. Inline markers, for amenders from OD-51 on: each label the Status pointer gives (`amended by
      OD-51 (I4-Q1, I4-Q4)`) appears in at least one `[amended by OD-51 (…)]` marker in the
      entry's text; each marker's amender and labels appear in the Status pointer; each marker's
@@ -10451,7 +10454,7 @@ R-xx.
 
 ### B-505 — Fresh-history publication at rung-5: OD-39's checklist as OD-49 and OD-58 amend it, with a review step for exploit-level detail
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** OD-02, OD-03, OD-04, OD-49, OD-58, OD-60, B-514, B-509, B-512, B-516, B-515, B-508, B-529, B-531, B-532, B-530 ·
+  **Depends on:** OD-02, OD-03, OD-04, OD-49, OD-58, OD-60, B-514, B-509, FIX-036, B-512, B-516, B-515, B-508, B-529, B-531, B-532, B-530 ·
   **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** yes (the git-history decision before this item; the OD-03 record; the npm name; the repository actions; counsel's opinion)
 - **Sources:** OD-61 (E1-B-516, option b: the similarity scan covers OD-39's sources, not the
@@ -10487,7 +10490,7 @@ R-xx.
      on a DCO sign-off for agents' commits (B-508); the copyright holder, as OD-02 answers.
   5. The new history is one root commit of the tree B-514 scrubbed with the owner's list (the list
      first, then the scrub, OD-58 I4-U2); the gate checks its message; the log's narrative is in
-     register form (B-509); `docs/archive/` enters only scrubbed and reviewed. The validation
+     register form (FIX-036); `docs/archive/` enters only scrubbed and reviewed. The validation
      instance enters only as rows of `docs/verification/platform-facts.md`, unless OD-02's
      clearance allows more.
   6. Known gaps: every open KG row is class-level, with an open item; `test/known-gaps/` stays
@@ -10607,7 +10610,7 @@ R-xx.
 - **Tests to add:** `test/dco-check.test.js`; `test/pack.test.js`.
 - **Checked against OD-51…OD-60:** the independence and trademark statement is B-512's C-22, not this item's; after OD-02's answer the owner reserves the name on npm as publication's first act (B-505) (OD-60 (I4-Q34)).
 
-### B-509 — The archive and the register form: designs, analysis and spikes move; the log's narrative passages become register lines; `docs/reviews/` stays frozen; the validation instance only in the register
+### B-509 — The archive: designs, analysis and spikes move; `docs/reviews/` stays frozen; the validation instance only in the register
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** FIX-030, B-137, B-118, OD-39, OD-49, OD-58 · **Effort:** M ·
   **Review:** global (it moves files and rewrites links in DECISIONS.md, BACKLOG.md, `eval/` and `src/`) ·
@@ -10619,10 +10622,12 @@ R-xx.
   exists"; the narrative stays in the session record and a private archive; the rewrite belongs to
   the docs train, FIX-030 then B-509 and B-514; exploit-level detail is B-505's review step;
   I4-U2: the docs train now), OD-39 (C17: 3B) as OD-58 amends it, OD-49 (Q10), OD-26 (Q30),
-  OD-28, OD-13; I4-GRC-02, I4-DEL-10; I1-DEL-09, -15; checked against OD-51…OD-60
+  OD-28, OD-13; I4-GRC-02, I4-DEL-10; I1-DEL-09, -15; checked against OD-51…OD-60. The register
+  form (step 4 and acceptance criterion 3) moved to FIX-036 on 2026-12-13: the owner keeps the
+  repository public, and it needs neither B-137 nor the archive.
 - **Files:** `docs/archive/{design,analysis,spikes}/` (new), `docs/DESIGN-*.md`,
   `docs/analysis/`, `docs/spikes/`, `docs/reviews/*.md` (banner only), `docs/archive/README.md`
-  (new), `docs/DECISIONS.md` (the four passages only); links and citations in `docs/*.md`,
+  (new); links and citations in `docs/*.md`,
   README, CONTRIBUTING, `eval/`, `src/knowledge/{extract,index-db}.ts`,
   `src/knowledge/pages/{flow,process}.ts`, `test/bench/knowledge.mjs`; `test/docs-links.test.js`
   (new)
@@ -10639,14 +10644,11 @@ R-xx.
      rewritten its facts into the register by hand (B-137, with `source: validation`, B-153); so
      does every other tracked file that reports its results, listed in the outcome, unless OD-02
      allows more.
-  4. The register form: in DECISIONS.md, the passages of D2's reason, OD-27's Q21, OD-28 and
-     OD-50 that narrate the window's use, the pause or data that reached a model provider become
-     register lines in OD-58's wording, with `<family>` for the family. Rules, statuses, IDs,
-     labels, markers and anchors stay; nothing else in the frozen log changes; the lead reviews
-     the rewrite in the analysis session's slot.
+  4. The register form is FIX-036's (OD-58 I4-Q29).
   5. Rewrite every link and citation to a moved or removed file: code comments, eval `source`
      fields, DECISIONS sources, BACKLOG "Context to read" and status files.
-  6. Not here: exploit-level detail (B-505's review step) and the scrub with the list (B-514).
+  6. Not here: exploit-level detail (B-505's review step), the scrub with the list (B-514) and the
+     register form (FIX-036).
 - **Acceptance criteria:**
   1. `test/docs-links.test.js`: every relative link and `#anchor` in tracked Markdown resolves;
      every `docs/…` or `reviews/NN` citation in `src/`, `test/`, `eval/`, `schemas/` and
@@ -10654,9 +10656,8 @@ R-xx.
      banner.
   2. No file is left at an old path; `analysis/07` and the listed files are gone, their facts in
      the register.
-  3. A case fails when the four entries lack their register line or DECISIONS.md holds one of
-     the narrative phrases this item removed (the test lists them).
-- **Tests to add:** `test/docs-links.test.js`; the register-form case.
+  3. The register form's test is FIX-036's (`test/register-form.test.js`).
+- **Tests to add:** `test/docs-links.test.js`.
 - **Open points:** how much more of the validation instance's work OD-02's clearance allows in
   public (the owner).
 
@@ -17811,6 +17812,43 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   write mode's forbids it; a complete M marker keeps today's outcomes; a forged marker still counts
   as none.
 - **Tests to add:** the three markers × two modes in `test/runner.test.js` and a CLI case.
+
+### FIX-036 — The log's narrative passages about the validation window become register lines (OD-58 I4-Q29), now that the repository stays public
+- **Wave:** FIX · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-030 ·
+  **Effort:** S · **Review:** global (the lead reviews the rewrite of the frozen log) · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-58 (I4-Q29, 12 of 12: the log's narrative passages, D2's reason, OD-27's Q21,
+  OD-28 and OD-50, and B-125's title, are rewritten in place in register form: "read-only checks on
+  one instance of family X under a charter; agent runs need the instance owner's written
+  authorisation; paused until it exists"; the narrative stays in the session record and a private
+  archive); the owner's decision of 2026-12-13 that the repository stays public, and the lead's
+  order of the same day to do it now; split from B-509 (its step 4 and acceptance criterion 3),
+  which also waits for B-137; checked against OD-30…OD-62
+- **Files:** `docs/DECISIONS.md` (the passages, D2's and OD-27's Status lines, OD-58's `Amends:`),
+  `test/register-form.test.js` (new)
+- **Context to read:** OD-58 (I4-Q29) in DECISIONS.md; the four entries; B-509; B-154.
+- **What to do:**
+  1. In DECISIONS.md, the sentences of D2's reason, OD-27's Q21, OD-28 (direction D6 and the
+     reason) and OD-50 (the pause, the reason and the owner's request) that narrate the window's
+     use, the pause or data that reached a model provider become register lines in OD-58's
+     wording, with `<family>` for the family and "the instance's owner" for the employer. Rules,
+     statuses, IDs, labels, markers and anchors stay, apart from step 2's pointers, markers and
+     OD-58's correction; nothing else in the frozen log changes.
+     B-125's title is in register form already (the iteration-4 re-specification).
+  2. Markers, as the log's "Changing an entry" rule asks: each changed sentence ends with
+     `[amended by OD-58 (I4-Q29)]` (OD-28's existing markers already name it), and each entry's
+     Status line names OD-58 (I4-Q29), D2's and OD-27's newly. OD-58's `Amends:` names only OD-28
+     and OD-50 although its Decision names D2's reason and OD-27's Q21, so the lead, the log's
+     owner, adds them as a recording correction (`[corrected by OD-58 (recording correction)]`),
+     which this item proposes for the lead's review; B-154's lint then pairs every marker.
+  3. A test checks that the four entries carry the register line and that the log holds none of
+     the removed phrases; it lists them only hashed, in the identifier gate's list format, so the
+     tree does not restate them.
+- **Acceptance criteria:** the test passes on the rewritten log and fails on the log before it;
+  the gate passes with the owner's hashed list; the diff touches only the passages listed above,
+  step 2's pointers and markers, and OD-58's `Amends:`.
+- **Tests to add:** `test/register-form.test.js`: the register line, the Status pointer and a
+  marker in each of the four entries; none of the removed phrases.
 
 ### FIX-037 — The employer's name and its scope prefix leave the tree: 25 mentions in 9 files
 - **Wave:** FIX · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-030 ·

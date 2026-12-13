@@ -1676,26 +1676,33 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   **Needs owner / live instance:** no (the monthly cap is the owner's billing setting)
 - **Sources:** OD-38 (C15: 2C; U19); panel DEL (C15: about $2.6 per full run, three quarters of
   it macOS, against $12–18 included a month; `main` runs cancelled in bursts), QA and ENG
-  (C15); I2-ENG Q3
+  (C15); I2-ENG Q3; OD-57 (I4-U15; I4-ENG-02: the branch matrix below; I4-QA-07;
+  I4-DEL-07: no full tier for a review path, since nearly every story item touches one)
 - **Files:** `.github/workflows/ci.yml`, `.github/workflows/nightly.yml` (new),
-  `scripts/ci-tier.mjs` (new), `scripts/ci-audit.mjs` (new: a check-runs client that
-  B-119 reuses), `test/ci-tier.test.js` (new), `test/repo-hygiene.test.js`,
-  CONTRIBUTING ("CI")
+  `scripts/ci-tier.mjs` (new), `scripts/ci-paths.json` (new), `scripts/ci-audit.mjs` (new: a
+  check-runs client that B-119 reuses), `package.json` (`test:unit`), `test/ci-tier.test.js`
+  (new), `test/support/workflows.mjs` (new), `test/repo-hygiene.test.js`,
+  `test/identifier-gate.test.js`, CONTRIBUTING ("CI"), README, `docs/RELEASING.md`
 - **Context to read:** OD-38 in DECISIONS.md; B-116, B-126; the B-504 outcome (its CI steps).
 - **What to do:**
-  1. `scripts/ci-tier.mjs` classifies the paths a push changes, against the newest ancestor on
-     the branch with a green `gate` (else the merge base with `origin/main`): `docs` when every
-     path is documentation (`docs/**`, Markdown outside `skills/**`; `skills/**`, the recipes,
-     help texts and `schemas/**` never count); `full` when a path is on B-120's review list
-     (until it exists, the paths `docs/review-records/README.md` names); else `branch`. It
-     prints the job matrix as JSON.
-  2. `ci.yml` on `wp/**` and pull requests: a `plan` job, then — `branch`: Linux × {22.13.0,
-     22.x, 24.x, 26.x} and Windows × {22.13.0, 24.x} run the tests; static checks and coverage
-     once, on the Linux floor leg (`npm run check`); pack smoke on Linux and Windows (about
-     $0.4 a push). `full` adds macOS, every pack-smoke shell and the perf tests. `docs`: the
-     Linux floor leg only. A last job, `gate`, needs every job and passes only if each passed
-     or was left out by the plan: the one check B-119 reads and GitHub Pro can require.
-     B-504's deny-list step stays on every leg that runs the tests.
+  1. `scripts/ci-tier.mjs` classifies the paths a push changes, against the newest first-parent
+     ancestor on the branch with a green `gate` (else the merge base with `origin/main`; a
+     failed lookup also falls back to the merge base), with the globs of
+     `scripts/ci-paths.json`: `docs` when every path is documentation (`docs/**`, Markdown
+     outside `skills/**`; `skills/**`, `src/**` (the recipes and help texts) and `schemas/**`
+     never count); else `branch`, with two flags: `platform` (code whose behaviour depends on
+     the OS, the file system or the Node build, the test support and CI itself) and `packaging`
+     (what npm packs and how the installed CLI starts). It prints the plan as JSON.
+  2. `ci.yml` on `wp/**` and pull requests (I4-U15): a `plan` job, then `check` on Linux with the
+     floor Node version (22.13.0) on every tier: static checks, coverage, B-504's range step and
+     `npm audit signatures`. `branch` adds `npm run test:unit` on Linux 26.x and Windows 24.x; a
+     platform path adds Windows 22.13.0 and macOS 24.x; a packaging path adds the pack smoke on
+     Linux and Windows. `docs`: `check` only. A review path (B-120) does not change the matrix.
+     A dispatch can raise the tier to `branch` or `full` (every OS with 22.13.0, 22.x, 24.x and
+     26.x running `npm run check`, every pack smoke), never lower it. A last job, `gate`, needs
+     every job and passes only if each passed or was left out by the plan: the one check B-119
+     reads and GitHub Pro can require. B-504's deny-list step stays on every leg that runs the
+     tests.
   3. On `main`: one `audit` job (`ci-audit.mjs`, `GITHUB_TOKEN` with `checks: read`) checks that
      the pushed tip (`github.event.after`, the head of the fast-forward) has a green `gate`, and
      nothing else runs (no second run of a green SHA). The intermediate commits of a landed
@@ -1703,16 +1710,18 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      fails, so `main` turns red. `main` runs are never cancelled (U19).
   4. `nightly.yml` (`schedule`, `workflow_dispatch`, read-only) on `main`'s tip: the full matrix,
      every pack-smoke shell, the perf tests and B-504's history step (moved from the `main`
-     push, `fetch-depth: 0`). B-129 adds the trend, B-119 the audit.
+     push, `fetch-depth: 0`). A scheduled run skips the matrix when a nightly run passed it on
+     the same tip less than 7 days ago (`actions: read` for that check only). A dispatch on
+     `main` is the full run before a release. B-129 adds the trend, B-119 the audit.
   5. CONTRIBUTING and the `ci.yml` comment: the tiers, their cost per push, the nightly run and
-     the owner's monthly cap (proposed $50).
+     the owner's monthly cap (proposed $50; DEL: $150 in the story wave's month).
 - **Acceptance criteria:**
   1. Classifier fixtures: docs-only → `docs`; any `skills/**`, recipe, help-text or schema path
-     → not `docs`; a review path → `full`; else `branch`; a record-and-status commit on top of a
-     green SHA → `docs`.
+     → not `docs`; a platform path → the platform legs; a packaging path → the pack smoke; else
+     `branch`; a record-and-status commit on top of a green SHA → `docs`.
   2. Repo-hygiene: the legs of each tier; `gate`'s `needs` cover every job; no cancelled `main`
      run; no `pull_request_target`; pinned actions; read-only permissions plus `checks: read`
-     for `audit`.
+     for `plan` and `audit` and `actions: read` for the nightly skip check only.
   3. `ci-audit.mjs` on fixtures: a green `gate` on the tip passes; none, a failed one or another
      SHA's fails; a two-commit push with a `gate` run only on its final SHA passes.
 - **Tests to add:** `test/ci-tier.test.js`; repo-hygiene cases.

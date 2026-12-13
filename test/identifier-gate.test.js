@@ -11,6 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { denyListMatcher } from "./support/fixture-guard.mjs";
 import { tempDir } from "./support/tmp.mjs";
+import { workflowJobs } from "./support/workflows.mjs";
 import {
   GateError,
   REPO_ROOT,
@@ -637,29 +638,55 @@ test("the tree and the generator output pass the gate: host patterns with today'
   });
 });
 
-test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout, passes AI4SNOW_DENYLIST_REQUIRED, and runs the history on main and the range on branch pushes", () => {
-  const ci = readFileSync(path.join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8");
-  assert.match(ci, /^ {6}DENYLIST_SET: \$\{\{ secrets\.AI4SNOW_DENYLIST != '' \}\}$/m);
-  assert.match(ci, /^ {8}if: env\.DENYLIST_SET == 'true'\n {8}shell: bash\n {8}env:\n {10}DENYLIST: \$\{\{ secrets\.AI4SNOW_DENYLIST \}\}$/m);
-  assert.match(ci, /^ {10}printf '%s\\n' "\$DENYLIST" > "\$RUNNER_TEMP\/ai4snow-denylist\.txt"$/m);
-  assert.match(ci, /^ {10}echo "AI4SNOW_DENYLIST=\$RUNNER_TEMP\/ai4snow-denylist\.txt" >> "\$GITHUB_ENV"$/m);
-  assert.match(ci, /^ {6}- run: npm run check\n {8}env:\n {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m);
-  // The secret is read only into an environment variable, never in `if:` or a `run:` line.
-  for (const line of ci.split("\n").filter((l) => l.includes("secrets."))) assert.match(line, /^ +[A-Z_]+: \$\{\{ secrets\.AI4SNOW_DENYLIST( != '')? \}\}$/);
-  // History: one leg fetches every commit and ref on every event. On main the full scan runs after
-  // fetching notes and pull-request heads with the job's token; on another branch's push, the range.
+test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in every job that runs the tests and passes AI4SNOW_DENYLIST_REQUIRED; a branch push checks its range, the nightly run the full history", () => {
+  const workflow = (name) => readFileSync(path.join(REPO_ROOT, ".github", "workflows", name), "utf8");
+  const ci = workflow("ci.yml");
+  const nightly = workflow("nightly.yml");
+  const testing = [];
+  for (const [name, text] of [
+    ["ci.yml", ci],
+    ["nightly.yml", nightly],
+  ]) {
+    // The secret is read only into an environment variable, never in `if:` or a `run:` line.
+    for (const line of text.split("\n").filter((l) => l.includes("secrets.")))
+      assert.match(line, /^ +[A-Z_]+: \$\{\{ secrets\.AI4SNOW_DENYLIST( != '')? \}\}$/);
+    for (const [id, job] of workflowJobs(text)) {
+      const tests =
+        /^ {6}- run: npm run (?:check|test:coverage|\$\{\{ matrix\.script \}\})\n {8}env:\n {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m;
+      if (!/^ {6}- run: npm (?:test|run (?:check|test|\$\{\{ matrix))/m.test(job)) continue;
+      testing.push(`${name} ${id}`);
+      assert.match(job, tests, `${name} ${id}: the tests get the switch`);
+      assert.match(job, /^ {6}DENYLIST_SET: \$\{\{ secrets\.AI4SNOW_DENYLIST != '' \}\}$/m, `${name} ${id}`);
+      assert.match(
+        job,
+        /^ {8}if: env\.DENYLIST_SET == 'true'\n {8}shell: bash\n {8}env:\n {10}DENYLIST: \$\{\{ secrets\.AI4SNOW_DENYLIST \}\}$/m,
+        `${name} ${id}`,
+      );
+      assert.match(job, /^ {10}printf '%s\\n' "\$DENYLIST" > "\$RUNNER_TEMP\/ai4snow-denylist\.txt"$/m);
+      assert.match(job, /^ {10}echo "AI4SNOW_DENYLIST=\$RUNNER_TEMP\/ai4snow-denylist\.txt" >> "\$GITHUB_ENV"$/m);
+      assert.ok(job.indexOf("- name: Identifier gate deny-list") < job.search(tests), `${name} ${id}: the list is written before the tests run`);
+    }
+  }
+  assert.deepEqual(testing, ["ci.yml check", "ci.yml test", "nightly.yml check"]);
+  const step = (text, name) => text.slice(text.indexOf(`- name: ${name}\n`)).split(/\n {6}- /)[0];
+  // ci.yml: the check job has every commit and ref, so its tests and this step check the branch's
+  // range on every push of a branch other than main.
+  const check = workflowJobs(ci).get("check");
+  assert.match(check, /^ {10}fetch-depth: 0$/m);
+  const range = step(check, "Identifier gate history range");
+  assert.match(range, /^ {8}if: github\.event_name == 'push' && github\.ref != 'refs\/heads\/main'$/m);
+  assert.match(range, /^ {8}run: node scripts\/identifier-gate\.mjs --history --range refs\/remotes\/origin\/main\.\.HEAD$/m);
+  assert.match(range, /^ {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m);
+  assert.doesNotMatch(ci, /--history$/m, "the full scan runs nightly, not on every push to main");
+  // nightly.yml: one leg fetches every commit and ref, notes and pull-request heads with the job's
+  // token, then scans the full history on main (a scheduled run is on main).
   const leg = "matrix\\.os == 'ubuntu-latest' && matrix\\.node == '24\\.x'";
-  assert.match(ci, new RegExp(`^ {10}fetch-depth: \\$\\{\\{ \\(${leg}\\) && '0' \\|\\| '1' \\}\\}$`, "m"));
-  const step = (name) => ci.slice(ci.indexOf(`- name: ${name}\n`)).split(/\n {6}- /)[0];
-  const full = step("Identifier gate history");
+  assert.match(nightly, new RegExp(`^ {10}fetch-depth: \\$\\{\\{ \\(${leg}\\) && '0' \\|\\| '1' \\}\\}$`, "m"));
+  const full = step(nightly, "Identifier gate history");
   assert.match(full, new RegExp(`^ {8}if: github\\.ref == 'refs\\/heads\\/main' && ${leg}$`, "m"));
   assert.match(full, /^ {10}TOKEN: \$\{\{ github\.token \}\}$/m);
   assert.match(full, / fetch --no-tags origin '\+refs\/notes\/\*:refs\/notes\/\*' '\+refs\/pull\/\*\/head:refs\/remotes\/pull\/\*'$/m);
   assert.match(full, /^ {10}node scripts\/identifier-gate\.mjs --history$/m);
   assert.match(full, /^ {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m);
-  const range = step("Identifier gate history range");
-  assert.match(range, new RegExp(`^ {8}if: github\\.event_name == 'push' && github\\.ref != 'refs\\/heads\\/main' && ${leg}$`, "m"));
-  assert.match(range, /^ {8}run: node scripts\/identifier-gate\.mjs --history --range refs\/remotes\/origin\/main\.\.HEAD$/m);
-  assert.match(range, /^ {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m);
   assert.doesNotMatch(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"), /--history/);
 });

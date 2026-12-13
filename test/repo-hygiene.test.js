@@ -4,12 +4,18 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MIN_NODE } from "../build/node-guard.js";
+import { FLOOR, NODES, OSES, legs } from "../scripts/ci-tier.mjs";
 import { tempDir } from "./support/tmp.mjs";
+import { jobField, jobNeeds, permissionsAt, workflowJobs } from "./support/workflows.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...parts) => readFileSync(path.join(root, ...parts), "utf8");
 const workflowsDir = path.join(root, ".github", "workflows");
 const workflows = readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name));
+const ci = read(".github", "workflows", "ci.yml");
+const nightly = read(".github", "workflows", "nightly.yml");
+const ciJobs = workflowJobs(ci);
+const nightlyJobs = workflowJobs(nightly);
 
 test("source files are checked out with LF line endings on every OS", () => {
   const sources = readdirSync(path.join(root, "src"), { recursive: true }).filter((name) => name.endsWith(".ts"));
@@ -21,7 +27,7 @@ test("source files are checked out with LF line endings on every OS", () => {
 });
 
 test("every workflow action is pinned to a full commit SHA with its version in a comment", () => {
-  assert.ok(workflows.includes("ci.yml"));
+  assert.deepEqual(workflows.filter((name) => ["ci.yml", "nightly.yml"].includes(name)).sort(), ["ci.yml", "nightly.yml"]);
   let pinned = 0;
   for (const name of workflows) {
     for (const line of readFileSync(path.join(workflowsDir, name), "utf8").split("\n")) {
@@ -44,31 +50,107 @@ test("the licence is MIT in LICENSE and package.json, and the tarball carries it
   assert.ok(read("LICENSE").includes(pkg.author.replace(/ <.*>$/, "")), "the copyright line names the package author");
 });
 
-test("the Node floor agrees across engines, the runtime guard and the CI matrix", () => {
+test("the Node floor agrees across engines, the runtime guard, CI's plan and the nightly matrix", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.engines.node, ">=22.13");
   assert.ok(MIN_NODE.startsWith("22.13."), MIN_NODE);
   assert.match(pkg.packageManager, /^npm@\d+\.\d+\.\d+$/);
-  assert.match(read(".github", "workflows", "ci.yml"), new RegExp(`node: \\[.*'${MIN_NODE.replaceAll(".", "\\.")}'`));
+  assert.equal(FLOOR, MIN_NODE);
+  assert.match(nightly, new RegExp(`^ +node: \\['${MIN_NODE.replaceAll(".", "\\.")}', `, "m"));
+  // Outside its comments, ci.yml names no floor of its own: the plan's legs and its floor output do.
+  assert.doesNotMatch(ci.replace(/(^|\s)#.*$/gm, "$1"), /\b22\.13\b/);
+  assert.match(ci, /^ {10}node-version: \$\{\{ needs\.plan\.outputs\.floor \}\}$/m);
 });
 
-test("CI runs on work branches before merge, and runs on main are never cancelled (OD-26, U19)", () => {
-  const ci = read(".github", "workflows", "ci.yml");
+test("CI runs on work branches before merge, runs on main are never cancelled, and neither are nightly runs (OD-26, U19)", () => {
   assert.match(ci, /^\s+branches: \[main, 'wp\/\*\*'\]$/m);
   assert.match(ci, /^\s+cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m);
   // A shared group on main would cancel a pending run whenever a newer one is queued (U19).
   const group = /^concurrency:\n\s+group: (.+)$/m.exec(ci)?.[1];
   assert.equal(group, "ci-${{ github.ref }}${{ github.ref == 'refs/heads/main' && format('-{0}', github.sha) || '' }}");
   assert.doesNotMatch(ci, /^\s+queue:/m, "queue: max with cancel-in-progress is a workflow validation error");
+  assert.match(nightly, /^concurrency:\n {2}group: nightly-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: false$/m);
+  assert.match(nightly, /^on:\n {2}schedule:\n {4}- cron: '\d+ \d+ \* \* \*'\n {2}workflow_dispatch:\n\n/m);
 });
 
 test("a claim push (a new wp/** branch without commits) runs no CI job, every other push does (B-118)", () => {
-  const ci = read(".github", "workflows", "ci.yml");
-  const guards = ci.match(/^ {4}if: .*$/gm) ?? [];
-  assert.deepEqual(guards, ["    if: ${{ !(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]') }}"]);
-  // The guard sits on the first job; pack-smoke needs it, so it is skipped with it.
-  assert.match(ci, /^jobs:\n(?:\s+#.*\n)*?  check:\n(?:\s+#.*\n)*\s+if: /m);
-  assert.match(ci, /^\s+needs: check$/m);
+  const claim = "!(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]')";
+  const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  assert.equal(jobField(ciJobs.get("audit"), "if"), `\${{ ${mainPush} }}`, "the audit runs on a push to main only, never on a claim");
+  assert.equal(jobField(ciJobs.get("plan"), "if"), `\${{ !cancelled() && ${claim} && !(${mainPush} && needs.audit.outputs.green == 'true') }}`);
+  // Every other job runs only after the plan ran: it needs the plan (or check, which needs it) and checks the result itself.
+  const guards = {
+    check: "${{ !cancelled() && needs.plan.result == 'success' }}",
+    test: "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.test != '[]' }}",
+    "pack-smoke": "${{ !cancelled() && needs.check.result == 'success' && needs.plan.outputs.pack != '[]' }}",
+    gate: `\${{ !cancelled() && needs.plan.result != 'skipped' && !(${mainPush}) }}`,
+  };
+  assert.deepEqual([...ciJobs.keys()].sort(), ["audit", "plan", ...Object.keys(guards)].sort());
+  for (const [id, guard] of Object.entries(guards)) {
+    assert.equal(jobField(ciJobs.get(id), "if"), guard, id);
+    assert.ok(jobNeeds(ciJobs.get(id)).includes("plan"), `${id} needs the plan`);
+  }
+  assert.doesNotMatch(ci, /always\(\)/);
+});
+
+test("the legs of each tier: ci.yml takes its matrices and floor from the plan and skips an empty one; nightly.yml runs the full matrix (B-128)", () => {
+  const check = ciJobs.get("check");
+  assert.equal(jobField(check, "runs-on"), "ubuntu-latest");
+  assert.doesNotMatch(check, /^ {4}strategy:/m, "static checks and coverage run once");
+  assert.match(check, /^ {6}- run: npm run typecheck\n {6}- run: npm run lint\n {6}- run: npm run format:check\n {6}- run: npm run test:coverage\n/m);
+  assert.match(check, /^ {6}- name: Perf tests \(full tier\)\n {8}if: needs\.plan\.outputs\.tier == 'full'\n {8}run: npm run test:perf$/m);
+  assert.match(check, /^ {10}fetch-depth: 0$/m);
+  for (const [id, output] of [
+    ["test", "test"],
+    ["pack-smoke", "pack"],
+  ]) {
+    assert.match(ciJobs.get(id), new RegExp(`^ {8}include: \\$\\{\\{ fromJSON\\(needs\\.plan\\.outputs\\.${output}\\) \\}\\}$`, "m"), id);
+    assert.equal(jobField(ciJobs.get(id), "runs-on"), "${{ matrix.os }}", id);
+  }
+  assert.match(ciJobs.get("test"), /^ {6}- run: npm run \$\{\{ matrix\.script \}\}$/m);
+  assert.match(ciJobs.get("pack-smoke"), /^ {6}- run: npm run pack:smoke -- --shells '\$\{\{ matrix\.shells \}\}'$/m);
+
+  // nightly.yml: the full tier's legs, every one running `npm run check`.
+  const matrix = (key) =>
+    new RegExp(`^ {8}${key}: \\[(.+)\\]$`, "m")
+      .exec(nightlyJobs.get("check"))?.[1]
+      .split(", ")
+      .map((value) => value.replace(/^'|'$/g, ""));
+  assert.deepEqual(matrix("os").sort(), [...OSES].sort());
+  assert.deepEqual(matrix("node"), NODES);
+  assert.match(nightlyJobs.get("check"), /^ {6}- run: npm run check\n/m);
+  const pack = [...nightlyJobs.get("pack-smoke").matchAll(/^ {10}- \{ os: ([\w-]+), shells: '([\w,]+)' \}$/gm)].map(([, os, shells]) => ({ os, shells }));
+  assert.deepEqual(
+    pack.sort((a, b) => a.os.localeCompare(b.os)),
+    legs({ tier: "full" }).pack.sort((a, b) => a.os.localeCompare(b.os)),
+  );
+});
+
+test("the gate needs every job but the audit and sums the run up; the plan needs the audit's verdict", () => {
+  assert.deepEqual(jobNeeds(ciJobs.get("gate")).sort(), [...ciJobs.keys()].filter((id) => id !== "gate" && id !== "audit").sort());
+  assert.doesNotMatch(ciJobs.get("gate"), /^ {4}name:/m, "its check run is named gate");
+  assert.match(ciJobs.get("gate"), /^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}\n {8}run: node scripts\/ci-tier\.mjs gate$/m);
+  assert.deepEqual(jobNeeds(ciJobs.get("plan")), ["audit"]);
+  assert.match(ciJobs.get("audit"), /^ {6}green: \$\{\{ steps\.audit\.outputs\.green \}\}$/m);
+  assert.match(ciJobs.get("audit"), /^ {10}SHA: \$\{\{ github\.event\.after \}\}\n {8}run: node scripts\/ci-audit\.mjs --sha "\$SHA"$/m);
+});
+
+test("workflows are read-only: contents: read for the workflow, checks: read only for the plan and the audit, actions: read only for the nightly skip check", () => {
+  for (const name of workflows) {
+    const text = read(".github", "workflows", name);
+    assert.deepEqual(permissionsAt(text, 0), ["contents: read"], name);
+    assert.doesNotMatch(text, /: write\b|write-all|read-all/, name);
+  }
+  const jobPermissions = (jobs) => Object.fromEntries([...jobs].map(([id, job]) => [id, permissionsAt(job, 4)]).filter(([, granted]) => granted !== null));
+  assert.deepEqual(jobPermissions(ciJobs), { audit: ["contents: read", "checks: read"], plan: ["contents: read", "checks: read"] });
+  assert.deepEqual(jobPermissions(nightlyJobs), { fresh: ["contents: read", "actions: read"] });
+  assert.equal(jobField(nightlyJobs.get("fresh"), "if"), "${{ github.event_name == 'schedule' }}");
+  for (const id of ["check", "pack-smoke"])
+    assert.equal(jobField(nightlyJobs.get(id), "if"), "${{ !cancelled() && needs.fresh.outputs.tested != 'true' }}", id);
+  // The token reaches the scripts through the environment only.
+  for (const text of [ci, nightly]) {
+    for (const line of text.split("\n").filter((l) => /github\.token/.test(l))) assert.match(line, /^ +(GITHUB_TOKEN|TOKEN): \$\{\{ github\.token \}\}$/);
+  }
 });
 
 /** The workflows in `dir` with a trigger that lets a fork's pull request or comment run with the repository's secrets. */
@@ -91,5 +173,11 @@ test("no workflow runs on pull_request_target, workflow_run or issue_comment, so
 
 test("installs never run package scripts", () => {
   assert.match(read(".npmrc"), /^ignore-scripts=true$/m);
-  assert.match(read(".github", "workflows", "ci.yml"), /^\s*- run: npm ci --ignore-scripts$/m);
+  assert.match(ci, /^\s*- run: npm ci --ignore-scripts$/m);
+  for (const name of workflows) {
+    for (const line of read(".github", "workflows", name)
+      .split("\n")
+      .filter((l) => /\bnpm (ci|install)\b/.test(l)))
+      assert.match(line, /^\s*- run: npm ci --ignore-scripts$/, name);
+  }
 });

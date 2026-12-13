@@ -49,7 +49,7 @@ Each step is done once, by the owner, after the decisions it depends on.
    - create the Environment `release` with the owner as the **required reviewer**, and allow
      only `v*` tags to deploy to it;
    - add a tag ruleset so that only the owner can create, move or delete `v*` tags;
-   - protect `main` and require the CI checks.
+   - protect `main` and require the CI check `gate` ([CONTRIBUTING → CI](../CONTRIBUTING.md#ci)).
 
 ## Cutting a release
 
@@ -60,6 +60,9 @@ contributor on a normal branch.
 2. On an up-to-date `main` with green CI:
    - move the `[Unreleased]` entries of `CHANGELOG.md` into a new
      `## [x.y.z] - YYYY-MM-DD` section, and merge that change through the normal workflow;
+   - once that commit is `main`'s tip, dispatch `nightly.yml` on `main` (Actions → Nightly →
+     Run workflow) and wait for it to pass: the full matrix and every pack-smoke shell, which a
+     push no longer runs;
    - run `npm run check` and `npm run pack:smoke` locally;
    - check `npm pack --dry-run`: the file list must equal `test/pack-files.txt` (also checked by
      `npm test`).
@@ -76,7 +79,7 @@ contributor on a normal branch.
    ```
 
 5. The `v*` tag starts `release.yml` (B-506):
-   1. **verify** runs the CI jobs (`check` on the matrix and `pack-smoke`).
+   1. **verify** runs the full matrix and every pack smoke, as `nightly.yml` does.
    2. **publish** runs on Node 24.x in the `release` environment and waits for approval.
       Its permissions are `id-token: write` and `contents: write`; every action is pinned by
       SHA.

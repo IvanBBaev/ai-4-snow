@@ -48,8 +48,9 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run lint` | ESLint: no unused variables (prefix `_` for an intended one), no floating promises in `src/`, no `console` in `src/` outside `output.ts`. |
 | `npm run format` | Prettier over the TypeScript/JavaScript sources only (`npm run format:check` checks). Golden files, fixtures, the analyzer corpus and `vendor/` are never formatted (`.prettierignore`). |
 | `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the lcov report is in `coverage/`. Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
-| `npm test` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes; then `npm run test:perf`. |
-| `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. Part of `npm test` and `npm run check`. |
+| `npm test` | `npm run test:unit`, then `npm run test:perf`. |
+| `npm run test:unit` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes. CI's `test` legs run it ([CI](#ci)). |
+| `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. Part of `npm test` and `npm run check`; CI runs them in the nightly run and the `full` tier only. |
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`). |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
 | `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)). The `check` also runs in `npm test` (`test/backlog.test.js`). |
@@ -61,26 +62,74 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 ## CI
 
 `.github/workflows/ci.yml` runs on pushes to `main` and to work branches (`wp/**`), on pull
-requests and on manual dispatch, with read-only permissions. An item merges into `main` only
-after CI is green on its pushed `wp/<id>` branch (OD-26); a newer push to a work branch cancels
-its older run, while every push to `main` runs to the end: each SHA on `main` has its own
-concurrency group, because a shared group keeps only one pending run and cancels the one before
-it (U19).
+requests and on manual dispatch, with read-only permissions. It is tiered (B-128; OD-38 C15,
+refined by OD-57, I4-U15): a push runs the legs its changed paths need. An item merges
+into `main` only once its exact SHA has a green **`gate`** from its pushed `wp/<id>` branch
+(OD-26, OD-38). A
+newer push to a work branch cancels its older run, while every push to `main` runs to the end:
+each SHA on `main` has its own concurrency group, because a shared group keeps only one pending
+run and cancels the one before it (U19).
 
-- **`check`**: `npm ci --ignore-scripts`, `npm run check` and `npm audit signatures` on Linux,
-  macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x. When the repository secret
-  `AI4SNOW_DENYLIST` is set, a step first writes it to a file in the runner's temp folder and
-  exports that path as `AI4SNOW_DENYLIST`; `npm run check` gets the repository variable
-  `AI4SNOW_DENYLIST_REQUIRED` ([Identifier gate](#identifier-gate)). The Linux leg with Node
-  24.x fetches every commit and ref, then runs the gate's full history scan on `main` (after
-  fetching notes and pull-request heads) and its history range on every other branch's push.
-- **`pack-smoke`** (after `check`): `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
-  PowerShell 7, Windows PowerShell 5.1 and cmd.exe.
+The jobs:
 
-Every action is pinned to a full commit SHA with its version in a comment, and no workflow runs
-on `pull_request_target`, `workflow_run` or `issue_comment` (`test/repo-hygiene.test.js` checks
-both). Dependabot proposes npm and action updates weekly. `.gitattributes` keeps LF line endings
-on every checkout (CRLF for `.cmd` files).
+- **`plan`** (`scripts/ci-tier.mjs`) diffs the push against a base and sorts the changed paths
+  with the globs of `scripts/ci-paths.json`. The base is the newest ancestor on the branch (first
+  parents, at most 50) whose `gate` passed, else the merge base with `origin/main`; for a pull
+  request, the merge base with its base branch. When the check runs cannot be read, the base is
+  the merge base: more testing, never less. The run's summary shows the tier, the base and why.
+  A claim push (B-118) skips the plan, and with it every job.
+- **`check`**, on every tier: Linux with Node 22.13.0 (the floor) and every commit and ref.
+  `npm ci --ignore-scripts`, then `typecheck`, `lint`, `format:check` and `test:coverage` as
+  separate steps, the identifier gate's history range on the push of a branch other than `main`,
+  and `npm audit signatures`.
+- **`test`**: `npm run test:unit` on the legs the plan picks (no perf tests).
+- **`pack-smoke`**, after `check`: `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
+  PowerShell 7, Windows PowerShell 5.1 and cmd.exe, on the OSes the plan picks.
+- **`gate`** passes only if `plan` passed and every other job passed or was left out by the plan:
+  a job the plan wanted that did not run, for example a pack smoke after a failed `check`, fails
+  it. It is the one check to read (B-119) and to require on `main`.
+
+| Tier | When | Legs | Cost per push (private repository) |
+|---|---|---|---|
+| `docs` | Every changed path is documentation: `docs/**` or Markdown outside `skills/**`. `skills/**`, `src/**` (the recipes and help texts) and `schemas/**` never count. | `check` | about $0.01–0.03 |
+| `branch` | Anything else. | `check`; `test` on Linux 26.x and Windows 24.x | about $0.15–0.3 |
+| + platform | A path on the `platform` list: code that depends on the OS or the file system, the test support, the package and build files, and CI itself. | `test` also on Windows 22.13.0 and macOS 24.x | about +$0.5 |
+| + packaging | A path on the `packaging` list: what npm packs and how the installed CLI starts, and CI itself. | `pack-smoke` on Linux and Windows | about +$0.05 |
+| `full` | A dispatch with `tier: full`. | `check` and `test` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x, each running `npm run check` with the perf tests; every pack smoke | about $1.1–2.6 |
+
+A dispatch (Actions → CI → Run workflow) takes a `tier`: `auto`, `branch` or `full`. It only ever
+raises the tier the paths need, so a dispatch never leaves a green `gate` on a SHA that was
+tested less. Review paths (B-120) do not change the matrix. Every `src/**/*.ts` that names
+`process.platform`, `win32`, `icacls`, `symlink`, `chmod`, `LOCALAPPDATA` or `XDG_` must be on
+the platform list (`test/ci-tier.test.js`).
+
+**On `main`**, one job runs: `audit` (`scripts/ci-audit.mjs`) checks that the pushed tip, the
+head of the fast-forward, has a `gate` check run from GitHub Actions that completed with success.
+Then nothing else runs: a SHA that passed on its branch is not tested again, and the commits under
+the tip need no run of their own. A tip without one fails the audit, so `main` turns red, and the
+plan tests that tip with the branch tier. `gate` never runs on a push to `main`, so `main` stays
+red until a branch with a green `gate` lands.
+
+**Nightly.** `.github/workflows/nightly.yml` runs at 03:17 UTC on `main`'s tip: `npm run check`
+(with the perf tests) and `npm audit signatures` on Linux, macOS and Windows with Node 22.13.0,
+22.x, 24.x and 26.x, every pack-smoke shell, and the identifier gate's full history scan. A
+scheduled run skips when a nightly run already passed on the same SHA less than 7 days ago: its
+skip check alone may read the workflow runs (`actions: read`). **Before a release**, dispatch it
+on `main` (Actions → Nightly → Run workflow) once the release commit is `main`'s tip, and wait for
+it to pass ([docs/RELEASING.md](docs/RELEASING.md)).
+
+**Budget.** The owner sets the monthly spending limit for Actions in the account's billing
+settings: proposed $50; DEL proposes $150 for the month of the story wave, then $50 again. While
+the repository is public, the standard runners cost nothing.
+
+When the repository secret `AI4SNOW_DENYLIST` is set, every job that runs the tests first writes
+it to a file in the runner's temp folder and exports that path as `AI4SNOW_DENYLIST`; the tests
+get the repository variable `AI4SNOW_DENYLIST_REQUIRED` ([Identifier gate](#identifier-gate)).
+Only `plan` and `audit` may read check runs (`checks: read`). Every action is pinned to a full
+commit SHA with its version in a comment, and no workflow runs on `pull_request_target`,
+`workflow_run` or `issue_comment` (`test/repo-hygiene.test.js` checks all three). Dependabot
+proposes npm and action updates weekly. `.gitattributes` keeps LF line endings on every checkout
+(CRLF for `.cmd` files).
 
 ## Test tiers
 
@@ -166,17 +215,19 @@ node scripts/identifier-gate.mjs --history                                      
 - **The range** checks the messages and notes of the commits in the range and the current
   branch's name. `npm test` runs it for `refs/remotes/origin/main..HEAD` wherever the checkout
   is a git work tree, HEAD has a commit and that ref resolves (the full name, which a tag or
-  branch called `origin/main` cannot shadow); CI runs it on every push of a branch other than
-  `main`. A hit fails like a tree hit, and a range accepts no baseline entry: reword the commit
-  (`git commit --amend`, `git rebase -i`), edit its note or rename the branch before you push.
+  branch called `origin/main` cannot shadow); CI's `check` job runs it on every push of a branch
+  other than `main`. A hit fails like a tree hit, and a range accepts no baseline entry: reword
+  the commit (`git commit --amend`, `git rebase -i`), edit its note or rename the branch before
+  you push.
 - **The full scan**, the slower tier and never part of `npm test`, checks every commit message
   reachable from any ref with the notes attached to it (`git log --all --notes='*'`) and every
   ref (`git for-each-ref`: its name, and an annotated tag's message); it refuses a shallow
-  clone. CI runs it on `main`: every branch, tag, note and pull-request ref on the remote (the
-  step fetches notes and pull-request heads first). Locally it sees the local refs and the
-  remote-tracking refs fetched so far. A commit reachable only from pull-request refs
-  (`refs/remotes/pull/*`) gives a warning with its short sha, not a failure: anyone can open a
-  pull request, from a fork or long closed, and nobody here can delete its ref.
+  clone. The nightly run (`nightly.yml`) runs it on `main`: every branch, tag, note and
+  pull-request ref on the remote (the step fetches notes and pull-request heads first). Locally
+  it sees the local refs and the remote-tracking refs fetched so far. A commit reachable only
+  from pull-request refs (`refs/remotes/pull/*`) gives a warning with its short sha, not a
+  failure: anyone can open a pull request, from a fork or long closed, and nobody here can
+  delete its ref.
 
 A history hit names the commit's short sha (with `(note)` for its note), the ref's position in
 `git for-each-ref` output or `branch`, never the text. Commit messages that cannot change any
@@ -215,9 +266,10 @@ and keep the output outside the repository, readable by you only:
   guesses against it ([DECISIONS B-504](docs/DECISIONS.md#b-504--identifier-gate-hashed-list-format-window-matching-host-patterns-baseline-and-history)).
   Treat the list file as a secret.
 
-**CI.** The repository secret `AI4SNOW_DENYLIST` holds the list's content: the `check` job
-writes it to a file in the runner's temp folder and exports its path, for `npm run check` and
-the history step. `AI4SNOW_DENYLIST_REQUIRED` is the owner's switch: once the list exists
+**CI.** The repository secret `AI4SNOW_DENYLIST` holds the list's content: every job that runs
+the tests (`check` and `test` in `ci.yml`, `check` in `nightly.yml`) writes it to a file in the
+runner's temp folder and exports its path, for the tests and the history steps.
+`AI4SNOW_DENYLIST_REQUIRED` is the owner's switch: once the list exists
 (B-509), the owner sets the repository variable to `true`, so the main repository's CI fails
 closed without the list, while a worktree without it only shows the notice. No workflow runs on
 `pull_request_target`, `workflow_run` or `issue_comment` (`test/repo-hygiene.test.js` checks
@@ -259,10 +311,10 @@ generated from it. The full rules are in
 5. Rebase on `origin/main`, run `npm run check`, then `node scripts/backlog.mjs done <ID>`: it
    sets `done <sha>` in the item's status file, regenerates the table and commits
    `<ID>: mark done` (re-run it after a later rebase; it amends that commit).
-6. Push the branch and wait for green CI on it (OD-26); a `security` or `contract` item also
-   needs an independent review record in [docs/review-records/](docs/review-records/README.md).
-   Then fast-forward merge into `main`, push, remove the worktree and delete the branch (locally
-   and on the remote).
+6. Push the branch and wait for its `gate` to pass ([CI](#ci); OD-26); a `security` or
+   `contract` item also needs an independent review record in
+   [docs/review-records/](docs/review-records/README.md). Then fast-forward `main` to exactly
+   that SHA, push, remove the worktree and delete the branch (locally and on the remote).
 
 Never commit harness files (`CLAUDE.md`, `CLAUDE.local.md`, `WORKLOG.md`, `.claude/`,
 `docs/ai/`), `.env` files, passwords, tokens or real instance hosts. Check the staged diff for

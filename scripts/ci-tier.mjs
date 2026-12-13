@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+// CI's plan and verdict (B-128; OD-38 C15, refined by OD-57 I4-U15). `plan` sorts the
+// paths a push changes into a tier and picks the legs of .github/workflows/ci.yml; `gate` decides
+// the one check that sums a run up, the check B-119 reads and GitHub can require on main.
+//
+// The base of the diff: for a pull request, the merge base with its base branch; on any other
+// branch, the newest first-parent ancestor of HEAD (HEAD excluded, at most 50, above the merge
+// base with origin/main) whose `gate` passed (scripts/ci-audit.mjs), else that merge base; on main,
+// the newest such ancestor, else none, and then every tracked path counts. When the check runs
+// cannot be read: the merge base, so more testing, never less. An empty diff is `docs`.
+//
+// The tiers, with the globs of scripts/ci-paths.json:
+//   docs    every changed path is documentation: only the `check` job (static checks and coverage
+//           on Linux with the floor Node version)
+//   branch  anything else: also the unit tests on Linux 26.x and Windows 24.x. A platform path adds
+//           Windows on the floor and macOS 24.x; a packaging path adds the pack smoke on Linux and
+//           Windows.
+//   full    a dispatch only: every OS with every Node version running `npm run check` (with the
+//           perf tests), and every pack smoke
+// On main (ci.yml plans there only when the audit found no green gate) the tier is at least branch,
+// and a dispatched tier only ever raises the tier the paths need.
+//
+//   node scripts/ci-tier.mjs plan [--tier auto|branch|full]   the plan as JSON; $GITHUB_OUTPUT
+//                                    gets tier, platform, packaging, floor, test and pack
+//   node scripts/ci-tier.mjs gate    the verdict on NEEDS (toJSON(needs)): exit 0 or 1
+//
+// GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_BASE_REF and GITHUB_REPOSITORY describe the run; CI_TIER is
+// the dispatched tier. GITHUB_TOKEN (`checks: read`) is read from the environment only and never
+// printed; without it the base is the merge base.
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { appendSummary, findGate, oneLine, parseRepository, setOutput, UsageError } from "./ci-audit.mjs";
+
+/** The declared Node floor (package.json engines, src/node-guard.ts MIN_NODE; OD-25): its one place in ci.yml's plan. */
+export const FLOOR = "22.13.0";
+export const NODES = [FLOOR, "22.x", "24.x", "26.x"];
+export const OSES = ["ubuntu-latest", "windows-latest", "macos-latest"];
+export const TIERS = ["docs", "branch", "full"];
+/** The tiers a dispatch can ask for; `auto` takes the paths' own tier. */
+export const DISPATCH_TIERS = ["auto", "branch", "full"];
+/** The shells of the pack smoke on each OS (scripts/pack-smoke.mjs). */
+export const SHELLS = { "ubuntu-latest": "bash,pwsh", "windows-latest": "bash,pwsh,powershell,cmd", "macos-latest": "bash,zsh,pwsh" };
+/** The `check` job's leg: static checks and coverage once, on every tier. */
+export const CHECK_LEG = { os: "ubuntu-latest", node: FLOOR };
+const BRANCH_LEGS = [
+  { os: "ubuntu-latest", node: "26.x" },
+  { os: "windows-latest", node: "24.x" },
+];
+const PLATFORM_LEGS = [
+  { os: "windows-latest", node: FLOOR },
+  { os: "macos-latest", node: "24.x" },
+];
+const PACK_OSES = ["ubuntu-latest", "windows-latest"];
+export const MAX_ANCESTORS = 50;
+/** The jobs whose matrix the plan sets, and the plan output that holds it: an empty one is skipped, and the gate accepts that. */
+export const PLANNED = { test: "test", "pack-smoke": "pack" };
+
+/**
+ * A glob of ci-paths.json as a regular expression over a slash-separated path: `**` spans folders
+ * (a leading `**` and slash also match none), `*` and `?` stay inside one name.
+ */
+export function globToRegExp(glob) {
+  let source = "";
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i];
+    if (char === "*" && glob[i + 1] === "*") {
+      const slash = glob[i + 2] === "/";
+      source += slash ? "(?:.*/)?" : ".*";
+      i += slash ? 2 : 1;
+    } else if (char === "*") source += "[^/]*";
+    else if (char === "?") source += "[^/]";
+    else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`);
+}
+
+/** The lists of scripts/ci-paths.json, each glob compiled. */
+export function loadLists(file = new URL("./ci-paths.json", import.meta.url)) {
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  const lists = {};
+  for (const key of ["docs", "notDocs", "platform", "packaging"]) {
+    if (!Array.isArray(raw[key]) || !raw[key].every((glob) => typeof glob === "string" && glob !== ""))
+      throw new Error(`ci-paths.json: "${key}" must be a list of globs`);
+    lists[key] = raw[key].map(globToRegExp);
+  }
+  return lists;
+}
+
+const matches = (file, globs) => globs.some((glob) => glob.test(file));
+
+/** The tier the paths need on their own (`docs` or `branch`), the paths that are not documentation, and those behind each flag. */
+export function classify(paths, lists) {
+  const code = paths.filter((file) => !matches(file, lists.docs) || matches(file, lists.notDocs));
+  return {
+    tier: code.length === 0 ? "docs" : "branch",
+    code,
+    platform: paths.filter((file) => matches(file, lists.platform)),
+    packaging: paths.filter((file) => matches(file, lists.packaging)),
+  };
+}
+
+/** The matrices (GitHub `include` lists) of the `test` and `pack-smoke` jobs; `check` runs on every tier. */
+export function legs({ tier, platform = false, packaging = false }) {
+  const pack = (oses) => oses.map((os) => ({ os, shells: SHELLS[os] }));
+  if (tier === "full") {
+    const test = OSES.flatMap((os) => NODES.map((node) => ({ os, node, script: "check" })));
+    return { test: test.filter((leg) => leg.os !== CHECK_LEG.os || leg.node !== CHECK_LEG.node), pack: pack(OSES) };
+  }
+  if (tier === "docs") return { test: [], pack: [] };
+  return {
+    test: [...BRANCH_LEGS, ...(platform ? PLATFORM_LEGS : [])].map((leg) => ({ ...leg, script: "test:unit" })),
+    pack: packaging ? pack(PACK_OSES) : [],
+  };
+}
+
+/**
+ * The base of the diff: the newest of `ancestors` (newest first) whose gate is green, else
+ * `mergeBase` (null: none, every tracked path counts). A failed lookup ends the search at the
+ * merge base: more testing, never less.
+ */
+export async function selectBase({ ancestors, mergeBase, isGreen }) {
+  const fallback = (why) => ({ base: mergeBase, reason: `${mergeBase ? "the merge base" : "no base, so every tracked path counts"}: ${why}` });
+  if (!isGreen) return fallback("no gate lookup without GITHUB_TOKEN and GITHUB_REPOSITORY");
+  for (const sha of ancestors) {
+    let green;
+    try {
+      green = await isGreen(sha);
+    } catch (error) {
+      return fallback(`the gate lookup failed (${oneLine(error.message)})`);
+    }
+    if (green) return { base: sha, reason: "the newest ancestor with a green gate" };
+  }
+  return fallback(ancestors.length === 0 ? "no ancestor to look up" : `no green gate on the ${ancestors.length} nearest ancestor(s)`);
+}
+
+function runGit(args) {
+  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+}
+
+function tryGit(git, args) {
+  try {
+    return git(args).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The base of this checkout's diff (see the header): { base, reason }. */
+export async function chooseBase({ event, ref, baseRef, git = runGit, isGreen }) {
+  if (event === "pull_request") {
+    const mergeBase = baseRef ? tryGit(git, ["merge-base", "HEAD", `refs/remotes/origin/${baseRef}`]) : null;
+    return {
+      base: mergeBase,
+      reason: mergeBase ? `the merge base with ${baseRef}: a pull request` : "no base, so every tracked path counts: a pull request without a merge base",
+    };
+  }
+  const mergeBase = ref === "refs/heads/main" ? null : tryGit(git, ["merge-base", "HEAD", "refs/remotes/origin/main"]);
+  const list = tryGit(git, ["rev-list", "--first-parent", `--max-count=${MAX_ANCESTORS + 1}`, mergeBase ? `${mergeBase}..HEAD` : "HEAD"]);
+  const ancestors = (list ?? "").split("\n").filter(Boolean).slice(1);
+  return selectBase({ ancestors, mergeBase, isGreen });
+}
+
+/** The paths changed between `base` and HEAD, renames as a deletion and an addition; without a base, every tracked path. */
+export function changedPaths(git, base) {
+  const out = base ? git(["diff", "--name-only", "--no-renames", "-z", base, "HEAD"]) : git(["ls-files", "-z"]);
+  return out.split("\0").filter(Boolean);
+}
+
+const higher = (a, b) => (TIERS.indexOf(a) >= TIERS.indexOf(b) ? a : b);
+const some = (paths) => `${paths.slice(0, 3).join(", ")}${paths.length > 3 ? `, … ${paths.length} in all` : ""}`;
+
+function parseTier(value) {
+  const tier = value === undefined || value === "" ? "auto" : value;
+  if (!DISPATCH_TIERS.includes(tier)) throw new UsageError(`unknown tier "${oneLine(tier)}" (one of ${DISPATCH_TIERS.join(", ")})`);
+  return tier;
+}
+
+/** The gate lookup of this run, or null without a token or a repository. */
+function gateLookup(env, fetch) {
+  if (!env.GITHUB_TOKEN || !env.GITHUB_REPOSITORY) return null;
+  const { owner, repo } = parseRepository(env.GITHUB_REPOSITORY);
+  return async (sha) => (await findGate({ owner, repo, sha, token: env.GITHUB_TOKEN, fetch, api: env.GITHUB_API_URL || undefined })).green;
+}
+
+/** The plan of this run: the tier, its flags and matrices, the base and a one-line summary. */
+export async function plan({
+  env = process.env,
+  git = runGit,
+  fetch = globalThis.fetch,
+  lists = loadLists(),
+  tier: requested,
+  isGreen = gateLookup(env, fetch),
+} = {}) {
+  const forced = parseTier(requested ?? env.CI_TIER);
+  const main = env.GITHUB_REF === "refs/heads/main";
+  const { base, reason } = await chooseBase({ event: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF, baseRef: env.GITHUB_BASE_REF, git, isGreen });
+  const paths = changedPaths(git, base);
+  const found = classify(paths, lists);
+  const minimum = forced === "full" ? "full" : forced === "branch" || main ? "branch" : "docs";
+  const tier = higher(found.tier, minimum);
+  const platform = found.platform.length > 0;
+  const packaging = found.packaging.length > 0;
+  let why;
+  if (tier !== found.tier) why = tier === forced ? `dispatched with tier ${forced}` : "main gets at least the branch tier";
+  else if (tier === "docs") why = paths.length === 0 ? "nothing changed" : "every changed path is documentation";
+  else why = `not documentation: ${some(found.code)}`;
+  const flag = (on, files) => (on ? `yes (${some(files)})` : "no");
+  const runs =
+    tier === "full"
+      ? "every OS with every Node version, every pack smoke"
+      : tier === "docs"
+        ? "the check leg only"
+        : `platform legs: ${flag(platform, found.platform)}; pack smoke: ${flag(packaging, found.packaging)}`;
+  const summary = `CI tier ${tier} (${why}); base ${base ? base.slice(0, 12) : "none"}, ${reason}; ${paths.length} changed path(s); ${runs}.`;
+  return { tier, platform, packaging, floor: FLOOR, ...legs({ tier, platform, packaging }), base, reason, paths: paths.length, summary };
+}
+
+/**
+ * The gate's verdict on `toJSON(needs)`: it passes only if `plan` passed and every other job
+ * passed, or was skipped because the plan left it out (its matrix empty). A job skipped for any
+ * other reason (its dependency failed, the plan wanted it) fails the gate.
+ */
+export function gateVerdict(needs) {
+  const plan = needs?.plan;
+  let pass = plan?.result === "success";
+  const rows = [`plan: ${plan?.result ?? "missing"}`];
+  for (const [job, need] of Object.entries(needs ?? {})) {
+    if (job === "plan") continue;
+    const result = need?.result ?? "missing";
+    const leftOut = plan?.result === "success" && Object.hasOwn(PLANNED, job) && plan.outputs?.[PLANNED[job]] === "[]";
+    if (result === "success") rows.push(`${job}: success`);
+    else if (result === "skipped" && leftOut) rows.push(`${job}: skipped, left out by the plan`);
+    else {
+      pass = false;
+      rows.push(`${job}: ${result}${result === "skipped" ? ", but the plan wanted it" : ""}`);
+    }
+  }
+  return { pass, rows };
+}
+
+const USAGE = "usage: node scripts/ci-tier.mjs plan [--tier auto|branch|full] | gate (with NEEDS set to toJSON(needs))";
+
+export async function main(
+  argv,
+  { env = process.env, git = runGit, fetch = globalThis.fetch, out = process.stdout, err = process.stderr, lists, isGreen } = {},
+) {
+  const print = (stream, line) => stream.write(`${line}\n`);
+  try {
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { tier: { type: "string" } } });
+    const [command, ...rest] = positionals;
+    if (rest.length > 0) throw new UsageError(USAGE);
+    if (command === "plan") {
+      const result = await plan({ env, git, fetch, tier: values.tier, ...(lists ? { lists } : {}), ...(isGreen !== undefined ? { isGreen } : {}) });
+      print(out, JSON.stringify(result, null, 2));
+      for (const [key, value] of Object.entries({ tier: result.tier, platform: result.platform, packaging: result.packaging, floor: result.floor }))
+        setOutput(env, key, String(value));
+      setOutput(env, "test", JSON.stringify(result.test));
+      setOutput(env, "pack", JSON.stringify(result.pack));
+      appendSummary(env, result.summary);
+      return 0;
+    }
+    if (command === "gate" && values.tier === undefined) {
+      let needs;
+      try {
+        needs = JSON.parse(env.NEEDS ?? "");
+      } catch {
+        throw new UsageError(`NEEDS does not hold toJSON(needs); ${USAGE}`);
+      }
+      const { pass, rows } = gateVerdict(needs);
+      for (const row of rows) print(out, row);
+      appendSummary(env, `Gate ${pass ? "passed" : "FAILED"}: ${rows.join("; ")}.`);
+      if (pass) return 0;
+      print(err, `::error::gate failed: ${rows.join("; ")}`);
+      return 1;
+    }
+    throw new UsageError(USAGE);
+  } catch (error) {
+    if (error instanceof UsageError || String(error?.code).startsWith("ERR_PARSE_ARGS")) {
+      print(err, `ci-tier: ${error.message}`);
+      return 2;
+    }
+    throw error;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main(process.argv.slice(2));
+}

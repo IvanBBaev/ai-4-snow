@@ -914,12 +914,16 @@ call that posts a script must pass that trailer (a type-checked test of the sour
 may query only the allow-listed metadata tables; a credential canary checks that the password
 never reaches stdout, stderr, history or knowledge on any failure path.
 
-CI (`.github/workflows/ci.yml`) runs `npm ci --ignore-scripts`, `npm run check` and
-`npm audit signatures` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x.
-Its `pack-smoke` job runs `npm run pack:smoke` in bash, zsh (macOS), PowerShell 7, Windows
-PowerShell 5.1 and cmd.exe. Actions are pinned to commit SHAs. `.npmrc` sets
-`ignore-scripts=true`, and `.gitattributes` keeps LF line endings on every checkout (CRLF for
-`.cmd` files).
+CI is tiered ([CONTRIBUTING → CI](CONTRIBUTING.md#ci)). Every push runs the static checks and
+the tests with coverage on Linux with Node 22.13.0. A code change adds the tests on Linux with
+Node 26.x and on Windows with 24.x; a change to OS or file-system code adds Windows with 22.13.0
+and macOS, and a packaging change the pack smoke on Linux and Windows. One `gate` job sums each
+run up, and a push to `main` only checks that its tip passed `gate` on its branch. Every night,
+`.github/workflows/nightly.yml` runs `npm ci --ignore-scripts`, `npm run check` and
+`npm audit signatures` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x, and
+`npm run pack:smoke` in bash, zsh (macOS), PowerShell 7, Windows PowerShell 5.1 and cmd.exe.
+Actions are pinned to commit SHAs. `.npmrc` sets `ignore-scripts=true`, and `.gitattributes`
+keeps LF line endings on every checkout (CRLF for `.cmd` files).
 
 The tarball holds only `build/` (no maps or declarations), `agent/`, `schemas/`, `vendor/`,
 `README.md`, `LICENSE` and `NOTICE`; `prepack` rebuilds `build/` from scratch. The exact file

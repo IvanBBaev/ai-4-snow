@@ -2295,28 +2295,31 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-125 — The cleanup checklist for a profile whose use ends, run when a read-only window ends
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** OD-28, OD-50, OD-58, B-137 and B-153 (the facts recorded by hand first) ·
+  **Depends on:** OD-28, OD-50, OD-58, B-990 and B-153 (the facts recorded by hand first) ·
   **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** yes (the owner runs it by hand, now; no agent reads the profiles or their data)
 - **Sources:** OD-63 (E3-Q1, 12 of 12: the validation window ends now, with no further use of any
   employer instance, the validation instance and the seven others with profiles; first the facts
-  are recorded by hand as `provisional` (B-137, B-153), then the owner, not an agent, runs this
-  cleanup by hand for all eight profiles, as `forget` is unbuilt; reopening needs a written
-  authorisation and a decision epoch; it amends OD-28, OD-50, OD-58 (I4-Q30: the sunset now) and
-  OD-27 (Q21)), OD-58 (I4-Q29: B-125's title in register form; I4-Q30: run B-125, change the
-  password and record `D6 ended <date>`, without details), OD-50 (Q19: the cleanup, the session's
-  result files and the shim's copies included, and a password change when the use ends), OD-27
-  (Q21: the local data derived from the instance is purged) as OD-28 amends it, OD-39 (C18), OD-31
-  (Q5: `forget`), OD-57 (I4-Q26: the guard in `tools/guard/`); L-04; I4-GRC-02, I4-GRC-10;
-  I1-GRC-18; checked against OD-51…OD-63
-- **Files:** none. Nothing about the cleanup enters the repository beyond B-153's line (OD-63
-  E3-Q1), so the generic checklist file and its test are dropped: the owner runs it by hand before
-  `forget` (B-298) exists, and any later use of an employer instance needs a new epoch.
+  are recorded by hand as `provisional` (B-990, split from B-137, and B-153), then the owner, not
+  an agent, runs this cleanup by hand for all eight profiles, as `forget` is unbuilt; reopening
+  needs a written authorisation and a decision epoch; it amends OD-28, OD-50, OD-58 (I4-Q30: the
+  sunset now) and OD-27 (Q21)), OD-58 (I4-Q29: B-125's title in register form; I4-Q30: run B-125,
+  change the password and record `D6 ended <date>`, without details), OD-50 (Q19: the cleanup, the
+  session's result files and the shim's copies included, and a password change when the use ends),
+  OD-27 (Q21: the local data derived from the instance is purged) as OD-28 amends it, OD-39 (C18:
+  the cleanup checklist for the validation instance's data, as OD-63 amends it: the cleanup is run
+  now), OD-31 (Q5: `forget`), OD-57 (I4-Q26: the guard in `tools/guard/`); L-04; I4-GRC-02,
+  I4-GRC-10; I1-GRC-18; checked against OD-51…OD-63
+- **Files:** none. Nothing about the cleanup enters the repository beyond B-153's line (OD-39 C18
+  as OD-63 amends it: the cleanup is run now, not kept as a checklist; OD-58 I4-Q30: `D6 ended
+  <date>`, without details), so the generic checklist file and its test are dropped: the owner runs
+  it by hand before `forget` (B-298) exists, and any later use of an employer instance needs a new
+  epoch.
 - **Context to read:** OD-27 (Q21), OD-28, OD-31, OD-50, OD-58 (I4-Q29, I4-Q30) and OD-63 (E3-Q1)
-  in DECISIONS.md; B-137; B-153.
+  in DECISIONS.md; B-990; B-153.
 - **What to do:**
   1. First the recording: every fact observed on an employer instance is in the register by hand,
-     `provisional` (B-137), and B-153's line reads `D6 ended <date>`. The cleanup deletes the
+     `provisional` (B-990), and B-153's line reads `D6 ended <date>`. The cleanup deletes the
      results those rows come from, so it waits for both, and for nothing else (not B-229).
   2. Then the owner, not an agent, runs it by hand, for all eight profiles (the validation
      instance and the seven other employer instances with profiles) and on every machine that used
@@ -2327,9 +2330,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      charter's copies and the results of the read-only checks (deleted, or encrypted under the
      instance owner's policy). Then he changes the stored passwords. What stays on each instance is
      the execution history of every posted script, under the instance's retention (L-04).
-  3. Nothing about it goes into the repository beyond B-153's line: no instance, host, employer,
-     user, profile, date of use or account of what happened. Any further use of an employer
-     instance needs a written authorisation and a decision epoch (OD-63 E3-Q1).
+  3. Nothing about it goes into the repository beyond B-153's line (OD-39 C18 as OD-63 amends it):
+     no instance, host, employer, user, profile, date of use or account of what happened. Any
+     further use of an employer instance needs a written authorisation and a decision epoch (OD-63
+     E3-Q1).
 - **Acceptance criteria:**
   1. The owner confirms in the chat, without naming them, that the eight profiles, their stored
      credentials and their folders are gone and the passwords changed.
@@ -2708,47 +2712,89 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      1.51 any more.
 - **Tests to add:** `test/node-floor.test.js`; the guard, hygiene and local-file tests updated.
 
-### B-137 — The B-219 kit: the platform-facts register, generated fact scripts, the checklist, `large-result`
-- **Wave:** W1 · **Lane:** PDI · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** OD-28, B-504, B-278 · **Effort:** M · **Review:** security ·
-  **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-63 (E3-Q1: the validation window ends now; first the facts observed on employer
-  instances are recorded by hand as `provisional`, then B-125's cleanup), OD-58 (I4-Q30: a fact
-  from the validation instance is `provisional` until a PDI observes it), OD-61 (E1-SF-4), OD-28
-  (Q7, F1: the kit first), OD-39 (C17: the register before the archive); L-02, I2-PLAT-08
-  (`large-result` expects 3 MB against the 1 MB cap)
-- **Files:** new `docs/verification/platform-facts.md` and `README.md`, `scripts/fact-script.mjs`,
-  `test/platform-facts.test.js`, `test/fake-glide-conformance.test.js`; `test/live/scenarios.mjs`;
-  CONTRIBUTING (facts are written by hand, never copied from result files); the markers naming B-219 in `src/page.ts`, `protocol.ts`, `session.ts`, `src/knowledge/*.ts`
-- **Context to read:** OD-28, OD-39 (C17), OD-58 (I4-Q30), OD-61 (E1-SF-4) and OD-63 (E3-Q1),
-  R-27, OD-04; `test/live/README.md`; `pageScript`, `INSTANCE_SCRIPT` and the wrapper prelude.
+### B-990 — The platform-facts register, seeded by hand with every fact seen on an employer instance as `provisional`, before B-125's cleanup (FACTS-SEED)
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** OD-28, OD-58, OD-63, B-504 · **Effort:** S · **Review:** standard ·
+  **Stability:** stable ·
+  **Needs owner / live instance:** no (the analysis session writes the rows by hand from the results it keeps outside the repository; no instance is contacted)
+- **Sources:** OD-63 (E3-Q1: first the facts are recorded by hand as `provisional` (B-137, B-153),
+  then the owner runs B-125's cleanup; every fact observed on an employer instance is
+  `provisional` until a PDI observes it, OD-58 and E1-SF-4); split from B-137's step 1 by the E3
+  review, so that B-125's cleanup waits for this hand-recorded part and not for B-137's fact
+  scripts, conformance cases and markers; OD-28 (Q7, F1: the register; facts written into it by
+  hand, never copied from result files, as "observed on one instance of family <family>"), OD-39
+  (C17: the register comes first; facts from the validation instance are rewritten into it by
+  hand), OD-58 (I4-Q29: the register form; I4-Q30), OD-61 (E1-SF-4); checked against OD-30…OD-63
+- **Files:** `docs/verification/platform-facts.md` (new), `docs/verification/README.md` (new: the
+  register's rules), `test/platform-facts.test.js` (new: the format test)
+- **Context to read:** OD-28 (Q7, F1), OD-39 (C17), OD-58 (I4-Q29, I4-Q30), OD-61 (E1-SF-4) and
+  OD-63 (E3-Q1) in DECISIONS.md; `docs/analysis/07-validation-instance.md`; B-137; B-153; B-125.
 - **What to do:**
   1. The register, one row per fact: id (`PF-<area>-<n>`, OD-28's areas a–d), fact, generator id,
      script sha256 and CLI commit, the oracle (written before the run) and its control probe, the
      result without identifiers (counts, booleans, formats), family, patch, configuration (domain
      separation, the session's zone), date, status (`provisional`, `observed`, `verified-family`,
-     `contradicted`) and what it gates. Rows are written by hand (`observed on one instance of
-     family <family>`), never copied from result files. It is seeded first, before B-125's
-     cleanup deletes the results they come from: every fact observed on an employer instance (the
-     first read-only hour's facts, those of `docs/analysis/07-validation-instance.md`, and any
-     other) is written in by hand as `provisional`, and stays so until a PDI observes it (OD-58
-     I4-Q30, OD-61 E1-SF-4, OD-63 E3-Q1); B-153 adds each row's `source`.
+     `contradicted`) and what it gates.
+  2. The seed, before B-125's cleanup deletes the results the rows come from: every fact observed
+     on an employer instance (the first read-only hour's facts, those of
+     `docs/analysis/07-validation-instance.md`, and any other) is written in by hand as "observed
+     on one instance of family <family>", never copied from a result file, and is `provisional`
+     until a PDI observes it. A field a past probe lacks (a generated script, its hash, an oracle
+     or a control probe) reads `none`, which only a `provisional` row may hold. B-153 adds each
+     row's `source` and the window's line.
+  3. The README: rows are written by hand, never copied from result files; no row names an
+     instance, host, employer or user, or narrates a use; a `provisional` row gates nothing.
+  4. The format test passes on the seeded register and fails on a row without an id, a fact, a
+     family, a date or a status, on a status outside the four, and on `none` in a row that is not
+     `provisional`.
+- **Acceptance criteria:**
+  1. Before B-125's cleanup, the analysis session confirms in the chat, by count only, that every
+     fact it holds from an employer instance has a row.
+  2. The format test passes on the register, and fails on each planted case.
+  3. The identifier gate with the owner's list passes on both files; neither names an instance,
+     host, employer or user, nor narrates beyond the register form.
+- **Tests to add:** `test/platform-facts.test.js` (the format cases).
+
+### B-137 — The B-219 kit on B-990's register: generated fact scripts, the extended checklist, `large-result`
+- **Wave:** W1 · **Lane:** PDI · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** OD-28, B-504, B-278, B-990 · **Effort:** M · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-63 (E3-Q1: the validation window ends now; first the facts observed on employer
+  instances are recorded by hand as `provisional`, then B-125's cleanup; that part, the register
+  and its seed, is B-990's since the E3 review, so the cleanup does not wait for this item), OD-58
+  (I4-Q30: a fact from the validation instance is `provisional` until a PDI observes it), OD-61
+  (E1-SF-4), OD-28 (Q7, F1: the kit first), OD-39 (C17: the register before the archive); L-02,
+  I2-PLAT-08 (`large-result` expects 3 MB against the 1 MB cap)
+- **Files:** `docs/verification/platform-facts.md` and its `README.md` (B-990's: the generator
+  columns' rules), `scripts/fact-script.mjs`, `test/platform-facts.test.js` (B-990's, extended),
+  `test/fake-glide-conformance.test.js`; `test/live/scenarios.mjs`;
+  CONTRIBUTING (facts are written by hand, never copied from result files); the markers naming B-219 in `src/page.ts`, `protocol.ts`, `session.ts`, `src/knowledge/*.ts`
+- **Context to read:** OD-28, OD-39 (C17), OD-58 (I4-Q30), OD-61 (E1-SF-4) and OD-63 (E3-Q1),
+  R-27, OD-04; B-990; `test/live/README.md`; `pageScript`, `INSTANCE_SCRIPT` and the wrapper
+  prelude.
+- **What to do:**
+  1. The register, its rules and its seed of `provisional` rows are B-990's (OD-63 E3-Q1: recorded
+     by hand first, before B-125's cleanup); this item builds on them, and every row it adds is
+     still written by hand (`observed on one instance of family <family>`), never copied from
+     result files.
   2. The extended checklist: every `provisional` or `verified: false` marker in `src/` names its
      fact id (`verify: PF-b-3`); every fact of OD-28's next batch has a row.
   3. `scripts/fact-script.mjs <id>` prints a fact's script, built only from shipped code
      (`pageScript`, `INSTANCE_SCRIPT`, prelude fragments), its sha256 and its oracle; a
-     hand-written probe cannot be registered.
+     hand-written probe cannot make a row `observed`, and B-990's `none` fields stay on
+     `provisional` rows.
   4. `large-result` asserts the capped marker; the fake runtime gets one conformance case per
      `observed` fact: first implicit grouping, UTC `getValue`, execution-history content and the
      print prefix; the README states OD-28's rules for a check. The grouping change to the fake
      runtime stays in B-278; this item adds only the cases.
 - **Acceptance criteria:**
-  1. The format test passes on the seeded register and fails on a marker without a fact id, a
-     fact without an oracle or control probe, or another status.
+  1. B-990's format test also fails on a marker without a fact id, and on an `observed` or later
+     row without a generated script, its hash, an oracle or a control probe.
   2. `fact-script` output is byte-stable across locales and its sha256 equals `check`'s
      `scriptHash`; `large-result` passes in the dry-run tier; the identifier gate passes on the
      register and fails on a planted host.
-- **Tests to add:** `test/platform-facts.test.js`, `test/fake-glide-conformance.test.js`.
+- **Tests to add:** cases in B-990's `test/platform-facts.test.js`;
+  `test/fake-glide-conformance.test.js`.
 - **Superseded (OD-50):** the guard shim is now a versioned, tested artefact in the repository,
   B-142 (B-142); the charter itself stays outside, and only the analysis session runs it.
 ### B-138 — B-219b: G0, the parser and markers, and the PDI smoke
@@ -2810,15 +2856,16 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   switches raised per family), OD-39 (C18: the read part for one family) as OD-61 amends it, OD-58
   (I4-Q30: a fact seen only on the validation instance is `provisional` until a PDI observes it;
   RO-2, RO-5 and RO-6 have no PDI substitute), OD-34 (C10: the dated switch for reads with a wrong
-  name) as OD-61 amends it; it is 0.9-preview and no longer waits for B-219, as the PDI's
-  observation is the preview's read part and the scripts come from B-137's kit; the E1 review's
-  second round (the criterion names B-219a's batch less the rows others own);
-  checked against OD-30…OD-61
+  name) as OD-61 amends it, OD-63 (E3-Q1: B-219 is parked, so this batch is the PDI source of the
+  facts open items cited B-219 for, FIX-034's and FIX-041's included); it is 0.9-preview and no
+  longer waits for B-219, as the PDI's observation is the preview's read part and the scripts
+  come from B-137's kit; the E1 review's second round (the criterion names B-219a's batch less the
+  rows others own); checked against OD-30…OD-61
 - **Files:** `docs/verification/platform-facts.md`, `test/fake-glide-conformance.test.js`,
   `eval/fake-glide/`, the switches the facts gate (`verified` flags in `src/analyzer/data/*.json`),
   `guide glide`
 - **Context to read:** OD-28, OD-34, OD-39 (C18), OD-58 (I4-Q30) and OD-61 (E1-SF-4) in
-  DECISIONS.md; B-137 (`fact-script`, the register's rules); B-219's batch list;
+  DECISIONS.md; B-137 (`fact-script`); B-990 (the register's rules); B-219's batch list;
   `docs/verification/README.md`.
 - **What to do:**
   1. Run B-219a's read batch on the PDI's family: each fact's script from B-137's `fact-script`
@@ -2826,7 +2873,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      run; results are counts, booleans and metadata only. The rows B-138, B-140 and B-145 observe
      are theirs (G0 and the production property; the policy property, `setStrictQuery` and the
      `isValid`/`isValidField` truth table; the retention properties); RO-2, RO-5 and RO-6 have no
-     PDI substitute and stay B-219's, `provisional` (OD-58).
+     PDI substitute and stay B-219's, `provisional` (OD-58). The batch also takes two facts that
+     open items wait for: whether field names match without regard to case (FIX-034), and whether
+     a script reaches `__parent__`, `__proto__` or `caller` (FIX-041).
   2. Each result becomes a row by hand, "observed on one instance of family <family>", source
      `pdi` (B-153), with its date: it meets OD-39's 0.9-preview read criterion for that family
      (OD-61). Where B-219 observed the same fact on the validation instance, agreement makes it
@@ -2834,10 +2883,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      stays off for the family that disagrees.
   3. Each gated switch reads the family it was observed or verified on, never globally; the fake
      runtime follows every observed fact.
-- **Acceptance criteria:** every row of B-219a's batch other than RO-2, RO-5, RO-6 and the rows of
-  B-138, B-140 and B-145 has a PDI result with its family and date, or the reason it has none; a
-  two-family unit test shows each switch on only for its own family; the conformance tests pass;
-  no host, user or sys_id is in the repository.
+- **Acceptance criteria:** every row of B-219a's batch and the two added facts, other than RO-2,
+  RO-5, RO-6 and the rows of B-138, B-140 and B-145, has a PDI result with its family and date, or
+  the reason it has none; a two-family unit test shows each switch on only for its own family; the
+  conformance tests pass; no host, user or sys_id is in the repository.
 - **Tests to add:** per-family switch tests; conformance updates.
 
 ### B-140 — B-219d (1): writes, capture and the update set; cancel, the compile texts, the field check's truth table; Scripting Governance last, on a second disposable PDI
@@ -3315,12 +3364,12 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-153 — The D6 window's line in the facts register: `D6 ended <date>`, without details; a fact seen only on an employer instance is `provisional` until a PDI observes it (D6-ENDED)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** B-137, OD-50, OD-58 · **Effort:** S · **Review:** standard ·
+  **Depends on:** B-990, OD-50, OD-58 · **Effort:** S · **Review:** standard ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (the date is OD-63's; the line holds only it)
 - **Sources:** OD-63 (E3-Q1, 12 of 12: the validation window ends now, with no further use of any
   employer instance; every fact observed there becomes `provisional` until a PDI observes it; first
-  the facts are recorded by hand as `provisional` (B-137, this item), then B-125's cleanup; this
+  the facts are recorded by hand as `provisional` (B-990, this item), then B-125's cleanup; this
   item records "D6 ended <date>" without details; reopening needs a written authorisation and a
   decision epoch; it amends OD-28, OD-50 and OD-58 (I4-Q30: the sunset now)), OD-58 (I4-Q30: on the
   window's end every fact from the validation instance becomes `provisional` until it is observed on
@@ -3328,15 +3377,16 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   by a PDI; I4-Q29: the register form), OD-61 (E1-SF-4: a PDI's observation of the family meets
   OD-39's read criterion), OD-50 (Q19), OD-28 (amended); I4-GRC-02; checked against OD-51…OD-63
 - **Files:** `docs/verification/platform-facts.md` (the window line; a `source` column),
-  `docs/verification/README.md` (the rule), `test/platform-facts.test.js` (B-137)
+  `docs/verification/README.md` (the rule), `test/platform-facts.test.js` (B-990)
 - **Context to read:** OD-28, OD-50, OD-58 (I4-Q29, I4-Q30), OD-61 (E1-SF-4) and OD-63 (E3-Q1) in
-  DECISIONS.md; B-137; B-125.
+  DECISIONS.md; B-990; B-125.
 - **What to do:**
-  1. Above the fact table, one line in register form: "Read-only checks on one instance of family
-     `<family>` under a charter: D6 ended <date>", the date OD-63 ended the window (2026-12-13).
-     Nothing else: no reason, instance, host, employer, user, account of use or of the cleanup.
-     It is written once, with B-137's provisional rows and before B-125's cleanup; only a decision
-     epoch changes it.
+  1. Above the fact table, one line in register form: "Employer instances are no longer used: D6
+     ended <date>; their facts stay `provisional` until a PDI observes them", the date OD-63 ended
+     the window (2026-12-13). It counts no instance and names no family, as the register may hold
+     `employer` rows besides the validation instance's, and says nothing else: no reason, instance,
+     host, employer, user, account of use or of the cleanup. It is written once, with B-990's
+     provisional rows and before B-125's cleanup; only a decision epoch changes it.
   2. Each fact row gains `source`: `validation` (the validation instance), `employer` (another
      employer instance) or `pdi`. A row whose sources are only `validation` or `employer` reads
      `provisional` until a `pdi` observation lifts it (OD-58 I4-Q30, OD-61 E1-SF-4); RO-2, RO-5
@@ -3617,15 +3667,17 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   **Needs owner / live instance:** no (the owner's dates come from him; the file records them)
 - **Sources:** OD-57 (I4-Q26: the integration session "owns … the nightly STATUS, which lists
   every owner action with its date"; the planning session numbers every item), the owner clauses
-  of OD-51…OD-60's Affects lines, OD-38 (C15: 4B; Q9: the contract-path label), OD-26 (Q29,
+  of OD-51…OD-60's Affects lines as OD-63 amends them (its owner clause replaces the OD-50 and
+  OD-02 requests, the window's end date and the git-history decision before B-505), OD-38 (C15:
+  4B; Q9: the contract-path label), OD-26 (Q29,
   amended), OD-49 (Q17); the old B-134's steps 2–6, split out by B-134's re-spec; I4-DEL-06;
   checked against OD-51…OD-60
 - **Files:** `scripts/backlog.mjs` (`status [ID | --milestone M]`, `status --write`, `check`),
   `docs/backlog/owner-actions.json` (new), `docs/STATUS.md` (new, generated),
   `docs/backlog/<ID>.md` (an optional `contract-path`), `test/backlog.test.js`,
   `docs/backlog/README.md`, CONTRIBUTING
-- **Context to read:** OD-38 (Q9) and OD-57 (I4-Q26) in DECISIONS.md; the "The owner:" clauses of
-  OD-51…OD-60; B-134.
+- **Context to read:** OD-38 (Q9), OD-57 (I4-Q26) and OD-63 in DECISIONS.md; the "The owner:"
+  clauses of OD-51…OD-60 and OD-63; B-134.
 - **What to do:**
   1. `status [ID | --milestone M]` computes each state from the files and `git ls-remote`
      (claimed: a pushed `wp/<id>`, with its last push), the marks (B-148) and parked reasons; an
@@ -3633,15 +3685,24 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      states.
   2. `owner-actions.json`, one row per owner action: what, its item or decision, a date (a day,
      or `none` with when, such as "before rung-3"), what it unblocks, and `done <date>`. Seeded
-     from OD-51…OD-60: the PDI on the newest family by 2026-12-21 and a second, disposable PDI;
-     the PDI's one-time setup with `keys=` and `writes=story-only`; the integration session with
-     merge rights; Actions' payment method and cap (about $150 for the wave's month, then about
-     $50); the hashed list of bare labels; the OD-50 and OD-02 requests; the window's end date;
-     the B-250 check on 2026-12-20; the git-history decision before B-505; the security mailbox
-     before rung-3; the review windows, the go or no-go for S0 and S1, and the check of the first
-     10 story items; the eval cap after the first B-409; the OD-03 name check and headline
-     before rung-5; the npm name after OD-02; Gate B's dates for 1.1. Every `blocked-owner` item
-     and open OD gets a row from its "Needs owner" text.
+     from OD-51…OD-60 as OD-63 amends them: the PDI on the newest family by 2026-12-21 and a
+     second, disposable PDI; the PDI's one-time setup with `keys=` and `writes=story-only`; the
+     integration session with merge rights; Actions' payment method and cap (about $150 for the
+     wave's month, then about $50); the hashed list of bare labels (`done 2026-12-13`: the lead
+     built it, OD-63); the B-250 check on 2026-12-20; the security mailbox before rung-3; the
+     review windows, the go or no-go for S0 and S1, and the check of the first 10 story items;
+     the eval cap after the first B-409; the OD-03 name check and headline before rung-5; the npm
+     name after OD-02; Gate B's dates for 1.1. OD-63's owner actions replace the OD-50 and OD-02
+     requests, the window's end date and the git-history decision before B-505, which it made
+     obsolete: B-125's cleanup by hand of the eight employer profiles, and the change of their
+     stored passwords, now, after B-990 and B-153; the CI secret `AI4SNOW_DENYLIST` and the
+     variable `AI4SNOW_DENYLIST_REQUIRED=true`, together, now that FIX-038's baseline is in
+     (B-514); deleting `refs/agents/*` and the stale branches whose tips hold the name, ref by
+     ref, never `--mirror` (B-514; the branches are the implementation chat's, by the lead's call
+     of 2026-12-13); OD-02's written answer, from counsel or the employer, target 2027-01-15,
+     before 0.9-preview (B-511); advised, undated: a new salt for the list, and private
+     vulnerability reporting (B-514). Every `blocked-owner` item and open OD gets a row from its
+     "Needs owner" text.
   3. `status --write` writes `docs/STATUS.md`: owner actions first, by date, with overdue ones
      marked; then each milestone's items by state, claims with their last push, and marks. The
      integration session commits it each night, and after each B-147 assembly, as
@@ -4172,7 +4233,7 @@ R-xx resolutions.
 - **Parked by OD-63 (E3-Q1):** the validation window ended on 2026-12-13, so no further batch runs:
   no use of the validation instance or of any other employer instance, the lead's probes included.
   The facts it observed are written into the register by hand as `provisional` before B-125's
-  cleanup (B-137, B-153), and stay so until a PDI observes them (OD-58 I4-Q30, OD-61 E1-SF-4):
+  cleanup (B-990, B-153), and stay so until a PDI observes them (OD-58 I4-Q30, OD-61 E1-SF-4):
   B-138, B-139, B-140 and B-145 observe them again on a PDI of the family; RO-2, RO-5 and RO-6
   have no PDI substitute and stay `provisional`. Its dependents now wait for the PDI producer
   that covers what they need: B-264, B-267, B-322, B-333, B-620 and B-805 for B-139, B-266 for
@@ -4794,7 +4855,8 @@ R-xx resolutions.
 - **Sources:** OD-61 (E1-B-267, option a: a suspect read's exits are switched per signal, each on
   its own measured rate; element identity waits for its fact), OD-32 (C12-5: object identity first;
   the `suspect` row) as OD-61 amends it, OD-23 (Q8), OD-55 (I4-U6: CONTRACT-V2 first on the story
-  path); OD-28 (Q7: `gr.f === gr.f` in the batch); I1-SCR-03, I2-SCR-08, I2-QA, I2-AGT;
+  path); OD-28 (Q7: `gr.f === gr.f` in the batch), OD-63 (E3-Q1: B-219 is parked, and B-139 runs
+  the batch on a PDI); I1-SCR-03, I2-SCR-08, I2-QA, I2-AGT;
   checked against OD-30…OD-61; the implementation plan's §3.1 (`src/runner.ts`, `src/bin.ts` and
   `src/session.ts`: after B-931, the queue's last holder)
 - **Files:** `src/protocol.ts` (the replacer, `meta()`, `applyMeta`), `src/runner.ts`,
@@ -4815,8 +4877,9 @@ R-xx resolutions.
      record collected in a loop; use `getValue()`); writes exit 0 with the do-not-re-run `next`;
      reads exit 0 with the warning until B-267 switches the signal that flagged them.
   4. The finished journal line records `suspect: {by, of}`; such runs are never reused (B-248).
-  5. Whether `gr.f === gr.f` holds is B-219's fact, and the fake runtime follows the register;
-     until then identity is certain for records and an extra signal for elements.
+  5. Whether `gr.f === gr.f` holds is B-139's fact, observed on a PDI of the family (B-219 is
+     parked, OD-63 E3-Q1), and the fake runtime follows the register; until then identity is
+     certain for records and an extra signal for elements.
 - **Acceptance criteria:**
   1. Fake runtime: `rows.push(gr)` is suspect `by: "identity"`, `of: "record"`; `{n: gr.number}`
      per row and `rows.concat([gr.number])` are suspect; `getValue()` collections and a
@@ -5535,7 +5598,9 @@ R-xx resolutions.
   **Depends on:** B-261 · **Effort:** S · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q1), OD-34 (Q6-1: these errors block reads once measured, which
-  B-286 does); I1-SCR-05, I2-SCR-06, I2-SCR-07, I2-SCR-13, I2-DEV (A1: n14),
+  B-286 does), OD-63 (E3-Q1: B-219 is parked, and B-139 counts the operators on a PDI; B-139 is
+  0.9-preview, after this item, so the `info` gate waits in the text, not as a dependency);
+  I1-SCR-05, I2-SCR-06, I2-SCR-07, I2-SCR-13, I2-DEV (A1: n14),
   I2-QA (Q6: " AND " inside a LIKE value is legitimate)
 - **Files:** `src/analyzer/encoded-query.ts`, new `src/analyzer/rules/query.ts`,
   `src/analyzer/rules/kb.ts`, `src/analyzer/verdict.ts`, `src/analyzer/policy/prerun.ts`,
@@ -5548,7 +5613,8 @@ R-xx resolutions.
      `empty-query`, `missing-field`, `unclosed-related`) move to it from KB-ENCODED-QUERY, which
      keeps the field and choice checks.
   2. The operator list adds `MATCH_RGX`, `MATCH_RGX_FIELD`, `CONTAINS` and `DOES NOT CONTAIN`
-     (`verified: false`); an unknown operator is `info` until B-219's counts verify the list.
+     (`verified: false`); an unknown operator is `info` until B-139's counts, observed on a PDI of
+     the family, verify the list.
   3. ` AND ` / ` OR ` followed by `<field><operator>` inside a value is a finding (fix: `^`, `^OR`);
      " AND " in the text of a LIKE or CONTAINS value is not; `[REDACTED:` inside a query literal is
      a finding (a masked condition is not reusable).
@@ -5765,11 +5831,12 @@ R-xx resolutions.
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-279, B-229, B-019, B-257 (done) · **Effort:** M · **Review:** security ·
   **Stability:** stable ·
-  **Needs owner / live instance:** no (`verified: false` until PDI-1 or RO-2 records the value)
+  **Needs owner / live instance:** no (`verified: false` until PDI-1 records the value on a PDI, B-140's row at G0 that B-969 reads; RO-2 no longer runs, OD-63 E3-Q1)
 - **Sources:** OD-54 (I4-Q14: exit 3, not 2; the hint names the property and says that the CLI
   never sets it; in frames B-969; outside frames OD-31 stands; B-268 rewritten), OD-52
   (I4-F2: production fails closed; I4-Q5 gate 4), OD-55 (I4-Q19: tier 1's critical list), OD-31
-  (C13), OD-32 (C12-3), OD-46 (Q1), OD-44 (Q6), OD-42 (D6); I4-PLAT-02 (PF-12), I4-OPS (exit 3);
+  (C13), OD-32 (C12-3), OD-46 (Q1), OD-44 (Q6), OD-42 (D6), OD-63 (E3-Q1: the lead's probes, RO-2
+  included, no longer run); I4-PLAT-02 (PF-12), I4-OPS (exit 3);
   I3-PLAT-15; checked against OD-51…OD-60
 - **Files:** `src/prelude/production.ts` (B-279's `production` slot: the `before()` check),
   `test/prelude/production.test.js`, `src/knowledge/extract.ts` (`INSTANCE_SCRIPT`),
@@ -5821,7 +5888,8 @@ R-xx resolutions.
   `read-only` still copies), OD-53 (I4-Q11: grammar v2, fail closed, a missing `keys` refuses a
   frame, the opt-in except on one's own account on a single-user `synthetic` PDI; I4-Q12) as OD-61
   amends it, OD-59 (I4-Q32: the kit on the way to 1.0), OD-24 (Q15: the policy only tightens), OD-31
-  (C13-3) as OD-61 amends it, OD-41 (D1), OD-42 (D6), OD-32 (C12-3); I4-SEC (§3.3.8), I4-OPS-02,
+  (C13-3) as OD-61 amends it, OD-41 (D1), OD-42 (D6), OD-32 (C12-3), OD-63 (E3-Q1: B-219 is parked;
+  the policy rows are B-140's, on a PDI); I4-SEC (§3.3.8), I4-OPS-02,
   I4-OPS-03; the E1 review's second round (B-270's switch gates only `mode`'s other values,
   `stories=`, `never=` and the reads outside `before()`); it is 0.9-preview, before rung-3 (B-511),
   as OD-61 has 0.9 use the five keys and puts what comes later before rung-3 (E1-B-269);
@@ -5864,8 +5932,9 @@ R-xx resolutions.
      (OD-24), and list the five keys and `no-copy`'s meaning. B-270's switch gates only `mode`'s
      other values (`read-only`, `ticket-required`), `stories=` and `never=`, and the policy reads
      outside `before()` (`discover`): it keeps them off until the register holds the policy rows
-     for the family, B-219's or B-140's observed on a PDI of the family (OD-61 E1-SF-4). `mode=off`
-     and `no-copy` in `before()` are on from `story-v1` through B-966, like `keys=` and `writes=`.
+     for the family, B-140's, observed on a PDI of the family (OD-61 E1-SF-4; B-219 is parked,
+     OD-63 E3-Q1). `mode=off` and `no-copy` in `before()` are on from `story-v1` through B-966,
+     like `keys=` and `writes=`.
 - **Acceptance criteria:**
   1. A table test over profile × `mode` × `stories` × `writes` × intent (read, write, story POST,
      discover) never gives a looser rule than the profile alone; each malformed form, every OD-31
@@ -5895,7 +5964,8 @@ R-xx resolutions.
   0.9-preview read criterion), OD-31 (C13-3: "Enabled after B-219") as OD-61 amends it, OD-28 (Q7:
   B-219 is split a–d, with d on the PDI only; B-140 is B-219d's, so its PDI rows meet "after
   B-219"; the missing policy property in the validation instance's batch), OD-53 (I4-Q11, I4-Q12:
-  `keys=` and `writes=` are on from `story-v1` through B-966), OD-24 (Q15); I2-OPS-10; the E1
+  `keys=` and `writes=` are on from `story-v1` through B-966), OD-24 (Q15), OD-63 (E3-Q1: B-219 is
+  parked, so B-140's PDI rows alone turn the switch on); I2-OPS-10; the E1
   review's second round (the switch's scope); it is 0.9-preview, before rung-3 (B-511), priority
   2, and after B-140's PDI facts it switches on `mode`'s other values, `stories=`, `never=` and the
   policy reads outside `before()`; checked against OD-30…OD-61
@@ -5906,8 +5976,9 @@ R-xx resolutions.
   B-140's policy rows; B-109; OD-28 (Q7).
 - **What to do:**
   1. From the register: on a PDI of the family (B-140), the generated fragment reads a missing
-     property as empty, inside the run, with no extra request; the validation instance's row
-     (B-219), when it exists, is a second row.
+     property as empty, inside the run, with no extra request. No row from the validation
+     instance comes (B-219 is parked, OD-63 E3-Q1), and one recorded before the window ended is
+     `provisional` and switches nothing.
   2. On the PDI only: create the property with each value of the five keys, one of OD-31's levers
      (malformed until B-988) and a malformed value; record (B-109) a read run, a `--write` run on
      a scratch record created and deleted in the same run, a run with `--ticket`, the discover info
@@ -7000,7 +7071,8 @@ R-xx resolutions.
 - **Sources:** OD-31 (C4-3: each field with a consumer; `--file` as name, size and HMAC on every
   class, the narrower choice until the code store; a reserved nullable `story`), OD-29 (the story
   journal is a separate file pointing at run ids), OD-38 (Q9: rollback fields are volatile),
-  OD-39 (C18: testers' measures); I2-PLAT-13, I2-KNW-07, I2-SCR-05, I2-OPS-08, I2-AGT-12, I2-QA-06
+  OD-39 (C18: testers' measures), OD-63 (E3-Q1: B-125's cleanup runs by hand now, with no checklist
+  file); I2-PLAT-13, I2-KNW-07, I2-SCR-05, I2-OPS-08, I2-AGT-12, I2-QA-06
 - **Files:** `src/history.ts` (types, `JOURNAL_FIELDS`: field → consumer), the `run`, `discover`
   and `probe` command modules, `src/analyzer/verdict.ts` and `src/analyzer/rules/records.ts`
   (resolved tables), `src/knowledge/discover.ts`, the `history-show` and `history-list` schemas,
@@ -7020,8 +7092,10 @@ R-xx resolutions.
      unreadable one, or no recorded default, gives `"unknown"` (OD-61 E1-SF-1); the result's HMAC,
      size and shape stay.
   3. A `discover` `finished` line: `build`, `mode`, `base`, `pages`, `requests` and
-     `executionHistory: {first, last}` (its pages' execution-history ids), for B-298's receipt
-     and the validation instance's cleanup checklist (OD-39).
+     `executionHistory: {first, last}` (its pages' execution-history ids), for B-298's receipt.
+     The validation instance's cleanup checklist (OD-39 C18) no longer reads it: B-125 is now the
+     owner's cleanup by hand of the eight employer profiles, run once, with no file in the
+     repository (OD-63 E3-Q1).
   4. `--file`, on every class: `files: [{name, bytes, hmac}]` (the parameter name, B-239's HMAC,
      never the path or content), the fingerprint B-249's dry run shows; no store keeps a payload.
   5. Sign-in lines are B-277's; `rollbackContextId` and `rollbackUntil` are B-297's.
@@ -7527,7 +7601,8 @@ R-xx.
 - **Sources:** OD-33 (Q1: the watermark stays, `fetchedAt` by the instance clock, fingerprints; Q3:
   one version with OD-08's key), OD-44 (Q6: restore detection compares surviving rows; Q7:
   `capabilities.json` leaves the knowledge folder in this format epoch, B-347), OD-08,
-  OD-36 (C8), OD-31 (C6), OD-34 (Q6), OD-37 (C19), OD-20 (P7); U14 ("B-318 step 3", the withdrawn
+  OD-36 (C8), OD-31 (C6), OD-34 (Q6), OD-37 (C19), OD-20 (P7), OD-63 (E3-Q1: B-219 is parked; B-139
+  observes SUM on a PDI); U14 ("B-318 step 3", the withdrawn
   watermark replacement, is already gone from this spec: the shipped MAX was verified, L-02);
   I2-KNW-06, I2-PLAT-04, I3-KNW-07
 - **Files:** `src/knowledge/store.ts` (`FORMAT_VERSION` 3), `extract.ts` (first page: clock, SUM),
@@ -7539,8 +7614,8 @@ R-xx.
 - **What to do:**
   1. `meta.json` format 3: per dataset `fetchedAt` (`new GlideDateTime().getValue()` on its first
      page), COUNT, MAX (the shipped form) and SUM(`sys_mod_count`) where the table has it
-     (provisional until B-219), the baseline B-319 compares; the instance's time zone;
-     `maskVersion` (required); `dataClass` and the checked record's id; `domainScope`.
+     (provisional until B-139 observes it on a PDI), the baseline B-319 compares; the instance's
+     time zone; `maskVersion` (required); `dataClass` and the checked record's id; `domainScope`.
   2. Every TSV whose dataset reads `sys_id` keeps it last. The raw rows of every dataset whose
      table has them keep `sys_mod_count` and `sys_updated_on` (B-346, B-334's groups, a
      plan's foreign-change check; the allow-list lists both). `choices` keeps `inactive`,
@@ -7564,7 +7639,8 @@ R-xx.
 ### B-319 — FRESH-CHECK: `discover --check`, explicit, at most 8 s; backwards movement is a contradiction, never a clone
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-318, B-327, B-257, B-323 · **Effort:** M · **Review:** contract ·
-  **Stability:** stable · **Needs owner / live instance:** no (SUM provisional until B-219)
+  **Stability:** stable ·
+  **Needs owner / live instance:** no (SUM provisional until B-139 observes it on a PDI; B-219 is parked, OD-63 E3-Q1)
 - **Sources:** OD-44 (Q6, option A: MAX moving backwards or a falling count is only a contradiction
   and re-reads that dataset; a clone needs an identity fact; a rollback the journal knows never
   counts; a rule ships only at ≤ 1 % in B-323's harness), OD-33 (C5; C7: at most 8 s; Q1-D: COUNT,
@@ -8111,13 +8187,16 @@ R-xx.
 - **What to do:**
   1. If B-139's row shows that commits restamp the rows, close this item and B-803 as "won't do"
      with the link; B-319's fingerprints then lift B-328 alone.
-  2. Otherwise B-319's POST also counts committed `sys_remote_update_set`, completed
-     `sys_update_set` and `sys_upgrade_history` rows stamped after the oldest watermark (the state
-     values from B-139's row).
-  3. Any → their `sys_update_xml` names (never `payload`) resolve through B-331's patterns to
-     datasets, which `--incremental` reads in full (B-329's path); unresolvable
-     names read B-328's code-metadata datasets in full. B-803 narrows this to groups.
-  4. With this and B-319, B-328's always-full read is lifted; README states that XML
+  2. If B-139's row shows that commits keep the source times, B-319's POST also counts committed
+     `sys_remote_update_set`, completed `sys_update_set` and `sys_upgrade_history` rows stamped
+     after the oldest watermark (the state values from B-139's row).
+  3. With no row (a fresh PDI has no committed update set to read, and B-139 records why), this
+     item and B-803 wait: OD-33 (Q1-B) builds this only once a read-only observation confirms the
+     premise. B-803 depends on this item, so it waits with it.
+  4. Any rows step 2 counts → their `sys_update_xml` names (never `payload`) resolve through
+     B-331's patterns to datasets, which `--incremental` reads in full (B-329's path);
+     unresolvable names read B-328's code-metadata datasets in full. B-803 narrows this to groups.
+  5. With this and B-319, B-328's always-full read is lifted; README states that XML
      imports and direct loads stay with `AI4SNOW_KB_FULL_EVERY_DAYS`.
 - **Acceptance criteria:** B-323's "commit with old times" passes for every dataset; no commit
   since the watermark adds no page; the commit counts ride in the check's one POST; the allow-list
@@ -8381,7 +8460,7 @@ R-xx.
 ### B-341 — Domain separation detected by property; every run shows the scope
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
   **Depends on:** B-340, B-279 · **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (property names provisional until B-219)
+  **Needs owner / live instance:** no (property names provisional until B-139 observes them on a PDI, or records why a PDI cannot; B-219 is parked, OD-63 E3-Q1)
 - **Sources:** OD-31 (Q4: detection by the properties, the plugin as a second signal, recording
   which fired; `domainSeparated`, the session's domain and `domains=session|all` in every run;
   the guide's line; C6: domain-separated means `confidential`); L-03
@@ -10668,7 +10747,7 @@ R-xx.
 
 ### B-509 — The archive: designs, analysis and spikes move; `docs/reviews/` stays frozen; the validation instance only in the register
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** FIX-030, B-137, B-118, OD-39, OD-49, OD-58 · **Effort:** M ·
+  **Depends on:** FIX-030, B-990, B-118, OD-39, OD-49, OD-58 · **Effort:** M ·
   **Review:** global (it moves files and rewrites links in DECISIONS.md, BACKLOG.md, `eval/` and `src/`) ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (the tree's scrub with the owner's list is done, FIX-030 and
@@ -10684,7 +10763,8 @@ R-xx.
   repository public, and it needs neither B-137 nor the archive. OD-63 (E3-Q3: the tree's scrub
   is FIX-030 and FIX-037, CI requires the list (B-514), the history is never rewritten and B-505
   publishes a fresh repository; E3-Q1: a fact seen on an employer instance is recorded as
-  `provisional` (B-137, B-153); E3-Q2: no OD-02 request now).
+  `provisional` (B-990, B-153); E3-Q2: no OD-02 request now); the register and its hand-recorded
+  rows are B-990's since the E3 review, so this item waits for that, not for B-137.
 - **Files:** `docs/archive/{design,analysis,spikes}/` (new), `docs/DESIGN-*.md`,
   `docs/analysis/`, `docs/spikes/`, `docs/reviews/*.md` (banner only), `docs/archive/README.md`
   (new); links and citations in `docs/*.md`,
@@ -10692,7 +10772,7 @@ R-xx.
   `src/knowledge/pages/{flow,process}.ts`, `test/bench/knowledge.mjs`; `test/docs-links.test.js`
   (new)
 - **Context to read:** OD-39 (Archive), OD-49 (Q10), OD-26 (Q30) and OD-58 (I4-Q29, I4-U2) in
-  DECISIONS.md; B-137; FIX-030.
+  DECISIONS.md; B-990; FIX-030.
 - **What to do:**
   1. `docs/reviews/` stays in place. Each file there opens with: "Frozen, non-normative: history
      only. Binding: DECISIONS.md; work items: BACKLOG.md."
@@ -10701,7 +10781,7 @@ R-xx.
      `docs/archive/README.md` lists them and gives the precedence: DECISIONS, the item spec,
      CONTRIBUTING, never the archive.
   3. The validation instance: `analysis/07` leaves the tree once the analysis session has
-     rewritten its facts into the register by hand as `provisional` (B-137, with
+     rewritten its facts into the register by hand as `provisional` (B-990, with
      `source: validation`, B-153; OD-63 E3-Q1); so does every other tracked file that reports its
      results, listed in the outcome, unless OD-02's written answer allows more (no request now,
      OD-63 E3-Q2).
@@ -10771,7 +10851,8 @@ R-xx.
   answer, from counsel or the employer, is recorded as the OD-02 decision; this cut's OD-02 line
   and `cut` enforce the hold, never lifted by merely asking; the owner seeks the answer before
   0.9-preview, target 2027-01-15, and S1 is unaffected; E3-Q1: the validation window ended, and a
-  fact seen only on an employer instance is `provisional` until a PDI observes it), OD-61
+  fact seen only on an employer instance is `provisional` until a PDI observes it; E3-Q3: the
+  preview users' access to a public repository, OD-39 C17), OD-61
   (E1-B-269: the instance policy's five keys before rung-3; E1-SF-4: an
   observation on a PDI of the family meets OD-39's 0.9-preview read criterion; RO-2, RO-5 and RO-6
   stay provisional; the checklist cites the family and the date; E1-SF-3: OD-39's "0.9.x" reads
@@ -10829,8 +10910,9 @@ R-xx.
      2027-01-20…25); the 2027-02-28 checkpoint moves by the same amount, recorded; no hard
      feature stop. The owner seeks OD-02's written answer before this cut, target 2027-01-15
      (OD-63 E3-Q2); S1 and `milestone:story-v1` do not wait for it.
-  7. Testers get the tarball and its checksum (B-518), not a pointer to the repository, which
-     stays public but unannounced (OD-63 E3-Q2); `private: true` stays.
+  7. Testers get the tarball and its checksum (B-518), not a pointer to the repository, which is
+     public (OD-39 C17 as OD-63 E3-Q3 amends it) and not announced before OD-02's recorded answer
+     (E3-Q2); `private: true` stays.
 - **Acceptance criteria:**
   1. `cut 0.9-preview` passes with every line evidenced and the SHA-256 and signed tag recorded;
      it fails while OD-02's status file does not read `decided <date>`, on a placeholder channel,
@@ -10968,21 +11050,23 @@ R-xx.
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-504, FIX-030, FIX-037, FIX-038, OD-04, OD-39, OD-58 · **Effort:** S ·
   **Review:** standard · **Stability:** stable ·
-  **Needs owner / live instance:** yes (the CI secret `AI4SNOW_DENYLIST` and the repository variable `AI4SNOW_DENYLIST_REQUIRED=true`; deleting `refs/agents/*`; the list stays outside the repository)
+  **Needs owner / live instance:** yes (the CI secret `AI4SNOW_DENYLIST` and the repository variable `AI4SNOW_DENYLIST_REQUIRED=true`; deleting `refs/agents/*`; private vulnerability reporting, advised; the list stays outside the repository)
 - **Sources:** OD-63 (E3-Q3, 12 of 12: the tree now, and CI requires the hashed list: FIX-030, the
   register-form rewrite split from B-509 (FIX-036), and the owner adds the secret
   `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED=true` together with B-504's one-commit baseline
-  for the one commit message (FIX-038); nothing is rewritten now; `refs/agents/*` deleted, never
-  `--mirror`; advised to the owner: re-salt the list himself (E1-B-504). E3-Q4: the employer's name
-  goes into the hashed list only, never written anywhere else), OD-58 (I4-U2: first the owner's
-  hashed list, with bare labels rather than full hosts, as the host rule catches only full hosts
-  (ENG M8); then FIX-030, B-509 and B-514 clean the tree, the gate counts again, and CI requires the
-  list; eval outputs and the end-to-end logs pass the same gate (AGT); the cleanup does not remove
-  the history (I4-Q29); the local `refs/agents/*` are deleted), OD-61 (E1-B-504: the list stays an
-  owner-only CI secret and gets a new salt after any exposure), OD-04 (amended), OD-39 (C17: 1, 2)
-  as OD-58 amends it, OD-28 (the classes); I4-GRC-01, I4-ENG-01; I2-GRC-09; it is 0.9-internal and
-  no longer waits for B-509, as E3-Q3 needs neither the archive nor a scrub of its own; checked
-  against OD-51…OD-63
+  for the one commit message (FIX-038); nothing is rewritten now; the stale branches whose tips
+  still hold the name and `refs/agents/*` deleted once their `-r` copies land, never `--mirror`;
+  advised to the owner: re-salt the list himself (E1-B-504) and enable private vulnerability
+  reporting. E3-Q4: the employer's name goes into the hashed list only, never written anywhere
+  else), the lead's call of 2026-12-13 (the stale branches go to the implementation chat), OD-58
+  (I4-U2: first the owner's hashed list, with bare labels rather than full hosts, as the host rule
+  catches only full hosts (ENG M8); then FIX-030, B-509 and B-514 clean the tree, the gate counts
+  again, and CI requires the list; eval outputs and the end-to-end logs pass the same gate (AGT);
+  the cleanup does not remove the history (I4-Q29); the local `refs/agents/*` are deleted), OD-61
+  (E1-B-504: the list stays an owner-only CI secret and gets a new salt after any exposure), OD-04
+  (amended), OD-39 (C17: 1, 2) as OD-58 amends it, OD-28 (the classes); I4-GRC-01, I4-ENG-01;
+  I2-GRC-09; it is 0.9-internal and no longer waits for B-509, as E3-Q3 needs neither the archive
+  nor a scrub of its own; checked against OD-51…OD-63
 - **Files:** `eval/run.mjs` (its report writer runs the gate), `test/eval/harness.test.js` (the
   writer's case), CONTRIBUTING (CI requires the list); no list in the repository. The workflows
   already read the secret and the variable (B-504), and the baseline is FIX-038's.
@@ -11000,13 +11084,20 @@ R-xx.
      secret nor `pull_request_target` (OD-39). The employer's name is in the list only (OD-63
      E3-Q4); the owner may add variants and re-salt the list himself (OD-61 E1-B-504).
   3. The owner deletes `refs/agents/*` locally and on the remote, ref by ref (never a `--mirror`
-     push); `--history` then reports counts by ref namespace to him, never text.
+     push); `--history` then reports counts by ref namespace to him, never text. The stale
+     branches whose tips still hold the name are deleted ref by ref once their `-r` copies land,
+     never with `--mirror`: the implementation chat does it, by the lead's call of 2026-12-13
+     (OD-63 E3-Q3). Private vulnerability reporting is advised (E3-Q3): the owner enables it on
+     this public repository, or records in the chat that he declines. B-505's line checks the
+     refs again at publication.
   4. Eval outputs and end-to-end logs pass the same gate: `eval/run.mjs` runs it on every report
      and log it writes into the tree, and refuses one with a hit.
 - **Acceptance criteria:**
   1. CI with the secret is green on `main`, the full `--history` included; a run without it fails
      (the owner confirms in the chat).
-  2. No ref under `refs/agents/` remains, locally or on the remote.
+  2. No ref under `refs/agents/` remains, locally or on the remote, and no branch whose tip holds
+     a listed name remains once its `-r` copy has landed; the owner has enabled private
+     vulnerability reporting, or recorded that he declines.
   3. A fixture eval report with a planted listed token is refused by the writer.
   4. No list or listed token is in any tracked file or output.
 - **Tests to add:** the eval writer's case; the rest is the gate's own tests.
@@ -11396,7 +11487,7 @@ R-xx.
   deletion through; a planted host in a note that was then removed is still found.
 - **Tests to add:** hook cases on a temporary repository.
 
-### B-529 — Known gaps as a KG-nn register in SECURITY.md: class-level, each linked to an open item, pinned by a private test (KG-REGISTER)
+### B-529 — Known gaps as a KG-nn register in SECURITY.md: class-level, each linked to an open item, pinned by a private test (KG-REGISTER) (NEEDS-RESPEC)
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-512, B-530, OD-49 · **Effort:** M ·
   **Review:** security (SECURITY.md states the controls and their limits) · **Stability:** stable ·
@@ -11407,7 +11498,8 @@ R-xx.
   (internal, private until the fix), and the entry closes when the test passes in the blocked set;
   … concrete reproducers go into the CHANGELOG after the fix"); B-208 (the bypass suite); panel SEC
   (KG-nn), QA (class-level, non-weaponised fixtures), GRC (a public test is a published payload);
-  I3-PRD-01
+  I3-PRD-01; OD-63 (E3-Q3: the repository stays public, so "private until the fix" has no place in
+  this tree; marked for re-specification, its status kept, as B-505 depends on it)
 - **Files:** SECURITY.md ("Analyzer limits" becomes "Known gaps"), `test/known-gaps/` (new: one
   pinning test per open row, and a README), `test/known-gaps.test.js` (new: the lint),
   `test/analyzer/bypass.test.js` (closed cases), CONTRIBUTING (closing a gap)
@@ -11440,8 +11532,10 @@ R-xx.
      open row without a pinning test; a quoted fixture.
   3. Each pinning test passes today and fails against a fixture fix of its gap.
 - **Tests to add:** `test/known-gaps.test.js`; `test/known-gaps/KG-*.test.js`.
-- **Open points:** where the pinning tests of open gaps live once the repository is public.
-  OD-49 keeps them private until the fix and does not say where.
+- **Open points:** for the lead, as the repository stays public (OD-63 E3-Q3) and OD-49 keeps the
+  pins "internal, private until the fix" without saying where: where the pinning tests of open
+  gaps live, outside this public tree, or how a test pins today's behaviour without exploit-level
+  detail (a class-level case that is no working evasion), so that step 3 and the lint can stand.
 
 ### B-530 — A security mailbox the owner controls, before rung-3; the testers' private route and their incident route (SECURITY-CONTACT)
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -11984,9 +12078,12 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
   **Depends on:** B-615, B-250, B-229, B-317, B-233, B-241, B-227, B-316, B-423, B-230 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (two facts come from B-219)
+  **Needs owner / live instance:** no (two facts come from B-139, on a PDI; B-219 is parked, OD-63 E3-Q1)
 - **Sources:** OD-36 (C9-1, C9-2: after B-250, B-229, the scope helper and the transport's
-  limits; its five criteria), OD-31 (C6), OD-30, OD-37 (Q10); L-04; I2-KNW-18, I2-PLAT-07
+  limits; its five criteria), OD-31 (C6), OD-30, OD-37 (Q10), OD-63 (E3-Q1: B-219 is parked; B-139
+  observes the customer-change table and the JS-mode column on a PDI; B-139 is 0.9-preview, after
+  this item, so the `global` refusal waits in the text, not as a dependency); L-04; I2-KNW-18,
+  I2-PLAT-07
 - **Files:** create `src/knowledge/code/fetch.ts`, `test/code-fetch.test.js`; touch `datasets.ts`,
   `discover.ts`, the `discover` module, `src/agent-recipe.ts`, `eval/tasks/`,
   `eval/fake-glide/seed.json`, the allow-list test, goldens, `test/support/sinks.mjs`, schemas,
@@ -12000,11 +12097,12 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
      has `outline` or `edges`, takes its names-only path (OD-46).
   2. Selectors: a custom scope by `scopeClass` (`sys_app`, not `isCustom`); store-app and vendor
      scopes refused; `global` = records the customer changed, from the customer's update records
-     (refused until B-219 observes that table); a record name or `<dataset>:<sys_id>`.
+     (refused until B-139 observes that table on a PDI of the family); a record name or
+     `<dataset>:<sys_id>`.
   3. Code fields from the registry, checked by dictionary type (never `password2`, encrypted or
      CLE columns, property values, REST/SOAP headers and parameters, auth profiles, credential
      aliases, update-set payloads); policy-protected records skipped; "Security restricted" fails
-     the dataset; the JS mode kept (its column provisional until B-219).
+     the dataset; the JS mode kept (its column provisional until B-139 observes it on a PDI).
   4. A first POST lists the records with instance fingerprints (`sys_mod_count`,
      `sys_updated_on`, size, policy, JS mode, a digest); only records that differ from the store
      are read, in pages of at most 2 MB with a `more` cursor and 120 s with cancel (B-233);
@@ -16998,8 +17096,9 @@ IDs from B-901.
   refused with zero writes; a frame in its own domain runs.
 - **Tests to add:** `test/story/frame-domain.test.js` on the fake runtime.
 - **Open points:** the property and field names that carry a session's and a record's domain are
-  not verified (B-219's facts); how the person changes the session's domain before a frame is the
-  runbook's (B-527).
+  not verified: B-219 is parked (OD-63 E3-Q1), B-139 observes only what a PDI shows, and a PDI is
+  not domain-separated, so the rest waits for this item's domain-separated instance on Gate B's
+  track; how the person changes the session's domain before a frame is the runbook's (B-527).
 
 ### B-986 — `docs/story/story-v1.md` revised: SF-1, the four normative schemas, the spine modules and the S0 and S1 acceptance criteria, still at most 20 KB (STORY-SPEC, revision 1)
 - **Wave:** W9 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -17874,8 +17973,9 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `--write` exits 3 and sends nothing; `getValue('Assignment group')` warns and names
   `assignment_group` with knowledge; a read-only run with `Priority` in a filter warns and runs.
 - **Tests to add:** the three cases, with and without knowledge.
-- **Open points:** whether the instance matches field names case-insensitively is not verified
-  (B-219's facts, OD-28); until then FIX-008's rule stands.
+- **Open points:** whether the instance matches field names case-insensitively is not verified:
+  it is a fact of B-139's PDI batch (OD-28; B-219 is parked, OD-63 E3-Q1); until then FIX-008's
+  rule stands.
 
 ### FIX-035 — A result, error or capped marker without the meta marker is an unknown outcome, as OD-32 says
 - **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -18026,8 +18126,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Files:** `src/analyzer/rules/correctness.ts` (`keyNames`, `scopeMember`), analyzer fixtures.
 - **What to do:** refuse a computed member read or write whose name does not fold to a known
   string when the receiver is a function, `arguments` or `this` (or, simpler, whatever the
-  receiver), with a `next` that says to use a literal name; B-219 may later confirm Rhino's
-  behaviour at runtime.
+  receiver), with a `next` that says to use a literal name; B-139 may later confirm Rhino's
+  behaviour on a PDI (B-219 is parked, OD-63 E3-Q1).
 - **Acceptance criteria:** the three scripts above are refused; a computed index on an array or
   a record by a loop variable is not a false positive on the golden corpus.
 - **Tests to add:** positive and negative fixtures.

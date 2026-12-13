@@ -43,6 +43,12 @@ build/cli.js
 build/config.js
 build/doctor.js
 build/errors.js
+build/fs/append.js
+build/fs/atomic.js
+build/fs/dirs.js
+build/fs/errors.js
+build/fs/ops.js
+build/fs/retry.js
 build/history.js
 build/http.js
 build/knowledge/capabilities.js

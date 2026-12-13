@@ -12989,7 +12989,7 @@ frames and kinds, data by class) is here too, in its own lanes; the urgent defec
 IDs from B-901.
 
 ### B-901 — The story epic: its page, its integrator, the gate list's owner and the order of its items (STORY-EPIC)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 2 ·
   **Depends on:** OD-45, OD-49 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** story epic; OD-49 (Q16: an epic with a STORY lane and an integrator; a contract and a
@@ -12998,7 +12998,8 @@ IDs from B-901.
   code in `src/story/**`, hooks only in hot files. Q17: fragments assembled by the integrator within
   24 h; safety-claim lines in the change's commit under a path lock), OD-45 (one gate list owned by
   the integrator; the entry core; Gate B; the sign-off; the ladder), OD-41 (Story v1 at a glance);
-  I3-DEL-09 (no epic, spine or skeleton), I3-ENG §3.13 (phases A–D)
+  I3-DEL-09 (no epic, spine or skeleton), I3-ENG §3.13 (phases A–D); ranked below B-902 (the lead, 2026-12-13): the spine is the critical path, and `ready
+  --lane STORY` offers B-902 first
 - **Files:** new `docs/story/README.md` (the epic page), new `test/story-epic.test.js`,
   `docs/BACKLOG.md` (the W9 intro links the page), `docs/backlog/README.md` (the STORY lane's
   rules)

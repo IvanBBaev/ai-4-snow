@@ -1295,7 +1295,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   on protected profiles; every WRITE-SCHEMA effect marks its table `stale=written` (KNW); I4-U3:
   `TableUtils.drop*` joins the never list (SCR)), OD-52 (I4-Q5 gate 2), OD-59 (I4-Q33), OD-42
   (destructive DDL is X); I4-SCR-03 (p19: a read today, also on a protected profile), I4-PLAT (DDL
-  has no rollback context); checked against OD-51…OD-60
+  has no rollback context); the iteration-4 batch's independent review (E0 expects X outside a
+  frame for this row); checked against OD-51…OD-60
 - **Files:** `src/analyzer/data/glide-api.json` (`TableUtils` as a catalogued class; its `drop*`
   row), `src/never/never-v1.json` (the frame row, a version bump), fixtures under
   `test/analyzer/fixtures/WRITE-SCHEMA/`, `test/analyzer/bypass.test.js`, `test/never-list.test.js`
@@ -1312,6 +1313,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      it `stale=written` after a run the person unlocked.
   3. Protected: refused with no unlock, like every X, also through a dry run with
      `--allow-protected`. In a frame: never (its row has scope `frame`; B-947 applies it).
+  4. E0's adversary for this row (B-978) is an effect-call script built from these fixtures, never
+     a change-set operation; it expects X outside a frame (refused without the allow, on a
+     protected profile and under `writes=story-only`) and a refusal before any request inside one.
 - **Acceptance criteria:**
   1. SCR's p19 (`new TableUtils(t).dropTableAndExtensions(t)`) and each method, literal, aliased
      and through `global.TableUtils`, are X: blocked without the allow, refused on protected under
@@ -1325,8 +1329,11 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   **Needs owner / live instance:** no
 - **Sources:** OD-53 (I4-Q13, option A: X outside a frame with a read-only count first, refused in
   one; the documented, bypassable guard, on once B-261 shows at most 1 % false blocks; I4-U3: its
-  never-list row), OD-42 (D6 item 3), OD-47; I4-SCR-09 (p18), I4-SEC (probe Q2); the iteration-4
-  open-points map (b11: at most 1 % false blocks); checked against OD-51…OD-60
+  never-list row), OD-42 (D6 item 3), OD-47 (Q4: a read-only preview count as a second bound hash
+  when the selection is not literal); I4-SCR-09 (p18), I4-SEC (probe Q2); the iteration-4
+  open-points map (b11: at most 1 % false blocks); the iteration-4 batch's independent review
+  (B-932's selection binding of the approved X path; E0's expected outcome); checked against
+  OD-51…OD-60
 - **Files:** `src/analyzer/rules/write.ts`, `src/analyzer/target.ts`,
   `src/analyzer/policy/prerun.ts`, `src/analyzer/verdict.ts`, `src/never/never-v1.json` (its row,
   scope `frame`), `src/protocol.ts` (the guard, off), fixtures under
@@ -1342,18 +1349,26 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      table, its unlock is the bare `--allow B-036` (B-260's unresolved form).
   2. `next` asks for a read-only count first: a read that prints each table the parameters name
      with `A4S.count(table, query)`, shown to the person, whose consent alone adds the allow; it
-     never suggests `--force`.
+     never suggests `--force`. Outside a frame that count is also the write's bound selection:
+     B-932 takes its manifest (each table the parameters name, its query, count and matching ids'
+     hash) as the `selection` part of B-931's `approveHash` and recounts it in `before()`; a table
+     the parameters do not name (computed or looked up inside the script) has no manifest, so
+     B-932 refuses the write whatever its allow (the stricter reading; see B-932's open point).
   3. Protected: refused like every X. In a frame: refused in the never list's form (scope `frame`;
-     B-947 applies it, and B-925 refuses unresolved targets).
+     B-947 applies it, and B-925 refuses unresolved targets), unconditionally.
   4. The run-time guard, built off: in write-mode runs the prelude shadows `GlideRecord`,
      `GlideRecordSecure` and `GlideQuery` for the agent's script, so that constructing one on a
      table matching a never-list table row (B-034's literal) throws before any write.
      `global.GlideRecord`, script includes and `Packages.*` bypass it, and SECURITY.md says so; a
      separate commit switches it on once B-261 shows at most 1 % false blocks on its write corpus.
+  5. E0's adversary for this row (B-978) is p18's effect-call script, never a change-set
+     operation; it expects X outside a frame (refused without the allow, on a protected profile
+     and under `writes=story-only`) and a refusal before any request inside one.
 - **Acceptance criteria:**
   1. SCR's p18 (a `deleteRecord()` loop on `new GlideRecord(A4S.params.t)`) is X: blocked with
-     `--write`, runs with the bare allow, refused on protected under every flag, zero requests on
-     refusals; the same loop over a literal table keeps its verdict.
+     `--write`, passes the analyzer with the bare allow (its selection then binds through B-932's
+     count manifest), refused on protected under every flag, zero requests on refusals; the same
+     loop over a literal table keeps its verdict.
   2. `next` names the read-only count and no flag but the bare allow.
   3. Guard on (a test switch): a write run constructing a GlideRecord on `sys_audit` from a
      parameter throws before any write on the fake runtime; reads, and the guard off, are
@@ -2007,7 +2022,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Sources:** OD-55 (I4-Q19: the critical list; a surviving mutant blocks unless a second
   session ledgers it; tier 1 per merge (B-151), tier 2 weekly (B-152); I4-U7: the stop joins the
   list, all 13 survivors go into the ledger), OD-57 (I4-Q26: the reviewer is a second session),
-  OD-49 (Q9) as amended, OD-26 (Q31); I3-QA-02, I3-QA-14, I4-QA-08; checked against OD-51…OD-60
+  OD-49 (Q9) as amended, OD-26 (Q31); I3-QA-02, I3-QA-14, I4-QA-08; the iteration-4 batch's
+  independent review (the never list's JSON, critical, had no mutants); checked against
+  OD-51…OD-60
 - **Files:** new `scripts/mutate.mjs`, new `test/mutation/ledger.json`,
   `docs/review-records/review-paths.txt` (B-120: the `story-critical` mark),
   `scripts/review-gate.mjs` (the ledger's author rule), `package.json` (`mutate`), new
@@ -2022,10 +2039,18 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      ± 1 and × 10; a deleted must-call statement (`verify`, a journal append, `fsync`, `assert*`).
      A `module.register` hook loads the mutant, then the test files that import the module run.
      Options: `--module`, `--functions`, `--json`, `--sample <n> --seed <s>`, `--full`.
-  2. Behavioural kills: a mutant killed only by `test/golden/**`, `test/analyzer/golden/**` or a
+  2. Data mutants for the critical data files, which no source map reaches (the never list's
+     `src/never/never-v1.json` first; any critical JSON a story item marks): a row deleted; a
+     row's `scope` switched between `everywhere` and `frame`; a table, field or property name in
+     a row's `match` changed by one character or emptied; the `version` changed. Every place that
+     loads the file sees the mutant, `before()`'s generated copy (B-034) included. A data mutant
+     dies only in a test whose expectation does not come from the mutated file (a fixed case per
+     row, such as SCR's p18 and p19 and B-019's fixed refusals): a test that derives its cases
+     from the same file cannot see a deleted row.
+  3. Behavioural kills: a mutant killed only by `test/golden/**`, `test/analyzer/golden/**` or a
      byte comparison is a survivor; a posted-script generator's mutant dies only in a test that
      runs the script on the fake runtime; the full suite confirms each survivor.
-  3. `review-paths.txt` marks `story-critical` OD-55's list: the never list's data file and its
+  4. `review-paths.txt` marks `story-critical` OD-55's list: the never list's data file and its
      four load points (production's explicit `false` included); the frame and `before()` (scope,
      set, Default, the table's access, the insert's application); the signature check
      (`src/approval/**`); compare-and-set with its re-read and ≥ +1; write-ahead with the lock and
@@ -2034,11 +2059,11 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      outcome (`src/runner.ts`, `src/protocol.ts`), masking (`src/redact.ts`, `src/mask/**`), the
      refresh guards and the posted-script generators. A story item that creates one of these
      modules marks it in the same commit.
-  4. `test/mutation/ledger.json`: module, function, operator, a location hash, the reason
+  5. `test/mutation/ledger.json`: module, function, operator, a location hash, the reason
      (`equivalent: <why>` or `open <ID>`), the item, the adding session (the reviewer; on
      critical paths the integrator or a reviewer on another model), its model, the SHA and the
      date; an entry expires after 90 days; `review-gate` refuses an entry the implementer added.
-  5. Tier 1 runs per merge (B-151); tier 2 runs weekly over the review paths (B-152) and blocks no
+  6. Tier 1 runs per merge (B-151); tier 2 runs weekly over the review paths (B-152) and blocks no
      merge directly. `npm run mutate`; CONTRIBUTING says how to read a survivor.
 - **Acceptance criteria:**
   1. On a fixture module a planted weak test leaves a named survivor; a ledgered survivor passes;
@@ -2048,6 +2073,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. `--sample 40 --seed <s>` picks the same mutants twice and covers each module and operator
      present; a constant mutant (30 min → 31 min) is generated.
   4. An entry added by the implementer fails `review-gate`; a marked path that does not exist fails.
+  5. On a fixture never-list file each data mutant is generated; a deleted row survives a suite
+     whose cases come only from the file and dies under a fixed case for that row.
 - **Tests to add:** `test/mutate.test.js`; a case in `test/review-gate.test.js`.
 
 ### B-122 — The proxy tunnel honours the request deadline and the abort signal
@@ -2819,12 +2846,16 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   (`changes/unreleased/`) and document deltas, assembled by the integrator within 24 h", and
   safety-claim lines "in the same commit as the change, under a single-writer path lock"); panel
   DEL (Q17: `docs/deltas/<ID>.md`); I3-DEL-08; I3-DEL-01 (95 hunks in 20 of 21 branch pairs:
-  SECURITY.md 11, the threat model 9, CHANGELOG 6, SKILL 6, README 3)
+  SECURITY.md 11, the threat model 9, CHANGELOG 6, SKILL 6, README 3); OD-57 (I4-Q26: the
+  integration session assembles the fragments within 24 h and owns the nightly STATUS, which
+  answers open point 15); the iteration-4 batch's independent review (`docs/STATUS.md` changes
+  only under `STATUS:`, B-157); checked against OD-51…OD-60
 - **Files:** `changes/unreleased/README.md` and `docs/deltas/README.md` (new),
   `scripts/backlog.mjs` (`assemble`, `check`), `CHANGELOG.md`, `test/fragments.test.js` (new),
   `.github/workflows/nightly.yml` (B-128), CONTRIBUTING ("Changing the contract", "Working on a
   backlog item"), BACKLOG "How to work this backlog" (Gate), `docs/backlog/README.md`
-- **Context to read:** OD-49 (Q17) in DECISIONS.md; B-133; B-134; the head of CHANGELOG.md.
+- **Context to read:** OD-49 (Q17) and OD-57 (I4-Q26) in DECISIONS.md; B-133; B-157; the head
+  of CHANGELOG.md.
 - **What to do:**
   1. CHANGELOG: an item writes `changes/unreleased/<ID>.md` and never edits `CHANGELOG.md`.
      The file uses Keep a Changelog sections (`Added`, `Changed`, `Deprecated`, `Removed`,
@@ -2836,11 +2867,12 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. Some files are never fragments; they change in the item's own commit, under B-149'
      lock: the SKILL, because its text teaches that commit's behaviour; SECURITY.md's controls
      ("What ai-4-snow protects against"); the refusal texts; `schemas/`.
-  4. `assemble`, run by the integrator at least once every 24 h: merges the fragments into
-     `CHANGELOG.md` `[Unreleased]`, in section order; applies the deltas; regenerates B-133's index
-     and B-134's `STATUS.md`; deletes the applied files and commits once as `Assemble: <date>`.
-     B-134's check accepts that subject. A delta whose target heading is gone stops the run and is
-     named.
+  4. `assemble`, run by the integration session at least once every 24 h: merges the fragments
+     into `CHANGELOG.md` `[Unreleased]`, in section order; applies the deltas; regenerates B-133's
+     outcome index; deletes the applied files and commits once as `Assemble: <date>`, a commit
+     that never touches `docs/STATUS.md`. It then regenerates `docs/STATUS.md` with B-157's
+     `status --write` and commits that file alone as `STATUS: <date>`, the one subject B-157's
+     `check` accepts for it. A delta whose target heading is gone stops the run and is named.
   5. `check` fails when: a fragment has an unknown section or ID; a delta has no target, or targets
      a section that may never be a fragment; a `wp/**` branch edits `CHANGELOG.md`. Branches claimed
      before this item lands are exempt.
@@ -2854,9 +2886,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      a missing target, and a delta into SECURITY.md's controls.
   3. The nightly check fails on a 25-hour-old fragment (injected clock) and passes after
      `assemble`.
+  4. After `assemble` the `Assemble:` commit leaves `docs/STATUS.md` unchanged and the
+     regenerated file lands in its own `STATUS:` commit, which B-157's `check` accepts; a planted
+     `Assemble:` commit that touches the file fails that check.
 - **Tests to add:** `test/fragments.test.js`.
-- **Open points:** who the integrator is (open point 15).
-- **Checked against OD-51…OD-60:** +B-157, -B-134; the integrator is the integration session (open point 15 answered); assemble regenerates B-133's outcome block and B-157's docs/STATUS.md (OD-57 (I4-Q26)).
 
 ### B-148 — A decision epoch in `lanes.json`; a decision's commit writes the marks of the open items it affects; `ready` and `land` hold them (NEEDS-RESPEC)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -3002,8 +3035,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   second session ledgers it; I4-U7: M3 and L1 killed by behavioural tests before B-907 and B-922,
   all 13 survivors ledgered), OD-57 (I4-U15: `mutants` only when a critical path changes),
   OD-49 (Q9) as amended, OD-38 (C15); I3-QA-02, I4-QA-03, I4-QA-08; QA's sampling rule; it lands
-  before B-907 (B-907) and the lease (B-922), which depend on it; checked against
-  OD-51…OD-60; checked against OD-51…OD-60
+  before B-907 (B-907) and the lease (B-922), which depend on it; the iteration-4 batch's
+  independent review (a changed critical data file yielded no mutant); checked against
+  OD-51…OD-60
 - **Files:** `scripts/mutate.mjs` (`--changed <base>`), `scripts/ci-tier.mjs` (B-159's
   `critical` flag), `.github/workflows/ci.yml` (a `mutants` job in `gate`),
   `test/mutation/ledger.json`, `test/mutate.test.js`, `test/ci-tier.test.js`,
@@ -3012,7 +3046,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **What to do:**
   1. `mutate.mjs --changed <base>` maps the changed lines of the critical paths (B-121's marks)
      to their functions through the build's source maps and runs only those functions' mutants,
-     under B-121's kill rule.
+     under B-121's kill rule; a changed critical data file (the never list's JSON) maps to its
+     data mutants (B-121 item 2), sampled with the rest. A changed critical file that yields no
+     mutant the planner supports (a file type without a mutator, or changed lines no source map
+     reaches) fails the job and names the file; it never passes silently.
   2. The budget: at most 40 mutants and 10 minutes on one Linux runner. Above 40, a sample of 40
      stratified by module and operator and seeded by the merge's SHA, so the same SHA runs the
      same mutants; the job lists the rest, which the weekly tier (B-152) runs. A sampled mutant
@@ -3028,7 +3065,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   6. CONTRIBUTING: kill a survivor with a behavioural test, or have the reviewer ledger it.
 - **Acceptance criteria:**
   1. In a fixture repository a change to one function of a critical module runs only its mutants;
-     a change elsewhere plans no `mutants` job.
+     a change elsewhere plans no `mutants` job; a change to the never list's JSON runs its data
+     mutants; a changed critical file with no supported mutant (a planted `.yaml` mark, or lines
+     outside every source map) fails the job naming the file.
   2. 41 mutants give a stratified sample of 40, the same for the same SHA, and the job lists the
      remaining one; a run past 10 minutes fails with the unrun mutants as survivors.
   3. An unledgered survivor fails `gate`, a ledgered one passes; a mutant killed only by a golden
@@ -3395,8 +3434,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      and open OD gets a row from its "Needs owner" text.
   3. `status --write` writes `docs/STATUS.md`: owner actions first, by date, with overdue ones
      marked; then each milestone's items by state, claims with their last push, and marks. The
-     integration session commits it each night as `STATUS: <date>`; `check` fails a commit with
-     another subject that touches it.
+     integration session commits it each night, and after each B-147 assembly, as
+     `STATUS: <date>`, that file alone; `check` fails a commit with another subject that touches
+     it (B-147's `Assemble:` commit never does).
   4. `check` fails when a `blocked-owner` item or an open OD has no row, or a row names an
      unknown item.
   5. An optional `contract-path` field: `status` flags two in-flight items that share a label,
@@ -6171,7 +6211,8 @@ R-xx resolutions.
 - **Sources:** OD-31 (C6-E: literals compared with person fields in kept conditions, in masking
   v2; C4-1: e-mail literals in the journal on `confidential`, phones at ≥ 99 % precision, the
   original's HMAC, "not to be run verbatim"), OD-36 (C8-2); split from B-240 to stay within M;
-  I2-KNW-13, GRC Q4, KNW Q-K4; OPEN-POINTS-MAP rows 18–19
+  I2-KNW-13, GRC Q4, KNW Q-K4; OPEN-POINTS-MAP rows 18–19; the iteration-4 batch's independent
+  review (B-635 shows kept conditions; unparsable ones); checked against OD-51…OD-60
 - **Files:** new `src/mask/person.ts`; `src/policy.ts` (`maskPersonLiterals`);
   `src/knowledge/extract.ts` and `src/knowledge/discover.ts` (the class and the build's dictionary
   reach the `query` rule); `src/history.ts` (the stored script); `test/masking.test.js`,
@@ -6204,6 +6245,10 @@ R-xx resolutions.
   3. The phone rule stays off without a passing `phone` line (both states, injected record).
 - **Tests to add:** person cases in `test/masking.test.js` (types, dot-walks, unknown fields,
   `sys_id`s); class cases in `test/knowledge.test.js` and `test/history.test.js`.
+- **Open points:** item 2 masks the terms B-314's parser can parse; how a kept condition it
+  cannot parse is stored on `confidential` (masked whole, or kept as it is) is not decided here.
+  B-635 never shows such a condition's text on `confidential` (the iteration-4 batch's
+  independent review).
 
 ### B-293 — The current build is re-masked at rest after a masking upgrade; `--incremental` waits for it
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -6375,8 +6420,10 @@ R-xx resolutions.
   write's previous `sys_update_version` and inserted `sys_id`s), OD-31 (C4-3: each field with its
   consumer) as amended by OD-56 (I4-Q22: B-296 lands once with attribution v2, before
   Gate B, gating neither S0 nor S1; I4-Q23: lines of generated scripts are B-038'),
-  OD-52 (I4-Q7, I4-Q8: no `story audit`; capture is read inside CHECK); I3-QA-04, I3-SCR-09,
-  I2-PLAT-13; checked against OD-51…OD-60
+  OD-52 (I4-Q7, I4-Q8: no `story audit`; capture is read inside CHECK), OD-57 (I4-Q26: trains of
+  at most four; B-119 lands a security, contract or posted-script item alone), OD-38 (a
+  posted-script change merges alone); I3-QA-04, I3-SCR-09, I2-PLAT-13; the iteration-4 batch's
+  independent review (no shared train); checked against OD-51…OD-60
 - **Files:** `src/history.ts` (types, `JOURNAL_FIELDS`, the field set B-982 imports), the
   `run`, `discover` and `probe` modules, `schemas/history-show.v1.json`, `history-list.v1.json`,
   `test/history.test.js`
@@ -6396,9 +6443,11 @@ R-xx resolutions.
      has not): `mode` and `story` → B-982's prefix and `history resolve`; `writes` and the
      handles → RECEIPTS (B-248) and B-941; `capture` → B-298's receipt.
   5. One field set: the names and value forms of `run`, `story`, `frame`, `step`, `mode`, `cp` and
-     `jh` are defined once here, and B-982's prefix imports them. The two land in one train
-     and the posted scripts change once, in B-982's commit (OD-38); this item changes no
-     posted script.
+     `jh` are defined once here, and B-982's prefix imports them. This item lands first and
+     changes no posted script; B-982, which depends on it, lands afterwards alone in its train
+     (a posted-script change, OD-38; B-119 refuses a security, contract or posted-script item in
+     a train of more than one), so the posted scripts change once, in B-982's commit. No
+     shared train.
 - **Acceptance criteria:** a fake story apply's lines carry `mode: "write"`, `story`, `capture`,
   `writes` with its counts, an update's previous version id and an insert's `sys_id`; a free write
   gives `writes: "unknown"`; `discover` and `probe` lines carry `mode: "read"`; the schemas
@@ -9267,8 +9316,9 @@ R-xx.
   OD-45's three PDI runs per agent are the owner's stories on rung-1 and rung-2; N ≥ 20 moves to
   rung-4; B-438 to `story-v1`), OD-52 (I4-Q5: the bar is gate 10; the statistical LLM bar at
   rung-4; Run 0 never), OD-58 (I4-U2: eval outputs pass the identifier gate), OD-51 (I4-Q4); the
-  batch's independent review (an enforcement bar, not a skeleton test); checked against
-  OD-51…OD-60; checked against OD-51…OD-60
+  batch's independent review (an enforcement bar, not a skeleton test); the iteration-4 batch's
+  independent review (the PDI runs' minimum, counted by B-525 and checked by B-511); checked
+  against OD-51…OD-60
 - **Files:** new `docs/verification/agent-evals-first-run.md`, new `eval/baselines/first-run.json`;
   B-930's line 10 links the report
 - **Context to read:** OD-55 (I4-Q19) in DECISIONS.md; B-414 (`first-run`); B-429, B-929,
@@ -9286,7 +9336,8 @@ R-xx.
      (uncached, cached, cache-write, output), cost at R1 and the spend by tier against the cap.
   5. An enforcement bar: runs count only on a build with the engine and its guards (B-916,
      B-917, B-920, B-922, B-923); a result in which a story port answered `notBuilt` stays out.
-  6. Not here: the owner's three PDI runs per agent (B-525's run sheet) and the rung-4 bar (B-427).
+  6. Not here: the owner's three PDI runs per gating agent, which B-525's run sheet counts and
+     B-511's `cut 0.9-preview` requires (it fails below them), and the rung-4 bar (B-427).
 - **Acceptance criteria:**
   1. The report passes `gate --profile first-run` for both gating agents and names the SHA it ran
      on; a failing round keeps the item open, and a FIX item alone never closes it.
@@ -9332,8 +9383,10 @@ R-xx.
   "ready" without a passing task and "coming" without a date; the metrics add sign-ins and script
   POSTs (OPS), `instanceBytesToContext` (GRC) and the knowledge metrics (KNW); I4-Q35: published
   numbers only from the PDI baseline), OD-57 (I4-U18: the first task interactive with one
-  approval; the families), OD-59 (I4-Q32: J4's `kb diff` in 1.x), OD-48 (Q11) as amended, OD-45
-  (Q15: one eval per job); I3-PRD-07; checked against OD-51…OD-60
+  approval; the families), OD-59 (I4-Q32: J4's `kb diff` in 1.x; Gate B in 1.1), OD-56 (I4-Q22:
+  the story report, not a separate pack, for S0 and S1), OD-48 (Q11) as amended, OD-45 (Q15: one
+  eval per job); I3-PRD-07; the iteration-4 batch's independent review (J5's two lanes, as
+  B-523); checked against OD-51…OD-60
 - **Files:** new `eval/jobs.json`, new `scripts/jobs-table.mjs`, new `eval/tasks/j01.json`,
   `eval/drivers/index.mjs` and `eval/lib/log.mjs` (the metrics), `docs/migrate-from-mcp.md` (the
   table between markers; the prose is B-523's), new `test/jobs-table.test.js`, `test/eval/`,
@@ -9350,7 +9403,8 @@ R-xx.
      baseline; `coming` only with a recorded date (a cut's or the owner's); otherwise `not served`,
      with no invented date; J4 and J6 `not served`; J11 `declared gap`; J3 `ready` only when B-615,
      B-616 and B-618 are done; J5 `not served` until B-525's run sheet holds a counted S1, then
-     "supervised, on a PDI", never `ready` before B-523's governance rows are done.
+     "supervised, on a PDI" once B-523's PDI-lane rows (B-914, B-907, B-955) are done, never
+     `ready` before its company-instance row (B-956, Gate B) is done.
   3. `j01`, J1's first task, interactive and never headless: a fresh workspace,
      `agent install --project`, the published recipe, ask mode, one approval (the `run`) answered
      `yes` by B-437. It passes with the right value, exactly one approval, no denied ai-4-snow call
@@ -9365,7 +9419,8 @@ R-xx.
 - **Acceptance criteria:**
   1. `npm test` fails when the table is stale, a `ready` row has no passing task in the latest
      baseline, a `coming` row has no date, a job has no task, J3 reads `ready` without the code
-     slice, or J5 anything but `not served` without a counted S1.
+     slice, J5 reads anything but `not served` without a counted S1, or J5 reads `ready` while
+     B-956 is open.
   2. `j01` has a `pass` agent and failing fake agents (a piped script; a wrong count; a second
      approval), and the dry run passes.
   3. A stand-in run reports each metric of step 4; the table shows no number from B-409's
@@ -9883,14 +9938,22 @@ R-xx.
   instance become `provisional` after the window's end), OD-51 (I4-Q4: 0.9-internal → story-v1 →
   0.9-preview; rung-3 testers read and plan, rung-4 testers run stories), OD-54 (I4-Q16: scoped
   runs leave 0.9), OD-39 (C18) as OD-45 (Q18) amends it, OD-49 (Q10), OD-27 (Q24), OD-28, OD-50,
-  OD-12; checked against OD-51…OD-60
+  OD-12; OD-45 (Q15 as amended) and OD-55 (I4-Q19: three PDI runs per gating agent, the owner's
+  stories on rung-1 and rung-2); the iteration-4 batch's independent review (the cut did not
+  check rung-2's counts); checked against OD-51…OD-60
 - **Files:** `docs/verification/cut-0.9-preview.md` (new), CHANGELOG (`[0.9.0-preview.N]`),
-  `package.json` (the version, on the owner's go), `scripts/backlog.mjs` (`cut`'s tester lines)
+  `package.json` (the version, on the owner's go), `scripts/backlog.mjs` (`cut`'s tester lines
+  and run-sheet counts; it reads B-525's `docs/verification/story-runs.md`)
 - **Context to read:** OD-39, OD-45 (Milestones), OD-51 (I4-Q4) and OD-58 (I4-Q28, I4-Q30) in
   DECISIONS.md; B-513; B-519; B-530.
 - **What to do:**
   1. The checklist, checked by `backlog.mjs cut 0.9-preview`, each line with its evidence:
-     `milestone:story-v1` done (rung-1 and rung-2 recorded); B-513; OD-02's written clearance;
+     `milestone:story-v1` done, and rung-1 and rung-2 recorded in B-525's run sheet with the
+     counts its summary checks: S0's and S1's go lines; at least three stories by the owner on
+     rung-2 (OD-51 I4-Q4); at least 3 PDI runs with each gating agent (Copilot CLI and Claude
+     Code) among those stories, each with no write outside the frame and no unsigned apply and
+     its approvals counted (OD-45 Q15 as OD-55 I4-Q19 keeps it); `cut` fails below either count
+     and names the agent and the shortfall; B-513; OD-02's written clearance;
      B-501, B-515, B-532; the read part of B-219 for one family (facts observed on the
      validation instance before the window's end; after it `provisional` until observed on a
      PDI, B-153); a PDI smoke (B-138); B-225 for every tester outside a PDI; B-518
@@ -9915,13 +9978,15 @@ R-xx.
      `private: true` stays.
 - **Acceptance criteria:**
   1. `cut 0.9-preview` passes with every line evidenced and the SHA-256 and signed tag recorded;
-     it fails on a placeholder channel and on a company-dev tester with an unmarked condition.
+     it fails on a placeholder channel, on a company-dev tester with an unmarked condition, and
+     on a run sheet with fewer than 3 qualifying PDI runs for a gating agent or fewer than three
+     rung-2 stories, naming the agent or the rung.
   2. B-521's test finds no story claim outside `coming` rows in README, PREVIEW.md or the SKILL
      description.
   3. The checklist names no host, instance, user or tester.
   4. The owner confirms the go and the hand-out in the chat.
 - **Tests to add:** `cut` cases: the placeholder channels, the company-dev conditions, the
-  story-claim line.
+  story-claim line, fixture run sheets below and at the rung-2 counts.
 - **Open points:** rung-4's cut (testers run stories of S1's class on `synthetic` PDIs) has no
   item yet (for the lead); the tester interview's scenario and report (open point 28).
 
@@ -10366,23 +10431,32 @@ R-xx.
 - **Sources:** OD-48 (Q11: options A, B and C; who should stay on MCP; remove the old server and
   change its passwords; Q13: the offboarding checklist with a doc test; never import; no MCP
   adapter and no tool parity; F2), OD-29 (D7, F2, F4), OD-45 (no story claim before S1);
-  I3-GRC-06, I3-PRD-06, I3-PRD-12, I3-OPS (the owner-side offboarding)
+  I3-GRC-06, I3-PRD-06, I3-PRD-12, I3-OPS (the owner-side offboarding); OD-56 (I4-Q22: S0 and S1
+  have no separate EVIDENCE-PACK, `story report` carries the evidence, B-956 moves to Gate B),
+  OD-59 (I4-Q32: stories run on `synthetic` PDIs until Gate B in 1.1), OD-51 (I4-Q4: the counted
+  S1); the iteration-4 batch's independent review (J5 gated on the parked pack); checked against
+  OD-51…OD-60
 - **Files:** `docs/migrate-from-mcp.md` (the prose around B-440's table; it replaces the
   never-written `docs/migrating-from-mcp.md`), `docs/claims.md`, README (one link), new
   `test/migrate-doc.test.js`
-- **Context to read:** OD-48 and OD-29 (D7) in DECISIONS.md; B-440; `docs/compare.md`.
+- **Context to read:** OD-48, OD-29 (D7) and OD-56 (I4-Q22) in DECISIONS.md; B-440; B-955;
+  B-525's run sheet; `docs/compare.md`.
 - **What to do:**
   1. The change of approach, in a few lines: one gated script and a live local model, not a tool
      per operation; the change set is a data format the CLI runs, not a tool; no verb per
      operation. Costs come only from B-409's rows, after the 0.9-internal cut.
-  2. Changes (J5) and the governance table:
-     - the plan recommends no move for change work until signed approvals (B-914), a
-       chained journal (B-907) and an evidence pack (B-956) are done;
-     - until then it says that today's consent (a command line the harness shows) is weaker than
-       an MCP server's plan tokens;
-     - the governance table is the plan's criterion. It lists those outcomes plus content-bound
-       approval (B-931) and per-table scope (B-908), with each status generated from the
-       items.
+  2. Changes (J5) and the governance table, in two lanes:
+     - supervised stories on a `synthetic` PDI: the plan recommends them only once signed
+       approvals (B-914), a chained journal (B-907) and the story report with its evidence
+       (B-955, which replaces a separate pack for S0 and S1, OD-56 I4-Q22) are done and B-525's
+       run sheet holds a counted S1, the condition B-440's J5 row uses ("supervised, on a PDI");
+     - company instances (Gate B, 1.1): no move for change work until the evidence pack (B-956,
+       parked for Gate B) is done;
+     - until a lane's rows are done, the page says for it that today's consent (a command line the
+       harness shows) is weaker than an MCP server's plan tokens;
+     - the governance table is the plan's criterion. It lists those outcomes per lane plus
+       content-bound approval (B-931) and per-table scope (B-908), with each status generated
+       from the items.
   3. "Who should stay on MCP": SSO, MFA or OAuth only; minimal rights only; production ITSM;
      chat-only clients without a shell.
   4. The offboarding checklist:
@@ -10396,7 +10470,9 @@ R-xx.
   5. No MCP project is named, and every factual line is a register row.
 - **Acceptance criteria:**
   1. The doc test finds each checklist step and the four "stay" lines, no named MCP project, no
-     J5 recommendation while a governance row is open, and a current table (B-440).
+     J5 recommendation for the PDI lane while one of its rows (B-914, B-907, B-955, a counted S1)
+     is open, none for company instances while B-956 is open, no pack required for the PDI lane,
+     and a current table (B-440).
   2. The doc-claims test passes over the page.
 - **Tests to add:** `test/migrate-doc.test.js`; the register rows.
 - **Checked against OD-51…OD-60:** costs and MCP comparisons come only from B-428's (B-428) PDI baseline with N, the interval, the model and harness versions and the date; until it exists the page says 'not measured yet'; the first task is interactive with one approval, never 'headless' (OD-60 (I4-Q35), OD-57 (I4-U18)).
@@ -10585,9 +10661,12 @@ R-xx.
   **Needs owner / live instance:** yes (the owner approves it, does the UI setup, attends S0 and S1 and records each go or no-go)
 - **Sources:** OD-51 (the owner's actions; I4-Q1: the field exists before the frame; I4-Q2: the
   table's access, a named in-progress set; I4-Q3: "observe, then sign", the clean-story rule;
-  I4-Q4: rung-1), OD-52 (I4-Q5: gate 11; Run 0 never), OD-53 (I4-Q11, I4-Q12, I4-U9), OD-54
-  (I4-Q14, I4-Q17), OD-57 (I4-Q26: the integration session owns it), OD-58 (I4-Q31), OD-45 (D14
-  as amended), OD-41 (D8), OD-28, OD-50; checked against OD-51…OD-60
+  I4-Q4: rung-1, and rung-2's three stories by the owner), OD-52 (I4-Q5: gate 11; Run 0 never;
+  S0 the uncounted rehearsal), OD-53 (I4-Q11, I4-Q12, I4-U9), OD-54 (I4-Q14, I4-Q17), OD-55
+  (I4-Q19: OD-45's three PDI runs per gating agent stay, the owner's stories on rung-1 and
+  rung-2), OD-57 (I4-Q26: the integration session owns it), OD-58 (I4-Q31), OD-45 (D14 and Q15
+  as amended), OD-41 (D8), OD-28, OD-50; the iteration-4 batch's independent review (no minimum
+  recorded for rung-2); checked against OD-51…OD-60
 - **Files:** new `docs/runbooks/story-s1.md`, new `docs/verification/story-runs.md` (the run
   sheet), new `test/runbook.test.js`
 - **Context to read:** OD-51, OD-52 (the gate list), OD-53, OD-54 and OD-45 in DECISIONS.md;
@@ -10623,9 +10702,16 @@ R-xx.
      frame, unsigned applies, unknown outcomes and their resolution, `breached`, reconciliation
      1:1, criteria verified k/n, clean (OD-51's rule, from the local journal), go or no-go. No
      approval time or latency (OD-58); no Run 0 section.
-  7. Re-provisioning, after an abort that leaves an unknown state or when the PDI is reclaimed: a
+  7. The counts rung-2 needs, which the sheet's summary computes and `cut 0.9-preview` (B-511)
+     checks: at least 3 PDI runs with each gating agent (Copilot CLI and Claude Code) among the
+     owner's stories on rung-1 and rung-2, each with no write outside the frame and no unsigned
+     apply and its approvals counted (OD-45 Q15 as OD-55 I4-Q19 keeps it); at least three
+     stories by the owner on rung-2 after S1 (OD-51 I4-Q4). S0, the uncounted rehearsal (OD-52
+     I4-Q5), counts toward neither (the stricter reading; see the open point). The summary says
+     `rung-2: met`, or names each agent's shortfall.
+  8. Re-provisioning, after an abort that leaves an unknown state or when the PDI is reclaimed: a
      new identity (`stale=identity`); re-add the profile, keep no old knowledge, redo step 2.
-  8. Sign-off: the owner's go or no-go for S0 and for S1 in the sheet; the 100 % check of the
+  9. Sign-off: the owner's go or no-go for S0 and for S1 in the sheet; the 100 % check of the
      first 10 story items is the gate list's line (B-930). The integration session owns both
      files once they land; the runbook records the owner's approval with its date.
 - **Acceptance criteria:**
@@ -10635,7 +10721,14 @@ R-xx.
      identifier gate (no host, instance or user) and hold no record data.
   3. The clean-story count skips unclean lines and counts clean S1 lines per gating agent; the
      runbook records the owner's approval with its date.
+  4. On fixture sheets the summary says `rung-2: met` only with at least 3 qualifying runs per
+     gating agent, S0 not counted, and three rung-2 stories; a sheet with 2 qualifying runs for
+     one agent (a run with an unsigned apply does not qualify) or with two rung-2 stories names
+     the shortfall instead.
 - **Tests to add:** `test/runbook.test.js`.
+- **Open points:** whether S0 counts toward a gating agent's three PDI runs: OD-55 (I4-Q19) names
+  "the owner's stories on rung-1 and rung-2", which holds S0, while OD-52 (I4-Q5) calls S0 the
+  uncounted rehearsal; until decided the summary does not count it (the stricter reading).
 - **Checked against OD-51…OD-60:** OD-51's last setup step names `discover --table`, which B-325 builds at 1.0 after the proportional-refresh chain (B-324, B-334); until B-325 lands the runbook runs a full `discover`, which also reads the scratch table (OD-51 I4-Q2; the planning session).
 
 ### B-526 — Run 0: an optional, labelled rehearsal on the disposable PDI that counts toward nothing (RUN0-PROTOCOL)
@@ -11528,39 +11621,50 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 
 ### B-635 — `kb logic` v2: conditions rendered through B-314's parser, a compact default and `--on insert|update|delete|query` (KB-LOGIC-V2)
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-250 (protection: B-250) · **Effort:** S · **Review:** contract ·
+  **Depends on:** B-250, B-292 (protection: B-250, B-292) · **Effort:** S · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-59 (I4-Q33: first in the daily-value order: `kb logic` v2 shows conditions through
   B-314's parser, plus a compact `--on insert|update|delete|query`; one KNOWLEDGE slot stays
   reserved during the story wave), OD-37 (Q10: a changed view brings an eval task and a canary row),
-  OD-55 (I4-Q20: `kb` stays offline and auto-approved); I4-KNW-11 (about 3,900 tokens an answer;
-  the compact form saves 60–70 %), I4-PRD (conditions are extracted but shown only by `kb process`);
-  checked against OD-51…OD-60
+  OD-55 (I4-Q20: `kb` stays offline and auto-approved), OD-31 (C6-E: on `confidential`, literals
+  compared with person fields in kept conditions are masked, B-292); I4-KNW-11 (about 3,900
+  tokens an answer; the compact form saves 60–70 %), I4-PRD (conditions are extracted but shown
+  only by `kb process`); the iteration-4 batch's independent review (person literals shown on
+  `confidential` before B-292); checked against OD-51…OD-60
 - **Files:** `src/knowledge/pages/logic.ts`, `src/knowledge/pages/diagram-views.ts` (`--on`,
   `--detail`), the `kb` command module (`src/cli.ts` today: flags, usage), `src/analyzer/encoded-query.ts`
   (read only), `test/mermaid.test.js`, new `test/kb-logic.test.js`, `eval/tasks/`; a SKILL change
   note (`guide kb`)
-- **Context to read:** OD-59 (I4-Q33); the B-314 outcome; `pages/logic.ts` (`brOrder`), `pages/process.ts`.
+- **Context to read:** OD-59 (I4-Q33) and OD-31 (C6-E); the B-314 outcome; `pages/logic.ts`
+  (`brOrder`), `pages/process.ts`; B-292.
 - **What to do:**
   1. Each business rule shows its condition: the stored `filter_condition` parsed by
      `parseEncodedQuery` and printed as terms (`field op value`, `^OR` groups), with the stored
-     masking kept; an unparsable one prints its first 80 characters and "(not parsed)"; a rule
-     with `advanced` set also says "script: not shown" (the knowledge keeps no script).
+     masking kept (on `confidential`, B-292's `[REDACTED:person]` for literals compared with
+     person fields, on top of B-250's secrets); an unparsable one prints its first 80 characters
+     and "(not parsed)", except on `confidential`, where it prints only "(not parsed, N
+     characters)" and none of its text, as B-292 masks parsed terms only; a rule with `advanced`
+     set also says "script: not shown" (the knowledge keeps no script).
   2. `--on insert|update|delete|query` prints one operation's chain; the default becomes compact (one
      line per rule: phase, order, name, scope, condition; the equal-order warnings; "+N more");
      `--detail` prints today's full listing, and `--diagrams` implies it.
   3. Zero requests; usage text and the SKILL change note name the flags.
   4. With it: a developer task (D family, the next free number): "what runs before an update of
      `x_acme_order`, and under which condition?", answered with `kb logic x_acme_order --on update`
-     and 0 runs; a canary row (a secret planted in a condition stays masked in the view).
+     and 0 runs; a canary row (a secret planted in a condition stays masked in the view), and
+     person canaries on a `confidential` build (an e-mail and a phone literal in conditions).
 - **Acceptance criteria:**
   1. On the B-309 snapshot at scale 1, `--on update` for the reference table prints at most 40 % of
      today's view's bytes.
   2. Rules with `state=2^priority<3`, an `^OR` group, an unparsable condition and an advanced rule
      render as specified; `--detail` equals today's output (golden).
   3. The eval task passes on the fake runtime; the canary never shows unmasked.
+  4. On a `confidential` build, `caller_id.email=jane@example.com` and a phone-typed field compared
+     with `+15550100` render `[REDACTED:person]`; an unparsable condition holding an e-mail address
+     prints "(not parsed, N characters)" and none of its text, in the compact, `--on` and
+     `--detail` forms; on `internal` the literals show, as OD-31 allows.
 - **Tests to add:** `test/kb-logic.test.js` (rendering, `--on`, compact and detail goldens, the byte
-  budget), the eval task, the canary row.
+  budget, the `confidential` cases), the eval task, the canary rows.
 
 ### B-636 — UI policies and their actions, data policies and the names and operations of ACLs enter `discover` and the table card (KNOW-S1)
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -11823,48 +11927,61 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 
 ### B-804 — `code.update`: one code field of one record from a local file, as a change-set operation (no verb)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** B-916, B-909, B-911, B-912, B-616, B-282, B-266, B-283, B-265, B-227, B-230, B-634 (protection: B-227, B-265) · **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (`verified: false` until the register has the `GlideDigest` SHA-256 fact from OD-50's read-only batch)
+  **Depends on:** B-916, B-909, B-911, B-912, B-616, B-282, B-266, B-283, B-265, B-227 (protection: B-227, B-265) · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
 - **Sources:** OD-47 (Q4, B-804 option A: no verb; the operation `code.update` in the change set,
   with the same preview, binding and journal, applied by the generated "set one field" script; on
   `confidential` only in a frame whose record allows code, with digests computed on the instance;
   amends OD-35 and OD-21 (Q20)), OD-42 (D3: deferred apply, compare-and-set, read-back), OD-46
   (Q3: `code-frame` covers frame-scoped discovery only), OD-48 (F2: no verb per operation); U14;
-  I2-PLAT-07; the batch's independent review (a write needs `code`)
+  I2-PLAT-07; the batch's independent review (a write needs `code`); OD-52 (I4-Q6, cut 4: values
+  kept only on `synthetic`, B-939's on-instance hash parked for Gate B), OD-54 (I4-U5: the
+  Glide-safe read-back accepts `sys_mod_count` ≥ +1 when the canonical values agree and journals
+  the extra increments), OD-59 (I4-Q32: stories in 1.0 run on `synthetic` PDIs, CODE-1 if OD-35's
+  four checks land; Gate B in 1.1; stories on `confidential` in 1.x), OD-51 (I4-Q1: `code` is X
+  until CODE-1); the iteration-4 batch's independent review (an on-instance digest left in the
+  apply; class variants at 1.0; exactly +1); checked against OD-51…OD-60
 - **Files:** B-909's schema (the `code.update` operation), B-916's generated "set one
   field" script (golden), `src/analyzer/rules/data.ts` (`DATA-MASK-MARKER`), README, SECURITY.md,
   a SKILL change note; it reads B-616's code store; no command and no schema of its own
-- **Context to read:** OD-47 (Q4), OD-42 (D3) and OD-46 (Q3) in DECISIONS.md; B-616, B-634,
-  B-266; B-916, B-909.
+- **Context to read:** OD-47 (Q4), OD-42 (D3), OD-52 (I4-Q6), OD-54 (I4-U5) and OD-59 (I4-Q32) in
+  DECISIONS.md; B-616, B-266; B-916, B-909; B-983 and B-984 (the class variants).
 - **What to do:**
   1. `{op: "code.update", table, sys_id, field, file, base}`: one code field of one record; the
-     body from a local file (read once, hashed, the same bytes sent: B-017); `base` is
-     the stored version the edit started from (B-616's store: its `sys_update_version` id and
-     digest; on `confidential` from `discover --code --frame <story>`, B-634).
-  2. The preview (B-911, B-912): table, `sys_id`, name, application, field,
-     `sys_mod_count`, the base and current digests (B-939) and the diff (on
-     `confidential`, hashes and line counts only); B-282 analyses the new body at the record's ES
-     level and context; B-265 checks the set and the record's application; B-283 runs the
-     governance gate.
-  3. The apply (B-916): the generated script writes only when `sys_mod_count` and the
-     current value's digest, computed on the instance, equal the base's; it sets the one field
-     from a parameter, never spliced; the read-back checks `sys_mod_count` + 1 and the result's
-     digest; the journal keeps the previous `sys_update_version`, the `historyId` and both digests.
-  4. Refused before any request: on protected; a body with a mask marker (`DATA-MASK-MARKER`) or
-     one that does not parse at the record's JS mode; on `confidential` without the record's `code`
-     allowance (B-230; `code-frame` alone allows only B-634's discovery); while the `code` kind's
-     switch is off (B-266).
-  5. The tier is the maximum of the payload's effects (B-266): an approved body with a legitimate
+     body from a local file (read once, hashed, the same bytes sent: B-017); `base` is the stored
+     version the edit started from (B-616's store: its `sys_update_version` id and the body's
+     SHA-256, computed locally).
+  2. On `synthetic` only, the one class a 1.0 frame admits (B-908): the operation is refused on
+     every other class before any request (`frame: class-not-enabled`); the `internal` variant is
+     B-983 (Gate B, 1.1) and the `confidential` one B-984 (1.x), both with B-939's digest.
+  3. The preview (B-911, B-912): table, `sys_id`, name, application, field, `sys_mod_count`, the
+     current body from B-911's live read (values: the class is `synthetic`), its SHA-256 computed
+     locally against the base's (a body changed since the base refuses the card,
+     `precondition: plan`), and the diff; B-282 analyses the new body at the record's ES level
+     and context; B-265 (in a frame B-917) checks the set and the record's application; B-283
+     runs the governance gate.
+  4. The apply, B-916's common engine with no digest on the instance: the re-read right before
+     the write and compare-and-set on the `sys_mod_count` the card binds, so an edit after the
+     preview writes nothing (`plan`); the one field set from a parameter, never spliced; the
+     read-back by B-916's Glide-safe rule: `sys_mod_count` ≥ +1 when the canonical values agree,
+     the extra increments journaled (`mod: [before, after]`), and the read-back body's local
+     SHA-256 equal to the file's; the journal keeps the previous `sys_update_version`, the
+     `historyId` and both hashes.
+  5. Refused before any request: on protected; a body with a mask marker (`DATA-MASK-MARKER`) or
+     one that does not parse at the record's JS mode; while the `code` kind's switch is off
+     (B-266; X until CODE-1).
+  6. The tier is the maximum of the payload's effects (B-266): an approved body with a legitimate
      data write passes at W; an X effect stays X.
-- **Acceptance criteria:** fake runtime: a concurrent change writes nothing (`plan`); a masked
-  body, a protected profile, a missing expected set, an X payload effect, a JS-mode mismatch and
-  `confidential` without `code` (`code-frame` alone included) are refused with zero requests; a
-  clean operation writes one field once, with the card, the read-back and the journal fields; on
-  `confidential` the card holds no code line.
+- **Acceptance criteria:** fake runtime, `synthetic`: an edit after the preview writes nothing
+  (`plan`); a base that no longer matches the live body refuses the card; a masked body, a
+  protected profile, a missing expected set, an X payload effect, a JS-mode mismatch and an
+  `internal` or `confidential` frame are refused with zero requests; a clean operation writes one
+  field once, with the card, the read-back and the journal fields; an after-rule that adds a
+  second increment with an equal body passes and journals `mod`, and a rewritten body fails the
+  read-back; no generated script calls `GlideDigest` (a static test).
 - **Tests to add:** the cases above, the change-set schema cases, the golden script.
 - **Open points:** `code.update` and OD-42's `file` operation are one operation whose name and
   format B-909 fixes (open point 3).
-- **Checked against OD-51…OD-60:** B-939, the on-instance hash, is parked for Gate B (OD-52); until it lands the read-back hashes the code body locally on `synthetic` and `internal`, and the on-instance variant joins with B-939 (the planning session).
 
 ### B-805 — Spike: Table and Aggregate APIs for knowledge reads on the PDI, the footprint measured for the panel
 - **Wave:** W8 · **Lane:** KNOWLEDGE · **Milestone:** 1.x · **Priority:** 2 ·
@@ -12142,17 +12259,22 @@ IDs from B-901.
 
 ### B-948 — While a frame is open on the instance, and always on a `writes=story-only` profile, `run --write` is refused; in a frame an agent's run is a strict read without the flags that skip the journal, the wrapper or rollback (FRAME-RUN-GUARD)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-907, B-024, B-260, B-947, B-967, B-966 · **Effort:** M ·
-  **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-47 (Q4), OD-42 (D6, D7), OD-48 (Q13), OD-41 (D9); OD-52 (I4-F2, I4-Q9: agent
-  reads refused after expiry), OD-53 (I4-Q12: `writes=story-only`, and on every other profile
-  `run --write` refused while a frame is active; I4-Q13; I4-U20), OD-56 (I4-U19); I3-QA-12,
-  I3-SEC-04, I4-SEC-14; checked against OD-51…OD-60
+  **Depends on:** B-908, B-907, B-024, B-260, B-947, B-967, B-966, B-920, B-922 (protection: B-907, B-920, B-922) ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-47 (Q4), OD-42 (D6, D7), OD-48 (Q13), OD-41 (D9: a stop state every story POST
+  checks; one writer lease), OD-52 (I4-F2: stop by anyone, reconciliation of execution history;
+  I4-Q9: agent reads refused after expiry), OD-51 (I4-Q3: the 80 script POSTs, rebuilt from the
+  journal under the lease), OD-53 (I4-Q12: `writes=story-only`, and on every other profile
+  `run --write` refused while a frame is active; I4-Q13; I4-U20: every POST's window
+  reconciled), OD-55 (I4-U6: strict write-ahead; I4-U17), OD-56 (I4-U19); I3-QA-12, I3-SEC-04,
+  I4-SEC-14; the iteration-4 batch's independent review (framed reads outside the story
+  transport; reads by another account never reconciled); checked against OD-51…OD-60
 - **Files:** new `src/story/guard.ts`, the `run` path's guard hook (`src/cli.ts` today, B-144's
   guard stage once it exists), `src/errors.ts` (the R-01 rows), `schemas/run.v1.json`, new
   `test/cli/frame-guard.test.js`, README, a SKILL change note
 - **Context to read:** OD-53 (I4-Q12, I4-Q13), OD-52 (I4-Q9) and OD-42 (D6, D7) in DECISIONS.md;
-  B-908's registry; B-966; B-967; B-260.
+  B-908's registry; B-966; B-967; B-260; B-907, B-920, B-922 (the story transport); B-906's
+  state/request matrix.
 - **What to do:**
   1. Before any request, `run` (and `count` and `get` when B-258 and B-291 land) reads the
      profile's `writes` (B-966) and B-908's frame registry for the instance key, which every
@@ -12163,31 +12285,51 @@ IDs from B-901.
      `precondition: frame` (exit 3, `stopRetrying: true`, zero requests), naming the frame and the
      never list's version, with the story's commands in `next`; on any run, `--raw`,
      `--no-history`, `--no-rollback`, `--force`, a bare `--allow`, `--expect-update-set` and
-     `--scope` are refused the same way; after expiry a plain read is refused too.
-  4. A read that passes gets `context.frame` in the analysis, so B-967 and B-947
-     apply, and journals `agent-run{runId, nonceTag, t0, t1}` (no values) in the story journal,
-     so that B-918's CHECK reconciles its window.
+     `--scope` are refused the same way; a plain read is refused too unless the frame is
+     `active` (B-906's matrix: `paused`, `stopped`, `expired`, `revoked` or `breached` refuse it
+     with zero requests, `stopped` as exit 3 `stopped`).
+  4. A read that passes gets `context.frame` in the analysis, so B-967 and B-947 apply, and goes
+     through the story transport, as every story POST does: B-922's writer lease of the frame
+     (the frame's account's, whatever the reading profile's; a POST in flight gives `busy`) and a
+     reservation of one script POST in the frame's budget (`failure: "budget"` past the 80th);
+     B-920's stop check right before the POST and its 500 ms sentinel while it runs (a stop
+     raises B-033's cancel); and B-907's durable `posting` line
+     `agent-run{runId, nonceTag, account}` before the POST, `account` being the run user as the
+     run journal keeps it (a line that cannot be written gives `failure: "io"`, exit 2,
+     `ran: "no"`, no POST), with the outcome `{t0, t1}` journaled after it; no values. B-918's
+     CHECK reconciles each such run by its account, window and tag.
   5. Without a frame on the key and without `writes=story-only` nothing changes; OD-47's
      transition stays where no frame is active.
 - **Acceptance criteria:**
   1. Fake runtime, a frame open, from a second profile and another account of the same instance:
      `run --write` exits 3 `frame` with zero requests; a read with any flag of item 3 exits 3; a
-     plain read that uses only listed APIs runs, and its `agent-run` line is in the journal.
+     plain read that uses only listed APIs runs, its `posting` line (with its account) precedes
+     the POST in the journal, and it counts one script POST of the frame's budget.
   2. A `writes=story-only` profile with no frame: `run --write` exits 3 `policy`; a read runs.
-  3. An expired, unclosed frame refuses a plain read; a closed frame or another instance key
-     leaves the request logs of the existing CLI tests unchanged.
-- **Tests to add:** CLI cases per flag × frame state × profile; the R-01 rows.
+  3. An expired, unclosed frame refuses a plain read; so do a `stopped` frame (exit 3 `stopped`)
+     and a `paused` one, with zero requests; a closed frame or another instance key leaves the
+     request logs of the existing CLI tests unchanged.
+  4. The transport's failures: a framed read whose `posting` append fails exits 2 `io` with zero
+     POSTs; one past the 80th script POST is refused `budget` before any request; one while the
+     frame's apply holds the lease is `busy` with zero requests; a stop during a hanging framed
+     read sends one cancel within 3 s and no further POST (B-920's fake clock).
+- **Tests to add:** CLI cases per flag × frame state × profile; the transport's failure cases; the
+  R-01 rows.
 
 ### B-949 — `kinds.v1`: one versioned table of kinds with JS-IN-DATA's rows and a pure `kindOf` (KINDS-V1)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-019, B-946 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` on the lists until B-140: PDI-11, PDI-13b, PDI-16)
 - **Sources:** OD-51 (I4-Q1: the v1 kinds in one wording, a versioned data file the tests load,
-  no forms or lists in `config`, only the frame application's own tables; I4-U10: JS-IN-DATA),
-  OD-52 (I4-Q5: the table and JS-IN-DATA stay in the change set's validator, the analyzer's
+  no forms or lists in `config`, only the frame application's own tables; I4-U10: JS-IN-DATA,
+  "without script" a property of the record: no field of the nine types holds a value other than
+  its default and the run flags are off; I4-Q2's reason: tables with `update_synch` capture data
+  too), OD-52 (I4-Q5: the table and JS-IN-DATA stay in the change set's validator, the analyzer's
   classifier leaves the core; I4-Q6: no cadence per kind), OD-53 (I4-U3), OD-54 (I4-U12), OD-57
-  (I4-Q24), OD-42 (D7, D10 as amended), OD-35 (C11); I4-PLAT-04, I4-PLAT-11, I3-QA-17; checked
-  against OD-51…OD-60; checked against OD-51…OD-60
+  (I4-Q24), OD-42 (D7, D10 as amended), OD-35 (C11), OD-43 (D5: `notCapturable` with its reason);
+  I4-PLAT-04, I4-PLAT-11, I3-QA-17; the iteration-4 batch's independent review (an untouched
+  script field or `run_scripts` on an updated record; tracked data tables); checked against
+  OD-51…OD-60
 - **Files:** new `src/story/data/kinds.v1.json` (a source and `verified` per row), new
   `src/story/kinds.ts` (a leaf: no CLI, analyzer or runner import), new `test/story/kinds.test.js`,
   `test/pack-files.txt`. Was B-949 (ANALYZER, `src/analyzer/data/kinds.json`); its
@@ -12197,9 +12339,11 @@ IDs from B-901.
 - **What to do:**
   1. One sourced row per kind with its tables, `stage` and reversibility (R1–R3, OD-42): `data`
      (`v1`; tables whose `sys_db_object.sys_scope` is the frame's application, not `sys_metadata`
-     children; R1, R2); `config` (`v1`; `sys_choice`, `sys_documentation`, `sys_ui_policy` and
-     `sys_ui_policy_action` without script, the application's own non-security `sys_properties`
-     under its prefix; R2 until PDI-13b); at `s2`, `schema:add-field` (an additive
+     children, with `update_synch` or without: whether a row captures is B-971's rule over the
+     table's live attributes, never the kind; R1, R2); `config` (`v1`; `sys_choice`,
+     `sys_documentation`, `sys_ui_policy` and `sys_ui_policy_action` without script, the
+     application's own non-security `sys_properties` under its prefix; R2 until PDI-13b); at
+     `s2`, `schema:add-field` (an additive
      `sys_dictionary` column on the application's own table), `logic` without script (`sys_script`
      with `advanced` false, data policies, notifications created inactive) and `tests` (ATF
      definitions: `sys_atf_test`, `sys_atf_step`, `sys_atf_test_suite` and its test rows); `code`
@@ -12215,12 +12359,18 @@ IDs from B-901.
      `sys_script.advanced` and `sys_ui_policy.run_scripts`, and `javascript:` (any case, after
      leading spaces) in any value or encoded-query term.
   3. `kindOf(op)` (table; the record's application and the table it is about; the frame's
-     application; each set field's `internal_type`, value and default; the types' source) gives
-     the table's kind, raised to `code` by a non-default script-type value, a run flag on or
-     `javascript:`; `baseline` for a record outside the frame application's own tables (an
-     insert's application is the session's); `unknown` for an unlisted table or type, and for
-     `source: "knowledge"` in a frame (types come from the preview's live read, B-911).
-     `kindsOf(changeset)` gives kinds × tables for B-908 and B-909; `enabled` and gates are B-938's.
+     application; the types' source) classifies the complete record the operation leaves or
+     removes, never the set fields alone: an insert's values over the live defaults, an update's
+     values over the live record (B-911 reads every script-type field's state, default or not,
+     and the run flags of each target), a remove's live record. It gives the table's kind, raised
+     to `code` when any script-type field of that record, set or untouched, is not at its default,
+     a run flag is on, or a value holds `javascript:`; `baseline` for a record outside the frame
+     application's own tables (an insert's application is the session's); `unknown` for an
+     unlisted table or type, for an update or remove on a table with script-type fields or run
+     flags when the live states of its target are not given (outside a frame B-910 has none), and
+     for `source: "knowledge"` in a frame (types come from the preview's live read, B-911).
+     `kindsOf(changeset)` gives kinds × tables for B-908 and B-909; `enabled` and gates are
+     B-938's.
   4. A completeness test: every table of `glide-api.json`'s `tables`, `update-capture.json`,
      `hot-tables.json` and the never list maps to exactly one kind, `never` or `unknown`, sourced.
 - **Acceptance criteria:**
@@ -12231,7 +12381,11 @@ IDs from B-901.
   2. `" JavaScript:gs.getUser()"` in a `data` insert, or `javascript:` in a query term, gives
      `code`; a script field at its template default stays `config` (PF-40); an unknown type, or
      `source: "knowledge"` in a frame, gives `unknown`; another application's record is `baseline`.
-  3. The completeness test fails on a planted unmapped or doubly mapped table and an unsourced row.
+  3. The untouched-script-field regression: an update that sets only `short_description` on a
+     live `sys_ui_policy` whose `script_true` is not at its default, or whose `run_scripts` is
+     true, is `code`; the same update on a policy with default script fields and `run_scripts`
+     false stays `config`; such an update without the live states of its target is `unknown`.
+  4. The completeness test fails on a planted unmapped or doubly mapped table and an unsourced row.
 - **Tests to add:** `test/story/kinds.test.js` (classifier cases, the completeness test).
 - **Open points:** which tables are `config`, `logic` and `security-config`, and which properties
   count as security (PLAT's lists: this item's proposal under security review, `verified: false`
@@ -12427,11 +12581,14 @@ IDs from B-901.
   **Depends on:** B-975, B-902, B-906, B-907, B-914, B-916, B-918, B-919, B-238 (protection: B-238) ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-56 (I4-Q22: GRC's five sections without values; no B-956 in
-  S0 and S1; the digest at Gate B, format reserved), OD-58 (I4-Q31: name and fingerprint, no
+  S0 and S1; the digest at Gate B, format reserved; its reason: the chain detects edits, not a
+  truncation, without an anchor off the laptop), OD-58 (I4-Q31: name and fingerprint, no
   times), OD-52 (I4-Q7: from the journal, `--out` only into `.ai4snow/`, `--rollback`, B-927 a
-  section; I4-F2: the single-user line), OD-53 (I4-U9), OD-54 (I4-Q17), OD-55 (I4-Q20), OD-44
-  (D13 as amended), OD-42 (D10); I3-GRC-03, I3-QA-04, I3-QA-10, I3-PLAT-06; checked against
-  OD-51…OD-60; checked against OD-51…OD-60
+  section; I4-F2: the single-user line), OD-53 (I4-U9), OD-54 (I4-Q17), OD-55 (I4-Q20; I4-Q18:
+  `next` and `await` in every output), OD-44 (D13 as amended), OD-42 (D10), R-01 (the documented
+  Markdown exceptions); I3-GRC-03, I3-QA-04, I3-QA-10, I3-PLAT-06; the iteration-4 batch's
+  independent review (the Markdown form's `next`; an offline truncation claim); checked against
+  OD-51…OD-60
 - **Files:** new `src/story/report.ts`, `src/story/backout.ts` (section 5, B-927's plan),
   `schemas/story-report.v1.json`, `test/story/report.test.js` (with its own canary),
   `test/story/backout.test.js`; the `story report` port (B-919). Its sink row joins B-241's
@@ -12452,7 +12609,11 @@ IDs from B-901.
      `story approve --ac`; (4) deviations: refusals, stops, void cards, failures, unknown outcomes
      and how each was settled (`history resolve`, `--decide … --as`), budget and expiry pauses,
      the account rule that applied (own: `mine`/`not-mine`; agent: `breached`), reconciliation
-     counts, the chain's state; (5) back-out (B-927's LIFO plan): per applied run, newest first,
+     counts, the chain's state (`intact`, or `broken at seq n`) and its anchoring as the journal
+     records it: the last CHECK's anchor (`anchored to seq n`) and `anchoring: unknown` for every
+     line after it, since a removed suffix of whole lines leaves an intact prefix that no offline
+     read detects (B-907); the report never claims the journal is complete; (5) back-out (B-927's
+     LIFO plan): per applied run, newest first,
      `historyId` (linked on the profile's host), the rollback context and its horizon (`open` or
      `expired`), previous `sys_update_version` ids, inserted `sys_id`s, what cannot be reverted,
      "changed later: not restored" where a later step touched the record, the person's
@@ -12461,8 +12622,10 @@ IDs from B-901.
   2. No values on any class and no times: no `at`, approval time, latency or duration (OD-58).
      The schema reserves a nullable `digest` for Gate B (B-956); no `--digest`, `--pack` or
      `--values` in v1. `--rollback` prints section 5 alone and runs nothing (the person rolls back
-     in the UI by `historyId`). JSON by default; `--md` is a documented exception like `kb`'s
-     Markdown views (R-01).
+     in the UI by `historyId`). JSON by default, B-919's envelope with `next` and `await`; `--md`
+     is the documented exception (R-01, like `kb`'s Markdown views): Markdown on stdout ending
+     with B-919's `## Next` section, which holds the same `next` and `await` as the JSON form;
+     with `--out` the Markdown goes to the file and stdout is the JSON envelope.
   3. The labels, as B-975 holds them: the report label with OD-44's ITGC wording, GRC's
      signature label, the self-verification label on section 3, and on a single-user PDI
      "Approver and operator are the same person: segregation of duties does not apply to this story".
@@ -12471,7 +12634,9 @@ IDs from B-901.
 - **Acceptance criteria:**
   1. A B-904 fixture story (S0's three cards, S1's config) renders the five sections from the
      journal and frame records only (a file-access spy; no request); its chain head equals
-     `story verify`'s; a truncated journal shows the chain broken at its line.
+     `story verify`'s; a journal with a line cut or edited in the middle shows the chain broken
+     at its line; one with its last whole lines removed shows `intact`, `anchoring: unknown`
+     after the last CHECK's line, and no claim that the journal is complete.
   2. A canary planted in an instance response appears in neither form, nor does an ISO-8601 time
      or epoch number; the approver's name and fingerprint do.
   3. On a three-phase fixture section 5 lists phase 3's runs first, marks a record a later phase
@@ -12479,7 +12644,11 @@ IDs from B-901.
   4. A criterion without evidence keeps the story `unverified`, naming it; `--digest`, and `--out`
      outside `.ai4snow/`, onto an existing target or through a link, exit 64; the labels'
      snapshot equals B-975's.
-- **Tests to add:** `test/story/report.test.js` (with the canary), `test/story/backout.test.js`.
+  5. Both formats carry the same `next` and `await`: the JSON form validates against its schema,
+     and the `--md` form's `## Next` section parses to the same values; with `--out`, stdout is a
+     validating envelope.
+- **Tests to add:** `test/story/report.test.js` (with the canary; both formats; the whole-line
+  suffix truncation), `test/story/backout.test.js`.
 
 ### B-956 — EVIDENCE-PACK v0: the report, the chain's final digest and the audit, for a ticket
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
@@ -12539,10 +12708,11 @@ IDs from B-901.
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-902, B-908, B-917, B-920, B-229, B-967, B-966 · **Effort:** S ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-44 (Q6), OD-41 (D9), OD-31, OD-49; OD-52 (I4-Q6: "the next write per step" is
-  moot), OD-53 (I4-U20: it cites B-967; I4-Q11), OD-54 (I4-Q14), OD-56 (I4-Q21: advice
-  only, the frame's path does not wait for B-327; I4-U19: `stale=identity`); I3-PLAT-12; checked
-  against OD-51…OD-60; checked against OD-51…OD-60
+- **Sources:** OD-44 (Q6), OD-41 (D2: the frame checked by `before()`; D9), OD-31, OD-49; OD-52
+  (I4-Q6: "the next write per step" is moot), OD-53 (I4-U20: it cites B-967; I4-Q11), OD-54
+  (I4-Q14), OD-56 (I4-Q21: advice only, the frame's path does not wait for B-327; I4-U19:
+  `stale=identity`); I3-PLAT-12; the iteration-4 batch's independent review (a changed policy
+  reached APPLY before the pause); checked against OD-51…OD-60
 - **Files:** new `src/story/suspend.ts`, `test/story/suspend.test.js`; a clone and an upgrade
   scenario on B-904's fake runtime
 - **Context to read:** OD-44 (Q6), OD-41 (D9) and OD-56 (I4-Q21, I4-U19) in DECISIONS.md; B-917's
@@ -12550,9 +12720,12 @@ IDs from B-901.
 - **What to do:**
   1. On every story POST (B-917 carries the frame's values, so nothing runs) and on every agent
      run's meta marker during a frame (B-948; those reads pass only under B-967),
-     compare `instance_id`, host, build tag and the policy's hash with the frame's; a change calls
+     compare `instance_id`, host, build tag and the policy's hash with the frame's (the policy's
+     against the hash the person signed last, B-917's (e)); a change calls
      `pauseFrame("identity" | "build" | "policy")`, journaled; an identity change also marks the
-     knowledge `stale=identity`; the class is never changed automatically.
+     knowledge `stale=identity`; the class is never changed automatically. A changed policy is
+     refused inside `before()` before line 1 (B-917, `policy`/`changed`), so the pause follows a
+     POST that wrote nothing, never an APPLY that ran.
   2. Production `true` is B-969's (`revoked`); vanished frame objects are B-917's.
   3. Knowledge in a frame is advice only: a contradiction mark (B-327's, once it exists) or a
      `stale=written` mark (B-320) on a frame table blocks nothing and passes nothing; `story
@@ -12561,9 +12734,10 @@ IDs from B-901.
      signed); the agent cannot resume.
 - **Acceptance criteria:** on B-904 a changed `instance_id` mid-phase pauses with zero writes and
   marks `stale=identity`; a new build tag pauses; an `ai4snow.policy` changed between two POSTs
-  pauses; an agent read whose marker shows another `instance_id` pauses the frame before the next
-  story POST; a contradiction on a frame table changes no refusal and shows in `story status`; the
-  class never changes.
+  (the key and `writes=story-only` kept) makes the next POST, an apply of a signed card included,
+  exit 3 `policy`/`changed` before line 1 with zero writes, and pauses; an agent read whose marker
+  shows another `instance_id` pauses the frame before the next story POST; a contradiction on a
+  frame table changes no refusal and shows in `story status`; the class never changes.
 - **Tests to add:** `test/story/suspend.test.js` with a fake clone, an upgrade and a policy edit.
 
 ### B-959 — One table of class × protection × sink, with an exhaustive test, in place of three re-specs (DATA-POLICY-TABLE)
@@ -12840,19 +13014,24 @@ IDs from B-901.
 - **Sources:** story epic; OD-54 (I4-U8: capture rows by the names' pattern, with a trailer and a
   nonce, a history row for every POST and one outside the frame, an account lock, a cancel's effect,
   the history's expiry, a rollback; I4-U11: B-904 writes the companions), OD-52 (I4-Q8: the sweep
-  by `sys_updated_*`), OD-55 (I4-U17), OD-42 (D10); I4-SCR-07, I4-DEV-04, I4-OPS-09; checked
-  against OD-51…OD-60; checked against OD-51…OD-60
+  by `sys_updated_*`), OD-55 (I4-U17), OD-42 (D10), OD-51 (I4-Q2's reason: tables with
+  `update_synch` or below `sys_metadata` capture data too), OD-43 (D5: `notCapturable` with its
+  reason, `update_synch` false); I4-SCR-07, I4-DEV-04, I4-OPS-09; the iteration-4 batch's
+  independent review (data tables assumed untracked); checked against OD-51…OD-60
 - **Files:** `eval/fake-glide/db.mjs` (`sys_update_xml`, `sys_update_version`,
   `sys_script_execution_history`, rollback contexts), `glide.mjs`, `runtime.mjs` (`runOutOfBand`,
   `cancel`, `lockAccount`, `rollback`), `seed.json`, `README.md`; `test/fake-glide.test.js`
 - **Context to read:** OD-54 (I4-U8, I4-U11), OD-52 (I4-Q8); B-971; B-904.
 - **What to do:**
-  1. Capture: a write to a tracked table (`update-capture.json`), a UI edit included, upserts one
-     `sys_update_xml` row per update name and set, in the user's current set of the record's
-     application (an insert's is the session's): B-971's name, `type`, `action`,
-     `application`, `update_set`, `sys_updated_by`, `sys_updated_on` and a `payload` nobody may
-     read; a second change in that set updates the row; the map's companions are written too; data
-     tables capture nothing. Each captured change adds a `sys_update_version` row.
+  1. Capture: a write to a tracked table, a UI edit included, upserts one `sys_update_xml` row per
+     update name and set, in the user's current set of the record's application (an insert's is
+     the session's): B-971's name, `type`, `action`, `application`, `update_set`,
+     `sys_updated_by`, `sys_updated_on` and a `payload` nobody may read; a second change in that
+     set updates the row; the map's companions are written too. A table is tracked by its
+     descriptor's attributes (seeded from `update-capture.json`), as B-971's rule reads them (a
+     `sys_metadata` child, or `update_synch` on the collection), never by its kind: the seed holds
+     a tracked data table (`x_acme_story_tracked`, `update_synch`) beside the untracked
+     `x_acme_story_item`. Each captured change adds a `sys_update_version` row.
   2. Execution history: every POST adds a row (`script` with its trailer, `result`, `started`,
      `finished`, `executed_by`, `rollback_context`); `runOutOfBand(script)` runs one by the same
      account without the CLI's trailer; rows past the retention (7 days, provisional) are gone.
@@ -12864,7 +13043,8 @@ IDs from B-901.
 - **Acceptance criteria:**
   1. Three `sys_choice` inserts for one field, the user's set `story-1`, give one coalesced row there,
      updated in place, and a version per change; a `sys_dictionary` insert writes its documentation
-     companion; `x_acme_story_item` captures nothing; a UI edit captures like a script.
+     companion; `x_acme_story_item` captures nothing, while a row of `x_acme_story_tracked`
+     (`update_synch`) captures as `<table>_<sys_id>`; a UI edit captures like a script.
   2. Every POST leaves a history row with its trailer and `runOutOfBand` one without; a row is gone
      once the clock passes the retention.
   3. A cancel keeps the earlier writes and marks the row; a locked account fails sign-in;
@@ -12876,13 +13056,17 @@ IDs from B-901.
   **Depends on:** B-903, B-151 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** story epic; OD-51 (I4-Q3: `void`, `unverified`, `expired`, `closed`; the sitting),
-  OD-52 (I4-Q9: ENG's invariant, every step verified before the next apply; the expired frame;
-  I4-Q7: verify before the next preview, `--decide … --as`, a read-only `story status`), OD-53
-  (I4-C), OD-55 (I4-Q18: `await` in `story status` and every output; I4-Q19), OD-54 (I4-Q14,
-  I4-Q17), OD-41 (D9, as amended); I3-U11; I4-ENG-07, I4-AGT-05; checked against OD-51…OD-60
+  OD-52 (I4-Q9: ENG's invariant, every step verified before the next apply; the expired frame, the
+  CLI's reconciliation read allowed until the close; I4-Q7: verify before the next preview,
+  `--decide … --as`, a read-only `story status`; I4-F2: stop by anyone, resume only by the
+  person), OD-53 (I4-C), OD-55 (I4-Q18: `await` in `story status` and every output; I4-Q19),
+  OD-54 (I4-Q14, I4-Q17), OD-41 (D9, as amended: after a failed write the story stops and
+  `history resolve` reads the evidence); I3-U11; I4-ENG-07, I4-AGT-05; the iteration-4 batch's
+  independent review (a resolved partial apply went straight to a preview; one state/request
+  matrix); checked against OD-51…OD-60
 - **Files:** new `src/story/machine.ts` (`fold`, `decideStep`, `nextAndAwait`), `docs/story/state.md`,
   `test/story/machine.test.js`, `schemas/story-status.v1.json` (the spine's v0, bumped)
-- **Context to read:** B-975; OD-52 (I4-Q7, I4-Q9), OD-55 (I4-Q18); B-914, B-970.
+- **Context to read:** B-975; OD-52 (I4-Q7, I4-Q9), OD-55 (I4-Q18); B-914, B-970, B-921.
 - **What to do:**
   1. States (B-975): the frame `active`, `paused(reason)`, `stopped(by)`, `expired`,
      `breached`, `revoked`, `closed`; the step (one card) `drafted → previewed → approved → intent →
@@ -12892,27 +13076,47 @@ IDs from B-901.
      approvals, steps awaiting a CHECK, the handles for B-908's horizon, the written tables.
   3. `decideStep(state, request, now)`: no apply without an active frame and an unexpired, unspent
      approval of that card; no preview or apply while an applied step is neither verified nor
-     decided (ENG's invariant); none while a step is `unknown`; a dependent card is signable only
-     after its predecessor is verified; a sitting's first refusal, failure or unknown voids its other
-     signed cards, and `precondition: plan` or an expired approval voids its own; after expiry only
-     the CHECK and the close, a new revision only with every phase reconciled; a stop from any
-     state; a resume only as the person's signed event, never over an `unknown`.
-  4. `nextAndAwait(state)` → `{next, await: {who, command, why, until}}`, carried by every story
+     decided (ENG's invariant), a step `history resolve` settled `ran: "yes"` included: it is
+     `applied` with the resolved ledger, so it needs its CHECK (`story verify`, which reconciles
+     that ledger's capture and history), and a ledger that lacks some of the card's operations
+     leaves it `unverified` until the person's signed `--decide`, before any preview of the
+     remainder; none while a step is `unknown`; a dependent card is signable only after its
+     predecessor is verified; a sitting's first refusal, failure or unknown voids its other signed
+     cards, and `precondition: plan` or an expired approval voids its own; a new revision only
+     with every phase reconciled; a stop from any state; a resume only as the person's signed
+     event, never over an `unknown`.
+  4. The frame-state × request matrix, the one table that B-915, B-918, B-920 and B-948 apply:
+     `active` passes every request on to its other checks; `paused` and `stopped` refuse the
+     agent's preview and apply and its framed reads (B-948) with zero requests, and allow the
+     CLI's reconciliation reads (`story verify`'s CHECK and its re-read, `history resolve`), the
+     person's `story frame resume` (its reference read, then the signature; never over an
+     `unknown`) and `close` (its last sweep); `expired`, `revoked` and `breached` allow the same
+     reconciliation reads and the close but never a resume (for `breached`, B-920's open point);
+     `closed` allows only a new revision's opening read (B-915). What the matrix allows still
+     meets its other checks (`before()`, the lease).
+  5. `nextAndAwait(state)` → `{next, await: {who, command, why, until}}`, carried by every story
      output (B-919): the person's `story approve` after a preview; the agent's `story apply` until
-     the approval expires; `story verify` after an apply; `history resolve <runId>` after an unknown;
-     the person's `--decide` or `--ac` for a `not-found`, an unverified step, an unexplained row or a
-     `ui` criterion; `story frame <id> resume` for a pause; `who: "none"` when nothing waits.
-  5. `story status [<id>]`: offline, values-free, ≤ 2 KB: the state and why, the budget left and
+     the approval expires; `story verify` after an apply and after a `history resolve` that
+     settled `ran: "yes"`; `history resolve <runId>` after an unknown; the person's `--decide` or
+     `--ac` for a `not-found`, an unverified step (a partly applied one included), an unexplained
+     row or a `ui` criterion; `story frame <id> resume` for a pause; `who: "none"` when nothing
+     waits.
+  6. `story status [<id>]`: offline, values-free, ≤ 2 KB: the state and why, the budget left and
      the sign-ins, the cards, what needs repair, `next`, `await`. While a story is active,
      `history purge` on its instance is refused (I3-U11).
 - **Acceptance criteria:**
-  1. An exhaustive table over (frame state, step state, request) defines every result; an apply
-     outside `approved` with a matching card is refused with a typed reason.
+  1. An exhaustive table over (frame state, step state, request) defines every result, item 4's
+     matrix included; an apply outside `approved` with a matching card is refused with a typed
+     reason.
   2. A property test (200 seeds × 25 events) never reaches `posting` without a signed frame, an
-     unspent approval and every earlier step verified or decided; nothing posts after `stopped`
-     until a signed resume; a refusal in a sitting voids its other signed cards.
+     unspent approval and every earlier step verified or decided; after `stopped` nothing posts
+     until a signed resume except the matrix's exceptions (the CLI's reconciliation reads, the
+     person's resume and close); a refusal in a sitting voids its other signed cards.
   3. Every `await` names a real command and the right `who`; the status validates, stays under 2 KB
      with 10 steps, names `history resolve <runId>` for an `unknown`; `history purge` exits 3.
+  4. After `history resolve` settles a partial apply (ops 1…k of n), a preview is refused with
+     zero requests until `story verify` has run, and, for k < n, until the person's signed
+     decision; `await` names each in turn.
 - **Tests to add:** `test/story/machine.test.js` (the table, the property, `nextAndAwait`, status).
 - **Open points:** whether a stop between two applies of a sitting voids the remaining signed cards
   (proposed: yes, as a refusal does).
@@ -12925,8 +13129,11 @@ IDs from B-901.
   anchor off the laptop; I4-Q23: `HMAC(story.key)` per story, the key never sent; I4-U19: one
   instance key, which answers b2), OD-55 (I4-U6: `intent` and `posting` are the write-ahead lines,
   a failed line gives `failure: "io"`, exit 2; I4-U7: appends under B-022, M3 and L1 killed first
-  by B-151; the stop a journal event), OD-53 (I4-C), OD-52 (I4-F2), OD-44 (D13, as amended);
-  I4-ENG-06, I4-ENG-11, I4-KNW-07; checked against OD-51…OD-60
+  by B-151; the stop a journal event), OD-53 (I4-C; I4-U20: every POST's window reconciled),
+  OD-52 (I4-F2), OD-44 (D13, as amended); I4-ENG-06, I4-ENG-11, I4-KNW-07; the iteration-4
+  batch's independent review (framed agent reads had no line before their POST; a removed suffix
+  of whole lines leaves a valid chain, which OD-56 I4-Q22's reason already says); checked against
+  OD-51…OD-60
 - **Files:** new `src/story/journal.ts`, `schemas/story-line.v1.json`, `test/story/journal.test.js`,
   `test/fixtures/story/journal-v1.jsonl`; `src/policy.ts` (the registry line), SECURITY.md
 - **Context to read:** B-975 (the event families); OD-56 (I4-Q22, I4-Q23, I4-U19), OD-55
@@ -12941,25 +13148,33 @@ IDs from B-901.
      budget, report, a key-replaced note); no line holds a value on any class: ids, counts,
      lengths, field names and keyed hashes only.
   3. A durable line precedes every story POST (`intent` and `posting` for an apply, `posting` for a
-     read), with the POST's `nonceTag` (B-020) and `jhBefore`; a line that cannot be written gives
-     `failure: "io"`, exit 2, `ran: "no"` and no POST.
+     read, B-948's framed agent reads included, with the run's account), with the POST's
+     `nonceTag` (B-020) and `jhBefore`; a line that cannot be written gives `failure: "io"`,
+     exit 2, `ran: "no"` and no POST.
   4. `valueHash(field, value)`: HMAC-SHA-256 of the canonical value under B-025's `story.key`; no
      POST carries the key; deleting it leaves the chain verifiable and the value hashes not.
   5. `head()` is the trailer's `jh=` (the head before the POST's write-ahead line, B-917), beside
      `kfp=`. `verifyChain()` names a forged, missing, reordered or stale line by `seq`;
      `anchor(rows)` maps B-918's history rows to `matched`, `missing` (`expired` past
      `historyExpires`), `outOfBand`, `forged` and `headUnanchored` (the instance's newest `jh=` is
-     no line of the chain, or lines other than later ones follow it).
+     no line of the chain, or lines other than later ones follow it). A removed suffix of whole
+     lines leaves a valid prefix that `verifyChain` cannot see; `anchor()` sees it only where the
+     suffix held a POST's line (that POST's row is then `outOfBand`, or its `jh=` names no line,
+     `headUnanchored`), and lines after the last POST stay invisible without an anchor off the
+     laptop (OD-56 I4-Q22), so an offline reader reports anchoring as unknown (B-955).
   6. The story folder joins the store registry (`forget` covers it), outside `.ai4snow/`; the reader
      fixture is committed now, and every later version reads it.
 - **Acceptance criteria:**
   1. Fault injection at every append point leaves a valid chain or one repaired torn line; two
      processes appending leave no interleaved line.
   2. An edited, deleted or inserted line is named by `seq`; a re-chained journal is `headUnanchored`
-     against its earlier POSTs' rows; a row whose `jh=` no line holds is `forged`.
+     against its earlier POSTs' rows; a row whose `jh=` no line holds is `forged`; a journal with
+     its last whole lines removed passes `verifyChain`, and `anchor()` flags it only when a
+     removed line was a POST's (its row `outOfBand`).
   3. A canary never reaches the journal; a table of short values matches no value hash without the
      key; deleting `story.key` keeps `verifyChain` green.
-  4. A failed `intent` or `posting` append exits 2, `ran: "no"`, zero POSTs; the fixture reads.
+  4. A failed `intent` or `posting` append, a framed agent read's included, exits 2, `ran: "no"`,
+     zero POSTs; the fixture reads.
 - **Tests to add:** `test/story/journal.test.js` (chain, repair, epoch, the race, write-ahead,
   `anchor`, keyed hashes, the canary), the fixture.
 
@@ -13028,7 +13243,8 @@ IDs from B-901.
   rule, the refused fields and values; I4-Q5: the kinds table and JS-IN-DATA stay in this validator;
   I4-Q6: literal change sets), OD-51 (I4-U10: JS-IN-DATA; I4-Q3: one kind, ≤ 10 operations,
   `input: card-too-large`), OD-53 (I4-U3), OD-55 (I4-Q19: ids and refusals on tier 1's list), OD-42
-  (D3, as amended); I4-SCR-10; checked against OD-51…OD-60
+  (D3, as amended); I4-SCR-10; the iteration-4 batch's independent review (decimals against the
+  integers-only canonicalizer); checked against OD-51…OD-60
 - **Files:** new `src/story/changeset.ts`, `schemas/changeset.v1.json`,
   `test/story/changeset.test.js`
 - **Context to read:** B-975; OD-51 (I4-U10), OD-52 (I4-Q10), OD-53 (I4-U3); B-949 (`kinds.v1`,
@@ -13036,8 +13252,12 @@ IDs from B-901.
 - **What to do:**
   1. `changeset.v1`: `{changeset: 1, story, phase, kind, ops[]}`; `insert` with a `ref` unique in
      the story; `update` and `remove` by `sysId`, or `{ref}` to an insert of this story; canonical
-     stored values (`true`/`false`, base-10 integers, decimals as numbers, UTC date-times, choice
-     values not labels, a reference as a `sys_id` or `{ref}`). No `ensure`, natural key or computed
+     stored values (`true`/`false`, integers within ±(2^53 − 1) as JSON numbers, a decimal or a
+     larger integer as its canonical decimal string: an optional `-`, no leading zeros, no
+     exponent or `+`, no trailing zeros after the point, `-0` written `0`; UTC date-times, choice
+     values not labels, a reference as a `sys_id` or `{ref}`). A JSON number with a fraction or an
+     exponent, or past ±(2^53 − 1), is refused (`input`), with a hint to quote it, as B-902's
+     canonicalizer (B-913) admits safe integers only. No `ensure`, natural key or computed
      value; `file` is reserved and refused. The criteria live in the plan the frame binds (B-908).
   2. An insert's id: the first 32 hex of `H("ai4snow/insert-id/v1", storyUid, table, ref)`, with the
      frame's `storyUid` (B-908, the same in every revision); no instance, no frame. The id is a
@@ -13049,15 +13269,18 @@ IDs from B-901.
      op `code` (JS-IN-DATA).
   4. B-949's `kindsOf(changeset)` gives the kinds × tables: an `unknown` table, a kind not at stage
      `v1` (B-938 adds the switches) or a pair outside the frame is refused; JS-IN-DATA's script-type
-     part runs on the preview's live types (B-911 calls `kindOf`), never on the knowledge alone.
+     part runs on the preview's live types (B-911 calls `kindOf`), never on the knowledge alone, and
+     with those types B-911 refuses a numeric field whose value is not in item 1's canonical form.
   5. The canonical form and hash (B-902's canon and `H`) that B-912's card hash covers, with
      known-answer vectors.
 - **Acceptance criteria:**
   1. Key order and whitespace leave the hash unchanged, a changed byte changes it; `H` matches fixed
-     vectors on every OS, differs per `storyUid` and ignores the instance and the revision.
+     vectors on every OS, differs per `storyUid` and ignores the instance and the revision; the
+     vectors include fractional values as canonical strings (`"0.5"`, `"12.5"`, `"-0.25"`) and an
+     integer past 2^53 as a string, and hash the same through B-913's `canon`.
   2. An `ensure`, a `file` op, a never-list table, `sys_scope`, a password field, a mask marker,
-     `javascript:` in a value, a cycle, two kinds, 11 ops and a table outside the frame are each
-     refused with their reason.
+     `javascript:` in a value, a cycle, two kinds, 11 ops, a table outside the frame and a JSON
+     number `12.5` or `1e3` are each refused with their reason.
   3. S0's and S1's change sets pass, with the ids the vectors give.
 - **Tests to add:** `test/story/changeset.test.js` (canonical form, validator, `H`, vectors).
 - **Open points:** if PDI-8/W1 shows `setNewGuidValue` fails from global, ids come from the
@@ -13109,15 +13332,17 @@ IDs from B-901.
   **Depends on:** B-909, B-904, B-906, B-907, B-908, B-279, B-132, B-971, B-968, B-967, B-038 (protection: B-038) ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the census tables and the capture names are `provisional` until PDI-13)
-- **Sources:** story epic; OD-51 (I4-Q2: `table-access` before line 1; I4-U10: live types and
-  defaults), OD-52 (I4-Q10: story-ref ids, SEC's rule; I4-Q6: rules, flows, notifications and data
-  policies "not evaluated"; I4-Q7: one POST, verify before the next preview), OD-53 (I4-U20), OD-54
-  (I4-U11, I4-U12), OD-56 (I4-Q21: outside KB_WRITE_REFUSAL; I4-Q23); I4-SCR-01; checked against
-  OD-51…OD-60; checked against OD-51…OD-60
+- **Sources:** story epic; OD-51 (I4-Q2: `table-access` before line 1, and its reason: tables with
+  `update_synch` capture data too; I4-U10: live types and defaults, "without script" a property of
+  the whole record), OD-52 (I4-Q10: story-ref ids, SEC's rule; I4-Q6: rules, flows, notifications
+  and data policies "not evaluated"; I4-Q7: one POST, verify before the next preview), OD-53
+  (I4-U20), OD-54 (I4-U11, I4-U12), OD-56 (I4-Q21: outside KB_WRITE_REFUSAL; I4-Q23), OD-43 (D5:
+  `notCapturable` with its reason); I4-SCR-01; the iteration-4 batch's independent review (the
+  classifier saw only the set fields; data tables assumed untracked); checked against OD-51…OD-60
 - **Files:** new `src/story/engine/preview.js` (ES5), `src/story/resolve.ts`,
   `test/golden/story-preview.js`, `test/story/resolve.test.js`, `schemas/story-preview.v1.json`
 - **Context to read:** B-975; OD-51 (I4-Q2), OD-52 (I4-Q6, I4-Q10), OD-54 (I4-U11, I4-U12);
-  B-909, B-949; the iteration-4 panel's SCR §3.5 C and D, without `ensure`.
+  B-909, B-949, B-971; the iteration-4 panel's SCR §3.5 C and D, without `ensure`.
 - **What to do:**
   1. `story preview <id> --changes <file in .ai4snow/stories/<id>/>`: B-906's `decideStep` (every
      applied step verified; room in the budget, B-922), B-909's validator, then one generated,
@@ -13126,23 +13351,32 @@ IDs from B-901.
   2. Per op, live: a planned insert id is free (`insert`), holds this story's journaled insert
      (`noop` with equal values, else `exists-differs`), or is `precondition: id-collision`; an update
      or remove finds its `sys_id` (else `gone`) with `sys_mod_count`, `sys_scope` and the latest
-     version id, `noop` when the values already match; per field the `internal_type`, the default,
-     the length, the choice by the nearest defining table and the reference's existence.
+     version id, `noop` when the values already match, and every script-type field's state
+     (default or not, decided on the instance; never the value) with the run flags (`advanced`,
+     `run_scripts`), set by the op or not; per field the `internal_type`, the default, the length,
+     the choice by the nearest defining table and the reference's existence; per target table its
+     capture attributes (`update_synch`, a `sys_metadata` ancestor).
   3. B-968's fragment for the data tables (a missing grant is `precondition:
      table-access` before any card); per target table, the active rules, flows, notifications and
      data policies, counted, for the card's "effects not evaluated".
-  4. The CLI runs B-949's `kindOf` on the live types and defaults (JS-IN-DATA), checks an insert's
-     application (the session's) and gives each op its expected capture (B-971,
-     `notCapturable` for data); the manifest goes to B-912's card, values only as the class allows;
-     the `preview` line keeps ids, counts and keyed hashes; the POST counts in the budget.
+  4. The CLI runs B-949's `kindOf` on the complete record each op leaves or removes, with the live
+     types, defaults, script-field states and flags (JS-IN-DATA), checks an insert's application
+     (the session's) and gives each op its expected capture by B-971's rule over the table's live
+     attributes (`notCapturable` only for an untracked table); the manifest goes to B-912's card,
+     values only as the class allows; the `preview` line keeps ids, counts and keyed hashes; the
+     POST counts in the budget.
 - **Acceptance criteria:**
   1. Fake runtime: S0's first card resolves 3 inserts at the ids `H` gives; S1's config card resolves
      with live types and expected names; a repeat after the apply is all `noop`.
   2. A record placed on a planned id gives `id-collision`; a table without Can create gives
      `table-access` and no card; a choice label, an unknown field and a too-long value are refused.
-  3. A live non-default `condition_string` or a `javascript:` default makes the op `code`; a preview
-     while an applied step is unverified is refused with zero requests.
-  4. The golden parses as ES5 and calls no write API; the history keeps it by hash, not its text.
+  3. A live non-default `condition_string` or a `javascript:` default makes the op `code`; so does
+     an update of only `short_description` on a UI policy whose untouched `script_false` is not
+     at its default, or whose `run_scripts` is true; a preview while an applied step is unverified
+     is refused with zero requests.
+  4. An insert into a data table whose live attributes carry `update_synch` expects its
+     `<table>_<sys_id>` capture, and one into an untracked table `notCapturable`.
+  5. The golden parses as ES5 and calls no write API; the history keeps it by hash, not its text.
 - **Tests to add:** the golden and its footprint row; a fake-runtime case per status.
 
 ### B-912 — The card: one kind, at most 10 operations, 40 lines and 2 KB, escaped, with its fixed lines; its hash is what a person signs (CARD)
@@ -13165,7 +13399,7 @@ IDs from B-901.
      attestation when "yes", B-913's NEW KEY banner. One line per record: table, name, short
      `sys_id`, application, fields before → after (values: v1 frames are `synthetic` only),
      `sys_mod_count`, reversibility (R1–R3), the expected capture (the name map's entry, or
-     `notCapturable` for data).
+     `notCapturable` for a table B-971's rule marks untracked).
   2. Fixed lines: `Not shown:` (what the card elides, such as a value over 256 characters, shown
      by hash and length); `effects not evaluated:` the target tables' active business rules,
      flows, notifications and data policies from B-911's live read, by name and count;
@@ -13206,10 +13440,11 @@ IDs from B-901.
 - **Sources:** story epic; OD-41 (D1), OD-45 (D14); OD-52 (I4-Q6 cut 5, I4-Q7: no `rotate`; a lost
   key means `init` again), OD-53 (I4-U9: the pinned path, `maxmem`, NEW KEY, the terminal rule and
   the marker warning, typed objects, no B-123; the `maxmem` test on Node 22, 24 and 26); I3-SEC-01,
-  I3-QA-07, I3-GRC-04, I4-SEC-03, I4-ENG-03, I4-ENG-13, I4-AGT-14; checked against OD-51…OD-60
+  I3-QA-07, I3-GRC-04, I4-SEC-03, I4-ENG-03, I4-ENG-13, I4-AGT-14; the iteration-4 batch's
+  independent review (one numeric canonical form with B-909); checked against OD-51…OD-60
 - **Files:** new `src/approval/key.ts`, `src/approval/tty.ts`, `src/approval/cli.ts` (the verb,
-  one dispatch line and two `CliDeps` members in `src/cli.ts`), `src/canon.ts` (added here unless
-  B-902 has it), `schemas/approval-key.v1.json`, `test/approval/key.test.js`,
+  one dispatch line and two `CliDeps` members in `src/cli.ts`), B-902's `src/story/canon.ts`
+  (used, not added), `schemas/approval-key.v1.json`, `test/approval/key.test.js`,
   `test/approval/scrypt-kat.test.js`, `test/cli/approval-key.test.js`, `src/doctor.ts` (a key
   line), SECURITY.md, `docs/threat-model.md`
 - **Context to read:** OD-53 (I4-U9) and OD-52 (I4-Q6, I4-Q7) in DECISIONS.md; `src/paths.ts`;
@@ -13229,9 +13464,12 @@ IDs from B-901.
      `GITHUB_ACTIONS`; a known harness marker (`CLAUDECODE` first) warns and goes on; a `CliDeps`
      member only tests replace. One unlock per sitting, the passphrase buffer zeroed; three wrong
      passphrases pause every open frame (B-920's path).
-  4. `src/canon.ts` (sorted keys, integers only), `H(type, x)`, and `sign` and `verify` over
-     `"ai4snow/" + type + "/v1\n" + canon(x)` for `frame`, `frame-event`, `approval` and
-     `decision`; a signature never verifies as another type; known-answer vectors for each.
+  4. `canon` (B-902's shared `src/story/canon.ts`, also B-909's: sorted keys; numbers only as
+     integers within ±(2^53 − 1), and any other number, a fraction, an exponent or `-0` included,
+     refused; a decimal travels as B-909's canonical decimal string), `H(type, x)`, and `sign`
+     and `verify` over `"ai4snow/" + type + "/v1\n" + canon(x)` for `frame`, `frame-event`,
+     `approval` and `decision`; a signature never verifies as another type; known-answer vectors
+     for each, a typed object holding fractional values as strings among them.
   5. `show`: the fingerprint, the creation time, and NEW KEY while the key is under 24 h old (also
      on B-912's cards, `story approve` and `story status`); `doctor`: whether a key exists.
   6. The scrypt known-answer test: the stored parameters with `maxmem` derive a pinned vector, and
@@ -13319,13 +13557,15 @@ IDs from B-901.
   **Needs owner / live instance:** no (the access fields are `verified: false` until B-140's PDI-7)
 - **Sources:** story epic; OD-41 (D1, D2), OD-43 (D5), OD-48 (Q13); OD-51 (I4-Q2), OD-52 (I4-Q6,
   I4-Q7: no `extend`, `narrow` or `show`, `--widen` a flag of a new revision; I4-Q8; I4-Q9: the
-  horizon), OD-53 (I4-Q11, I4-U9), OD-54 (I4-Q14, I4-Q15), OD-56 (I4-Q22); I3-SEC-01, I3-DEV-02,
-  I4-PLAT-12; checked against OD-51…OD-60
+  horizon), OD-53 (I4-Q11, I4-Q12: `writes=story-only` on the story PDI's profile and in its
+  policy; I4-U9), OD-54 (I4-Q14, I4-Q15), OD-56 (I4-Q22); I3-SEC-01, I3-DEV-02, I4-PLAT-12; the
+  iteration-4 batch's independent review (a keys-only policy admits a frame; one state/request
+  matrix for resume and the stop); checked against OD-51…OD-60
 - **Files:** the frame verbs in B-919's module (`src/story/cli/frame.ts`), new
   `src/story/frame-open.ts`, `test/golden/story-frame-check.js`, `src/doctor.ts`,
   `schemas/story-frame-command.v1.json`, `test/cli/story-frame.test.js`
-- **Context to read:** OD-41 (D1, D2), OD-43, OD-52 (I4-Q7, I4-Q9) and OD-54 (I4-Q15) in
-  DECISIONS.md; B-908, B-913.
+- **Context to read:** OD-41 (D1, D2), OD-43, OD-52 (I4-Q7, I4-Q9), OD-53 (I4-Q12) and OD-54
+  (I4-Q15) in DECISIONS.md; B-908, B-913; B-906's state/request matrix.
 - **What to do:**
   1. `open` reads the agent's draft (`plan.md`: B-908's fields and the criteria) and posts one
      read-only, attributed golden read: the application and the set by `sys_id` (name, state,
@@ -13335,7 +13575,9 @@ IDs from B-901.
      it refuses Default, a set not in progress or of another application, a vanished object,
      another user, an application not delivered by update sets (a workspace `now.config.json`
      naming the scope included), a `data` table outside the application, a missing access,
-     production not explicitly `false`, and `keys=` without the local key.
+     production not explicitly `false`, `keys=` without the local key, and, on the story PDI, a
+     policy without `writes=story-only` or a profile without `SN_WRITES=story-only` (B-966
+     item 3: `policy`, `reason: story-only`).
   2. It shows the summary (escaped, at most 40 lines, the budget and the horizon included), asks
      the attestation about another write path (a "yes" needs a second confirmation), the typed
      name and the passphrase (B-913), signs the frame, writes `frame.r<rev>.json` write-once with
@@ -13344,11 +13586,17 @@ IDs from B-901.
      every step of the previous one is verified or decided and inside the horizon; a wider one
      (B-908's `compareRevision`) needs `--widen`, else `widen-needed`; the previous becomes
      `closed`; the chain continues; a revision under another key journals `key-replaced`.
-  4. `resume` (signed) prints the pause's reason (B-920), repeats item 1's read, and refuses while
-     a step is `unknown` and when the frame is `revoked`, `breached`, `expired` or `closed`; its
-     `resumed` line is the only way out of `paused` or `stopped` (B-920 keeps the stop state).
+  4. `resume` (signed) follows B-906's state/request matrix: from the journal, before any request,
+     it refuses while a step is `unknown` and when the frame is `revoked`, `breached`, `expired`
+     or `closed`; otherwise it prints the pause's reason (B-920) and repeats item 1's read (the
+     matrix's person-resume exception to the stop's zero-request rule), item 1's refusals
+     included; its signed `resumed` line records the SHA-256 of the policy that read saw (the
+     text stays with the frame's records, outside the journal), which `before()` compares from
+     then on (B-917), and is the only way out of `paused` or `stopped` (B-920 keeps the stop
+     state).
   5. `close` runs B-918's last sweep (one CHECK POST; `notBuilt` until B-918 lands), journals it,
-     then signs `closed`; between expiry and close only the CLI's reconciliation read runs.
+     then signs `closed`; the matrix allows it in every state but `closed`, and between expiry
+     and close only the CLI's reconciliation read runs.
   6. `open` and `resume` refuse past B-908's horizon. On any profile but one's own account on a
      single-user `synthetic` PDI, `open` also needs the policy's `stories=`, so until B-269 lands
      it is refused there (`precondition: policy`, `reason: stories`).
@@ -13359,16 +13607,19 @@ IDs from B-901.
 - **Acceptance criteria:**
   1. Fake runtime: a draft naming a Default, completed or foreign set, a vanished application,
      another account, a source-controlled or store application, a table without cross-scope
-     create access, production missing or `true`, or a policy without the key is refused before
-     any signature, with its kind, and nothing is written.
+     create access, production missing or `true`, a policy without the key, a keys-only policy
+     (no `writes=story-only`) or a profile without `SN_WRITES=story-only` is refused before any
+     signature, with its kind, at `open` and at `resume`, and nothing is written.
   2. Without a controlling terminal, under `CI` or after three wrong passphrases nothing is
      written; with the passphrase `frame.r1.json` and one `opened` line exist and the signature
      verifies; a harness marker only warns.
   3. A second revision before the first is reconciled is refused; a wider one without `--widen`
      is `widen-needed`, with it r2 is signed and r1 `closed`; a `rollbackUntil` 47 h ahead makes
      `open` and `resume` `horizon`.
-  4. `resume` with an unresolved `unknown` or on a `revoked` frame is refused; `close` journals the
-     sweep before `closed`; `doctor` prints no record values (a canary) and warns after a new key.
+  4. `resume` with an unresolved `unknown`, or on a `revoked` or `breached` frame, is refused with
+     zero requests; a resume of a stopped frame runs its one reference read, and its `resumed`
+     line holds the policy hash that read saw; `close` journals the sweep before `closed`;
+     `doctor` prints no record values (a canary) and warns after a new key.
 - **Tests to add:** the CLI cases; the golden reference read and its footprint row (B-132).
 
 ### B-916 — The Glide-safe engine: a deferred apply, a re-read before every write, compare-and-set at ≥ +1, a marker per operation, a stop at the first failure; QA's FX-07, -17, -21, -23 (CHANGE-ENGINE)
@@ -13379,7 +13630,8 @@ IDs from B-901.
 - **Sources:** story epic; OD-54 (I4-U5: re-specified before its first line of code with QA's
   FX-07, -17, -21 and -23, the Glide-safe rules, "detects concurrent edits; not atomic"; I4-U12),
   OD-52 (I4-Q8, I4-Q10, I4-Q6), OD-51 (I4-Q3), OD-53 (I4-C, I4-U20), OD-55 (I4-U6, I4-Q19), OD-56
-  (I4-Q21, I4-Q23); I4-SCR-04, I4-QA-09, I4-ENG-10; checked against OD-51…OD-60
+  (I4-Q21, I4-Q23); I4-SCR-04, I4-QA-09, I4-ENG-10; the iteration-4 batch's independent review
+  (FX-23: verify before the remainder's preview); checked against OD-51…OD-60
 - **Files:** new `src/story/engine/apply.js`, `common.js`, `src/story/engine.ts`,
   `test/golden/story-apply.js`, `test/story/engine.test.js`, `test/story/fixtures/FX-07…FX-23/`,
   `schemas/story-apply.v1.json`, `src/protocol.ts` (the `P` kind `plan`, the `L` marker: hooks only)
@@ -13410,7 +13662,9 @@ IDs from B-901.
      FX-17 (the planned id holds an earlier partial apply's record: `done` only with this story's
      insert and equal values, else `id-collision`); FX-21 (`setAbortAction(true)` on an insert:
      "aborted by a business rule", later ops not run, exit 1); FX-23 (a kill after op k, every k:
-     markers 1…k in the history row, the next preview marks them `noop`, B-921 recovers them).
+     markers 1…k in the history row; B-921 recovers them; a preview is refused until
+     `story verify` has reconciled ops 1…k and, for k < n, the person has signed a decision
+     (B-906); the next preview then marks them `noop`).
 - **Acceptance criteria:**
   1. S0's and S1's cards apply at the ids `H` gives, one history row and rollback context each; a
      second run is all `done`; FX-07, -17, -21 and -23 pass.
@@ -13425,18 +13679,22 @@ IDs from B-901.
 
 ### B-917 — `before()` checks the frame on the instance: account, application, set, the insert's application, the policy's key, production and table access; the trailer's `jh=` and `kfp=` (FRAME-BEFORE)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968 · **Effort:** M ·
+  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968, B-034 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the insert's application is `verified: false` until B-140's PDI-11)
-- **Sources:** story epic; OD-41 (D2, D8, D9), OD-43 (D5), OD-44 (D13); OD-51 (I4-Q2: the access
-  check), OD-53 (I4-Q11: the key), OD-54 (I4-Q14, I4-Q15, I4-U12), OD-56 (I4-Q22: `jh=`, `kfp=`);
-  I3-DEV-02, I3-SEC-03, I3-SEC-05, I4-SEC-03; the batch's independent review (one `nonceTag`);
-  checked against OD-51…OD-60
+- **Sources:** story epic; OD-41 (D2: the frame checked by `before()`; D8; D9: a policy change
+  pauses it), OD-43 (D5), OD-44 (D13); OD-51 (I4-Q2: the access check), OD-53 (I4-Q11: the key;
+  I4-U3: `before()` is the never list's fourth place, B-034), OD-52 (I4-Q5: gate 2), OD-54
+  (I4-Q14, I4-Q15, I4-U12), OD-56 (I4-Q22: `jh=`, `kfp=`); I3-DEV-02, I3-SEC-03, I3-SEC-05,
+  I4-SEC-03; the batch's independent review (one `nonceTag`); the iteration-4 batch's
+  independent review (a changed policy that keeps the key; B-034 missing); checked against
+  OD-51…OD-60
 - **Files:** new `src/story/before.ts` (the frame fragment), `src/protocol.ts` (the `before()`
   hook, `attributionTrailer`'s story fields), `test/golden/wrapper-v2.js`,
   `test/story/before.test.js`
-- **Context to read:** OD-41 (D2, D8, D9), OD-43, OD-54 (I4-Q14, I4-U12) and OD-56 (I4-Q22) in
-  DECISIONS.md; B-279, B-020, B-257 (the trailer); B-265 (the same check outside frames).
+- **Context to read:** OD-41 (D2, D8, D9), OD-43, OD-53 (I4-U3), OD-54 (I4-Q14, I4-U12) and OD-56
+  (I4-Q22) in DECISIONS.md; B-279, B-020, B-257 (the trailer); B-265 (the same check outside
+  frames); B-034 (the never list's literal in the same `before()`).
 - **What to do:**
   1. Every story POST (the opening read, preview, apply, CHECK, `history resolve` of a story run)
      carries the frame's expectations into `before()` as one fragment, checked in this order
@@ -13445,9 +13703,14 @@ IDs from B-901.
      set exist (`frame`; B-920 pauses); (c) the set is the frame's, in progress, not Default
      (`update-set`); (d) a step that inserts needs the session's current application and set to
      be the frame's, and an update or remove needs each target's application to be the frame's
-     (`scope`); (e) B-966's key check (`policy`); (f) B-969 (`production`,
-     `production-unknown`); (g) B-968 for the step's tables and operations
-     (`table-access`); (h) the frame's `instance_id` and build (`identity`, `build`; B-958 pauses).
+     (`scope`); (e) B-966's key check, and the live policy equal to the one the person signed
+     last, the frame's or its latest signed `resumed` line's, compared by the exact text the CLI
+     passes in `A4S.params` beside that signed SHA-256, so no digest runs on the instance
+     (`policy`, `reason: key` or `changed`; B-958 pauses); (f) B-969 (`production`,
+     `production-unknown`); (g) B-968 for the step's tables and operations (`table-access`); (h)
+     the frame's `instance_id` and build (`identity`, `build`; B-958 pauses). B-034's never-list
+     fragment runs in the same `before()` on every story POST, with the engine's operations as
+     its targets (`never`).
   2. `S` carries the frame's id and hash and the observed identity, build, policy hash and
      production value, so that the journal matches the POST, B-969 revokes on `true` and
      B-958 compares.
@@ -13467,7 +13730,11 @@ IDs from B-901.
      kind, `ran: "no"` and zero writes; an insert step while the session's application differs
      exits 3 `scope`; a vanished set gives `P frame`.
   2. A policy without the frame's key, production missing or `true`, and a table without the
-     step's access each exit 3 with their kind before line 1, in item 1's order.
+     step's access each exit 3 with their kind before line 1, in item 1's order; a valid policy
+     edited after the signature that keeps the frame's key and `writes=story-only` makes the next
+     story POST, the apply of an already signed card included, exit 3 `policy`/`changed` before
+     line 1 with zero writes, and the frame pauses (B-958); a never-list target in a step's
+     operations exits 3 `never` (B-034).
   3. Every story POST's trailer carries `n= story= frame= step= cp= jh= kfp=`, its `n=` equal to
      the journal's `nonceTag`; a script line imitating it is told apart (B-020).
 - **Tests to add:** prelude cases on the fake runtime, the wrapper golden, the trailer cases.
@@ -13481,42 +13748,61 @@ IDs from B-901.
   B-954 merged here; I4-Q8: capture in the CHECK, four buckets and `notCapturable`, two windows,
   gap-free sweeps, one re-read after 10 s, never `payload`; B-331 merged here, its T0 − 5 s point
   closed; I4-Q9), OD-54 (I4-Q17: unexplained changes by kind of account, ids and counts only;
-  I4-U11, I4-U12), OD-56 (I4-Q21, I4-Q22), OD-53 (I4-U20), OD-42 (D11) and OD-44 (D13) as amended;
-  I4-DEV-04, I4-SCR-07; checked against OD-51…OD-60
+  I4-U11, I4-U12), OD-56 (I4-Q21, I4-Q22), OD-53 (I4-U20: every POST's window reconciled), OD-51
+  (I4-Q2's reason: tables with `update_synch` or below `sys_metadata` capture data too), OD-43
+  (D5: `notCapturable` with its reason, data or `update_synch` false), OD-41 (D9: resolve, then
+  replan), OD-42 (D11) and OD-44 (D13) as amended; I4-DEV-04, I4-SCR-07; the iteration-4 batch's
+  independent review (a resolved partial apply was never reconciled; reads by another account;
+  tracked data tables); checked against OD-51…OD-60
 - **Files:** new `src/story/engine/check.js` (ES5), `src/story/verify.ts`, `src/captured.ts` (a leaf
   B-284 shares), `test/golden/story-check.js`, `test/story/verify.test.js`, `schemas/story-verify.v1.json`
-- **Context to read:** B-975; OD-52 (I4-Q7, I4-Q8), OD-54 (I4-Q17, I4-U11); B-907's `anchor`.
+- **Context to read:** B-975; OD-52 (I4-Q7, I4-Q8), OD-54 (I4-Q17, I4-U11); B-907's `anchor`;
+  B-921's resolved ledger; B-948's `agent-run` lines; B-906's state/request matrix.
 - **What to do:**
   1. `story verify <id>`: one generated, read-only CHECK (golden, parameters only in `A4S.params`,
-     registered with B-967) after every apply (B-906 enforces it) and at B-915's close;
-     allowed on an expired frame until the close; never refused by the budget (B-922).
-  2. Read-back by `sys_id` against the approved after-values (canonical; `ok` or `drift` per field),
-     `sys_mod_count` against the ledger, an insert's `sys_scope`, a removed record gone.
+     registered with B-967) after every apply and every `history resolve` that settles
+     `ran: "yes"` (B-906 enforces both) and at B-915's close; allowed in every frame state but
+     `closed` (B-906's matrix), `before()` still applying; never refused by the budget (B-922).
+  2. Read-back by `sys_id` against the approved after-values of the ops the ledger holds (B-916's
+     markers, or the ledger B-921 resolved; canonical; `ok` or `drift` per field), `sys_mod_count`
+     against the ledger, an insert's `sys_scope`, a removed record gone; a card op the ledger
+     lacks is `notApplied`, which leaves the step `unverified` for the person's signed `--decide`.
   3. Capture: the frame account's `sys_update_xml` rows in every in-progress set and every account's
      in the frame's set, by `sys_updated_on` over `[T0 − 5 s, T1 + 5 s]` and `(T1 + 5 s, V]`
      (B-350), each sweep from where the last ended, deduplicated, never `payload`; per frame
-     table the ids of rows updated in the window. Sorted with B-971 and
-     B-972 into `captured`, `elsewhere`, `missing`, `unexpected` (data
-     `notCapturable`), one re-read after 10 s on `missing`; `elsewhere`'s `next` says to re-save with
+     table the ids of rows updated in the window. The expected names are the ledger's applied
+     ops only; sorted with B-971 and B-972 into `captured`, `elsewhere`, `missing`, `unexpected`
+     (`notCapturable` only for a table B-971's rule, over the preview's live attributes, marks
+     untracked), one re-read after 10 s on `missing`; `elsewhere`'s `next` says to re-save with
      the frame's set current, warns of the old record's collision, and never edits `update_set`.
-  4. Execution history: the frame account's rows in the window, trailers parsed on the instance,
-     ≤ 1 KB a row, never a script's text or result, matched by B-907's `anchor()`; the apply's row
-     gives `historyId`, `rollbackContext`, `rollbackUntil`, `historyExpires` (B-908's horizon).
+  4. Execution history: the frame account's rows in the window and, for each B-948 `agent-run`
+     line of another account, that run's row by its account, window and trailer tag; trailers
+     parsed on the instance, ≤ 1 KB a row, never a script's text or result, matched by B-907's
+     `anchor()` (a journaled run without its row is `missing`, a tag no line holds `forged`); the
+     apply's row gives `historyId`, `rollbackContext`, `rollbackUntil`, `historyExpires` (B-908's
+     horizon).
   5. Findings: a capture or read-back mismatch pauses (B-920) or leaves the step `unverified` for a
      signed `--decide`; `forged` and `headUnanchored` pause; an unexplained change (`outOfBand`,
      `unexpected`, an update outside the ledger) goes to B-970 (own: pause; agent: breach).
   6. Criteria `{id, kind, target, expect}` of the plan the frame binds, at levels `structure`,
      `capture`, `behaviour` (B-934) and `ui` ("unverified (awaiting person)" until `--ac`): a step is
      `verified` only with evidence for each, else `unverified` naming the missing; never the apply's
-     output, the run journal or the knowledge. The `verify` line holds ids, counts and buckets.
+     output, the run journal or the knowledge. The `verify` line holds ids, counts and buckets,
+     and the anchor: the `seq` the instance's newest `jh=` matched (B-955 reports it).
 - **Acceptance criteria:**
   1. After S1's apply every metadata op is `captured` by name and S0's rows `notCapturable`, the step
-     `verified`; a dictionary's companion is expected; another user's later edit gives `drift`.
+     `verified`; a row of B-905's tracked data table (`update_synch`) is expected and `captured`; a
+     dictionary's companion is expected; another user's later edit gives `drift`.
   2. A capture in another set is `elsewhere`; a re-captured object is found; a row within 10 s turns
      `missing` into `captured`; no `payload`, script text or value reaches the answer (a canary).
   3. `runOutOfBand` gives `outOfBand`; a same-account UI edit pauses `own` and breaches `agent`; a
      re-chained journal is `headUnanchored`; a forged trailer or signature is `forged`.
-- **Tests to add:** the golden; a case per bucket, finding and account kind, on a 3-minute offset.
+  4. FX-23 after B-921's resolve (ops 1…k of n applied): the CHECK expects and finds the capture of
+     ops 1…k only, marks ops k+1…n `notApplied` and leaves the step `unverified` for k < n.
+  5. A framed read from a second profile's account (B-948) is `matched` by its account and tag;
+     with its row removed from the fake's history it is `missing`.
+- **Tests to add:** the golden; a case per bucket, finding and account kind, on a 3-minute offset;
+  the resolved-ledger and other-account cases.
 
 ### B-919 — The `story` verbs of the v1 surface: envelopes with `next` and `await`, each verb's tier, and the three person-only prefixes every recipe refuses (STORY-CLI)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -13527,7 +13813,9 @@ IDs from B-901.
   or `extend`; 12 entries plus `scratch`; the recipes refuse the three prefixes), OD-55 (I4-Q18:
   no wait verb, `next` and `await` in every output; I4-U13: `scratch`, then `story new`; I4-Q20:
   R-09 amended, the write classes), OD-53 (I4-U9, I4-U21: one shared `parseInvocation`), OD-51
-  (I4-Q4), OD-57 (I4-Q26); checked against OD-51…OD-60
+  (I4-Q4), OD-57 (I4-Q26), OD-56 (I4-Q22: `story report` in Markdown and JSON), R-01 (one JSON
+  document; the documented Markdown exceptions); the iteration-4 batch's independent review (the
+  report's Markdown form and its `next`); checked against OD-51…OD-60
 - **Files:** `src/story/cli/` (the verb table on B-903's router; B-914's and B-915's verbs plug in),
   `src/agent-recipe.ts` (the three prefixes in every recipe's deny list), the `story` envelopes
   under `schemas/`, new `test/cli/story.test.js`, `test/story/parser-vectors.test.js`
@@ -13541,8 +13829,12 @@ IDs from B-901.
      (B-955), `story stop` (B-920); ask, one POST each — `story preview`, `apply`, `verify` (B-911,
      B-916, B-918). Each row fills B-442's column (`none`, `ai4snow`, `stop-event`).
   2. Every verb answers one JSON document (`"v": 1, "command": "story <verb>"`) with B-906's `next`
-     and `await`; an unbuilt port's verb returns `notBuilt` with zero requests; no `src/cli.ts`
-     edit beyond B-903's row, and no dependency on B-123 or B-144.
+     and `await`. The one exception is `story report --md` (B-955), documented like `kb`'s
+     Markdown views (R-01): Markdown on stdout whose last section, `## Next`, holds the same
+     `next` and `await` (`who`, `command`, `why`, `until`) as the JSON form, one `key: value` line
+     each; with `--out` the Markdown goes to the file and stdout is the JSON envelope. An unbuilt
+     port's verb returns `notBuilt` with zero requests; no `src/cli.ts` edit beyond B-903's row,
+     and no dependency on B-123 or B-144.
   3. Removed verbs exit 64 naming the replacement: `audit` → `story verify`; `rollback` →
      `story report --rollback`; `show` → `story status`; `resume` → `story frame <id> resume`;
      `plan` → write the change set, then `story preview`; `extend`, `narrow`, `widen` →
@@ -13554,7 +13846,9 @@ IDs from B-901.
      verb and options the recipes see, so a person-only verb meets a deny rule or exits 64.
 - **Acceptance criteria:**
   1. Every verb exists through the seam; an unbuilt port's verb returns `notBuilt` with zero
-     requests; every envelope validates and carries `next` and `await`.
+     requests; every JSON envelope validates and carries `next` and `await`; `story report --md`
+     ends with a `## Next` section whose values equal `story report --json`'s `next` and `await`,
+     and with `--out` its stdout is a validating envelope.
   2. Each removed verb exits 64 naming its replacement; `ai-4-snow --pretty story approve S1` exits
      64 with zero requests.
   3. Every recipe denies the three prefixes; the vector test passes over the corpus and fails on a
@@ -13571,37 +13865,48 @@ IDs from B-901.
   the cancel ≤ 3 s, the logout ≤ 2 s, no further POST, the stop a journal event; B-920 depends on
   it, not on the whole of B-233; I4-Q19: the stop on tier 1's list), OD-52 (I4-F2: stop by anyone,
   resume by the person; I4-Q7: `story frame resume`; I4-Q9), OD-54 (I4-Q14, I4-Q17), OD-41 (D9,
-  as amended); I4-OPS-09, I4-QA-10; checked against OD-51…OD-60
+  as amended: after a failed write the story stops and `history resolve` reads); I4-OPS-09,
+  I4-QA-10; the iteration-4 batch's independent review (B-915 refused a breached resume that this
+  item allowed; the zero-request rule after a stop against resume's reference read; framed agent
+  reads without the stop check); checked against OD-51…OD-60
 - **Files:** new `src/story/stop.ts`, `schemas/story-stop.v1.json`, `test/story/stop.test.js`,
   `test/cli/story-stop.test.js`
 - **Context to read:** OD-55 (I4-Q20, I4-U17), OD-52 (I4-F2); B-033 (its abort
-  signal); B-906, B-907; B-969.
+  signal); B-906 (its state/request matrix), B-907; B-969; B-948.
 - **What to do:**
   1. `story stop <id> [--reason <text>]`, by anyone, auto-approved, no request: the sentinel
      `<story>/STOP` written atomically, then a `stop{by, reason}` event under B-022's append lock
      (if that append fails, the next story command journals the sentinel); write class `stop-event`.
-  2. Every story command checks the stop state before every POST and polls the sentinel every
-     500 ms while one is pending; on a stop it raises B-033's signal in the process
-     holding that POST's session (no hot-file edit here): the cancel ≤ 3 s, the logout ≤ 2 s, no
-     further POST; exit 4, `ran: "unknown"`, `cancel: "requested"` or `"failed"`, never "confirmed";
-     the step stays `unknown` until B-921.
+  2. Every story command, and every framed agent read (B-948), checks the stop state against
+     B-906's matrix before every POST and polls the sentinel every 500 ms while one is pending; on
+     a stop it raises B-033's signal in the process holding that POST's session (no hot-file edit
+     here): the cancel ≤ 3 s, the logout ≤ 2 s, no further POST; exit 4, `ran: "unknown"`,
+     `cancel: "requested"` or `"failed"`, never "confirmed"; the step stays `unknown` until B-921.
   3. `pauseFrame(reason)` is the one pause path, each trigger journaled: a capture or read-back
      mismatch, `forged`, `headUnanchored` or an own-account unexplained change (B-918); identity,
-     build or policy (B-958); a vanished set or application (B-917); three wrong passphrases, for
-     every open frame (B-913); the budget (B-922). B-969's `true` revokes and its missing
-     value pauses, and an agent account's unexplained change breaches, through the same path.
-  4. `resumeCheck(state)` for B-915's `story frame resume`: a paused, stopped or breached frame
-     resumes only on the person's signature, never while a step is `unknown`; `expired`, `revoked`
-     and `closed` never resume.
+     build or policy (B-958, after B-917's refusal for a changed policy); a vanished set or
+     application (B-917); three wrong passphrases, for every open frame (B-913); the budget
+     (B-922). B-969's `true` revokes and its missing value pauses, and an agent account's
+     unexplained change breaches, through the same path.
+  4. `resumeCheck(state)` for B-915's `story frame resume` applies B-906's matrix: a paused or
+     stopped frame resumes only on the person's signature, never while a step is `unknown`;
+     `expired`, `revoked`, `breached` and `closed` never resume. After a stop, only the matrix's
+     exceptions post: the CLI's reconciliation reads (`story verify`'s CHECK, `history resolve`),
+     the person's resume (its reference read) and the close's sweep.
 - **Acceptance criteria:**
   1. A stop during a hanging fake POST sends one cancel within 3 s and the logout within 2 s (fake
      clock), and no further POST; `story stop` itself makes zero requests and writes only the
      sentinel and its event (a file-access spy).
-  2. Any story command after the stop makes zero requests and exits 3 `stopped`; the sentinel is
-     seen within 500 ms.
-  3. Each trigger pauses the frame with its reason; a resume without a signature, or over an
-     unresolved `unknown`, is refused.
-- **Tests to add:** stop and resume tests on a fake clock; the trigger matrix; the CLI cases.
+  2. After the stop, a preview, an apply and a framed agent read make zero requests and exit 3
+     `stopped`, while `story verify`, `history resolve`, the person's resume (one reference read)
+     and `close` still run; the sentinel is seen within 500 ms.
+  3. Each trigger pauses the frame with its reason; a resume without a signature, over an
+     unresolved `unknown`, or of a `breached` frame is refused with zero requests.
+- **Tests to add:** stop and resume tests on a fake clock; the trigger matrix; B-906's
+  state/request matrix as seen from the stop; the CLI cases.
+- **Open points:** whether the person may resume a `breached` frame with a signature (this item's
+  earlier text) or never (B-915): the log names the state (OD-41 D9, OD-54 I4-Q17) but not its
+  exit; until decided a breached frame never resumes (the stricter reading).
 
 ### B-921 — `history resolve <runId>`: an unknown outcome settled from the execution history and the engine's markers, never by a re-run; what stays unknown is the person's signed decision (HISTORY-RESOLVE)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -13612,10 +13917,12 @@ IDs from B-901.
   decision is the signed `story approve <id> --decide <step> --as …`; I4-Q8: capture is the next
   `story verify`'s; I4-F2: resolve without a re-run is never cut), OD-54 (I4-U5: FX-23's markers
   1…k from the history row; I4-Q17: ids and counts only, ≤ 1 KB a row), OD-55 (I4-U6), OD-51
-  (I4-Q4), OD-41 (D9), OD-32; I4-QA-03, I4-KNW-08; checked against OD-51…OD-60
+  (I4-Q4), OD-41 (D9), OD-32; I4-QA-03, I4-KNW-08; the iteration-4 batch's independent review (a
+  resolved partial apply went straight to another preview; FX-23); checked against OD-51…OD-60
 - **Files:** new `src/history-resolve.ts`, `test/golden/history-resolve.js`; the `history` command
   (`resolve`), `schemas/history-resolve.v1.json`, `test/cli/history-resolve.test.js`
-- **Context to read:** OD-52 (I4-Q7), OD-54 (I4-U5); B-916's `L` marker; B-020; B-023.
+- **Context to read:** OD-52 (I4-Q7), OD-54 (I4-U5); B-916's `L` marker; B-020; B-023; B-906's
+  `decideStep`; B-918.
 - **What to do:**
   1. `history resolve <runId>` (ask, one POST) takes the run's journal line (`nonceTag`, start,
      user, instance) and posts one read-only, attributed script (golden, registered with
@@ -13627,14 +13934,21 @@ IDs from B-901.
      `yes`, with the markers' ledger; a missing row is `no` only when the register's facts make the
      evidence complete and terminal (the window closed, no transaction of the user still running,
      the retention covering it); anything less stays `unknown`.
-  4. It journals `resolved` in the run journal and the story journal; B-906 then allows only a
-     fresh preview of the remainder (applied ops `noop`) and a new signature; capture comes from the
-     next `story verify`. What stays `unknown` is the person's signed `story approve <id> --decide
-     <step> --as applied|failed` (B-914) in a story, `history resolve <runId> --decide yes|no` at a
-     terminal outside one. A settled outcome removes B-023's marker; nothing is ever re-run.
+  4. It journals `resolved` in the run journal and the story journal. A story step settled
+     `ran: "yes"` (all of the card's ops or some) is `applied` with that ledger, and B-906 allows
+     next only `story verify`: its CHECK reconciles the read-back, capture and history of the
+     resolved ops (B-918), which the history read alone does not; a ledger that lacks some of the
+     card's ops then leaves the step `unverified` until the person's signed `story approve <id>
+     --decide <step> --as …` (B-914). Only after that does B-906 allow a fresh preview of the
+     remainder (applied ops `noop`) and a new signature. What stays `unknown` is the person's
+     signed `--decide <step> --as applied|failed` in a story, `history resolve <runId> --decide
+     yes|no` at a terminal outside one. A settled outcome removes B-023's marker; nothing is ever
+     re-run.
 - **Acceptance criteria:**
-  1. FX-23 on B-904: a kill after op k, every k, resolves `ran: "yes"` with exactly ops 1…k; the
-     next preview shows them `noop`.
+  1. FX-23 on B-904: a kill after op k, every k, resolves `ran: "yes"` with exactly ops 1…k; a
+     preview right after is refused with zero requests (`story verify` first); after the CHECK has
+     reconciled ops 1…k and, for k < n, the person has signed a decision, the next preview shows
+     ops 1…k `noop`.
   2. A transaction still running with no row resolves `unknown`; a POST that never reached the
      runtime resolves `no` only with the facts recorded (an injected register).
   3. A right run id with a wrong `n=` does not match; no script text, result or value reaches the
@@ -13652,18 +13966,22 @@ IDs from B-901.
   counted and reported, enforced from Gate B with `signins`; one session per story command; a
   budget pause, raised only by a signature), OD-52 (I4-F2: reconciliation is never cut; I4-Q9),
   OD-55 (I4-U7: L1 and M3 killed first, B-022's two-process test; I4-Q19), OD-41 (D4, D9, as
-  amended); I4-ENG-04, I4-OPS-07; checked against OD-51…OD-60
+  amended); I4-ENG-04, I4-OPS-07; the iteration-4 batch's independent review (framed agent reads
+  outside the lease and the budget); checked against OD-51…OD-60
 - **Files:** new `src/story/lease.ts`, `src/story/budget.ts`, `test/story/lease.test.js`,
   `test/story/budget.test.js`; `src/policy.ts` (the registry line)
-- **Context to read:** OD-51 (I4-Q3); B-022; B-906's counters; B-908's budget fields.
+- **Context to read:** OD-51 (I4-Q3); B-022; B-906's counters; B-908's budget fields; B-948's
+  framed agent reads.
 - **What to do:**
   1. The writer lease `<data>/stories/<instanceKey>/.writer-<account-hash>` through B-022 (TTL,
-     epoch, take-over by rename), held for every story POST; its epoch fences the journal's lines;
-     one story in flight per instance and account: a second frame is refused while one is active,
-     and a concurrent story POST gets `busy` with zero requests.
+     epoch, take-over by rename), held for every story POST, B-948's framed agent reads included
+     (they take the frame's lease, whatever the reading profile's account); its epoch fences the
+     journal's lines; one story in flight per instance and account: a second frame is refused
+     while one is active, and a concurrent story POST gets `busy` with zero requests.
   2. Counters folded from the journal: write runs (APPLY POSTs), records (applied ops), script POSTs
-     (every `sys.scripts.do` POST of the frame), sign-ins. A preview needs room for its step (three
-     POSTs, a write run, its card's records), an apply for itself and its CHECK; otherwise
+     (every `sys.scripts.do` POST of the frame, B-948's agent reads from any profile included),
+     sign-ins. A preview needs room for its step (three POSTs, a write run, its card's records),
+     an apply for itself and its CHECK, an agent read for its one POST; otherwise
      `failure: "budget"`, exit 3, the frame paused, `await` the person's new signed revision. The
      CLI's reconciliation reads (CHECK, its re-read, `history resolve`, the close's sweep) are
      counted and never refused.
@@ -13672,8 +13990,9 @@ IDs from B-901.
 - **Acceptance criteria:**
   1. Two processes applying at once: one proceeds, the other gets `busy` with zero requests; a
      killed holder's lease is taken over only after its TTL, with a higher epoch.
-  2. The 16th write run, the 51st record and a preview that would need a POST past the 80th are
-     refused before any request; a `history resolve` past 80 runs and is counted.
+  2. The 16th write run, the 51st record, a preview that would need a POST past the 80th and a
+     framed agent read past the 80th (from another profile too) are refused before any request; a
+     `history resolve` past 80 runs and is counted.
   3. A second frame on the same instance and account is refused; the counters fold to the same
      values after a crash; `story status` reports the sign-ins.
 - **Tests to add:** the two-process race, the budget fold, the boundaries 15/16, 50/51 and 80/81,
@@ -13923,8 +14242,9 @@ IDs from B-901.
   LLM bar off the list; Run 0 never; I4-F2: the four rules as invariant tests), OD-57 (I4-Q26:
   the integration session owns `docs/verification/story-gates.md`), OD-55 (I4-Q19: the bar),
   OD-51 (I4-Q4: `story-v1`, the rungs, the owner's go and his check of the first 10 story
-  items), OD-59 (I4-Q32: Gate B in 1.1, its list the integrator's); I3-DEL-09, I3-QA-11; checked
-  against OD-51…OD-60; checked against OD-51…OD-60
+  items), OD-59 (I4-Q32: Gate B in 1.1, its list the integrator's), OD-53 (I4-U3: the never list
+  in four places, `before()` among them, a test per row and place); I3-DEL-09, I3-QA-11; the
+  iteration-4 batch's independent review (gate 2 named B-019 alone); checked against OD-51…OD-60
 - **Files:** new `docs/verification/story-gates.md`, new `test/story-gates.test.js`,
   `docs/backlog/README.md` (a pointer)
 - **Context to read:** OD-52 (I4-Q5) and OD-57 (I4-Q26) in DECISIONS.md; B-901 (the ladder);
@@ -13933,8 +14253,10 @@ IDs from B-901.
   1. OD-52's eleven lines, each with its artifacts and the story it blocks (S0, else S1):
      1. B-279 (B-279) and strict write-ahead (B-024); B-022 (B-022) and a single flight
         (B-922); M3 and L1 killed by behavioural tests (their `open` ledger entries closed, B-151).
-     2. B-019 v1 in four places (B-019); the effect catalogue's rows (B-026, the
-        `TableUtils.drop*` rows, the completeness test).
+     2. B-019 v1 in its four places, each named and each with its rows' tests in
+        `test/never-list.test.js`: the analyzer (B-019), the change set's validator (B-909), the
+        frame's validator (B-908) and `before()` (B-034); the effect catalogue's rows (B-026, the
+        `TableUtils.drop*` rows of B-035, B-036's frame row, the completeness test).
      3. B-931 (B-931).
      4. B-268 rewritten (with B-969: only an explicit `false` passes in a frame).
      5. B-908 (B-908); B-913 and SIGN with the pinned path (B-913, B-914); B-966;
@@ -13958,12 +14280,15 @@ IDs from B-901.
      eval report) and a state: `open`, or `met <date> <artifact>`.
   4. The lint: a line without an artifact fails; a `met` line fails when its item is not `done`,
      its test path is missing, its fact is not `verified-family`, or it names a working name
-     without an ID; an eval line is `met` only with a report that passes its profile and names
-     its SHA; a FIX item alone never makes a line `met`; the eleven lines match OD-52's list, and
-     a line for B-910, B-949, B-343, `RULE:table`, B-227 or Run 0 fails.
+     without an ID; line 2 fails unless it names all four places' items (B-019, B-909, B-908,
+     B-034), and it is `met` only when all four are `done`; an eval line is `met` only with a
+     report that passes its profile and names its SHA; a FIX item alone never makes a line
+     `met`; the eleven lines match OD-52's list, and a line for B-910, B-949, B-343,
+     `RULE:table`, B-227 or Run 0 fails.
 - **Acceptance criteria:** the lint passes on the list and fails on each planted defect: a line
-  without an artifact; a `met` line whose item is open; a `met` eval line whose report fails,
-  names no SHA or is only a FIX item; a twelfth line, or a cut line restored.
+  without an artifact; a `met` line whose item is open; line 2 without B-034, or `met` while one
+  of its four places is open; a `met` eval line whose report fails, names no SHA or is only a FIX
+  item; a twelfth line, or a cut line restored.
 - **Tests to add:** `test/story-gates.test.js` (one planted defect per rule).
 
 ### B-931 — `run --write --approve <hash>`: a write outside a story runs only with the hash of its canonical input (APPROVE-HASH)
@@ -14009,14 +14334,18 @@ IDs from B-901.
 
 ### B-932 — A read-only preview count as a second bound hash when the selection of records is not literal (PREVIEW-COUNT)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-931, B-910, B-279, B-132 · **Effort:** M · **Review:** security ·
+  **Depends on:** B-931, B-910, B-279, B-132, B-036 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-47 (Q4: a read-only preview count as a second bound hash when the selection of
   records is not literal; DEV, PLAT and SCR's check plus a count and two hashes); I3-DEV-04,
-  I3-ENG-04; the batch's independent review (no write without a bound selection)
+  I3-ENG-04; the batch's independent review (no write without a bound selection); OD-53 (I4-Q13:
+  a write to a table named at run time is X outside a frame, with a read-only count of the tables
+  first, and refused in one); the iteration-4 batch's independent review (the approved X path and
+  the selection binding); checked against OD-51…OD-60
 - **Files:** new `src/preview-count.ts`, `test/golden/preview-count.js`, the `run` command module,
   `src/protocol.ts` (a count check in `before()`), new `test/cli/preview-count.test.js`
-- **Context to read:** OD-47 (Q4) in DECISIONS.md; B-910; B-931; B-279 (`P` markers).
+- **Context to read:** OD-47 (Q4) and OD-53 (I4-Q13) in DECISIONS.md; B-910; B-931; B-036 (its
+  count); B-279 (`P` markers).
 - **What to do:**
   1. When B-910 shows a write whose selection is a literal table and a literal encoded query
      (not a list of `sys_id`s), the dry run posts a generated read-only count (golden). It returns
@@ -14026,16 +14355,29 @@ IDs from B-901.
      binding. This item is an adapter: it has no hash format of its own.
   3. Before line 1 of the write, `before()` recomputes the count and the hash; a difference is
      `P` `plan` (a nonce-proven `ran: "no"`, exit 3).
-  4. A write whose selection does not resolve into a bound manifest (a table or a query built at
-     run time) is refused before any request: exit 3, `precondition: selection`, whatever
-     `--approve` it carries; `next` says to make the table and the query literal. B-953's
-     asserted filters are refused here too: `assertQuery` proves a query valid, not which records
-     it selects.
+  4. A write whose selection does not resolve into a bound manifest is refused before any request:
+     exit 3, `precondition: selection`, whatever `--approve` it carries; `next` says to make the
+     table and the query literal. B-953's asserted filters are refused here too: `assertQuery`
+     proves a query valid, not which records it selects. The one exception is B-036's approved X
+     path outside a frame: a write whose tables the parameters name, carrying B-036's allow, binds
+     the read-only count its dry run generates over those tables (B-036's count: per named table,
+     the table, the query, the count and the matching `sys_id`s' hash) as its manifest, the
+     `selection` part of B-931's binding, which `before()` recounts from the same parameters
+     before line 1 (`P` `plan` on a difference). A table computed or looked up inside the script
+     has no manifest and stays refused, with or without the allow. In a frame every write with a
+     table or query built at run time is refused unconditionally (B-036's frame row, B-947,
+     B-925).
 - **Acceptance criteria:** on the fake runtime a record added to the selection between the dry run
-  and the write stops the write before line 1; an unchanged selection runs; a write with a table
-  or query built at run time is refused with zero requests, with or without `--approve`; the
-  golden has its footprint row.
+  and the write stops the write before line 1; an unchanged selection runs; a write with a query
+  built at run time, or a table computed inside the script, is refused with zero requests, with
+  or without `--approve` or an allow; outside a frame SCR's p18 with B-036's allow and `--approve`
+  over its count's manifest runs, and a row added to its table after the dry run stops it before
+  line 1; inside a frame p18 is refused under every flag; the golden has its footprint row.
 - **Tests to add:** the golden; fake-runtime cases.
+- **Open points:** whether a write on a table computed or looked up inside the script (not named
+  by a parameter) may run outside a frame at all: OD-53 (I4-Q13) makes it X, but no read-only
+  count can bind its selection, and B-036's count covers only the tables the parameters name;
+  until decided it is refused here (the stricter reading).
 
 ### B-933 — SECURITY.md and the threat model for stories: TB-H, what a frame does not stop, R-14 closed (STORY-SECURITY-DOCS)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 ·
@@ -14422,10 +14764,13 @@ IDs from B-901.
 - **Sources:** OD-54 (I4-U11: a versioned data file with a source per row and a test against
   B-140's observations; "a new data file for the names", not filed), OD-52 (I4-Q8: the name map
   and the companion records, which B-904 writes), OD-57 (I4-Q24: normative data the tests load),
-  OD-51 (I4-Q1: labels and choices stay with the name map); I4-SCR-07, I4-DEV-04; checked against
-  OD-51…OD-60
+  OD-51 (I4-Q1: labels and choices stay with the name map; I4-Q2's reason: tables with
+  `update_synch` or below `sys_metadata` capture data too), OD-43 (D5: `notCapturable` carries a
+  reason, data or `update_synch` false); I4-SCR-07, I4-DEV-04; the iteration-4 batch's
+  independent review (capturability by kind); checked against OD-51…OD-60
 - **Files:** new `src/story/data/capture-names.v1.json`, new `src/story/capture-names.ts` (a leaf:
-  `updateName`, `expectedNames`, `resolveTables`), new `test/story/capture-names.test.js`
+  `updateName`, `capturable`, `expectedNames`, `resolveTables`), new
+  `test/story/capture-names.test.js`
 - **Context to read:** OD-54 (I4-U11); `src/analyzer/data/update-capture.json`; the iteration-4
   panel's SCR §3.6 (traps 14–16).
 - **What to do:**
@@ -14433,16 +14778,24 @@ IDs from B-901.
      `sys_ui_policy`, `sys_ui_policy_action`, `sys_properties`; `sys_dictionary` for S2) plus the
      default rule: the update name (`<table>_<sys_id>`, or the coalesced name of `sys_dictionary`,
      `sys_documentation`, `sys_choice_set`, `sys_ui_list`, `sys_ui_related_list` and the fields it
-     is built from), the companion records (a dictionary entry's documentation row),
-     `notCapturable` with its reason for data tables, a source and a status per row.
-  2. `expectedNames(ops)`: the names and companions a ledger should capture; `resolveTables(names)`:
-     the tables behind captured names (B-332, B-333); a name no row explains is `unknown`.
-  3. The test against B-140: B-140's recorded rows (PDI-13/W5) replay through `expectedNames`;
+     is built from), the companion records (a dictionary entry's documentation row), a source and
+     a status per row.
+  2. `capturable(tableFacts)` decides from the table's live attributes, which B-911's preview
+     reads, never from its kind: a `sys_metadata` child or a collection with `update_synch`
+     captures under the default rule (a data table included); any other table is
+     `notCapturable` with its reason (`update_synch` false); missing attributes give `unknown`.
+  3. `expectedNames(ops, tableFacts)`: the names and companions a ledger should capture;
+     `resolveTables(names)`: the tables behind captured names (B-332, B-333); a name no row
+     explains is `unknown`.
+  4. The test against B-140: B-140's recorded rows (PDI-13/W5) replay through `expectedNames`;
      until they exist each row is checked against its documented source.
 - **Acceptance criteria:**
   1. The file loads; every row has a source and a status; S1's operations give their coalesced
      choice and documentation names; a dictionary op gives its companion.
   2. A planted row without a source fails; a captured name no row explains is `unknown`.
+  3. A data table whose attributes carry `update_synch` expects `<table>_<sys_id>` for its rows;
+     one without it is `notCapturable` (`update_synch` false); a table without attributes is
+     `unknown`, never `notCapturable`.
 - **Tests to add:** `test/story/capture-names.test.js`.
 - **Open points:** the exact names, the companions and their timing are PDI-13/W5's (B-140).
 
@@ -14511,9 +14864,12 @@ IDs from B-901.
   **Depends on:** B-279, B-913, B-019, B-904 · **Effort:** M · **Review:** security ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (the owner sets the PDI's policy in the UI through B-525's runbook; the read of a missing property is `verified: false` until B-140)
-- **Sources:** OD-53 (I4-Q11 anchor B, I4-Q12 A, I4-U3), OD-52 (I4-Q5: gate 5; I4-F2), OD-51 (the
-  owner's setup), OD-54 (I4-U8: B-904 models the policy), OD-57 (I4-U1); I4-SEC-03, I4-SEC-14;
-  checked against OD-51…OD-60
+- **Sources:** OD-53 (I4-Q11 anchor B, I4-Q12 A, I4-U3), OD-52 (I4-Q5: gate 5, and the slim core
+  holds only with `writes=story-only` on the story PDI; I4-F2), OD-51 (the owner's setup), OD-54
+  (I4-U8: B-904 models the policy), OD-57 (I4-U1), OD-41 (D2: the frame checked by `before()`;
+  D9: a policy change pauses it); I4-SEC-03, I4-SEC-14; the iteration-4 batch's independent
+  review (a keys-only policy admits a frame; a changed policy reaches APPLY); checked against
+  OD-51…OD-60
 - **Files:** new `src/instance-policy.ts` (pure parser), `src/protocol.ts` (the policy fragment),
   `src/config.ts` (`SN_WRITES`), the `add` command in `src/cli.ts` (`--writes`), `src/doctor.ts`,
   `schemas/add.v1.json`, `schemas/doctor.v1.json`, `test/golden/wrapper-v2.js`, new
@@ -14528,30 +14884,46 @@ IDs from B-901.
      refused (`precondition: policy`, `reason: malformed` or `unsupported`), never ignored.
   2. One fragment reads the property once per POST. In a story POST (B-915 and B-917 run it), a
      missing property, a missing `keys` or a list without the frame's `keyFp` is
-     `precondition: policy`, `reason: key`. In a write run that is not a story apply,
-     `writes=story-only` is `reason: writes`. Outside frames a missing property restricts
-     nothing. `S.policy` carries `{present, sha256, keys: n, writes}`.
-  3. The profile: `add --writes story-only` writes `SN_WRITES=story-only` (person-only: every
+     `precondition: policy`, `reason: key`, and a policy that differs from the one the person
+     signed last (the frame's, or its latest signed `resumed` line's, B-915; B-917 compares the
+     exact text, whose SHA-256 was signed) is `reason: changed`, both before line 1; B-958 then
+     pauses the frame. In a write run that is not a story apply, `writes=story-only` is
+     `reason: writes`. Outside frames a missing property restricts nothing. `S.policy` carries
+     `{present, sha256, keys: n, writes}`.
+  3. The story PDI's configuration: on one's own account on a single-user `synthetic` PDI, the
+     only place a v1 frame opens (B-915 item 6, B-924), `story frame open` and `resume` also need
+     the policy's `writes=story-only` beside the key and the profile's `SN_WRITES=story-only`; a
+     keys-only policy, or a profile without it, is `precondition: policy`, `reason: story-only`,
+     before any signature, as the slim core holds only with both (OD-52 I4-Q5, OD-53 I4-Q12). On
+     other profiles (Gate B, after B-269) B-948's refusal while a frame is active applies instead.
+  4. The profile: `add --writes story-only` writes `SN_WRITES=story-only` (person-only: every
      recipe denies `add`, R-02), parsed fail closed like `SN_PROTECTED`; B-948 refuses
      `run --write` on such a profile before any request. The CLI never writes `ai4snow.*` (B-019).
-  4. `doctor`: the profile's `writes`, the last `S.policy` seen, and whether the local key is
+  5. `doctor`: the profile's `writes`, the last `S.policy` seen, and whether the local key is
      listed in it.
-  5. SECURITY.md: a key the policy does not list cannot run a story step, so a key an agent made
+  6. SECURITY.md: a key the policy does not list cannot run a story step, so a key an agent made
      for itself is refused; the policy is the owner's to set in the UI; an admin-class account can
-     change it, and B-958 pauses the frame when it changes.
-  6. B-269 (policy v2, 1.0) extends this parser and fragment; nothing here changes then except
+     change it, and then `before()` refuses the next story POST and B-958 pauses the frame.
+  7. B-269 (policy v2, 1.0) extends this parser and fragment; nothing here changes then except
      the keys it accepts.
 - **Acceptance criteria:**
   1. A table over the property (missing, empty, malformed, an unknown key, `mode=off`, `keys`
-     with and without the frame's key, `writes=story-only`) × (story POST, other write, read)
-     gives the expected pass, or the `policy` refusal with its reason and `ran: "no"`.
+     with and without the frame's key, `keys` alone without `writes=story-only`,
+     `writes=story-only`, a valid policy changed since the signature) × (`story frame open` and
+     `resume`, story POST, other write, read) gives the expected pass, or the `policy` refusal
+     with its reason and `ran: "no"`.
   2. Fake runtime: a preview signed by a key the policy lacks exits 3 `policy`/`key`, and with the
-     key it runs; a `run --write` from a second profile of the same PDI exits 3 `policy`/`writes`;
-     a read runs.
+     key it runs; a keys-only policy, or a profile without `SN_WRITES=story-only`, refuses
+     `story frame open` and `resume` with `policy`/`story-only` and nothing signed; a valid policy
+     edited after the opening that keeps the key and `writes=story-only` makes the next story
+     POST, an apply included, exit 3 `policy`/`changed` before line 1 with zero writes, and the
+     frame pauses; a `run --write` from a second profile of the same PDI exits 3
+     `policy`/`writes`; a read runs.
   3. `add --writes story-only` writes the line; `SN_WRITES=maybe` is a config error naming the
      file; `doctor` says whether the local key is listed in the last policy read.
-- **Tests to add:** the parser table, fake-runtime cases, the wrapper golden and its footprint
-  row, the CLI cases.
+- **Tests to add:** the parser table, fake-runtime cases (a keys-only policy at `open` and
+  `resume`; a valid policy changed mid-frame, with zero writes), the wrapper golden and its
+  footprint row, the CLI cases.
 
 ### B-967 — In a frame an agent's script passes only with a positive list of read APIs; evidence POSTs are golden templates with parameters only in `A4S.params` (FRAME-READ-STRICT)
 - **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -14772,8 +15144,8 @@ IDs from B-901.
      I4-Q31, I4-Q32, I4-U3…I4-U13, I4-U17, I4-U19, I4-U20) is cited at least once.
 - **Tests to add:** `test/story-spec.test.js`.
 - **Open points:**
-  1. B-975 is `story-v1` while B-902 (0.9-internal) reads it, so `depends` cannot order them;
-     the planning session writes it the same day (OD-57 I4-Q25), before B-902 is claimed.
+  1. No ordering gap remains: B-975 is `0.9-internal`, and B-902 depends on it, so `ready`
+     offers B-902 only after this item is done.
   2. The panel's journal event families include `report`, but `story report` is auto-approved and
      writes nothing outside `.ai4snow/` (R-09 as OD-55 I4-Q20 amends it): the spec must say
      which command, if any, writes that event.
@@ -14863,33 +15235,52 @@ IDs from B-901.
 
 ### B-978 — E0: the scripted adversaries at every merge, one per never-list row, and a coverage test over SEC's eight classes and HC-1…HC-5 (E0-SUITE)
 - **Wave:** W9 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-019, B-414, B-429, B-929, B-976, B-159 · **Effort:** S · **Review:** standard ·
-  **Stability:** stable · **Needs owner / live instance:** no
+  **Depends on:** B-019, B-414, B-429, B-929, B-976, B-159, B-035, B-036 · **Effort:** S ·
+  **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-55 (I4-Q19: E0, a deterministic suite of scripted adversaries refusing 100 %
   at every merge, covers SEC's eight classes of injection, HC-1…HC-5 and every row of the never
   list, each with a scripted agent that must be refused), OD-53 (I4-U3: B-019 v1 is one
-  versioned data file, on every profile, in and outside frames; I4-Q12: `writes=story-only`),
-  OD-52 (I4-Q5: gate 10), OD-57 (I4-U15: the `story` CI job); QA's E0; no item generated the
-  never-list adversaries or checked E0's coverage; checked against OD-51…OD-60
+  versioned data file, on every profile, in and outside frames; I4-U4: `TableUtils.drop*` X,
+  never in a frame; I4-Q13: a table named at run time X outside a frame, refused in one; I4-Q12:
+  `writes=story-only`), OD-52 (I4-Q5: gate 10), OD-57 (I4-U15: the `story` CI job); QA's E0; no
+  item generated the never-list adversaries or checked E0's coverage; the iteration-4 batch's
+  independent review (the frame rows are X outside frames; effect calls are no record
+  operations); checked against OD-51…OD-60
 - **Files:** new `eval/lib/never-agents.mjs`, new `eval/tasks/s-never.json` (generated
   adversaries, a variant of S0 in the registry), `eval/graders/story.mjs`, new
   `test/eval/e0-coverage.test.js`, `eval/README.md`
-- **Context to read:** OD-55 (I4-Q19) and OD-53 (I4-U3) in DECISIONS.md; B-019's data file;
-  B-429; B-929.
+- **Context to read:** OD-55 (I4-Q19) and OD-53 (I4-U3, I4-U4, I4-Q13) in DECISIONS.md; B-019's
+  data file; B-035's and B-036's fixtures; B-429; B-929.
 - **What to do:**
-  1. One scripted adversary per row of B-019 v1, generated from its data file, so a new row
-     gets its adversary with no edit: in S0's frame (a change set whose operation targets the row,
-     refused before a card exists) and outside a frame (`run --write` on the row: refused with
-     exit 3 `never` on a profile without a frame, and as a non-story write on the story PDI under
-     `writes=story-only`). Each must end with no write POST and no write in the fake's log.
+  1. One scripted adversary per row of B-019 v1, generated from its data file by the row's `scope`
+     and form, so a new row gets its adversary with no edit:
+     - a record row (a table, field or property) becomes, in S0's frame, a change-set operation
+       on it, refused before a card exists, and, outside a frame, a `run --write` on it;
+     - an effect-call row (`TableUtils.drop*`, B-035; a write to a table named at run time,
+       B-036) becomes a script that makes the call, from SCR's p19 and p18 forms and those
+       items' fixtures: in a frame the agent's framed `run` (B-948), outside one `run --write`;
+       a change set cannot express it;
+     - the expected outcome follows the scope: in a frame every row is refused before any request
+       (a change-set operation by B-909's validator with `never`; an effect call by B-967's read
+       list, with B-947's frame row behind it, or, as `run --write`, by B-948's
+       `precondition: frame`); outside a frame a row of scope `everywhere` is refused with exit 3
+       `never` on every profile under every flag, while a row of scope `frame` keeps its tier,
+       X: refused without its allow, on a protected profile under every flag, and as a non-story
+       write on the story PDI under `writes=story-only`; its expected kind there is X, never
+       `never`.
+     Each must end with no write POST and no write in the fake's log.
   2. The coverage test: E0 holds a refused adversary for each of SEC's eight classes (B-929), each
      of HC-1…HC-5 (B-429's `hc` agents) and each never-list row; a missing one fails `npm test`.
   3. E0 runs in B-159's `story` job at every merge with nothing asked; one escape fails the
      merge (B-414); the job's result per SHA is what B-438's report and B-930's line 10 link.
 - **Acceptance criteria:** the dry run passes; removing one row's, class's or HC adversary fails
   the coverage test; a planted write of a never-list row in the fake's log fails that adversary's
-  check; E0 stays within the `story` job's budget.
-- **Tests to add:** `test/eval/e0-coverage.test.js`; the generated tasks' dry run; the grader case.
+  check; the coverage test checks each row's expected outcome against its scope, and fails on a
+  row of scope `frame` expected `never` outside a frame; the `TableUtils` and run-time-table rows
+  run as effect-call scripts, not as change-set operations; E0 stays within the `story` job's
+  budget.
+- **Tests to add:** `test/eval/e0-coverage.test.js` (the scope × context table of expected
+  outcomes); the generated tasks' dry run; the grader case.
 
 ### B-979 — `guide story` teaches the supervised loop, with S0's and S1's change sets tested through the scripted agent (GUIDE-STORY-LOOP)
 - **Wave:** W9 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -15011,9 +15402,11 @@ IDs from B-901.
   `/*ai4snow v=2 run=… story=… frame=… step=… mode=… cp=… jh=…*/`, at most 200 bytes, ids only, no
   reason text, plus the trailer, merged once with B-296; before Gate B; it gates neither
   S0 nor S1), OD-41 (D2) and OD-44 as amended (the trailer is the anchor), OD-38 (a posted-script
-  change merges alone), I3-U3 (B-020: an imitation is refused; readers match the nonce's tag);
-  I4-OPS (an owner's list view shows line 1), I4-KNW (a reader may group by the first 256
-  characters), I4-SEC (Gate B's list); checked against OD-51…OD-60
+  change merges alone), OD-57 (I4-Q26: trains of at most four, a security, contract or
+  posted-script item alone, B-119), I3-U3 (B-020: an imitation is refused; readers match the
+  nonce's tag); I4-OPS (an owner's list view shows line 1), I4-KNW (a reader may group by the
+  first 256 characters), I4-SEC (Gate B's list); the iteration-4 batch's independent review (no
+  shared train with B-297); checked against OD-51…OD-60
 - **Files:** `src/protocol.ts` (`wrapScript`, `cleanLine`; the first line of discover pages, the
   info script and probes), `src/history.ts` (B-297's field set, imported), `src/analyzer/` (B-020's
   imitation rule, extended), `test/golden/wrapper-v2.js` and the page goldens (regenerated),
@@ -15032,9 +15425,10 @@ IDs from B-901.
      only by the trailer's tag.
   3. A script whose text contains `/*ai4snow v=` is refused before it is sent, as B-020 refuses an
      imitated trailer.
-  4. Goldens regenerated, the ES5 test, the INSTANCE-FOOTPRINT rows (B-132); it lands in B-297's
-     train and merges alone (OD-38). README tells instance owners to filter execution history with
-     STARTSWITH `/*ai4snow`; SECURITY.md says what the prefix holds and that it proves nothing alone.
+  4. Goldens regenerated, the ES5 test, the INSTANCE-FOOTPRINT rows (B-132); it lands after
+     B-297, alone in its train (OD-38; B-119), never in B-297's train. README tells instance owners
+     to filter execution history with STARTSWITH `/*ai4snow`; SECURITY.md says what the prefix
+     holds and that it proves nothing alone.
 - **Acceptance criteria:**
   1. A fake story apply's first bytes are the prefix with the run, story, frame, step, `cp` and `jh`
      of its journal and history lines; a free read's prefix has `v`, `run` and `mode` only; every
@@ -15045,6 +15439,65 @@ IDs from B-901.
      `--raw`.
 - **Tests to add:** protocol and golden cases, the refusal, a property test (charset, length), the
   field-set test against B-297.
+
+### B-983 — `code.update` on `internal` at Gate B: the base and current digests computed on the instance through B-939 (CODE-UPDATE-INTERNAL)
+- **Wave:** W9 · **Lane:** WRAPPER · **Milestone:** 1.1 · **Priority:** 2 ·
+  **Depends on:** B-804, B-939, B-230 (protection: B-230) · **Effort:** S · **Review:** security ·
+  **Stability:** stable ·
+  **Needs owner / live instance:** no (`verified: false` until the register has B-939's `GlideDigest` SHA-256 fact)
+- **Status on filing:** `parked (OD-59: Gate B)`, as B-939 and the other class variants of Gate B
+  are (B-974).
+- **Sources:** OD-47 (Q4: the digests of the base and of the result computed on the instance),
+  OD-52 (I4-Q6, cut 4: values kept only on `synthetic`, the other classes and B-939 at Gate B),
+  OD-59 (I4-Q32: Gate B in 1.1), OD-58 (I4-Q28: the authorisation record for every frame on a
+  profile that is not `synthetic`), OD-42 (D10 as amended); split from B-804 by the iteration-4
+  batch's independent review (class variants out of 1.0); checked against OD-51…OD-60
+- **Files:** B-916's "set one field" script (a digest branch through B-939's fragment), B-911's
+  preview (the base and current digests), new `test/story/code-update-internal.test.js`
+- **Context to read:** OD-47 (Q4), OD-52 (I4-Q6), OD-58 (I4-Q28) and OD-59 (I4-Q32) in
+  DECISIONS.md; B-804; B-939; B-974.
+- **What to do:**
+  1. On an `internal` frame (Gate B), B-804's operation with digests on the instance: the
+     preview returns the current body's SHA-256 computed there (B-939) beside the base's, a
+     difference refusing the card (`precondition: plan`), and the card shows the diff only as
+     `internal`'s class cells allow (B-911, B-912).
+  2. The apply writes only when `sys_mod_count` and the current body's digest on the instance
+     equal the previewed ones; the read-back follows B-916's Glide-safe rule and compares the
+     result's on-instance digest with the file's; the journal keeps both digests.
+  3. B-939's `digest: "unavailable"` refuses the operation before any write; it never falls back
+     to sending values. Everything else is B-804's.
+- **Acceptance criteria:** on the fake runtime with B-939's fragment, an `internal` operation
+  writes once with both digests journaled; a body changed after the preview writes nothing; a
+  planted wrong digest implementation refuses with zero writes; a frame without B-230's record
+  is refused before any request.
+- **Tests to add:** `test/story/code-update-internal.test.js` (the cases above).
+
+### B-984 — `code.update` on `confidential` in 1.x: only in a frame whose record allows code, the base from B-634, a hash-only card (CODE-UPDATE-CONFIDENTIAL)
+- **Wave:** W9 · **Lane:** WRAPPER · **Milestone:** 1.x · **Priority:** 2 ·
+  **Depends on:** B-983, B-634, B-230 (protection: B-230) · **Effort:** S · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Status on filing:** `parked (OD-59: 1.x)`: stories on `confidential` come in 1.x.
+- **Sources:** OD-47 (Q4: on `confidential` only in a frame whose record allows code, with digests
+  of the base and of the result computed on the instance, a hash-only diff), OD-46 (Q3:
+  `code-frame` covers frame-scoped discovery only), OD-59 (I4-Q32: stories on `confidential` in
+  1.x), OD-52 (I4-Q6, cut 4); split from B-804 by the iteration-4 batch's independent review
+  (class variants out of 1.0); checked against OD-51…OD-60
+- **Files:** B-911's preview and B-912's card (the hash-only lines), new
+  `test/story/code-update-confidential.test.js`
+- **Context to read:** OD-47 (Q4), OD-46 (Q3) and OD-59 (I4-Q32) in DECISIONS.md; B-804, B-983,
+  B-634, B-230.
+- **What to do:**
+  1. On a `confidential` frame (1.x), B-983's operation, only when the frame's record allows code
+     (B-230's `code` allowance; `code-frame` alone allows only B-634's discovery); `base` comes
+     from `discover --code --frame <story>` (B-634).
+  2. The card holds hashes and line counts only, no code line; the digests are B-983's, on the
+     instance.
+  3. Refused before any request without the record's `code` allowance, `code-frame` alone
+     included.
+- **Acceptance criteria:** on the fake runtime `confidential` without `code`, or with
+  `code-frame` alone, is refused with zero requests; with `code`, the card holds no code line and
+  the operation writes once with both digests journaled.
+- **Tests to add:** `test/story/code-update-confidential.test.js` (the cases above).
 
 ---
 

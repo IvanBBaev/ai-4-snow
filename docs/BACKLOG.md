@@ -1943,7 +1943,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** the order and validation cases in `test/backlog.test.js`.
 
 ### B-128 — Tiered CI: a smaller branch matrix, a docs-only fast path, one `gate` job, the full matrix nightly, an audit instead of a second run on `main`
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-126, B-116, OD-38 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (the monthly cap is the owner's billing setting)
 - **Sources:** OD-38 (C15: 2C; U19); panel DEL (C15: about $2.6 per full run, three quarters of
@@ -2103,7 +2103,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-132 — A footprint row for every posted script; a changed golden script without its row fails CI
 - **Wave:** W1 · **Lane:** WRAPPER (the one owner of the prelude and golden chain, OD-38) ·
-  **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** OD-38 · **Effort:** S ·
+  **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** OD-38 · **Effort:** S ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-38 (C16: 1, "a changed posted golden script without a changed footprint table
   fails CI"), OD-28 (every probe leaves its script in the execution history); L-04; I2-OPS
@@ -3842,7 +3842,7 @@ R-xx resolutions.
   debatable); not changed here.
 
 ### B-235 — The field check, stage A: every literal name in filters and write targets, checked live (ASSERT-WIDE)
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-253 (done), B-123, B-279 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-34 (C10-1 stage A, C10-2, C10-3; supersedes R-16 and B-613's "only when stale"),
@@ -4085,7 +4085,7 @@ R-xx resolutions.
   time, never committed.
 
 ### B-241 — The sink register: a data canary on every output and store, built on the store registry
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-250, B-251, B-229 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-36 (C8-1: a register of every sink with a canary per sink, part of the masking
@@ -5409,7 +5409,7 @@ R-xx resolutions.
 - **Tests to add:** policy cases per rule, the corpus gate, the promotion test.
 
 ### B-287 — `ai4snow.policy` is reserved: no script may write it
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-31 (C13-3: the name is reserved now; a script that writes the property is refused,

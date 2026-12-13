@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-62` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-63` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -30,7 +30,8 @@ wins.
   - A decision epoch's labels carry the epoch: `E1-<ID>` is a point of decision epoch E1
     (OD-61), named by the ID it was raised under: a backlog item's open point (`E1-B-246`), a
     part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`);
-    `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62).
+    `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), and `E3-Q1`…`E3-Q4` those
+    of decision epoch E3 (OD-63).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -335,9 +336,11 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 
 ### D6 — GitHub repository
 - **Status:** done — the private GitHub repo exists and is `origin` [corrected by OD-58 (recording
-  correction): privacy is a precondition the owner sets, not a stated fact]
+  correction): privacy is a precondition the owner sets, not a stated fact]; amended by OD-63
+  (E3-Q3: the owner's decision: the repository is public and stays public until publication from a
+  fresh repository)
 - **Decision:** create the private repo (ROADMAP recommendation: yes, needed for the CI matrix
-  with Windows runners).
+  with Windows runners). [amended by OD-63 (E3-Q3)]
 - **Reason:** CI on Windows runners.
 - **Source:** ROADMAP Phase 0 D6; PRD-12 (D6 was still listed as open).
 
@@ -1208,11 +1211,13 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 ### B-504 — Identifier gate: hashed list format, window matching, host patterns, baseline and history
 - **Status:** in effect, as OD-39 (C17) re-specifies it; the owner supplies the list, the CI
   secret `AI4SNOW_DENYLIST` and the repository variable `AI4SNOW_DENYLIST_REQUIRED` in B-509,
-  after the scrub (OD-04). Commit messages of this private archive from before the scrub cannot
-  change: at B-509, once the list is in CI, the owner commits the output of
-  `identifier-gate.mjs --history --print-baseline` as the baseline's `commits`, accepted until
-  the fresh history of B-505. [corrected by OD-58 (recording correction): privacy is a precondition
-  the owner sets, not a stated fact]
+  after the scrub (OD-04). [amended by OD-63 (E3-Q3)] Commit messages of this private archive
+  from before the scrub cannot change: at B-509, once the list is in CI, the owner commits the
+  output of `identifier-gate.mjs --history --print-baseline` as the baseline's `commits`, accepted
+  until the fresh history of B-505. [corrected by OD-58 (recording correction): privacy is a
+  precondition the owner sets, not a stated fact] [amended by OD-63 (E3-Q3)]; amended by OD-63
+  (E3-Q3: CI requires the list now, after FIX-030: the secret and `AI4SNOW_DENYLIST_REQUIRED=true`
+  together with the one-commit baseline; the repository is public until B-505)
 - **Decision:**
   - Scope: the contents and paths of `git ls-files --cached --others --exclude-standard`, and
     the output of `scripts/gen-snapshot.mjs` at its smallest scale (seed 1, scale
@@ -1511,13 +1516,15 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-58 (I4-Q29: register form, the git history the
   owner's call; I4-U2: the hashed list first, then the scrub, then CI requires the list)
-  [corrected by OD-58 (recording correction)]
+  [corrected by OD-58 (recording correction)]; amended by OD-63 (E3-Q3: publication from a fresh
+  public repository with a clean root at 1.0, after which this repository goes private or is
+  archived; nothing is rewritten now)
 - **Decision:** option (a). The employer's identifiers are removed now, during the move to the
   archive (OD-26). A gate in `npm test` checks a hashed deny-list kept outside the repository;
   it covers docs, fixtures, golden files, eval, corpora, the snapshot generator and host-name
   patterns. [amended by OD-58 (I4-U2)] Publication comes from a fresh history; the private
-  repository stays as the archive. [amended by OD-58 (I4-Q29)] [corrected by OD-58 (recording
-  correction): privacy is a precondition the owner sets, not a stated fact]
+  repository stays as the archive. [amended by OD-58 (I4-Q29), OD-63 (E3-Q3)] [corrected by OD-58
+  (recording correction): privacy is a precondition the owner sets, not a stated fact]
 - **Reason:** 12 of 12 roles (panel Q25). Cleaning costs more after every review round, and
   the docs already reach AI providers through agent sessions.
 - **Affects:** B-504 (gate and scrub; the owner supplies the deny-list), B-505.
@@ -1844,12 +1851,14 @@ or an earlier entry disagrees, the entry here wins.
   B-219d's irreversible facts) and OD-50 (AI-agent runs paused until a written authorisation;
   the shim a tested artefact; the next batch); amended by OD-53 (I4-U21: GUARD-SHIM v1 and OS
   isolation before any agent run resumes) and OD-58 (I4-Q29: its wording moves to register form, in
-  the documentation train; I4-Q30: an end date for the window)
+  the documentation train; I4-Q30: an end date for the window); amended by OD-63 (E3-Q1: the
+  direction-D6 use has ended: no further use of the instance, its facts recorded as `provisional`,
+  the owner's cleanup by hand now, and the exception to OD-27 (Q21) closed)
 - **Decision:**
   - The owner's direction D6: the validation instance may be used for tests, with the utmost
     care not to break anything, and only for read-only checks.
-    [amended by OD-50 (Q19), OD-58 (I4-Q29)] The repository never names the instance, its host, the
-    employer or the user.
+    [amended by OD-50 (Q19), OD-58 (I4-Q29), OD-63 (E3-Q1)] The repository never names the instance,
+    its host, the employer or the user.
   - The charter (its text stays outside the repository): only the lead session sends requests
     to the instance, sequentially and in one session at a time; parallel agents never use it.
     The profile stays protected, and every run carries `--allow-protected`, a `--reason` that
@@ -1889,22 +1898,23 @@ or an earlier entry disagrees, the entry here wins.
     are written into the register by hand, never copied from result files, as
     `observed on one instance of family <family>`; each observed fact becomes a conformance
     test of the fake Glide runtime, and switches in the code are raised per family.
+    [amended by OD-63 (E3-Q1)]
   - Batches (Q7): a read-only batch every week until the PDI exists, through the shim.
-    [amended by OD-58 (I4-Q30)] The next one (at most 15–20 scripts, one session with pauses), by
-    value: the `isValid`/`isValidField` truth table (OD-34); `glide.installation.production` and a
-    missing policy property (OD-31); the Scripting Governance property, the form of the role query
-    and the current update set per application (OD-35); the commit premise and COUNT/SUM against
-    GlideRecord (OD-33); the table of code the customer changed and the JS-mode column (OD-36);
-    whether `sys_physical_table_stats` can be read (OD-30); `getValue` on element and boolean
-    fields, `gr.f === gr.f`; encoded-query operators through GlideAggregate counts; GlideQuery on an
-    unknown field; `isValidEncodedQuery`; the retention properties of rollback and execution
-    history; the page's form in `large-result`; plugin, properties and the session's domain (OD-31).
-    [amended by OD-50 (F1)]
+    [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)] The next one (at most 15–20 scripts, one session with
+    pauses), by value: the `isValid`/`isValidField` truth table (OD-34);
+    `glide.installation.production` and a missing policy property (OD-31); the Scripting Governance
+    property, the form of the role query and the current update set per application (OD-35); the
+    commit premise and COUNT/SUM against GlideRecord (OD-33); the table of code the customer changed
+    and the JS-mode column (OD-36); whether `sys_physical_table_stats` can be read (OD-30);
+    `getValue` on element and boolean fields, `gr.f === gr.f`; encoded-query operators through
+    GlideAggregate counts; GlideQuery on an unknown field; `isValidEncodedQuery`; the retention
+    properties of rollback and execution history; the page's form in `large-result`; plugin,
+    properties and the session's domain (OD-31). [amended by OD-50 (F1), OD-63 (E3-Q1)]
   - Limits (F1): the instance stays protected and gets no knowledge build. It is never a target
     for a story (OD-29), a tester instance or a test of knowledge rules. No `discover` until
     the domain scope (OD-31) and the masking fixes U1 and U2 (B-250) are on `main`, and a full
-    `discover` only with an explicit "yes". When the owner ends this use, a cleanup by
-    checklist or `forget` (OD-31) and a password change follow. [amended by OD-58 (I4-Q30)] The
+    `discover` only with an explicit "yes". When the owner ends this use, a cleanup by checklist or
+    `forget` (OD-31) and a password change follow. [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)] The
     OD-02 request mentions this use.
 - **Reason:** one hour of read-only checks gave more evidence than two review iterations: six
   facts, four defects and the first cost measure. [amended by OD-58 (I4-Q29)] It also showed the
@@ -1912,9 +1922,9 @@ or an earlier entry disagrees, the entry here wins.
   shipped watermark is verified correct, OD-33). Hence generated code only, and a charter the tools
   enforce. 12 of 12 roles on Q7.
 - **Amends:** OD-27 (Q21): "no employer instances" becomes "…except read-only checks on the
-  validation instance under the charter, by the lead session only; never a tester instance"
-  (C18). Its premise that the 1.0 families enforce MFA at every local sign-in becomes "MFA may
-  be required; observed without MFA for one account".
+  validation instance under the charter, by the lead session only; never a tester instance" (C18).
+  [amended by OD-63 (E3-Q1)] Its premise that the 1.0 families enforce MFA at every local sign-in
+  becomes "MFA may be required; observed without MFA for one account".
 - **Affects:** B-219 (split a–d), B-227, B-125, the OD-02 request,
   `docs/verification/platform-facts.md`, the fake runtime (first: implicit grouping, `getValue`
   in UTC, the content of execution history, the print prefix), the "provisional" labels in
@@ -2833,7 +2843,9 @@ or an earlier entry disagrees, the entry here wins.
   before Gate B; I4-Q29: publication's review step; I4-U2: the list before the scrub) and OD-59
   (I4-Q32: the milestone `1.1` for Gate B); amended by OD-61 (E1-B-281 and E1-SF-4: a PDI's
   observation of the family meets the 0.9-preview read criterion; E1-SF-3: "0.9.x" reads `1.0`;
-  E1-B-504: the 16-bit prefilter stays; E1-B-516: the similarity scan's sources)
+  E1-B-504: the 16-bit prefilter stays; E1-B-516: the similarity scan's sources); amended by OD-63
+  (E3-Q1: the 0.9-preview read criterion only from a PDI, and the cleanup run now; E3-Q3: the
+  history's stale refs, and the repository public before the fresh one)
 - **Decision:**
   - 0.9-internal (C18), with no input from the owner, who uses it himself: U1–U19 closed; B-227
     (with OD-30); B-229 and B-230 (with OD-31); the masking gate (OD-36); the field check
@@ -2852,8 +2864,8 @@ or an earlier entry disagrees, the entry here wins.
     channel; a note for testers (licence, PDI and dev only, no telemetry, no instance data in
     feedback, retention at the model's provider, the copies the instance keeps, the employer's
     approval); the cleanup checklist for the validation instance's data.
-    [amended by OD-49 (Q10), OD-51 (I4-Q4), OD-61 (E1-B-281, E1-SF-4)] Scoped runs and code at W
-    only if verified, otherwise in 0.9.x. [amended by OD-54 (I4-Q16), OD-61 (E1-SF-3)]
+    [amended by OD-49 (Q10), OD-51 (I4-Q4), OD-61 (E1-B-281, E1-SF-4), OD-63 (E3-Q1)] Scoped runs
+    and code at W only if verified, otherwise in 0.9.x. [amended by OD-54 (I4-Q16), OD-61 (E1-SF-3)]
   - Dates (C18): the owner commits to a date for the PDI (proposed: 2027-01-15); otherwise the
     2027-02-28 checkpoint moves by the same amount, and that is recorded. Stopping new features
     if fewer than 3 outside testers exist on 2027-02-28 stays an option for the owner.
@@ -2875,6 +2887,7 @@ or an earlier entry disagrees, the entry here wins.
     profile alias, names of custom applications and update sets).
   - History (C17): commit messages and all refs are scanned; the owner deletes `refs/agents/*`
     after the cleanup; never `push --mirror`; the new history starts from a tree.
+    [amended by OD-63 (E3-Q3)]
   - Archive (C17): `docs/reviews/` stays in place with a "frozen, non-normative" banner and a
     citation lint; only `DESIGN-*.md`, `analysis/` and `spikes/` move; the platform-facts
     register (OD-28) comes first; the archive enters the public history only cleaned and
@@ -2886,7 +2899,8 @@ or an earlier entry disagrees, the entry here wins.
     before publication; a lawyer's opinion on DCO for commits made by agents; B-501a (LICENSE,
     NOTICE, the provenance of `src/page.ts`) now, its licence part merged as B-501; B-501b
     (distribution, B-508) after OD-02 and OD-03; no preview user gets access to the repository
-    before the new history: testers get a tarball. [amended by OD-49 (Q10), OD-61 (E1-B-516)]
+    before the new history: testers get a tarball.
+    [amended by OD-49 (Q10), OD-61 (E1-B-516), OD-63 (E3-Q3)]
 - **Reason:** C18: 12 of 12 roles on the two stages and the testers; all 12 for the date rule
   (7 as is, 5 also wanting the feature stop). The criteria depended on owner actions without
   dates (OD-02, the PDI), and the checkpoint had no consequence; the split gives
@@ -3999,28 +4013,30 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-50 — The validation window of direction D6: agent runs paused until a written authorisation
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 3), 2026-12-13; amended
-  by OD-53 (I4-U21) and OD-58 (I4-Q29, I4-Q30)
+  by OD-53 (I4-U21) and OD-58 (I4-Q29, I4-Q30); amended by OD-63 (E3-Q1: the window has ended: the
+  probes and the next batch stop, B-125 runs now, and no authorisation is requested; E3-Q2: no OD-02
+  request now)
 - **Decision:**
   - The pause (Q19, options A and B; an owner question the panel decided): AI-agent runs on the
     owner's validation instance (direction D6) are paused at once, until a written authorisation
-    record for direction D6 from the employer, the instance's owner, exists. The record names the
-    scope (read-only checks under the charter, and the account), the AI providers and the data
-    that reaches them (the egress), the retention of the session files, an end date, and who may
-    revoke it.
+    record for direction D6 from the employer, the instance's owner, exists.
+    [amended by OD-63 (E3-Q1)] The record names the scope (read-only checks under the charter, and
+    the account), the AI providers and the data that reaches them (the egress), the retention of the
+    session files, an end date, and who may revoke it.
   - The lead's generated read-only probes continue, each reviewed line by line under the charter
     (OD-28): their results are counts, booleans and metadata only, but they too pass through a
-    model, so the record names them. [amended by OD-58 (I4-Q30)]
+    model, so the record names them. [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)]
   - Before any agent run resumes, the guard shim is a versioned, tested artefact (I3-U16), built on
     the CLI's own parser, that implements OD-28's checks (`--ticket`, a `--timeout` of at most
     60 s, the hash of the reviewed dry run, suppression comments) and the charter's amendment
     (`--file`, `--out`, `name=path`, the environment variables). [amended by OD-53 (I4-U21)]
   - The OD-02 request names direction D6 and the egress.
   - B-125 is scheduled: the cleanup, the session's result files and the shim's copies included,
-    and a password change when the use ends. [amended by OD-58 (I4-Q30)]
+    and a password change when the use ends. [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)]
   - The next read-only batch (F1; the lead only, under the charter): SCR's two probes, P16
     (predicting the cascade with `GlideFilter.checkRecord` on a record changed in memory,
     without `update()`) and `GlideDigest` SHA-256 with a known-answer oracle, plus the remaining
-    rows of OD-28's batch. [amended by OD-58 (I4-Q30)]
+    rows of OD-28's batch. [amended by OD-58 (I4-Q30), OD-63 (E3-Q1)]
 - **Reason:** 12 of 12 roles (high confidence in 11; SCR medium to high). The window of
   direction D6 rests on the project owner's permission, not on a documented approval by the
   instance's owner, and in the end-to-end run the employer's data reached a model provider
@@ -4036,7 +4052,7 @@ or an earlier entry disagrees, the entry here wins.
   the employer for the written record (naming the AI providers behind Copilot CLI and Claude Code;
   the data that may leave, which is counts, booleans and metadata and no records about people; where
   and for how long session files are kept); files the OD-02 request; at the end of the use, B-125
-  and the password change.
+  and the password change. [amended by OD-63 (E3-Q1, E3-Q2)]
 
 ### OD-51 — S1 in the v1 kinds; S0's table access and set; the step, the sitting and the budget; the `story-v1` milestone and rungs
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
@@ -4999,7 +5015,10 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-58 — Data, GRC and publication: the two-level record, read-only testers before Gate B, the register-form rewrite, an end date for the direction-D6 window, local latency, identifiers
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
-  binding, and the owner may overrule any line
+  binding, and the owner may overrule any line; amended by OD-63 (E3-Q3: the owner's decision that
+  the repository stays public overrules I4-U2's order "private first" and its recording
+  correction, the I4-Q29 rewrite lands now, split from B-509, and the git history is not rewritten;
+  E3-Q1: I4-Q30's sunset is now; E3-Q1, E3-Q2: no OD-50 request, and no OD-02 request now)
 - **Decision:**
   - The authorisation record (I4-Q28, option A, two levels): (a) for `confidential`, every
     `discover` and every opt-in, as now; (b) for every frame on a profile that is not
@@ -5020,18 +5039,20 @@ or an earlier entry disagrees, the entry here wins.
     reason, OD-27's Q21, OD-28 and OD-50, and B-125's title) are rewritten in place, in register
     form: "read-only checks on one instance of family X under a charter; agent runs need the
     instance owner's written authorisation; paused until it exists".
-    [corrected by OD-58 (recording correction)] The narrative stays in the
-    session record and a private archive. The rewrite belongs to the documentation train
-    (FIX-030, then B-509 and B-514), not to this commit. B-505 gets a review step that moves
-    exploit-level detail (bypass scripts, holes in a guard) into the private record until it is
-    fixed; SECURITY.md describes gaps at class level only. The decision on the git history is
-    the owner's: under OD-04 publication comes from a fresh history.
+    [corrected by OD-58 (recording correction)] [amended by OD-63 (E3-Q1)] The narrative stays in
+    the session record and a private archive. The rewrite belongs to the documentation train
+    (FIX-030, then B-509 and B-514), not to this commit. [amended by OD-63 (E3-Q3)] B-505 gets a
+    review step that moves exploit-level detail (bypass scripts, holes in a guard) into the private
+    record until it is fixed; SECURITY.md describes gaps at class level only. The decision on the
+    git history is the owner's: under OD-04 publication comes from a fresh history.
+    [amended by OD-63 (E3-Q3)]
   - An end date for the window of direction D6 (I4-Q30, advice A; the date is the owner's): with
     no written answer by the PDI's date or 2027-01-15, whichever comes first, the lead's probes
-    stop too, and every fact from the validation instance becomes `provisional` until it is
-    observed on a PDI. On a "no": stop at once, run B-125, change the password and record
-    `D6 ended <date>`, without details. Until the date only the lead runs the reviewed read-only
-    probes RO-1…RO-6 and R1…R6; RO-2, RO-5 and RO-6 cannot be replaced by a PDI (PLAT).
+    stop too, and every fact from the validation instance becomes `provisional` until it is observed
+    on a PDI. [amended by OD-63 (E3-Q1)] On a "no": stop at once, run B-125, change the password and
+    record `D6 ended <date>`, without details. [amended by OD-63 (E3-Q1)] Until the date only the
+    lead runs the reviewed read-only probes RO-1…RO-6 and R1…R6; RO-2, RO-5 and RO-6 cannot be
+    replaced by a PDI (PLAT). [amended by OD-63 (E3-Q1)]
   - Approval latency and the approver in exported reports (I4-Q31, option A): the latency stays
     local, in the journal and in the pseudonymous eval metrics. The exported report and the
     digest carry only the approver's name and the key's fingerprint, without times, and
@@ -5040,9 +5061,9 @@ or an earlier entry disagrees, the entry here wins.
   - Identifiers in the tree (I4-U2): first the owner's hashed list, with bare labels rather than
     full hosts, as the host rule catches only full hosts (ENG M8); then FIX-030, B-509 and B-514
     clean the tree, the gate counts again, and CI requires the list.
-    [corrected by OD-58 (recording correction)] Eval outputs and the end-to-end logs pass the same
-    gate (AGT). The cleanup does not remove the history (I4-Q29). The local `refs/agents/*` are
-    deleted.
+    [corrected by OD-58 (recording correction)] [amended by OD-63 (E3-Q3)] Eval outputs and the
+    end-to-end logs pass the same gate (AGT). The cleanup does not remove the history (I4-Q29). The
+    local `refs/agents/*` are deleted.
   - The owner's actions (I4-F3, fixed): the hashed list, the OD-50 and OD-02 requests, the PDI's
     date and the budgets are the owner's. [corrected by OD-58 (recording correction)] The critical
     path is the PDI's date (OD-51). A full CI run costs about $1.09 once the included minutes,
@@ -5054,10 +5075,11 @@ or an earlier entry disagrees, the entry here wins.
     new decision. The order: first the owner makes the repository private (I4-U2; the visibility is
     the owner's, I4-F3), and CI-TIER (OD-57) and the cap on Actions are in place the same day
     (I4-F3); then the owner's hashed identifier list; then FIX-030, B-509 and B-514 clean the tree,
-    and CI requires the list; publication comes only from a fresh history (OD-04, B-505). The
-    register-form rewrite (I4-Q29) follows the switch to a private repository. Where an entry states
-    that the repository is private, an inline marker says that privacy is a precondition the owner
-    sets, not a stated fact.
+    and CI requires the list; publication comes only from a fresh history (OD-04, B-505).
+    [amended by OD-63 (E3-Q3)] The register-form rewrite (I4-Q29) follows the switch to a private
+    repository. [amended by OD-63 (E3-Q3)] Where an entry states that the repository is private, an
+    inline marker says that privacy is a precondition the owner sets, not a stated fact.
+    [amended by OD-63 (E3-Q3)]
 - **Reason:**
   - I4-Q28: the record A 12 of 12, the testers A 12 of 12. The conditions are the union of the
     roles' additions, the stricter by rule 1. B-230 covers only `confidential` today, while Gate
@@ -5091,6 +5113,7 @@ or an earlier entry disagrees, the entry here wins.
   confidentiality or intellectual property); the end date of the window (I4-Q30); the decision
   on the git history, before B-505; before rung-3, a mailbox for security reports that he
   controls himself, not an employer's address (B-530). [corrected by OD-58 (recording correction)]
+  [amended by OD-63 (E3-Q1, E3-Q2, E3-Q3)]
 - **Source:** the iteration-4 decision panel (I4-F3, I4-Q28…I4-Q31, I4-U2), on the role reviews
   of `bd3ad09` (I4-GRC-01, I4-GRC-02, I4-GRC-03, I4-GRC-08, I4-OPS-08, I4-ENG-01, I4-DEL-10).
 
@@ -5609,6 +5632,108 @@ or an earlier entry disagrees, the entry here wins.
   round-6 security review in the implementation session, sent by the planning session; the
   answers of the 12 roles (DEV, PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
 
+### OD-63 — Decision epoch E3: the owner's answers; the validation window ends, the OD-02 hold, a public repository
+- **Status:** decided (owner: the repository stays public; owner-delegated decision panel of 12
+  roles, decision epoch E3, convened by the lead on the owner's answers of 2026-12-13: E3-Q1…E3-Q3;
+  the lead on the owner's instruction: E3-Q4), 2026-12-13: binding, and the owner may overrule any
+  line
+- **Decision:**
+  - The repository's visibility (the owner's decision, 2026-12-13): the repository stays public.
+    This overrules OD-58's I4-U2 order that the owner first makes it private, and the recording
+    correction that restored that order; E3-Q3 sets what a public repository requires, and its
+    markers carry this decision. The owner's other answers stand as given: PDI credentials come
+    from him when the code is far enough, and the hashed identifier list was built by the lead,
+    from the local profiles and outside the repository.
+  - The validation window (E3-Q1, option a): it ends now. There is no further use of any employer
+    instance, the validation instance and the seven others with profiles; every fact observed
+    there becomes `provisional` until a PDI observes it (OD-58, E1-SF-4), and everything continues
+    on PDIs. First the facts are recorded by hand as `provisional` (B-137, B-153). Then the owner,
+    not an agent, runs B-125's cleanup by hand for all eight profiles, as `forget` is not built:
+    the profiles and their stored credentials are removed, and their local knowledge, history and
+    session folders deleted; he changes the stored passwords. B-153 records "D6 ended <date>"
+    without details. Reopening needs a written authorisation and an epoch.
+  - The OD-02 hold (E3-Q2, option c): no OD-02 request now, and the repository stays public. No
+    release, npm name, tester or public announcement until a written answer, from counsel or the
+    employer, is recorded as the OD-02 decision. The release path enforces the hold: `private: true`
+    pinned by a repo-hygiene test, B-511's and B-505's OD-02 lines, `cut` and B-518; asking alone
+    never lifts it. The request's facts are corrected before it is ever sent (the repository is
+    public, the instance's name is in its history, the window has ended), and counsel comes first
+    if the employment contract's clause on intellectual property is broad (not legal advice). The
+    owner seeks the written answer before 0.9-preview (target 2027-01-15); S1 is unaffected.
+  - What a public repository requires (E3-Q3, option c), the tree now: FIX-030 (done, `eb6cf93`),
+    the I4-Q29 rewrite of the log's narrative into register form (split from B-509), and CI
+    requiring the hashed list, for which the owner adds the secret `AI4SNOW_DENYLIST` and
+    `AI4SNOW_DENYLIST_REQUIRED=true` together with B-504's one-commit baseline for the one commit
+    message. Publication comes from a fresh public repository with a clean root (OD-04, B-505),
+    and this repository then goes private or is archived. Nothing is rewritten now. The stale
+    branches whose tips still hold the name are deleted once their `-r` copies land, and so are
+    `refs/agents/*`; never `--mirror`. Advised to the owner: salt the list again himself (E1-B-504)
+    and enable private vulnerability reporting.
+  - The employer's name (E3-Q4, the owner's added question; the lead, on his instruction): it goes
+    into the hashed list only. The lead finds it from the record's own evidence (an audit counted
+    it in the tree) without printing it, and the owner may add variants himself. It is written
+    nowhere but in the hashed list.
+- **Reason:**
+  - The epoch, for OD-63: the owner's answers of 2026-12-13: the repository stays public; PDI
+    credentials come from him when the code is far enough; he had not known of the hashed
+    identifier list; and for OD-50 and OD-02, "do the analyses and decide". Every role answered
+    E3-Q1…E3-Q3; support is counted per question, and dissent is recorded. The tie rule (OD-51):
+    rule 1, a design the CLI enforces wins over one that relies on the agent; rule 2, at equal
+    safety, the smaller design that reaches a counted S1 sooner wins. E3-Q4 is the owner's added
+    question, which the lead carries out on his instruction, without a vote.
+  - E3-Q1: 12 of 12. With no request sent, the window rests on the owner's own permission, and
+    only OD-58's sunset (I4-Q30) would end it, after which its facts are provisional anyway (GRC,
+    KNW, SCR); the pause and the charter rest on discipline, as their guards (B-142, B-227) are
+    not built, while profiles and credentials that are gone enforce the end (rule 1; DEV, AGT, ENG,
+    QA, PRD, DEL). S1 needs only PDIs, and a PDI's observation meets the 0.9-preview read
+    criterion (E1-SF-4); RO-2, RO-5 and RO-6 stay provisional (PLAT, DEL). Dissent: none.
+  - E3-Q2: 6 of 12 for option c (GRC, AGT, DEL, ENG, OPS, KNW) against 6 of 12 for option a, the
+    request now (PRD, PLAT, SCR, SEC, QA, DEV): a tie, broken by the tie rule. Rule 1 does not
+    separate them, as the CLI and the release path enforce both holds; under rule 2, option c frees
+    the owner's hours for S1 now. Option c's side: the release path already holds every
+    irreversible act until OD-02 is decided (D2, OD-27 Q24, OD-39, B-505, B-511, `private: true`),
+    the request's text misstates the repository and the window, and the holder turns on the
+    contract, so counsel comes first. Option a's side: only the employer can say which of its
+    information must go, OD-58 asked for the request now, the answer is the long pole for testers
+    and for npm, and asking costs S1 nothing; QA and PLAT add that a hold lifted on asking would be
+    empty, which the decision excludes, as only a written answer lifts it.
+  - E3-Q3: 12 of 12. OD-04 and OD-39 (C17) already plan publication from a fresh history
+    (B-505), so option c adds nothing now and keeps every commit the record cites. A rewrite in
+    place would change about 294 commit ids, cited about 380 times, break the exact-SHA merges and
+    the review bindings (OD-38, OD-49) and drain every lane, and it would still recall no fork,
+    clone, pull-request ref or cached view (every role). Dissent: none.
+  - E3-Q4: the owner's instruction, carried out by the lead. The employer is among the
+    identifiers the repository never names (OD-28), so its name lives only as an entry of the
+    hashed list.
+- **Amends:** OD-58 (E3-Q3: the owner's decision overrules I4-U2's order "private first" and its
+  recording correction; the I4-Q29 rewrite lands now, split from B-509, and the git history is
+  not rewritten; E3-Q1: I4-Q30's sunset is now, and the register form says that the window ended;
+  E3-Q1, E3-Q2, E3-Q3: the owner's actions), OD-50 (E3-Q1: the window has ended: no probes, no
+  next batch, B-125 now, no authorisation requested; E3-Q2: no OD-02 request now), OD-28 (E3-Q1:
+  the direction-D6 use, its batches and its cleanup end, its facts are recorded as `provisional`,
+  and its exception to OD-27 (Q21) is closed), OD-04 (E3-Q3: publication from a fresh public
+  repository at 1.0; nothing is rewritten now), OD-39 (E3-Q1: the 0.9-preview read criterion and
+  the cleanup checklist; E3-Q3: the history's stale refs, and the preview users' access to a
+  public repository), D6 (E3-Q3: the repository is public, by the owner's decision) and B-504
+  (E3-Q3: CI requires the list now, with the one-commit baseline). It confirms OD-27 (Q21: no
+  employer instances; Q24), D2, OD-03 and OD-60 (the npm name after OD-02's answer) (E3-Q2), and
+  OD-28's and OD-39's (C17) identifier classes (E3-Q4); OD-02's row in
+  [Open owner decisions](#open-owner-decisions) records the hold.
+- **Affects:** B-125 (the owner runs its list by hand now, for all eight profiles), B-137 and
+  B-153 (the facts recorded as `provisional`; "D6 ended <date>"), B-219 (no reads on the
+  validation instance; its facts come from PDIs), B-511, B-505, B-518 and B-506 (the OD-02 hold
+  in the release path), B-509 (the register-form rewrite leaves it), B-514 and B-504 (CI requires
+  the list with the one-commit baseline) and FIX-030 (done); the repo-hygiene test already pins
+  `private: true`. Not filed: the register-form rewrite split from B-509, which the planning
+  session files. The planning session writes the marks of these items; this commit changes no
+  status file. The owner: B-125 by hand and the password changes; the secret,
+  `AI4SNOW_DENYLIST_REQUIRED=true` and the one-commit baseline together; the stale branches and
+  `refs/agents/*`; the written OD-02 answer before 0.9-preview (target 2027-01-15); advised: a
+  new salt for the list and private vulnerability reporting.
+- **Source:** decision epoch E3, convened by the lead on the owner's answers of 2026-12-13
+  (E3-Q1…E3-Q3, and the owner's added E3-Q4); the answers of the 12 roles (DEV, PLAT, OPS, SEC,
+  AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
+
 ---
 
 ## Open owner decisions
@@ -5621,7 +5746,7 @@ its ID above this section.
 | OD | Decision | Status |
 |---|---|---|
 | OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)); superseded by OD-29 on 2026-12-13 ([entry](#od-29--the-goal-a-human-controlled-agent-carries-a-development-story-end-to-end)) |
-| OD-02 | IP / employer clearance (was D2) | open |
+| OD-02 | IP / employer clearance (was D2) | open; no request now: nothing is released, named on npm, given to testers or announced until a written answer, from counsel or the employer, is recorded as its decision ([OD-63](#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository)) |
 | OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)); distribution and name open: before rung-5 the owner records the name check and the headline, on the panel's advice ([OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
 | OD-04 | Employer identifiers in committed docs and git history | decided 2026-12-12 ([entry](#od-04--employer-identifiers-go-now-publication-from-a-fresh-history)) |
 | OD-05 | Auth strategy against MFA (after B-223) | open |

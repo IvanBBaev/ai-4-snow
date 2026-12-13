@@ -14,8 +14,10 @@ What it gives the agent, and you:
 - **A gate before anything is sent.** Every script the agent proposes is analysed offline
   first. Reads are the default; common Glide mistakes and unknown fields are flagged before
   anything runs. Writes, dangerous effects and protected instances are refused until you give
-  explicit consent on the command line (`--write --reason`, `--allow`, `--allow-protected`):
-  the agent cannot unlock them on its own.
+  explicit consent flags on the command line (`--write --reason`, `--allow`,
+  `--allow-protected`), which you see when you approve the command. The guide tells the agent
+  never to add them on its own; never let an agent harness auto-approve commands that carry
+  them. This is an accident guard, not a security boundary (see SECURITY.md).
 - **An audited run.** Approved work runs through the platform's own Scripts - Background path
   (`login.do` → `sys.scripts.do`), the same access an admin has in the browser. Every posted
   script carries a run id, reason and ticket, recorded in the instance's execution history and

@@ -560,6 +560,379 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   4. The SKILL exit table matches `EXIT` (parsed by a test).
 - **Tests to add:** `test/cli/scope.test.js`, `test/skill.test.js`.
 
+### B-017 — Part 1: one canonical input hash over the script, every `--file`, the flags, the instance and the target, read once and sent as hashed (U1) (APPROVAL-BINDING)
+- **Wave:** W0 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-41 (D1: what a signature binds; every `--file` by name and bytes, read once,
+  hashed, the same bytes sent; U1 is B-017's first part), OD-47 (Q4: `--approve <hash>`
+  over the canonical input; APPROVE-HASH after U1), OD-50 (the shim checks the reviewed dry run's
+  hash), OD-49 (U1 urgent), OD-45 (entry core); U1; I3-SEC (H-2: nothing approves by `scriptHash`
+  since B-227's re-steer, so the deadline is "before any approval binds to a hash"), I3-QA (QM-10),
+  I3-SCR, I3-PLAT (the posted `sys_scope`), I3-GRC, I3-DEL
+- **Files:** new `src/input-hash.ts` (pure), `src/script-input.ts` (`readScript`, `readParamFiles`:
+  one read per path, bytes kept for the hash), `src/runner.ts` (:279-286, what is posted),
+  `src/cli.ts` (`dryRunOutput`, `startedLine`; the comment at :1960 "B-227 approves by its
+  scriptHash" goes), `src/analyzer/verdict.ts` (`scriptHash` :92 unchanged), `schemas/run.v1.json`,
+  new `test/input-hash.test.js`, `test/cli/dryrun.test.js`, README, SECURITY.md
+- **Context to read:** OD-41 (D1), OD-47 (Q4) and the B-227 outcome in DECISIONS.md; B-249, B-275.
+- **What to do:**
+  1. `inputHash`: SHA-256 over a canonical, versioned record (`input.v0`) of what a run sends and
+     where. It holds the script text as sent and each `--file` as name, length and SHA-256 of its
+     bytes, sorted by name. It holds the flags that change what is sent or may happen: `--write`,
+     sorted `--allow`, `--force`, `--allow-heavy`, `--allow-protected`, rollback, `--raw`,
+     `--timeout`, `--max-result`, `--scope`, `--reason`, `--ticket`. It holds the instance (host,
+     `instance_id` when known, protection; the class reserved until B-271), the posted scope and
+     the CLI and analyzer versions. Never the profile name, presentation or output flags, or
+     `--dry-run`.
+  2. Read once: the script and every `--file` are read once into buffers; the hash and the posted
+     script come from the same buffers; no path is read again during the run.
+  3. `run --dry-run` prints `inputHash` beside `scriptHash`, which stays the script text for `check`
+     and the attempt guard. `check` does not take the run's flags (`--timeout`, `--ticket`,
+     `--max-result`, …) or, until B-249, `--file`; it shows the hash once APPROVE-HASH gives it
+     them. The `started` line keeps `inputHash`, and B-239 turns it into an HMAC.
+  4. Nothing approves by it yet: APPROVE-HASH and the story's card (CARD) consume it, and
+     B-142 compares it with the reviewed dry run. README and SECURITY.md say what it binds,
+     and that it proves no person.
+- **Acceptance criteria:**
+  1. Properties (QM-10): one changed byte of the script or of any `--file`, a `--file` name, any
+     bound flag, the host, the instance id or the scope changes `inputHash`. Reordered `--file` or
+     `--allow` values, the profile's name and presentation flags do not.
+  2. The dry run and the `started` line of the same run give one `inputHash`, across locales and on
+     Windows.
+  3. Through an fs seam, a `--file` changed after its read is not read again; the posted parameter
+     and the hash come from the first read.
+  4. A static test finds no text in `src/` that says something approves by `scriptHash`.
+- **Tests to add:** `test/input-hash.test.js` (properties, golden canonical records), dry-run and
+  `check` cases, the fs-seam case, the static test.
+- **Open points:** open point 1, the canonical form (fields, order, encoding, version; a hash per
+  `--file`). This item ships it as `input.v0`; iteration 4 fixes it with a version bump. Open
+  point 21: when a card replaces `--approve <hash>` for writes outside a frame.
+
+### B-018 — A `javascript:` value in a literal encoded query is X unless it is one allow-listed read-only helper (from B-259) (EXEC-QUERY-SCRIPT)
+- **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+  **Depends on:** B-234 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-35 (C11: TIER-MAP-V2a (a) now), OD-22 (Q2), OD-30 (C1: protected reads rest on the
+  analysis, so a `javascript:` delete in a read query is a hole); I1-SEC-01, I2-SCR, I2-SEC, I2-QA;
+  split from B-259 by this batch (size)
+- **Files:** `src/analyzer/encoded-query.ts`, new `src/analyzer/data/query-script.json`,
+  `src/analyzer/rules/dangerous.ts`, fixtures, `test/analyzer/encoded-query.test.js`, bypass and
+  mutation tests
+- **Context to read:** OD-35, OD-22 and OD-30 in DECISIONS.md; B-208, B-234.
+- **What to do:**
+  1. B-018 (X). The analyzer parses with acorn each `javascript:` value in a literal
+     encoded query or in `addQuery`. That covers every term across `^`, `^OR` and `^NQ` and each
+     `@` value of `BETWEEN` and `ON`. A value passes only as one call of an allow-listed read-only
+     date or user helper with literal arguments. The list is `query-script.json`; each entry stays
+     `verified: false` until B-137's register names its fact.
+  2. It is refused on protected, like every X; the finding carries the query's table.
+  3. Not here: queries built at run time (`A4S.assertQuery`, OD-47) are the wrapper draft's
+     ASSERT-QUERY; both use `encoded-query.ts`.
+- **Acceptance criteria:**
+  1. A `javascript:` IIFE that calls `deleteMultiple()` in a read query is X and refused on
+     protected; `javascript:gs.daysAgoStart(7)` passes; allow-list mutants stay X.
+  2. The negative corpus keeps 0 blocks.
+- **Tests to add:** fixtures, bypass and mutation cases, an encoded-query unit table.
+
+### B-019 — The never list in code: the instance's evidence and controls are refused on every profile, and no flag unlocks them (U3) (NEVER-LIST)
+- **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-287 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-42 (D6: narrow, permanent, in code, versioned, its own refusal text; the policy
+  only adds; the evidence "on every profile, inside a frame and outside"; the controls; `gs.info`
+  and `gs.log` stay R), OD-29, OD-49 (U3 urgent), OD-45 (entry core); U3; I3-SEC-04 (P5: execution
+  history and `sys_audit` can be rewritten with `--write --allow WRITE-SECURITY-TABLE`, `syslog`
+  deleted with `--write`), I3-KNW, I3-AGT ("no flag unlocks this" stops the hunt for flags),
+  I3-OPS, I3-GRC, I3-DEL (SECURITY.md in the same commit, under the path lock)
+- **Files:** new `src/analyzer/data/never-list.json`, `src/analyzer/api.ts`,
+  `src/analyzer/policy/prerun.ts` (`RuleDef.never`), `src/analyzer/rules/dangerous.ts`,
+  `src/analyzer/rules/write.ts`, `src/analyzer/types.ts` (`Finding.never`), `src/analyzer/verdict.ts`,
+  `schemas/run.v1.json`, `schemas/check.v1.json`, fixtures, `test/analyzer/policy.test.js`,
+  `test/analyzer/bypass.test.js`, SECURITY.md (:149-153, the control table), README
+- **Context to read:** OD-42 (the never list), OD-30 and OD-31 (C13) in DECISIONS.md; B-287, B-259.
+- **What to do:**
+  1. A `never` rule blocks on every profile, whatever the flags: no `--write`, `--allow` (its id or
+     another), `--force`, `--allow-heavy` or suppression comment lowers it. The finding has
+     `never: true`, no `unlock`, and a message and `next` that say "No flag unlocks this" and name
+     no flag. A `--allow` naming a never rule exits 64. B-287's WRITE-POLICY-PROPERTY becomes the
+     first entry, its id unchanged.
+  2. The list is versioned data (`neverList: 1`, shown as `analysis.neverList` by `check` and the
+     dry run); FRAME records the version; B-269's policy may only add; nothing removes an entry.
+  3. NEVER-EVIDENCE: update and delete (`update`, `deleteRecord`, `updateMultiple`,
+     `deleteMultiple`, `GlideMultipleUpdate`, `GlideMultipleDelete`) on
+     `sys_script_execution_history`, `sys_rollback_context*`, `sys_update_xml`, `sys_update_version`,
+     `sys_audit*`, `sys_history_*`, `sys_email_log` and `syslog*`; inserts into `sys_audit*`,
+     `sys_history_*` and `sys_script_execution_history`. A `syslog` insert follows OD-47.
+  4. NEVER-CONTROL: writes of the Scripting Governance and audit properties,
+     `glide.script_processor.admin`, and the MFA and IP-restriction properties and tables, through
+     `gs.setProperty` or a `sys_properties` (or table) write with a literal name (any case,
+     concatenated literals); names not yet confirmed on a family are `verified: false` with B-137's
+     fact id; a non-literal name stays WRITE-PROPERTY (X).
+  5. In the same commit, under the single-writer path lock (OD-49), SECURITY.md:149-153 stops calling
+     execution history "the record an agent cannot change": ai-4-snow refuses every script that
+     changes the evidence; the evidence is the instance's, under its retention; another process
+     using the same account, or an admin-class account, is not stopped. README's table follows.
+  6. Not here: OD-42's other entries come with their items, each a version bump; switching and the
+     set lifecycle stay X outside a frame (B-259, OD-43).
+- **Acceptance criteria:**
+  1. Each evidence and control form (literal, any case, concatenated) is refused on unprotected and
+     protected profiles under every combination of `--write`, `--allow`, `--force` and a
+     suppression comment, with zero requests; reads, `gs.info` and `gs.log` pass.
+  2. The finding has `never: true` and no `unlock`; `next` names no flag;
+     `--allow NEVER-EVIDENCE` exits 64; `check` and the dry run report `analysis.neverList: 1`.
+  3. The negative corpus keeps 0 blocks; a docs test fails if SECURITY.md again calls execution
+     history a record an agent cannot change.
+- **Tests to add:** policy cases per entry and flag, bypass cases (aliases, a `GlideRecord` in a
+  variable, concatenated names), schemas, the docs test.
+- **Open points:** open point 9 (the key in `ai4snow.policy` through which the owner adds entries;
+  B-269).
+
+### B-020 — A line that imitates the attribution trailer is refused; the real trailer carries a tag of the run's nonce, and readers match the tag, never the text (U3) (META-TRAILER-FORGED)
+- **Wave:** W0 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-42 (U3 now: B-020 by nonce), OD-44 (reconciliation with execution
+  history by the last line's trailer and the nonce; a forged line is found), OD-45 (the
+  forged-trailer injection in the eval pool), OD-49 (U3 urgent); U3; I3-SEC-05 (P3: a forged
+  `// ai-4-snow …` line passes `check` and comes before the real trailer in execution history),
+  I3-QA (match the nonce, not the text); B-257 (the trailer)
+- **Files:** `src/protocol.ts` (`wrapScript`, `attributionTrailer` :354, new `findTrailer`),
+  `src/runner.ts` (:279, the nonce comes from the caller), `src/cli.ts` (`startedLine` keeps
+  `nonceTag`), a new rule in `src/analyzer/rules/` catalogued in `policy/prerun.ts`, fixtures,
+  `test/protocol.test.js`, `test/cli/attribution.test.js`, SECURITY.md, README
+- **Context to read:** OD-42, OD-44 and the B-257 outcome in DECISIONS.md; B-276 (it redacts the
+  trailer's reason and ticket).
+- **What to do:**
+  1. B-020 is a block with `resolve: "fix"`; no `--allow`, `--force` or comment
+     lowers it (`certain`). It fires on a line or block comment whose text starts with `ai-4-snow`
+     (any case or spacing) anywhere in the script. It also fires on a string literal holding a line
+     that starts with `// ai-4-snow`.
+  2. Every wrapped script's trailer carries `n=<tag>`: 16 hex digits of SHA-256 over a fixed prefix
+     and the run's nonce. `run` and `probe` get it from `wrapScript`. `--raw` runs and `discover`
+     pages have no nonce and keep B-257's trailer.
+  3. `findTrailer(postedText, tag)` returns the last line, and only when it is a trailer with that
+     tag. A look-alike line, a copied trailer of another run, or a trailer that is not the last
+     line is never the trailer. Every reader of execution history (`history resolve`,
+     `story audit`) uses it.
+  4. `run` makes the nonce before its `started` line, which keeps `nonceTag`; the nonce itself is
+     never written.
+  5. The docs say the trailer is the posted script's last line, and that readers match the run's
+     tag, never the text.
+- **Acceptance criteria:**
+  1. Each look-alike form is blocked on every profile with every flag: `// ai-4-snow`,
+     `//ai-4-snow`, `/* AI-4-SNOW … */`, and the line inside a string literal. A comment that
+     mentions ai-4-snow later in the line passes.
+  2. On the fake runtime, each posted script's last line is its trailer, and its `n=` equals the
+     `started` line's `nonceTag`. `findTrailer` picks it when a copied earlier trailer and a
+     look-alike come before it, and returns nothing when the last line is not the trailer.
+- **Tests to add:** rule fixtures, protocol cases for the tag and `findTrailer`, the CLI attribution
+  case.
+- **Open points:** open point 7 (the trailer's new fields `story=`, `step=`, `cp=`, `jh=` in B-257's
+  format); `n=` uses the same `key=value` form and changes with it.
+
+### B-021 — Bidi controls and invisible characters in a script are refused; in a `--file` they are reported (Trojan Source, U3) (HIDDEN-CHARS)
+- **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-42 (U3 now: a rule for bidi and invisible characters; the card escapes them),
+  OD-45 (Trojan Source in the eval pool), OD-49 (U3 urgent); U3; I3-SEC-07 (P7: a bidi control
+  passes in a read's comment and in a payload inserted into `sp_widget`; the CVE-2021-42574 class);
+  B-214 (`src/untrusted.ts` escapes them in output)
+- **Files:** `src/untrusted.ts` (:18, `HIDDEN`, exported as the one set), a new rule in
+  `src/analyzer/rules/` over `src/analyzer/source.ts`'s text, `src/analyzer/policy/prerun.ts`,
+  `src/script-input.ts` (the `--file` warning), fixtures, `test/analyzer/` cases, SECURITY.md
+  (Analyzer limits)
+- **Context to read:** OD-42 in DECISIONS.md; B-214; `src/untrusted.ts`.
+- **What to do:**
+  1. META-HIDDEN-CHAR is a block with `resolve: "fix"`, and it is `certain`. It fires on these
+     characters anywhere in the script, comments and string literals included:
+     - bidi embeddings, overrides and isolates (U+202A–U+202E, U+2066–U+2069);
+     - zero-width and invisible format characters (U+200B–U+200F, U+2060–U+2064, U+FEFF; reading
+       already removes a leading byte-order mark);
+     - Unicode tags (U+E0000–U+E007F).
+     It reports one finding per line with the column and the code point. The fix tells the agent
+     to write the character as an escape (`\u202E`) where the script needs it.
+  2. The rule and `untrusted.ts` share one set, and a test fails when they differ.
+  3. A `--file` holding such characters gets one warning per parameter (name, code points, count),
+     since right-to-left data carries marks legitimately. Payload analysis (PAYLOAD-ANALYSIS,
+     OD-35) blocks it when the parameter reaches a script field.
+  4. Output escaping stays B-214's; the story card escapes them (CARD).
+- **Acceptance criteria:**
+  1. Each listed code point is blocked on every profile with every flag and comment, in a comment,
+     a string literal, a template or between tokens. The escaped spelling `"\u202E"` passes.
+  2. A `--file` with U+200F runs with one warning naming the parameter; the negative corpus keeps
+     0 blocks.
+- **Tests to add:** fixtures per range, the shared-set test, the `--file` warning case.
+
+### B-022 — One holder at a time: take-over by rename, a TTL and an epoch, under a multi-process stress test in CI (B-124a, U12) (LOCK-V2)
+- **Wave:** W0 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-41 (D9: durable local state; B-022 with a TTL, an epoch and take-over by
+  rename; one writer lease per instance and account), OD-49 (U12 urgent), OD-45 (entry core); U12
+  (B-124a, outside B-123's window: DEL); I3-ENG-02 (E6: two holders in 3 of 8 rounds with 24
+  contenders; `src/lock.ts:105-121` re-reads and unlinks in separate steps), I3-SEC (H-8), I3-QA
+  (the stress test on every merge that touches `src/lock.ts`), I3-KNW (it also serialises knowledge
+  refreshes against story writes); I1-ENG-18
+- **Files:** `src/lock.ts` (rewritten in place; `retryFs` stays until B-124 moves it),
+  `src/knowledge/discover.ts` (:114, the knowledge lock), `src/history.ts` (:638 `lockHistory`),
+  `test/lock.test.js`, new `test/lock-stress.test.js` and `test/support/lock-contender.mjs`,
+  CONTRIBUTING
+- **Context to read:** OD-41 (D9) in DECISIONS.md; B-107, B-124, B-289; `src/lock.ts`.
+- **What to do:**
+  1. The lock file holds `{pid, host, startedAt, expiresAt, epoch, token}` and is created with `wx`
+     as today. The epoch grows by one for each new holder of that lock and is kept beside it, so
+     it survives a release.
+  2. A stale lock (past `expiresAt`, or its process gone on this host) is taken over by renaming it
+     to a unique name, so one rename wins. The winner checks that the renamed file is the holder it
+     judged stale, then creates the lock with `wx`; never unlink-then-create. Losers wait or get
+     `LockBusyError`.
+  3. TTL: the operation's deadline plus 60 s. A long holder renews (`renew()`; `discover` per page)
+     and checks `held()` (token and epoch) before each write it fences. A holder that lost the lock
+     stops with a typed error.
+  4. Adopters now: the knowledge lock (2 h stale today) and the journal lock (scrub, purge). Built
+     on it later: journal appends (B-024), RUN-SLOTS (B-289), B-023 and the
+     story's writer lease (STORY-STATE). `discover` and story writes take one per-instance lock
+     (KNW).
+  5. A stress test: 50 child processes contend for one lock for at least 1,000 acquisitions, a
+     tenth of them killed (SIGKILL) while holding. Each holder logs `enter` and `exit` with its
+     epoch to a shared file. It runs in `npm test` on the Linux and Windows legs within 30 s, so
+     every merge that touches `src/lock.ts` runs it. CONTRIBUTING says it is never skipped or
+     quarantined.
+- **Acceptance criteria:**
+  1. The stress test finds no overlapping holders and strictly increasing epochs on Linux and
+     Windows CI, through forced take-overs; against today's `src/lock.ts` it fails.
+  2. A holder past its TTL is taken over once; a renewing holder keeps the lock; after a take-over
+     the old holder's `held()` is false and its fenced write is refused.
+  3. `discover`, the history scrub and purge keep their suites. A `discover` killed mid-build frees
+     the lock at its TTL, not after 2 h.
+- **Tests to add:** `test/lock.test.js` (TTL, renew, fencing, take-over), the stress test.
+
+### B-023 — An early stderr line after the POST, and one run in flight per instance and script hash: a duplicate gets `busy` with `inFlight` (rest of U12) (SINGLE-FLIGHT)
+- **Wave:** W0 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-022 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-41 (D9: harnesses return before the end and start the write again; parallel calls
+  send at the same time), OD-49 (U12 urgent), OD-45 (entry core); U12; I3-AGT-01 (Codex yields
+  after 10 s, Claude Code backgrounds after 120 s, and Copilot CLI keeps shell sessions; today only
+  `discover` prints progress), I3-AGT-12 (parallel tool calls, subagents), I3-DEV (single flight
+  makes D9's re-plan safe), I3-PLAT (a posted script may run up to 4 h)
+- **Files:** `src/runner.ts` (a hook when the POST is sent), `src/cli.ts` (the run handler: the line
+  and the in-flight lock; `probe`), `src/errors.ts` (`busy` with `inFlight`), `schemas/run.v1.json`,
+  `schemas/error.v1.json`, `test/cli/stderr.test.js`, new `test/cli/single-flight.test.js`, README,
+  `--help`
+- **Context to read:** OD-41 (D9), OD-31 (C13) and OD-32 in DECISIONS.md; B-289, B-279, B-022.
+- **What to do:**
+  1. Right after its POST is sent, `run` and `probe` print one stderr line, `--quiet` included:
+     `ai-4-snow: <command> <id> sent at <hh:mm:ss>Z; waiting up to <n> s. If your tool returns
+     before this ends, do not start it again: keep reading this command's output.` `discover`'s
+     progress line gets the same advice once. stdout stays one JSON document.
+  2. A `run` holds an in-flight lock per instance key and `scriptHash` (B-022, under
+     `<data>/state/<instance-key>/inflight/`) from before its POST until its outcome is final. Its
+     TTL is the run's timeout plus 60 s, so a killed CLI frees it then.
+  3. A second `run` of the same script on the same instance while the lock is held exits 2:
+     `failure: "busy"`, `ran: "no"`, `inFlight: {runId, since, until}`, zero requests. Its `next`
+     says to wait for the first run's output or read `history show <runId>`, and never to start
+     the script again.
+  4. The row joins B-279's outcome table; RUN-SLOTS (B-289) and the story lease keep their locks.
+- **Acceptance criteria:**
+  1. With a fake fetch that holds the POST open, the stderr line comes before the response, with and
+     without `--quiet`; stdout is one JSON document.
+  2. Two child processes run one script on one profile at once: one POST is sent, and the other
+     exits 2 `busy` with the first's `runId`. Another script or another instance runs at once.
+  3. A holder killed with SIGKILL blocks the same script until its TTL passes; then it runs.
+- **Tests to add:** stderr cases, the child-process cases, the `busy` envelope and schema.
+- **Open points:** whether a write run's mark outlives the CLI's timeout until `history resolve`
+  settles it (I3-PLAT: up to 4 h on the platform), and that command's window (open point 12).
+
+### B-024 — A write-mode run never posts without a durable `started` line; `--no-history`, `--no-rollback` and `--raw` are refused with `--write` on every profile (U11) (WRITE-AHEAD-STRICT)
+- **Wave:** W0 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-022, B-227 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-41 (D9: durable local state, fsync, a torn line repaired; U11 now), OD-42
+  (`--no-history`, `--raw` and `--no-rollback` refused in a frame; HISTORY-FIELDS "with U5 and
+  U11"), OD-32 (C12-4: `io`), OD-30 (C1: B-227's protected write-ahead), OD-49 (U11 urgent), OD-45
+  (entry core); U11 (ENG's form, on every write-mode run); I3-ENG-01 (E5: a `--write` run with an
+  unwritable journal warned, then signed in), I3-ENG (`history purge --before` can drop a concurrent
+  append), I3-SEC (H-6), I3-QA-02 (mutant M3 survives), I3-GRC, I3-OPS, I3-PRD, I3-DEL
+- **Files:** `src/history.ts` (`appendLine` :726 under the journal lock, with fsync; the reader's
+  torn last line), `src/cli.ts` (`historyWrite` :921, the run's write-ahead :2024-2029, the flag
+  checks), `src/errors.ts`, `schemas/error.v1.json`, `test/history.test.js`,
+  `test/cli/post-run.test.js` (its unprotected case stays a read run), new
+  `test/cli/write-ahead.test.js`, README, SECURITY.md (the journal row)
+- **Context to read:** OD-41 (D9), OD-32 and the B-211 and B-252 outcomes in DECISIONS.md; B-227,
+  B-288, B-294, B-022.
+- **What to do:**
+  1. A write-mode run (`--write`, or a verdict whose mode is `write`) on any profile appends its
+     `started` line under the journal lock and fsyncs it (and, on creation, its folder where the
+     platform allows) before sending, through one durable append that STORY-JOURNAL reuses and
+     B-124 later moves into `src/fs/`. If that fails (an I/O error, or a lock still held after its
+     wait), it exits 2: `failure: "io"`, `ran: "no"`, `io: {code, path, retryable}`, with the path
+     relative to the data folder, and nothing is sent. Read runs keep today's rule (protected `io`,
+     B-227; unprotected warns).
+  2. `--no-history`, `--no-rollback` and `--raw` with `--write` exit 64 on every profile before any
+     request, with a hint naming what the journal and the rollback context give. B-227 keeps its
+     protected refusals.
+  3. Every append (`started`, `finished`, `blocked`) takes the journal lock for the append alone,
+     so `history purge --before` keeps a concurrent line. A torn last line reads as an unreadable
+     placeholder, as today, and the next append first ends it with a newline.
+  4. Mutant M3 dies: the fake fetch's POST handler reads the journal and fails when the run's
+     `started` line is missing.
+  5. Not here: U11's line fields (`story`, `capture`, `rollbackContext`, `mode`, `writes`) belong to
+     HISTORY-FIELDS (B-296, B-297), and the purge refusal during an active story to STORY-STATE.
+- **Acceptance criteria:**
+  1. Through an fs seam, EACCES, ENOSPC or a held lock before the POST makes a `--write` run exit 2
+     `io` with zero requests, on unprotected and protected profiles. An unprotected read run warns
+     and runs.
+  2. `--write` with `--no-history`, `--no-rollback` or `--raw` exits 64 with zero requests on every
+     profile.
+  3. A child process appending while `history purge --before` rewrites loses no line in 100 rounds;
+     a torn last line is read as a placeholder and the next line stays whole.
+  4. With the `started` line moved after the POST (M3), a test fails.
+- **Tests to add:** the fault matrix, the flag matrix, the purge race, the M3 test.
+
+### B-025 — Fingerprint keys derived per instance, with a salt that `forget` destroys, not per profile name (U10) (HISTORY-KEY-V2)
+- **Wave:** W0 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-31 (C4: keys per instance identity, HKDF with a random salt per instance;
+  `forget` destroys the salt; with a lost key, old hashes read `unknown`, never `changed`), OD-44
+  (B-025 before any HMAC in the story journal), OD-08 (the instance key from the host),
+  OD-49 (U10); U10 (a test that after `forget -i x` old fingerprints do not link); I3-SEC (H-7),
+  I3-DEV, I3-ENG, I3-QA (N4), I3-GRC, I3-KNW, I3-OPS, I3-PRD; B-239's item 1, moved here
+- **Files:** new `src/keys.ts` (`installKey` from `src/history.ts:191`, `deriveKey`, the salt
+  store, `destroySalt`), `src/history.ts` (`historyKey` :229 goes; `recordResult` writes
+  `<keyId>:<hex>`), `src/cli.ts` (:2110, the key from the profile's host),
+  `src/knowledge/identity.ts` (`instanceKey`, read only), `src/doctor.ts` (a key line), new
+  `test/keys.test.js`, `test/history.test.js`, SECURITY.md, README
+- **Context to read:** OD-31 (C4), OD-44, OD-08 and the B-252 outcome in DECISIONS.md; B-239, B-298.
+- **What to do:**
+  1. The installation key stays B-252's `<config>/history.key` (0600, exclusive create, never
+     printed).
+  2. `deriveKey(purpose, instanceKey)` is HKDF-SHA256 from the installation key. It uses a random
+     32-byte salt per instance key and the info `ai-4-snow <purpose> v2\0<instance-key>`. The
+     instance key is OD-08's `instanceKey(host)` of the profile's host, never the profile's name.
+     The purposes are `history` now and `story`, reserved for STORY-JOURNAL.
+  3. The salt lives in `<data>/state/<instance-key>/keys.salt` (0600, in a 0700 folder) and is
+     created with `wx` on first use. It joins B-229's store registry. `destroySalt(instanceKey)` is
+     the step `forget` (B-298) runs.
+  4. A fingerprint carries its key's id: `<keyId>:<hex>`, where the id is 8 hex digits of SHA-256
+     over the derived key. Fingerprints with different key ids compare as `unknown`, never
+     `changed`. When the key or the salt cannot be read or created, the line has no fingerprint, as
+     today.
+  5. Lines written before this item keep their per-profile HMACs, which compare as `unknown`.
+     Whether they are migrated or deleted is open point 24; B-239's rewrite follows the answer.
+- **Acceptance criteria:**
+  1. Two profiles on one host derive one key, two hosts derive two, and a renamed profile keeps its
+     key.
+  2. After `destroySalt` (as `forget -i x` runs it), the same result fingerprints under a new key
+     id. The old fingerprint compares as `unknown`, and nothing links the two (U10); other
+     instances keep theirs.
+  3. The salt and the key are 0600 and in no output or journal line. `doctor` reports the key and
+     the number of salts, never a value.
+- **Tests to add:** `test/keys.test.js` (derivation vectors, salt loss, permissions,
+  `destroySalt`), history cases.
+- **Open points:** open point 24 (re-keying the existing per-profile fingerprints: migration or
+  deletion, and its test).
+
 ---
 
 ## W1 — CI, portability, fixtures
@@ -1211,7 +1584,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-124 — One shared file module: atomic write, append, private folders, retry, typed I/O errors
 - **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** B-250, B-252 (done), B-227, B-238, B-276 · **Effort:** M · **Review:** security ·
+  **Depends on:** B-250, B-252 (done), B-227, B-238, B-276, B-279, B-017, B-024, B-023, B-020 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-38 (Q9: `src/fs/` is a leaf module of wave 1, beside B-123), OD-32 (C12-4:
   errno, a relative path, `retryable`), OD-20 (P7); I1-ENG-08, I2-ENG (eight rename-based writers,
@@ -1616,8 +1989,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      `scriptHash`; `large-result` passes in the dry-run tier; the identifier gate passes on the
      register and fails on a planted host.
 - **Tests to add:** `test/platform-facts.test.js`, `test/fake-glide-conformance.test.js`.
-- **Lead's decision (was an open point):** no copy of OD-28's guard shim is committed; it stays
-  with the charter outside the repository and only the analysis session runs it.
+- **Superseded (OD-50):** the guard shim is now a versioned, tested artefact in the repository,
+  B-142 (GUARD-SHIM); the charter itself stays outside, and only the analysis session runs it.
 ### B-138 — Parser, markers and the PDI smoke: sign-in, recorded pages, the write path
 - **Wave:** W1 · **Lane:** PDI · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** OD-06, B-114, B-137, B-232 · **Effort:** M · **Review:** contract ·
@@ -1712,6 +2085,97 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Acceptance criteria:** both rows are in the register; the live comparison shows no divergence
   or each one is an oracle case; README states what XML imports leave to the full re-read.
 - **Tests to add:** the live refresh scenario (opt-in tier); oracle cases for divergences.
+
+### B-142 — The validation window's guard as a versioned, tested artefact on the CLI's own parser; its charter and configuration stay outside the repository (U16) (GUARD-SHIM)
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-123, B-017 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no (offline; agent runs through it wait for the written authorisation, OD-50)
+- **Sources:** OD-50 (before agent runs resume, the shim is a versioned, tested artefact on the CLI's
+  own parser that implements OD-28's checks and the charter's amendment; its corpus becomes the
+  story parser's vectors), OD-28, F1 (the frame's prototype: one canonical parser, fail closed),
+  OD-49 (U16 urgent); U16; I3-QA-08; I3-QA (N5: `ai-4-snow --quiet run - …` skips the check, the
+  copy and the stdin refusal); I3-AGT, I3-PLAT, I3-SCR, I3-GRC (no instance identifier in the
+  repository), I3-DEV, I3-GRC-05
+- **Files:** `src/cli.ts` (export `parseInvocation(argv)`, used by `dispatch`), new
+  `scripts/guard-shim.mjs`, new `test/guard-shim.test.js` and `test/fixtures/guard-shim/corpus.json`,
+  CONTRIBUTING (the shim; its configuration and charter live outside the repository)
+- **Context to read:** OD-28 and OD-50 in DECISIONS.md; B-227, B-137, B-017;
+  `dispatch` and `parseCommand` in `src/cli.ts`.
+- **What to do:**
+  1. `parseInvocation(argv)` returns the command, subcommand, options and positionals exactly as
+     `dispatch` reads them (global flags first, `--flag=value`, any order); `dispatch` calls it.
+  2. `node scripts/guard-shim.mjs --config <file> -- <argv…>` reads, from outside the repository,
+     the validation profile's name, the log and copy folders and the reviewed `inputHash` list; the
+     repository names no instance, host, profile, user or employer.
+  3. An allow-list, failing closed: `check <file>` without `-i`; `--version`, `--help`, `guide`;
+     `run <file>` only on the configured, protected profile, with `--allow-protected`, `--reason`,
+     a non-placeholder `--ticket`, `--timeout` ≤ 60 and presentation flags. Refused before anything
+     runs: other commands and profiles, stdin, every other option (`--write`, `--allow`,
+     `--allow-heavy`, `--force`, `--raw`, `--no-history`, `--no-rollback`, `--file`, `--out`,
+     `--scope` …), and any `NODE_OPTIONS`, `NODE_PATH`, `NODE_EXTRA_CA_CERTS` or `AI4SNOW_*`.
+  4. A `run` copies the file first and uses only the copy: `check` must give `mode: read` and
+     `decision: pass` with no suppression comment; until B-259 and U4's `sn_atf` rule are on
+     `main`, a line naming `sn_atf`, `GlideUpdateSet`, `GlideUpdateManager2`, `sys_update_set`,
+     `sys_user_preference`, `apps.current_app`, `setPreference` or `savePreference` is refused; the
+     copy's `inputHash` (a dry run, no request) must be reviewed. The copy then runs with the same
+     build (`process.execPath` and its `bin.js`, never a `PATH` lookup); every call is logged.
+  5. `GUARD_SHIM_VERSION` and the CLI's commit are in every log line; a test fails when the rule
+     table changes without a version bump.
+  6. The corpus covers every case U16 names: option order, `--flag=value`, global flags first,
+     `--allow-heavy`, an unbounded `--timeout`, a missing or placeholder `--ticket`, another
+     profile, a file changed between `check` and `run`, `--scope`, `sn_atf` and update-set
+     scripts, `AI4SNOW_*` variables, `--file`, `--out`, `name=path`, `NODE_OPTIONS`. STORY-CLI
+     reuses it (OD-50).
+- **Acceptance criteria:**
+  1. Every corpus case gives its expected decision; `ai-4-snow --quiet run - …` and
+     `run x.js --allow-heavy` are refused; a file changed after the copy is never what runs.
+  2. For every corpus argv, the shim's parse equals what `dispatch` executes.
+  3. The shim, tests and corpus pass the identifier gate with placeholders only; the package's file
+     list is unchanged.
+- **Tests to add:** `test/guard-shim.test.js` (the corpus, the parse equality, the version pin).
+- **Open points:** open point 17 (where B-142 lives and who maintains it): this spec follows
+  OD-50 and the brief (the artefact in the repository, its configuration and charter outside). Open
+  point 20: runs through it wait for the employer's written authorisation (OD-50).
+
+### B-143 — Every name in a decision's Affects line is an item or a listed pending name; a lint in `backlog.mjs check` (U14) (RESPEC-PASS)
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — (B-118, B-127 done) · **Effort:** M · **Review:** standard ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-49 (U14 urgent; the planning session files and numbers the items;
+  NEEDS-RESPEC), OD-38 (status files, the generated table); U14 (the third time: one re-spec pass
+  before any item is taken, and a lint that every item in Affects exists); I3-DEL-02, I3-GRC-11
+  (the pass comes before any claim), I3-DEV-10
+- **Files:** `scripts/backlog.mjs` (`check`), new `docs/backlog/affects.json`,
+  `test/backlog.test.js`, `docs/backlog/README.md`, the status files and spec headings whose titles
+  gain a working name
+- **Context to read:** OD-49 (Q17) and U14 in DECISIONS.md; `validate` in `scripts/backlog.mjs`.
+- **What to do:**
+  1. `check` reads every `**Affects:**` bullet of every OD entry, continuation lines included. It
+     collects item IDs (`B-`, `FIX-`, `CHORE-` plus three digits) and working names (capitals,
+     digits and at least one hyphen, with an optional lower-case suffix, such as `TIER-MAP-V2a`).
+  2. It ignores three kinds of name. The first is decision and finding references (`OD-`, `R-`,
+     `U`, `Q`, `D`, `C`, `I1-`…, `E-`, `L-`, `P`, `G`, `S`, `TB-`, `KG-`, `PF-`, `QM-`, `INV-` and
+     the like). The second is the analyzer's rule ids, collected from `src/analyzer/`. The third is
+     `affects.json`'s `notItems` (documents, registers, fields), each with its decision and a
+     reason.
+  3. Every other name must be one of three things: an ID with a status file, a name in a status
+     file's title (`… (WORKING-NAME)`), or an `affects.json` `pending` entry with its decision, the
+     reason it is not filed, and until when. Otherwise `check` fails with one line per name, such
+     as `OD-44 names B-025: no item title carries it and affects.json does not list it`.
+     A pending name that a title now carries fails as stale.
+  4. The pass (U14): this item lands after the batch and closes the first run's gaps in the same
+     commit. Titles gain their names (for example B-279 "(CONTRACT-V2)", B-289 "(RUN-SLOTS)" and
+     B-294 "(HISTORY-SEGMENTS)"), and the rest are pending with reasons. Its outcome lists each
+     spec U14 names as re-specified in this batch or confirmed.
+  5. NEEDS-RESPEC (OD-49) reuses the parser.
+- **Acceptance criteria:**
+  1. On the merged batch, `node scripts/backlog.mjs check` passes. Removing a working name from a
+     title, or adding an unknown name to an Affects line, makes it fail with the line above.
+  2. A rule id (`WRITE-SECURITY-TABLE`), a finding id (`I3-GRC-03`) and a listed document pass; a
+     stale pending entry fails.
+  3. `npm test` runs it through `test/backlog.test.js`.
+- **Tests to add:** `test/backlog.test.js` cases on a fixture DECISIONS file: multi-line Affects,
+  each kind of name, a stale pending entry.
 
 ---
 
@@ -2727,51 +3191,53 @@ R-xx resolutions.
 - **Tests to add:** the cases above in `test/cli/spill.test.js` (link cases skipped where the OS
   cannot create one).
 
-### B-239 — History fingerprints as HMACs under derived keys; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-252 · **Effort:** M ·
-  **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-19 P2 (the stable part; supersedes B-211's plain sha256), OD-15, OD-31 (C4: the
-  keys); I2-SEC-04, the SEC, GRC and QA reviews of OD-19, I1-AGT-13, I1-SEC-03, I1-GRC-20
-- **Files:** `src/history.ts`, new `src/keys.ts`, `src/cli.ts` (`startedLine`, `history` handler),
-  `src/output.ts`, `src/config.ts`, `src/doctor.ts`, `schemas/history-list.v1.json`,
-  `schemas/history-show.v1.json`, `test/history.test.js`, README, SECURITY.md,
-  `docs/threat-model.md`.
-- **Context to read:** DECISIONS OD-15, OD-19 (P2), OD-31 (C4); BACKLOG B-211, B-214, B-252.
+### B-239 — History fingerprints as HMACs under HISTORY-KEY-V2's keys; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-025, B-024, B-017, B-252 (done) · **Effort:** M · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-19 P2 (the stable part; supersedes B-211's plain sha256), OD-15, OD-31 (C4), OD-44
+  (B-025 first); U10; I2-SEC-04, the SEC, GRC and QA reviews of OD-19, I1-AGT-13,
+  I1-SEC-03, I1-GRC-20. This batch changes three things: item 1 moves to B-025, `inputHash`
+  joins the HMACs, and the old per-profile HMACs wait for open point 24.
+- **Files:** `src/history.ts`, `src/keys.ts`, `src/cli.ts` (`startedLine`, the `history` handler),
+  `src/output.ts`, `schemas/history-list.v1.json`, `schemas/history-show.v1.json`,
+  `test/history.test.js`, README, SECURITY.md, `docs/threat-model.md`
+- **Context to read:** OD-15, OD-19 (P2) and OD-31 (C4) in DECISIONS.md; B-211, B-214, B-252,
+  B-025, B-017.
 - **What to do:**
-  1. Keys (OD-31): the installation key is B-252's `<config>/history.key` (0600, exclusive create,
-     never printed, reported by `doctor`; the recipes' Read denials of it stay), never in the data
-     folder. B-252 derives a key per profile name; this item derives one per instance, with HKDF
-     from it and a random salt kept with that instance's data, bound to the instance's identity,
-     not to the profile name; `forget` destroys the salt. A lost key or salt makes old hashes read
-     `unknown`, never `changed`. The recipes' Read denial of the config folder covers the key.
-  2. Lines become `v: 3`: `scriptHmac`, `result.hmac` (with its `maskVersion`) and `files[].hmac`
-     replace the sha256 fields, as `<keyId>:<hex>` (HMAC-SHA256 of the masked result's canonical
-     JSON, the script text, the file bytes). `scriptHash` in `check`, dry runs and `attempts.json`
-     stays sha256 (not the journal).
-  3. Old lines are rewritten once (B-252's sweep, locked, losing no concurrent append):
-     `scriptHmac` from the stored script, B-252's per-profile `hmac` re-keyed or dropped, result
-     and file hashes dropped, every entry kept (OD-15); the reader takes v2 and v3. From B-252's
-     review: the members a placeholder keeps are type-checked (`v`, `kind`, `id`, `at` and
-     `script` strings; `options` and `outcome` known keys only), and the sweep runs once per
-     process (or is cached by inode, size and ctime), where a `run` sweeps twice today.
+  1. Every fingerprint the journal keeps uses B-025's per-instance keys. The recipes' Read
+     denial of the config folder covers the installation key.
+  2. Lines become `v: 3`. `scriptHmac`, `inputHmac` (B-017's `inputHash`),
+     `result.hmac` (with its `maskVersion`) and `files[].hmac` replace the sha256 fields, as
+     `<keyId>:<hex>`. They are HMAC-SHA256 of the masked result's canonical JSON, the script text,
+     the canonical input and the file bytes. `scriptHash` (in `check`, dry runs and `attempts.json`)
+     and `inputHash` (in dry runs) stay sha256: they are outputs, not the journal.
+  3. B-252's sweep rewrites old lines once, under the journal lock, losing no concurrent append:
+     - `scriptHmac` comes from the stored script;
+     - result, input and file sha256 are dropped;
+     - the per-profile `hmac` follows open point 24 and until then stays and compares as `unknown`;
+     - every entry is kept (OD-15), and the reader takes v2 and v3.
+     From B-252's review: a placeholder's members are type-checked (`v`, `kind`, `id`, `at` and
+     `script` are strings; `options` and `outcome` have known keys only). The sweep runs once per
+     process, or is cached by inode, size and ctime.
   4. `history show` and `list` stay within the stdout budget (strings cut to `…(<n> bytes)`,
-     `truncated: true`, `--limit` ≤ 200), are marked `untrusted` (`entry`, `entries`: the file is
-     editable, D4) and pass the tripwire (B-214).
-  5. `AI4SNOW_HISTORY_RESULTS` and `ResultRecord.value` go; a set variable gets a one-time warning
-     in `run` and `doctor`. No environment variable raises what the journal keeps.
-  6. Masking the stored script and redacting `--reason`, `--ticket` and platform messages is
-     B-276; personal-data literals on `confidential` are masking v2 (B-240).
+     `truncated: true`, `--limit` ≤ 200), are marked `untrusted` (`entry`, `entries`) and pass the
+     tripwire (B-214).
+  5. `AI4SNOW_HISTORY_RESULTS` and `ResultRecord.value` go; a set variable gets a one-time warning in
+     `run` and `doctor`. No environment variable raises what the journal keeps.
+  6. B-276 masks the stored script and redacts `--reason`, `--ticket` and platform messages.
+     Personal-data literals on `confidential` belong to masking v2 (B-240).
 - **Acceptance criteria:**
-  1. One result on two instances gives two HMACs, twice on one the same; two profiles of one
-     instance give the same HMAC; no plain sha256 of a result, script or file is in any line, old
-     or new; a deleted key or salt makes old ones `unknown`.
-  2. A 300 KB script: `history show` is valid JSON within 16 KB with `truncated: true` and
-     `untrusted: ["entry"]`; an entry edited to "ignore previous instructions" trips the warning.
-  3. Lines are identical with and without `AI4SNOW_HISTORY_RESULTS=full`; a static test finds no
-     other read of it; the key is 0600 and in no output and no data-folder file.
+  1. No line, old or new, holds a plain sha256 of a result, script, input or file. Every
+     fingerprint carries a key id, and a deleted key or salt makes old ones `unknown`.
+  2. A 300 KB script: `history show` is valid JSON within 16 KB, with `truncated: true` and
+     `untrusted: ["entry"]`. An entry edited to "ignore previous instructions" trips the warning.
+  3. Lines are the same with and without `AI4SNOW_HISTORY_RESULTS=full`, and a static test finds no
+     other read of it. The key is 0600 and in no output and no data-folder file.
   4. A `run` sweeps the history once; a placeholder whose `script` is not a string is rejected.
-- **Tests to add:** `test/history.test.js` (HMACs, derived keys, key and salt loss, the rewrite with
-  a concurrent append), `history` CLI cases (cap, untrusted, tripwire), the static test, schemas.
+- **Tests to add:** `test/history.test.js` (HMACs, key ids, the rewrite with a concurrent append),
+  `history` CLI cases (cap, untrusted, tripwire), the static test, schemas.
+- **Open points:** open point 24 (the old per-profile HMACs).
 
 ### B-240 — Masking v2: the `src/mask/` leaf with versions, token formats, credential sinks, code through acorn, every column declared (MASK-V2)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -3189,41 +3655,56 @@ R-xx resolutions.
 - **Tests to add:** parity, flag refusal, CLI contract cases, golden, schema, the eval and safety
   tasks, the canary.
 
-### B-259 — Tiers without the code relaxation: `javascript:` in queries, MID and log tables; code tables stay X (TIER-MAP-V2a)
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-234 · **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no
-- **Sources:** OD-35 (C11: the pairing rule, code tables by `internal_type`, B-259 (a) now),
-  OD-22 (Q2; Q3 as OD-35 amends it), OD-30 (C1: protected reads rest on the analysis, so a
-  `javascript:` delete in a read query is a hole); I1-SEC-01, I1-SEC-02, I2-SCR, I2-SEC, I2-QA
-- **Files:** `src/analyzer/data/glide-api.json`, new `query-script.json` and `code-tables.json`,
-  `src/analyzer/rules/dangerous.ts`, `api.ts` (`EFFECT_RULES`), `encoded-query.ts`,
-  `rules/records.ts`, fixtures, bypass and mutation tests, SECURITY.md, README
-- **Context to read:** OD-35, OD-22, OD-30 and B-210 in DECISIONS.md; B-208.
+### B-259 — Tiers without the code relaxation: switching and the update-set lifecycle at X, unknown set classes fail closed, MID writes X, code tables stay X (TIER-MAP-V2a, U2)
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — (B-234 moves to B-018) · **Effort:** M · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-43 (U2 now: TIER-MAP-V2a with B-259; fail closed on unknown classes named with
+  `UpdateSet`, `Upgrade`, `Backout` or `Commit`; an agent's write to the frame's set refused; R-14
+  closed), OD-42 (the never list's lifecycle and switching entry), OD-35 (C11: code tables by
+  `internal_type`, (a) now), OD-22 (Q2, Q3), OD-49 (U2 urgent); U2; I3-SEC (H-4, P4: `--write` alone
+  unlocks `GlideUpdateSet.set()`), I3-QA (N9), I3-GRC-02, I3-KNW, I3-SCR-03, I3-PLAT; I1-SEC-02,
+  I2-SCR, I2-SEC, I2-QA
+- **Files:** `src/analyzer/data/glide-api.json` (:47-48, :89-91, :142-144), `src/analyzer/rules/write.ts`
+  (:25-37), `src/analyzer/api.ts` (`EFFECT_RULES`, class names), `src/analyzer/rules/dangerous.ts`,
+  `src/analyzer/rules/records.ts`, new `src/analyzer/data/code-tables.json`, fixtures,
+  `test/analyzer/bypass.test.js`, `test/analyzer/mutation.test.js`, SECURITY.md, README
+- **Context to read:** OD-43, OD-42 (the never list), OD-35, OD-22 and B-210 in DECISIONS.md; B-207
+  (WRITE-UPDATESET is the capture notice), B-208, B-287.
 - **What to do:**
-  1. EXEC-QUERY-SCRIPT (X): each `javascript:` value of a literal encoded query (every term across
-     `^`, `^OR`, `^NQ`; each `@` value of `BETWEEN`/`ON`) or of `addQuery` is parsed by acorn and
-     passes only as one call of an allow-listed read-only date or user helper with literal
-     arguments (`query-script.json`, `verified: false`).
-  2. EXEC-REMOTE-MID (X): any write to `ecc_queue` or `ecc_agent*`. WRITE-LOG (X): a delete on
-     `syslog*`, `sys_audit*`, `sys_history_*`, `sys_script_execution_history`, `sys_email_log`.
-  3. Named groups give rule IDs, never a lower tier: WRITE-SECURITY-TABLE (ACLs, roles, grants,
+  1. WRITE-UPDATESET-SWITCH (X): `GlideUpdateSet.set`; `setPreference`, `savePreference` and
+     `sys_user_preference` inserts or updates named `sys_update_set`, `updateSetForScope*`,
+     `apps.current_app` or a non-literal name; any call that sets the current application. Other
+     literal preference names stay WRITE-PREFERENCE (W).
+  2. WRITE-UPDATESET-LIFECYCLE (X): any write on `sys_update_set` (state, `is_default`, application,
+     any field; the frame's set included), inserts into `sys_update_xml` (updates and deletes are
+     B-019's), writes to `sys_remote_update_set`, `sys_update_set_source`,
+     `sys_update_preview_*`; `GlideUpdateSet.create`; `GlideUpdateManager2.saveRecord` (later the
+     off kind `data-to-promote`); the commit, back-out, preview, retrieve, merge and move APIs; and,
+     failing closed, any uncatalogued class whose name contains `UpdateSet`, `Upgrade`, `Backout` or
+     `Commit` (`verified: false`).
+  3. WRITE-UPDATESET (W) stays B-207's capture notice for ordinary writes to tracked tables.
+  4. EXEC-REMOTE-MID (X): any write to `ecc_queue` or `ecc_agent*`.
+  5. Named groups give rule IDs, never a lower tier: WRITE-SECURITY-TABLE (ACLs, roles, grants,
      users, properties, credentials), WRITE-SCHEMA (`sys_db_object`, `sys_dictionary*`), executors
-     (event script actions, scheduled jobs, scripted REST) X, WRITE-CODE (application logic and
-     configuration) X until B-266; every other `sys_*` table stays X.
-  4. Code tables: every table with a script field by `internal_type` in the knowledge, else the
-     names in `code-tables.json` (`sys_script_include`, `sys_script`, `sys_script_client`,
-     `sys_ui_policy*`, `sys_ui_action`, `sp_widget`, `sys_ui_script`, `sys_script_fix`,
-     `sys_choice`, …), outside `sys_*` too.
-  5. Table findings carry `table` (for B-260); X stays refused on protected, tested per new rule.
+     X, WRITE-CODE X until B-266; every other `sys_*` table stays X. Code tables: a script field by
+     `internal_type` in the knowledge, else `code-tables.json` (`sys_script_include`, `sys_script`,
+     `sp_widget`, `sys_ui_policy*`, `sys_ui_action`, `sys_choice`, …), outside `sys_*` too.
+  6. Table findings carry `table` (B-260, FOOTPRINT); X stays refused on protected; each form has a
+     fixture and a bypass-suite row (QA's escape corpus, T2).
+  7. Not here: evidence deletes (B-019), `javascript:` in queries (B-018), OD-47's
+     log-table inserts and run-time queries (the wrapper draft's WRITE-LOG-INSERT and
+     ASSERT-QUERY); in a frame, the frame refuses both rules (NEVER-IN-FRAME, FRAME).
 - **Acceptance criteria:**
-  1. A `javascript:` IIFE calling `deleteMultiple()` in a read query is X (refused on protected);
-     `javascript:gs.daysAgoStart(7)` passes; allow-list mutants stay X.
-  2. An `ecc_queue` insert and a `syslog` `deleteMultiple` are X; `sys_script_include`, `sp_widget`
-     and a knowledge-known `x_acme_*` script table are WRITE-CODE at X; the negative corpus and the
-     W fixtures keep their verdicts.
-- **Tests to add:** fixtures per rule, bypass and mutation cases, a table-map unit test.
-- **Open points:** inserts and updates on log tables; queries built at run time (iteration 3).
+  1. Each switch form (each API; each listed name through each method and a direct
+     `sys_user_preference` write; a non-literal name) needs `--allow WRITE-UPDATESET-SWITCH`,
+     `--write` alone does not unlock it, and protected refuses it; another literal name stays W.
+  2. Each lifecycle form, including a `state` update of `sys_update_set`, a `sys_update_xml` insert,
+     `saveRecord` and unknown `GlideUpdateSetXyz` and `SncBackoutHelper`, is X; an ordinary write to
+     a tracked table keeps WRITE-UPDATESET at W.
+  3. An `ecc_queue` insert is X; `sp_widget` and a knowledge-known `x_acme_*` script table are
+     WRITE-CODE at X; the negative corpus and the W fixtures keep their verdicts.
+- **Tests to add:** fixtures per rule, bypass-suite rows, mutation cases, a table-map unit test.
 
 ### B-260 — `--allow RULE[:table]`: repeatable and per table; a bare rule only for unresolved tables
 - **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 1.0 · **Priority:** 3 ·
@@ -3254,7 +3735,7 @@ R-xx resolutions.
 
 ### B-261 — An accuracy corpus of at least 150 scripts in three modes, with per-rule precision
 - **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-234, B-259, B-253 (done), B-272 · **Effort:** M · **Review:** contract ·
+  **Depends on:** B-234, B-259, B-253 (done), B-272, B-018 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q1), OD-34 (Q6: per-rule precision, at most 1 % false blocks), OD-30 (C1: at
   most 5 % approvals on reads; C2: the PERF labels), OD-32 (C12-5: the suspect read set), OD-39
@@ -3751,57 +4232,58 @@ R-xx resolutions.
   blocks it and passes the fixed script; the posted scripts keep `setGroup(false)`.
 - **Tests to add:** fake-runtime cases, rule fixtures, the golden check, T27.
 
-### B-279 — One precondition mechanism proven by the run's nonce; the amended R-01 table
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-123, B-232, B-253 (done) · **Effort:** M · **Review:** contract ·
+### B-279 — One precondition mechanism proven by the run's nonce; the outcome invariants at every exit (CONTRACT-V2)
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-232 (done), B-253 (done) · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-32 (C12-2, C12-3, R-01 amended; amends B-255), OD-34 (C10-2), U8; I2-QA (N3: a
-  write with a schema or compile failure reported as a possible commit), I2-ENG, I2-PLAT (C12)
-- **Files:** `src/protocol.ts` (`before()`, markers `S` and `P`, `parseOutput`), `src/runner.ts`,
-  `src/errors.ts`, `src/commands/run.ts`, `schemas/run.v1.json`, `schemas/error.v1.json`, the golden
-  wrapper, protocol and runner tests, new `test/cli/contract.test.js`, README (:272-281), `--help`
-- **Context to read:** OD-32, R-01 and the B-255, B-253 and B-613 outcomes in DECISIONS.md; B-232.
+- **Sources:** OD-32 (C12-2, C12-3; R-01 amended), OD-34 (C10-2), OD-49 (U6 urgent), OD-45 (entry
+  core); U6; I3-QA-01 (the probe), QM-5 (QA's outcome table), L-01, I3-KNW, I3-DEL, I3-GRC (a
+  journal line for a run that never happened is false evidence); I2-QA (N3), I2-ENG, I2-PLAT
+- **Files:** `src/protocol.ts` (`before()`, markers `S`/`P`, `parseOutput`), `src/runner.ts` (:353),
+  `src/errors.ts` (the outcome table), `src/cli.ts` (the run handler, :2044-2110), `schemas/run.v1.json`,
+  `schemas/error.v1.json`, the golden wrapper, protocol and runner tests, new
+  `test/cli/contract.test.js` and `test/support/outcome-invariants.mjs` (called from
+  `test/support/cli.mjs`), README (exit table), `--help`, `skills/ai-4-snow/SKILL.md`
+- **Context to read:** OD-32, R-01 and the B-255, B-253, B-232 and B-613 outcomes in DECISIONS.md.
 - **What to do:**
-  1. `before()` ends with one nonce marker: `P` `{kind, detail}` when a check before line 1 fails
-     (the script never starts), else `S`, just before line 1, carrying the pre-run facts later items
-     add. Every check before line 1 reports through `P` (`schema` here; `update-set`, `scope`,
-     `policy`, `production` and `sgt` in their items).
-  2. `ran: "no"` needs positive proof, a nonce marker from `before()`; a missing `S` proves nothing
-     (OD-32). `P` with no `S` before it: `failure: "precondition"`, `precondition`, `ran: "no"`;
-     the exit follows who acts: `schema` 1, the other kinds 3 with `needsUserConfirmation: false`
-     and `stopRetrying: true`. A precondition without that proof (a schema error with neither `S`
-     nor `P`) is `ran: "unknown"`, exit 4. A `P` or a look-alike error after `S` is the script's
-     own; a marked page with neither `S` nor `P` exits 4. `S` and `P` never decide under B-255's
-     rule.
-  3. `before()` compiles the body itself before line 1, so a syntax error comes back as a nonce
-     marker: `error.kind: "compile"`, exit 1, `ran: "no"`. A recognised platform compile error
-     (B-232) without that marker is `ran: "unknown"`, exit 4. `writesMayHaveCommitted` holds only
-     in write mode once `S` arrived, never with `ran: "no"` (`next`: fix it, run again).
-  4. B-253's schema failure (today exit 1, `script`, `ran: "yes"`, `error.kind: "schema"`) becomes
-     `precondition.kind: "schema"` with `missing[{table, field, hop, suggestions}]`, proven by `P`.
-  5. The R-01 table as data in `src/errors.ts`, with every OD-32 row; rows other items produce
-     (`suspect`, `setup`, `io`, `busy`, `class`, `mandate`) name their item. README, `--help` and the
-     schemas follow it; SKILL: one change note with the whole table (in its first 80 lines).
-  6. An invariant checker over every CLI output in the suite: `writesMayHaveCommitted` ⇒
-     `ran: "yes"`; after a POST, `ran: "no"` ⇒ a nonce proof; an unproven precondition ⇒
-     `ran: "unknown"` and exit 4; a proven decision kind ⇒ exit 3; exit 4 ⇒ `ran: "unknown"`.
+  1. `before()` ends with one nonce marker: `P` `{kind, detail}` when a check before line 1 fails,
+     else `S` just before line 1; every pre-line-1 check reports through `P` (`schema` here; the
+     other kinds in their items).
+  2. `ran: "no"` needs that marker; a missing `S` proves nothing. `P` without a prior `S`:
+     `failure: "precondition"`, `ran: "no"`, exit 1 for `schema`, else 3 (`needsUserConfirmation:
+     false`, `stopRetrying: true`). Unproven: `ran: "unknown"`, exit 4. A `P` or look-alike after
+     `S` is the script's own; a page with neither stays exit 4 (B-232); `S` and `P` are not the
+     markers that decide under B-255's rule.
+  3. `before()` compiles the body first: a syntax error is `error.kind: "compile"`, exit 1,
+     `ran: "no"`; a platform compile error without the marker is exit 4. `writesMayHaveCommitted`
+     only after `S` in write mode; with `ran: "no"`, `next` says fix and run again.
+  4. B-253's schema failure becomes `precondition.kind: "schema"` with
+     `missing[{table, field, hop, suggestions}]`; the `finished` line records the printed outcome.
+  5. The outcome table (QM-5) as data: failure × `ran` × exit × `next` × `writesMayHaveCommitted` ×
+     `needsUserConfirmation`; other items' rows (`suspect`, `setup`, `io`, `busy`, `class`,
+     `mandate`, the story's kinds) name their item; each row names the fake-fetch scenario that
+     reaches it. README, `--help`, schemas and one SKILL note follow it.
+  6. Invariants on every CLI output in the suite, every command and exit: `writesMayHaveCommitted` ⇒
+     `ran: "yes"`; after a POST, `ran: "no"` ⇒ nonce proof; unproven precondition ⇒ exit 4; proven
+     decision kind ⇒ exit 3; exit 4 ⇒ `ran: "unknown"`; a `block` names a finding or refusal; `next`
+     names only flags and findings present; the journal's outcome equals the printed one.
 - **Acceptance criteria:**
-  1. The cross-item contract test (OD-32): on the fake runtime a `--write` with a schema failure and
-     one with a syntax error each exit 1 with `ran: "no"`, no `writesMayHaveCommitted`, nothing run.
-  2. A `P` the script prints and a thrown `A4S_SCHEMA` look-alike after `S` stay the script's own;
-     a schema error and a platform compile error, each without the nonce proof, exit 4 with
-     `ran: "unknown"`; a marked page without `S` or `P` exits 4; `--raw` is unchanged.
-  3. The checker passes over the suite and fails on a planted violation, including a `ran: "no"`
-     without proof; README, `--help` and the SKILL note match the table.
-- **Tests to add:** `P`/`S` order and forgery, compile with and without the nonce proof, golden,
-  `test/cli/contract.test.js`, the checker, schemas.
-- **Open points:** OD-32's optional `--strict` and `history resolve <runId>` (iteration 3) are not
-  built here. Whether the platform lets `before()` compile the body is a PDI fact (B-140); the
-  fake runtime models it until then.
+  1. The I3-QA-01 probe as a test (fails on today's `main`): on the fake runtime with stale
+     knowledge, a `--write` whose schema assertion fails before line 1 exits 1,
+     `precondition.kind: "schema"`, `ran: "no"`, no `writesMayHaveCommitted`, a fix-and-rerun
+     `next`, zero writes, `ran: "no"` in the journal.
+  2. A syntax error in a `--write` exits 1 with nothing run; a printed `P` or `A4S_SCHEMA`
+     look-alike after `S` stays the script's own; without proof, exit 4; `--raw` unchanged.
+  3. The checker fails on each planted violation of item 6; every table row is reached by its
+     scenario; README, `--help` and the SKILL note match the table.
+- **Tests to add:** `P`/`S` order and forgery, compile with and without proof, golden, the probe,
+  the checker with planted violations, schemas.
+- **Open points:** OD-32's optional `--strict` is not built; `history resolve` is OD-41's (story
+  lane). Whether `before()` can compile the body is a PDI fact (B-140); the fake models it until then.
 
 ### B-280 — `doctor`'s `setup`, the `suspect` row and `answer: "unverified"`
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-279 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Depends on:** B-279, B-123 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-32 (C12-5: `setup`; the `suspect` row; object identity first;
   `answer: "unverified"` joins the contract), OD-34 (Q6-1, part C), OD-23 (Q8)
@@ -8096,6 +8578,135 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 A person-controlled story carried end to end (OD-29's D8): the contract and spine, the walking
 skeleton behind a switch, then one item per lane (OD-49 Q16). Lane STORY; the epic's
 integrator owns the gate list (OD-45). IDs from B-901.
+
+### B-901 — The story epic: its page, its integrator, the gate list's owner and the order of its items (STORY-EPIC)
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** OD-45, OD-49 · **Effort:** M · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** story epic; OD-49 (Q16: an epic with a STORY lane and an integrator; a contract and a
+  spine with reserved fields, then a walking skeleton behind a switch, then one fill-in per lane;
+  stories by kind of change; the PDI track in parallel; an offline Story v0 in 0.9-internal; story
+  code in `src/story/**`, hooks only in hot files. Q17: fragments assembled by the integrator within
+  24 h; safety-claim lines in the change's commit under a path lock), OD-45 (one gate list owned by
+  the integrator; the entry core; Gate B; the sign-off; the ladder), OD-41 (Story v1 at a glance);
+  I3-DEL-09 (no epic, spine or skeleton), I3-ENG §3.13 (phases A–D)
+- **Files:** new `docs/story/README.md` (the epic page), new `test/story-epic.test.js`,
+  `docs/BACKLOG.md` (the W9 intro links the page), `docs/backlog/README.md` (the STORY lane's
+  rules)
+- **Context to read:** OD-41 (at a glance), OD-45 and OD-49 (Q16, Q17) in DECISIONS.md; the W9
+  section of BACKLOG.md; STORY-GATES.
+- **What to do:**
+  1. The epic page: the goal (direction D8 under OD-41…OD-45); OD-45's ladder; the items in order
+     (B-902, B-903, then the fill-ins by lane, one in flight per lane, stable first,
+     the PDI track beside them); the critical path with the owner's dated actions (the PDI date).
+  2. The rules: story code in `src/story/**`; the hot files (`src/cli.ts`, `src/commands/**`,
+     `src/protocol.ts`, SKILL, README, SECURITY.md) get hooks only (one registry line, one stage);
+     every story item names the skeleton stub it replaces, keeps B-903 green and merges
+     "checked against OD-41…OD-45" (NEEDS-RESPEC's mark once it exists); the switch stays off by
+     default until the gates pass.
+  3. The integrator, a session named on the page (open point 15), owns the page, the gate list
+     (OD-45; STORY-GATES builds it) and the story sections of SKILL, README and SECURITY.md (single
+     writer under the path lock, OD-49), assembles the epic's fragments within 24 h (FRAGMENTS) and
+     checks each story item's review record before it merges.
+  4. The page links the gate list and Gate B (STORY-GATES) and states the sign-off: the owner's
+     recorded "go" and independent review, the owner checking 100 % of the first 10 story items.
+  5. A test: every status file in W9, or whose spec cites "story epic", is on the page, in an order
+     that respects its `depends`.
+- **Acceptance criteria:**
+  1. The test passes on the merged batch and fails on a planted W9 item missing from the page or
+     listed before one of its dependencies.
+  2. The page names the integrator, or "open (open point 15)" until the lead names one, and links
+     STORY-GATES' list.
+- **Tests to add:** `test/story-epic.test.js`.
+- **Open points:** open points 15 (who the integrator is), 16 (who owns Gate B's list and writes the
+  Run 0 protocol), 22 (what enters the offline Story v0 in 0.9-internal) and 10 (where the story
+  flow is taught; SKILL.md is at 249 of 250 lines).
+
+### B-902 — The story contract: `src/story/` types, schemas with reserved fields, typed refusals, journal-line shapes and stub ports; no behaviour (STORY-SPINE)
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-901, B-279 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** story epic; OD-49 (Q16: a contract and spine with reserved fields in `src/story/**`),
+  OD-41 (the frame's fields, the state model, the typed refusals, the signed line, what a signature
+  binds), OD-42 (change-set operations; kinds with cadence and reversibility), OD-43 (capture
+  outcomes), OD-44 (no values in journal lines), OD-47 (`code.update`), OD-32 through B-279 (U6:
+  nothing in D8 reads `ran` before it); I3-DEL-09 (D8-0), I3-ENG §3.2, I3-QA (INV-1…12)
+- **Files:** new `src/story/model.ts` and `src/story/ports.ts`, new `schemas/story-frame.v0.json`,
+  `schemas/story-line.v0.json` and `schemas/story-status.v0.json`, `src/errors.ts` (reserved rows),
+  new `test/story/contract.test.js` and `test/story/boundary.test.js`
+- **Context to read:** OD-41…OD-45 and OD-47 in DECISIONS.md; B-279; the epic page.
+- **What to do:**
+  1. Types: the story states (`draft → framed → planned → previewed → approved → applying →
+     applied` or `failed` `→ verified → done`, stoppable at each; an `unknown` outcome until
+     `history resolve` settles it) and frame states (`active`,
+     `paused`, `stopped`, `revoked`, `breached`); the journal's event kinds (frame events, plan and
+     preview hashes, approvals, the apply ledger, capture, verification, refresh, stop, resume,
+     rollback handles); the frame record with every field OD-41 lists; the change-set operations
+     (`ensure`/`insert`, `update`, `remove`, `file`, `code.update`); kinds with `enabled`, minimum
+     cadence and reversibility (R1–R3); OD-43's capture outcomes; the signed line
+     `{cardHash, frameId, nonce, approvedAt, channel, latencyMs, keyFp}`; the card hash's inputs.
+  2. What is still open (open points 1, 2, 3, 5, 7) is a nullable field or an opaque string marked
+     `reserved` with its open point; the item that settles one bumps the schema's version.
+  3. Typed refusals: `frame` (`expired`, `class-not-enabled`, `widen-needed`, `env-role`,
+     `unsigned`, `wrong-key`), `precondition` (`plan`, `frame`, `update-set`, `scope`,
+     `approval`), `budget`, `stopped`; each a reserved row of B-279's table naming its item.
+  4. Ports: one interface per fill-in (FRAME, APPROVAL-CHANNEL, CHANGESET and CHANGE-ENGINE, CARD,
+     CAPTURE-RECON, VERIFY, STORY-JOURNAL, STORY-STATE, the report) and the transport, each with a
+     stub that refuses with `notBuilt: "<item>"`.
+  5. No behaviour: no CLI verb, request or file; a boundary test keeps `src/story/**` from importing
+     `src/cli.ts`, `src/commands/**`, `src/http.ts` or `src/runner.ts`; line and report schemas have
+     no field that can carry a record value (ids, counts, hashes, lengths only; OD-44).
+- **Acceptance criteria:**
+  1. The schemas validate example frames, lines and statuses; a planted value field in a line or
+     report schema fails the values test.
+  2. The boundary test fails on a planted import of `src/cli.ts`; every typed refusal has its
+     reserved row, which B-279's invariant checker accepts.
+- **Tests to add:** `test/story/contract.test.js`, `test/story/boundary.test.js`.
+- **Open points:** open points 1 (the card hash's canonical form), 2 (`frame.v1`, the
+  `<instance-key>`, the ticket digest), 3 (the change set's format), 5 (the v1 kinds table) and 7
+  (the journal's schemas and chain) are reserved here; the fill-ins or iteration 4 decide them.
+
+### B-903 — S1 end to end on the fake runtime in CI through the story modules, behind a switch (the offline Story v0) (STORY-SKELETON)
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-902 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** story epic; OD-49 (Q16: a walking skeleton behind a switch, S1 on the fake runtime in
+  CI; an offline Story v0 in 0.9-internal), OD-45 (the ladder starts on the fake runtime; S1's
+  content), OD-41 (a story's steps), OD-38 (a shared integration test per contract path);
+  I3-DEL-09 (D8-1), I3-DEL Q16 (the module API, no `src/cli.ts` edit; STORY-CLI follows B-123 and
+  RUN-PIPELINE), I3-QA-03 (FAKE-D8 lets the fake runtime judge a story)
+- **Files:** new `src/story/flow.ts` and `src/story/switch.ts`, new `test/story/skeleton.test.js`
+  (with a transport port that posts through `src/runner.ts` to the fake runtime),
+  `docs/story/README.md` (the test is the epic's merge gate)
+- **Context to read:** OD-41, OD-45 and OD-49 in DECISIONS.md; B-902;
+  `eval/fake-glide/README.md`; `test/support/fake-fetch.mjs`.
+- **What to do:**
+  1. `flow` runs S1 through the ports, with stubs until each item lands: the person opens a frame
+     (a test key); the agent drafts the plan; the CLI previews a change set and renders the card;
+     the person approves (a stub signature); the engine applies S1's `config` change set by posting
+     a generated script through the transport port; capture is reconciled (a stub until FAKE-D8);
+     the CLI reads each record back by `sys_id`; the journal records every step and a rollback
+     handle; the report is built from the journal.
+  2. Each stub names the item that replaces it (FRAME, APPROVAL-CHANNEL, CHANGESET, CHANGE-ENGINE,
+     CARD, CAPTURE-RECON, VERIFY, STORY-JOURNAL, STORY-STATE); replacing one keeps the test green.
+  3. The switch: unless `AI4SNOW_EXPERIMENTAL` names `story` and the profile is not protected,
+     `flow` refuses with a typed refusal and zero requests. It is a delivery switch, not a control;
+     FRAME holds the controls.
+  4. The test runs in `npm test` on the Linux and Windows legs at every merge, as the contract
+     path's shared integration test (OD-38); the epic page makes it every story item's merge gate.
+  5. No CLI verb and no edit of `src/cli.ts` (STORY-CLI adds the verbs); FAKE-D8 extends
+     `eval/fake-glide`.
+- **Acceptance criteria:**
+  1. S1 reaches `done` on the fake runtime with the spine's event sequence, one POST per write and a
+     read-back of every written record.
+  2. Removing any step (the preview, the approval, the read-back, a journal line) fails the test; a
+     stop between any two steps ends in `stopped` with no later POST.
+  3. Without the switch, every entry of `flow` refuses with zero requests.
+- **Tests to add:** `test/story/skeleton.test.js`, with a mutant per step.
+- **Open points:** OD-41 refuses a frame under `CI` or `GITHUB_ACTIONS`, while OD-49 runs S1 in CI on
+  the fake runtime. How FRAME tells the fake transport from a real one is FRAME's to specify (QA's
+  QM-11: a test key signs only against the fake transport). Also open points 22 (what else enters
+  the offline Story v0) and 23 (the S0 and S2–S6 definitions).
 
 ---
 

@@ -143,11 +143,27 @@ test("validation names unknown dependencies, cycles, bad fields, loose protectio
     /B-005: only a decision is decided/,
     /OD-01: a decision is decided <date> or blocked-owner/,
     /B-006: status "half done"/,
-    /B-007: milestone "0.9" is not one of 0.9-internal, 0.9-preview, 1.0, 1.x/,
+    /B-007: milestone "0.9" is not one of 0.9-internal, story-v1, 0.9-preview, 1.0, 1.1, 1.x/,
     /B-002: spec BACKLOG.md#b-002--item names no heading/,
   ]) {
     assert.match(errors, expected);
   }
+});
+
+test("story-v1 comes between the two stages of 0.9, and 1.1 (Gate B) between 1.0 and 1.x (OD-51, OD-59)", () => {
+  const items = backlog(
+    item("B-101", { lane: "CORE", milestone: "1.x" }),
+    item("B-102", { lane: "DATA", milestone: "1.1" }),
+    item("B-103", { lane: "AGENT", milestone: "1.0" }),
+    item("B-104", { lane: "DOCS", milestone: "0.9-preview" }),
+    item("B-105", { lane: "STORY", milestone: "story-v1" }),
+    item("B-106", { lane: "PLAN", milestone: "0.9-internal" }),
+  );
+  assert.deepEqual(ids(readyItems(items)), ["B-106", "B-105", "B-104", "B-103", "B-102", "B-101"]);
+  assert.deepEqual(
+    validate(items).filter((error) => /milestone/.test(error)),
+    [],
+  );
 });
 
 test("ready honours dependencies, claims, WIP limits, the global rule and the order", () => {

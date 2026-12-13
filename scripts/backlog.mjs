@@ -39,7 +39,8 @@ export const FIELDS = [
 const LIST_FIELDS = new Set(["depends", "protection", "decisions", "touches"]);
 export const LANES = ["PLAN", "INFRA", "CORE", "DATA", "KNOWLEDGE", "ANALYZER", "WRAPPER", "AGENT", "DOCS", "PDI", "STORY"];
 // OD-39: 0.9 ships in two stages; 0.9-internal needs no input from the owner.
-export const MILESTONES = ["0.9-internal", "0.9-preview", "1.0", "1.x"];
+/** In delivery order (OD-51 I4-Q4, OD-59): `story-v1` between the two stages of 0.9, `1.1` (Gate B) after 1.0. */
+export const MILESTONES = ["0.9-internal", "story-v1", "0.9-preview", "1.0", "1.1", "1.x"];
 export const REVIEWS = ["security", "contract", "global", "standard"];
 export const STABILITIES = ["stable", "volatile"];
 export const WAVES = ["OD", "W0", "W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8", "W9", "I2", "FIX", "CHORE"];

@@ -126,7 +126,7 @@ How the table works:
 | B-115 | Windows acceptance run on the owner's machine | W1 | PDI | 1.0 | 2 | B-103, B-104, B-105, B-106, B-108 | blocked-owner | [spec](BACKLOG.md#b-115--windows-acceptance-run-on-the-owners-machine) |
 | B-116 | CI before merge on work branches | W1 | — | 0.9 | — | B-101 | done 254501c | [spec](BACKLOG.md#b-116--ci-before-merge-on-work-branches) |
 | B-117 | Node floor 22.13 | W1 | — | 0.9 | — | B-101 | done 9155ec4 | [spec](BACKLOG.md#b-117--node-floor-2213) |
-| B-118 | Per-item status files, a generated ROADMAP table, atomic claims, milestone, priority and WIP | W1 | PLAN | 0.9 | 2 | B-116 | todo | [spec](BACKLOG.md#b-118--per-item-status-files-a-generated-roadmap-table-atomic-claims-milestone-priority-and-wip) |
+| B-118 | Per-item status files, a generated ROADMAP table, atomic claims, milestone, priority and WIP | W1 | PLAN | 0.9 | 2 | B-116 | done 301c1e5 | [spec](BACKLOG.md#b-118--per-item-status-files-a-generated-roadmap-table-atomic-claims-milestone-priority-and-wip) |
 | B-119 | Land only the SHA that passed CI on its branch; flag any other change to `main` | W1 | INFRA | 0.9 | 2 | B-118 | todo | [spec](BACKLOG.md#b-119--land-only-the-sha-that-passed-ci-on-its-branch-flag-any-other-change-to-main) |
 | B-120 | Independent review before merge for the safety and contract paths, with a record CI checks | W1 | INFRA | 0.9 | 2 | B-118, B-119 | todo | [spec](BACKLOG.md#b-120--independent-review-before-merge-for-the-safety-and-contract-paths-with-a-record-ci-checks) |
 | B-121 | Weekly mutation run over the safety and contract modules | W1 | INFRA | 1.0 | 2 | B-120, B-256 | todo | [spec](BACKLOG.md#b-121--weekly-mutation-run-over-the-safety-and-contract-modules) |

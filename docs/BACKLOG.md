@@ -698,7 +698,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   history by the last line's trailer and the nonce; a forged line is found), OD-45 (the
   forged-trailer injection in the eval pool), OD-49 (U3 urgent); U3; I3-SEC-05 (P3: a forged
   `// ai-4-snow …` line passes `check` and comes before the real trailer in execution history),
-  I3-QA (match the nonce, not the text); B-257 (the trailer)
+  I3-QA (match the nonce, not the text); B-257 (the trailer); checked against OD-51…OD-60
 - **Files:** `src/protocol.ts` (`wrapScript`, `attributionTrailer` :354, new `findTrailer`),
   `src/runner.ts` (:279, the nonce comes from the caller), `src/cli.ts` (`startedLine` keeps
   `nonceTag`), a new rule in `src/analyzer/rules/` catalogued in `policy/prerun.ts`, fixtures,
@@ -715,8 +715,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      pages have no nonce and keep B-257's trailer.
   3. `findTrailer(postedText, tag)` returns the last line, and only when it is a trailer with that
      tag. A look-alike line, a copied trailer of another run, or a trailer that is not the last
-     line is never the trailer. Every reader of execution history (`history resolve`,
-     `story audit`) uses it.
+     line is never the trailer. Every reader of execution history (`history resolve`, and B-918's
+     CHECK, which replaced `story audit`; OD-52 I4-Q7, OD-60 I4-U14) uses it.
   4. `run` makes the nonce before its `started` line, which keeps `nonceTag`; the nonce itself is
      never written. Story POSTs carry the same `n=` in B-917's story trailer, and the story
      journal's line for each POST keeps its `nonceTag`; every reader matches the last line's `n=`
@@ -8674,11 +8674,12 @@ R-xx.
   **Depends on:** B-123, B-238, B-251, B-413, B-435, B-415, B-442 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-37 (C19-1…C19-4; Q10-2), OD-41 (the recipes deny `approve`, `approval-key` and
-  `story frame`, `widen`, `extend`, `resume` and `close` in every harness, with a conformance
-  test; an explicit Claude Code `ask` rule for `story apply*`), OD-46 (Q2: `story status`,
+  the person's `story frame` verbs in every harness, with a conformance test; an explicit Claude
+  Code `ask` rule for `story apply*`), OD-52 (I4-Q7, I4-Q9: no `extend`, `narrow` or `show`;
+  `widen` is a flag of a new revision; `resume` is `story frame <id> resume`), OD-46 (Q2: `story status`,
   `story report` and `history list` are auto-approved with ids, counts and hashes only, each with
   a line in B-316's offline test; the part reader only on `synthetic`), OD-48 (F2: the
-  command-table test covers the story verbs), R-09 (amended), OD-31
+  command-table test covers the story verbs), R-09 (amended), OD-31; checked against OD-51…OD-60
 - **Files:** `src/commands/index.ts` and the command modules (after B-123), new
   `src/commands/scratch.ts`, `src/workdir.ts`, `src/agent-recipe.ts`, `schemas/`, docs/agents.md,
   `eval/tasks/`, `test/cli/agent-recipe.test.js`, new `test/registry.test.js`,
@@ -8697,8 +8698,8 @@ R-xx.
      from classifying them; B-435's rules carry over.
   3. The story verbs and OD-46's readers register through these fields in their own items, and this
      item's tests hold them to the rules: B-919 registers `person: true` for `story approve`,
-     `approval-key`, `story frame` (`open`, `widen`, `extend`, `close`) and `resume`; `ask: true`
-     for `story apply`; and `journal-summary` for `story status` and `show`; B-434 registers
+     `approval-key` and `story frame` (`open`, with `--widen`, `resume` and `close`); `ask: true`
+     for `story apply`; and `journal-summary` for `story status`; B-434 registers
      `story report`, `history list` and the part reader's `--confirmed` form, each with a line in
      B-316's offline test.
   4. `ai-4-snow scratch` creates `.ai4snow/` and its `.gitignore` of `*` through B-238's helper,
@@ -13035,8 +13036,10 @@ IDs from B-901.
   1. Ids: `setNewGuidValue(id)` before `insert()` gives that `sys_id`; a taken or malformed id makes
      `insert()` return null and write nothing; `placeRecord()` puts a record on a planned id.
      `update()` on an unloaded record inserts, as documented; `update(reason)` logs the reason.
-  2. Clock: at least 1 s per write (`sys_*_on`, `sys_mod_count` +1 per update); a seed option offsets
-     the instance's clock (3 minutes).
+  2. Clock: at least 1 s per write (`sys_*_on`). `sys_mod_count` grows by 1 per update that changes
+     a value, not at all for an update without a change (as GlideRecord skips it), and by more
+     when a seeded after rule updates the same record, so the engine's read-back is tested against
+     OD-54's ≥ +1, never "+1" (I4-U5); a seed option offsets the instance's clock (3 minutes).
   3. Per user, a current application and a current set per application; an insert takes the
      session's application as `sys_scope`; sets carry `state` and `is_default` (name provisional).
      The seed adds `x_acme_story`, `x_acme_story_item` with a choice field, `story-1` and a Default.
@@ -13046,15 +13049,18 @@ IDs from B-901.
   5. The engine's guards: `isValidRecord()`, `isNewRecord()`; the descriptor (`getInternalType`,
      `getLength`, `isChoiceTable`, `isVirtual`), `getRefRecord()`; `TableUtils(t).getTables()` and
      the drops as schema writes; `setAbortAction`, `isActionAborted()` and
-     `seedRule({table, when, abortIf})`; booleans as row R3 records them (a seed switch until then).
+     `seedRule({table, when, abortIf, setFields})` (an after rule may update the record again);
+     booleans as row R3 records them (a seed switch until then).
   6. Users: `asUser`; `editAsOtherUser` and `editInUi` (the run user's own account through the UI,
      no history row). Seedable: `glide.installation.production` (absent, `true`, `false`) and
      `ai4snow.policy` (`keys=`, `writes=`). A README row per behaviour with its source and status.
 - **Acceptance criteria:**
   1. A `setNewGuidValue` insert reads back by its id; a second one there, or a malformed id, writes
      nothing; `placeRecord` takes the id; `update()` on an unloaded record inserts.
-  2. Three updates over two runs give three distinct `sys_updated_on` and `sys_mod_count` +3; an
-     insert under `x_acme_story` carries its `sys_scope`; a global insert into the ungranted table
+  2. Three changing updates over two runs give three distinct `sys_updated_on` and
+     `sys_mod_count` +3; an update without a change moves neither; with a seeded after rule that
+     sets a field, one update gives `sys_mod_count` +2; an insert under `x_acme_story` carries its
+     `sys_scope`; a global insert into the ungranted table
      fails; a seeded rule aborts an insert and `isActionAborted()` is true.
   3. `editInUi` moves `sys_mod_count` and leaves no history row; existing fake-runtime and eval
      tests pass; every README row has a source and a status.
@@ -14186,18 +14192,19 @@ IDs from B-901.
 - **Context to read:** OD-42 (D3, D7) in DECISIONS.md; B-910; B-947 and
   B-948 (WRAPPER), which share `context.frame`.
 - **What to do:**
-  1. A script the story posts inside a frame (a plan script, a verification probe, a `raw` step)
-     is analysed with `context.frame` (shared with B-947; whichever lands first adds
-     it): a B-910 row with a write op is B-925 (`resolve: "fix"`, "use the
-     change set"), unless the frame lists `raw` for that table (one step, after a read-only count).
+  1. A script posted inside a frame is analysed with `context.frame` (shared with B-947;
+     whichever lands first adds it): a B-910 row with a write op is B-925 (`resolve: "fix"`, "use
+     the change set"). In v1 that script is an agent's read under B-967 or a CLI probe: there are
+     no plan scripts and no `raw` steps (OD-52 I4-Q6); if they return after S1 (B-936), a frame
+     that lists `raw` for a table allows one step after a read-only count.
   2. An unresolved target (kind `unknown`) or a deferred effect (an event, an async job, an
      outbound call) is `precondition: frame` (exit 3, zero requests) unless the frame names the
      table or the kind.
   3. Not here: `run`'s flags, ad-hoc writes and a bare `--allow` in a frame (B-948); the
      never list's item 6 in the analyzer (B-947).
 - **Acceptance criteria:**
-  1. A plan script with `gr.insert()` is refused; with `raw` for that table in the frame it is
-     allowed as one step.
+  1. A script with `gr.insert()` posted in a frame is refused with zero requests ("use the change
+     set"); the `raw` case is tested once a frame can list `raw` (after S1, B-936).
   2. `gs.eventQueue` without its kind in the frame, and a write to a table named at run time, are
      refused with zero requests; once the frame names them, they pass.
 - **Tests to add:** analyzer frame-mode cases; refusals with zero requests.
@@ -15628,6 +15635,33 @@ IDs from B-901.
   `code-frame` alone, is refused with zero requests; with `code`, the card holds no code line and
   the operation writes once with both digests journaled.
 - **Tests to add:** `test/story/code-update-confidential.test.js` (the cases above).
+
+### B-985 — One domain per frame on domain-separated (`confidential`) instances (DOMAIN-SCOPE, the frame's part)
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.1 · **Priority:** 2 · **Depends on:** B-945,
+  B-340, B-908, B-917 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (a domain-separated instance on Gate B's track)
+- **Sources:** OD-59 (I4-Q32: DOMAIN-SCOPE moves to the track to 1.1, Gate B; filed by the
+  planning session), OD-31 (Q4: a domain-separated instance is `confidential`, and its record names
+  the domains), the lead's implementation plan (NEW-01: one domain per frame on domain-separated
+  instances); B-340 and B-341 detect the domains and carry the run's domain fields; checked
+  against OD-51…OD-60
+- **Files:** `src/story/frame.ts`, the frame's `before()` fragment (B-917), the preview (B-911),
+  `test/story/frame-domain.test.js`
+- **Context to read:** OD-31 and OD-59 in DECISIONS.md; B-340, B-341, B-945, B-908, B-917.
+- **What to do:**
+  1. On an instance whose record says it is domain-separated (B-340), a frame names exactly one
+     domain, one of those the authorisation record lists; `story frame open` without one, or with
+     one the record lacks, is refused (`precondition: domain`, exit 3).
+  2. `before()` checks that the session's domain is the frame's before line 1; the preview resolves
+     each target's domain and refuses a record of another domain before any write.
+  3. Never here: switching the session's domain from a script, or a frame that spans domains.
+- **Acceptance criteria:** on a fake domain-separated instance a frame without a domain, with an
+  unlisted one, a session in another domain, and a target record in another domain are each
+  refused with zero writes; a frame in its own domain runs.
+- **Tests to add:** `test/story/frame-domain.test.js` on the fake runtime.
+- **Open points:** the property and field names that carry a session's and a record's domain are
+  not verified (B-219's facts); how the person changes the session's domain before a frame is the
+  runbook's (B-527).
 
 ---
 

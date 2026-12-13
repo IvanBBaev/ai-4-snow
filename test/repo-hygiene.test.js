@@ -52,10 +52,14 @@ test("the Node floor agrees across engines, the runtime guard and the CI matrix"
   assert.match(read(".github", "workflows", "ci.yml"), new RegExp(`node: \\[.*'${MIN_NODE.replaceAll(".", "\\.")}'`));
 });
 
-test("CI runs on work branches before merge, and runs on main are never cancelled (OD-26)", () => {
+test("CI runs on work branches before merge, and runs on main are never cancelled (OD-26, U19)", () => {
   const ci = read(".github", "workflows", "ci.yml");
   assert.match(ci, /^\s+branches: \[main, 'wp\/\*\*'\]$/m);
   assert.match(ci, /^\s+cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m);
+  // A shared group on main would cancel a pending run whenever a newer one is queued (U19).
+  const group = /^concurrency:\n\s+group: (.+)$/m.exec(ci)?.[1];
+  assert.equal(group, "ci-${{ github.ref }}${{ github.ref == 'refs/heads/main' && format('-{0}', github.sha) || '' }}");
+  assert.doesNotMatch(ci, /^\s+queue:/m, "queue: max with cancel-in-progress is a workflow validation error");
 });
 
 test("a claim push (a new wp/** branch without commits) runs no CI job, every other push does (B-118)", () => {

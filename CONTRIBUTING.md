@@ -63,7 +63,9 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 `.github/workflows/ci.yml` runs on pushes to `main` and to work branches (`wp/**`), on pull
 requests and on manual dispatch, with read-only permissions. An item merges into `main` only
 after CI is green on its pushed `wp/<id>` branch (OD-26); a newer push to a work branch cancels
-its older run, while runs on `main` always finish.
+its older run, while every push to `main` runs to the end: each SHA on `main` has its own
+concurrency group, because a shared group keeps only one pending run and cancels the one before
+it (U19).
 
 - **`check`**: `npm ci --ignore-scripts`, `npm run check` and `npm audit signatures` on Linux,
   macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x. When the repository secret

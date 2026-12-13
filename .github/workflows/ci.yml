@@ -1,7 +1,7 @@
 name: CI
 
 # An item merges into main only after green CI on its wp/<id> branch (OD-26). A newer push to
-# the same work branch cancels the older run; runs on main always finish.
+# the same work branch cancels the older run; every push to main runs to the end.
 on:
   push:
     branches: [main, 'wp/**']
@@ -11,8 +11,11 @@ on:
 permissions:
   contents: read
 
+# A group keeps one run and at most one pending run, and a newer queued run cancels the pending
+# one, so pushes to main in quick succession lost their middle runs (U19). Each SHA on main has
+# its own group; a work branch or pull request keeps one group, where a newer push cancels.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.ref == 'refs/heads/main' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

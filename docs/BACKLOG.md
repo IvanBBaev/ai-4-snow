@@ -6266,45 +6266,69 @@ R-xx resolutions.
 
 ### B-293 — The current build is re-masked at rest after a masking upgrade; `--incremental` waits for it
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-244 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** B-244, FIX-032 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-36 (C8-2: the current build included — TSV, `raw/`, `index.db` with FTS;
-  `--incremental` refused until then; the previous build masked or deleted; a relaxing version
-  goes into `specHash` and forces a full re-read); L-04 (every re-read leaves new copies in the
-  execution history); split from B-244 to stay within M; I2-KNW-02, KNW Q-K4, QA Q3
-- **Files:** `src/knowledge/store.ts`, `src/knowledge/staging.ts`, `src/knowledge/index-db.ts`,
-  `src/knowledge/pages/cache.ts`, `src/knowledge/extract.ts` and `src/knowledge/incremental.ts`
-  (spec hashes), `src/knowledge/discover.ts` (the refusal), `test/knowledge.test.js`,
-  `test/index-db.test.js`
-- **Context to read:** the B-107, B-602, B-802 and B-250 outcomes in DECISIONS.md; B-244.
+  `--incremental` refused until then; a relaxing version goes into `specHash` and forces a full
+  re-read); OD-62 (E2-Q1, amending OD-36's "the previous build is masked or deleted": the build a
+  publish replaced is deleted, and recorded, by the first asking command once the pointer is more
+  than an hour old (FIX-032); a published build is never rewritten in place, since that stales the
+  row index's offsets under readers in flight and an open `index.db` cannot be dropped on
+  Windows); R-09 as OD-55 amended it (`kb`, `check` and `doctor` write no build); L-04 (every
+  re-read leaves new copies in the execution history); split from B-244 to stay within M;
+  I2-KNW-02, KNW Q-K4, QA Q3; checked against OD-30…OD-62
+- **Files:** `src/knowledge/store.ts` (the new build beside the current one, the publish),
+  `src/knowledge/staging.ts`, `src/knowledge/index-db.ts`, `src/knowledge/pages/cache.ts`,
+  `src/knowledge/extract.ts` and `src/knowledge/incremental.ts` (spec hashes),
+  `src/knowledge/discover.ts` (the refusal), the asking commands' start (shared with FIX-032),
+  `src/doctor.ts` (the pending re-mask), `test/knowledge.test.js`, `test/index-db.test.js`
+- **Context to read:** OD-36 (C8) and OD-62 in DECISIONS.md; the B-107, B-602 and B-802 outcomes
+  there, and B-250's in its status file; B-244; FIX-032.
 - **What to do:**
-  1. When the current build's `meta.json` names an older version of the same masking epoch (item
-     4), a new build generation is written from the build's own files: every TSV and `raw/` row
-     through its column's current rule, `index.db` and its FTS tables rebuilt from the re-masked
-     rows, pages keyed by the masking version so that they render again. No request.
-  2. It is staged in B-244's bounded shares under the knowledge lock and published atomically
-     (B-107); then the previous build and every older one are deleted, so no build on disk keeps
-     rows of the older version. An interrupted staging area is resumed or discarded, never
-     published half done.
-  3. Until it is published, `discover --incremental` exits 64 (`failure: "knowledge"`, a hint:
-     the next commands finish the re-mask, or run a full `discover`); `kb` masks on read (B-250).
-  4. Dataset spec hashes take the masking epoch — the newest version with `relaxes: true` —
+  1. When the current build's `meta.json` names an older masking version of the same masking
+     epoch (item 5), a new build is written beside it from the build's own files: every TSV and
+     `raw/` row through its column's current rule, `index.db` and its FTS tables built anew from
+     the re-masked rows, and an empty page cache, so that pages render again under the new
+     version. No request. No file of the current build, or of any other published build, is
+     changed in place (OD-62).
+  2. Only asking commands do the work, the ones OD-62 names: `run`, `probe`, `discover`, the
+     `story` verbs and a person's command. The first one after the upgrade starts it, in B-244's
+     bounded shares (about 2 s each), the command's own instance first, each instance under its
+     knowledge try-lock; an instance whose lock is held is skipped, and the next asking command
+     continues. `kb`, `check`, `doctor` and every other auto-approved command neither start nor
+     continue it and write no build (R-09 as OD-55 amended it); `kb` masks on read meanwhile
+     (B-250). B-244's store and journal shares keep their own start list (`run`, `history`,
+     `discover`).
+  3. The new build is staged and published atomically (B-107); an interrupted staging area is
+     resumed or discarded, never published half done, and a full `discover` that publishes first
+     discards it. The build it replaces is left to FIX-032: deleted, and recorded in
+     `deleted-builds.json`, by the first asking command once the new pointer is more than an hour
+     old, so a reader that opened it before the publish reads to the end; `kb` masks on read
+     until then.
+  4. Until the new build is published, `discover --incremental` exits 64 (`failure: "knowledge"`,
+     a hint: the next asking commands finish the re-mask, or run a full `discover`); `doctor`
+     reports a pending re-mask per instance.
+  5. Dataset spec hashes take the masking epoch — the newest version with `relaxes: true` —
      instead of the version (B-250 puts the version in): a relaxing version makes the next
      `discover` re-read in full; a version that only adds masking is re-masked here.
 - **Acceptance criteria:**
   1. After a change that newly masks a token planted in a TSV, a `raw/` row, an FTS table and a
-     cached page, the published build holds it nowhere and no older build remains; `kb` answers
-     equal a fresh mask of the same rows.
-  2. `discover --incremental` exits 64 until the build is published and runs afterwards.
-  3. A relaxing version changes every dataset's spec hash; one that only adds masking changes none.
-  4. Killed at each share, the next command resumes; a half-done build is never current; zero
-     requests throughout.
-- **Tests to add:** the re-mask of each artefact kind, the refusal, the spec-hash epoch, the
-  interruption cases, the zero-request assertion.
-- **Needs re-specification (OD-62 E2-Q1):** OD-62 chose deleting a replaced build over re-masking it in
-  place, because rewriting immutable, content-hashed builds under in-flight readers stales the row
-  index's offsets and cannot drop an open `index.db` on Windows; this item re-masks the current build
-  at rest and is re-specified against that reasoning before anyone claims it.
+     cached page, asking commands publish a build that holds it nowhere; `kb` answers equal a
+     fresh mask of the same rows before and after the publish.
+  2. A reader that opened the replaced build's TSV, row index and `index.db` before the publish
+     reads to the end with the right rows, and no file of that build changes; 59 minutes after the
+     publish the replaced build is still on disk, and at 61 minutes the first asking command
+     deletes and records it (FIX-032), after which no build on disk holds the token.
+  3. `kb`, `check` and `doctor` never start, continue or publish the re-mask and write no build;
+     `doctor` reports it pending.
+  4. `discover --incremental` exits 64 until the build is published and runs afterwards.
+  5. A relaxing version changes every dataset's spec hash; one that only adds masking changes none.
+  6. Killed at each share, the next asking command resumes; a half-done build is never current;
+     an instance whose knowledge lock is held is skipped; zero requests throughout.
+- **Tests to add:** the re-mask of each artefact kind, a reader across the publish, the hour with
+  a fake clock, the auto-approved commands writing nothing, the refusal, the spec-hash epoch, the
+  interruption and lock cases, the zero-request assertion.
+- **Open points:** none.
 
 ### B-294 — The journal in monthly segments under an instance lock, a tolerant reader, a tested migration from the single file
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -16456,8 +16480,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      skipped and handled by a later asking command.
   4. A publish's prune records each build it deletes.
 - **Tests to add:** the cases above in the knowledge store and CLI tests, with a fake clock.
-- **Open points:** none; B-293 (the current build after a masking upgrade) is re-specified
-  separately (OD-62 marks it).
+- **Open points:** none. After a masking upgrade, B-293 re-masks the current build into a new one
+  and leaves the build it replaces to this item.
 
 ### FIX-033 — One build per command: `run` and `check` resolve the current build once
 - **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·

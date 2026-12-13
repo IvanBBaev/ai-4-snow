@@ -1,63 +1,34 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { bypassesProxy, createTransport, proxyFor, proxyProblem, REQUEST_TIMEOUT } from "../build/http.js";
 import { runScript } from "../build/runner.js";
 import { UiSession } from "../build/session.js";
+import { selfSigned } from "./support/certificate.mjs";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
-import { fakeFetch, FORM, LOGIN_OK, scriptResult } from "./support/fake-fetch.mjs";
-import { tempDir } from "./support/tmp.mjs";
-
-const hasOpenssl = spawnSync("openssl", ["version"]).status === 0;
-const skip = hasOpenssl ? false : "openssl is needed to make a test certificate";
-
-/** A self-signed certificate for localhost, made at test time (nothing committed). */
-function certificate() {
-  const dir = tempDir("ai4snow-tls-");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-keyout",
-      path.join(dir, "key.pem"),
-      "-out",
-      path.join(dir, "cert.pem"),
-      "-days",
-      "1",
-      "-subj",
-      "/CN=localhost",
-      "-addext",
-      "subjectAltName=DNS:localhost,IP:127.0.0.1",
-    ],
-    { stdio: "ignore" },
-  );
-  return { key: readFileSync(path.join(dir, "key.pem"), "utf8"), cert: readFileSync(path.join(dir, "cert.pem"), "utf8") };
-}
+import { fakeFetch, FORM, LOGIN_OK, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 
 const servers = [];
 after(() => servers.forEach((server) => server.close()));
 
-function listen(server) {
+function listen(server, host = "127.0.0.1") {
   servers.push(server);
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, host, () => resolve(server.address().port));
+  });
 }
 
 let tlsCache;
+/** A self-signed certificate for localhost and 127.0.0.1, made in memory (no openssl, nothing committed). */
 function tlsMaterial() {
-  tlsCache ??= certificate();
+  tlsCache ??= selfSigned(["localhost", "127.0.0.1"]);
   return tlsCache;
 }
 
-test("headers slower than the built-in 300 s cap would allow still arrive within the request's own timeout (scaled)", { skip }, async () => {
+test("headers slower than the built-in 300 s cap would allow still arrive within the request's own timeout (scaled)", async () => {
   const { key, cert } = tlsMaterial();
   const port = await listen(https.createServer({ key, cert }, (_req, res) => setTimeout(() => res.end("late but fine"), 400)));
   const transport = createTransport({ env: {}, ca: cert });
@@ -66,7 +37,7 @@ test("headers slower than the built-in 300 s cap would allow still arrive within
   await assert.rejects(transport(`https://127.0.0.1:${port}/x`, { [REQUEST_TIMEOUT]: 100 }), (error) => error.cause?.code === "UND_ERR_HEADERS_TIMEOUT");
 });
 
-test("a body that stalls fails with the body timeout code", { skip }, async () => {
+test("a body that stalls fails with the body timeout code", async () => {
   const { key, cert } = tlsMaterial();
   const port = await listen(
     https.createServer({ key, cert }, (_req, res) => {
@@ -79,7 +50,7 @@ test("a body that stalls fails with the body timeout code", { skip }, async () =
   );
 });
 
-test("a whole run works over the transport: cookies, form, POST, logout", { skip }, async () => {
+test("a whole run works over the transport: cookies, form, POST, logout", async () => {
   const { key, cert } = tlsMaterial();
   const seen = [];
   let nonceAnswer;
@@ -114,7 +85,7 @@ test("a whole run works over the transport: cookies, form, POST, logout", { skip
   assert.match(seen[1], /JSESSIONID=abc/);
 });
 
-test("an untrusted certificate is a transport failure with the cause code", { skip }, async () => {
+test("an untrusted certificate is a transport failure with the cause code", async () => {
   const { key, cert } = tlsMaterial();
   const port = await listen(https.createServer({ key, cert }, (_req, res) => res.end("x")));
   await assert.rejects(createTransport({ env: {} })(`https://127.0.0.1:${port}/`), (error) =>
@@ -122,7 +93,7 @@ test("an untrusted certificate is a transport failure with the cause code", { sk
   );
 });
 
-test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", { skip }, async () => {
+test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", async () => {
   const { key, cert } = tlsMaterial();
   const target = await listen(https.createServer({ key, cert }, (_req, res) => res.end("through")));
   const tunnels = [];
@@ -287,7 +258,7 @@ test("a cookie deleted with Max-Age=0 or a past Expires is not sent again", asyn
   assert.equal(instance.calls[2].cookie, undefined);
 });
 
-test("a host given as an IP address connects without SNI, and a request that cannot start rejects cleanly", { skip }, async () => {
+test("a host given as an IP address connects without SNI, and a request that cannot start rejects cleanly", async () => {
   const { key, cert } = tlsMaterial();
   const port = await listen(https.createServer({ key, cert }, (_req, res) => res.end("ip ok")));
   const ok = await createTransport({ env: {}, ca: cert })(`https://127.0.0.1:${port}/`);
@@ -300,22 +271,159 @@ test("a host given as an IP address connects without SNI, and a request that can
   await new Promise((resolve) => setTimeout(resolve, 100));
 });
 
-test("only http(s) proxy URLs are usable: another scheme or a bad URL is a config problem", () => {
+test("only http proxy URLs are usable: https, another scheme, a bad URL, a malformed %-escape or misread credentials is a config problem", () => {
   assert.equal(proxyProblem({}), undefined);
   assert.equal(proxyProblem({ HTTPS_PROXY: "proxy.corp:3128" }), undefined);
   assert.equal(proxyProblem({ https_proxy: "http://proxy.corp:3128" }), undefined);
   assert.match(proxyProblem({ HTTPS_PROXY: "socks5://proxy.corp:1080" }), /socks5; only http proxies/);
+  assert.match(proxyProblem({ HTTPS_PROXY: "https://proxy.corp:443" }), /^HTTPS_PROXY uses https; only http proxies/);
   assert.match(proxyProblem({ HTTP_PROXY: "http://[bad" }), /not a valid proxy URL/);
-  assert.equal(proxyFor(new URL("https://a.example.com"), { HTTPS_PROXY: "socks5h://p:1080" }).host, "p");
+  const malformed = proxyProblem({ HTTPS_PROXY: "http://CANARY-user:CANARY-pw%zz@proxy.corp:3128" });
+  assert.match(malformed, /^HTTPS_PROXY has a malformed %-escape/);
+  assert.doesNotMatch(malformed, /CANARY/);
+  // The transport reads the setting with the same parser: refused, never misread as another proxy.
+  assert.throws(
+    () => proxyFor(new URL("https://a.example.com"), { HTTPS_PROXY: "socks5h://p:1080" }),
+    (error) => error.cause?.code === "EPROXY",
+  );
+  // NO_PROXY bypasses it for an instance it matches, in the transport and in the check before it.
+  const bypassed = { HTTPS_PROXY: "socks5h://p:1080", NO_PROXY: ".example.com" };
+  assert.equal(proxyFor(new URL("https://a.example.com"), bypassed), undefined);
+  assert.equal(proxyProblem(bypassed, new URL("https://a.example.com")), undefined);
+  assert.match(proxyProblem(bypassed, new URL("https://a.example.org")), /socks5h/);
+  // An IPv6 literal loses its brackets; the credentials are decoded.
+  assert.deepEqual(proxyFor(new URL("https://a.example.com"), { HTTPS_PROXY: "http://u:p%40ss@[::1]:3128" }), { host: "::1", port: 3128, auth: "u:p@ss" });
+  // An `@` the URL parser does not read as the end of the user info (RETRO-2c6ae2e): with an
+  // unencoded /, ? or # the host would be `u` and the port the password's start (or the value
+  // does not parse); with an unencoded @ and / the credentials would go to host `x`. Refused like
+  // the others; encoded, fine.
+  for (const value of [
+    "http://u:24680/CANARY@p:8080",
+    "http://u:24680?CANARY@p:8080",
+    "http://u:24680#CANARY@p:8080",
+    "u:24680/CANARY@p:8080",
+    "http://u:pa/ss@p:8080",
+    "http://u:CANARY@x/24680@p:8080",
+    "http://@p:8080",
+  ]) {
+    const problem = proxyProblem({ HTTPS_PROXY: value });
+    assert.equal(
+      problem,
+      "HTTPS_PROXY does not read as http://user:password@host:port; percent-encode /, ?, # and @ in its user name and password (%2F, %3F, %23, %40)",
+      value,
+    );
+    assert.throws(
+      () => proxyFor(new URL("https://a.example.com"), { HTTPS_PROXY: value }),
+      (error) => error.cause?.code === "EPROXY",
+    );
+  }
+  assert.deepEqual(proxyFor(new URL("https://a.example.com"), { HTTPS_PROXY: "http://u%40corp:24680%2FCANARY@p:8080" }), {
+    host: "p",
+    port: 8080,
+    auth: "u@corp:24680/CANARY",
+  });
 });
 
-test("a socks proxy setting exits 64 before any request", async () => {
-  const env = testEnv({ HTTPS_PROXY: "socks5://proxy.example.com:1080" });
+test("a socks, https, malformed or misread proxy setting exits 64 before any request and never shows any of its credentials", async () => {
+  for (const [setting, message] of [
+    ["socks5://proxy.example.com:1080", /^HTTPS_PROXY uses socks5; only http proxies/],
+    ["https://CANARY-user:CANARY-pw@proxy.example.com:443", /^HTTPS_PROXY uses https; only http proxies/],
+    ["http://CANARY-user:CANARY-pw%zz@proxy.example.com:8080", /^HTTPS_PROXY has a malformed %-escape/],
+    // A password with an unencoded /, ? or #: the parser reads the user name as the host.
+    ["http://CANARY-user:24680/CANARY-pw@proxy.example.com:8080", /^HTTPS_PROXY does not read as http:\/\/user:password@host:port; percent-encode/],
+    ["http://CANARY-user:24680?CANARY-pw@proxy.example.com:8080", /^HTTPS_PROXY does not read as http:\/\/user:password@host:port; percent-encode/],
+    ["http://CANARY-user:24680#CANARY-pw@proxy.example.com:8080", /^HTTPS_PROXY does not read as http:\/\/user:password@host:port; percent-encode/],
+  ]) {
+    const env = testEnv({ HTTPS_PROXY: setting });
+    writeInstance(env, "dev");
+    const instance = fakeFetch({});
+    const { exit, json, stdout, stderr } = await runCli(["probe", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+    assert.deepEqual([exit, json.failure], [64, "config"], setting);
+    assert.match(json.message, message);
+    assert.match(json.hint, /HTTPS_PROXY=http:\/\/host:port/);
+    // The parser lower-cases a host: no user name or password fragment in any case.
+    assert.doesNotMatch(stdout + stderr, /CANARY|24680|proxy\.example/i);
+    assert.deepEqual(instance.calls, []);
+  }
+});
+
+test("a refused proxy setting that NO_PROXY bypasses for the instance does not stop a run: it goes direct", async () => {
+  const env = testEnv({ HTTPS_PROXY: "socks5h://proxy.example.com:1080", NO_PROXY: ".service-now.com" });
   writeInstance(env, "dev");
-  const instance = fakeFetch({});
-  const { exit, json } = await runCli(["probe", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
-  assert.equal(exit, 64);
-  assert.equal(json.failure, "config");
-  assert.match(json.message, /socks5/);
-  assert.deepEqual(instance.calls, []);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, json } = await runCli(["run", "-i", "dev"], { env, stdin: "return 1;", fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 0, JSON.stringify(json));
+  assert.deepEqual(json.result, 1);
+});
+
+/**
+ * An http proxy that answers every CONNECT itself and hands the tunnel to `tlsServer` (which does
+ * not listen), as a proxy with a certificate of its own can; `connects` records each CONNECT.
+ */
+function answeringProxy(tlsServer, connects) {
+  return http.createServer().on("connect", (req, client, head) => {
+    connects.push({ target: req.url, auth: req.headers["proxy-authorization"] ?? "" });
+    client.on("error", () => {});
+    client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    if (head.length) client.unshift(head);
+    tlsServer.emit("connection", client);
+  });
+}
+
+test("through a proxy, an instance addressed by IP needs a certificate for that IP: the proxy's own valid one fails, and no sign-in reaches it", async () => {
+  // Valid for the proxy's own address, 127.0.0.1, not for the instance's.
+  const { key, cert } = tlsMaterial();
+  const received = [];
+  const impostor = https.createServer({ key, cert }, (req, res) => {
+    received.push(`${req.method} ${req.url}`);
+    res.writeHead(LOGIN_OK.status, LOGIN_OK.headers).end();
+  });
+  const connects = [];
+  const port = await listen(answeringProxy(impostor, connects));
+  const env = testEnv({ HTTPS_PROXY: `http://127.0.0.1:${port}` });
+  writeInstance(env, "lab", { host: "192.0.2.1", customDomain: true });
+  const { exit, json } = await runCli(["probe", "-i", "lab"], { env, fetchImpl: createTransport({ env, ca: cert }) });
+  assert.deepEqual([exit, json.failure, json.ran, json.cause?.code], [2, "transport", "no", "ERR_TLS_CERT_ALTNAME_INVALID"]);
+  // The sign-in, then the sign-out attempt: each tunnel reached the proxy, no request went through it.
+  assert.ok(connects.length > 0 && connects.every((connect) => connect.target === "192.0.2.1:443"), JSON.stringify(connects));
+  assert.deepEqual(received, [], "no request reached the proxy");
+});
+
+test("an http proxy at an IPv6 address tunnels: http://[::1]:<port>", async (t) => {
+  const { key, cert } = tlsMaterial();
+  const connects = [];
+  const proxy = answeringProxy(
+    https.createServer({ key, cert }, (_req, res) => res.end("through")),
+    connects,
+  );
+  let port;
+  try {
+    port = await listen(proxy, "::1");
+  } catch {
+    return t.skip("no IPv6 loopback on this machine");
+  }
+  const response = await createTransport({ env: { HTTPS_PROXY: `http://user:s%40cret@[::1]:${port}` }, ca: cert })("https://127.0.0.1/");
+  assert.equal(await response.text(), "through");
+  assert.deepEqual(connects, [{ target: "127.0.0.1:443", auth: `Basic ${Buffer.from("user:s@cret").toString("base64")}` }]);
+});
+
+test("a refused proxy setting is never contacted: nothing reaches an https:// proxy, nor the host a misread password names", async () => {
+  const seen = [];
+  const port = await listen(
+    net.createServer((socket) => {
+      seen.push("connection");
+      socket.on("error", () => {});
+      socket.on("data", (chunk) => seen.push(chunk.toString("latin1")));
+    }),
+  );
+  // The second one parses as host 127.0.0.1 (its user name) on the listener's port (its password's start).
+  for (const setting of [`https://user:CANARY-pw@127.0.0.1:${port}`, `http://127.0.0.1:${port}/CANARY-pw@proxy.example.com:8080`]) {
+    const transport = createTransport({ env: { HTTPS_PROXY: setting } });
+    await assert.rejects(transport("https://192.0.2.1/login.do", { method: "POST", body: "user_password=pw", [REQUEST_TIMEOUT]: 2000 }), (error) => {
+      assert.equal(error.cause?.code, "EPROXY", setting);
+      assert.doesNotMatch(error.cause.message, /CANARY|127\.0\.0\.1/);
+      return true;
+    });
+  }
+  assert.deepEqual(seen, []);
 });

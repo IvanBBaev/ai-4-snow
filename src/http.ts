@@ -59,16 +59,81 @@ export function bypassesProxy(host: string, port: number, noProxy: string | unde
     });
 }
 
-/** The proxy for an https URL from HTTPS_PROXY / https_proxy (then HTTP_PROXY), unless NO_PROXY matches. */
-export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
-  const raw = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
-  if (!raw) return undefined;
-  const port = Number(url.port || 443);
-  if (bypassesProxy(url.hostname, port, env.NO_PROXY ?? env.no_proxy)) return undefined;
-  const proxy = new URL(PROXY_SCHEME.test(raw) ? raw : `http://${raw}`);
-  const auth = proxy.username ? `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}` : undefined;
-  return { host: proxy.hostname, port: Number(proxy.port || 80), ...(auth ? { auth } : {}) };
+/** The variables the proxy is read from, in this order: the first one set wins. */
+const PROXY_VARIABLES = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+
+const PROXY_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/** The proxy setting as the transport reads it. */
+export interface ProxySetting {
+  /** The variable it comes from. */
+  variable: string;
+  /** `scheme://host[:port]`, never the credentials; absent when nothing of the value may be shown. */
+  shown?: string;
+  /** The value carries a user name or a password (never shown). */
+  credentials: boolean;
+  /** How to reach an http proxy, the only kind the transport uses. */
+  route?: ProxyRoute;
+  /** Why the transport cannot use the setting; never contains the value. */
+  problem?: string;
 }
+
+/**
+ * The one parser of the proxy setting, for the transport and the checks before it (FIX-001).
+ * Only an http proxy (a plain CONNECT) gets a route: an `https://` proxy would receive the
+ * CONNECT and its Basic credentials in clear text, and a `socks5://` one is no http proxy.
+ * The credentials are decoded here, so a malformed %-escape is a problem that names the
+ * variable, never its value; an IPv6 literal loses its brackets. An `@` that the URL parser does
+ * not read as the end of the user info (an unencoded `/`, `?`, `#` or `@` in a user name or
+ * password) makes part of the credentials the host: such a value is refused and nothing of it
+ * is shown, the host included.
+ */
+export function proxySetting(env: Env): ProxySetting | undefined {
+  const variable = PROXY_VARIABLES.find((key) => env[key]);
+  if (variable === undefined) return undefined;
+  const raw = env[variable] as string;
+  const value = PROXY_SCHEME.test(raw) ? raw : `http://${raw}`;
+  const misread = {
+    variable,
+    credentials: true,
+    problem: `${variable} does not read as http://user:password@host:port; percent-encode /, ?, # and @ in its user name and password (%2F, %3F, %23, %40)`,
+  };
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return value.includes("@") ? misread : { variable, credentials: false, problem: `${variable} is not a valid proxy URL` };
+  }
+  // The scheme holds no `@`: every `@` must end up in the parsed user info, never after it.
+  if (value.includes("@") && ((!url.username && !url.password) || `${url.pathname}${url.search}${url.hash}`.includes("@"))) return misread;
+  const setting = { variable, shown: `${url.protocol}//${url.host}`, credentials: Boolean(url.username || url.password) };
+  if (url.protocol !== "http:") return { ...setting, problem: `${variable} uses ${url.protocol.slice(0, -1)}; only http proxies (CONNECT) are supported` };
+  let auth: string | undefined;
+  try {
+    auth = url.username ? `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}` : undefined;
+  } catch {
+    return { ...setting, problem: `${variable} has a malformed %-escape in its user name or password (write % as %25)` };
+  }
+  const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+  return { ...setting, route: { host, port: Number(url.port || 80), ...(auth ? { auth } : {}) } };
+}
+
+const bypassed = (url: URL, env: Env): boolean => bypassesProxy(url.hostname, Number(url.port || 443), env.NO_PROXY ?? env.no_proxy);
+
+/**
+ * The proxy for an https URL from HTTPS_PROXY / https_proxy (then HTTP_PROXY), unless NO_PROXY
+ * matches. A setting the transport cannot use fails the request before anything is sent; it
+ * is never read as another proxy, nor skipped for a direct connection.
+ */
+export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
+  if (bypassed(url, env)) return undefined;
+  const setting = proxySetting(env);
+  if (setting?.problem) throw fetchError(setting.problem, "EPROXY");
+  return setting?.route;
+}
+
+/** `host:port` for messages, with an IPv6 literal in brackets. */
+const hostPort = (host: string, port: number): string => `${isIP(host) === 6 ? `[${host}]` : host}:${port}`;
 
 /**
  * Opens a TLS socket to host:port through the proxy's CONNECT method. Until the TLS handshake is
@@ -100,7 +165,10 @@ function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOpti
         fail(fetchError(`proxy CONNECT answered HTTP ${response.statusCode}`, "EPROXY"));
         return;
       }
-      const connected = tls.connect({ socket, ...(isIP(host) ? {} : { servername: host }), ...(ca ? { ca } : {}) });
+      // The instance's certificate is checked against the instance's host, a name or an IP alike:
+      // without `host`, TLS would check it against the socket's host, which is the proxy's.
+      const name = host.replace(/^\[(.*)\]$/, "$1");
+      const connected = tls.connect({ socket, host: name, ...(isIP(name) ? {} : { servername: name }), ...(ca ? { ca } : {}) });
       secure = connected;
       // Kept after the handshake: a late error must not go unhandled before the request takes the socket.
       connected.on("error", fail);
@@ -113,7 +181,9 @@ function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOpti
         resolve(connected);
       });
     });
-    request.on("error", (error) => fail(fetchError(`proxy ${route.host}:${route.port}: ${error.message}`, (error as NodeJS.ErrnoException).code ?? "EPROXY")));
+    request.on("error", (error) =>
+      fail(fetchError(`proxy ${hostPort(route.host, route.port)}: ${error.message}`, (error as NodeJS.ErrnoException).code ?? "EPROXY")),
+    );
     request.end();
   });
 }
@@ -217,25 +287,14 @@ export function createTransport(options: TransportOptions): FetchLike {
   return transport as FetchLike;
 }
 
-const PROXY_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
-
 /**
- * A proxy setting the transport cannot use: not a URL, or a scheme other than http/https
- * (a `socks5://` proxy was read as an http proxy on a host named "socks5"). Checked before any
- * request, like the TLS guard below.
+ * A proxy setting the transport cannot use (see proxySetting): not a URL, a scheme other than
+ * http, or malformed credentials. Checked before any request, like the TLS guard below; with
+ * `instance`, a setting NO_PROXY bypasses for it is no problem, since the run never uses it.
  */
-export function proxyProblem(env: Env): string | undefined {
-  const name = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].find((key) => env[key]);
-  if (!name) return undefined;
-  const raw = env[name] as string;
-  let url: URL;
-  try {
-    url = new URL(PROXY_SCHEME.test(raw) ? raw : `http://${raw}`);
-  } catch {
-    return `${name} is not a valid proxy URL`;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return `${name} uses ${url.protocol.slice(0, -1)}; only http proxies (CONNECT) are supported`;
-  return undefined;
+export function proxyProblem(env: Env, instance?: URL): string | undefined {
+  if (instance && bypassed(instance, env)) return undefined;
+  return proxySetting(env)?.problem;
 }
 
 /** Refuses a process that disabled TLS verification, unless explicitly allowed (SEC-R-10). */

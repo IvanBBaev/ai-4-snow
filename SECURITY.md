@@ -137,7 +137,10 @@ These hold today, on `main`:
   instance are refused locally for 15 minutes unless `--retry-auth` is given (B-108).
 - **Transport.** `NODE_TLS_REJECT_UNAUTHORIZED=0` is refused (exit 64) unless
   `AI4SNOW_ALLOW_INSECURE_TLS=1` is set; the own HTTPS client honours `HTTPS_PROXY`, `NO_PROXY`
-  and `NODE_EXTRA_CA_CERTS` (B-105). URLs in messages never carry a query string.
+  and `NODE_EXTRA_CA_CERTS` (B-105). Only an http proxy is used: an `https://` one would get the
+  CONNECT and its credentials in clear text, so it is refused before any request like
+  `socks5://`, and through the proxy the instance's certificate is checked against the
+  instance's own host, an IP address too (FIX-001). URLs in messages never carry a query string.
 - **Credentials never in output.** The password is never printed, logged, stored in history or
   knowledge, or passed in argv; a canary test checks every failure path (B-110), and `check`,
   `run` and `--file` on a profile (B-251). Messages tell the agent that the user edits the

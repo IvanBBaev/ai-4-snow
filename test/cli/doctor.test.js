@@ -219,6 +219,40 @@ test("proxy: an http proxy passes without showing its credentials; an unsupporte
   const invalid = await doctor(ctx);
   assert.equal(one(invalid.json, "proxy").status, "fail");
   assert.doesNotMatch(invalid.stdout, /CANARY-proxy-pw/);
+  // An https proxy would get the CONNECT and its credentials in clear text: refused like socks (FIX-001).
+  ctx.env.HTTPS_PROXY = "https://ann:CANARY-proxy-pw@proxy.example.com:443";
+  const tls = await doctor(ctx);
+  assert.equal(one(tls.json, "proxy").status, "fail");
+  assert.match(one(tls.json, "proxy").detail, /^HTTPS_PROXY: https:\/\/proxy\.example\.com with credentials \(not shown\).*uses https; only http proxies/);
+  assert.match(one(tls.json, "proxy").hint, /HTTPS_PROXY=http:\/\/host:port/);
+  ctx.env.HTTPS_PROXY = "http://ann:CANARY-proxy-pw%zz@proxy.example.com:8080";
+  const malformed = await doctor(ctx);
+  assert.match(one(malformed.json, "proxy").detail, /HTTPS_PROXY has a malformed %-escape/);
+  for (const output of [tls, malformed]) assert.doesNotMatch(output.stdout + output.stderr, /CANARY-proxy-pw|ann:/);
+  // A password with an unencoded /, ? or #: no host is shown, since the parser would read the user name as one (RETRO-2c6ae2e).
+  for (const separator of ["/", "?", "#"]) {
+    ctx.env.HTTPS_PROXY = `http://ann:24680${separator}CANARY-proxy-pw@proxy.example.com:8080`;
+    const misread = await doctor(ctx);
+    const check = one(misread.json, "proxy");
+    assert.deepEqual(
+      [check.status, check.detail],
+      ["fail", "HTTPS_PROXY does not read as http://user:password@host:port; percent-encode /, ?, # and @ in its user name and password (%2F, %3F, %23, %40)"],
+    );
+    assert.doesNotMatch(misread.stdout + misread.stderr, /ann:|24680|CANARY-proxy-pw|proxy\.example\.com:8080/i, separator);
+  }
+});
+
+test("probe: --online never signs in through a proxy setting run would refuse; NO_PROXY for the instance goes direct", async () => {
+  const ctx = setup({ HTTPS_PROXY: "https://ann:CANARY-proxy-pw@proxy.example.com:443" });
+  const refused = await doctor(ctx, ["-i", "dev", "--online"], scriptsBackground(undefined));
+  const check = one(refused.json, "probe", "dev");
+  assert.deepEqual([check.status, check.detail], ["fail", "not probed: the proxy setting is not usable"]);
+  assert.deepEqual(refused.calls, [], "nothing was sent");
+  assert.equal(refused.exit, 64);
+  ctx.env.NO_PROXY = ".service-now.com";
+  const direct = await doctor(ctx, ["-i", "dev", "--online"], scriptsBackground(undefined));
+  assert.equal(one(direct.json, "probe", "dev").status, "ok");
+  assert.equal(one(direct.json, "proxy").status, "fail", "the setting itself still fails its check");
 });
 
 test("transport: AI4SNOW_TRANSPORT=fetch warns", async () => {

@@ -2591,6 +2591,15 @@ function parseCommand(command: Command, argv: string[]): { values: Values; args:
 
 const GLOBAL_FLAGS = new Set(["-h", "--help", "-v", "--version", "--pretty", "--verbose", "--ascii", "--quiet"]);
 
+/** The selected profile's address for the proxy pre-check; undefined when it cannot be read (the command then reports why). */
+function selectedInstanceUrl(explicit: string | undefined, env: Env): URL | undefined {
+  try {
+    return new URL(`https://${profileHost(resolveInstanceName(explicit, env), env)}`);
+  } catch {
+    return undefined;
+  }
+}
+
 async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
   // Only global flags may come before the command name; command options follow it.
   const at = argv.findIndex((arg) => !arg.startsWith("-") || arg === "-");
@@ -2624,8 +2633,9 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);
     if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");
-    const proxy = proxyProblem(deps.env);
-    if (proxy) throw new ConfigError(proxy, "set HTTPS_PROXY=http://proxy:port, or use a local helper such as px or cntlm");
+    // A proxy setting NO_PROXY bypasses for the selected instance is never used, so it is no problem.
+    const proxy = proxyProblem(deps.env, selectedInstanceUrl(values.instance, deps.env));
+    if (proxy) throw new ConfigError(proxy, "set HTTPS_PROXY=http://host:port, or use a local helper such as px or cntlm");
   }
   if (command.name !== "migrate") {
     const legacy = legacyEntries({ deps });

@@ -296,9 +296,23 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   yet): `kb`, `doctor`, `run` and `check` read a build and its `meta.json` as one snapshot and,
   when that `meta.json` is gone and `current.txt` has moved, read the build it names now. The
   race predates B-250; B-250's CI found it (B-250).
+- One parser reads the proxy setting for the transport, the check before it and `doctor`: a
+  malformed `%`-escape in the proxy's user name or password exits 64 naming the variable, never
+  its value, instead of failing in the transport with a misleading error; an IPv6 proxy address
+  (`http://[::1]:3128`) works; and a refused setting no longer stops a `run`, `probe` or
+  `discover` that `NO_PROXY` sends directly to the instance (FIX-001).
 
 ### Security
 
+- Through an `HTTPS_PROXY` tunnel, the certificate of an instance addressed by IP is checked
+  against that IP address; it was checked against the proxy's host name, so a proxy with a valid
+  certificate for its own name received the sign-in. An `https://` proxy setting, which received
+  the CONNECT and its Basic credentials in clear text (on port 80 when it named no port), is
+  refused with exit 64 before any request like `socks5://`; `doctor` fails on it instead of
+  warning, and `doctor --online` no longer signs in through a proxy setting that `run` refuses.
+  A proxy password with an unencoded `/`, `?` or `#` is refused naming only the variable: the
+  URL parser read the user name and the password's start as the proxy's host and port, which
+  `doctor` printed and the transport would have connected to (FIX-001).
 - `agent install` and `agent uninstall` refuse a symbolic link or junction below the named
   folder (a linked `AGENTS.md`, skill folder or parent) before anything changes, write through
   exclusively created temp files, and count a CRLF copy of the skill as unchanged (B-254).

@@ -37,7 +37,7 @@ import {
   type InstanceProfile,
 } from "./config.js";
 import { CliError } from "./errors.js";
-import { insecureTlsProblem, nodeOptionNames, RISKY_NODE_FLAG } from "./http.js";
+import { insecureTlsProblem, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
 import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
@@ -151,7 +151,9 @@ export function nodeOptionsCheck(env: Env): DoctorCheck {
   if (risky.length) {
     return warn(
       "node-options",
-      `NODE_OPTIONS loads code into every Node process, opens it to a debugger or a memory dump, or changes its TLS, and a protected instance refuses it: ${risky.join(", ")}`,
+      `NODE_OPTIONS loads code into every Node process, opens it to a debugger or a memory dump, or changes its TLS, and a protected instance refuses it: ${risky.join(
+        ", ",
+      )}`,
       "make sure you set NODE_OPTIONS yourself (a repository's editor or terminal settings can set it); unset what you do not need",
     );
   }
@@ -266,20 +268,16 @@ export function caCheck(env: Env, nodeVersion: string): DoctorCheck {
 }
 
 export function proxyCheck(env: Env): DoctorCheck {
-  const name = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].find((key) => env[key]);
-  if (!name) return ok("proxy", "no proxy (HTTPS_PROXY is not set)");
-  const raw = env[name] as string;
-  let url: URL;
-  try {
-    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`);
-  } catch {
-    return fail("proxy", `${name} is not a valid URL`, `set ${name}=http://proxy:port`);
-  }
+  const setting = proxySetting(env);
+  if (!setting) return ok("proxy", "no proxy (HTTPS_PROXY is not set)");
+  const { variable: name, shown, problem } = setting;
+  const hint = `set ${name}=http://host:port, or use a local helper such as px or cntlm`;
+  // Not a URL, or credentials the parser would split elsewhere: nothing of the value is shown.
+  if (shown === undefined) return fail("proxy", problem ?? `${name} is not a valid proxy URL`, hint);
   const noProxy = env.NO_PROXY ?? env.no_proxy;
-  const detail = `${name}: ${url.protocol}//${url.host}${url.username ? " with credentials (not shown)" : ""}${noProxy ? `; NO_PROXY: ${noProxy}` : ""}`;
-  if (url.protocol === "http:") return ok("proxy", detail);
-  if (url.protocol === "https:") return warn("proxy", `${detail}; the tunnel talks plain HTTP CONNECT to the proxy`, `set ${name}=http://${url.host}`);
-  return fail("proxy", `${detail}; only http proxies (CONNECT) are supported`, "use an http proxy, or a local helper such as px or cntlm");
+  const detail = `${name}: ${shown}${setting.credentials ? " with credentials (not shown)" : ""}${noProxy ? `; NO_PROXY: ${noProxy}` : ""}`;
+  if (!problem) return ok("proxy", detail);
+  return fail("proxy", `${detail}; ${problem}`, hint);
 }
 
 export function transportCheck(env: Env): DoctorCheck {
@@ -529,6 +527,8 @@ async function probeCheck(inputs: DoctorInputs, name: string, profileOk: boolean
   if (!profileOk) return fail("probe", "not probed: the profile is not usable", "fix the profile first", at);
   if (!tlsOk) return fail("probe", "not probed: certificate checks are off", "fix the tls check first", at);
   const profile = loadInstance(name, inputs.env);
+  // As run and probe: never through a proxy setting the transport refuses (NO_PROXY may bypass it).
+  if (proxyProblem(inputs.env, new URL(profile.baseUrl))) return fail("probe", "not probed: the proxy setting is not usable", "fix the proxy check first", at);
   const result = await (inputs.probe as NonNullable<DoctorInputs["probe"]>)(profile);
   if ("stopped" in result) return fail("probe", `not probed: ${result.stopped}`, result.hint, at);
   if (result.ok) return ok("probe", `signed in and opened Scripts - Background in ${result.durationMs} ms; nothing ran`, at);

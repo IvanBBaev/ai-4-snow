@@ -507,9 +507,15 @@ comes without `edits`.
 ## Network: proxy, certificates
 
 ai-4-snow uses its own HTTPS client (no dependency). Behind a proxy, set `HTTPS_PROXY`
-(`http://[user:password@]proxy:port`) and, for hosts to reach directly, `NO_PROXY`
-(`*`, exact hosts, domain suffixes, optional `:port`); NTLM/Kerberos proxies need a local helper
-such as px or cntlm. A corporate TLS-inspection CA is trusted with
+(`http://[user:password@]proxy:port`, the user name and password percent-encoded, e.g. `%40` for
+`@`) and, for hosts to reach directly, `NO_PROXY` (`*`, exact hosts, domain suffixes, optional
+`:port`); NTLM/Kerberos proxies need a local helper such as px or cntlm. Only an http proxy is
+used, with a plain CONNECT: an `https://` or `socks5://` setting, or one that is not a URL, has
+a malformed `%`-escape or an unencoded `/`, `?`, `#` or `@` in its user name or password, makes
+`run`, `probe` and `discover` exit 64 (`config`) before any request, unless `NO_PROXY` covers
+the instance, and `doctor --online` does not sign in through it. Through the proxy, the
+instance's certificate is checked against the instance's own host name or IP address, never the
+proxy's. A corporate TLS-inspection CA is trusted with
 `NODE_EXTRA_CA_CERTS=<pem file>`, or on Node 23.8+ with `NODE_OPTIONS=--use-system-ca`.
 `NODE_TLS_REJECT_UNAUTHORIZED=0` (certificate checks off) is refused with exit 64; set
 `AI4SNOW_ALLOW_INSECURE_TLS=1` only if you accept that risk. Cookies the instance deletes

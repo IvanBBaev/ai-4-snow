@@ -8,7 +8,7 @@
 
 import http, { type ClientRequest } from "node:http";
 import https from "node:https";
-import { isIP } from "node:net";
+import { isIP, type Socket } from "node:net";
 import tls from "node:tls";
 import type { Env } from "./config.js";
 import type { FetchLike } from "./session.js";
@@ -70,32 +70,50 @@ export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
   return { host: proxy.hostname, port: Number(proxy.port || 80), ...(auth ? { auth } : {}) };
 }
 
-/** Opens a TLS socket to host:port through the proxy's CONNECT method. */
-function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOptions["ca"], signal?: AbortSignal): Promise<tls.TLSSocket> {
+/**
+ * Opens a TLS socket to host:port through the proxy's CONNECT method. Until the TLS handshake is
+ * done, an abort of `signal` (the request's deadline or its caller's abort) destroys the CONNECT
+ * request, the raw socket and the TLS socket, and rejects with the signal's reason.
+ */
+function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOptions["ca"], signal: AbortSignal): Promise<tls.TLSSocket> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = { Host: `${host}:${port}` };
     if (route.auth) headers["Proxy-Authorization"] = `Basic ${Buffer.from(route.auth).toString("base64")}`;
     const request = http.request({ host: route.host, port: route.port, method: "CONNECT", path: `${host}:${port}`, headers });
-    const onAbort = (): void => {
+    let raw: Socket | undefined;
+    let secure: tls.TLSSocket | undefined;
+    let open = true;
+    const fail = (error: unknown): void => {
+      if (!open) return;
+      open = false;
+      signal.removeEventListener("abort", onAbort);
       request.destroy();
-      reject(abortError(signal as AbortSignal));
+      raw?.destroy();
+      secure?.destroy();
+      reject(error);
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const onAbort = (): void => fail(abortError(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
     request.on("connect", (response, socket) => {
-      signal?.removeEventListener("abort", onAbort);
+      raw = socket;
       if (response.statusCode !== 200) {
-        socket.destroy();
-        reject(fetchError(`proxy CONNECT answered HTTP ${response.statusCode}`, "EPROXY"));
+        fail(fetchError(`proxy CONNECT answered HTTP ${response.statusCode}`, "EPROXY"));
         return;
       }
-      const secure = tls.connect({ socket, ...(isIP(host) ? {} : { servername: host }), ...(ca ? { ca } : {}) });
-      secure.once("secureConnect", () => resolve(secure));
-      secure.once("error", reject);
+      const connected = tls.connect({ socket, ...(isIP(host) ? {} : { servername: host }), ...(ca ? { ca } : {}) });
+      secure = connected;
+      // Kept after the handshake: a late error must not go unhandled before the request takes the socket.
+      connected.on("error", fail);
+      // Once the request owns the TLS socket, closing it (done, failed or aborted) closes the raw socket too.
+      connected.once("close", () => socket.destroy());
+      connected.once("secureConnect", () => {
+        if (!open) return;
+        open = false;
+        signal.removeEventListener("abort", onAbort);
+        resolve(connected);
+      });
     });
-    request.on("error", (error) => {
-      signal?.removeEventListener("abort", onAbort);
-      reject(fetchError(`proxy ${route.host}:${route.port}: ${error.message}`, (error as NodeJS.ErrnoException).code ?? "EPROXY"));
-    });
+    request.on("error", (error) => fail(fetchError(`proxy ${route.host}:${route.port}: ${error.message}`, (error as NodeJS.ErrnoException).code ?? "EPROXY")));
     request.end();
   });
 }
@@ -112,7 +130,6 @@ export function createTransport(options: TransportOptions): FetchLike {
     const timeoutMs = Number((init as Record<string, unknown>)[REQUEST_TIMEOUT] ?? options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     const port = Number(url.port || 443);
     const route = proxyFor(url, options.env);
-    const socket = route ? await tunnel(route, url.hostname, port, options.ca, signal) : undefined;
     const headers = new Headers(init.headers);
     const body = typeof init.body === "string" ? init.body : init.body === undefined || init.body === null ? undefined : String(init.body);
     if (body !== undefined) headers.set("Content-Length", String(Buffer.byteLength(body)));
@@ -120,65 +137,81 @@ export function createTransport(options: TransportOptions): FetchLike {
     return new Promise<Response>((resolve, reject) => {
       let settled = false;
       let request: ClientRequest | undefined;
+      let tunnelSocket: tls.TLSSocket | undefined;
+      // Aborted when the request fails, so that a tunnel still being opened is torn down too.
+      const stop = new AbortController();
       const finish = (error: unknown, response?: Response): void => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         if (error) {
+          stop.abort(error);
           request?.destroy();
+          tunnelSocket?.destroy();
           reject(error);
         } else if (response) resolve(response);
       };
+      // Started before the CONNECT: one deadline for the tunnel, the TLS handshake and the headers (B-122).
       let timer = setTimeout(() => finish(fetchError(`no response headers within ${Math.round(timeoutMs / 1000)}s`, "UND_ERR_HEADERS_TIMEOUT")), timeoutMs);
       const onAbort = (): void => finish(abortError(signal as AbortSignal));
       signal?.addEventListener("abort", onAbort, { once: true });
 
-      try {
-        request = https.request({
-          method: init.method ?? "GET",
-          host: url.hostname,
-          port,
-          path: `${url.pathname}${url.search}`,
-          headers: Object.fromEntries(headers),
-          // SNI carries a host name only; TLS refuses an IP address there (Node 26 throws).
-          ...(isIP(url.hostname) ? {} : { servername: url.hostname }),
-          ...(options.ca ? { ca: options.ca } : {}),
-          ...(socket ? { createConnection: () => socket } : { agent: false }),
-        });
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        finish(fetchError(error instanceof Error ? error.message : String(error), code ?? "EPROTO"));
-        return;
-      }
-      request.on("error", (error: NodeJS.ErrnoException) => finish(fetchError(error.message, error.code ?? "ECONNRESET")));
-      request.on("response", (incoming) => {
-        const chunks: Buffer[] = [];
-        // From here the timer guards the body: it restarts on every chunk.
-        const armBody = (): void => {
-          clearTimeout(timer);
-          timer = setTimeout(() => finish(fetchError(`the response body stalled for ${Math.round(timeoutMs / 1000)}s`, "UND_ERR_BODY_TIMEOUT")), timeoutMs);
-        };
-        armBody();
-        incoming.on("data", (chunk: Buffer) => {
-          chunks.push(chunk);
+      const send = (socket?: tls.TLSSocket): void => {
+        tunnelSocket = socket;
+        if (settled) {
+          socket?.destroy();
+          return;
+        }
+        try {
+          request = https.request({
+            method: init.method ?? "GET",
+            host: url.hostname,
+            port,
+            path: `${url.pathname}${url.search}`,
+            headers: Object.fromEntries(headers),
+            // SNI carries a host name only; TLS refuses an IP address there (Node 26 throws).
+            ...(isIP(url.hostname) ? {} : { servername: url.hostname }),
+            ...(options.ca ? { ca: options.ca } : {}),
+            ...(socket ? { createConnection: () => socket } : { agent: false }),
+          });
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          finish(fetchError(error instanceof Error ? error.message : String(error), code ?? "EPROTO"));
+          return;
+        }
+        request.on("error", (error: NodeJS.ErrnoException) => finish(fetchError(error.message, error.code ?? "ECONNRESET")));
+        request.on("response", (incoming) => {
+          const chunks: Buffer[] = [];
+          // From here the timer guards the body: it restarts on every chunk.
+          const armBody = (): void => {
+            clearTimeout(timer);
+            timer = setTimeout(() => finish(fetchError(`the response body stalled for ${Math.round(timeoutMs / 1000)}s`, "UND_ERR_BODY_TIMEOUT")), timeoutMs);
+          };
           armBody();
+          incoming.on("data", (chunk: Buffer) => {
+            chunks.push(chunk);
+            armBody();
+          });
+          incoming.on("error", (error: NodeJS.ErrnoException) => finish(fetchError(error.message, error.code ?? "ECONNRESET")));
+          incoming.on("end", () => {
+            const responseHeaders = new Headers();
+            for (const [name, value] of Object.entries(incoming.headers)) {
+              if (value === undefined) continue;
+              for (const item of Array.isArray(value) ? value : [value]) responseHeaders.append(name, item);
+            }
+            const status = incoming.statusCode ?? 0;
+            // Response() accepts only 200-599; anything else is reported as a gateway error.
+            const usable = status >= 200 && status <= 599 ? status : 502;
+            finish(undefined, new Response(NO_BODY_STATUS.has(usable) ? null : Buffer.concat(chunks), { status: usable, headers: responseHeaders }));
+          });
         });
-        incoming.on("error", (error: NodeJS.ErrnoException) => finish(fetchError(error.message, error.code ?? "ECONNRESET")));
-        incoming.on("end", () => {
-          const responseHeaders = new Headers();
-          for (const [name, value] of Object.entries(incoming.headers)) {
-            if (value === undefined) continue;
-            for (const item of Array.isArray(value) ? value : [value]) responseHeaders.append(name, item);
-          }
-          const status = incoming.statusCode ?? 0;
-          // Response() accepts only 200-599; anything else is reported as a gateway error.
-          const usable = status >= 200 && status <= 599 ? status : 502;
-          finish(undefined, new Response(NO_BODY_STATUS.has(usable) ? null : Buffer.concat(chunks), { status: usable, headers: responseHeaders }));
-        });
-      });
-      if (body !== undefined) request.write(body);
-      request.end();
+        if (body !== undefined) request.write(body);
+        request.end();
+      };
+
+      if (route) tunnel(route, url.hostname, port, options.ca, stop.signal).then(send).catch(finish);
+      else send();
     });
   };
   return transport as FetchLike;

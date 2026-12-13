@@ -237,6 +237,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   remaining rows; a spilled summary keeps all three. The rollback and execution history links
   are read only from the page's own status header, never from the script's output, and a
   rollback context counts only for a run that asked for rollback recording (B-255).
+- A request through an `HTTPS_PROXY` tunnel no longer waits past its timeout or an interrupt
+  when the proxy answers the CONNECT and then stays silent, or when the instance never finishes
+  the TLS handshake: the request's deadline now starts before the CONNECT, and a timeout or an
+  interrupt closes the CONNECT request and both sockets at once (B-122).
 
 ### Security
 

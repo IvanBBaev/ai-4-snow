@@ -147,6 +147,96 @@ test("HTTPS_PROXY tunnels through CONNECT; NO_PROXY bypasses it", { skip }, asyn
   assert.equal(tunnels.length, 1, "NO_PROXY went direct");
 });
 
+// B-122: short on purpose; the slack absorbs a loaded CI runner, and a hang fails at the guard.
+const STALL_MS = 300;
+const SLACK_MS = 3_000;
+
+/** Rejects when `promise` is still pending after `ms`, so a hang fails the test instead of the run. */
+function within(promise, ms, what) {
+  let timer;
+  const late = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what}: still pending after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Local servers where a request stalls before its response headers. `connect`: a proxy that never
+ * answers the CONNECT; `silent`: a proxy that answers 200 and then stays silent; `forward`: a proxy
+ * in front of a TLS endpoint that accepts the connection and never answers the handshake;
+ * `direct`: that endpoint without a proxy. `stuck` resolves once the client waits at the stall;
+ * `sockets` holds the servers' side of every connection.
+ */
+async function stall(kind) {
+  const sockets = [];
+  let reached;
+  const stuck = new Promise((resolve) => (reached = resolve));
+  const track = (server) =>
+    server.on("connection", (socket) => {
+      sockets.push(socket);
+      socket.on("error", () => {});
+    });
+  const endpoint = net.createServer((socket) => socket.once("data", () => reached()));
+  track(endpoint);
+  const endpointPort = await listen(endpoint);
+  const url = `https://127.0.0.1:${endpointPort}/`;
+  if (kind === "direct") return { url, env: {}, stuck, sockets };
+  const proxy = http.createServer();
+  track(proxy);
+  proxy.on("connect", (_req, client) => {
+    // A CONNECT socket is half-open: close it when the client does, as a proxy would.
+    client.on("end", () => client.end());
+    if (kind === "connect") {
+      client.resume();
+      reached();
+    } else if (kind === "silent") {
+      client.write("HTTP/1.1 200 Connection established\r\n\r\n");
+      client.once("data", () => reached());
+    } else {
+      const upstream = net.connect(endpointPort, "127.0.0.1", () => {
+        client.write("HTTP/1.1 200 Connection established\r\n\r\n");
+        upstream.pipe(client);
+        client.pipe(upstream);
+      });
+      upstream.on("error", () => {});
+    }
+  });
+  return { url, env: { HTTPS_PROXY: `http://127.0.0.1:${await listen(proxy)}` }, stuck, sockets };
+}
+
+const allClosed = (sockets) => Promise.all(sockets.map((socket) => new Promise((resolve) => (socket.destroyed ? resolve() : socket.once("close", resolve)))));
+
+for (const [kind, label] of [
+  ["connect", "a proxy that never answers the CONNECT"],
+  ["silent", "a proxy that answers 200 and then stays silent"],
+  ["forward", "a TLS endpoint behind the proxy that never finishes the handshake"],
+  ["direct", "a TLS endpoint that never finishes the handshake"],
+]) {
+  test(`${label}: the request fails with the headers timeout code, at once on abort, and leaves no socket open`, async () => {
+    const timedOut = await stall(kind);
+    try {
+      const request = createTransport({ env: timedOut.env })(timedOut.url, { [REQUEST_TIMEOUT]: STALL_MS });
+      await assert.rejects(within(request, STALL_MS + SLACK_MS, "the request"), (error) => error.cause?.code === "UND_ERR_HEADERS_TIMEOUT");
+      await within(allClosed(timedOut.sockets), SLACK_MS, "a connection after the timeout");
+    } finally {
+      timedOut.sockets.forEach((socket) => socket.destroy());
+    }
+
+    const aborted = await stall(kind);
+    try {
+      const controller = new AbortController();
+      const request = createTransport({ env: aborted.env })(aborted.url, { signal: controller.signal, [REQUEST_TIMEOUT]: 60_000 });
+      request.catch(() => {});
+      await within(aborted.stuck, SLACK_MS, "the stall");
+      controller.abort();
+      await assert.rejects(within(request, SLACK_MS, "the aborted request"), { name: "AbortError" });
+      await within(allClosed(aborted.sockets), SLACK_MS, "a connection after the abort");
+    } finally {
+      aborted.sockets.forEach((socket) => socket.destroy());
+    }
+  });
+}
+
 test("NO_PROXY matching: *, exact, suffix, leading dot, port", () => {
   assert.equal(bypassesProxy("dev1.service-now.com", 443, "*"), true);
   assert.equal(bypassesProxy("dev1.service-now.com", 443, "dev1.service-now.com"), true);

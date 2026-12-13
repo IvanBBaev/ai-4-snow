@@ -437,6 +437,7 @@ How the table works:
 | FIX-010 | A table-existence check no longer turns off the field checks of that table | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-010--a-table-existence-check-no-longer-turns-off-the-field-checks-of-that-table) |
 | FIX-011 | Findings that quote the instance are marked untrusted and pass the tripwire | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-011--findings-that-quote-the-instance-are-marked-untrusted-and-pass-the-tripwire) |
 | FIX-012 | Did-you-mean offers the case-only match first; findings describe negated conditions truly | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-012--did-you-mean-offers-the-case-only-match-first-findings-describe-negated-conditions-truly) |
+| FIX-013 | `agent install` refuses a non-UTF-8 AGENTS.md; `uninstall` restores it byte for byte | FIX | AGENT | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-013--agent-install-refuses-a-non-utf-8-agentsmd-uninstall-restores-it-byte-for-byte) |
 <!-- backlog:table:end -->
 
 ---

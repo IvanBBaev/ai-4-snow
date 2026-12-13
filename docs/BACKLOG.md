@@ -3981,9 +3981,12 @@ R-xx resolutions.
   3. A corrupt `index.db` (a query error) falls back to the TSV path with a warning; the file is set
      aside as `index.db.bad`, and `doctor` reports it with the rebuild command.
   4. The row joins B-279's table.
+  5. `agent install` and `uninstall` (RETRO-e5e6fef): a file-system error gives `io` with the path
+     relative to the target's root, and the output lists the changes already applied.
 - **Acceptance criteria:**
   1. Fault injection: ENOSPC or EACCES while writing a knowledge page, or reading a profile, exits
-     2 `io` with a relative path and zero requests; after a POST the run's exit stands.
+     2 `io` with a relative path and zero requests; after a POST the run's exit stands; EACCES
+     part-way through `agent install` exits 2 `io` and lists the targets already written.
   2. A truncated `index.db` gives the TSV answer, byte-identical, with a warning and a `doctor` line.
 - **Tests to add:** fault-injection CLI cases through the fs seam, the `index.db` fallback, schemas.
 - **Open points:** part 3 touches a KNOWLEDGE file; the lead may move it next to B-630.
@@ -5894,6 +5897,9 @@ R-xx.
      Codex: the rules file in the run's own Codex home; verify each in its docs). Refusals are
      logged as `denied` events; the agent's questions get the task's scripted replies.
   3. Every run, in either mode, reports `approvals`: calls `recipeDecision` asks for, plus denials.
+     In every mode the drivers deny `ai-4-snow agent` (`--disallowedTools "Bash(ai-4-snow agent:*)"`,
+     `--deny-tool "shell(ai-4-snow agent)"`): it writes to the evaluator's real home
+     (RETRO-e5e6fef).
   4. The cost unit per run: uncached input, cached input, cache-write and output tokens (Claude
      stops summing them), model turns, tool calls, approvals, wall time, harness credits where
      reported, harness and model versions.
@@ -8292,6 +8298,29 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   short state code gets no `1, 2, 3` guesses; `addQuery('assigned_to', '!=', 'admin')` says it
   excludes nothing.
 - **Tests to add:** suggestion and message cases.
+
+### FIX-013 — `agent install` refuses a non-UTF-8 AGENTS.md; `uninstall` restores it byte for byte
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `e5e6fef` ([RETRO-e5e6fef](review-records/RETRO-e5e6fef.md),
+  findings 2, 4 and 5); B-403 (content outside the markers is never touched; uninstall removes
+  exactly what was written)
+- **Files:** `src/agent-install.ts`, `test/cli/agent-install.test.js`, README
+- **Context to read:** RETRO-e5e6fef; B-008 (`looksUtf16le`, the script encodings).
+- **What to do:**
+  1. AGENTS.md is read as bytes and decoded with a fatal UTF-8 decoder (a UTF-8 BOM is kept); a
+     file that does not decode, or looks like UTF-16 (B-008's check or a UTF-16 BOM), is refused
+     with exit 64 `config` before anything is planned or written: "re-save it as UTF-8, or add the
+     block by hand".
+  2. `uninstall` restores the file byte for byte: the start marker records whether install added
+     a final newline, and the file is deleted only when nothing but the block was in it.
+  3. Tests pin the paths no test covers: an edited block is listed in `skipped` and its bytes are
+     kept; a start marker without its end exits 64 and writes nothing; install removes a marked
+     file the package no longer ships.
+- **Acceptance criteria:** a cp1252 and a UTF-16LE AGENTS.md each exit 64 with the file unchanged;
+  install then uninstall of `"# A\nUse tabs."` gives back the same bytes; a file of blank lines
+  survives uninstall; the three paths of step 3 have tests that fail without them.
+- **Tests to add:** the cases above.
 
 ---
 

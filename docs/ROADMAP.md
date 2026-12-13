@@ -613,6 +613,7 @@ How the table works:
 | FIX-032 | A publish's prune records every build it deletes, so `run --kb <id>` names the masking | FIX | KNOWLEDGE | 0.9-internal | 2 | B-250 | todo | [spec](BACKLOG.md#fix-032--a-publishs-prune-records-every-build-it-deletes-so-run---kb-id-names-the-masking) |
 | FIX-033 | One build per command: `run` and `check` resolve the current build once | FIX | CORE | 0.9-internal | 2 | B-250 | todo | [spec](BACKLOG.md#fix-033--one-build-per-command-run-and-check-resolve-the-current-build-once) |
 | FIX-034 | A field label is a certain miss everywhere: encoded queries refused on a write, read positions warned (FIX-008's gaps) | FIX | ANALYZER | 0.9-internal | 1 | FIX-008 | todo | [spec](BACKLOG.md#fix-034--a-field-label-is-a-certain-miss-everywhere-encoded-queries-refused-on-a-write-read-positions-warned-fix-008s-gaps) |
+| FIX-035 | A result, error or capped marker without the meta marker is an unknown outcome, as OD-32 says | FIX | WRAPPER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-035--a-result-error-or-capped-marker-without-the-meta-marker-is-an-unknown-outcome-as-od-32-says) |
 <!-- backlog:table:end -->
 
 ---

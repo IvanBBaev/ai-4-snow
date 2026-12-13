@@ -4402,6 +4402,8 @@ R-xx resolutions.
   3. `--raw` runs are unchanged.
 - **Tests to add:** the page shapes as protocol and runner cases; a CLI contract test; the live
   scenario accepts both wordings and records a page without markers (for B-219).
+- **Amended by FIX-035 (OD-32):** a result, error or capped marker without the meta marker is an
+  unknown outcome (exit 4), not its outcome with a warning; the rest of this item stands.
 
 ### B-233 — `--timeout` 1–290 s; a cancel after every unknown outcome that is not an interrupt, never after a completed page; 120 s discover pages
 - **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -16443,6 +16445,32 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the three cases, with and without knowledge.
 - **Open points:** whether the instance matches field names case-insensitively is not verified
   (B-219's facts, OD-28); until then FIX-008's rule stands.
+
+### FIX-035 — A result, error or capped marker without the meta marker is an unknown outcome, as OD-32 says
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-32 (C12, U8: "a completed page without the M marker exits 4 with
+  `failure: "unknown"` and `ran: "unknown"`"; exit 4: "never re-run a write"), reconfirmed by OD-55
+  (the outcome contract); the lead's orders, 2026-12-13; B-232's outcome narrowed it: "a result,
+  error or capped marker without the complete meta marker after it keeps its outcome, with a
+  warning"
+- **Files:** `src/runner.ts` (the outcome decision), `src/protocol.ts`, `test/runner.test.js`,
+  `test/cli/outcome.test.js`, README and SKILL lines on exit 4
+- **Context to read:** OD-32 and B-232's and B-255's outcomes in DECISIONS.md.
+- **What to do:**
+  1. A completed page of a wrapped run whose result (R), error (E) or capped (T) marker carries this
+     run's nonce, with no complete meta (M) marker after it, exits 4: `ok: false`,
+     `failure: "unknown"`, `ran: "unknown"`, in every mode, read and write. What the markers carried
+     is reported with the page's logs, untrusted and redacted, never as the run's result.
+  2. `next`: in read mode the run may be repeated; in write mode, B-232's text: never re-run the
+     script, check its effects first.
+  3. B-232 is marked "amended by FIX-035 (OD-32)" in its status file and its spec (DECISIONS.md is
+     frozen).
+- **Acceptance criteria:** pages with an R, an E or a T marker and no M marker each exit 4 with
+  `unknown`/`unknown` in read mode and in write mode; the read mode's `next` allows a repeat and the
+  write mode's forbids it; a complete M marker keeps today's outcomes; a forged marker still counts
+  as none.
+- **Tests to add:** the three markers × two modes in `test/runner.test.js` and a CLI case.
 
 ---
 

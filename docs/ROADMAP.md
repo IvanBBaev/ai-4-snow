@@ -147,6 +147,7 @@ How the table works:
 | B-123 | Split `cli.ts` into command modules; derived pack list; `doctor` check registry | W1 | CORE | 0.9 | 2 | B-250, B-251, B-252, B-253, B-255 | todo | [spec](BACKLOG.md#b-123--split-clits-into-command-modules-derived-pack-list-doctor-check-registry) |
 | B-124 | One shared file module: atomic write, append, private folders, retry | W1 | CORE | 0.9 | 2 | B-123, B-250, B-252 | todo | [spec](BACKLOG.md#b-124--one-shared-file-module-atomic-write-append-private-folders-retry) |
 | B-125 | Owner action: restrict the validation report, purge the data derived from the validation instance | W1 | PLAN | 1.0 | 2 | OD-27 | blocked-owner | [spec](BACKLOG.md#b-125--owner-action-restrict-the-validation-report-purge-the-data-derived-from-the-validation-instance) |
+| B-126 | CI: no runs on `main` cancelled in waves (U19) | W1 | INFRA | 0.9 | 1 | B-116 | todo | [spec](BACKLOG.md#b-126--ci-no-runs-on-main-cancelled-in-waves-u19) |
 | B-201 | Vendor acorn | W2 | — | 0.9 | — | — | done 7ca7574 | [spec](BACKLOG.md#b-201--vendor-acorn) |
 | B-202 | Analyzer core: types, source model, parse | W2 | — | 0.9 | — | B-201 | done 7c77076 | [spec](BACKLOG.md#b-202--analyzer-core-types-source-model-parse) |
 | B-203 | Walker, scopes, abstract values | W2 | — | 0.9 | — | B-202 | done 8404bde | [spec](BACKLOG.md#b-203--walker-scopes-abstract-values) |
@@ -173,19 +174,19 @@ How the table works:
 | B-224 | Supported MFA and auth setups | W2 | CORE | 1.0 | 2 | OD-05, B-223, B-225 | todo | [spec](BACKLOG.md#b-224--supported-mfa-and-auth-setups) |
 | B-225 | Credential store backend and resolution order | W2 | CORE | 1.0 | 2 | OD-12, B-104 | todo | [spec](BACKLOG.md#b-225--credential-store-backend-and-resolution-order) |
 | B-226 | Human-only login/logout and credential record binding | W2 | CORE | 1.0 | 2 | B-225, B-011, B-012 | todo | [spec](BACKLOG.md#b-226--human-only-loginlogout-and-credential-record-binding) |
-| B-227 | Protected profiles are read-only, with a ticket | W2 | DATA | 0.9 | 2 | B-210, B-215, B-216, B-257 | todo | [spec](BACKLOG.md#b-227--protected-profiles-are-read-only-with-a-ticket) |
+| B-227 | Protected profiles are read-only, with a ticket | W2 | DATA | 0.9 | 1 | B-210, B-215, B-216, B-257 | todo | [spec](BACKLOG.md#b-227--protected-profiles-are-read-only-with-a-ticket) |
 | B-228 | Protected profiles without stored passwords (human MFA session) | W2 | CORE | 1.x | 2 | OD-05, OD-11, B-226, B-224 | todo | [spec](BACKLOG.md#b-228--protected-profiles-without-stored-passwords-human-mfa-session) |
-| B-229 | Data class per profile | W2 | DATA | 0.9 | 2 | B-011, B-104, B-252, B-312 | todo | [spec](BACKLOG.md#b-229--data-class-per-profile) |
-| B-230 | Authorisation record for confidential profiles | W2 | DATA | 0.9 | 2 | B-229 | todo | [spec](BACKLOG.md#b-230--authorisation-record-for-confidential-profiles) |
+| B-229 | Data class: the pure policy and configuration (B-229a) | W2 | DATA | 0.9 | 2 | B-011, B-104, B-252, B-312 | todo | [spec](BACKLOG.md#b-229--data-class-the-pure-policy-and-configuration-b-229a) |
+| B-230 | Authorisation record for confidential profiles | W2 | DATA | 0.9 | 2 | B-271 | todo | [spec](BACKLOG.md#b-230--authorisation-record-for-confidential-profiles) |
 | B-231 | Personal data on protected and confidential profiles | W2 | DATA | 1.0 | 2 | B-216, B-227, B-229 | todo | [spec](BACKLOG.md#b-231--personal-data-on-protected-and-confidential-profiles) |
-| B-232 | A wrapped run without the wrapper's markers is an unknown outcome | W2 | CORE | 0.9 | 2 | B-255 | todo | [spec](BACKLOG.md#b-232--a-wrapped-run-without-the-wrappers-markers-is-an-unknown-outcome) |
+| B-232 | A completed page without the M marker is an unknown outcome | W2 | WRAPPER | 0.9 | 1 | B-255 | todo | [spec](BACKLOG.md#b-232--a-completed-page-without-the-m-marker-is-an-unknown-outcome) |
 | B-233 | `--timeout` 1–290 s; a cancel after every unknown outcome; 120 s discover pages | W2 | CORE | 0.9 | 2 | B-123, B-122, B-232, B-255 | todo | [spec](BACKLOG.md#b-233----timeout-1290-s-a-cancel-after-every-unknown-outcome-120-s-discover-pages) |
 | B-234 | No more false blocks on common developer idioms | W2 | ANALYZER | 0.9 | 2 | — | todo | [spec](BACKLOG.md#b-234--no-more-false-blocks-on-common-developer-idioms) |
 | B-235 | The field check runs without knowledge and is mandatory for filtered writes | W2 | WRAPPER | 0.9 | 2 | B-253, B-123 | todo | [spec](BACKLOG.md#b-235--the-field-check-runs-without-knowledge-and-is-mandatory-for-filtered-writes) |
 | B-236 | Identical converted values make a result suspect | W2 | WRAPPER | 0.9 | 2 | B-235, B-232, B-255 | todo | [spec](BACKLOG.md#b-236--identical-converted-values-make-a-result-suspect) |
 | B-237 | Enable scoped runs once B-219 has verified them | W2 | WRAPPER | 0.9 | 2 | B-220, B-219 | blocked-owner | [spec](BACKLOG.md#b-237--enable-scoped-runs-once-b-219-has-verified-them) |
-| B-238 | The CLI writes `.ai4snow/.gitignore` first; `--out` never overwrites | W2 | DATA | 0.9 | 2 | — | todo | [spec](BACKLOG.md#b-238--the-cli-writes-ai4snowgitignore-first---out-never-overwrites) |
-| B-239 | History fingerprints as per-instance HMACs; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed | W2 | DATA | 0.9 | 2 | B-252 | todo | [spec](BACKLOG.md#b-239--history-fingerprints-as-per-instance-hmacs-history-showlist-capped-and-untrusted-ai4snow_history_results-removed) |
+| B-238 | The CLI creates `.ai4snow/` with its `.gitignore`; `--out` never overwrites or follows a link | W2 | DATA | 0.9 | 1 | — | todo | [spec](BACKLOG.md#b-238--the-cli-creates-ai4snow-with-its-gitignore---out-never-overwrites-or-follows-a-link) |
+| B-239 | History fingerprints as HMACs under derived keys; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed | W2 | DATA | 0.9 | 2 | B-252 | todo | [spec](BACKLOG.md#b-239--history-fingerprints-as-hmacs-under-derived-keys-history-showlist-capped-and-untrusted-ai4snow_history_results-removed) |
 | B-240 | Masking v2: token formats, credential sinks, code-aware masking, every column declared | W2 | DATA | 0.9 | 2 | B-250 | todo | [spec](BACKLOG.md#b-240--masking-v2-token-formats-credential-sinks-code-aware-masking-every-column-declared) |
 | B-241 | A data canary on every output and store, through a sink registry | W2 | DATA | 0.9 | 2 | B-250, B-251 | todo | [spec](BACKLOG.md#b-241--a-data-canary-on-every-output-and-store-through-a-sink-registry) |
 | B-242 | Spill files become masked objects in a per-instance content-addressed store | W2 | DATA | 0.9 | 2 | B-229, B-239, B-238, B-250 | todo · waits for protection B-229, B-250 | [spec](BACKLOG.md#b-242--spill-files-become-masked-objects-in-a-per-instance-content-addressed-store) |
@@ -209,6 +210,14 @@ How the table works:
 | B-268 | Refuse an instance that says it is production | W2 | WRAPPER | 1.0 | 2 | OD-24, B-257 | todo | [spec](BACKLOG.md#b-268--refuse-an-instance-that-says-it-is-production) |
 | B-269 | Cooperative instance policy: design and offline build (switched off) | W2 | WRAPPER | 1.0 | 2 | OD-24, B-268, B-227 | todo | [spec](BACKLOG.md#b-269--cooperative-instance-policy-design-and-offline-build-switched-off) |
 | B-270 | Enable the instance policy after the PDI check | W2 | WRAPPER | 1.0 | 2 | B-269, B-219 | blocked-owner | [spec](BACKLOG.md#b-270--enable-the-instance-policy-after-the-pdi-check) |
+| B-271 | Data class wiring: the class at `add`, lowering by a person, roles, the class everywhere (B-229b) | W2 | DATA | 0.9 | 2 | B-229, B-123 | todo | [spec](BACKLOG.md#b-271--data-class-wiring-the-class-at-add-lowering-by-a-person-roles-the-class-everywhere-b-229b) |
+| B-272 | PERF precision: selective aggregates, proven row counts, leading wildcards (PERF-PRECISION) | W2 | ANALYZER | 0.9 | 2 | B-253 | todo | [spec](BACKLOG.md#b-272--perf-precision-selective-aggregates-proven-row-counts-leading-wildcards-perf-precision) |
+| B-273 | PERF findings on protected are approvals that no `--force` or comment removes | W2 | ANALYZER | 0.9 | 2 | B-227, B-272 | todo | [spec](BACKLOG.md#b-273--perf-findings-on-protected-are-approvals-that-no---force-or-comment-removes) |
+| B-274 | Unknown-effect calls on protected need an explicit approval (EFFECT-UNKNOWN-CALL) | W2 | ANALYZER | 1.0 | 2 | B-227 | todo | [spec](BACKLOG.md#b-274--unknown-effect-calls-on-protected-need-an-explicit-approval-effect-unknown-call) |
+| B-275 | The dry run goes through the output budget; its exit follows the verdict (U4) | W2 | CORE | 0.9 | 1 | B-251 | todo | [spec](BACKLOG.md#b-275--the-dry-run-goes-through-the-output-budget-its-exit-follows-the-verdict-u4) |
+| B-276 | Secrets never reach the journal or the trailer (rest of U5) | W2 | DATA | 0.9 | 1 | B-250, B-252 | todo | [spec](BACKLOG.md#b-276--secrets-never-reach-the-journal-or-the-trailer-rest-of-u5) |
+| B-277 | Sign-in journal lines for `probe` and `doctor --online` (rest of U9) | W2 | CORE | 0.9 | 1 | B-257 | todo | [spec](BACKLOG.md#b-277--sign-in-journal-lines-for-probe-and-doctor---online-rest-of-u9) |
+| B-278 | Aggregates without `setGroup(false)`: the guide, the fake runtime and a rule (U15) | W2 | ANALYZER | 0.9 | 1 | — | todo | [spec](BACKLOG.md#b-278--aggregates-without-setgroupfalse-the-guide-the-fake-runtime-and-a-rule-u15) |
 | B-301 | Identity module and instance.json | W3 | — | 0.9 | — | B-107, B-012 | done f3d6cc9 | [spec](BACKLOG.md#b-301--identity-module-and-instancejson) |
 | B-302 | Host binding, instance tag line, code-point ordering | W3 | — | 0.9 | — | B-301, B-214 | done e268cf4 | [spec](BACKLOG.md#b-302--host-binding-instance-tag-line-code-point-ordering) |
 | B-303 | Re-key knowledge by instance key, with migration | W3 | KNOWLEDGE | 1.0 | 2 | OD-08, B-302 | todo | [spec](BACKLOG.md#b-303--re-key-knowledge-by-instance-key-with-migration) |
@@ -249,6 +258,7 @@ How the table works:
 | B-412 | Long work as keyset batches: a guide template and PERF fix texts | W4 | ANALYZER | 0.9 | 2 | B-233, B-410 | todo | [spec](BACKLOG.md#b-412--long-work-as-keyset-batches-a-guide-template-and-perf-fix-texts) |
 | B-413 | Eval tasks for OD-14: privacy, knowledge, instance footprint | W4 | AGENT | 1.0 | 2 | OD-14, B-408, B-250, B-251, B-257 | todo | [spec](BACKLOG.md#b-413--eval-tasks-for-od-14-privacy-knowledge-instance-footprint) |
 | B-414 | Eval metrics and the OD-14 gate report | W4 | AGENT | 1.0 | 2 | OD-14, B-413 | todo | [spec](BACKLOG.md#b-414--eval-metrics-and-the-od-14-gate-report) |
+| B-415 | Scripts go to a file in `.ai4snow/`, never through a pipe (U17) | W4 | AGENT | 0.9 | 1 | B-238 | todo | [spec](BACKLOG.md#b-415--scripts-go-to-a-file-in-ai4snow-never-through-a-pipe-u17) |
 | B-501 | MIT licence now: LICENSE, `license` field, contribution terms (B-501a) | W5 | INFRA | 0.9 | 2 | B-103 | done 3280bc5 | [spec](BACKLOG.md#b-501--mit-licence-now-license-license-field-contribution-terms-b-501a) |
 | B-502 | README: "Is this allowed?", independence statement, product section, comparison | W5 | DOCS | 0.9 | 2 | OD-01, B-210, B-108, B-401, B-410 | todo | [spec](BACKLOG.md#b-502--readme-is-this-allowed-independence-statement-product-section-comparison) |
 | B-503 | Contributor and release docs | W5 | — | 0.9 | — | B-101 | done 02ec355 | [spec](BACKLOG.md#b-503--contributor-and-release-docs) |
@@ -260,6 +270,7 @@ How the table works:
 | B-509 | Round-1 reviews and old designs to `docs/archive/`, with the identifier scrub | W5 | DOCS | 1.0 | 2 | OD-04, B-504, B-118 | blocked-owner | [spec](BACKLOG.md#b-509--round-1-reviews-and-old-designs-to-docsarchive-with-the-identifier-scrub) |
 | B-510 | Supported environments: one published matrix, profile defaults, `doctor` | W5 | DOCS | 1.0 | 2 | OD-24, B-229, B-227, B-268 | todo | [spec](BACKLOG.md#b-510--supported-environments-one-published-matrix-profile-defaults-doctor) |
 | B-511 | The 0.9 preview cut | W5 | PLAN | 0.9 | 2 | OD-02, B-501, B-219, B-118, B-119, B-120, B-504, milestone:0.9 | blocked-owner | [spec](BACKLOG.md#b-511--the-09-preview-cut) |
+| B-512 | Docs state what the instance keeps and claim nothing unbuilt (U13, U18) | W5 | DOCS | 0.9 | 1 | — | todo | [spec](BACKLOG.md#b-512--docs-state-what-the-instance-keeps-and-claim-nothing-unbuilt-u13-u18) |
 | B-601 | Safe paths and page core | W6 | — | 0.9 | — | B-305, B-214 | done 5ca202e | [spec](BACKLOG.md#b-601--safe-paths-and-page-core) |
 | B-602 | SQLite index | W6 | — | 0.9 | — | B-308, B-313 | done 7771cbd | [spec](BACKLOG.md#b-602--sqlite-index) |
 | B-603 | Table card | W6 | — | 0.9 | — | B-601, B-311 | done 4918183 | [spec](BACKLOG.md#b-603--table-card) |

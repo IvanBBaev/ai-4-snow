@@ -1224,6 +1224,20 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   decided). A newer owner direction, not yet recorded in DECISIONS.md, allows read-only checks
   on one employer instance; the analysis session records how it amends Q21 before this runs.
 
+### B-126 — CI: no runs on `main` cancelled in waves (U19)
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9 · **Depends on:** B-116 · **Effort:** S ·
+  **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-38 (C15, U19)
+- **Files:** `.github/workflows/ci.yml` (concurrency), `test/repo-hygiene.test.js`, CONTRIBUTING
+- **Context to read:** OD-38 in DECISIONS.md; B-116.
+- **What to do:** pending runs are cancelled in waves today: fix the concurrency group so that no
+  pending run on `main` is cancelled, or drop the duplicate runs on `main` of a SHA that is already
+  green on its branch (OD-38's audit job, CI-TIER); correct the comment in `ci.yml` and
+  CONTRIBUTING.
+- **Acceptance criteria:** the repo-hygiene test pins the concurrency rule; two quick pushes to
+  `main` both finish (or the second is the audit job), and no pending `main` run is cancelled.
+- **Tests to add:** the repo-hygiene case.
+
 ---
 
 ## W2 — Safety model and analyzer MVP
@@ -1800,56 +1814,61 @@ R-xx resolutions.
 ### B-227 — Protected profiles are read-only, with a ticket
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-210, B-215, B-216, B-257 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-11 (Q13); I1-SEC-06, I1-SEC-12, I1-OPS-12; I2-SEC (OQ-5, action 4), I2-OPS-02,
-  I2-OPS-07, I2-OPS-11, I2-AGT (OD-11 review), I2-ENG (Q2), I2-QA (OD-11 review), I2-PRD-02
-- **Files:** `src/analyzer/policy/prerun.ts`, `src/cli.ts` (run, check, discover, probe, the protected
-  guard, `historyWrite`), `src/config.ts`, `src/protocol.ts` (trailer), `src/errors.ts`, schemas,
-  tests, `skills/ai-4-snow/SKILL.md`, README, SECURITY.md, `docs/threat-model.md`
-- **Context to read:** OD-11, R-26 and the B-612 outcome in DECISIONS.md; B-011, B-215.
+- **Sources:** OD-11 (Q13), OD-30 (C1; U12, U16), OD-32 (C12: `io`); I1-SEC-06, I1-SEC-12,
+  I1-OPS-12; I2-SEC (OQ-5, action 4), I2-OPS-02, I2-OPS-07, I2-OPS-11, I2-AGT, I2-ENG (Q2),
+  I2-QA, I2-PRD-02; L-01 (on the validation instance a protected run went through without a ticket)
+- **Files:** `src/analyzer/policy/prerun.ts`, `src/cli.ts` (run, check, discover, probe, the
+  protected guard, `historyWrite`), `src/doctor.ts` (`--online`), `src/http.ts` (the insecure-TLS
+  override), `src/knowledge/discover.ts` (checkpoint after a cancelled page), `src/config.ts`,
+  `src/protocol.ts` (trailer), `src/errors.ts`, schemas, tests, `skills/ai-4-snow/SKILL.md`, README,
+  SECURITY.md, `docs/threat-model.md`
+- **Context to read:** OD-11, OD-30, OD-32, R-26 and the B-612 outcome in DECISIONS.md; B-011, B-215.
 - **What to do:**
   1. Writes are refused on a protected profile: `--write`, or any W or X finding, exits 3
-     `failure: "protected"` with `needsUserConfirmation: false` and a `next` that says no flag
-     unlocks it (use an unprotected development instance). `check -i <protected>` gives the same
-     verdict.
-  2. A ticket is required for every command that posts a script to a protected profile (`run`,
-     `discover`, `probe`, `probe --capabilities`): without `--ticket` it exits 64 before any
-     request, like the missing `--reason` (R-26). Only a person waives it, by writing
-     `SN_TICKET_WAIVER="<who, why>"` into the profile; no flag or command sets it. The waiver
-     shows in `instances`, `doctor`, the command's `target`, the history line and the trailer
-     (`ticket: waived`).
-  3. `--no-history`, `--raw` and `--allow-heavy` exit 64 on a protected profile. Protected PERF
-     escalations are neither forceable nor suppressible by inline comments: they are the load
-     guard `--allow-heavy` no longer lifts.
-  4. Write-ahead must succeed on a protected profile: if the `started` line cannot be written,
-     the command stops before the POST with exit 2, `ran: "no"`, `failure: "io"` (errno and the
-     path relative to the data folder). Unprotected profiles keep today's warning.
-  5. SKILL: one consent turn asks for both the confirmation and the ticket; never invent a
-     ticket; the discover consent line names the ticket; a refused write is not retried with
-     flags. README, SECURITY.md ("Protected is a guard") and the threat model describe
-     read-only as an analyzer-based accident guard: calls with unknown effects (a script
-     include method, `gs.include`) pass as reads.
-  6. The personal-data part of the old B-227 moves to B-231; its approval hash is superseded
-     (no write path is left on protected profiles): correct the code comments and the
-     SECURITY.md and threat-model lines that still promise it.
+     `failure: "protected"`, `needsUserConfirmation: false`, and `next` says that no flag unlocks
+     it (use an unprotected development instance).
+  2. `check -i <protected>` analyses normally and returns `protected: true` with the consent the
+     run would need; it never reports `block` without findings (U16, L-01).
+  3. A ticket for every command that posts a script to a protected profile (`run`, every
+     `discover` mode, `probe`, `probe --capabilities`) and for `doctor --online`: without
+     `--ticket` it exits 64 before any request; placeholders (`n/a`, `na`, `tbd`, `todo`, `test`,
+     `none`, `-` and the like) exit 64 too. The ticket comes from a user's turn, asked for together
+     with the protected confirmation. Only a person waives it, with `SN_TICKET_WAIVER="<who, why>"`
+     in the profile; the waiver shows in `instances`, `doctor`, the command's `target`, the
+     journal and the trailer (`ticket: waived`).
+  4. On a protected profile, `--no-history`, `--raw` and `--allow-heavy` exit 64, and so do
+     `AI4SNOW_ALLOW_INSECURE_TLS` and risky `NODE_OPTIONS` (`--require`, `--import`, `--loader`,
+     `--experimental-loader`, `--inspect*`), with a hint to the CA-file setting.
+  5. Write-ahead must succeed on a protected profile: a journal line that cannot be written before
+     the POST gives exit 2, `ran: "no"`, `failure: "io"` (errno and the path relative to the data
+     folder; OD-32). Unprotected profiles keep the warning.
+  6. `discover` on a protected profile keeps its checkpoint after a cancelled page and stops; no
+     automatic retry.
+  7. SKILL: one consent turn asks for the confirmation and the ticket; never invent a ticket; a
+     refused write is never retried with flags. README and SECURITY.md: on a protected profile,
+     reads are enforced by the CLI's analysis (a guard, R-04) until server-side read-only (OD-07,
+     B-221); calls with unknown effects pass as reads until B-274.
+  8. Not here: the PERF findings that no `--force` or comment removes on protected (B-273, after
+     PERF-PRECISION B-272), unknown-effect calls (B-274), the sign-in journal lines (B-277), the
+     personal-data part of the old B-227 (B-231). The old approval hash is superseded: correct the
+     code comments and the SECURITY.md and threat-model lines that still promise it.
 - **Acceptance criteria:**
-  1. A table-driven matrix over `run`, `check`, `discover` and `probe` × {`--write`, W finding,
-     X finding, `--no-history`, `--raw`, `--allow-heavy`, `--force` or a comment on a PERF
-     block, no ticket, waiver} gives the expected exit and `failure`, with zero requests
-     wherever the command is refused.
-  2. A protected run with an unwritable history folder exits 2 `failure: "io"`, `ran: "no"`, and
-     the fake fetch saw no request; the same on an unprotected profile runs and warns
-     (`test/cli/post-run.test.js` unchanged).
-  3. A waived profile runs without `--ticket`; `instances`, the run's `target` and the trailer
-     show the waiver.
-  4. No output names `--allow-protected` (B-011) or suggests a flag for a refused write.
-  5. The unknown-effect cases (`new x_acme_app.Cleanup().purgeAll()`, `gs.include(…)`) are in the
-     protected matrix with their current outcome, documented.
-- **Tests to add:** the matrix in `test/cli/`, the history I/O case, the waiver and trailer
-  cases, schema updates (`instances`, `run`, error).
-- **Open points:** refusing `AI4SNOW_ALLOW_INSECURE_TLS` on protected profiles (I2-SEC; not in
-  OD-11's text); blocking unknown-effect calls on protected profiles (I2-OPS-11; it would also
-  block many reads); `failure: "io"` with exit 2 follows I2-ENG Q2 and extends R-01 additively:
-  record it as an item outcome unless the iteration-2 panel answers otherwise.
+  1. A table-driven matrix over `run`, `check`, every `discover` mode, `probe`,
+     `probe --capabilities` and `doctor --online` × {`--write`, W finding, X finding,
+     `--no-history`, `--raw`, `--allow-heavy`, the insecure-TLS override, risky `NODE_OPTIONS`, no
+     ticket, a placeholder ticket, a waiver} gives the expected exit and `failure`, with zero
+     requests wherever the command is refused.
+  2. `check` on protected without findings passes with `protected: true` and the needed consent
+     (the L-01 regression).
+  3. A protected run with an unwritable journal folder exits 2 `failure: "io"`, `ran: "no"`, with
+     no request; on an unprotected profile it runs and warns (`test/cli/post-run.test.js` unchanged).
+  4. A waived profile runs without `--ticket`; `instances`, the run's `target` and the trailer show
+     the waiver.
+  5. A cancelled `discover` page on protected stops at its checkpoint, with no second request for
+     that page.
+  6. No output names `--allow-protected` (B-011) or suggests a flag for a refused write.
+- **Tests to add:** the matrix in `test/cli/`, the L-01 case, the journal I/O case, the waiver and
+  trailer cases, the checkpoint case, schema updates (`instances`, `run`, error).
 
 ### B-228 — Protected profiles without stored passwords (human MFA session)
 - **Wave:** W2 · **Depends on:** OD-05, OD-11, B-226, B-224 · **Effort:** L · **Needs owner / live instance:** no
@@ -1867,80 +1886,89 @@ R-xx resolutions.
      POSTs.
 - **Tests to add:** as stated.
 
-### B-229 — Data class per profile
+### B-229 — Data class: the pure policy and configuration (B-229a)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-011, B-104, B-252, B-312 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-19 (P1); I1-GRC-06, ARCH-10; I2-GRC (OD-19 review, action 6), I2-DEL (OD-19 review),
-  I2-QA (action 6)
-- **Files:** `src/config.ts`, `src/cli.ts` (`add`, `instances`, the target of every command),
-  `src/doctor.ts`, `src/history.ts`, `src/protocol.ts` (meta marker), `src/knowledge/identity.ts`,
-  `src/knowledge/` (tag line, `kb status`), schemas, tests, SKILL, README, SECURITY.md
-- **Context to read:** OD-19 and OD-15 in DECISIONS.md; B-301, B-312.
+- **Sources:** OD-19 (P1), OD-31 (C6, C13, Q5); I1-GRC-06, ARCH-10; I2-GRC (OD-19 review, action
+  6), I2-DEL (OD-19 review), I2-QA (action 6)
+- **Files:** new `src/policy.ts` and `test/policy.test.js`; `src/config.ts` (parsing only). No
+  change to `src/cli.ts`: the wiring is B-271, after the split (B-123).
+- **Context to read:** OD-19, OD-31 and OD-15 in DECISIONS.md; B-301, B-312.
 - **What to do:**
-  1. A profile key `SN_DATA_CLASS=synthetic|internal|confidential`, separate from
-     `SN_PROTECTED` and parsed fail-closed like it. Missing means `confidential`, existing
-     profiles included, except a host matching the strict PDI pattern
-     (`^dev\d{4,6}\.service-now\.com$`), which is `synthetic`. `add --data-class <class>` sets
-     it at creation; afterwards only a person changes it, by editing the profile.
-  2. Clone fallback: a changed `instance_name` or `instance_id` (B-312), or a host in
-     `glide.servlet.uri` other than the profile's (read in the meta marker; provisional until
-     B-219), makes the effective class `confidential`. A marker in the instance's data folder
-     keeps it so until a person sets `SN_DATA_CLASS_CONFIRMED=<YYYY-MM-DD>` on or after the
-     marker's date.
-  3. Raising the effective class deletes the values the new class does not keep, in every value
-     store (a registry each store joins; today the spill files and any history values), and
-     writes a receipt line to the history with the counts.
-  4. The class is shown everywhere: `instances`, `doctor`, the `target` of `run`, `check`,
-     `probe` and `discover`, history `started` lines, the `kb` tag line and `kb status`.
-  5. One pure policy function maps (class, protected) to the behaviours later items read
-     (B-230, B-231, the history values, the result store, code); this item fills only what OD-19
-     P1 fixes.
+  1. The classes and their published definitions, by the data present (OD-31): `synthetic` — no
+     real people and no customer data; `internal` — a non-production instance of one's own
+     organisation without production records (or a clone with documented anonymisation);
+     `confidential` — production, its clones with real data, and every customer or third-party
+     instance. `SN_DATA_CLASS` is parsed fail-closed (a bad value is a config error naming the
+     file); a missing value means `confidential` with a warning, never lower.
+  2. A proposal from the signals, for `add` (B-271): the strict PDI host pattern
+     (`^dev\d{4,6}\.service-now\.com$`) → `synthetic`; domain separation
+     (`glide.sys.domain.partitioning`) → `confidential`; the production property → `confidential`;
+     otherwise no proposal.
+  3. One pure function maps class × protected × environment role × authorisation-record state ×
+     live signals to the behaviours later items read: values kept, code, scoped runs, `discover`,
+     opt-ins, and the refusal "off because the class is X; a person changes it with …"
+     (`failure: "class"`, exit 3, `needsUserConfirmation: false`). The cells OD-31 enables later
+     (scoped runs and masked code on `confidential` with a record) are present and switched off
+     until B-220's enabling item and the code-masking gate.
+  4. The store registry: every store of instance data (journal, spill and store objects, code
+     store, builds and the previous one, `raw/`, `index.db`, pages, `state/attempts.json`,
+     `live.json`, `capabilities.json`, the HMAC salt) registers itself with a sweep function.
+     Raising the class (B-271) and `forget` use it.
+  5. The clone decision as a pure function: a changed `instance_name` or `instance_id` (B-312), or
+     a `glide.servlet.uri` host other than the profile's, makes the effective class
+     `confidential` until a person confirms again (B-271); a copied production flag after an
+     identity change is a clone signal (OD-31).
 - **Acceptance criteria:**
-  1. Unit table: missing key → `confidential`; a PDI host → `synthetic`; a look-alike host
-     (`dev12345.service-now.com.example.com`, `xdev12345…`) → `confidential`; a bad value → a
-     config error naming the file.
-  2. A simulated clone (changed `instance_id`, or a `glide.servlet.uri` host change) makes the
-     next run report `confidential` until the confirmation key is set.
-  3. Raising the class removes a planted spill file and history value and writes the receipt;
-     lowering it removes nothing.
-  4. Every listed output carries `dataClass`; the schemas validate.
-- **Tests to add:** the unit table, clone fallback, raise sweep, CLI contract tests.
-- **Open points:** a domain-separated instance defaulting to `confidential` whatever its host
-  (I2-GRC-04); an erase command (`forget`) for offboarding (I2-GRC-12).
+  1. An exhaustive table test of the policy function: every combination gives a defined behaviour,
+     and every switched-off cell carries the class refusal.
+  2. Parsing: missing → `confidential` with a warning; a bad value → a config error naming the
+     file; the PDI pattern and look-alike hosts (`dev12345.service-now.com.example.com`,
+     `xdev12345…`).
+  3. Every store the CLI writes today is in the registry: a test lists the data folder after a
+     fixture run and compares.
+  4. `src/cli.ts` is unchanged.
+- **Tests to add:** `test/policy.test.js` (the table, parsing, signals, the clone decision, the
+  registry inventory).
 
 ### B-230 — Authorisation record for confidential profiles
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-229 · **Effort:** M ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-271 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-19 (Q16); SEC-R-08, I1-GRC-08; I2-GRC-07, I2-GRC-10, I2-SEC (OD-13 review)
-- **Files:** `src/config.ts`, `src/cli.ts` (`add`, `instances`, `discover`, `run`, `probe`),
-  `src/doctor.ts`, `src/history.ts`, schemas, tests, SKILL, README, SECURITY.md
-- **Context to read:** OD-19 (Q16) and OD-13 in DECISIONS.md; the iteration-1 SEC panel answer
-  to Q16 summarised here.
+- **Sources:** OD-19 (Q16), OD-31 (C6, Q5); SEC-R-08, I1-GRC-08; I2-GRC-07, I2-GRC-10, I2-SEC
+  (OD-13 review)
+- **Files:** `src/policy.ts`, `src/config.ts`, the `add`, `instances`, `discover`, `run` and `probe`
+  commands, `src/doctor.ts`, `src/history.ts`, schemas, tests, SKILL, README, SECURITY.md, a record
+  template in the README.
+- **Context to read:** OD-19 (Q16), OD-31 and OD-32 in DECISIONS.md; B-229.
 - **What to do:**
-  1. A record a person writes into a `confidential` profile: `SN_AUTH_OWNER` (organisation),
-     `SN_AUTH_APPROVAL` (reference, and who approved the AI processing), `SN_AUTH_PURPOSE`,
-     `SN_AUTH_DATE` and `SN_AUTH_EXPIRES` (dates, at most 12 months apart). `add` takes the same
-     fields as flags; no other command writes them. Its id is a short hash of the fields.
-  2. Valid means complete, not expired and not voided by a clone fallback (B-229).
-  3. Checked before network commands on `confidential` profiles: every `discover` mode exits 64
-     `failure: "config"` without a valid record, before any request, with a hint addressed to
-     the person; `run` and `probe` warn and record `authId` (or `null`) in the history. Later
-     opt-ins (values, code) refuse without a valid record (their items).
-  4. Expiry blocks new access in the same way and deletes nothing. `instances` and `doctor`
-     show the record's state (`valid`, `missing`, `expired`, `void`), id and expiry.
-  5. SECURITY.md's acceptable-use section points to the record; it no longer refers to B-704.
+  1. A record a person writes into a `confidential` profile, from the README's template:
+     `SN_AUTH_OWNER` (organisation), `SN_AUTH_APPROVAL` (reference, and who approved the AI
+     processing), `SN_AUTH_PURPOSE`, `SN_AUTH_DATE`, `SN_AUTH_EXPIRES` (at most 12 months after the
+     date) and `SN_AUTH_ALLOWS`: scoped runs, code, kept values, the domains (for a
+     domain-separated instance) and the AI provider and plan. `add` takes the same fields; no other
+     command writes them. Its id is a short hash of the fields.
+  2. Valid means complete, not expired and not voided by a clone (B-229).
+  3. Without a valid record on `confidential`: every `discover` mode and every opt-in exits 3,
+     `failure: "mandate"`, `needsUserConfirmation: false`, before any request, with a hint
+     addressed to the person; `run` reads warn and record `authId: null`.
+  4. An expired record refuses every network command for the profile the same way, with
+     `mandate expired since <date>: ai-4-snow forget -i <name>`; nothing is deleted automatically,
+     and the local deletion commands keep working.
+  5. `instances` and `doctor` show the state (`valid`, `missing`, `expired`, `void`), the id, the
+     expiry and the allowances. SECURITY.md's acceptable-use section points to the record, not to
+     B-704.
 - **Acceptance criteria:**
-  1. On a `confidential` profile without a valid record, `discover` exits 64 with zero
-     requests; with a valid one it runs and the history line carries `authId`.
-  2. An expiry more than 12 months after the date is a config error; an expired record refuses
-     `discover` and deletes nothing.
-  3. A simulated clone voids the record.
-  4. `synthetic` and `internal` profiles never need a record.
-- **Tests to add:** unit cases for validity, CLI contract tests for `discover`, `run` and
-  `instances`.
-- **Open points:** whether a missing or expired record also refuses `run` (OD-19 says it "blocks
-  new access"; the panel answer it rests on refuses `discover` and the opt-ins and warns on
-  `run`; built as the panel answer).
+  1. Missing: `discover` exits 3 `mandate` with zero requests; valid: it runs and the journal line
+     carries `authId`.
+  2. Expired: `run`, `discover` and `probe` are refused with the `forget` hint, and nothing is
+     deleted.
+  3. An expiry more than 12 months after the date is a config error; a simulated clone voids the
+     record.
+  4. A record whose allowances lack an opt-in refuses that opt-in (checked through the policy
+     function).
+  5. `synthetic` and `internal` profiles never need a record.
+- **Tests to add:** validity and allowance unit cases; CLI contract tests for `discover`, `run`,
+  `probe` and `instances`.
 
 ### B-231 — Personal data on protected and confidential profiles
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 1.0 · **Depends on:** B-216, B-227, B-229 ·
@@ -1961,33 +1989,33 @@ R-xx resolutions.
 - **Tests to add:** as stated.
 - **Open points:** how output redaction maps to the data classes (iteration 3 may revise).
 
-### B-232 — A wrapped run without the wrapper's markers is an unknown outcome
-- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** B-255 · **Effort:** S ·
+### B-232 — A completed page without the M marker is an unknown outcome
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9 · **Depends on:** B-255 · **Effort:** S ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** I2-PLAT-01 (high; a compile error worded `Javascript compiler exception: …`, and a
-  page with only a `Transaction cancelled …` line, both gave `ok: true`, exit 0); R-01 (exit 4:
-  the POST was sent and no parseable result came back). A defect: no decision needed. B-255 lets
-  a platform error line decide only when no marker came back; a page with neither still exits 0.
+- **Sources:** OD-32 (C12; U8); I2-PLAT-01 (high: a compile error worded `Javascript compiler
+  exception: …`, and a page with only a `Transaction cancelled …` line, both gave `ok: true`,
+  exit 0); R-01 as amended by OD-32.
 - **Files:** `src/runner.ts` (`postScript`), `src/protocol.ts` (`parseOutput`), `src/page.ts:12,
   72-73` (compile wordings), `test/protocol.test.js`, `test/runner.test.js`, `test/page.test.js`,
   `test/cli/outcome.test.js`, `test/live/scenarios.mjs:70-73`
-- **Context to read:** R-01 and B-217 in DECISIONS.md (the epilogue always prints the meta marker
-  after the result or error); B-255's outcome (`parsed.marked`, `platformLog`).
+- **Context to read:** OD-32 and B-217 in DECISIONS.md; B-255's outcome (`parsed.marked`,
+  `platformLog`).
 - **What to do:**
-  1. A wrapped run (not `--raw`) with no marker of the run (B-255's `parsed.marked` unset), no
-     platform error line and no recognised compile error is `ok: false`, `failure: "unknown"`,
-     `ran: "unknown"`, exit 4: "the wrapper did not finish; the script may have run partly".
+  1. A completed page of a wrapped run (not `--raw`) without the M marker, without a platform
+     error line and without a recognised compile error exits 4, `failure: "unknown"`,
+     `ran: "unknown"`: "the wrapper did not finish; the script may have run partly". No cancel
+     follows a completed page (OD-32).
   2. A result, error or capped marker without the meta marker keeps its outcome, with a warning.
-  3. `Javascript compiler exception` is a compile error like `Script compilation error`.
+  3. Both wordings are compile errors: `Script compilation error` and
+     `Javascript compiler exception`. Whether such a run reports `ran: "no"` (proven by the marker
+     from `before()`) is CONTRACT-V2's part of OD-32.
 - **Acceptance criteria:**
-  1. The `Transaction cancelled` page exits 4; the other wording exits 1 with `error.kind:
-     "compile"` and its line.
+  1. The `Transaction cancelled` page exits 4 and sends no cancel; the other wording exits 1 with
+     `error.kind: "compile"` and its line.
   2. A meta marker alone (the script returned nothing) stays exit 0, `returned: false`.
   3. `--raw` runs are unchanged.
 - **Tests to add:** the page shapes as protocol and runner cases; a CLI contract test; the live
   scenario accepts both wordings and records a page without markers (for B-219).
-- **Open points:** `ran` after a compile error: `run` says `yes` (R-01's exit-1 row), `probe
-  --capabilities` says `no`; I2-PLAT Q1 asks the panel for `no` everywhere (amends R-01).
 
 ### B-233 — `--timeout` 1–290 s; a cancel after every unknown outcome; 120 s discover pages
 - **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** B-123, B-122, B-232, B-255 ·
@@ -2136,75 +2164,76 @@ R-xx resolutions.
 - **ROADMAP:** `| B-237 | Enable scoped runs once B-219 has verified them | W2 | B-219,
   B-220 | blocked-owner |`
 
-### B-238 — The CLI writes `.ai4snow/.gitignore` first; `--out` never overwrites
+### B-238 — The CLI creates `.ai4snow/` with its `.gitignore`; `--out` never overwrites or follows a link
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** — · **Effort:** S ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-19 P3 (two of its rules); I1-SEC-07, I1-ENG-14, I1-GRC-12, the AGT review of
-  OD-19 (item 5), ENG and SEC iteration-2 actions 3 and 8
+- **Sources:** OD-19 P3 (two of its rules), OD-31, OD-37 (U10, U17); I1-SEC-07, I1-ENG-14,
+  I1-GRC-12, the AGT review of OD-19 (item 5), ENG and SEC iteration-2 actions 3 and 8, SEC
+  iteration-2 OQ-4
 - **Files:** `src/cli.ts` (`printRun`, `writeSpill`, `--out`), new `src/workdir.ts`,
   `test/cli/spill.test.js`, README, SECURITY.md (spill row).
-- **Context to read:** DECISIONS OD-19 (P3); BACKLOG B-004, B-014.
+- **Context to read:** DECISIONS OD-19 (P3), OD-37; BACKLOG B-004, B-014, B-254 (its link rule).
 - **What to do:**
-  1. Before any CLI write under `./.ai4snow/` (the spill fallback `./.ai4snow/out/`, or an `--out`
-     path inside it), create the folder (0700) and, when missing, `.ai4snow/.gitignore` holding
-     `*`, with an exclusive create (`wx`). Anything already at that name is left as it is.
+  1. One helper creates `./.ai4snow/` (0700) and, when missing, `.ai4snow/.gitignore` holding
+     `*`, with an exclusive create (`wx`), before any CLI write there (the spill fallback
+     `./.ai4snow/out/`, an `--out` path inside it); `agent install --project` (B-415) reuses it.
+     Anything already at that name is left as it is.
   2. `--out <file>` never overwrites: a target that exists (file, folder or link) is refused before
      any request (exit 64 `usage`, nothing sent). The write uses `wx`; if a file appeared in
-     between, it is kept, the document goes to the spill location, and a warning names both paths
+     between, it is kept, the document goes to `.ai4snow/out/`, and a warning names both paths
      (the exit code is the run's, B-004). No flag turns this off.
-  3. SKILL step 3 stays: agents still create `.gitignore` for the scripts they write there.
+  3. Every CLI write below a user-chosen root refuses a link anywhere on the path below that root
+     (`.ai4snow/` itself, the `--out` parents), B-254's rule (U10).
 - **Acceptance criteria:**
   1. A fallback spill leaves `.ai4snow/.gitignore` = `*`, written before the spill file; an
      existing `.gitignore` is byte-identical afterwards.
   2. `run --out existing.json` exits 64 with zero requests and the file unchanged; a link or a
-     folder at the target counts as existing.
+     folder at the target counts as existing; a linked parent is refused.
   3. A file created between the check and the write is not overwritten; the document is in the
      spill location and the warning says so.
 - **Tests to add:** the cases above in `test/cli/spill.test.js` (link cases skipped where the OS
   cannot create one).
-- **Open points:** whether every CLI write below a user-chosen root also refuses links in parent
-  folders (`.ai4snow/` itself, `--out` parents): SEC iteration-2 OQ-4; B-254 did it for
-  `agent install`.
 
-### B-239 — History fingerprints as per-instance HMACs; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed
+### B-239 — History fingerprints as HMACs under derived keys; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-252 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-19 P2 (the stable part; supersedes B-211's plain sha256), OD-15; I2-SEC-04, the
-  SEC, GRC and QA reviews of OD-19, I1-AGT-13, I1-SEC-03, I1-GRC-20
+- **Sources:** OD-19 P2 (the stable part; supersedes B-211's plain sha256), OD-15, OD-31 (C4: the
+  keys); I2-SEC-04, the SEC, GRC and QA reviews of OD-19, I1-AGT-13, I1-SEC-03, I1-GRC-20
 - **Files:** `src/history.ts`, new `src/keys.ts`, `src/cli.ts` (`startedLine`, `history` handler),
   `src/output.ts`, `src/config.ts`, `src/doctor.ts`, `schemas/history-list.v1.json`,
   `schemas/history-show.v1.json`, `test/history.test.js`, README, SECURITY.md,
   `docs/threat-model.md`.
-- **Context to read:** DECISIONS OD-15, OD-19 (P2); BACKLOG B-211, B-214, B-252.
+- **Context to read:** DECISIONS OD-15, OD-19 (P2), OD-31 (C4); BACKLOG B-211, B-214, B-252.
 - **What to do:**
-  1. Key: 32 random bytes per instance in `<config>/instances/<name>.key` (0600, exclusive
-     create), never in the data folder, so a copy of that folder cannot confirm guesses. The
-     recipes' Read denial of `instances/` covers it; `permissionWarnings` and `doctor` check its mode.
+  1. Keys (OD-31): one installation key in the config folder (0600, exclusive create, reported by
+     `doctor`), never in the data folder; per instance a key derived with HKDF from it and a
+     random salt kept with that instance's data, bound to the instance's identity, not to the
+     profile name; `forget` destroys the salt. A lost key or salt makes old hashes read
+     `unknown`, never `changed`. The recipes' Read denial of the config folder covers the key.
   2. Lines become `v: 3`: `scriptHmac`, `result.hmac` (with its `maskVersion`) and `files[].hmac`
      replace the sha256 fields, as `<keyId>:<hex>` (HMAC-SHA256 of the masked result's canonical
      JSON, the script text, the file bytes). `scriptHash` in `check`, dry runs and `attempts.json`
-     stays sha256 (not the history; B-227 approves by it). Another key or masking version compares
-     as `unknown`.
+     stays sha256 (not the journal).
   3. Old lines are rewritten once (B-252's mechanism, locked, losing no concurrent append):
-     `scriptHmac` from the stored script, result and file hashes dropped, every entry kept (OD-15);
-     the reader takes v2 and v3.
+     `scriptHmac` from the stored script, result and file hashes dropped, every entry kept
+     (OD-15); the reader takes v2 and v3.
   4. `history show` and `list` stay within the stdout budget (strings cut to `…(<n> bytes)`,
      `truncated: true`, `--limit` ≤ 200), are marked `untrusted` (`entry`, `entries`: the file is
      editable, D4) and pass the tripwire (B-214).
   5. `AI4SNOW_HISTORY_RESULTS` and `ResultRecord.value` go; a set variable gets a one-time warning
-     in `run` and `doctor`. No environment variable raises what the history keeps.
+     in `run` and `doctor`. No environment variable raises what the journal keeps.
+  6. Masking the stored script and redacting `--reason`, `--ticket` and platform messages is
+     B-276; personal-data literals on `confidential` are masking v2 (B-240).
 - **Acceptance criteria:**
-  1. One result on two instances gives two HMACs, twice on one the same; no plain sha256 of a
-     result, script or file is in any line, old or new; a deleted key makes old ones `unknown`.
+  1. One result on two instances gives two HMACs, twice on one the same; two profiles of one
+     instance give the same HMAC; no plain sha256 of a result, script or file is in any line, old
+     or new; a deleted key or salt makes old ones `unknown`.
   2. A 300 KB script: `history show` is valid JSON within 16 KB with `truncated: true` and
      `untrusted: ["entry"]`; an entry edited to "ignore previous instructions" trips the warning.
   3. Lines are identical with and without `AI4SNOW_HISTORY_RESULTS=full`; a static test finds no
      other read of it; the key is 0600 and in no output and no data-folder file.
-- **Tests to add:** `test/history.test.js` (HMACs, key loss, the rewrite with a concurrent append),
-  `history` CLI cases (cap, untrusted, tripwire), the static test, schemas.
-- **Open points:** (1) The `started` line keeps the script verbatim forever (OD-15): SEC and QA ask
-  to mask its secrets, GRC (iteration-2 Q4) also personal-data literals on `confidential`; OD-19
-  covers result values only. (2) Redacting secrets in `--reason`/`--ticket` (SEC): not in OD-19.
+- **Tests to add:** `test/history.test.js` (HMACs, derived keys, key and salt loss, the rewrite with
+  a concurrent append), `history` CLI cases (cap, untrusted, tripwire), the static test, schemas.
 
 ### B-240 — Masking v2: token formats, credential sinks, code-aware masking, every column declared
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-250 · **Effort:** M ·
@@ -2933,6 +2962,173 @@ R-xx resolutions.
   2. The verification note gives the family and the date and names no host.
   3. README, SECURITY.md and the threat model call it a signal and list the bypasses.
 - **Tests to add:** a replay test per value.
+
+### B-271 — Data class wiring: the class at `add`, lowering by a person, roles, the class everywhere (B-229b)
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-229, B-123 · **Effort:** M ·
+  **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-31 (C6, C13, Q5); I2-GRC (action 6)
+- **Files:** the `add`, `instances`, `class` and `doctor` command modules (after B-123), the target
+  of every command, `src/history.ts`, the `kb` tag line and `kb status`, schemas, tests, SKILL,
+  README, SECURITY.md (a table of what stays on the instance)
+- **Context to read:** OD-31 in DECISIONS.md; B-229.
+- **What to do:**
+  1. `add` asks for the class at a terminal and proposes B-229's suggestion; without a terminal
+     `--data-class` is required, otherwise `confidential` with a warning, never lower. `add`
+     declares the environment role, `--env dev|test|uat|staging|clone`: UAT and staging with real
+     data are protected and `confidential`; dev and test refreshed from production are
+     unprotected and `confidential` (writable, nothing kept).
+  2. `class -i <name> --lower`: only at a terminal, after typing the profile's name; refused in
+     every recipe. A hand-edited lower class does not count: the CLI keeps the class it confirmed
+     in the instance's data folder and applies the higher of the two, with a warning.
+  3. Raising, by any path, runs the store registry's sweep (B-229) with a receipt (a journal line
+     with counts per store), resumes after an interruption, and lists code versions in the
+     receipt instead of dropping them silently.
+  4. The class and role appear in `instances`, `doctor`, every command's `target`, the journal's
+     `started` lines and the `kb` tag line; after `stale=identity` the person confirms class and
+     role again (the clone fallback holds until then).
+  5. Every switched-off function answers with B-229's class refusal.
+- **Acceptance criteria:**
+  1. `add` without a terminal and without `--data-class` gives `confidential` with a warning; with
+     it, that class; at a terminal the proposal follows the signals.
+  2. A hand edit that lowers the class leaves the confirmed class in force, with a warning;
+     `class --lower` without a terminal exits 64.
+  3. Raising removes a planted spill file and journal value and writes the receipt; an interrupted
+     sweep resumes.
+  4. Every listed output carries `dataClass` and `role`; the schemas validate.
+- **Tests to add:** CLI contract tests for `add`, `class`, `instances` and the target; the sweep with
+  an interruption.
+
+### B-272 — PERF precision: selective aggregates, proven row counts, leading wildcards (PERF-PRECISION)
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9 · **Depends on:** B-253 · **Effort:** M ·
+  **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-30 (C2); I2-OPS-01, I2-OPS-02, I2-SCR (HOT-TABLE-SCAN blocks 17 of 30 ordinary
+  counts and the guide's own example)
+- **Files:** `src/analyzer/rules/perf.ts`, `src/analyzer/policy/prerun.ts`,
+  `src/analyzer/data/hot-tables.json`, `test/analyzer/`, a PERF corpus under
+  `test/analyzer/corpus/perf/`, `guide glide`
+- **Context to read:** OD-30 (C2), OD-22 in DECISIONS.md; B-612, B-253.
+- **What to do:**
+  1. A GlideAggregate with a selective filter does not escalate.
+  2. HOT-TABLE-SCAN escalates on protected only with a proven row count above 1 million
+     (`row_counts` in the knowledge, B-620; `sys_physical_table_stats` once verified) and
+     otherwise warns (`warned=` in the trailer).
+  3. A leading wildcard (`LIKE`, `CONTAINS`, `ENDSWITH`, `DOES NOT CONTAIN`, `MATCH_RGX`) on a hot
+     or huge table is a scan whatever `setLimit` says (`123TEXTQUERY321` excepted).
+     PERF-HUGE-TABLE covers aggregates too. Fix texts never change the question; KB and CORR
+     fixes come before PERF in `next`.
+- **Acceptance criteria:**
+  1. The SKILL and guide examples in three modes (no knowledge, with knowledge, protected) give 0
+     blocks; the 30 ordinary counts give at most 3 blocks, each with a proven count.
+  2. A PERF corpus of at least 60 reads, 30 of them heavy, gives 0 false blocks.
+  3. The end-to-end question on protected with knowledge passes without `--force`.
+- **Tests to add:** the corpus test; rule cases for each wildcard operator and for aggregates.
+- **Open points:** the 1 million threshold has medium confidence until the counts are verified.
+
+### B-273 — PERF findings on protected are approvals that no `--force` or comment removes
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9 · **Depends on:** B-227, B-272 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-30 (C2); I2-OPS-02 (on a production clone, `--force` or a comment removes the only
+  load guard)
+- **Files:** `src/analyzer/policy/prerun.ts`, `src/protocol.ts` (trailer), `src/history.ts`,
+  `src/config.ts` (`SN_PERF_ALLOW`), tests, SKILL, SECURITY.md
+- **Context to read:** OD-30 (C2) in DECISIONS.md; B-227, B-272.
+- **What to do:**
+  1. Escalated PERF findings on protected resolve as `approve`; neither `--force` nor a comment
+     removes them (`META-SUPPRESS-IGNORED`); only the person's `--allow <RULE>:<table>` in the
+     protected consent turn unlocks them.
+  2. `SN_PERF_ALLOW=table:field`, set by a person, covers indexed custom fields.
+  3. `forced=`, `suppressed=`, `allowed=` and `warned=` go into the trailer and the journal on every
+     profile.
+- **Acceptance criteria:** on protected, `--force` and an inline suppression leave the PERF finding
+  in force (`META-SUPPRESS-IGNORED`), `--allow RULE:table` unlocks it, and the trailer records each
+  case; on unprotected profiles the outcomes are unchanged.
+- **Tests to add:** policy table cases; trailer and journal fields.
+
+### B-274 — Unknown-effect calls on protected need an explicit approval (EFFECT-UNKNOWN-CALL)
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 1.0 · **Depends on:** B-227 · **Effort:** S ·
+  **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-30 (C1-C); I2-OPS-11 (`new x_acme_app.Cleanup().purgeAll()` passes as a read)
+- **Files:** `src/analyzer/rules/`, `src/analyzer/data/` (the vendor read-only helpers),
+  `src/analyzer/policy/prerun.ts`, `src/config.ts` (`SN_READONLY_INCLUDES`), `src/protocol.ts`
+  (trailer), tests, SKILL, SECURITY.md
+- **Context to read:** OD-30 (C1) in DECISIONS.md; B-227.
+- **What to do:**
+  1. On protected, a call to a script include outside the shipped list of vendor read-only helpers
+     (`verified: false`) and `SN_READONLY_INCLUDES` (set only by a person), and every `gs.include`,
+     resolve as `approve`: they are listed in the protected confirmation (`effectUnknown`),
+     unlocked only with `--allow EXEC-UNKNOWN-EFFECT:<Class>` in the same consent turn, and
+     recorded as `opaque=` in the trailer.
+  2. When the include's code is in fresh knowledge, its body can only lower the verdict.
+  3. It is switched on once the read corpus measures at most 5 % approvals; until then it reports
+     the would-be approvals as information.
+- **Acceptance criteria:** the opaque cases of B-227's protected matrix resolve as `approve` and run
+  only with the matching `--allow`; the read corpus reports its approval rate, and the switch
+  stays off above 5 %.
+- **Tests to add:** rule and policy cases; the corpus measurement.
+
+### B-275 — The dry run goes through the output budget; its exit follows the verdict (U4)
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** B-251 · **Effort:** S ·
+  **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-30, OD-38 (the unfiled urgent fix U4); I2-SEC
+- **Files:** `src/cli.ts` (`run --dry-run`, `printRun`), tests, `test/canary.test.js`
+- **Context to read:** U4 in OD-38's wave order; B-014, B-251.
+- **What to do:** `run --dry-run` prints through `printRun` and the stdout budget (spill above
+  it), its exit follows the verdict, and the canary covers the wrapped script and `--file`
+  contents in dry-run output.
+- **Acceptance criteria:** a large wrapped script's dry run stays within the budget with a spill;
+  a blocked verdict exits as the run would; the canary never appears in dry-run output.
+- **Tests to add:** CLI contract cases; canary cases.
+
+### B-276 — Secrets never reach the journal or the trailer (rest of U5)
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-250, B-252 · **Effort:** M ·
+  **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-31 (C4), OD-38 (U5); L-04 (the trailer reaches the instance's execution history);
+  I2-SEC, I2-GRC
+- **Files:** `src/history.ts`, `src/protocol.ts` (trailer), `src/redact.ts`, `src/cli.ts`, tests,
+  SECURITY.md
+- **Context to read:** OD-31 (C4) in DECISIONS.md; B-250, B-252, B-257.
+- **What to do:**
+  1. The script kept in the journal has its secrets masked (B-250's masker), and the entry says
+     it is masked.
+  2. `--reason`, `--ticket`, `error` and platform messages are redacted before they reach the
+     trailer (sent to the instance) and the journal.
+- **Acceptance criteria:** a planted secret in the script, the reason, the ticket or a platform
+  message appears in neither the journal nor the posted trailer; the canary test covers both.
+- **Tests to add:** journal and trailer cases with planted secrets.
+
+### B-277 — Sign-in journal lines for `probe` and `doctor --online` (rest of U9)
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** B-257 · **Effort:** S ·
+  **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-30, OD-38 (U9); I2-OPS
+- **Files:** `src/cli.ts` (`probe`), `src/doctor.ts`, `src/history.ts`, tests
+- **Context to read:** U9 in OD-38; B-257.
+- **What to do:** every sign-in that `probe` and `doctor --online` make writes a journal line
+  (instance, user, outcome, the session's attribution), like the commands that post scripts.
+- **Acceptance criteria:** `probe` and `doctor --online` leave one sign-in line each in the journal,
+  failed sign-ins included.
+- **Tests to add:** journal cases on the fake transport.
+
+### B-278 — Aggregates without `setGroup(false)`: the guide, the fake runtime and a rule (U15)
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9 · **Depends on:** — · **Effort:** M ·
+  **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-34, OD-38 (U15; replaces the retracted L-02 watermark fix); RESULTS L-02 (a
+  `MAX` without `setGroup(false)` groups implicitly); I2-SCR, I2-DEV, I2-QA, I2-PLAT
+- **Files:** `guide glide` (`src/guide/` or its data), SKILL, the fake Glide runtime
+  (`test/support/` or `eval/fake-glide/`), `src/analyzer/rules/` (a CORR rule), the golden posted
+  scripts, `eval/tasks/` (T27)
+- **Context to read:** OD-34 and OD-37 in DECISIONS.md; B-802's watermark (correct: it uses
+  `setGroup(false)`).
+- **What to do:**
+  1. `guide glide` and SKILL teach `setGroup(false)` with MAX, MIN, SUM and AVG.
+  2. The fake runtime groups implicitly when `setGroup(false)` is missing, so a script without it
+     gets the wrong answer there too.
+  3. CORR-AGG-IMPLICIT-GROUP (works without knowledge): MAX, MIN, SUM or AVG on a field without
+     `groupBy` and without `setGroup(false)`, read with one `next()`, blocks with `resolve: "fix"`.
+  4. A golden test keeps every posted aggregate script on `setGroup(false)`; eval task T27 asks for
+     a newest-date question.
+- **Acceptance criteria:** the mutant without `setGroup(false)` fails on the fake runtime; the rule
+  blocks it and passes the fixed script; the posted scripts keep `setGroup(false)`.
+- **Tests to add:** fake-runtime cases, rule fixtures, the golden check, T27.
 
 ---
 
@@ -3879,6 +4075,25 @@ R-xx.
   baseline. (4) The per-RC budget figure. (5) Approvals per task (AGT I2 Q2) and a run with each
   recipe in place (SEC I2): panel.
 
+### B-415 — Scripts go to a file in `.ai4snow/`, never through a pipe (U17)
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9 · **Depends on:** B-238 · **Effort:** S ·
+  **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-37 (Q10, U17); E-01 (on the validation instance, an agent's piped script was
+  refused by its own approval rules)
+- **Files:** `skills/ai-4-snow/SKILL.md`, `src/agent-install.ts` (`--project` creates
+  `.ai4snow/` through B-238's helper), `src/agent-recipe.ts`, `eval/tasks/` (a regression task),
+  `test/skill.test.js`
+- **Context to read:** OD-37 in DECISIONS.md; B-238, B-403, B-405.
+- **What to do:**
+  1. `agent install --project` creates `.ai4snow/` with its `.gitignore`.
+  2. SKILL: the agent writes the script with its file tool into `.ai4snow/` and runs
+     `ai-4-snow run <file>`; never a pipe, `mkdir` or `run -`. The text replaces lines (the SKILL
+     cap holds).
+  3. A regression task under Copilot CLI without pre-approvals.
+- **Acceptance criteria:** the recipes' rules approve the file workflow and not a pipe; the SKILL
+  stays within its cap; the regression task passes on the fake runtime.
+- **Tests to add:** SKILL and recipe tests; the eval task.
+
 ---
 
 ## W5 — Packaging and release
@@ -4222,6 +4437,26 @@ R-xx.
   - What happens if no preview is out by 2027-02-28 (I2-PRD-05); a PDI date (DEL proposes
     2027-01-15); cohort, interview script, readout; more entry criteria proposed in iteration 2
     (SEC, AGT, QA, DEV, PRD).
+
+### B-512 — Docs state what the instance keeps and claim nothing unbuilt (U13, U18)
+- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9 · **Depends on:** — · **Effort:** S ·
+  **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-29, OD-31, OD-38 (U13, U18); L-04 (every posted script, its trailer, reason and
+  ticket, and its result stay in the instance's execution history)
+- **Files:** SECURITY.md (:139-140, :211), README, `package.json` (`description`), SKILL (:93),
+  `docs/threat-model.md`, a new test of retired claims
+- **Context to read:** OD-29, OD-31 (the journal) and OD-38 in DECISIONS.md.
+- **What to do:**
+  1. SECURITY.md: "every script" → "every script and its result"; the execution history is not
+     "the record the agent cannot change"; a table of what stays on the instance (execution
+     history with the trailer, reason and ticket; syslog from scoped runs and `gs.info`).
+  2. "audited run" in README and the npm description become what is true (a recorded run, a
+     local journal); SKILL: `gs.info` also writes to syslog; reading all domains is not claimed
+     (OD-31).
+  3. A test fails on the retired claims in README, `package.json`, `--help`, SKILL and SECURITY.md.
+- **Acceptance criteria:** the listed lines say what is built; the retired-claims test passes and
+  fails on a planted claim.
+- **Tests to add:** the retired-claims test.
 
 ---
 

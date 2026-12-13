@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-63` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-64` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -30,8 +30,8 @@ wins.
   - A decision epoch's labels carry the epoch: `E1-<ID>` is a point of decision epoch E1
     (OD-61), named by the ID it was raised under: a backlog item's open point (`E1-B-246`), a
     part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`);
-    `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), and `E3-Q1`…`E3-Q4` those
-    of decision epoch E3 (OD-63).
+    `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), `E3-Q1`…`E3-Q4` those
+    of decision epoch E3 (OD-63), and `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -2131,7 +2131,9 @@ or an earlier entry disagrees, the entry here wins.
   two levels); amended by OD-61 (E1-B-237: the `confidential` cell of scoped runs waits for 1.x;
   E1-B-246: the record's values line governs output only; E1-B-269: `no-copy` and the levers come
   after v2's five keys; E1-B-290: one guard key without a session variable; E1-SF-1: an absent
-  horizon property takes the family's recorded default)
+  horizon property takes the family's recorded default); amended by OD-64 (E4-Q2: what `no-copy`
+  refuses and keeps, and a malformed policy never drops it; E4-Q3: `discoverWindow` in the
+  instance owner's local time, with a mandatory IANA zone)
 - **Decision:**
   - The class at `add` (C6; a silent `confidential` default is rejected): `add` asks for the
     class at a terminal and proposes one from the signals (the PDI pattern, domain separation,
@@ -2178,11 +2180,12 @@ or an earlier entry disagrees, the entry here wins.
     signal before every phase. [amended by OD-45 (D15)]
   - The instance policy (C13): the property name `ai4snow.policy` is reserved now; values
     `off`, `read-only`, `ticket-required` and `no-copy`; levers `maxSessions`,
-    `discoverWindow`, `knowledgeChecks: off` and `code: off`. [amended by OD-61 (E1-B-269)] It is
-    read on every POST (run, `discover` pages, `INSTANCE_SCRIPT`, `probe`, the checks) and cached
-    in `live.json`; `--raw` is refused while the policy restricts; a malformed value means
-    `read-only`; a script that writes the property is refused, with no unlock flag. Enabled after
-    B-219; the values beyond the name are volatile.
+    `discoverWindow`, `knowledgeChecks: off` and `code: off`.
+    [amended by OD-61 (E1-B-269), OD-64 (E4-Q2, E4-Q3)] It is read on every POST (run, `discover`
+    pages, `INSTANCE_SCRIPT`, `probe`, the checks) and cached in `live.json`; `--raw` is refused
+    while the policy restricts; a malformed value means `read-only`; a script that writes the
+    property is refused, with no unlock flag. [amended by OD-64 (E4-Q2)] Enabled after B-219; the
+    values beyond the name are volatile.
   - Run slots (C13): 2 per instance (1 on protected); `discover` takes them all; a waiting
     command gives up before the harness's kill timeout, after 8 s by default (a profile
     setting), with exit 2 `busy` and `retryAfterMs`; the attempt guard keys on the session id.
@@ -3941,7 +3944,8 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-49 — Delivery: the story epic, mutation tiers, publication hygiene, parallel work
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 3), 2026-12-13; amended
-  by OD-51 (I4-Q4), OD-52 (I4-Q5), OD-55 (I4-Q19, I4-U7) and OD-57 (I4-Q25, I4-Q26, I4-U1)
+  by OD-51 (I4-Q4), OD-52 (I4-Q5), OD-55 (I4-Q19, I4-U7) and OD-57 (I4-Q25, I4-Q26, I4-U1);
+  amended by OD-64 (E4-Q1: the known-gap pins are public, class-level tests with inert fixtures)
 - **Decision:**
   - Mutation (Q9, option B, two layers): the story-critical modules (the frame, approval and the
     signature check, preconditions, the outcome, the journal's write-ahead, masking and
@@ -3958,9 +3962,9 @@ or an earlier entry disagrees, the entry here wins.
     item, never with a payload; a test pins today's behaviour (internal, private until the fix),
     and the entry closes when the test passes in the blocked set; a vulnerability is a bypass of
     a documented boundary or a stated guarantee, reported privately; concrete reproducers go
-    into the CHANGELOG after the fix. Publication needs 0 bypasses of stated controls and a test
-    that keeps the first screen in line with SECURITY.md (PRD); 0.9-preview testers get a private
-    channel for security reports.
+    into the CHANGELOG after the fix. [amended by OD-64 (E4-Q1)] Publication needs 0 bypasses of
+    stated controls and a test that keeps the first screen in line with SECURITY.md (PRD);
+    0.9-preview testers get a private channel for security reports.
   - SPDX (Q10, B-501): `license: MIT` (with `compatibility`) in the Agent Skills front matter,
     and `SPDX-License-Identifier: MIT` in the source texts (a comment in the SKILL's front
     matter, the block body in `AGENTS.md`); the hashed marker line does not change. The
@@ -5249,7 +5253,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-61 — Decision epoch E1: the open points of the iteration-2 batch
 - **Status:** decided (owner-delegated decision panel of 12 roles, decision epoch E1, convened by
   the lead under the owner's standing direction), 2026-12-13: binding, and the owner may overrule
-  any line
+  any line; amended by OD-64 (E4-Q2: the reserved but unbuilt `no-copy` means `off` only until
+  B-989 lands)
 - **Decision:**
   - The release eval gates (E1-B-414, B-414's proposal; an owner question the epoch decided):
     privacy tasks run at N = 20 and knowledge tasks at N = 5. "+15 %" compares the point
@@ -5288,7 +5293,7 @@ or an earlier entry disagrees, the entry here wins.
   - The policy's grammar v2 (E1-B-269, option b): `story-v1` and 0.9 use v2's five keys;
     `no-copy` and OD-31's levers come later, before rung-3 and Gate B. An unknown key parses as
     malformed, so `read-only` (OD-31); a reserved but unbuilt `no-copy` means `off`, which fails
-    closed, as `read-only` still copies (SEC, GRC).
+    closed, as `read-only` still copies (SEC, GRC). [amended by OD-64 (E4-Q2)]
   - Stage C of the field check (E1-B-281, option b): it ships once B-219d observes the
     `isValid`/`isValidField` fact on a PDI of the family, and that observation meets OD-39's
     criterion. The probe is generated, with an oracle and a control (OD-28); the switch cites the
@@ -5739,6 +5744,107 @@ or an earlier entry disagrees, the entry here wins.
 - **Source:** decision epoch E3, convened by the lead on the owner's answers of 2026-12-13
   (E3-Q1…E3-Q3, and the owner's added E3-Q4); the answers of the 12 roles (DEV, PLAT, OPS, SEC,
   AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
+
+### OD-64 — Decision epoch E4: known-gap pins in a public repository, `no-copy`, `discoverWindow`
+- **Status:** decided (owner-delegated decision panel of 12 roles, decision epoch E4, convened by
+  the lead under the owner's standing direction), 2026-12-13: binding, and the owner may overrule
+  any line
+- **Decision:**
+  - Known-gap pins (E4-Q1, option b): the tests that pin a known gap are public, class-level
+    tests with inert fixtures: fictional, reserved names only, and no script, call or evasion
+    that works; a lint in CI enforces this. A gap that no inert class-level pin can express is a
+    vulnerability (OD-49), handled through GitHub's private advisory route until it is fixed,
+    and never a KG row. B-529 renames B-208's public `GAPS` (`test/analyzer/bypass.test.js`)
+    into `test/known-gaps/KG-nn.test.js`; the lint allows only reserved fictional names (for
+    example `x_kg_*` and `kgfix*`); a closed row's id moves into the blocked set in the fix's
+    own commit. Exploit-level detail stays in the private record (OD-58, I4-Q29). The owner
+    enables private vulnerability reporting (E3-Q3's advice).
+  - The instance policy's `no-copy` (E4-Q2, option a): with `mode=no-copy`, scripts run under
+    the profile's other rules, and nothing derived from instance data is kept locally beyond the
+    command's output. `discover` and every knowledge build, code fetches, spill and `--out`
+    files, before-images that hold values, and the knowledge refresh are refused; stories are
+    allowed with value-free artefacts; outputs are shown under the class's masking. `read-only`
+    plus `no-copy` gives "read-only and no copies". B-229's store registry gains a `no-copy`
+    column: every data sink refuses, with one canary per sink (OD-46). Existing local copies are
+    swept by the first asking command, with a receipt (E2-Q1), and `kb` does not serve them
+    meanwhile; value-free receipts, rollback handles and `live.json` stay. A card whose reversal
+    needs kept values is refused. `no-copy` never unlocks outbound or e-mail side effects; the
+    docs say that output still reaches the agent's AI provider; a malformed policy never drops
+    `no-copy`.
+  - The format of `discoverWindow` (E4-Q3, option b): `HH:MM-HH:MM <IANA zone>`, in the
+    instance owner's local time, with DST handled. The zone is mandatory (`UTC` is allowed); a
+    bare time or an unknown zone is malformed, which means `read-only` (OD-31). The window is
+    computed with the built-in `Intl` and the policy's zone, never the process's `TZ`;
+    fake-clock tests cross both DST changes; refusals and `doctor` show the window and its next
+    opening in ISO 8601. Weekdays (option c) can extend the volatile format later. KNW's point,
+    for the spec: where the platform allows, `before()` also checks the window by the
+    instance's clock, which an agent cannot fake.
+- **Reason:**
+  - The epoch, for OD-64: three open points: where B-529's pinning tests live now that the
+    repository stays public (OD-63); what B-989's `no-copy` allows and refuses, which OD-61
+    (E1-B-269) keeps `off` until it is decided and which must be decided and built before rung-3;
+    and the format of B-988's `discoverWindow`. Every role answered E4-Q1…E4-Q3; support is
+    counted per question, and dissent is recorded. The tie rule (OD-51): rule 1, a design the CLI
+    enforces wins over one that relies on the agent; rule 2, at equal safety, the smaller design
+    that reaches a counted S1 sooner wins.
+  - E4-Q1: 11 of 12. B-208's `GAPS` already pins twelve gaps publicly and in CI, SECURITY.md
+    prints the same classes, and nothing is rewritten (OD-63, E3-Q3), so a private home would
+    protect only future rows (SEC, KNW, DEL). GitHub's temporary private forks admit no
+    integrations, CI included, so pins kept there never run and B-529's lint checks nothing
+    (rule 1). The analyzer judges script text only, so an inert fixture drives the same code
+    path as a working payload, and a pin never runs on an instance (PLAT, ENG, SCR). OD-49's
+    "private" assumed a private repository (OD-58, I4-U2), which the owner overruled (OD-63; SCR,
+    GRC). Option c drops OD-49's pins, so a row would go stale unseen (KNW); option d adds a
+    judgement per row that trusts a reviewer, and its private arm is OD-49's vulnerability route
+    anyway (SEC, ENG, KNW, DEL). Dissent: AGT chose option c, a pin only with the fix: in a
+    public repository a passing pin shows an unblocked pattern, either the evasion that a
+    blocked agent searches for or nothing beyond the row, and a private repository costs the
+    owner's hours (rule 2).
+  - E4-Q2: 12 of 12. OD-31 (C13) gave instance owners `no-copy` because their worry is copying,
+    not only writes, and it already calls dev and test refreshed from production "writable,
+    nothing kept"; option a lets the instance owner impose that (SCR). OD-46 (Q1) splits values
+    from writes, and B-269's `mode` takes several values, so option b is `read-only` plus
+    `no-copy`. Option c still copies: dictionary defaults and reference qualifiers carry values
+    and scripts (PLAT, KNW, SCR). The CLI enforces option a at every local sink, with a canary
+    per sink (rule 1; SEC, ENG, QA, KNW). A malformed policy that dropped `no-copy` would fall
+    back to `read-only`, which still copies (SEC, PRD; E1-B-269); without the side-effect
+    condition, a person's `--allow` on an unprotected profile could send instance data off the
+    instance (SEC; OD-47, Q5); and output that reaches the agent, its harness's transcript and
+    its AI provider is beyond what the CLI can enforce, so the docs say so, and only `off` stops
+    it (SEC, GRC, KNW). Dissent: none.
+  - E4-Q3: 7 of 12 for option b (DEV, PLAT, OPS, AGT, ENG, GRC, SCR) against 5 of 12 for option
+    a, UTC (QA, PRD, DEL, SEC, KNW). The window is the instance owner's lever (OD-31, C13), and
+    owners think in local time; a UTC window shifts an hour against their hours at each DST
+    change unless they edit it again, which leaves the conversion to a person rather than the
+    CLI, so the options' safety differs and rule 2 does not apply (DEV, PLAT, ENG, OPS). The
+    built-in `Intl` converts with no dependency, and B-988 is not built (DEV, OPS, AGT, ENG); a
+    mandatory zone makes the value self-describing (GRC); the zone comes from the property only,
+    never from the machine or the environment, which the agent can set (AGT; E1-B-304). Dissent:
+    QA, PRD, DEL, SEC and KNW hold that all three options are CLI-enforced, so rule 2 picks
+    B-988's smaller, specified UTC form; UTC has no DST gaps and no time-zone data to drift, a DST
+    shift moves only an hour of read load, never data, and as the format is volatile a zone
+    suffix can follow on an instance owner's request. KNW adds, under rule 1, that UTC lets the
+    ES5 `before()` (R-22) enforce the window by the instance's clock, which a faked local clock
+    cannot move; the decision keeps this as KNW's point for the spec.
+- **Amends:** OD-49 (E4-Q1, Q10: the pins "internal, private until the fix" become public,
+  class-level tests with inert fixtures, and a gap that no such pin can express is a
+  vulnerability, never a KG row), OD-31 (E4-Q2, C13: `no-copy`'s meaning, and a malformed policy
+  never drops it; E4-Q3, C13: the format of `discoverWindow`, volatile beyond this) and OD-61
+  (E4-Q2, E1-B-269: the reserved but unbuilt `no-copy` means `off` only until B-989 lands). It
+  confirms OD-63 (E3-Q3: the repository is public and nothing is rewritten), whose advice to
+  enable private vulnerability reporting E4-Q1 makes an action of the owner; OD-58 (I4-Q29),
+  OD-46 (Q1) and OD-62 (E2-Q1), which the decisions cite, stand as written.
+- **Affects:** B-529 (public pins from `GAPS`, the lint of reserved fictional names, the blocked
+  set in the fix's own commit), B-208 (its `GAPS` move into `test/known-gaps/`), B-530 (GitHub's
+  private advisory route for a gap that no inert pin can express), B-989 (`no-copy`'s refusals,
+  what stays, the sweep and the docs), B-269 (`mode` combines `read-only` and `no-copy`; a
+  malformed policy never drops `no-copy`), B-229 (the store registry's `no-copy` column), B-246
+  (a canary per sink under `no-copy`) and B-988 (the window's format with its zone, `Intl`, the
+  DST tests, the next opening in ISO 8601, and KNW's check in `before()` where the platform
+  allows). The planning session writes the marks of these items; this commit changes no status
+  file. The owner: private vulnerability reporting (E4-Q1).
+- **Source:** decision epoch E4, convened by the lead on 2026-12-13 (E4-Q1…E4-Q3); the answers of
+  the 12 roles (DEV, PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
 
 ---
 

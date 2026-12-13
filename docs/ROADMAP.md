@@ -130,6 +130,7 @@ How the table works:
 | OD-61 | Decision epoch E1: the open points of the iteration-2 batch | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-61--decision-epoch-e1-the-open-points-of-the-iteration-2-batch) |
 | OD-62 | Decision epoch E2: the replaced pre-fix build (OD-36 vs B-250) | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-62--decision-epoch-e2-the-replaced-pre-fix-build-od-36-vs-b-250) |
 | OD-63 | Decision epoch E3: the owner's answers; the validation window ends, the OD-02 hold, a public repository | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository) |
+| OD-64 | Decision epoch E4: known-gap pins in a public repository, `no-copy`, `discoverWindow` | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-64--decision-epoch-e4-known-gap-pins-in-a-public-repository-no-copy-discoverwindow) |
 | B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | 0.9-internal | — | — | done eda25b7 | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
 | B-002 | Exit-code contract and JSON error envelope | W0 | — | 0.9-internal | — | B-001 | done 1f24acb | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | — | 0.9-internal | — | B-002 | done c620c43 | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |

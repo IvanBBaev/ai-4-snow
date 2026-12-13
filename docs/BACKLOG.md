@@ -13717,6 +13717,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   renamed file's links resolve; with the owner's list the identifier gate passes on the tree.
 - **Tests to add:** none (the gate's own tests cover the list).
 
+### FIX-031 — `backlog.mjs` keeps a status file's outcome when it rewrites the front matter
+- **Wave:** FIX · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-57 (the appending rule: an item writes its outcome only in its own status file,
+  from now on); the planning session, 2026-12-13: `done` rewrote the whole status file from its
+  front matter and dropped everything after the specification line
+- **Files:** `scripts/backlog.mjs` (`parseItem`, `serializeItem`), `test/backlog.test.js`,
+  `docs/backlog/README.md`
+- **Context to read:** "How to use this log" (Appending) in DECISIONS.md; B-118's outcome; B-133.
+- **What to do:**
+  1. `parseItem` keeps what follows the specification line, verbatim, as the item's `notes`;
+     `serializeItem` writes it back after that line.
+  2. `docs/backlog/README.md` says where an item's outcome goes and that the commands keep it.
+- **Acceptance criteria:** a status file with an outcome round-trips byte for byte; `done` on the
+  item's branch, before and after a rebase, keeps the outcome; both cases fail on the old code.
+- **Tests to add:** the round-trip and `done` cases in `test/backlog.test.js`.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

@@ -75,7 +75,19 @@ export function parseItem(text, file = "<item>") {
   }
   const missing = FIELDS.filter((key) => !(key in item));
   if (missing.length) throw new BacklogError(`${file}: missing ${missing.join(", ")}`);
+  const notes = notesOf(match[2]);
+  if (notes) item.notes = notes;
   return item;
+}
+
+/**
+ * What a status file holds after its specification line, kept verbatim: the item's outcome, which
+ * an item writes only here (OD-57), so rewriting the front matter (`done`, `table`) never drops it.
+ */
+function notesOf(body) {
+  const lines = body.replace(/^\n+/, "").split("\n");
+  if (lines[0]?.startsWith("Specification:")) lines.shift();
+  return lines.join("\n").replace(/^\n+/, "").trimEnd();
 }
 
 export function serializeItem(item) {
@@ -84,7 +96,8 @@ export function serializeItem(item) {
     return value === "" ? `${key}:` : `${key}: ${value}`;
   });
   const [file] = item.spec.split("#");
-  return `---\n${lines.join("\n")}\n---\n\nSpecification: [${file}](../${item.spec})\n`;
+  const notes = item.notes ? `\n${item.notes}\n` : "";
+  return `---\n${lines.join("\n")}\n---\n\nSpecification: [${file}](../${item.spec})\n${notes}`;
 }
 
 const itemsDir = (root) => path.join(root, "docs", "backlog");

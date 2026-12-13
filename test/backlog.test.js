@@ -101,6 +101,10 @@ test("a status file round-trips, and a status change without table --write is ca
   assert.deepEqual(parseItem(serializeItem(entry)), entry);
   assert.throws(() => parseItem("---\nid: B-101\n---\n"), /missing title/);
   assert.throws(() => parseItem(serializeItem(entry).replace("lane:", "colour: red\nlane:")), /unknown field "colour"/);
+  // An outcome after the specification line (OD-57) survives a parse and a rewrite.
+  const withOutcome = `${serializeItem(entry)}\n## Outcome\n\n- **Status:** in effect.\n`;
+  assert.equal(parseItem(withOutcome).notes, "## Outcome\n\n- **Status:** in effect.");
+  assert.equal(serializeItem({ ...parseItem(withOutcome), status: "done abc1234" }), withOutcome.replace("status: todo", "status: done abc1234"));
 
   const { base } = fixtureRepo(backlog(item("B-100", { status: "done abc1234" }), entry));
   const clone = path.join(base, "seed");
@@ -218,7 +222,10 @@ test("done marks the item on its branch and amends that commit after a rebase; i
   assert.throws(() => markDone(clone, "B-001"), /no "B-001: …" commit/);
 
   writeFileSync(path.join(clone, "feature.txt"), "one\n");
-  git(clone, "add", "feature.txt");
+  // The item writes its outcome into its own status file, in the same commit (OD-57).
+  const statusFile = path.join(clone, "docs", "backlog", "B-001.md");
+  writeFileSync(statusFile, `${readFileSync(statusFile, "utf8")}\n## Outcome\n\n- **Decision:** the feature.\n`);
+  git(clone, "add", "feature.txt", statusFile);
   git(clone, "commit", "--quiet", "-m", "B-001: the feature");
   writeFileSync(path.join(clone, "scratch.txt"), "dirty\n");
   assert.throws(() => markDone(clone, "B-001"), /not clean/);
@@ -246,6 +253,7 @@ test("done marks the item on its branch and amends that commit after a rebase; i
   assert.notEqual(second.sha, first.sha);
   assert.equal(git(clone, "log", "--format=%s", "origin/main..HEAD"), "B-001: mark done\nB-001: the feature");
   assert.equal(loadItems(clone).get("B-001").status, `done ${second.sha}`);
+  assert.match(readFileSync(statusFile, "utf8"), /\n\n## Outcome\n\n- \*\*Decision:\*\* the feature\.\n$/);
 });
 
 test("the one-time migration reads the hand-kept table, escaped pipes included", () => {

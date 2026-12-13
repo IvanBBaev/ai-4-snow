@@ -31,6 +31,14 @@ Change a field by hand, then run `node scripts/backlog.mjs table --write` and co
 `npm test` fails when the table and the files disagree, or when a field, a dependency or a
 protection is wrong.
 
+## Outcome
+
+An item writes its outcome here, after the specification line, in the commit that does the
+work, and never in DECISIONS.md (OD-57): a section `## Outcome` with **Status**, **Decision**,
+**Reason** and **Source**, the shape the outcomes in DECISIONS.md have. `done` and
+`table --write` rewrite only the front matter and keep everything after that line (FIX-031);
+B-133 later builds the index of outcomes.
+
 ## Commands
 
 | Command | What it does |

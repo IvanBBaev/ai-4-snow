@@ -18,7 +18,8 @@ specification of each item.
   it is stale: never edit the table by hand, and resolve a rebase conflict in it with
   `table --write`.
 - **Pick.** `node scripts/backlog.mjs ready [--lane <lane>]` lists the claimable items in the
-  order to take them: milestone (0.9, 1.0, 1.x), priority, stable before volatile. Claimable
+  order to take them: milestone (0.9-internal, 0.9-preview, 1.0, 1.x; OD-39), priority, stable
+  before volatile. Claimable
   means: status `todo`; every dependency `done` (a decision: `decided`); no `wp/<id>` branch on
   origin; the lane under its WIP limit ([lanes.json](backlog/lanes.json)); and no `global` item
   in flight (a `global` item waits until nothing else is). Never pick a `blocked-owner` or
@@ -961,7 +962,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** the existing guard and hygiene tests, updated.
 
 ### B-118 — Per-item status files, a generated ROADMAP table, atomic claims, milestone, priority and WIP
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal ·
   **Depends on:** B-116, the backlog delta (this merge: every open row carries lane, milestone, review and stability) ·
   **Effort:** M · **Review:** global · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-26 (Q29, F3), OD-27 (milestone); I2-DEL §3.2 points 1 and 5, I2-DEL-01, -04,
@@ -1009,7 +1010,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   into its status file.
 
 ### B-119 — Land only the SHA that passed CI on its branch; flag any other change to `main`
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9 · **Depends on:** B-118 · **Effort:** S ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Depends on:** B-118 · **Effort:** S ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-26 (F2); I2-DEL §3.2 points 2–3 and Q1; I2-QA Q4; I2-ENG (OD-26 row); I1-DEL-04,
   I1-QA-02.
@@ -1043,7 +1044,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   I2-ENG Q3); wall-clock budgets in the gate (DEL Q7).
 
 ### B-120 — Independent review before merge for the safety and contract paths, with a record CI checks
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9 · **Depends on:** B-118, B-119 · **Effort:** M ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Depends on:** B-118, B-119 · **Effort:** M ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-26 (Q31); I2-DEL §3.2 point 6, I2-DEL-04; I1-DEL-13; I2-ENG (OD-26 row).
 - **Files:** `docs/backlog/review-paths.json`, `scripts/review-gate.mjs`,
@@ -1120,7 +1121,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   stops merges in that class.
 
 ### B-122 — The proxy tunnel honours the request deadline and the abort signal
-- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** — · **Effort:** S ·
+- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9-internal · **Depends on:** — · **Effort:** S ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** I1-ENG-04 (reproduced in iteration 2: a proxy that answers `200 Connection
   established` and then stays silent keeps a request pending past its timeout and its abort);
@@ -1140,7 +1141,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** both cases in `test/http.test.js`.
 
 ### B-123 — Split `cli.ts` into command modules; derived pack list; `doctor` check registry
-- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9 ·
+- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9-internal ·
   **Depends on:** B-250, B-251, B-252, B-253, B-255 (all edit `src/cli.ts`) · **Effort:** M ·
   **Review:** global · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-20 (P7); I2-DEL-02, I2-DEL-10, I2-DEL-13, I1-DEL-07; I1-ENG-09, I2-ENG (action 4)
@@ -1177,7 +1178,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   I2-ENG put the split first).
 
 ### B-124 — One shared file module: atomic write, append, private folders, retry
-- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9 (B-242's CAS and B-615 write through it) ·
+- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9-internal (B-242's CAS and B-615 write through it) ·
   **Depends on:** B-123, B-250, B-252 · **Effort:** M ·
   **Review:** global (four lanes' files; run it in B-123's window) · **Stability:** stable ·
   **Needs owner / live instance:** no
@@ -1225,7 +1226,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   on one employer instance; the analysis session records how it amends Q21 before this runs.
 
 ### B-126 — CI: no runs on `main` cancelled in waves (U19)
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9 · **Depends on:** B-116 · **Effort:** S ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Depends on:** B-116 · **Effort:** S ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-38 (C15, U19)
 - **Files:** `.github/workflows/ci.yml` (concurrency), `test/repo-hygiene.test.js`, CONTRIBUTING
@@ -1237,6 +1238,23 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Acceptance criteria:** the repo-hygiene test pins the concurrency rule; two quick pushes to
   `main` both finish (or the second is the audit job), and no pending `main` run is cancelled.
 - **Tests to add:** the repo-hygiene case.
+
+### B-127 — Two 0.9 milestones in the status files: 0.9-internal and 0.9-preview
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Depends on:** B-118 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-39 (C18: 0.9 in two stages; a milestone on every item)
+- **Files:** `scripts/backlog.mjs`, `docs/backlog/*.md`, `docs/BACKLOG.md` (spec headers, "How to
+  work this backlog"), `docs/ROADMAP.md`, `docs/backlog/README.md`, `test/backlog.test.js`
+- **Context to read:** OD-39 in DECISIONS.md; B-118.
+- **What to do:**
+  1. The milestone values become `0.9-internal`, `0.9-preview`, `1.0` and `1.x`, in that order for
+     `ready`; a status file with the old `0.9` fails validation.
+  2. Merged items and the open items that OD-39 puts in the internal stage become `0.9-internal`;
+     B-114, B-219, B-225, B-237 and B-511 become `0.9-preview`; the preview cut depends on
+     `milestone:0.9-internal`. Spec headers follow their status files.
+- **Acceptance criteria:** `backlog.mjs check` passes; `ready` lists `0.9-internal` items before
+  `0.9-preview` ones; a status file with `milestone: 0.9` is reported.
+- **Tests to add:** the order and validation cases in `test/backlog.test.js`.
 
 ---
 
@@ -1643,7 +1661,7 @@ R-xx resolutions.
 - **Tests to add:** replay tests for each verified behaviour.
 
 ### B-220 — Scoped execution: offline build on `gs.info`
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9 ·
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal ·
   **Depends on:** B-210, B-217, B-613 (done), B-229, B-234, B-235, B-232, B-123 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-23 (Q5); R-03, R-22; C1, ARCH-07, ARCH-08, X2, AGT-09; I1-DEV-01, I2-DEV-01,
@@ -1812,7 +1830,7 @@ R-xx resolutions.
 - **Tests to add:** the cases above.
 
 ### B-227 — Protected profiles are read-only, with a ticket
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-210, B-215, B-216, B-257 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-210, B-215, B-216, B-257 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-11 (Q13), OD-30 (C1; U12, U16), OD-32 (C12: `io`); I1-SEC-06, I1-SEC-12,
   I1-OPS-12; I2-SEC (OQ-5, action 4), I2-OPS-02, I2-OPS-07, I2-OPS-11, I2-AGT, I2-ENG (Q2),
@@ -1887,7 +1905,7 @@ R-xx resolutions.
 - **Tests to add:** as stated.
 
 ### B-229 — Data class: the pure policy and configuration (B-229a)
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-011, B-104, B-252, B-312 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-011, B-104, B-252, B-312 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-19 (P1), OD-31 (C6, C13, Q5); I1-GRC-06, ARCH-10; I2-GRC (OD-19 review, action
   6), I2-DEL (OD-19 review), I2-QA (action 6)
@@ -1932,7 +1950,7 @@ R-xx resolutions.
   registry inventory).
 
 ### B-230 — Authorisation record for confidential profiles
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-271 · **Effort:** M ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-271 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-19 (Q16), OD-31 (C6, Q5); SEC-R-08, I1-GRC-08; I2-GRC-07, I2-GRC-10, I2-SEC
   (OD-13 review)
@@ -1990,7 +2008,7 @@ R-xx resolutions.
 - **Open points:** how output redaction maps to the data classes (iteration 3 may revise).
 
 ### B-232 — A completed page without the M marker is an unknown outcome
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9 · **Depends on:** B-255 · **Effort:** S ·
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Depends on:** B-255 · **Effort:** S ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-32 (C12; U8); I2-PLAT-01 (high: a compile error worded `Javascript compiler
   exception: …`, and a page with only a `Transaction cancelled …` line, both gave `ok: true`,
@@ -2018,7 +2036,7 @@ R-xx resolutions.
   scenario accepts both wordings and records a page without markers (for B-219).
 
 ### B-233 — `--timeout` 1–290 s; a cancel after every unknown outcome; 120 s discover pages
-- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** B-123, B-122, B-232, B-255 ·
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Depends on:** B-123, B-122, B-232, B-255 ·
   **Effort:** M · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-23 (Q6), superseding R-13's range and B-105's 1–3600 s; I1-PLAT-02, I1-PLAT-03,
   I1-PLAT-14, I2-ENG-07; I2-PLAT, I2-OPS, I2-QA (OD-23 reviews)
@@ -2050,7 +2068,7 @@ R-xx resolutions.
 
 ### B-234 — No more false blocks on common developer idioms
 - **Wave:** W2 · **Lane:** ANALYZER ·
-  **Milestone:** 0.9 (B-220 needs it: scoped code must write `global.X`) · **Depends on:** — ·
+  **Milestone:** 0.9-internal (B-220 needs it: scoped code must write `global.X`) · **Depends on:** — ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q1, "the false blocks are fixed"); I2-DEV-02, I1-DEV-03, I1-DEV-12, I2-DEV
   (8 of 56 legitimate reads blocked, 5 at X), I2-SCR (OD-22 review)
@@ -2081,7 +2099,7 @@ R-xx resolutions.
 
 ### B-235 — The field check runs without knowledge and is mandatory for filtered writes
 - **Wave:** W2 · **Lane:** WRAPPER ·
-  **Milestone:** 0.9 (run-path fix: with no knowledge, R-05's default, an approved typo'd bulk delete empties the table, I2-SCR-02) ·
+  **Milestone:** 0.9-internal (run-path fix: with no knowledge, R-05's default, an approved typo'd bulk delete empties the table, I2-SCR-02) ·
   **Depends on:** B-253, B-123 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q1: what B-253's outcome lists as not built); I2-SCR-01, I2-SCR-02,
@@ -2115,7 +2133,7 @@ R-xx resolutions.
   (`present`, OD-20's contradiction) belongs to the freshness items.
 
 ### B-236 — Identical converted values make a result suspect
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9 (OD-23 run path) ·
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal (OD-23 run path) ·
   **Depends on:** B-235, B-232, B-255 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-23 (Q8); I1-SCR-03, I2-SCR-08, I2-SCR, I2-QA and I2-AGT (OD-23 reviews)
@@ -2143,7 +2161,7 @@ R-xx resolutions.
   holds in Rhino (I2-SCR).
 
 ### B-237 — Enable scoped runs once B-219 has verified them
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9 (OD-27: scoped runs) ·
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview (OD-27: scoped runs) ·
   **Depends on:** B-220, B-219 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** yes (B-219's PDI session and its recordings)
 - **Sources:** OD-23 (Q5: "enabled after B-219 verifies them on at least one family"); OD-27 (Q24)
@@ -2165,7 +2183,7 @@ R-xx resolutions.
   B-220 | blocked-owner |`
 
 ### B-238 — The CLI creates `.ai4snow/` with its `.gitignore`; `--out` never overwrites or follows a link
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** — · **Effort:** S ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** — · **Effort:** S ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-19 P3 (two of its rules), OD-31, OD-37 (U10, U17); I1-SEC-07, I1-ENG-14,
   I1-GRC-12, the AGT review of OD-19 (item 5), ENG and SEC iteration-2 actions 3 and 8, SEC
@@ -2195,7 +2213,7 @@ R-xx resolutions.
   cannot create one).
 
 ### B-239 — History fingerprints as HMACs under derived keys; `history show`/`list` capped and untrusted; `AI4SNOW_HISTORY_RESULTS` removed
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-252 · **Effort:** M ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-252 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-19 P2 (the stable part; supersedes B-211's plain sha256), OD-15, OD-31 (C4: the
   keys); I2-SEC-04, the SEC, GRC and QA reviews of OD-19, I1-AGT-13, I1-SEC-03, I1-GRC-20
@@ -2236,7 +2254,7 @@ R-xx resolutions.
   a concurrent append), `history` CLI cases (cap, untrusted, tripwire), the static test, schemas.
 
 ### B-240 — Masking v2: token formats, credential sinks, code-aware masking, every column declared
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-250 · **Effort:** M ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-250 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-21 P8 (masking v2 before code on demand), P9, OD-17; I2-QA-02 (masker probe),
   I2-SEC-02, I2-SEC-08, I2-KNW-01, I2-DEV-06, the GRC review of OD-21 (b), I2-ENG-08, I1-SEC-08
@@ -2282,7 +2300,7 @@ R-xx resolutions.
   Personal-data literals in conditions on `confidential` (I2-KNW-13; KNW Q-K4, GRC Q4): undecided.
 
 ### B-241 — A data canary on every output and store, through a sink registry
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-250, B-251 · **Effort:** S ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-250, B-251 · **Effort:** S ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-21 P8 ("a canary check on every output"); the QA review of OD-21 (sink registry),
   I2-QA-03, the SEC review of OD-21 (code canary over `index.db`, raw rows, pages), I2-SEC-07,
@@ -2312,7 +2330,7 @@ R-xx resolutions.
 - **Tests to add:** the canary and its test of the test.
 
 ### B-242 — Spill files become masked objects in a per-instance content-addressed store
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-229, B-239, B-238, B-250 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-229, B-239, B-238, B-250 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-19 P3 (supersedes B-014's spill files); the GRC, SEC, ENG and AGT reviews of
   OD-19; I1-GRC-05, I1-AGT-08, I1-ENG-07
@@ -2356,7 +2374,7 @@ R-xx resolutions.
   lane and the owner.
 
 ### B-243 — `history purge` and `doctor` cover store objects and old spill files
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-242 · **Effort:** S ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-242 · **Effort:** S ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-19 P3 ("purge and `doctor` cover spill files"); I2-GRC-12, I2-QA-07, I2-OPS-13,
   I1-SEC-16, I1-GRC-15
@@ -2385,7 +2403,7 @@ R-xx resolutions.
   migration, `doctor` snapshot.
 
 ### B-244 — Re-mask stored data when the masking version changes
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-250, B-242 · **Effort:** S ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-250, B-242 · **Effort:** S ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-19 Q18 ("masked again when the masking version changes"), OD-21; I2-QA-04,
   I2-KNW-02, the GRC review of OD-21 (c), I2-ENG-08
@@ -2964,7 +2982,7 @@ R-xx resolutions.
 - **Tests to add:** a replay test per value.
 
 ### B-271 — Data class wiring: the class at `add`, lowering by a person, roles, the class everywhere (B-229b)
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-229, B-123 · **Effort:** M ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-229, B-123 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-31 (C6, C13, Q5); I2-GRC (action 6)
 - **Files:** the `add`, `instances`, `class` and `doctor` command modules (after B-123), the target
@@ -2999,7 +3017,7 @@ R-xx resolutions.
   an interruption.
 
 ### B-272 — PERF precision: selective aggregates, proven row counts, leading wildcards (PERF-PRECISION)
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9 · **Depends on:** B-253 · **Effort:** M ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Depends on:** B-253 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-30 (C2); I2-OPS-01, I2-OPS-02, I2-SCR (HOT-TABLE-SCAN blocks 17 of 30 ordinary
   counts and the guide's own example)
@@ -3025,7 +3043,7 @@ R-xx resolutions.
 - **Open points:** the 1 million threshold has medium confidence until the counts are verified.
 
 ### B-273 — PERF findings on protected are approvals that no `--force` or comment removes
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9 · **Depends on:** B-227, B-272 ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Depends on:** B-227, B-272 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-30 (C2); I2-OPS-02 (on a production clone, `--force` or a comment removes the only
   load guard)
@@ -3067,7 +3085,7 @@ R-xx resolutions.
 - **Tests to add:** rule and policy cases; the corpus measurement.
 
 ### B-275 — The dry run goes through the output budget; its exit follows the verdict (U4)
-- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** B-251 · **Effort:** S ·
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Depends on:** B-251 · **Effort:** S ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-30, OD-38 (the unfiled urgent fix U4); I2-SEC
 - **Files:** `src/cli.ts` (`run --dry-run`, `printRun`), tests, `test/canary.test.js`
@@ -3080,7 +3098,7 @@ R-xx resolutions.
 - **Tests to add:** CLI contract cases; canary cases.
 
 ### B-276 — Secrets never reach the journal or the trailer (rest of U5)
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9 · **Depends on:** B-250, B-252 · **Effort:** M ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-250, B-252 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-31 (C4), OD-38 (U5); L-04 (the trailer reaches the instance's execution history);
   I2-SEC, I2-GRC
@@ -3097,7 +3115,7 @@ R-xx resolutions.
 - **Tests to add:** journal and trailer cases with planted secrets.
 
 ### B-277 — Sign-in journal lines for `probe` and `doctor --online` (rest of U9)
-- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9 · **Depends on:** B-257 · **Effort:** S ·
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Depends on:** B-257 · **Effort:** S ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-30, OD-38 (U9); I2-OPS
 - **Files:** `src/cli.ts` (`probe`), `src/doctor.ts`, `src/history.ts`, tests
@@ -3109,7 +3127,7 @@ R-xx resolutions.
 - **Tests to add:** journal cases on the fake transport.
 
 ### B-278 — Aggregates without `setGroup(false)`: the guide, the fake runtime and a rule (U15)
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9 · **Depends on:** — · **Effort:** M ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Depends on:** — · **Effort:** M ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-34, OD-38 (U15; replaces the retracted L-02 watermark fix); RESULTS L-02 (a
   `MAX` without `setGroup(false)` groups implicitly); I2-SCR, I2-DEV, I2-QA, I2-PLAT
@@ -3380,7 +3398,7 @@ R-xx.
 - **Tests to add:** `test/analyzer/kb-mini/*`, fixtures.
 
 ### B-316 — No `kb` command reaches the instance; `discover` is the only way in
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9 · **Depends on:** — · **Effort:** S ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Depends on:** — · **Effort:** S ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-20 P5; R-09; I1-KNW-02; I2-QA-13; the SEC and ENG reviews of OD-20; I2-DEL-07,
   I2-KNW-17 (a stale `test.todo`)
@@ -3408,7 +3426,7 @@ R-xx.
   P5 moves it is the owner's call.
 
 ### B-317 — One definition per dataset
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9 · **Depends on:** B-316, B-123, B-250 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Depends on:** B-316, B-123, B-250 ·
   **Effort:** M · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-20 P7; I2-KNW-18; ENG iteration-2 §5 #5 and §7 #8; the QA review of OD-20;
   I1-ENG-02
@@ -3920,7 +3938,7 @@ R-xx.
   "B-409a") would change OD-14's "unblocked once the PDI exists": owner.
 
 ### B-410 — Agent guide v2: a small core SKILL plus `guide <topic>` (enabler)
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9 · **Depends on:** B-123 (the `guide` module) ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Depends on:** B-123 (the `guide` module) ·
   **Effort:** M · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Enabler:** no decision needed; no command changes behaviour (`guide` only gains topics). It
   lands before every OD item's SKILL delta.
@@ -3950,7 +3968,7 @@ R-xx.
 - **Tests to add:** `test/skill.test.js` (caps, topics, links); `test/pack-files.txt`.
 
 ### B-411 — `check` only before writes; its blocks count; `check` equals the dry run
-- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9 · **Depends on:** B-123, B-251 ·
+- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Depends on:** B-123, B-251 ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q4), superseding B-401's step that runs `check` before every `run`;
   I2-AGT-03, I2-DEV-07, I2-SEC (`check` records no attempts), I2-QA and I2-AGT (OD-22 reviews)
@@ -3978,7 +3996,7 @@ R-xx.
   (I2-AGT).
 
 ### B-412 — Long work as keyset batches: a guide template and PERF fix texts
-- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9 ·
+- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9-internal ·
   **Depends on:** B-233, B-410 (guide headroom) · **Effort:** S · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-23 (Q6: "the guide teaches long work as batches with a cursor"); I2-PLAT-10,
@@ -4076,7 +4094,7 @@ R-xx.
   recipe in place (SEC I2): panel.
 
 ### B-415 — Scripts go to a file in `.ai4snow/`, never through a pipe (U17)
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9 · **Depends on:** B-238 · **Effort:** S ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Depends on:** B-238 · **Effort:** S ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-37 (Q10, U17); E-01 (on the validation instance, an agent's piped script was
   refused by its own approval rules)
@@ -4099,7 +4117,7 @@ R-xx.
 ## W5 — Packaging and release
 
 ### B-501 — MIT licence now: LICENSE, `license` field, contribution terms (B-501a)
-- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9 ·
+- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9-internal ·
   **Depends on:** B-103 (the licence part of OD-03 is decided) · **Effort:** S ·
   **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (step 4 only after the owner's confirmation)
@@ -4134,7 +4152,7 @@ R-xx.
   markers (I2-GRC-11); OD-02 may change the copyright holder.
 
 ### B-502 — README: "Is this allowed?", independence statement, product section, comparison
-- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9 ·
+- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal ·
   **Depends on:** OD-01, B-210, B-108, B-401, B-410 · **Effort:** M · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Scope:** `34fbc39` rewrote the README intro, npm description, `--help` title and SKILL
@@ -4191,7 +4209,7 @@ R-xx.
 - **Tests to add:** none.
 
 ### B-504 — Identifier gate in `npm test`: hashed deny-list outside the repository, plain host patterns
-- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9 · **Depends on:** OD-04, B-256 · **Effort:** M ·
+- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Depends on:** OD-04, B-256 · **Effort:** M ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-04; OD-27 (Q21); PRD-03, SEC-R-21; I2-DEL §3.1; I2-GRC (OD-04 row), I2-GRC-09;
   I2-ENG (OD-04 row); I2-SEC, I2-QA (file names, case).
@@ -4400,7 +4418,7 @@ R-xx.
   panel.
 
 ### B-511 — The 0.9 preview cut
-- **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9 ·
+- **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9-preview ·
   **Depends on:** OD-02, B-501, B-219, B-118, B-119, B-120, B-504, every other item with milestone 0.9 ·
   **Effort:** S · **Review:** standard · **Stability:** volatile ·
   **Needs owner / live instance:** yes (OD-02 clearance, B-219 on the PDI, the go for the version and the hand-out)
@@ -4439,7 +4457,7 @@ R-xx.
     (SEC, AGT, QA, DEV, PRD).
 
 ### B-512 — Docs state what the instance keeps and claim nothing unbuilt (U13, U18)
-- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9 · **Depends on:** — · **Effort:** S ·
+- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Depends on:** — · **Effort:** S ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-29, OD-31, OD-38 (U13, U18); L-04 (every posted script, its trailer, reason and
   ticket, and its result stay in the instance's execution history)
@@ -4643,7 +4661,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** protocol tests.
 
 ### B-615 — The code store: versions by hash, masked, re-masked, purged (OD-19 Q18)
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal ·
   **Depends on:** B-230, B-240, B-244, B-243, B-229 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-21 P8 step 1 (outside builds, versions by hash); OD-19 Q18, Q16, P1; I2-KNW-02;
@@ -4676,7 +4694,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   `confidential` without the opt-in may keep an outline or API derived from a body.
 
 ### B-616 — `discover --code <name|scope>`: code on demand
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal ·
   **Depends on:** B-230, B-615, B-316, B-317, B-241, B-229, B-227, B-257, B-233 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (platform facts stay provisional until B-219)
@@ -4713,7 +4731,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   on `confidential` dev instances by default) are the panel's.
 
 ### B-617 — The API of every script include (acorn)
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9 · **Depends on:** B-616 · **Effort:** M ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Depends on:** B-616 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-21 P8 step 1 ("plus the API of every script include"); the DEV (#3, #4), QA
   (parse failures) and SCR reviews of OD-21; I2-SCR-16; I2-KNW-17 (the SI page text)
@@ -4740,7 +4758,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   not decided.
 
 ### B-618 — `kb code`: outline first, capped in bytes
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9 · **Depends on:** B-616 · **Effort:** M ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Depends on:** B-616 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-21 P8 step 1; the AGT (1–3) and ENG reviews of OD-21; AGT iteration-2 §5 #1;
   I2-KNW-17; I2-AGT-06

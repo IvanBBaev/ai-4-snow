@@ -17,7 +17,7 @@ value means none.
 | `status` | `todo`, `blocked-owner`, `parked (<reason>)`, `done <sha>` (the short sha of the `<ID>: …` implementation commit), `decided <date>` (decisions only) |
 | `wave` | `W0`…`W8`, `I2`, `OD`, `FIX`, `CHORE` |
 | `lane` | `PLAN`, `INFRA`, `CORE`, `DATA`, `KNOWLEDGE`, `ANALYZER`, `WRAPPER`, `AGENT`, `DOCS`, `PDI`; WIP limits in [lanes.json](lanes.json) |
-| `milestone` | `0.9`, `1.0`, `1.x` (OD-27); merged items count as `0.9` |
+| `milestone` | `0.9-internal` (no input from the owner), `0.9-preview` (the testers' preview), `1.0`, `1.x` (OD-27, OD-39); merged items count as `0.9-internal` |
 | `priority` | `1` (first) to `3` |
 | `depends` | IDs that must be `done` (a decision: `decided`); `milestone:<m>` means every item of that milestone |
 | `protection` | the protective counterparts of an item that keeps, stores or shows more data, or grants more permission; they are in `depends` too, and the table says `waits for protection` until they are done |

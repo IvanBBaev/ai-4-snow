@@ -38,7 +38,8 @@ export const FIELDS = [
 ];
 const LIST_FIELDS = new Set(["depends", "protection", "decisions", "touches"]);
 export const LANES = ["PLAN", "INFRA", "CORE", "DATA", "KNOWLEDGE", "ANALYZER", "WRAPPER", "AGENT", "DOCS", "PDI"];
-export const MILESTONES = ["0.9", "1.0", "1.x"];
+// OD-39: 0.9 ships in two stages; 0.9-internal needs no input from the owner.
+export const MILESTONES = ["0.9-internal", "0.9-preview", "1.0", "1.x"];
 export const REVIEWS = ["security", "contract", "global", "standard"];
 export const STABILITIES = ["stable", "volatile"];
 export const WAVES = ["OD", "W0", "W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8", "I2", "FIX", "CHORE"];
@@ -375,9 +376,9 @@ export function markDone(root, id, { remote = "origin" } = {}) {
 
 /** Planning fields of the open items that predate the per-item headers (B-118 migration). */
 const LEGACY = {
-  "B-114": ["PDI", "0.9", "standard"],
+  "B-114": ["PDI", "0.9-preview", "standard"],
   "B-115": ["PDI", "1.0", "standard"],
-  "B-219": ["PDI", "0.9", "standard"],
+  "B-219": ["PDI", "0.9-preview", "standard"],
   "B-221": ["PDI", "1.0", "security"],
   "B-222": ["CORE", "1.0", "security"],
   "B-224": ["CORE", "1.0", "security"],
@@ -397,10 +398,10 @@ const LEGACY = {
   "B-705": ["ANALYZER", "1.x", "standard"],
   "B-706": ["ANALYZER", "1.x", "standard"],
   "B-801": ["CORE", "1.x", "security"],
-  "B-250": ["DATA", "0.9", "security"],
-  "B-251": ["CORE", "0.9", "security"],
-  "B-252": ["DATA", "0.9", "security"],
-  "B-253": ["ANALYZER", "0.9", "contract"],
+  "B-250": ["DATA", "0.9-internal", "security"],
+  "B-251": ["CORE", "0.9-internal", "security"],
+  "B-252": ["DATA", "0.9-internal", "security"],
+  "B-253": ["ANALYZER", "0.9-internal", "contract"],
 };
 
 /** Protective counterparts of the items that keep, store or show more data or grant more permission. */
@@ -468,7 +469,7 @@ export function migrate(root, { force = false } = {}) {
       status,
       wave: row.wave,
       lane: open ? (spec.lane ?? legacy[0] ?? "") : NONE,
-      milestone: decision ? NONE : closed ? "0.9" : (spec.milestone ?? legacy[1] ?? ""),
+      milestone: decision ? NONE : closed ? "0.9-internal" : (spec.milestone ?? legacy[1] ?? ""),
       priority: open ? (PRIORITY_ONE.has(row.id) ? "1" : "2") : NONE,
       depends: splitList(row.depends),
       protection: PROTECTION[row.id] ?? [],
@@ -484,7 +485,7 @@ export function migrate(root, { force = false } = {}) {
     });
   }
   const preview = items.get("B-511");
-  if (preview && !preview.depends.includes("milestone:0.9")) preview.depends.push("milestone:0.9");
+  if (preview && !preview.depends.includes("milestone:0.9-internal")) preview.depends.push("milestone:0.9-internal");
   for (const item of items.values()) writeItem(root, item);
   const start = roadmap.indexOf("| ID | Item | Wave | Depends on | Status | Spec |");
   const lines = roadmap.slice(start).split("\n");

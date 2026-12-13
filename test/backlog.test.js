@@ -35,7 +35,7 @@ function item(id, fields = {}) {
     status: "todo",
     wave: id.startsWith("OD-") ? "OD" : "W1",
     lane: "CORE",
-    milestone: "0.9",
+    milestone: "0.9-internal",
     priority: "2",
     depends: [],
     protection: [],
@@ -122,6 +122,7 @@ test("validation names unknown dependencies, cycles, bad fields, loose protectio
       item("B-005", { status: "decided 2026-12-12" }),
       item("OD-01", { status: "done abc1234" }),
       item("B-006", { status: "half done" }),
+      item("B-007", { milestone: "0.9" }),
     ),
     { anchors: new Set(["BACKLOG.md#b-001--item"]) },
   ).join("\n");
@@ -138,6 +139,7 @@ test("validation names unknown dependencies, cycles, bad fields, loose protectio
     /B-005: only a decision is decided/,
     /OD-01: a decision is decided <date> or blocked-owner/,
     /B-006: status "half done"/,
+    /B-007: milestone "0.9" is not one of 0.9-internal, 0.9-preview, 1.0, 1.x/,
     /B-002: spec BACKLOG.md#b-002--item names no heading/,
   ]) {
     assert.match(errors, expected);
@@ -147,7 +149,7 @@ test("validation names unknown dependencies, cycles, bad fields, loose protectio
 test("ready honours dependencies, claims, WIP limits, the global rule and the order", () => {
   const items = backlog(
     item("OD-01", { status: "decided 2026-12-12" }),
-    item("B-001", { status: "done abc1234", milestone: "0.9" }),
+    item("B-001", { status: "done abc1234", milestone: "0.9-internal" }),
     item("B-010", { lane: "DATA", milestone: "1.0", depends: ["B-001", "OD-01"] }),
     item("B-011", { lane: "CORE", priority: "1" }),
     item("B-012", { lane: "CORE", stability: "volatile" }),
@@ -156,16 +158,17 @@ test("ready honours dependencies, claims, WIP limits, the global rule and the or
     item("B-015", { lane: "KNOWLEDGE", milestone: "1.x" }),
     item("B-016", { lane: "DOCS", milestone: "1.0", status: "blocked-owner" }),
     item("B-017", { lane: "WRAPPER", depends: ["B-011"], protection: ["B-011"] }),
-    item("B-018", { lane: "INFRA", depends: ["milestone:0.9"] }),
+    item("B-018", { lane: "INFRA", depends: ["milestone:0.9-internal"] }),
+    item("B-019", { lane: "PDI", milestone: "0.9-preview" }),
   );
-  assert.deepEqual(ids(readyItems(items)), ["B-011", "B-014", "B-012", "B-010", "B-015"]);
+  assert.deepEqual(ids(readyItems(items)), ["B-011", "B-014", "B-012", "B-019", "B-010", "B-015"]);
   assert.deepEqual(ids(readyItems(items, { lane: "CORE" })), ["B-011", "B-012"]);
 
   // A claim takes the item and fills its lane (WIP 1), and a global item waits for an empty fleet.
-  assert.deepEqual(ids(readyItems(items, { claims: new Set(["B-011"]) })), ["B-010", "B-015"]);
+  assert.deepEqual(ids(readyItems(items, { claims: new Set(["B-011"]) })), ["B-019", "B-010", "B-015"]);
   assert.deepEqual(ids(readyItems(items, { claims: new Set(["B-014"]) })), []);
-  assert.deepEqual(ids(readyItems(items, { claims: new Set(["B-011"]), lanes: { lanes: { CORE: 2 }, total: 2 } })), ["B-012", "B-010", "B-015"]);
-  assert.deepEqual(ids(readyItems(items, { claims: new Set(["B-015"]), lanes: { milestones: { "1.x": 1 } } })), ["B-011", "B-012", "B-010"]);
+  assert.deepEqual(ids(readyItems(items, { claims: new Set(["B-011"]), lanes: { lanes: { CORE: 2 }, total: 2 } })), ["B-012", "B-019", "B-010", "B-015"]);
+  assert.deepEqual(ids(readyItems(items, { claims: new Set(["B-015"]), lanes: { milestones: { "1.x": 1 } } })), ["B-011", "B-012", "B-019", "B-010"]);
 
   // The protected widening item (B-017) and the milestone-gated item (B-018) open up when their
   // counterparts are done; the table flags the waiting protection.

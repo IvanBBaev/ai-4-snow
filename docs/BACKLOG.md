@@ -13515,6 +13515,30 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   nothing of it; a script in `.ai4snow/` still runs.
 - **Tests to add:** one guard case per folder.
 
+### FIX-030 — The validation instance's name leaves the tree: 42 mentions in 15 files and one file name
+- **Wave:** FIX · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the analysis session's iteration-4 findings (2026-12-13: OPS, the name on `main`;
+  ENG, the repository is public); OD-04, OD-28 (the identifier classes), OD-39 (C17: identifiers
+  before publication)
+- **Files:** `docs/DESIGN-CORE-IMPROVEMENTS.md`, `docs/DESIGN-INSTANCE-ANALYSIS.md`,
+  `docs/DESIGN-REVIEW.md`, `docs/ROADMAP.md` (its hand-written part), `docs/analysis/01`…`06`,
+  `docs/reviews/01`, `02`, `04`, `05`, `07`, and `docs/analysis/07-validation-*.md` (renamed)
+- **Context to read:** OD-04 and OD-39 in DECISIONS.md; B-504's outcome (the gate needs the owner's
+  list to know the name); B-509 and B-514 (the scrub with the owner's list), which this item does not replace.
+- **What to do:**
+  1. Replace every mention of the validation instance's name (the word in the file name of
+     `docs/analysis/07-validation-*.md`) with "the validation instance", in every tracked file;
+     never write the name into a spec, a commit message or a test.
+  2. Rename that file to `docs/analysis/07-validation-instance.md` and fix every link to it.
+  3. The owner adds the name to the hashed deny-list (B-504's `hash`, kept outside the
+     repository, and the CI secret), so the gate refuses it from then on.
+  4. The history keeps the name: B-505's fresh history, from a scrubbed tree, stays required
+     before any publication; nothing is rewritten here.
+- **Acceptance criteria:** a case-insensitive search for the name over the tree finds nothing; the
+  renamed file's links resolve; with the owner's list the identifier gate passes on the tree.
+- **Tests to add:** none (the gate's own tests cover the list).
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

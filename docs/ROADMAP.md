@@ -567,6 +567,7 @@ How the table works:
 | FIX-023 | `doctor --offline` never writes, and `-i` is validated | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-023--doctor---offline-never-writes-and--i-is-validated) |
 | FIX-024 | `doctor` refuses links below the working folder and home instead of walking them | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-024--doctor-refuses-links-below-the-working-folder-and-home-instead-of-walking-them) |
 | FIX-025 | The local-file guard refuses the usual credential stores, not only `~/.ssh` and `~/.aws` | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-025--the-local-file-guard-refuses-the-usual-credential-stores-not-only-ssh-and-aws) |
+| FIX-030 | The validation instance's name leaves the tree: 42 mentions in 15 files and one file name | FIX | DOCS | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-030--the-validation-instances-name-leaves-the-tree-42-mentions-in-15-files-and-one-file-name) |
 <!-- backlog:table:end -->
 
 ---

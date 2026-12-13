@@ -1114,10 +1114,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   4. A record without the template's fields fails the lint on `main`.
 - **Tests to add:** `test/review-gate.test.js` on temporary git repositories; a repo-hygiene case
   (`review` is among `gate`'s `needs`).
-- **Open points:** OD-38 puts the record "in the item's status file before the last CI run" and
-  names the CI check on `docs/review-records/<ID>.md`; this spec keeps the record file and
-  commits it before the last run. The lead confirms the reading.
-
+- **Lead's reading (was an open point):** the record stays `docs/review-records/<ID>.md`, as the
+  sessions practise it, committed before the last CI run; OD-38's "status file" names where it
+  belongs, and the status file links it.
 ### B-121 — Weekly mutation run over the review paths, with a register of survivors
 - **Wave:** W1 · **Lane:** INFRA · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-120, B-256 · **Effort:** M · **Review:** standard · **Stability:** stable ·
@@ -1431,9 +1430,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. A relaxing record without a sign-off fails, with one passes; a record without the answer
      fails.
 - **Tests to add:** cases in `test/review-gate.test.js`.
-- **Open points:** "a failed sample stops the class" is read as the record's review class; the
-  lead confirms.
-
+- **Lead's reading (was an open point):** "a failed sample stops the class" means the record's
+  review class (security, contract, global, standard).
 ### B-132 — A footprint row for every posted script; a changed golden script without its row fails CI
 - **Wave:** W1 · **Lane:** WRAPPER (the one owner of the prelude and golden chain, OD-38) ·
   **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** OD-38 · **Effort:** S ·
@@ -1612,9 +1610,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      `scriptHash`; `large-result` passes in the dry-run tier; the identifier gate passes on the
      register and fails on a planted host.
 - **Tests to add:** `test/platform-facts.test.js`, `test/fake-glide-conformance.test.js`.
-- **Open points:** OD-28's guard shim stays with the charter outside the repository; whether a
-  copy is committed is the lead's call.
-
+- **Lead's decision (was an open point):** no copy of OD-28's guard shim is committed; it stays
+  with the charter outside the repository and only the analysis session runs it.
 ### B-138 — Parser, markers and the PDI smoke: sign-in, recorded pages, the write path
 - **Wave:** W1 · **Lane:** PDI · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** OD-06, B-114, B-137, B-232 · **Effort:** M · **Review:** contract ·
@@ -2102,9 +2099,8 @@ R-xx resolutions.
      `observed` unless its control probe told the hypotheses apart.
   2. Each observed fact has a conformance test or a `todo` naming it; the identifier gate passes.
 - **Tests to add:** conformance cases per observed fact.
-- **Open points:** OD-28 labels a–c by area and d as PDI-only; the brief maps a to this batch, so
-  it covers the read side of a–c for one family and B-138–e are the PDI's. The lead may relabel.
-
+- **Lead's decision (was an open point):** the labels stay: B-219 is the validation instance's
+  read-only batch (the read side of OD-28's a–c, one family); B-138…B-141 are the PDI's.
 ### B-220 — Scoped execution: the offline build on `gs.info` (B-220a)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-210, B-217, B-613 (done), B-229, B-234, B-235, B-232, B-123, B-279, B-268 ·
@@ -3964,7 +3960,7 @@ R-xx resolutions.
 
 ### B-288 — `failure: "io"` for every command; a corrupt `index.db` falls back to the TSV path
 - **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-124, B-123, B-227 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Depends on:** B-124, B-123, B-227, B-630 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-32 (C12-4), OD-30 (C1: the protected write-ahead, built in B-227); I2-ENG-09 (a
   corrupt `index.db` exits 70), I2-QA (fault injection through an fs seam)
@@ -3989,8 +3985,8 @@ R-xx resolutions.
      part-way through `agent install` exits 2 `io` and lists the targets already written.
   2. A truncated `index.db` gives the TSV answer, byte-identical, with a warning and a `doctor` line.
 - **Tests to add:** fault-injection CLI cases through the fs seam, the `index.db` fallback, schemas.
-- **Open points:** part 3 touches a KNOWLEDGE file; the lead may move it next to B-630.
-
+- **Lead's decision (was an open point):** part 3 stays here and relies on B-630's parity of the
+  TSV and SQLite paths; this item depends on B-630.
 ### B-289 — Two run slots per instance, one on protected; `discover` takes all; `busy` after 8 s
 - **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 ·
   **Depends on:** B-123, B-124 · **Effort:** M · **Review:** contract · **Stability:** stable ·
@@ -5639,7 +5635,7 @@ R-xx.
 
 ### B-410 — SKILL-V2: a router skill, topics on demand, change notes afterwards
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** B-123, B-417, B-227, B-251, B-278, B-415, B-512 · **Effort:** M ·
+  **Depends on:** B-123, B-227, B-251, B-278, B-415, B-512 · **Effort:** M ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-37 (Q10, U17), OD-29 (Q11 routing), OD-38 (Q9 window, C16 byte budget), OD-17
   (rule 5); I2-DEL-02, I2-AGT-03, I2-AGT-07, I2-PRD-07, I1-AGT-21; E-01, E-02
@@ -5863,7 +5859,7 @@ R-xx.
      skill files the agent read (tool events naming `SKILL.md` or a topic file, the `skill` tool)
      and of the stdout of every `guide`, `guide <topic>`, `help` and `--help` call (`stdoutBytes`).
   2. The observation: every task once per gating agent (Copilot CLI, Claude Code) with today's
-     drivers and SKILL, before B-410 merges. Commit `eval/baselines/guidance-before.json`: per task
+     drivers and the SKILL as it was before B-410 (the last commit before it, if this runs later). Commit `eval/baselines/guidance-before.json`: per task
      and agent the guidance bytes and tokens, input and output tokens as reported, turns, the CLI,
      harness and model versions and the date; no transcripts, hosts or instance data.
   3. `eval/README.md` names the metric and calls the file an observation, not a gate.
@@ -5873,9 +5869,8 @@ R-xx.
   2. The file covers every task × both gating agents, or names the runs that failed to start.
   3. B-409 reports the same metric after the router, per task, next to these numbers.
 - **Tests to add:** the metric case in `test/eval/harness.test.js`.
-- **Open points:** if real-agent runs are impossible before the hot-file window opens, whether
-  B-410 waits for this item (lead).
-
+- **Lead's decision (was an open point):** B-410 does not wait for this item: if it runs later,
+  the "before" observation uses the last SKILL before B-410 (by commit), as recorded in the file.
 ### B-418 — Eval drivers run with the published recipe; approvals per task; the cost unit
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
   **Depends on:** B-251, B-415 · **Effort:** M · **Review:** standard · **Stability:** stable ·
@@ -7574,9 +7569,8 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Acceptance criteria:** the corpus test reports each relation's precision; relations below the
   gate stay hidden; metadata rows are unchanged.
 - **Tests to add:** the corpus test, index rows, view cases.
-- **Open points:** "a 0.9 gate" is read here as precision of at least 0.9 per relation; the lead
-  confirms.
-
+- **Lead's reading (was an open point):** OD-36's "a 0.9 gate" is a precision of at least 0.9
+  per relation.
 ### B-630 — Every page and view rendered with and without SQLite, compared byte for byte
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** — (B-602 merged) · **Effort:** M · **Review:** standard · **Stability:** stable ·

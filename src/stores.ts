@@ -1,0 +1,464 @@
+// The store registry (OD-31 C6 and Q5; B-229): every local store of instance data, the paths it
+// owns and the sweep that removes one instance's part of it. Raising the class (B-271) and
+// `forget` work from this list. test/policy.test.js runs a fixture flow and checks that every file
+// the CLI wrote into the data and config folders belongs to a store here, so a new store adds its
+// entry (and a step of that flow) in the same commit. A leaf module: node:fs and node:path only;
+// the file names repeat the owning modules' constants, and the test compares them.
+//
+// A sweep never follows a link and never touches another instance's part. It first removes what
+// makes a build readable (current.txt, each build's meta.json, the flat layout's meta.json, the
+// resume checkpoint), then the rest, so an interruption never leaves a half-deleted build that
+// reads as whole; run it again to finish. What it cannot cover (a link, a folder it cannot read,
+// a file no store owns in the instance's folders) is listed in the receipt's `skipped`, and the
+// receipt is `complete` only without any. Lock files are never swept: the caller holds the
+// instance's lock (B-271, FORGET) and releases it. Not covered: a file named with `--out` (the
+// user's own file) and the old single-folder layout (`migrate` moves it into these folders).
+
+import { lstatSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import path from "node:path";
+
+export const STORE_IDS = [
+  "journal",
+  "spill",
+  "pages",
+  "raw",
+  "index-db",
+  "builds",
+  "live",
+  "capabilities",
+  "attempts",
+  "auth-backoff",
+  "history-key",
+  "profile",
+  "locks",
+] as const;
+export type StoreId = (typeof STORE_IDS)[number];
+
+/** The folder a store's files are in: the data folder, the config folder, or a working folder (`.ai4snow/`). */
+export type Location = "data" | "config" | "working";
+
+export interface StoreDefinition {
+  id: StoreId;
+  /** What it holds, for a receipt. */
+  title: string;
+  locations: readonly Location[];
+  /** Raising the class sweeps it (OD-31: raising deletes every store), or keeps it, for `keeps`. */
+  raise: Rule;
+  /** `forget` sweeps it, or keeps it, for `keeps` (the profile: unless forget is given `--profile`). */
+  forget: Rule;
+}
+
+export type Rule = { sweep: true } | { sweep: false; keeps: string };
+
+const SWEEP: Rule = { sweep: true };
+
+const GUARD: Rule = { sweep: false, keeps: "a guard that holds no instance data: clearing it would weaken it" };
+
+export const STORES: readonly StoreDefinition[] = Object.freeze([
+  {
+    id: "journal",
+    title: "the journal (history/<instance>.jsonl)",
+    locations: ["data"],
+    raise: {
+      sweep: false,
+      keeps: "every line stays (OD-15); since B-252 no line keeps a result value, and kept values are a store of their own (B-242, B-246)",
+    },
+    forget: SWEEP,
+  },
+  { id: "spill", title: "spill files (out/, and .ai4snow/out in a working folder)", locations: ["data", "working"], raise: SWEEP, forget: SWEEP },
+  { id: "pages", title: "the page cache of every build (pages/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  { id: "raw", title: "the rows of every build as discover read them (raw/)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  { id: "index-db", title: "the SQLite index of every build (index.db)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  {
+    id: "builds",
+    title: "knowledge builds (the current one and the one before it), discover's staging and the staleness notice",
+    locations: ["data"],
+    raise: SWEEP,
+    forget: SWEEP,
+  },
+  { id: "live", title: "the last identity a run reported (live.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  { id: "capabilities", title: "the probed ES level (capabilities.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
+  { id: "attempts", title: "the attempt guard's entries (state/attempts.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
+  { id: "auth-backoff", title: "a failed sign-in (state/<instance>/auth-fail.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
+  {
+    id: "history-key",
+    title: "the install's history key (history.key; no instance has a part of it until B-239's salt)",
+    locations: ["config"],
+    raise: { sweep: false, keeps: "a key protects the fingerprints and holds no data" },
+    forget: SWEEP,
+  },
+  {
+    id: "profile",
+    title: "the profile (instances/<instance>.env, and default when it names the profile)",
+    locations: ["config"],
+    raise: { sweep: false, keeps: "the profile is configuration" },
+    forget: { sweep: false, keeps: "the profile stays unless forget is given --profile" },
+  },
+  {
+    id: "locks",
+    title: "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock)",
+    locations: ["data"],
+    raise: { sweep: false, keeps: "a lock holds a process id and a time; its holder releases it" },
+    forget: { sweep: false, keeps: "a lock holds a process id and a time; its holder releases it" },
+  },
+]);
+
+/** Who owns a path: a store (an instance's part, or the install's when `instance` is absent), or a folder that only holds stores. */
+export type Ownership = { store: StoreId; instance?: string } | { container: true; instance?: string };
+
+const TEMP = /\.tmp-\d+$/;
+const BUILD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
+const FLAT_FILE = /^(meta\.json|INDEX\.md|[a-z_]+\.tsv)$/;
+const SPILL_FILE = /^(.+)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-\d+)?\.json$/;
+const INDEX_DB = /^index\.db(?:-journal|-wal|-shm)?$/;
+const INSTANCE_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+
+const own = (store: StoreId, instance?: string): Ownership => (instance === undefined ? { store } : { store, instance });
+const folder = (instance?: string): Ownership => (instance === undefined ? { container: true } : { container: true, instance });
+/** `name`, or `name` with a writer's temporary suffix. */
+const named = (entry: string, name: string): boolean => entry === name || (entry.startsWith(`${name}.tmp-`) && TEMP.test(entry));
+
+function historyOwner([name, ...rest]: string[]): Ownership | undefined {
+  if (name === undefined) return folder();
+  if (rest.length) return undefined;
+  if (name === ".legacy-scrubbed") return own("journal");
+  const match = /^([^.]+)\.jsonl(\.lock|\.tmp-\d+)?$/.exec(name);
+  if (!match?.[1]) return undefined;
+  return own(match[2] === ".lock" ? "locks" : "journal", match[1]);
+}
+
+function spillOwner([name, ...rest]: string[]): Ownership | undefined {
+  if (name === undefined) return folder();
+  const instance = rest.length ? undefined : SPILL_FILE.exec(name)?.[1];
+  return instance === undefined ? undefined : own("spill", instance);
+}
+
+function buildOwner(instance: string, [id, part, ...rest]: string[]): Ownership | undefined {
+  if (id === undefined) return folder(instance);
+  if (id.includes(".staging-")) return own("builds", instance);
+  if (!BUILD_ID.test(id)) return undefined;
+  if (part === "pages") return own("pages", instance);
+  if (part === "raw") return own("raw", instance);
+  if (part !== undefined && !rest.length && INDEX_DB.test(part)) return own("index-db", instance);
+  return own("builds", instance);
+}
+
+function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined {
+  if (name === undefined) return folder();
+  const staging = /^([^.]+)\.staging-\d+$/.exec(name)?.[1];
+  if (staging) return own("builds", staging);
+  if (name.includes(".")) return undefined;
+  if (entry === undefined) return folder(name);
+  if (entry === "builds") return buildOwner(name, rest);
+  if (entry === "staging") return own("builds", name);
+  if (rest.length) return undefined;
+  if (named(entry, "live.json")) return own("live", name);
+  if (named(entry, "capabilities.json")) return own("capabilities", name);
+  if (entry === "lock") return own("locks", name);
+  if (named(entry, "current.txt") || named(entry, "STALE.md") || FLAT_FILE.test(entry)) return own("builds", name);
+  return undefined;
+}
+
+function stateOwner([name, file, ...rest]: string[]): Ownership | undefined {
+  if (name === undefined) return folder();
+  if (name === "attempts.json" || /^attempts\.json\.\d+\.tmp$/.test(name)) return file === undefined ? own("attempts") : undefined;
+  if (name.includes(".") || rest.length) return undefined;
+  if (file === undefined) return folder(name);
+  return file === "auth-fail.json" ? own("auth-backoff", name) : undefined;
+}
+
+/**
+ * The owner of a path below a location's root (`/`-separated; "" is the root itself), or
+ * undefined when no registered store owns it. In a working folder only `.ai4snow/` is ours.
+ */
+export function ownerOf(location: Location, relative: string): Ownership | undefined {
+  const parts = relative.split("/").filter((part) => part !== "");
+  const [top, ...rest] = parts;
+  if (location === "working") {
+    if (top === undefined) return folder();
+    if (top !== ".ai4snow") return undefined;
+    const [out, file, ...more] = rest;
+    if (out === undefined) return folder();
+    if (out !== "out" || more.length) return undefined;
+    return file === undefined ? folder() : spillOwner([file]);
+  }
+  if (location === "config") {
+    if (top === undefined || (top === "instances" && !rest.length)) return folder();
+    if (top === "history.key" && !rest.length) return own("history-key");
+    if (top === "default" && !rest.length) return own("profile");
+    const profile = top === "instances" && rest.length === 1 ? /^(.+)\.env$/.exec(rest[0] ?? "")?.[1] : undefined;
+    return profile === undefined ? undefined : own("profile", profile);
+  }
+  switch (top) {
+    case undefined:
+      return folder();
+    case "history":
+      return historyOwner(rest);
+    case "out":
+      return spillOwner(rest);
+    case "knowledge":
+      return knowledgeOwner(rest);
+    case "state":
+      return stateOwner(rest);
+    default:
+      return undefined;
+  }
+}
+
+export interface SweepOptions {
+  dataDir: string;
+  configDir: string;
+  /** A working folder whose `.ai4snow/out` holds spill files the data folder could not take. */
+  cwd?: string;
+  /** `raise`: the stores raising the class sweeps (B-271); `forget`: every store but the locks. */
+  reason: "raise" | "forget";
+  /** `forget` only: the profile too (`forget --profile`). */
+  profile?: boolean;
+  /** Count only; nothing is deleted. */
+  dryRun?: boolean;
+  /** Called before each removal; a throw stops the sweep there (tests simulate an interruption). */
+  beforeRemove?: (file: string) => void;
+}
+
+export interface SweepCount {
+  store: StoreId;
+  /** Files and links removed. */
+  files: number;
+  bytes: number;
+  /** Entries removed from a shared file (the attempt guard). */
+  entries?: number;
+}
+
+/** A path the sweep could not cover, below its location's folder, and why. */
+export interface SweepSkip {
+  location: Location;
+  path: string;
+  why: string;
+}
+
+/**
+ * What a sweep removed, per store (zeros included), the stores it kept, with the reason, and what
+ * it could not cover. A caller (B-271's raise, FORGET) reports success only when `complete`:
+ * otherwise it shows `skipped` to the person, since data may remain behind those paths.
+ */
+export interface SweepReceipt {
+  instance: string;
+  reason: "raise" | "forget";
+  dryRun: boolean;
+  swept: SweepCount[];
+  kept: Array<{ store: StoreId; why: string }>;
+  skipped: SweepSkip[];
+  /** True when nothing was skipped. */
+  complete: boolean;
+}
+
+const RM = { force: true, maxRetries: 10, retryDelay: 100 } as const;
+
+const errorCode = (error: unknown): string => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "error";
+};
+
+/** The stores a sweep of `reason` removes, and the ones it keeps with the reason. */
+export function sweepPlan(reason: "raise" | "forget", profile = false): { sweeps: StoreId[]; kept: Array<{ store: StoreId; why: string }> } {
+  const sweeps: StoreId[] = [];
+  const kept: Array<{ store: StoreId; why: string }> = [];
+  for (const store of STORES) {
+    const rule = reason === "forget" && store.id === "profile" && profile ? SWEEP : store[reason];
+    if (rule.sweep) sweeps.push(store.id);
+    else kept.push({ store: store.id, why: rule.keeps });
+  }
+  return { sweeps, kept };
+}
+
+/** What makes a build readable (currentBuild, findBuild, `--resume`): removed before anything else. */
+function readabilityMarker(location: Location, relative: string): boolean {
+  const [top, , ...rest] = relative.split("/");
+  if (location !== "data" || top !== "knowledge") return false;
+  const [first, second, third] = rest;
+  if (rest.length === 1) return first === "current.txt" || first === "meta.json";
+  if (rest.length === 2) return first === "staging" && second === "checkpoint.json";
+  return rest.length === 3 && first === "builds" && BUILD_ID.test(second ?? "") && third === "meta.json";
+}
+
+interface Removal {
+  file: string;
+  store: StoreId;
+  link: boolean;
+  /** Removed in the first phase: a readability marker, or a link. */
+  first: boolean;
+}
+
+/**
+ * Removes one instance's part of the stores a raise of the class or `forget` sweeps, and returns
+ * the receipt. Run it under the instance's lock; after an interruption, run it again.
+ */
+export function sweepInstance(instance: string, options: SweepOptions): SweepReceipt {
+  if (!INSTANCE_NAME.test(instance)) throw new TypeError(`"${instance}" is not an instance name`);
+  const target = instance.toLowerCase();
+  const dryRun = Boolean(options.dryRun);
+  const { sweeps, kept } = sweepPlan(options.reason, Boolean(options.profile));
+  const counts = new Map<StoreId, SweepCount>(sweeps.map((store) => [store, { store, files: 0, bytes: 0 }]));
+  const skipped = new Map<string, SweepSkip>();
+  const skip = (location: Location, relative: string, why: string): void => {
+    const key = `${location}:${relative}`;
+    if (!skipped.has(key)) skipped.set(key, { location, path: relative, why });
+  };
+  const mine = (owner: Ownership | undefined): boolean => owner?.instance?.toLowerCase() === target;
+  const removals: Removal[] = [];
+  const folders: string[] = [];
+  const plan = (store: StoreId, file: string, size: number, link: boolean, first: boolean): void => {
+    const count = counts.get(store);
+    if (!count) return;
+    count.files++;
+    count.bytes += link ? 0 : size;
+    removals.push({ file, store, link, first });
+  };
+
+  /**
+   * Collects the instance's files below `relative`, without following links: only the shared
+   * folders and the instance's own paths are entered; `inside` is set below an instance's folder,
+   * where a path no store owns is reported instead of left behind silently.
+   */
+  const walk = (location: Location, root: string, relative: string, inside: boolean): void => {
+    const owner = ownerOf(location, relative);
+    const own = mine(owner);
+    if (!own && !(owner && "container" in owner && owner.instance === undefined)) {
+      if (!owner && inside) skip(location, relative, "no registered store owns it: not swept");
+      return;
+    }
+    const file = path.join(root, ...relative.split("/"));
+    let stat: Stats;
+    try {
+      stat = lstatSync(file);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") skip(location, relative, `cannot read it (${errorCode(error)}): not swept`);
+      return;
+    }
+    const store = owner && "store" in owner ? owner.store : undefined;
+    if (stat.isSymbolicLink()) {
+      // A link (or a Windows junction) is never followed: what it points to is not this sweep's.
+      if (store === undefined) skip(location, relative, "a link, never followed: nothing below it is swept");
+      else if (own && counts.has(store)) {
+        plan(store, file, stat.size, true, true);
+        skip(location, relative, "a link, never followed: the sweep removes the link only, not what it points to");
+      }
+      return;
+    }
+    if (stat.isDirectory()) {
+      if (own) folders.push(file);
+      let names: string[];
+      try {
+        names = readdirSync(file);
+      } catch (error) {
+        if (errorCode(error) !== "ENOENT") skip(location, relative, `cannot list it (${errorCode(error)}): nothing below it is swept`);
+        return;
+      }
+      for (const name of names) walk(location, root, `${relative}/${name}`, inside || own);
+      return;
+    }
+    if (own && store !== undefined) plan(store, file, stat.size, false, readabilityMarker(location, relative));
+  };
+
+  for (const top of ["history", "out", "knowledge", "state"]) walk("data", options.dataDir, top, false);
+  if (options.cwd) walk("working", options.cwd, ".ai4snow", false);
+  if (counts.has("profile")) {
+    walk("config", options.configDir, "instances", false);
+    const file = path.join(options.configDir, "default");
+    const stat = lstatOrSkip(file, "config", "default", skip);
+    if (stat?.isSymbolicLink()) skip("config", "default", "a link, never followed: not swept");
+    else if (stat?.isFile()) {
+      let named: string | undefined;
+      try {
+        named = readFileSync(file, "utf8").trim().toLowerCase();
+      } catch (error) {
+        skip("config", "default", `cannot read it (${errorCode(error)}): not swept`);
+      }
+      if (named === target) plan("profile", file, stat.size, false, false);
+    }
+  }
+
+  // Phase 1 makes every build unreadable (current.txt first); phase 2 removes the rest.
+  const ordered = [
+    ...removals.filter((removal) => removal.first && path.basename(removal.file) === "current.txt"),
+    ...removals.filter((removal) => removal.first && path.basename(removal.file) !== "current.txt"),
+    ...removals.filter((removal) => !removal.first),
+  ];
+  if (!dryRun) {
+    for (const { file, link } of ordered) {
+      options.beforeRemove?.(file);
+      if (link) unlinkSync(file);
+      else rmSync(file, RM);
+    }
+  }
+  const attempts = counts.get("attempts");
+  if (attempts) attempts.entries = sweepAttempts(options.dataDir, target, dryRun, skip);
+  if (!dryRun) {
+    // Deepest first; a folder that still holds anything (a lock, another store) stays.
+    for (const dir of folders.sort((a, b) => b.length - a.length)) {
+      try {
+        rmdirSync(dir);
+      } catch {
+        /* not empty */
+      }
+    }
+  }
+  const skips = [...skipped.values()];
+  return { instance, reason: options.reason, dryRun, swept: [...counts.values()], kept, skipped: skips, complete: skips.length === 0 };
+}
+
+/** lstat, or undefined: absent (ENOENT) quietly, any other failure recorded as skipped. */
+function lstatOrSkip(file: string, location: Location, relative: string, skip: (location: Location, relative: string, why: string) => void): Stats | undefined {
+  try {
+    return lstatSync(file);
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") skip(location, relative, `cannot read it (${errorCode(error)}): not swept`);
+    return undefined;
+  }
+}
+
+/**
+ * Drops the instance's entries from the attempt guard's shared file and returns how many went.
+ * Only a real `state/` folder and a real file are read and rewritten (never through a link); the
+ * rewrite goes through a new temporary file (`wx`).
+ */
+function sweepAttempts(dataDir: string, instance: string, dryRun: boolean, skip: (location: Location, relative: string, why: string) => void): number {
+  const folder = lstatOrSkip(path.join(dataDir, "state"), "data", "state", skip);
+  if (!folder) return 0;
+  if (!folder.isDirectory()) {
+    skip("data", "state", folder.isSymbolicLink() ? "a link, never followed: nothing below it is swept" : "not a folder: not swept");
+    return 0;
+  }
+  const file = path.join(dataDir, "state", "attempts.json");
+  const stat = lstatOrSkip(file, "data", "state/attempts.json", skip);
+  if (!stat) return 0;
+  if (!stat.isFile()) {
+    skip("data", "state/attempts.json", stat.isSymbolicLink() ? "a link, never followed: the attempt guard's entries are not swept" : "not a file: not swept");
+    return 0;
+  }
+  let state: unknown;
+  try {
+    state = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return 0; // unreadable or not JSON: the guard starts over anyway (attempts.ts)
+  }
+  if (!state || typeof state !== "object" || Array.isArray(state)) return 0;
+  const record = state as Record<string, unknown>;
+  const theirs = Object.keys(record).filter((key) => key.split("\n")[0]?.toLowerCase() === instance);
+  if (!theirs.length || dryRun) return theirs.length;
+  for (const key of theirs) delete record[key];
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    skip("data", `state/${path.basename(temp)}`, `cannot create it (${errorCode(error)}): the attempt guard's entries are not swept`);
+    return 0;
+  }
+  try {
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, RM);
+    throw error;
+  }
+  return theirs.length;
+}

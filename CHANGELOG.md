@@ -189,6 +189,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   platform groups the rows by that field and the script reads one group's value.
   `CORR-QUERY-ORDER` also warns about a `setGroup()` after `query()`. Eval task T27 asks for a
   newest date and grades the value (B-278).
+- The data class of a profile, `SN_DATA_CLASS`: `synthetic`, `internal` or `confidential`, by the
+  data on the instance. It is read fail-closed wherever the protection is (`run`, `probe`,
+  `discover`, `check`, `instances`, `doctor`): any other value is a configuration error naming the
+  file, and a profile without one counts as `confidential`, never lower. What each class allows
+  (one policy table with its refusals), the class `add` will propose (a strict PDI host pattern,
+  domain separation, the production property), the clone decision and a registry of every local
+  store that raising the class and `forget` will sweep are in place, but no command follows them
+  yet (B-229).
 
 ### Changed
 

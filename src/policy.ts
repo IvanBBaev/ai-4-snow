@@ -1,0 +1,343 @@
+// The data class and what it allows (OD-19 P1, OD-31 C6, C13 and Q4; B-229): pure decisions with
+// no I/O, so every later item reads one table instead of testing the class itself.
+//
+//   dataPolicy()    class × protected × environment role × authorisation record × live signals →
+//                   the cells later items read (access, discover, kept values, spill objects,
+//                   code, scoped runs, --all-domains) and, for a cell that is off, its refusal
+//   proposeClass()  the class `add` proposes from the signals (B-271)
+//   cloneDecision() whether a run's identity marks say the instance was cloned (B-312 markers)
+//
+// The profile key SN_DATA_CLASS is parsed in config.ts; the store registry is in stores.ts. Nothing
+// here is wired into a command yet: the CLI reads this table from B-271 on (B-230 for the record).
+// A cell that is on only says what the class, the protection and the record allow: it never lifts
+// another gate (R-03's scoped-run refusal until B-220, B-227's protected consent, the analyzer).
+
+import { EXIT } from "./errors.js";
+
+/** Lowest to highest: a higher class keeps and allows less. */
+export const DATA_CLASSES = ["synthetic", "internal", "confidential"] as const;
+export type DataClass = (typeof DATA_CLASSES)[number];
+
+/** The published definitions, by the data present, not by the environment's name (OD-31 C6). */
+export const CLASS_DEFINITIONS: Readonly<Record<DataClass, string>> = Object.freeze({
+  synthetic: "no real people and no customer data",
+  internal: "a non-production instance of one's own organisation without production records (or a clone with documented anonymisation)",
+  confidential: "production, its clones with real data, and every customer or third-party instance",
+});
+
+export function isDataClass(value: unknown): value is DataClass {
+  return typeof value === "string" && (DATA_CLASSES as readonly string[]).includes(value);
+}
+
+/** The roles `add --env` declares (OD-31 C13). */
+export const ENVIRONMENT_ROLES = ["dev", "test", "uat", "staging", "clone"] as const;
+/** A profile without a declared role (every profile before B-271) is `undeclared`. */
+export type EnvironmentRole = (typeof ENVIRONMENT_ROLES)[number] | "undeclared";
+
+/**
+ * The authorisation record of a `confidential` profile (B-230 defines it): `valid` is complete,
+ * not expired and not voided; `void` was voided by a suspected clone (OD-19 Q16).
+ */
+export const RECORD_STATES = ["missing", "valid", "expired", "void"] as const;
+export type RecordState = (typeof RECORD_STATES)[number];
+
+/** A live signal as last read from the instance. `unknown` raises nothing (the profile decides) and is never a proven `false`. */
+export type Signal = boolean | "unknown";
+
+export interface LiveSignals {
+  /** A suspected clone (cloneDecision) that a person has not confirmed again (B-271). */
+  clone?: boolean;
+  /** `glide.installation.production` (C13). */
+  production?: Signal;
+  /** Domain separation, by `glide.sys.domain.partitioning` (Q4). */
+  domainSeparated?: Signal;
+  /** `glide.email.smtp.active` (C13). */
+  smtpActive?: Signal;
+}
+
+/**
+ * Cells OD-31 and OD-36 enable later. They are in the table and switched off; only the item that
+ * enables one switches it on (no flag, profile key or environment variable does).
+ */
+export interface Gates {
+  /** Masked result values on `internal`: the masking gate (OD-19 P2; B-245, B-247). */
+  valuesOnInternal: boolean;
+  /** Masked code on `internal`: code masking passes its corpus (OD-36 C9). */
+  codeOnInternal: boolean;
+  /** Masked code on `confidential` with a valid record: the code-masking gate (OD-31 C6, OD-36). */
+  codeOnConfidential: boolean;
+  /** Scoped runs on `confidential` with a valid record: B-220's enabling item, B-220b (OD-31 C6). */
+  scopedRunsOnConfidential: boolean;
+}
+
+export const GATES: Readonly<Gates> = Object.freeze({
+  valuesOnInternal: false,
+  codeOnInternal: false,
+  codeOnConfidential: false,
+  scopedRunsOnConfidential: false,
+});
+
+export interface PolicyInput {
+  /** The profile's name, for the remedies the refusals name. */
+  profile: string;
+  /** The class the profile declares (SN_DATA_CLASS; `confidential` when missing). */
+  dataClass: DataClass;
+  protected: boolean;
+  role: EnvironmentRole;
+  record: RecordState;
+  /** The day an `expired` record ran out (YYYY-MM-DD), for the mandate refusal. */
+  recordExpired?: string;
+  signals?: LiveSignals;
+}
+
+/**
+ * Why a cell is off: `class` (the class turns it off), `mandate` (the class allows it only with a
+ * valid authorisation record) or `protected` (never on a protected instance). The same shape for
+ * all three: exit 3, and no confirmation in chat unlocks it.
+ */
+export type RefusalKind = "class" | "mandate" | "protected";
+
+export interface Refusal {
+  failure: RefusalKind;
+  exit: typeof EXIT.notSent;
+  needsUserConfirmation: false;
+  message: string;
+}
+
+export type Cell = { on: true } | { on: false; refusal: Refusal };
+
+/** The cells with an on/off answer, in a fixed order. */
+export const CELLS = ["network", "discover", "keptValues", "code", "scopedRuns", "allDomains"] as const;
+export type CellName = (typeof CELLS)[number];
+
+/** What raised the class in force above the declared one. */
+export type ClassFloor = "clone" | "production" | "domain-separation";
+
+/** Spill objects (OD-19 P3): how long they are kept, and whether the working folder may hold them. */
+export interface SpillRule {
+  /** null: until a person purges them (OD-15). */
+  maxAgeMs: number | null;
+  workingFolder: boolean;
+}
+
+export interface DataPolicy {
+  /** The class in force: the declared one, raised to `confidential` by a floor, never lowered. */
+  dataClass: DataClass;
+  declared: DataClass;
+  /** The floors that raised it (empty when the declared class is in force). */
+  raisedBy: ClassFloor[];
+  protected: boolean;
+  role: EnvironmentRole;
+  /** The record as it counts: only `confidential` needs one, and a suspected clone voids a valid one. */
+  record: RecordState | "not-needed";
+  /** Every command that reaches the instance (run, probe, discover, `doctor --online`). */
+  network: Cell;
+  /** `discover`, every mode. */
+  discover: Cell;
+  /** Result values kept in the journal, masked; when off, only types, size and HMAC (OD-19 P2). */
+  keptValues: Cell;
+  spill: SpillRule;
+  /** Code bodies fetched and kept, masked (`discover --code`); when off, at most hashes and pointers (OD-19 Q18). */
+  code: Cell;
+  /** Runs in a non-global scope (`run --scope`). */
+  scopedRuns: Cell;
+  /** `discover --all-domains --reason` (OD-31 Q4). */
+  allDomains: Cell;
+  /** For every command that reaches the instance. */
+  warnings: string[];
+  /** For a run that writes. */
+  writeWarnings: string[];
+}
+
+/** 24 hours: spill objects of a `confidential` instance (OD-19 P3). */
+export const CONFIDENTIAL_SPILL_MS = 24 * 60 * 60_000;
+
+const WHAT: Readonly<Record<CellName, string>> = {
+  network: "access to the instance",
+  discover: "discover",
+  keptValues: "keeping result values",
+  code: "code (discover --code)",
+  scopedRuns: "scoped runs (run --scope)",
+  allDomains: "discover --all-domains",
+};
+
+const FLOOR_TEXT: Readonly<Record<ClassFloor, string>> = {
+  clone: "a suspected clone",
+  production: "the instance says it is production",
+  "domain-separation": "the instance is domain-separated",
+};
+
+const ON: Cell = Object.freeze({ on: true });
+
+function refusal(failure: RefusalKind, message: string): Cell {
+  return { on: false, refusal: { failure, exit: EXIT.notSent, needsUserConfirmation: false, message } };
+}
+
+function assertInput(input: PolicyInput): void {
+  if (!isDataClass(input.dataClass)) throw new TypeError(`unknown data class "${String(input.dataClass)}"`);
+  if (input.role !== "undeclared" && !(ENVIRONMENT_ROLES as readonly string[]).includes(input.role))
+    throw new TypeError(`unknown role "${String(input.role)}"`);
+  if (!(RECORD_STATES as readonly string[]).includes(input.record)) throw new TypeError(`unknown record state "${String(input.record)}"`);
+}
+
+/**
+ * The policy of one profile. Precedence for a cell that reaches the instance: an expired record
+ * refuses every one (`mandate expired since <date>: ai-4-snow forget -i <name>`, OD-31 Q5), then
+ * the protected instance, then the class (a cell no record turns on, or one switched off by its
+ * gate), then a missing or void record (a cell a valid record would turn on).
+ */
+export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): DataPolicy {
+  assertInput(input);
+  const signals = input.signals ?? {};
+  const declared = input.dataClass;
+  const floors: ClassFloor[] = [];
+  if (signals.clone === true) floors.push("clone");
+  if (signals.production === true) floors.push("production");
+  if (signals.domainSeparated === true) floors.push("domain-separation");
+  const dataClass: DataClass = floors.length ? "confidential" : declared;
+  const raisedBy = dataClass === declared ? [] : floors;
+  const confidential = dataClass === "confidential";
+  const record: DataPolicy["record"] = !confidential ? "not-needed" : signals.clone === true && input.record === "valid" ? "void" : input.record;
+  const profile = input.profile;
+
+  const raised = raisedBy.length ? ` (raised from ${declared}: ${raisedBy.map((floor) => FLOOR_TEXT[floor]).join(", ")})` : "";
+  const byClass = (cell: CellName): Cell =>
+    refusal("class", `${WHAT[cell]} is off because the class is ${dataClass}${raised}; a person changes it with ai-4-snow class -i ${profile} --lower`);
+  const byProtection = (cell: CellName): Cell => refusal("protected", `${WHAT[cell]} is off because the instance is protected; no flag unlocks it`);
+  const byRecord = (cell: CellName): Cell =>
+    refusal(
+      "mandate",
+      `${WHAT[cell]} is off because the class is ${dataClass} and ${record === "void" ? "a suspected clone voided the authorisation record" : "the profile has no authorisation record"}; a person changes it with an authorisation record in the profile`,
+    );
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(input.recordExpired ?? "") ? ` since ${input.recordExpired}` : "";
+  const expired: Cell | undefined = record === "expired" ? refusal("mandate", `mandate expired${date}: ai-4-snow forget -i ${profile}`) : undefined;
+  const recordValid = record === "valid";
+
+  /** A cell that reaches the instance: the expired record first, then protection, then `decide`. */
+  const remote = (cell: CellName, protectedOff: boolean, decide: () => Cell): Cell =>
+    expired ?? (protectedOff && input.protected ? byProtection(cell) : decide());
+  /** On `confidential`: on with a valid record once `gate` is open, else the class or the record refuses. */
+  const withRecord = (cell: CellName, gate: boolean): Cell => (!gate ? byClass(cell) : recordValid ? ON : byRecord(cell));
+
+  const network = expired ?? ON;
+  const discover = remote("discover", false, () => (confidential && !recordValid ? byRecord("discover") : ON));
+  const keptValues = dataClass === "synthetic" ? ON : dataClass === "internal" && gates.valuesOnInternal ? ON : byClass("keptValues"); // values never on confidential (OD-31 C6)
+  const code = remote("code", true, () =>
+    dataClass === "synthetic" ? ON : dataClass === "internal" ? (gates.codeOnInternal ? ON : byClass("code")) : withRecord("code", gates.codeOnConfidential),
+  );
+  const scopedRuns = remote("scopedRuns", true, () => (confidential ? withRecord("scopedRuns", gates.scopedRunsOnConfidential) : ON));
+  const allDomains = remote("allDomains", true, () => (confidential ? withRecord("allDomains", true) : ON));
+
+  const warnings: string[] = raisedBy.map((floor) =>
+    floor === "clone"
+      ? `${profile}: a suspected clone makes the class confidential (declared ${declared}) until a person confirms the class and role again`
+      : `${profile}: ${FLOOR_TEXT[floor]}, so the class is confidential (declared ${declared})`,
+  );
+  if (confidential && (record === "missing" || record === "void")) {
+    warnings.push(
+      `${profile} is confidential and has no valid authorisation record (${record === "void" ? "voided by a suspected clone" : "none"}): discover and the opt-ins are refused`,
+    );
+  }
+  const writeWarnings: string[] = [];
+  if ((input.role === "clone" || signals.clone === true) && signals.smtpActive === true) {
+    writeWarnings.push(`outbound e-mail is on (glide.email.smtp.active) on a clone: a write may send e-mail to real people`);
+  }
+
+  return {
+    dataClass,
+    declared,
+    raisedBy,
+    protected: input.protected,
+    role: input.role,
+    record,
+    network,
+    discover,
+    keptValues,
+    spill: confidential ? { maxAgeMs: CONFIDENTIAL_SPILL_MS, workingFolder: false } : { maxAgeMs: null, workingFolder: true },
+    code,
+    scopedRuns,
+    allDomains,
+    warnings,
+    writeWarnings,
+  };
+}
+
+/** A personal developer instance (PDI): exactly `dev` and 4 to 6 digits under service-now.com. */
+const PDI_HOST = /^dev\d{4,6}\.service-now\.com$/;
+
+/** True for a PDI host as normalizeBaseUrl gives it (lower case). Look-alikes and other cases never match. */
+export function isPdiHost(host: string): boolean {
+  return PDI_HOST.test(host);
+}
+
+export type ProposalSignal = "production" | "domain-separation" | "pdi-host";
+
+export interface ClassProposal {
+  dataClass: DataClass;
+  /** The signal the proposal follows. */
+  signal: ProposalSignal;
+}
+
+/**
+ * The class `add` proposes (OD-31 C6): the production property or domain separation →
+ * `confidential` (they win over the host), a PDI host → `synthetic`, otherwise none. `unknown`
+ * signals propose nothing.
+ */
+export function proposeClass(input: { host: string; production?: Signal; domainSeparated?: Signal }): ClassProposal | undefined {
+  if (input.production === true) return { dataClass: "confidential", signal: "production" };
+  if (input.domainSeparated === true) return { dataClass: "confidential", signal: "domain-separation" };
+  if (isPdiHost(input.host)) return { dataClass: "synthetic", signal: "pdi-host" };
+  return undefined;
+}
+
+/** What a run's meta marker reports about the instance, or what a person last confirmed. */
+export interface IdentityMarks {
+  instanceName?: string | undefined;
+  instanceId?: string | undefined;
+  /** `glide.servlet.uri`, as the instance reported it. */
+  servletUri?: string | undefined;
+  production?: Signal | undefined;
+}
+
+export type CloneSignal = "instance-name" | "instance-id" | "servlet-uri" | "production-flag";
+
+export interface CloneDecision {
+  suspected: boolean;
+  signals: CloneSignal[];
+}
+
+const differs = (live: string | undefined, known: string | undefined): boolean =>
+  Boolean(live?.trim() && known?.trim() && live.trim().toLowerCase() !== known.trim().toLowerCase());
+
+const bareHost = (host: string): string => host.trim().toLowerCase().replace(/\.$/, "");
+
+/** The host of a servlet URI; an unparsable value is compared as written, so it never equals a host. */
+function servletKey(uri: string): string {
+  try {
+    const host = new URL(uri.trim()).hostname;
+    if (host) return bareHost(host);
+  } catch {
+    /* compared as written below */
+  }
+  return `unparsed:${uri.trim().toLowerCase()}`;
+}
+
+/**
+ * The clone decision (OD-19, OD-31 C13): `instance_name` or `instance_id` other than the
+ * confirmed ones (B-312's identity marks), or a `glide.servlet.uri` host other than the profile's
+ * and other than the one a person confirmed. A production flag after such an identity change is a
+ * signal of its own (a copied flag). A suspected clone makes the class in force `confidential`
+ * until a person confirms again (B-271); marks that are missing on either side say nothing.
+ */
+export function cloneDecision(input: { host: string; confirmed?: IdentityMarks; live?: IdentityMarks }): CloneDecision {
+  const live = input.live ?? {};
+  const confirmed = input.confirmed ?? {};
+  const signals: CloneSignal[] = [];
+  if (differs(live.instanceName, confirmed.instanceName)) signals.push("instance-name");
+  if (differs(live.instanceId, confirmed.instanceId)) signals.push("instance-id");
+  const servlet = live.servletUri?.trim() ? servletKey(live.servletUri) : undefined;
+  const confirmedServlet = confirmed.servletUri?.trim() ? servletKey(confirmed.servletUri) : undefined;
+  if (servlet !== undefined && servlet !== bareHost(input.host) && servlet !== confirmedServlet) signals.push("servlet-uri");
+  if (signals.some((signal) => signal === "instance-name" || signal === "instance-id") && live.production === true) signals.push("production-flag");
+  return { suspected: signals.length > 0, signals };
+}

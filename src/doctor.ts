@@ -27,6 +27,7 @@ import {
   listInstanceNames,
   loadInstance,
   normalizeBaseUrl,
+  parseDataClass,
   parseProtected,
   pathsFor,
   permissionWarnings,
@@ -446,6 +447,7 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
   try {
     values = readInstanceFile(file);
     isProtected = parseProtected(values.SN_PROTECTED, file);
+    parseDataClass(values.SN_DATA_CLASS, file);
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
     return { check: fail("profile", message(error), "the user fixes the instance file in their own editor", at) };

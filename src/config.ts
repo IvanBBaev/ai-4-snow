@@ -4,6 +4,8 @@
 // ServiceNow domains also needs SN_CUSTOM_DOMAIN=true (written by `add --custom-domain`).
 // SN_TICKET_WAIVER="<who, why>" lifts the ticket a protected instance needs (OD-11, B-227); only
 // a person writes it into the file: no flag, command or environment variable sets it.
+// SN_DATA_CLASS=synthetic|internal|confidential is the data class (OD-19, OD-31; src/policy.ts):
+// parsed fail-closed, `confidential` with a warning when missing.
 // The default instance name lives in ~/.config/ai-4-snow/default (one line),
 // or comes from AI4SNOW_INSTANCE. AI4SNOW_HOME relocates the whole folder.
 
@@ -15,6 +17,7 @@ import { ConfigError } from "./errors.js";
 import { isDeviceName } from "./knowledge/paths.js";
 import { resolvePaths, type Paths } from "./paths.js";
 import { sanitiseReason } from "./protocol.js";
+import { isDataClass, type DataClass } from "./policy.js";
 
 export { ConfigError };
 
@@ -28,6 +31,10 @@ export interface InstanceProfile {
   protected: boolean;
   /** SN_TICKET_WAIVER, one line: who waived the ticket a protected instance needs, and why. */
   ticketWaiver?: string;
+  /** SN_DATA_CLASS; `confidential` when the profile has none (OD-19, OD-31). */
+  dataClass: DataClass;
+  /** Set when SN_DATA_CLASS is missing: the class counts as `confidential` (B-271 shows it). */
+  dataClassWarning?: string;
   file: string;
 }
 
@@ -84,6 +91,31 @@ export function parseProtected(raw: string | undefined, file: string): boolean {
   if (value === "true") return true;
   if (value === "false") return false;
   throw new ConfigError(`${file}: SN_PROTECTED must be true or false, not "${raw}"`);
+}
+
+/**
+ * SN_DATA_CLASS, fail-closed like SN_PROTECTED: only synthetic, internal or confidential (any
+ * case, an inline "# comment" stripped); anything else, an empty value included, is a
+ * ConfigError naming the file. A missing key means `confidential`, never lower, with a warning
+ * for the caller to show (nothing here prints).
+ */
+export function parseDataClass(raw: string | undefined, file: string): { dataClass: DataClass; warning?: string } {
+  if (raw === undefined) {
+    return {
+      dataClass: "confidential",
+      warning: `profile "${path.basename(file, ".env")}" has no SN_DATA_CLASS: it counts as confidential until a person sets its class`,
+    };
+  }
+  const value = raw
+    .replace(/\s+#.*$/, "")
+    .replace(/^#.*$/, "")
+    .trim()
+    .toLowerCase();
+  if (isDataClass(value)) return { dataClass: value };
+  throw new ConfigError(
+    `${file}: SN_DATA_CLASS must be synthetic, internal or confidential, not "${raw}"`,
+    "the user fixes it in their own editor, by the data on the instance (README: Instances)",
+  );
 }
 
 /** Reads an instance file; a key defined twice is a ConfigError (no silent override). */
@@ -218,6 +250,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   }
   const values = readInstanceFile(file);
   const isProtected = parseProtected(values.SN_PROTECTED, file);
+  const { dataClass, warning } = parseDataClass(values.SN_DATA_CLASS, file);
   const missing = ["SN_INSTANCE", "SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   if (missing.length) throw new ConfigError(`${file} is missing ${missing.join(", ")}`);
   const ticketWaiver = ticketWaiverOf(values);
@@ -228,6 +261,8 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
     password: values.SN_PASSWORD ?? "",
     protected: isProtected,
     ...(ticketWaiver ? { ticketWaiver } : {}),
+    dataClass,
+    ...(warning ? { dataClassWarning: warning } : {}),
     file,
   };
 }
@@ -243,6 +278,7 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
     try {
       values = readInstanceFile(file);
       isProtected = parseProtected(values.SN_PROTECTED, file);
+      parseDataClass(values.SN_DATA_CLASS, file);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       values = parseEnvFile(readFileSync(file, "utf8"));
@@ -377,8 +413,8 @@ export function profileHost(name: string, env: Env = process.env): string {
   return new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) })).host;
 }
 
-/** The protection of a profile and its ticket waiver, read without needing its password (for `check`). */
-export function loadProfileFlags(name: string, env: Env = process.env): { protected: boolean; ticketWaiver?: string } {
+/** The protection, the ticket waiver and the data class of a profile, read without needing its password (for `check`). */
+export function loadProfileFlags(name: string, env: Env = process.env): { protected: boolean; ticketWaiver?: string; dataClass: DataClass } {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
   if (!existsSync(file)) {
@@ -388,5 +424,9 @@ export function loadProfileFlags(name: string, env: Env = process.env): { protec
   const values = readInstanceFile(file);
   const isProtected = parseProtected(values.SN_PROTECTED, file);
   const ticketWaiver = isProtected ? ticketWaiverOf(values) : undefined;
-  return { protected: isProtected, ...(ticketWaiver ? { ticketWaiver } : {}) };
+  return {
+    protected: isProtected,
+    ...(ticketWaiver ? { ticketWaiver } : {}),
+    dataClass: parseDataClass(values.SN_DATA_CLASS, file).dataClass,
+  };
 }

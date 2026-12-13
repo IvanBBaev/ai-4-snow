@@ -90,11 +90,13 @@ build/node-guard.js
 build/output.js
 build/page.js
 build/paths.js
+build/policy.js
 build/protocol.js
 build/redact.js
 build/runner.js
 build/script-input.js
 build/session.js
+build/stores.js
 build/untrusted.js
 build/version.js
 package.json

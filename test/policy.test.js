@@ -1,0 +1,663 @@
+// B-229: the data class as a pure policy, SN_DATA_CLASS parsing, the class proposal, the clone
+// decision and the store registry (OD-19 P1, OD-31 C6, C13, Q4, Q5).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  appendFileSync,
+  chmodSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { attemptsFile } from "../build/analyzer/attempts.js";
+import { ConfigError, describeInstances, loadInstance, loadProfileFlags, parseDataClass, pathsFor } from "../build/config.js";
+import { profileCheck } from "../build/doctor.js";
+import { HISTORY_KEY_FILE, historyFile } from "../build/history.js";
+import { CAPABILITIES_FILE } from "../build/knowledge/capabilities.js";
+import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
+import { INDEX_DB_FILE, sqliteStatus } from "../build/knowledge/index-db.js";
+import { MANIFEST_FILE, PAGES_DIR } from "../build/knowledge/pages/core.js";
+import { CHECKPOINT_FILE, STAGING_DIR } from "../build/knowledge/staging.js";
+import { BUILDS_DIR, CURRENT_FILE, currentBuild, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
+import { CELLS, cloneDecision, DATA_CLASSES, dataPolicy, ENVIRONMENT_ROLES, GATES, isPdiHost, proposeClass, RECORD_STATES } from "../build/policy.js";
+import { authFailFile } from "../build/session.js";
+import { ownerOf, STORE_IDS, STORES, sweepInstance } from "../build/stores.js";
+import { createRuntime, loadSeed, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
+import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { tempDir } from "./support/tmp.mjs";
+
+const PDI = "dev12345.service-now.com";
+
+// --- The policy table (AC 1) ---
+
+// The class in force × protected × the record as it counts → each cell: on, or the refusal's kind
+// (`expired`: the mandate refusal of an expired record). `*`: only `confidential` needs a record.
+const TABLE = `
+  class         protected record   network discover keptValues code      scopedRuns allDomains
+  synthetic     no        *        on      on       on         on        on         on
+  synthetic     yes       *        on      on       on         protected protected  protected
+  internal      no        *        on      on       class      class     on         on
+  internal      yes       *        on      on       class      protected protected  protected
+  confidential  no        valid    on      on       class      class     class      on
+  confidential  no        missing  on      mandate  class      class     class      mandate
+  confidential  no        void     on      mandate  class      class     class      mandate
+  confidential  no        expired  expired expired  class      expired   expired    expired
+  confidential  yes       valid    on      on       class      protected protected  protected
+  confidential  yes       missing  on      mandate  class      protected protected  protected
+  confidential  yes       void     on      mandate  class      protected protected  protected
+  confidential  yes       expired  expired expired  class      expired   expired    expired
+`;
+
+const [HEADER, ...ROWS] = TABLE.trim()
+  .split("\n")
+  .map((line) => line.trim().split(/\s+/));
+const EXPECTED = new Map(
+  ROWS.map(([cls, prot, record, ...cells]) => [`${cls} ${prot} ${record}`, Object.fromEntries(HEADER.slice(3).map((cell, i) => [cell, cells[i]]))]),
+);
+
+const WHAT = {
+  network: "access to the instance",
+  discover: "discover",
+  keptValues: "keeping result values",
+  code: "code (discover --code)",
+  scopedRuns: "scoped runs (run --scope)",
+  allDomains: "discover --all-domains",
+};
+
+function assertCell(cell, expected, inForce, label) {
+  if (expected === "on") return assert.deepEqual(cell, { on: true }, label);
+  assert.equal(cell.on, false, label);
+  assert.deepEqual(Object.keys(cell).sort(), ["on", "refusal"], label);
+  const { refusal } = cell;
+  assert.deepEqual(Object.keys(refusal).sort(), ["exit", "failure", "message", "needsUserConfirmation"], label);
+  assert.equal(refusal.exit, 3, label);
+  assert.equal(refusal.needsUserConfirmation, false, label);
+  assert.equal(refusal.failure, expected === "expired" ? "mandate" : expected, label);
+  assert.ok(!refusal.message.includes("--allow-protected"), label);
+  const what = WHAT[label.split(" ")[0]];
+  if (expected === "class") {
+    assert.match(
+      refusal.message,
+      new RegExp(
+        `^${escape(what)} is off because the class is ${inForce}( \\(raised from [a-z]+: [^)]+\\))?; a person changes it with ai-4-snow class -i dev --lower$`,
+      ),
+      label,
+    );
+  } else if (expected === "protected") {
+    assert.equal(refusal.message, `${what} is off because the instance is protected; no flag unlocks it`, label);
+  } else if (expected === "mandate") {
+    assert.match(
+      refusal.message,
+      new RegExp(
+        `^${escape(what)} is off because the class is confidential and .*authorisation record; a person changes it with an authorisation record in the profile$`,
+      ),
+      label,
+    );
+  } else assert.equal(refusal.message, "mandate expired since 2027-01-31: ai-4-snow forget -i dev", label);
+}
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+test("the policy table: every combination of class, protection, role, record and live signals has a defined behaviour, and every off cell its refusal", () => {
+  assert.equal(EXPECTED.size, 12);
+  const signals = [true, false, "unknown"];
+  let combinations = 0;
+  for (const dataClass of DATA_CLASSES)
+    for (const prot of [false, true])
+      for (const role of [...ENVIRONMENT_ROLES, "undeclared"])
+        for (const record of RECORD_STATES)
+          for (const clone of [false, true])
+            for (const production of signals)
+              for (const domainSeparated of signals)
+                for (const smtpActive of signals) {
+                  combinations++;
+                  const input = {
+                    profile: "dev",
+                    dataClass,
+                    protected: prot,
+                    role,
+                    record,
+                    recordExpired: "2027-01-31",
+                    signals: { clone, production, domainSeparated, smtpActive },
+                  };
+                  const policy = dataPolicy(input);
+                  const label = JSON.stringify(input);
+                  // Floors raise the class to confidential, never lower it; unknown signals count for nothing.
+                  const inForce = clone || production === true || domainSeparated === true ? "confidential" : dataClass;
+                  const counts = inForce !== "confidential" ? "*" : clone && record === "valid" ? "void" : record;
+                  assert.equal(policy.dataClass, inForce, label);
+                  assert.equal(policy.declared, dataClass, label);
+                  assert.equal(policy.record, counts === "*" ? "not-needed" : counts, label);
+                  const row = EXPECTED.get(`${inForce} ${prot ? "yes" : "no"} ${counts}`);
+                  for (const cell of CELLS) assertCell(policy[cell], row[cell], inForce, `${cell} ${label}`);
+                  assert.deepEqual(
+                    policy.spill,
+                    inForce === "confidential" ? { maxAgeMs: 24 * 60 * 60_000, workingFolder: false } : { maxAgeMs: null, workingFolder: true },
+                    label,
+                  );
+                  assert.equal(policy.writeWarnings.length, (role === "clone" || clone) && smtpActive === true ? 1 : 0, label);
+                }
+  assert.equal(combinations, 3 * 2 * 6 * 4 * 2 * 3 * 3 * 3);
+});
+
+test("the cells OD-31 enables later are in the table and switched off until their gate opens", () => {
+  const cell = (dataClass, name, { gates, ...input } = {}) =>
+    dataPolicy({ profile: "dev", dataClass, protected: false, role: "dev", record: "valid", ...input }, gates)[name];
+  const open = Object.fromEntries(Object.keys(GATES).map((gate) => [gate, true]));
+  for (const [dataClass, name] of [
+    ["internal", "keptValues"],
+    ["internal", "code"],
+    ["confidential", "code"],
+    ["confidential", "scopedRuns"],
+  ]) {
+    assert.equal(cell(dataClass, name).refusal.failure, "class", `${dataClass} ${name}`);
+    assert.deepEqual(cell(dataClass, name, { gates: open }), { on: true }, `${dataClass} ${name}`);
+  }
+  // Open, they still need a valid record on confidential, and protection still refuses them.
+  for (const record of ["missing", "void"]) assert.equal(cell("confidential", "scopedRuns", { gates: open, record }).refusal.failure, "mandate");
+  assert.equal(cell("confidential", "code", { gates: open, record: "expired" }).refusal.message, "mandate expired: ai-4-snow forget -i dev");
+  assert.equal(cell("confidential", "code", { gates: open, protected: true }).refusal.failure, "protected");
+  // Values are never kept on confidential, whatever opens.
+  assert.equal(cell("confidential", "keptValues", { gates: open }).refusal.failure, "class");
+});
+
+test("floors raise the class and say why; a void record, a missing one and SMTP on a clone warn", () => {
+  const policy = (dataClass, signals, extra = {}) =>
+    dataPolicy({ profile: "dev", dataClass, protected: false, role: "dev", record: "missing", signals, ...extra });
+  const cloned = policy("synthetic", { clone: true });
+  assert.deepEqual(cloned.raisedBy, ["clone"]);
+  assert.equal(
+    cloned.code.refusal.message,
+    "code (discover --code) is off because the class is confidential (raised from synthetic: a suspected clone); a person changes it with ai-4-snow class -i dev --lower",
+  );
+  assert.deepEqual(cloned.warnings, [
+    "dev: a suspected clone makes the class confidential (declared synthetic) until a person confirms the class and role again",
+    "dev is confidential and has no valid authorisation record (none): discover and the opt-ins are refused",
+  ]);
+  assert.deepEqual(policy("internal", { production: true, domainSeparated: true }).raisedBy, ["production", "domain-separation"]);
+  // A declared confidential class is not "raised", but a suspected clone still voids its record.
+  const voided = policy("confidential", { clone: true }, { record: "valid" });
+  assert.deepEqual([voided.raisedBy, voided.record, voided.discover.refusal.failure], [[], "void", "mandate"]);
+  assert.match(voided.discover.refusal.message, /a suspected clone voided the authorisation record/);
+  assert.match(voided.warnings.join("\n"), /no valid authorisation record \(voided by a suspected clone\)/);
+  assert.deepEqual(policy("synthetic", {}).warnings, []);
+  assert.deepEqual(policy("internal", { smtpActive: true }, { role: "clone" }).writeWarnings, [
+    "outbound e-mail is on (glide.email.smtp.active) on a clone: a write may send e-mail to real people",
+  ]);
+  assert.deepEqual(policy("internal", { smtpActive: "unknown" }, { role: "clone" }).writeWarnings, []);
+  assert.throws(() => policy("public", {}), TypeError);
+  assert.throws(() => policy("internal", {}, { role: "prod" }), TypeError);
+  assert.throws(() => policy("internal", {}, { record: "pending" }), TypeError);
+});
+
+// --- Parsing and the proposal (AC 2) ---
+
+test("SN_DATA_CLASS: missing means confidential with a warning, a bad value is a config error naming the file", () => {
+  const file = path.join("cfg", "instances", "dev.env");
+  assert.deepEqual(parseDataClass(undefined, file), {
+    dataClass: "confidential",
+    warning: 'profile "dev" has no SN_DATA_CLASS: it counts as confidential until a person sets its class',
+  });
+  for (const [raw, dataClass] of [
+    ["synthetic", "synthetic"],
+    ["Internal # our own dev instance", "internal"],
+    [" CONFIDENTIAL ", "confidential"],
+  ])
+    assert.deepEqual(parseDataClass(raw, file), { dataClass }, raw);
+  for (const bad of ["", "public", "none", "low", "# synthetic", "synthetic internal", "synthetic#pdi", "confidential2"]) {
+    assert.throws(
+      () => parseDataClass(bad, file),
+      (error) => error instanceof ConfigError && error.message === `${file}: SN_DATA_CLASS must be synthetic, internal or confidential, not "${bad}"`,
+      bad,
+    );
+  }
+});
+
+test("every reader of a profile refuses a bad SN_DATA_CLASS before any request; a missing one loads as confidential", async () => {
+  const env = testEnv();
+  const file = writeInstance(env, "dev");
+  const loaded = loadInstance("dev", env);
+  assert.deepEqual(
+    [loaded.dataClass, loaded.dataClassWarning],
+    ["confidential", 'profile "dev" has no SN_DATA_CLASS: it counts as confidential until a person sets its class'],
+  );
+  assert.deepEqual(loadProfileFlags("dev", env), { protected: false, dataClass: "confidential" });
+  appendFileSync(file, "SN_DATA_CLASS=public\n");
+  const refused = (error) => error instanceof ConfigError && error.message.startsWith(`${file}: SN_DATA_CLASS`);
+  assert.throws(() => loadInstance("dev", env), refused);
+  assert.throws(() => loadProfileFlags("dev", env), refused);
+  assert.match(describeInstances(env)[0].problem, /SN_DATA_CLASS must be/);
+  assert.equal(describeInstances(env)[0].ready, false);
+  assert.equal(profileCheck("dev", env).check.status, "fail");
+  const instance = fakeFetch({});
+  const { exit, json } = await runCli(["probe", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([exit, json.failure], [64, "config"]);
+  assert.ok(json.message.includes(file));
+  assert.equal(instance.calls.length, 0);
+});
+
+test("the proposal: production and domain separation propose confidential, only a strict PDI host proposes synthetic", () => {
+  const pdi = (digits) => `dev${digits}.service-now.com`;
+  for (const host of [pdi("1234"), PDI, pdi("123456")]) assert.equal(isPdiHost(host), true, host);
+  for (const host of [
+    pdi("123"),
+    pdi("1234567"),
+    `${PDI}.example.com`,
+    `x${PDI}`,
+    `${PDI}.`,
+    `${PDI}:443`,
+    `https://${PDI}`,
+    ` ${PDI}`,
+    `${PDI}\n`,
+    PDI.toUpperCase(),
+    pdi("1234a"),
+    pdi("１２３４５"),
+    "dev12345.servicenowservices.com",
+    "dev12345-service-now.com",
+    pdi("-12345"),
+  ])
+    assert.equal(isPdiHost(host), false, JSON.stringify(host));
+  assert.deepEqual(proposeClass({ host: PDI }), { dataClass: "synthetic", signal: "pdi-host" });
+  assert.deepEqual(proposeClass({ host: PDI, production: "unknown", domainSeparated: false }), { dataClass: "synthetic", signal: "pdi-host" });
+  assert.deepEqual(proposeClass({ host: PDI, domainSeparated: true }), { dataClass: "confidential", signal: "domain-separation" });
+  assert.deepEqual(proposeClass({ host: "example.service-now.com", production: true, domainSeparated: true }), {
+    dataClass: "confidential",
+    signal: "production",
+  });
+  assert.equal(proposeClass({ host: "example.service-now.com", production: "unknown", domainSeparated: "unknown" }), undefined);
+  assert.equal(proposeClass({ host: `x${PDI}` }), undefined);
+});
+
+// --- The clone decision ---
+
+test("the clone decision: another instance_name or instance_id, a foreign servlet host, a copied production flag", () => {
+  const host = PDI;
+  const confirmed = { instanceName: "dev12345", instanceId: "id-1", servletUri: `https://${host}/` };
+  const signals = (live, known = confirmed) => cloneDecision({ host, confirmed: known, live }).signals;
+  assert.deepEqual(cloneDecision({ host, confirmed, live: { ...confirmed, production: false } }), { suspected: false, signals: [] });
+  assert.deepEqual(signals({ ...confirmed, instanceName: "acmeprod" }), ["instance-name"]);
+  assert.deepEqual(signals({ ...confirmed, instanceId: "id-2" }), ["instance-id"]);
+  assert.deepEqual(signals({ instanceName: " DEV12345 ", instanceId: "ID-1" }), [], "case and spaces do not count");
+  assert.deepEqual(signals({ instanceName: "", instanceId: undefined }), [], "a missing mark says nothing");
+  assert.deepEqual(signals({ instanceName: "acmeprod" }, {}), [], "nothing confirmed yet");
+  // The servlet host: the profile's host (any case, a path, a trailing dot) or the confirmed one is fine.
+  assert.deepEqual(signals({ servletUri: "https://example.service-now.com/" }), ["servlet-uri"]);
+  assert.deepEqual(signals({ servletUri: `HTTPS://${host.toUpperCase()}./nav_to.do` }, {}), []);
+  assert.deepEqual(signals({ servletUri: "https://sn.acme.example.com/" }, { servletUri: "https://sn.acme.example.com" }), []);
+  assert.deepEqual(signals({ servletUri: "not a url" }, {}), ["servlet-uri"], "an unparsable value never matches a host");
+  assert.deepEqual(signals({ servletUri: "not a url" }, { servletUri: "not a url" }), [], "unless a person confirmed it as written");
+  // A production flag counts only after an identity change.
+  assert.deepEqual(signals({ ...confirmed, instanceId: "id-2", production: true }), ["instance-id", "production-flag"]);
+  assert.deepEqual(signals({ ...confirmed, production: true }), []);
+  // The suspected clone makes the class in force confidential and voids a valid record.
+  const decision = cloneDecision({ host, confirmed, live: { ...confirmed, instanceName: "acmeprod" } });
+  const policy = dataPolicy({ profile: "dev", dataClass: "synthetic", protected: false, role: "dev", record: "valid", signals: { clone: decision.suspected } });
+  assert.deepEqual([policy.dataClass, policy.record, policy.keptValues.on, policy.discover.on], ["confidential", "void", false, false]);
+});
+
+// --- The store registry (AC 3) ---
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Every file and folder below `dir`, as `/`-separated paths, without following links. */
+function listTree(dir, skip = () => false, prefix = "") {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const relative = prefix ? `${prefix}/${name}` : name;
+    const full = path.join(dir, name);
+    if (skip(full)) continue;
+    const folder = lstatSync(full).isDirectory();
+    out.push({ relative, folder });
+    if (folder) out.push(...listTree(full, skip, relative));
+  }
+  return out;
+}
+
+/** The owner of every entry; a file must belong to a store, a folder to a store or be a container. */
+function inventory(location, dir, skip) {
+  return listTree(dir, skip).map(({ relative, folder }) => {
+    const owner = ownerOf(location, relative);
+    assert.ok(owner, `${location}: no registered store owns ${relative}`);
+    if (!folder) assert.ok("store" in owner, `${location}: the file ${relative} belongs to no store`);
+    return { relative, folder, owner };
+  });
+}
+
+const BIG_RESULT = "var a = []; for (var i = 0; i < 2500; i++) { a.push('row ' + i); } return a;";
+const WRITES = "var gr = new GlideRecord('incident');\ngr.query();\nwhile (gr.next()) { gr.deleteRecord(); }\n";
+
+/**
+ * A fixture flow that writes every store the CLI has today, for `dev` (two discovers, a cached
+ * page, a spilled run, a blocked script, the capability probe, a run that makes the knowledge
+ * stale) and `other` (a run, a blocked script, an interrupted discover, a failed sign-in).
+ */
+async function fixtureFlow() {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  writeInstance(env, "other");
+  const cwd = tempDir("ai4snow-policy-cwd-");
+  const scripts = { big: path.join(cwd, "big.js"), one: path.join(cwd, "one.js"), writes: path.join(cwd, "writes.js") };
+  writeFileSync(scripts.big, BIG_RESULT);
+  writeFileSync(scripts.one, "return 1;");
+  writeFileSync(scripts.writes, WRITES);
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime())));
+  // The real clock: discover stamps its build with it, and a live marker older than the build is ignored.
+  const cli = async (argv, fetchImpl = fake.fetchImpl, exit = 0) => {
+    const result = await runCli(argv, { env, fetchImpl, cwd: () => cwd, now: () => Date.now() });
+    assert.equal(result.exit, exit, `${argv.join(" ")}: ${result.stdout}`);
+    return result;
+  };
+  await cli(["use", "dev"]);
+  await cli(["discover", "-i", "dev"]);
+  await cli(["discover", "-i", "dev"]);
+  await cli(["kb", "page", "tables/incident", "-i", "dev"]);
+  const spilled = await cli(["run", scripts.big, "-i", "dev"]);
+  assert.equal(spilled.json.truncated, true);
+  await cli(["run", scripts.writes, "-i", "dev"], fake.fetchImpl, 3);
+  await cli(["probe", "-i", "dev", "--capabilities"]);
+  // Another build tag than the knowledge's: the run writes STALE.md.
+  const seed = loadSeed();
+  seed.properties["glide.buildtag"] = "glide-fake-02-02-2026__patch1-fake";
+  const moved = await cli(["run", scripts.one, "-i", "dev"], fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ seed })))).fetchImpl);
+  assert.equal(moved.json.kb.stale.reason, "build");
+  await cli(["run", scripts.one, "-i", "other"]);
+  await cli(["run", scripts.writes, "-i", "other"], fake.fetchImpl, 3);
+  // A discover whose pages come back malformed after the first: a checkpoint stays to resume.
+  let posts = 0;
+  const answer = scriptsPageAnswer(createRuntime());
+  const failing = fakeFetch(scriptsBackground((call) => (++posts > 2 ? scriptResult("not a page")(call) : answer(call))));
+  const interrupted = await cli(["discover", "-i", "other"], failing.fetchImpl, 2);
+  assert.equal(interrupted.json.resumable, true, interrupted.stdout);
+  const rejected = { body: '<form action="login.do"><input name="user_password"></form>' };
+  await cli(["probe", "-i", "other"], fakeFetch(scriptsBackground(undefined, { "POST login.do": rejected, "GET sys.scripts.do": rejected })).fetchImpl, 2);
+  return { env, cwd, ...pathsFor(env) };
+}
+
+/** The flow runs once, inside the first test that needs it (a temp folder outlives no test file). */
+let flowRun;
+const theFlow = () => (flowRun ??= fixtureFlow());
+
+test("every file the CLI writes into the data and config folders belongs to a registered store, and every store is written", async () => {
+  const flow = await theFlow();
+  const data = inventory("data", flow.dataDir);
+  // With AI4SNOW_HOME the data folder sits inside the config folder.
+  const config = inventory("config", flow.configDir, (full) => full === flow.dataDir);
+  const seen = new Set([...data, ...config].filter(({ owner }) => "store" in owner).map(({ owner }) => owner.store));
+  const expected = STORE_IDS.filter((id) => id !== "locks" && (id !== "index-db" || sqliteStatus().sqlite));
+  assert.deepEqual([...seen].sort(), [...expected].sort());
+  // Both instances' parts are told apart; the shared files belong to no instance.
+  const instances = new Set(data.map(({ owner }) => owner.instance).filter(Boolean));
+  assert.deepEqual([...instances].sort(), ["dev", "other"]);
+  const shared = data.filter(({ owner, folder }) => "store" in owner && !owner.instance && !folder).map(({ relative }) => relative);
+  assert.deepEqual(shared.sort(), ["history/.legacy-scrubbed", "state/attempts.json"]);
+});
+
+test("the registry's names are the owning modules' names", async () => {
+  const home = (await theFlow()).dataDir;
+  const rel = (file) => path.relative(home, file).split(path.sep).join("/");
+  const build = currentBuild("dev", home);
+  const knowledge = rel(knowledgeDir("dev", home));
+  const cases = [
+    [rel(historyFile("dev", home)), "journal"],
+    [`${rel(historyFile("dev", home))}.lock`, "locks"],
+    [rel(lockFile("dev", home)), "locks"],
+    [`${knowledge}/${CURRENT_FILE}`, "builds"],
+    [`${knowledge}/${STALE_FILE}`, "builds"],
+    [`${knowledge}/${STAGING_DIR}/${CHECKPOINT_FILE}`, "builds"],
+    [`${knowledge}/${LIVE_FILE}`, "live"],
+    [`${knowledge}/${CAPABILITIES_FILE}`, "capabilities"],
+    [`${rel(build.dir)}/meta.json`, "builds"],
+    [`${rel(build.dir)}/${RAW_DIR}/tables.tsv`, "raw"],
+    [`${rel(build.dir)}/${INDEX_DB_FILE}`, "index-db"],
+    [`${rel(build.dir)}/${PAGES_DIR}/${MANIFEST_FILE}`, "pages"],
+    [rel(authFailFile(home, "dev")), "auth-backoff"],
+  ];
+  assert.ok(build.dir.startsWith(path.join(knowledgeDir("dev", home), BUILDS_DIR)));
+  for (const [relative, store] of cases) assert.deepEqual(ownerOf("data", relative), { store, instance: "dev" }, relative);
+  assert.deepEqual(ownerOf("data", rel(attemptsFile(home))), { store: "attempts" });
+  assert.deepEqual(ownerOf("config", HISTORY_KEY_FILE), { store: "history-key" });
+  assert.deepEqual(ownerOf("config", "instances/dev.env"), { store: "profile", instance: "dev" });
+  // What no store owns is reported, not guessed: another store must register first.
+  for (const relative of [
+    "history/dev/objects/a.json",
+    `${knowledge}/code/versions.jsonl`,
+    `${knowledge}/notes.txt`,
+    "out/notes.txt",
+    "cache/x",
+    "state/dev/slots.json",
+  ])
+    assert.equal(ownerOf("data", relative), undefined, relative);
+});
+
+/** A copy of the flow's folders to sweep. */
+async function copyOfFlow() {
+  const flow = await theFlow();
+  const home = tempDir("ai4snow-policy-sweep-");
+  cpSync(flow.env.AI4SNOW_HOME, home, { recursive: true });
+  const env = { AI4SNOW_HOME: home };
+  return { env, cwd: flow.cwd, ...pathsFor(env) };
+}
+
+const filesOf = (dir, instance) =>
+  listTree(dir)
+    .filter(({ folder }) => !folder)
+    .map(({ relative }) => ({ relative, owner: ownerOf("data", relative) }))
+    .filter(({ owner }) => owner && "store" in owner && owner.instance === instance)
+    .map(({ relative, owner }) => `${owner.store} ${relative}`)
+    .sort();
+
+test("forget sweeps every store of one instance, touches no other instance, and can run again", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const other = filesOf(copy.dataDir, "other");
+  const lock = lockFile("dev", copy.dataDir);
+  writeFileSync(lock, "{}");
+  const dry = sweepInstance("dev", { ...copy, reason: "forget", dryRun: true });
+  assert.ok(filesOf(copy.dataDir, "dev").length > 10, "a dry run deletes nothing");
+  const receipt = sweepInstance("DEV", { ...copy, reason: "forget" });
+  assert.deepEqual(receipt.swept, dry.swept);
+  assert.deepEqual([receipt.complete, receipt.skipped], [true, []]);
+  const removed = Object.fromEntries(receipt.swept.map(({ store, files, entries }) => [store, entries ?? files]));
+  for (const store of ["journal", "spill", "pages", "raw", "builds", "live", "capabilities", "attempts"]) assert.ok(removed[store] > 0, store);
+  assert.deepEqual(
+    receipt.kept.map(({ store }) => store),
+    ["profile", "locks"],
+  );
+  assert.deepEqual(filesOf(copy.dataDir, "dev"), ["locks knowledge/dev/lock"], "only the caller's lock stays");
+  assert.deepEqual(filesOf(copy.dataDir, "other"), other);
+  assert.deepEqual(
+    Object.keys(JSON.parse(readFileSync(attemptsFile(copy.dataDir), "utf8"))).map((key) => key.split("\n")[0]),
+    ["other"],
+  );
+  assert.ok(existsSync(path.join(copy.configDir, "instances", "dev.env")) && existsSync(path.join(copy.configDir, HISTORY_KEY_FILE)));
+  // After an interruption it simply runs again; nothing is left to remove.
+  assert.ok(sweepInstance("dev", { ...copy, reason: "forget" }).swept.every(({ files, entries }) => files === 0 && !entries));
+  // --profile also removes the profile and the default that names it.
+  const withProfile = sweepInstance("dev", { ...copy, reason: "forget", profile: true });
+  assert.deepEqual(withProfile.swept.find(({ store }) => store === "profile").files, 2);
+  assert.ok(!existsSync(path.join(copy.configDir, "instances", "dev.env")) && !existsSync(path.join(copy.configDir, "default")));
+  assert.ok(existsSync(path.join(copy.configDir, "instances", "other.env")));
+});
+
+test("raising the class sweeps knowledge, spill files and markers, and keeps the journal, the guards and the key", async () => {
+  const { cwd, ...copy } = await copyOfFlow();
+  const before = filesOf(copy.dataDir, "dev");
+  const receipt = sweepInstance("dev", { ...copy, reason: "raise" });
+  assert.equal(receipt.complete, true);
+  assert.deepEqual(
+    receipt.swept.map(({ store }) => store),
+    STORES.filter((store) => store.raise.sweep).map((store) => store.id),
+  );
+  assert.deepEqual(
+    receipt.kept.map(({ store }) => store),
+    ["journal", "attempts", "auth-backoff", "history-key", "profile", "locks"],
+  );
+  const kept = new Set(["journal", "attempts", "auth-backoff", "locks"]);
+  assert.deepEqual(
+    filesOf(copy.dataDir, "dev"),
+    before.filter((line) => kept.has(line.split(" ")[0])),
+  );
+  assert.ok(filesOf(copy.dataDir, "dev").some((line) => line.startsWith("journal ")));
+  assert.equal(JSON.parse(readFileSync(attemptsFile(copy.dataDir), "utf8"))[`dev\n${path.join(cwd, "writes.js")}`]?.count, 1);
+});
+
+test("a spill file in a working folder belongs to the spill store and is swept with the instance", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const cwd = tempDir("ai4snow-policy-cwd-");
+  writeFileSync(path.join(cwd, "big.js"), BIG_RESULT);
+  mkdirSync(dataDir(env), { recursive: true });
+  writeFileSync(path.join(dataDir(env), "out"), "a file where the folder should be");
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime())));
+  const { exit, json } = await runCli(["run", path.join(cwd, "big.js"), "-i", "dev", "--no-history"], { env, fetchImpl: fake.fetchImpl, cwd: () => cwd });
+  assert.equal(exit, 0);
+  const relative = path.relative(cwd, json.out).split(path.sep).join("/");
+  assert.deepEqual(ownerOf("working", relative), { store: "spill", instance: "dev" });
+  for (const { relative: entry } of listTree(path.join(cwd, ".ai4snow"), () => false, ".ai4snow")) assert.ok(ownerOf("working", entry), entry);
+  const receipt = sweepInstance("dev", { ...pathsFor(env), cwd, reason: "raise" });
+  assert.deepEqual([receipt.swept.find(({ store }) => store === "spill").files, receipt.complete], [1, true]);
+  assert.equal(existsSync(json.out), false);
+  assert.equal(ownerOf("working", "big.js"), undefined);
+});
+
+/** A folder link: a junction on Windows (no privilege needed), a symbolic link elsewhere. */
+const linkFolder = (target, link) => symlinkSync(target, link, "junction");
+
+test("a sweep never follows a link: a linked store folder is reported, a link the instance owns goes, its target stays", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const outside = tempDir("ai4snow-policy-outside-");
+  renameSync(path.join(copy.dataDir, "history"), path.join(outside, "history"));
+  linkFolder(path.join(outside, "history"), path.join(copy.dataDir, "history"));
+  const builds = path.join(knowledgeDir("dev", copy.dataDir), BUILDS_DIR);
+  const previous = readdirSync(builds).find((id) => id !== currentBuild("dev", copy.dataDir).id);
+  renameSync(path.join(builds, previous), path.join(outside, previous));
+  linkFolder(path.join(outside, previous), path.join(builds, previous));
+  const receipt = sweepInstance("dev", { ...copy, reason: "forget" });
+  assert.equal(receipt.complete, false);
+  assert.deepEqual(receipt.skipped, [
+    { location: "data", path: "history", why: "a link, never followed: nothing below it is swept" },
+    {
+      location: "data",
+      path: `knowledge/dev/builds/${previous}`,
+      why: "a link, never followed: the sweep removes the link only, not what it points to",
+    },
+  ]);
+  assert.ok(existsSync(path.join(outside, "history", "dev.jsonl")), "the journal behind the link is untouched");
+  assert.ok(existsSync(path.join(outside, previous, "meta.json")), "the build behind the link is untouched");
+  assert.equal(existsSync(path.join(builds, previous)), false, "the link is gone");
+  assert.equal(currentBuild("dev", copy.dataDir), undefined);
+});
+
+test(
+  "a folder the sweep cannot read is reported, not passed over; once readable, a second run finishes",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 ? "POSIX modes, not as root" : false },
+  async () => {
+    const { cwd: _cwd, ...copy } = await copyOfFlow();
+    const pages = path.join(currentBuild("dev", copy.dataDir).dir, PAGES_DIR);
+    chmodSync(pages, 0o000);
+    let receipt;
+    try {
+      receipt = sweepInstance("dev", { ...copy, reason: "forget" });
+    } finally {
+      chmodSync(pages, 0o700);
+    }
+    assert.equal(receipt.complete, false);
+    assert.deepEqual(receipt.skipped, [
+      {
+        location: "data",
+        path: path.relative(copy.dataDir, pages).split(path.sep).join("/"),
+        why: "cannot list it (EACCES): nothing below it is swept",
+      },
+    ]);
+    assert.ok(readdirSync(pages).length > 0, "the pages are still there");
+    const again = sweepInstance("dev", { ...copy, reason: "forget" });
+    assert.deepEqual([again.complete, existsSync(pages)], [true, false]);
+  },
+);
+
+test("an interrupted sweep never leaves a half-deleted build that reads as whole", async () => {
+  // Stopped right after the first phase: no build, flat layout or checkpoint is readable any more.
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const root = knowledgeDir("dev", copy.dataDir);
+  mkdirSync(path.join(root, STAGING_DIR));
+  writeFileSync(path.join(root, STAGING_DIR, CHECKPOINT_FILE), "{}");
+  const ids = readdirSync(path.join(root, BUILDS_DIR));
+  const rel = (file) => path.relative(root, file).split(path.sep).join("/");
+  const markers = [CURRENT_FILE, ...ids.map((id) => `${BUILDS_DIR}/${id}/meta.json`), `${STAGING_DIR}/${CHECKPOINT_FILE}`];
+  const removed = [];
+  const stopAfterMarkers = (file) => {
+    if (!markers.includes(rel(file))) throw new Error("interrupted");
+    removed.push(rel(file));
+  };
+  assert.throws(() => sweepInstance("dev", { ...copy, reason: "raise", beforeRemove: stopAfterMarkers }), /interrupted/);
+  assert.equal(removed[0], CURRENT_FILE);
+  assert.deepEqual([...removed].sort(), [...markers].sort());
+  assert.equal(currentBuild("dev", copy.dataDir), undefined);
+  for (const id of ids) assert.equal(findBuild("dev", id, copy.dataDir), undefined, id);
+  assert.equal(readMeta("dev", copy.dataDir), undefined);
+  assert.ok(existsSync(path.join(root, BUILDS_DIR, ids[0], "tables.tsv")), "only the markers went");
+  assert.equal(sweepInstance("dev", { ...copy, reason: "raise" }).complete, true, "a second run finishes");
+  assert.equal(existsSync(path.join(root, BUILDS_DIR)), false);
+
+  // Stopped inside the first phase: a build that still has its meta.json is whole.
+  const { cwd: _cwd2, ...second } = await copyOfFlow();
+  const builds = path.join(knowledgeDir("dev", second.dataDir), BUILDS_DIR);
+  const before = Object.fromEntries(readdirSync(builds).map((id) => [id, listTree(path.join(builds, id))]));
+  let calls = 0;
+  const stopAtThird = () => {
+    if (++calls === 3) throw new Error("interrupted");
+  };
+  assert.throws(() => sweepInstance("dev", { ...second, reason: "raise", beforeRemove: stopAtThird }), /interrupted/);
+  const readable = readdirSync(builds).filter((id) => findBuild("dev", id, second.dataDir));
+  assert.equal(readable.length, 1);
+  assert.equal(currentBuild("dev", second.dataDir).id, readable[0]);
+  assert.deepEqual(listTree(path.join(builds, readable[0])), before[readable[0]]);
+});
+
+test("the attempt guard's file is never read or rewritten through a link, and its rewrite never reuses a file", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const outside = tempDir("ai4snow-policy-outside-");
+  renameSync(path.join(copy.dataDir, "state"), path.join(outside, "state"));
+  linkFolder(path.join(outside, "state"), path.join(copy.dataDir, "state"));
+  const guard = readFileSync(path.join(outside, "state", "attempts.json"), "utf8");
+  const linked = sweepInstance("dev", { ...copy, reason: "forget" });
+  assert.equal(linked.swept.find(({ store }) => store === "attempts").entries, 0);
+  assert.deepEqual(linked.skipped, [{ location: "data", path: "state", why: "a link, never followed: nothing below it is swept" }]);
+  assert.equal(readFileSync(path.join(outside, "state", "attempts.json"), "utf8"), guard);
+
+  // A file already at the rewrite's temporary name is never written through.
+  const { cwd: _cwd2, ...second } = await copyOfFlow();
+  const temp = `${attemptsFile(second.dataDir)}.${process.pid}.tmp`;
+  writeFileSync(temp, "planted");
+  const planted = sweepInstance("dev", { ...second, reason: "forget" });
+  assert.equal(planted.swept.find(({ store }) => store === "attempts").entries, 0);
+  assert.deepEqual(planted.skipped, [
+    { location: "data", path: `state/${path.basename(temp)}`, why: "cannot create it (EEXIST): the attempt guard's entries are not swept" },
+  ]);
+  assert.equal(readFileSync(temp, "utf8"), "planted");
+  assert.ok(Object.keys(JSON.parse(readFileSync(attemptsFile(second.dataDir), "utf8"))).some((key) => key.startsWith("dev\n")));
+});
+
+test("policy.js and stores.js are leaves: no command, network, session or runner module in their imports", () => {
+  const build = path.join(root, "build");
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(text, /["']node:(https?|http2|net|tls|dgram|child_process|module)["']/, file);
+    for (const match of text.matchAll(/\b(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) visit(path.resolve(path.dirname(file), match[1]));
+  };
+  visit(path.join(build, "policy.js"));
+  visit(path.join(build, "stores.js"));
+  const modules = [...seen].map((file) => path.relative(build, file).split(path.sep).join("/")).sort();
+  assert.deepEqual(modules, ["errors.js", "policy.js", "stores.js"]);
+});

@@ -66,6 +66,14 @@ SN_PROTECTED=false
 - New profiles are **protected** unless `add` gets `--unprotected`. `SN_PROTECTED` accepts only
   `true` or `false` (an inline `# comment` is fine); anything else, a missing value is treated
   as protected, and a key defined twice is a configuration error.
+- `SN_DATA_CLASS` is the data class, by the data on the instance: `synthetic` (no real people and
+  no customer data), `internal` (a non-production instance of your own organisation without
+  production records, or a clone with documented anonymisation) or `confidential` (production,
+  its clones with real data, and every customer or third-party instance). Only these three are
+  accepted (any case, an inline `# comment` is fine); anything else is a configuration error
+  naming the file, and a profile without one counts as `confidential`, never lower. What each
+  class allows is decided in `src/policy.ts`; commands follow it once the class is wired in
+  (B-271), so today the class changes nothing else.
 - A protected instance refuses `run`, `probe`, `discover` and `doctor --online` with exit 3 and
   `{"failure":"protected","needsUserConfirmation":true}` before any request. The message asks
   the agent to get your confirmation, and the ticket, in chat and never names the bypass flag.

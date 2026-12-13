@@ -15727,6 +15727,72 @@ IDs from B-901.
   not verified (B-219's facts); how the person changes the session's domain before a frame is the
   runbook's (B-527).
 
+### B-986 — `docs/story/story-v1.md` revised: SF-1, the four normative schemas, the spine modules and the S0 and S1 acceptance criteria, still at most 20 KB (STORY-SPEC, revision 1)
+- **Wave:** W9 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-975 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-57 (I4-Q24: `schemas/approval.v1.json`, `frame.v1.json`, `changeset.v1.json`
+  and `story-status.v1.json` are normative and the tests load them; the specification of at most
+  20 KB serves the implementers, every rule in it cites its entry, and the log wins), OD-61
+  (E1-SF-1: an absent horizon property takes the family default B-219d records, observed on a PDI
+  or documented; an unreadable one, or no recorded default, makes `story frame open` refuse
+  (`precondition`, exit 3); B-219d records both horizon properties and their family defaults
+  before S0, gate 11; STORY-SPEC states the rule), the lead's orders of 2026-12-13 (the four
+  additions; B-902's spine as the implementation plan's spine commit has it (§3.4, Variant B), its
+  import rule `cli.ts`, `output.ts` and the analyzer, read against OD-49 Q16 and OD-52 I4-Q5; the
+  S0 and S1 criteria from OD-45 D14 as amended, OD-51 I4-Q1…I4-Q3 and OD-52 I4-Q5's gates;
+  B-915's refusal name `precondition: horizon-unknown`; OD-62 cited where the specification
+  touches knowledge builds); checked against OD-51…OD-61
+- **Files:** `docs/story/story-v1.md`, `test/story-spec.test.js`, the outcome in
+  `docs/backlog/B-986.md`
+- **Context to read:** B-975's specification and its review record
+  (`docs/review-records/B-975.md`); OD-57 (I4-Q24), OD-61 (E1-SF-1), OD-45 (D14), OD-49 (Q16),
+  OD-51 (I4-Q1…I4-Q4, I4-U10) and OD-52 (I4-Q5) in DECISIONS.md, with their `[amended by …]`
+  markers; B-902 (the spine, as the PLAN-I4 reconciliation re-specified it); B-915 (the horizon's
+  refusal).
+- **What to do:**
+  1. B-975's rules hold: English, normative, every rule line ending with its citation, the log
+     wins, nothing is decided here, and the test's checks and pins stay. The file stays within
+     20,480 bytes: tighten, and point to the log or the schema files instead of restating; never
+     drop a rule; report what cannot fit instead of exceeding the limit.
+  2. SF-1, cited as OD-61 E1-SF-1: section 7 states that an absent horizon property takes the
+     family default B-219d records (observed on a PDI or documented), and that one unreadable, or
+     without a recorded default, makes `story frame open` refuse with B-915's
+     `precondition: horizon-unknown`, exit 3; gate 11 holds B-219d's record of both horizon
+     properties and their family defaults before S0.
+  3. The four schemas: section 5 gives each file's required fields and invariants as the log
+     states them, and the item that owns it (`frame.v1` B-908, `changeset.v1` B-909,
+     `approval.v1` B-914, `story-status.v1` B-906; B-902 creates all four complete, Variant B);
+     the file wins once it exists. The test reads
+     each schema's names from its item in section 5 and checks the file against them, skipped
+     with that item's ID while the file is absent.
+  4. The spine: a section 17 states B-902's spine commit: every story file under `src/story/**`,
+     `src/approval/**` and `src/kinds/**` a typed stub refusing `not-built`, `src/canon.ts` and a
+     leaf `src/identity.ts`, the four schemas complete, a typed fake and a contract test per
+     module, B-279 reserving the refusals; and the import rule: `src/story/**` and
+     `src/approval/**` never import `cli.ts`, `output.ts` or the analyzer. A cross-check, skipped
+     until B-902 is done, finds each module it names and every banned import under those trees.
+  5. S0 and S1: section 14 gives testable criteria for S0 and for a counted S1 from OD-45 D14 as
+     amended, OD-51 (I4-Q1, I4-Q2, I4-Q3, I4-U10) and OD-52 I4-Q5's gates; what the log leaves
+     open is stated with its owner (B-429, B-930).
+  6. The test: 17 sections; the log's decision-epoch labels (`E1-…`, `E2-Q…`) among its label
+     forms, and E1-SF-1 cited at least once; `horizon-unknown` owned by B-915; the four additions
+     pinned.
+- **Acceptance criteria:**
+  1. `test/story-spec.test.js` passes on the file and fails on each planted defect: E1-SF-1 cited
+     nowhere, or cited to OD-52, whose own text lacks it; an epoch label of a form the log does not
+     define; SF-1's, the criteria's or the import rule's pinned sentence lost; a schema item lost
+     from section 5; a schema file that lacks a name its item gives, holds `latencyMs` or
+     `ensure`, or is not JSON; a spine module missing, or a file under `src/story/**` or
+     `src/approval/**` importing `cli.ts`, `output.ts` or the analyzer.
+  2. Every check and pin of B-975 still holds; the file is at most 20,480 bytes; the four schema
+     cross-checks and the spine's are reported skipped with B-908, B-909, B-914, B-906 and B-902
+     until those land.
+- **Tests to add:** cases in `test/story-spec.test.js`.
+- **Open points:** `horizon-unknown` is B-915's name (its OD-61 re-specification); OD-61 itself
+  says only `precondition`, exit 3. The import rule's files are the implementation plan's (§3.4;
+  the log says only that the hot files get hooks, OD-49 Q16), and B-902 carries the same list.
+
 ---
 
 ## I2 — Iteration-2 regression fixes (first, before any widening)

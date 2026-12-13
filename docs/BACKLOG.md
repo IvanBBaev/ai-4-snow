@@ -2769,7 +2769,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   (I4-Q30: a fact seen only on the validation instance is `provisional` until a PDI observes it;
   RO-2, RO-5 and RO-6 have no PDI substitute), OD-34 (C10: the dated switch for reads with a wrong
   name) as OD-61 amends it; it is 0.9-preview and no longer waits for B-219, as the PDI's
-  observation is the preview's read part and the scripts come from B-137's kit;
+  observation is the preview's read part and the scripts come from B-137's kit; the E1 review's
+  second round (the criterion names B-219a's batch less the rows others own);
   checked against OD-30…OD-61
 - **Files:** `docs/verification/platform-facts.md`, `test/fake-glide-conformance.test.js`,
   `eval/fake-glide/`, the switches the facts gate (`verified` flags in `src/analyzer/data/*.json`),
@@ -2791,9 +2792,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      stays off for the family that disagrees.
   3. Each gated switch reads the family it was observed or verified on, never globally; the fake
      runtime follows every observed fact.
-- **Acceptance criteria:** every c-area row of the batch has a PDI result with its family and date,
-  or carries the reason it has none; a two-family unit test shows each switch on only for its own
-  family; the conformance tests pass; no host, user or sys_id is in the repository.
+- **Acceptance criteria:** every row of B-219a's batch other than RO-2, RO-5, RO-6 and the rows of
+  B-138, B-140 and B-145 has a PDI result with its family and date, or the reason it has none; a
+  two-family unit test shows each switch on only for its own family; the conformance tests pass;
+  no host, user or sys_id is in the repository.
 - **Tests to add:** per-family switch tests; conformance updates.
 
 ### B-140 — B-219d (1): writes, capture and the update set; cancel, the compile texts, the field check's truth table; Scripting Governance last, on a second disposable PDI
@@ -5743,24 +5745,26 @@ R-xx resolutions.
   frame, the opt-in except on one's own account on a single-user `synthetic` PDI; I4-Q12) as OD-61
   amends it, OD-59 (I4-Q32: the kit on the way to 1.0), OD-24 (Q15: the policy only tightens), OD-31
   (C13-3) as OD-61 amends it, OD-41 (D1), OD-42 (D6), OD-32 (C12-3); I4-SEC (§3.3.8), I4-OPS-02,
-  I4-OPS-03; it is 0.9-preview, before rung-3 (B-511), as OD-61 has 0.9 use the five keys and puts
-  what comes later before rung-3 (E1-B-269); checked against OD-30…OD-61
+  I4-OPS-03; the E1 review's second round (B-270's switch gates only `mode`'s other values,
+  `stories=`, `never=` and the reads outside `before()`); it is 0.9-preview, before rung-3 (B-511),
+  as OD-61 has 0.9 use the five keys and puts what comes later before rung-3 (E1-B-269);
+  checked against OD-30…OD-61
 - **Files:** B-966's `src/instance-policy.ts` and its `before()` fragment in
   `src/protocol.ts`, extended in place; `src/knowledge/extract.ts`, `src/knowledge/capabilities.ts`,
   `src/knowledge/identity.ts` (`live.json`); the `run` module (`--raw`); `src/doctor.ts`;
   `src/errors.ts`; schemas, goldens, tests, README, SECURITY.md ("For instance owners")
 - **Context to read:** OD-61 (E1-B-269), OD-53 (I4-Q11, I4-Q12), OD-31 (C13), OD-24 and OD-59
-  (I4-Q32) in DECISIONS.md; B-966, B-268, B-019, B-034, B-908, B-958, B-270, B-988, B-140 (the
-  policy rows).
+  (I4-Q32) in DECISIONS.md; B-966, B-268, B-019, B-034, B-908, B-958, B-270, B-988, B-989, B-140
+  (the policy rows).
 - **What to do:**
   1. Grammar v2 in B-966's parser, for the CLI and `before()`: `key=value` pairs split on `;`,
      trimmed, keys in any case, and only the five keys (OD-61). `mode`: one or more of `read-only`,
      `ticket-required`, `no-copy`, `off` (absent or `none`: no restriction); `stories`: `on` |
      `off`; `keys`: B-913 fingerprints; `writes`: `any` | `story-only` | `none`; `never`: table
-     names (a trailing `*` is a prefix). `no-copy` is reserved and unbuilt: it means `off`. An
-     unknown key or value (OD-31's levers included, until B-988 makes them keys), a duplicate key
-     or a stray part reads as `mode=read-only; stories=off`, reported with the part, and refuses a
-     frame; v0's `unsupported` reason goes.
+     names (a trailing `*` is a prefix). `no-copy` is reserved and unbuilt: it means `off` until
+     B-989 builds its own refusal. An unknown key or value (OD-31's levers included, until B-988
+     makes them keys), a duplicate key or a stray part reads as `mode=read-only; stories=off`,
+     reported with the part, and refuses a frame; v0's `unsupported` reason goes.
   2. One fragment reads it on every POST (`before()`, discover's `INSTANCE_SCRIPT` and pages,
      `probe --capabilities`, `count`, `get`, the freshness checks); `live.json` keeps the parsed
      policy and its hash, which the frame and B-958 compare. The stricter of profile and property
@@ -5779,9 +5783,11 @@ R-xx resolutions.
      a shipped row.
   6. `--raw` is refused while the cached policy restricts or none is cached; `doctor` shows it
      and whether the local key is listed; README and SECURITY.md call it a signal, not a boundary
-     (OD-24), and list the five keys and `no-copy`'s meaning. B-270's switch keeps `mode`,
-     `stories` and `never` out of posted scripts until the register holds the policy rows for the
-     family: B-219's, or B-140's observed on a PDI of the family (OD-61 E1-SF-4).
+     (OD-24), and list the five keys and `no-copy`'s meaning. B-270's switch gates only `mode`'s
+     other values (`read-only`, `ticket-required`), `stories=` and `never=`, and the policy reads
+     outside `before()` (`discover`): it keeps them off until the register holds the policy rows
+     for the family, B-219's or B-140's observed on a PDI of the family (OD-61 E1-SF-4). `mode=off`
+     and `no-copy` in `before()` are on from `story-v1` through B-966, like `keys=` and `writes=`.
 - **Acceptance criteria:**
   1. A table test over profile × `mode` × `stories` × `writes` × intent (read, write, story POST,
      discover) never gives a looser rule than the profile alone; each malformed form, every OD-31
@@ -5791,13 +5797,16 @@ R-xx resolutions.
   2. Fake runtime: `mode=off` and `mode=no-copy` stop `run` before line 1 and `discover` after its
      info script; a story POST that needs the opt-in, with `stories` missing or the key absent, is
      refused; on the exempt PDI a missing `stories` passes and a missing `keys` refuses.
-  3. `never=sys_user` refuses a write the shipped list passes; a policy changed between the
-     analysis and the POST gives `changed`; with B-270's switch off the goldens are B-966's.
+  3. With B-270's switch on, `never=sys_user` refuses a write the shipped list passes, and a policy
+     changed between the analysis and the POST gives `changed`. With it off the goldens are
+     B-966's: `mode=off`, `no-copy`, `keys=` and `writes=` refuse in `before()` as they do from
+     `story-v1`; turning it on changes only `mode`'s other values, `stories=`, `never=` and
+     `discover`'s policy read.
 - **Tests to add:** the parser's fail-closed table and a fuzz case; fake-runtime run, discover and
   story-step cases; goldens with the switch on and off.
-- **Open points:** rule ids in `never=` (the old spec) are not in v2. Closed: `no-copy`'s own
-  refusal and OD-31's levers, after the five keys and before rung-3 and Gate B (OD-61 E1-B-269),
-  are B-988's.
+- **Open points:** rule ids in `never=` (the old spec) are not in v2. Closed: OD-31's levers are
+  B-988's and `no-copy`'s own refusal is B-989's, both after the five keys and before rung-3 and
+  Gate B (OD-61 E1-B-269).
 
 ### B-270 — Enable the instance policy after the facts
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -5805,16 +5814,17 @@ R-xx resolutions.
   **Needs owner / live instance:** yes (the PDI the owner names, in or after a B-140 session)
 - **Sources:** OD-61 (E1-B-269, option b: the five keys for `story-v1` and 0.9, and what comes after
   them before rung-3 and Gate B; E1-SF-4: an observation on a PDI of the family meets OD-39's
-  0.9-preview read criterion), OD-31 (C13-3: "Enabled after B-219", read through E1-SF-4 as the
-  planner decided on the E1 review: B-140's PDI facts are the facts) as OD-61 amends it, OD-53
-  (I4-Q11, I4-Q12: `keys=` and `writes=` are on from `story-v1` through B-966), OD-24 (Q15), OD-28
-  (the missing policy property in the validation instance's batch); I2-OPS-10; it is 0.9-preview,
-  before rung-3 (B-511), priority 2, and it switches `mode=`, `stories=` and `never=` on after
-  B-140's PDI facts, no longer after B-219's; checked against OD-30…OD-61
+  0.9-preview read criterion), OD-31 (C13-3: "Enabled after B-219") as OD-61 amends it, OD-28 (Q7:
+  B-219 is split a–d, with d on the PDI only; B-140 is B-219d's, so its PDI rows meet "after
+  B-219"; the missing policy property in the validation instance's batch), OD-53 (I4-Q11, I4-Q12:
+  `keys=` and `writes=` are on from `story-v1` through B-966), OD-24 (Q15); I2-OPS-10; the E1
+  review's second round (the switch's scope); it is 0.9-preview, before rung-3 (B-511), priority
+  2, and after B-140's PDI facts it switches on `mode`'s other values, `stories=`, `never=` and the
+  policy reads outside `before()`; checked against OD-30…OD-61
 - **Files:** `src/protocol.ts` (the switch), `test/fixtures/<family>/` (sanitized), replay tests,
   `docs/verification/platform-facts.md` (cited), README, SECURITY.md, `docs/threat-model.md`
 - **Context to read:** OD-31 (C13) and OD-61 (E1-B-269, E1-SF-4) in DECISIONS.md; B-269's outcome;
-  B-140's policy rows; B-109; OD-28.
+  B-140's policy rows; B-109; OD-28 (Q7).
 - **What to do:**
   1. From the register: on a PDI of the family (B-140), the generated fragment reads a missing
      property as empty, inside the run, with no extra request; the validation instance's row
@@ -5823,11 +5833,13 @@ R-xx resolutions.
      (malformed until B-988) and a malformed value; record (B-109) a read run, a `--write` run on
      a scratch record created and deleted in the same run, a run with `--ticket`, the discover info
      script and `probe --capabilities`; delete the property.
-  3. Turn the switch on, after B-140's PDI facts: `mode=`, `stories=` and `never=` are posted from
-     then on, `discover` included; `keys=` and `writes=` are on from `story-v1` through B-966;
-     replays take over where the platform answers differently.
+  3. Turn the switch on, after B-140's PDI facts. It gates only `mode`'s other values (`read-only`,
+     `ticket-required`), `stories=` and `never=`, and the policy reads outside `before()`
+     (`discover`): these are on from then. `mode=off` and `no-copy` in `before()` are on from
+     `story-v1` through B-966, like `keys=` and `writes=`. Replays take over where the platform
+     answers differently.
   4. Owner docs: how to set it, what each value does (`off` switches ai-4-snow off; `no-copy` means
-     `off` until its own refusal is defined, B-988), the levers once B-988 builds them, and that it
+     `off` until its own refusal is defined, B-989), the levers once B-988 builds them, and that it
      is a cooperative signal, not a boundary (`--raw` without a cache, older versions and a
      modified CLI ignore it; to stop the tool for certain, deactivate the account or remove its
      role). SKILL change note: `policy` is a decision kind.
@@ -5835,60 +5847,106 @@ R-xx resolutions.
   the switch is on; the verification note gives the family and the date and names no host; the
   docs call it a signal and list the bypasses.
 - **Tests to add:** a replay test per value; the lever's malformed case.
-- **Open points:** OD-31's sentence "Enabled after B-219" carries no OD-61 marker; this item reads
-  it through E1-SF-4 (a PDI observation of the family meets the 0.9-preview read criterion), as the
-  planner decided on the E1 review. A decision epoch should record that reading.
+- **Open points:** closed: OD-31's "Enabled after B-219" is met by B-140's PDI rows without a new
+  epoch, as OD-28 (Q7) splits B-219 a–d, with d on the PDI, and B-140 is B-219d's.
 
-### B-988 — The policy's levers and `no-copy`'s own refusal: `maxSessions`, `discoverWindow`, `knowledgeChecks: off`, `code: off`, before rung-3 (POLICY-LEVERS)
+### B-988 — The policy's levers: `maxSessions`, `discoverWindow`, `knowledgeChecks: off`, `code: off`, before rung-3 (POLICY-LEVERS)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-269, B-270, B-289, B-616 · **Effort:** M · **Review:** security ·
   **Stability:** volatile (OD-31: the values beyond the name are volatile) ·
-  **Needs owner / live instance:** no (`no-copy`'s refusal and `discoverWindow` need a decision before rung-3)
-- **Sources:** OD-31 (C13: the values `off`, `read-only`, `ticket-required` and `no-copy` and the
-  levers `maxSessions`, `discoverWindow`, `knowledgeChecks: off` and `code: off`; read on every POST
-  and cached in `live.json`; a malformed value means `read-only`; enabled after the facts, B-270;
-  the values beyond the name volatile) as OD-61 amends it, OD-61 (E1-B-269, option b: `no-copy` and
-  the levers come after the five keys, before rung-3 and Gate B; until built, `no-copy` means `off`
-  and an unbuilt lever is malformed, so `read-only`; E1-B-335: `knowledgeChecks: off` stops every
+  **Needs owner / live instance:** no
+- **Sources:** OD-31 (C13: the levers `maxSessions`, `discoverWindow`, `knowledgeChecks: off` and
+  `code: off`; read on every POST and cached in `live.json`; a malformed value means `read-only`;
+  enabled after the facts, B-270; the values beyond the name volatile) as OD-61 amends it, OD-61
+  (E1-B-269, option b: OD-31's levers come after the five keys, before rung-3 and Gate B; until
+  built, an unbuilt lever is malformed, so `read-only`; E1-B-335: `knowledgeChecks: off` stops every
   refresh the CLI starts), OD-33 (C7: the owner's switch `knowledgeChecks: off`), OD-36 (C9: code on
-  demand), OD-24 (Q15: the policy only tightens); the independent review of the E1 re-specification
-  (no item built the levers); checked against OD-30…OD-61
+  demand), OD-24 (Q15: the policy only tightens); the independent review of the E1
+  re-specification (no item built the levers) and its second round (`discoverWindow` is built, in
+  a volatile format: `HH:MM-HH:MM` in UTC; `no-copy`'s own refusal is B-989's; `code=off` also
+  stops B-619's bulk code); checked against OD-30…OD-61
 - **Files:** B-966's `src/instance-policy.ts` (B-269's grammar, extended) and its fragment in
-  `src/protocol.ts`, `src/slots.ts` (B-289), `src/knowledge/discover.ts` and
+  `src/protocol.ts`, `src/slots.ts` (B-289), `src/knowledge/discover.ts` (the window) and
   `src/knowledge/code/fetch.ts` (B-616's `--code`), `src/knowledge/check.ts` (B-321) and
-  `src/knowledge/written.ts` (B-335), schemas, tests, README, SECURITY.md ("For instance owners")
+  `src/knowledge/written.ts` (B-335), schemas (`reason: window`), tests, README, SECURITY.md
+  ("For instance owners")
 - **Context to read:** OD-31 (C13), OD-33 (C7), OD-36 (C9) and OD-61 (E1-B-269, E1-B-335) in
-  DECISIONS.md; B-269, B-270, B-289; B-616 and B-634; B-321, B-335.
+  DECISIONS.md; B-269, B-270, B-289; B-616, B-619 and B-634; B-321, B-335; B-989.
 - **What to do:**
   1. The levers become valid keys of B-269's parser; each fails closed on a bad value, which reads
      as `mode=read-only; stories=off`, reported with the part:
      - `maxSessions=<n>`, an integer n ≥ 1, only lowers B-289's slot count (the lower applies);
      - `knowledgeChecks=off`, the lever B-321's automatic check and B-335's `refreshAllowed` read:
-       it stops every refresh the CLI starts (OD-61 E1-B-335);
+       it stops every refresh the CLI starts (OD-61 E1-B-335); this item parses it and keeps it in
+       the parsed policy, and B-321 and B-335 honour it;
      - `code=off` refuses code on demand, `discover --code` (B-616) and its `--frame` form (B-634)
-       once that lands: `precondition: policy`, `reason: code`, with zero requests;
-     - `discoverWindow`, the `discover` window: built once its format and time zone are defined
-       (open point); until then it parses as malformed.
+       once that lands: `precondition: policy`, `reason: code`, with zero requests; and B-619's
+       bulk code at `discover`: no body fetched (B-619's acceptance case);
+     - `discoverWindow=HH:MM-HH:MM`, in UTC, 24-hour, by the CLI's clock; the window may cross
+       midnight (`22:00-02:00`), and its start is inside it and its end is not. The format is
+       volatile (OD-31 C13), as for `maxSessions` and `code`. The window is checked before every
+       page, as the policy is read on every POST (OD-31 C13): outside it `discover` is refused
+       before its first page, and a run the window's end overtakes stops at the next page boundary,
+       both with `precondition: policy`, `reason: window`, exit 3, nothing more copied; the
+       checkpoint stays (`resumable: true`, as at B-233's deadline) and the run never continues on
+       its own. A bad value (a missing part, one digit, an hour above 23, a minute above 59, equal
+       ends) is malformed, so `read-only`.
   2. Every lever is read on every POST through B-966's fragment, as B-269 extends it, and kept in
      `live.json`; `discover` honours the levers once B-270's switch is on. A lever only tightens
      (OD-24): none loosens what the profile or the five keys refuse.
-  3. `no-copy` keeps meaning `off` until its own refusal is defined (open point). README and
-     SECURITY.md list each lever, its value and what it stops.
+  3. README and SECURITY.md list each lever, its value and what it stops. `no-copy`'s own refusal
+     is B-989's; until then it means `off` (B-966).
 - **Acceptance criteria:**
-  1. A replay or fake-runtime case per lever, each tightening and never loosening: `maxSessions=1`
-     leaves one slot where the profile allows two, and `maxSessions=5` leaves two;
-     `knowledgeChecks=off` posts no refresh (B-321's automatic check, B-335's mode B); `code=off`
-     refuses `discover --code` with zero requests.
-  2. Malformed forms (`maxSessions=0`, `maxSessions=two`, `knowledgeChecks=maybe`, `code=1`, any
-     `discoverWindow` value) read as `read-only` and refuse a frame.
-  3. `mode=no-copy` still gives exactly `mode=off`'s results.
-- **Tests to add:** the parser's lever table and a fuzz case; fake-runtime cases per lever; the
-  `no-copy` case.
-- **Open points:** `no-copy`'s own refusal (what it allows and what it refuses) and
-  `discoverWindow`'s format and time zone are not defined by the log (OD-61 E1-B-269's reason:
-  `no-copy` has no defined refusal to test; OD-31 keeps the values volatile). Until a decision
-  epoch or the owner defines them, `no-copy` keeps meaning `off` and `discoverWindow` parses as
-  malformed. Both need a decision before rung-3.
+  1. A replay or fake-runtime case for `maxSessions`, `code` and `discoverWindow`, each tightening
+     and never loosening: `maxSessions=1` leaves one slot where the profile allows two, and
+     `maxSessions=5` leaves two; `code=off` refuses `discover --code` with zero requests; on a fake
+     clock, `discoverWindow=08:00-18:00` lets `discover` run at 12:00 UTC and refuses it at 20:00
+     UTC before its first page (`policy`/`window`, exit 3, nothing copied), and
+     `discoverWindow=22:00-02:00` lets it run at 23:30 and at 01:00 and refuses it at 12:00; a
+     `discover` that starts at 17:59 under `08:00-18:00` stops at the first page after 18:00 with
+     `policy`/`window` and `resumable: true`, and `discover --resume` inside the next window
+     finishes it.
+  2. `knowledgeChecks=off` has a parse and accessor test: the parsed policy that `live.json` keeps
+     gives `knowledgeChecks: off`, and nothing when the lever is absent. The "no refresh"
+     behaviour is B-321's acceptance criterion 2 and B-335's criterion 4.
+  3. Malformed forms (`maxSessions=0`, `maxSessions=two`, `knowledgeChecks=maybe`, `code=1`,
+     `discoverWindow=8-18`, `discoverWindow=24:00-02:00`, `discoverWindow=10:00-10:00`) read as
+     `read-only` and refuse a frame.
+- **Tests to add:** the parser's lever table and a fuzz case; fake-runtime cases for `maxSessions`,
+  `code` and `discoverWindow`, the window inside, outside, across midnight and closing mid-run on a
+  fake clock; the `knowledgeChecks` accessor case.
+
+### B-989 — `no-copy`'s own refusal, decided and built before rung-3 (POLICY-NO-COPY)
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-269, B-270 · **Effort:** S · **Review:** security ·
+  **Stability:** volatile (OD-31: the values beyond the name are volatile) ·
+  **Needs owner / live instance:** yes (a decision epoch or the owner defines what `no-copy` allows and refuses)
+- **Sources:** OD-31 (C13: the value `no-copy`; the values beyond the name volatile) as OD-61
+  amends it, OD-61 (E1-B-269, option b: `no-copy` comes after the five keys, before rung-3 and
+  Gate B; it has no defined refusal to test, so a reserved but unbuilt `no-copy` means `off`, which
+  fails closed, as `read-only` still copies); the E1 review's second round (`no-copy`'s refusal is
+  its own gated item, out of B-988); checked against OD-30…OD-61
+- **Files:** B-966's `src/instance-policy.ts` (B-269's grammar) and its fragment in
+  `src/protocol.ts`, `src/knowledge/discover.ts`, schemas, goldens, tests, README, SECURITY.md
+  ("For instance owners")
+- **Context to read:** OD-31 (C13) and OD-61 (E1-B-269) in DECISIONS.md; B-966, B-269, B-270,
+  B-988.
+- **What to do:**
+  1. A decision epoch or the owner defines what `no-copy` allows and what it refuses (OD-61
+     E1-B-269's reason: no defined refusal to test), recorded in the log before any code.
+  2. Until then `no-copy` means `off` (B-966), which fails closed: every POST that runs `before()`
+     stops, and `discover` honours it once B-270's switch is on.
+  3. Then B-269's parser and fragment build `no-copy`'s refusal as decided, a `policy` refusal
+     never looser than the profile alone, as B-269's table requires; README and SECURITY.md say
+     what it allows and what it refuses.
+- **Acceptance criteria:**
+  1. Until the decision, `mode=no-copy` gives exactly `mode=off`'s results, and
+     `backlog.mjs cut 0.9-preview` fails while this item is not done (B-511).
+  2. After it, a fake-runtime case per intent (read, write, story POST, `discover`) gives what the
+     decision allows or refuses, never looser than the profile alone.
+- **Tests to add:** the intent table on the fake runtime; the goldens of `no-copy`.
+- **Open points:** what `no-copy` allows and what it refuses is not defined by the log (OD-61
+  E1-B-269; OD-31 keeps the values volatile); it needs a decision epoch or the owner before rung-3.
 
 ### B-271 — Data class wiring: the class at `add`, lowering by a person, roles, the class everywhere (B-229b)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-229, B-908, B-919 · **Effort:** M ·
@@ -7491,8 +7549,8 @@ R-xx.
 - **Acceptance criteria:**
   1. When due, the run's stdout and exit code equal those without the check, also when the check
      fails or times out; run and check stay within 8 s (fake clock).
-  2. Not due, protected, `confidential`, the policy off, after a write or exit 4, or with the
-     instance held: no extra POST.
+  2. Not due, protected, `confidential`, the policy's `knowledgeChecks: off` (B-988), after a
+     write or exit 4, or with the instance held: no extra POST.
 - **Tests to add:** the cases above on the fake runtime.
 
 ### B-322 — Enable the automatic check once its cost is measured (volatile)
@@ -10511,7 +10569,7 @@ R-xx.
 
 ### B-511 — CUT-0.9-PREVIEW: rung-3, testers who read and plan, at most two read-only testers on company dev instances, a mailbox the owner controls
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** `milestone:story-v1`, `milestone:0.9-preview`, B-513, B-125, B-519, B-530, B-229, B-230, B-250, B-225, B-227, B-268, B-019, B-026, B-298 (the protective counterparts, OD-58 I4-Q28), B-269, B-270, B-988 (the instance policy, its switch and its levers before rung-3, OD-61 E1-B-269), OD-02, OD-39, OD-45, OD-49, OD-58 ·
+  **Depends on:** `milestone:story-v1`, `milestone:0.9-preview`, B-513, B-125, B-519, B-530, B-229, B-230, B-250, B-225, B-227, B-268, B-019, B-026, B-298 (the protective counterparts, OD-58 I4-Q28), B-269, B-270, B-988, B-989 (the instance policy, its switch, its levers and `no-copy`'s own refusal before rung-3, OD-61 E1-B-269), OD-02, OD-39, OD-45, OD-49, OD-58 ·
   **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** yes (OD-02, the PDI and its date, the go, the signed tag, the hand-out, the mailbox)
 - **Sources:** OD-61 (E1-B-269: the instance policy's five keys before rung-3; E1-SF-4: an
@@ -10527,7 +10585,8 @@ R-xx.
   `ready`), OD-39 (C18) as OD-45 (Q18) and OD-61 amend it, OD-49 (Q10), OD-27 (Q24), OD-28, OD-50,
   OD-12; OD-45 (Q15 as amended) and OD-55 (I4-Q19: three PDI runs per gating agent, the owner's
   stories on rung-1 and rung-2); the iteration-4 batch's independent review (the cut did not check
-  rung-2's counts); checked against OD-30…OD-61
+  rung-2's counts); the E1 review's second round (`no-copy`'s own refusal, B-989, gates the cut);
+  checked against OD-30…OD-61
 - **Files:** `docs/verification/cut-0.9-preview.md` (new), CHANGELOG (`[0.9.0-preview.N]`),
   `package.json` (the version, on the owner's go), `scripts/backlog.mjs` (`cut`'s tester lines
   and run-sheet counts; it reads B-525's `docs/verification/story-runs.md`)
@@ -10546,7 +10605,8 @@ R-xx.
      before the window's end (B-219), and the line cites the family and the date; RO-2, RO-5 and
      RO-6 stay `provisional` (OD-58, B-153); a PDI smoke (B-138); B-225 for every tester outside a
      PDI; B-269, B-270 and B-988, the instance owner's policy v2, its switch and its levers,
-     before rung-3 (OD-61 E1-B-269); B-518 (`0.9.0-preview.N`, the checksum, the signed tag);
+     before rung-3 (OD-61 E1-B-269); B-989, `no-copy`'s own refusal: the cut fails until B-989
+     is done; B-518 (`0.9.0-preview.N`, the checksum, the signed tag);
      B-427's safety-lite eval; the migration line from B-440's table (J1, J2, J8, J9 and J10 only
      as `ready` rows, OD-60 I4-U22); B-520; B-519 with its note and privacy notice; B-530's
      mailbox, the owner's own; B-517; B-125.
@@ -10569,15 +10629,16 @@ R-xx.
 - **Acceptance criteria:**
   1. `cut 0.9-preview` passes with every line evidenced and the SHA-256 and signed tag recorded;
      it fails on a placeholder channel, on a company-dev tester with an unmarked condition, on a
-     read-part line without a family and a date, and on a run sheet with fewer than 3 qualifying
-     PDI runs for a gating agent or fewer than three rung-2 stories, naming the agent or the rung.
+     read-part line without a family and a date, while B-989 is not done, and on a run sheet with
+     fewer than 3 qualifying PDI runs for a gating agent or fewer than three rung-2 stories,
+     naming the agent or the rung.
   2. B-521's test finds no story claim outside `coming` rows in README, PREVIEW.md or the SKILL
      description.
   3. The checklist names no host, instance, user or tester.
   4. The owner confirms the go and the hand-out in the chat.
 - **Tests to add:** `cut` cases: the placeholder channels, the company-dev conditions, the
-  story-claim line, the read-part line's family and date, fixture run sheets below and at the
-  rung-2 counts.
+  story-claim line, the read-part line's family and date, B-989 not done, fixture run sheets below
+  and at the rung-2 counts.
 - **Open points:** rung-4's cut (testers run stories of S1's class on `synthetic` PDIs) has no
   item yet (for the lead); the tester interview's scenario and report (open point 28).
 
@@ -11823,7 +11884,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 
 ### B-619 — Code at `discover` by default on `synthetic` and `internal` (step 2, volatile); never bulk on `confidential` in 1.0
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 3 ·
-  **Depends on:** B-230, B-616, B-245 · **Effort:** M · **Review:** security ·
+  **Depends on:** B-230, B-616, B-245, B-988 · **Effort:** M · **Review:** security ·
   **Stability:** volatile · **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-619, option a: `discover` never fetches code in bulk automatically on
   protected profiles; OD-36 (C9) is unchanged, so code on demand also stays refused on protected;
@@ -11831,11 +11892,13 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   P8 step 2 (as OD-46 amends it), OD-46 (Q3: no bulk code on `confidential` in 1.0;
   `discover --code --frame` instead, B-634) as OD-59 amends it, OD-36 (C9: code on demand never on
   protected), OD-30 (C1: protected profiles are read-only with a ticket), OD-33 (C7: no automatic
-  checks on protected); OPEN-POINTS-MAP a2 (bulk on `synthetic` and `internal` stays volatile); the
-  OPS and ENG reviews of OD-21; its open points (answered); checked against OD-30…OD-61
+  checks on protected), OD-31 (C13: the instance policy's lever `code: off`, B-988);
+  OPEN-POINTS-MAP a2 (bulk on `synthetic` and `internal` stays volatile); the OPS and ENG reviews
+  of OD-21; its open points (answered); the E1 review's second round (`code=off` also stops the
+  bulk code); checked against OD-30…OD-61
 - **Files:** `src/knowledge/discover.ts`, `code/fetch.ts`, `code/store.ts` (packs), the `discover`
   module (`--no-code`), tests, README, SECURITY.md; a SKILL change note
-- **Context to read:** OD-21, OD-36 (C9), OD-46 (Q3) and OD-61 (E1-B-619); B-616, B-245.
+- **Context to read:** OD-21, OD-36 (C9), OD-46 (Q3) and OD-61 (E1-B-619); B-616, B-245, B-988.
 - **What to do:**
   1. While `maskingGatePassed()` holds, `discover` (full and `--incremental`) on unprotected
      `synthetic` and `internal` profiles also fetches the code B-616 would select for every custom
@@ -11844,7 +11907,8 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   2. Never on `confidential` in 1.0, also with a record that allows code (OD-46): code there stays
      on demand, and a story's code comes through B-634. Never automatically on a protected
      profile, whatever its class (OD-61), where code on demand stays refused too (OD-36 C9). Never
-     outside `discover`.
+     outside `discover`, and never while the instance policy says `code=off` (B-988): no body is
+     fetched.
   3. Bulk bodies go into append-only pack files (one per discover, with an index); B-615 reads both
      layouts.
   4. Byte-capped pages with pacing; the discover checkpoint covers the code phase.
@@ -11855,8 +11919,10 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
      fetches no body, and `discover --code` there is refused; a failing gate record fetches none.
   2. A second `--incremental` with no code change transfers no body; an interrupted code phase
      resumes.
-- **Tests to add:** the class × protection matrix, with an injected gate record; canary rows for
-  packs.
+  3. With the instance policy's `code=off` (B-988), a full and an `--incremental` discover on an
+     unprotected `synthetic` profile with the gate passed fetch no body.
+- **Tests to add:** the class × protection matrix, with an injected gate record; the `code=off`
+  case; canary rows for packs.
 
 ### B-620 — ROW-COUNTS: row counts and indexes, from a source checked on the validation instance
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 2 ·
@@ -15862,9 +15928,10 @@ IDs from B-901.
      writes, reads through the wrapper) from `story-v1` on, as `keys=` and `writes=` do, and
      `discover` honours `off` and `no-copy` once B-270's switch is on (0.9-preview, before
      rung-3).
-  7. B-269 (policy v2, 0.9-preview) extends this parser and fragment, B-270 (0.9-preview) switches
-     its keys on, and B-988 adds the levers, all before rung-3 (OD-61 E1-B-269); nothing here
-     changes then except the keys and values it accepts.
+  7. B-269 (policy v2, 0.9-preview) extends this parser and fragment; B-270 (0.9-preview) switches
+     on only `mode`'s other values, `stories=`, `never=` and the policy reads outside `before()`;
+     B-988 adds the levers and B-989 `no-copy`'s own refusal, all before rung-3 (OD-61 E1-B-269);
+     nothing here changes then except the keys and values it accepts.
 - **Acceptance criteria:**
   1. A table over the property (missing, empty, malformed, an unknown key, `knowledgeChecks=off`,
      `mode=off`, `mode=no-copy`, `mode=read-only`, `keys` with and without the frame's key, `keys`

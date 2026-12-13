@@ -5,10 +5,11 @@
     "Each is a path and the SHA-256 of the line (of the path, for a hit in a file name), never the text: a changed line is a new hit,",
     "and an entry that matches no hit fails until it is removed.",
     "commits: commits on main whose message hits, by full sha, accepted by the full history scan only, until B-505 publishes a",
-    "fresh history. A range (a branch's own commits) accepts none, and a note is never accepted. Empty until B-509: once the",
-    "owner's list is in CI, he commits the output of `node scripts/identifier-gate.mjs --history --print-baseline` here.",
-    "An entry whose commit is no longer in the history, or whose message no longer hits, is stale and fails until it is removed."
+    "fresh history. A range (a branch's own commits) accepts none, and a note is never accepted. FIX-038 committed the output of",
+    "`node scripts/identifier-gate.mjs --history --print-baseline` under the owner's list: one commit, whose message names the instance.",
+    "An entry whose commit is no longer in the history or only pull-request refs reach it, or (judged with the list only) whose",
+    "message no longer hits, is stale and fails until it is removed."
   ],
   "hits": [],
-  "commits": []
+  "commits": [{ "sha": "ff65d8b4370fa059c90fbf185412567201ef8ced" }]
 }

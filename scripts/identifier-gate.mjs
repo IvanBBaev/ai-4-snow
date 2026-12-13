@@ -636,8 +636,11 @@ export function defaultRange(root = REPO_ROOT) {
  * { where, entry } or { where, rule }, `where` being `commit <short sha>`, `commit <short sha> (note)`,
  * `ref <n>` (the position in `git for-each-ref`), `ref <n> (tag message)` or `branch`, never the
  * text. The baseline ([{ sha }]) serves the full scan only and accepts a commit's message, never
- * its note: a note can change without changing the sha. Its entry is stale when the commit's
- * message no longer hits or the commit is not in the history. A range accepts nothing: an entry for
+ * its note: a note can change without changing the sha. Its entry is stale when the commit is not
+ * in the history (or only in pull-request refs, whose messages it never accepts) or, with the
+ * deny-list, when the commit's message no longer hits: without the list the hashed part cannot be
+ * judged, so an entry whose commit is still on a branch is not stale then (a run with the list
+ * judges it). A range accepts nothing: an entry for
  * one of its commits is refused, since a commit of the branch can still be reworded. In the full
  * scan, a commit only reachable from pull-request refs (and those refs' names) gives warnings,
  * not hits: anyone can open a pull request, and nobody here can delete its ref. `hitCommits` holds
@@ -710,7 +713,7 @@ export function scanHistory({ root = REPO_ROOT, matcher = null, patterns = readP
     hits: [...found.values()],
     warnings: [...warned.values()],
     baselined: [...messageHits].filter((sha) => accepted.has(sha)).length,
-    stale: range === null ? baseline.filter(({ sha }) => !messageHits.has(sha)) : [],
+    stale: range === null ? baseline.filter(({ sha }) => !messageHits.has(sha) && (matcher !== null || !scanned.has(sha) || pullOnly.has(sha))) : [],
     refused: range === null ? [] : baseline.filter(({ sha }) => scanned.has(sha)),
     hitCommits: [...messageHits].sort(),
     commits: scanned.size,

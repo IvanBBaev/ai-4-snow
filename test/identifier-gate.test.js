@@ -330,10 +330,11 @@ test("history: a planted entry in a commit message, a ref name and a tag message
   gitIn(root, "commit", "-q", "--allow-empty", "-m", "A clean message");
   const refs = gitIn(root, "for-each-ref", "--format=%(refname)").split("\n");
   const position = (ref) => refs.indexOf(ref) + 1;
-  const dir = outside({ "list.txt": listOf(ENTRY, PHRASE) });
+  const dir = outside({ "list.txt": listOf(ENTRY, PHRASE), "baseline.json": '{ "hits": [], "commits": [] }\n' });
   const env = { AI4SNOW_DENYLIST: path.join(dir, "list.txt") };
+  const empty = ["--baseline", path.join(dir, "baseline.json")];
 
-  const { code, out, err } = await cli(["--history", "--root", root], { env });
+  const { code, out, err } = await cli(["--history", "--root", root, ...empty], { env });
   assert.equal(code, 1);
   assert.deepEqual(
     out
@@ -359,14 +360,14 @@ test("history: a planted entry in a commit message, a ref name and a tag message
   const clean = repo({ "a.txt": "x\n" });
   gitIn(clean, "add", "a.txt");
   gitIn(clean, "commit", "-q", "-m", "Initial commit");
-  const passed = await cli(["--history", "--root", clean], { env });
+  const passed = await cli(["--history", "--root", clean, ...empty], { env });
   assert.equal(passed.code, 0, passed.out);
   assert.match(passed.out, /history passed: 0 hit\(s\), 0 warning\(s\); baseline: 0 accepted, 0 stale, 0 refused; 1 commits and 1 refs/);
 
   // A shallow clone hides commits: the history scan refuses it.
   const shallow = tempDir("ai4snow-gate-shallow-");
   execFileSync("git", ["clone", "-q", "--depth", "1", pathToFileURL(root).href, shallow], { stdio: "ignore" });
-  const refused = await cli(["--history", "--root", shallow], { env });
+  const refused = await cli(["--history", "--root", shallow, ...empty], { env });
   assert.equal(refused.code, 1);
   assert.match(refused.err, /the history scan needs every commit, and this clone is shallow/);
 });
@@ -408,7 +409,7 @@ test("history range: a planted host in a commit message fails, naming only the s
   assert.ok(!branch.out.includes("qqbranch"));
 });
 
-test("full history: a baselined commit's message is accepted, its note never; an entry whose message no longer hits or whose commit is gone is stale; --print-baseline lists message hits", async () => {
+test("full history: a baselined commit's message is accepted, its note never; an entry whose commit is gone is stale, and one whose message no longer hits is stale with the deny-list; --print-baseline lists message hits", async () => {
   const root = repo({ "a.txt": "x\n" });
   gitIn(root, "add", "a.txt");
   gitIn(root, "commit", "-q", "-m", "Initial commit");
@@ -422,8 +423,10 @@ test("full history: a baselined commit's message is accepted, its note never; an
     "planted.json": JSON.stringify({ hits: [], commits: [{ sha: planted }] }),
     "clean.json": JSON.stringify({ hits: [], commits: [{ sha: planted }, { sha: clean }] }),
     "missing.json": JSON.stringify({ hits: [], commits: [{ sha: planted }, { sha: "0".repeat(40) }] }),
+    "list.txt": listOf(ENTRY),
   });
   const full = (baseline, ...args) => cli(["--history", ...args, "--root", root, "--baseline", path.join(baselines, baseline)]);
+  const withList = { env: { AI4SNOW_DENYLIST: path.join(baselines, "list.txt") } };
   const rule = "host rule servicenow-host (not allow-listed in scripts/identifier-patterns.json)";
 
   assert.deepEqual(hitLines((await full("empty.json")).out), [`identifier gate: commit ${short}: ${rule}`]);
@@ -439,13 +442,20 @@ test("full history: a baselined commit's message is accepted, its note never; an
   assert.ok(!noted.out.includes("qqnote"));
   gitIn(root, "notes", "remove", planted);
 
-  const stale = await full("clean.json");
+  const stale = await cli(["--history", "--root", root, "--baseline", path.join(baselines, "clean.json")], withList);
   assert.equal(stale.code, 1);
   assert.deepEqual(hitLines(stale.out), [`identifier gate: ${formatStaleCommit({ sha: clean })}`]);
+  // Without the deny-list the hashed part cannot be judged: a commit still in the history is not stale.
+  const unjudged = await full("clean.json");
+  assert.equal(unjudged.code, 0, unjudged.out);
+  assert.match(unjudged.out, /history passed: 0 hit\(s\), 0 warning\(s\); baseline: 1 accepted, 0 stale, 0 refused/);
   const missing = await full("missing.json");
   assert.equal(missing.code, 1);
   assert.deepEqual(hitLines(missing.out), [`identifier gate: ${formatStaleCommit({ sha: "0".repeat(40) })}`]);
   assert.match(missing.out, /: remove it from the commits of scripts\/identifier-baseline\.json/);
+  const missingWithList = await cli(["--history", "--root", root, "--baseline", path.join(baselines, "missing.json")], withList);
+  assert.equal(missingWithList.code, 1);
+  assert.deepEqual(hitLines(missingWithList.out), [`identifier gate: ${formatStaleCommit({ sha: "0".repeat(40) })}`]);
 
   gitIn(root, "notes", "add", "-m", `Deployed to ${host("qqnote")}`, clean);
   const printed = await full("empty.json", "--print-baseline");
@@ -457,15 +467,43 @@ test("full history: a baselined commit's message is accepted, its note never; an
   assert.equal((await full("empty.json", "--print-baseline", "--range", "HEAD~1..HEAD")).code, 64, "the baseline serves the full scan only");
 });
 
-test("full history: a commit only reachable from pull-request refs is a warning naming its short sha; on a branch it fails", async () => {
+test("full history: an entry for a message only the deny-list matches is accepted with the list and not stale without it", async () => {
+  const root = repo({ "a.txt": "x\n" });
+  gitIn(root, "add", "a.txt");
+  gitIn(root, "commit", "-q", "-m", "Initial commit");
+  gitIn(root, "commit", "-q", "--allow-empty", "-m", `Fix the importer\n\nAsked by ${PHRASE.toUpperCase().replace(" ", "_")}.`);
+  const listed = gitIn(root, "rev-parse", "HEAD");
+  const dir = outside({ "list.txt": listOf(ENTRY, PHRASE), "listed.json": JSON.stringify({ hits: [], commits: [{ sha: listed }] }) });
+  const full = (env) => cli(["--history", "--root", root, "--baseline", path.join(dir, "listed.json")], { env });
+
+  const judged = await full({ AI4SNOW_DENYLIST: path.join(dir, "list.txt") });
+  assert.equal(judged.code, 0, judged.out);
+  assert.match(judged.out, /history passed: 0 hit\(s\), 0 warning\(s\); baseline: 1 accepted, 0 stale, 0 refused/);
+  const unjudged = await full({});
+  assert.equal(unjudged.code, 0, unjudged.out);
+  assert.match(unjudged.out, /history passed: 0 hit\(s\), 0 warning\(s\); baseline: 0 accepted, 0 stale, 0 refused/);
+  assert.deepEqual(
+    createMatcher(listOf(ENTRY, PHRASE)).scan(judged.out + judged.err + unjudged.out + unjudged.err),
+    [],
+    "no output line holds a planted entry",
+  );
+});
+
+test("full history: a commit only reachable from pull-request refs is a warning naming its short sha, and its baseline entry is stale; on a branch it fails", async () => {
   const root = repo({ "a.txt": "x\n" });
   gitIn(root, "add", "a.txt");
   gitIn(root, "commit", "-q", "-m", "Initial commit");
   const fork = gitIn(root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", `From a fork: ${host("qqfork")}`);
   const short = gitIn(root, "rev-parse", "--short", fork);
   gitIn(root, "update-ref", "refs/remotes/pull/7", fork);
-  const baseline = path.join(outside({ "empty.json": '{ "hits": [], "commits": [] }\n' }), "empty.json");
+  const baselines = outside({ "empty.json": '{ "hits": [], "commits": [] }\n', "fork.json": JSON.stringify({ hits: [], commits: [{ sha: fork }] }) });
+  const baseline = path.join(baselines, "empty.json");
   const rule = "host rule servicenow-host (not allow-listed in scripts/identifier-patterns.json)";
+
+  // An entry for a commit only pull-request refs reach accepts nothing: it is stale, list or none.
+  const pullEntry = await cli(["--history", "--root", root, "--baseline", path.join(baselines, "fork.json")]);
+  assert.equal(pullEntry.code, 1, pullEntry.out);
+  assert.ok(hitLines(pullEntry.out).includes(`identifier gate: ${formatStaleCommit({ sha: fork })}`), pullEntry.out);
 
   const warned = await cli(["--history", "--root", root, "--baseline", baseline]);
   assert.equal(warned.code, 0, warned.out);

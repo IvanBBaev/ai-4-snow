@@ -17873,6 +17873,37 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   0 hits on the tree, generator output included; the gate's tests pass.
 - **Tests to add:** none (the gate's tests; B-514 runs the list in CI).
 
+### FIX-038 — The one commit message that names the validation instance is baselined; a commit baseline entry is judged stale on its message only with the deny-list
+- **Wave:** FIX · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-037 ·
+  **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no (the owner's hashed list finds the commit; the baseline holds its sha only)
+- **Sources:** B-504 (the commit baseline: full shas, accepted by the full history scan only,
+  until B-505 publishes a fresh history; an entry whose commit is gone or whose message no longer
+  hits is stale); OD-58 (I4-U2, I4-Q29: the cleanup does not rewrite the history), OD-04; the
+  lead's order of 2026-12-13 (B-504's one-commit baseline: the full scan finds one commit message
+  with the instance's name); FIX-037
+- **Files:** `scripts/identifier-baseline.json`, `scripts/identifier-gate.mjs` (`scanHistory`'s
+  stale rule), `test/identifier-gate.test.js`, `CONTRIBUTING.md` (the history baseline's
+  paragraph), B-504's status file (`## Amended`)
+- **Context to read:** B-504's outcome; FIX-030 and FIX-037.
+- **What to do:**
+  1. Commit the output of `node scripts/identifier-gate.mjs --history --print-baseline`, run with
+     the owner's list, to the baseline's `commits`: one full sha, never the message.
+  2. Without the deny-list the gate cannot tell whether a message still hits through the hashed
+     list, so an entry whose commit a branch still reaches is not stale then; it is stale when its
+     commit is gone or only pull-request refs reach it (the scan never accepts their messages),
+     and, with the list, when its message no longer hits. Otherwise every run without the list
+     (the nightly until B-514's CI secret, a contributor without the list) would fail on the entry.
+  3. The gate's tests pass their own baseline file, never the repository's.
+  4. `CONTRIBUTING.md` states the rule and that FIX-038 committed the baseline.
+- **Acceptance criteria:** the full history scan passes with the list (1 accepted) and without it
+  (0 stale); with the list, an entry whose message no longer hits is stale; with or without it, an
+  entry whose commit is gone, or only pull-request refs reach, is stale; a range scan accepts none, as before; the tests fail on the
+  old stale rule.
+- **Tests to add:** the list-only entry with and without the list; the message case judged with
+  the list; the gone commit with the list; a pull-request-only entry without it; the history
+  test's own empty baseline.
+
 ### FIX-040 — `run --kb <id>` must not use a retained build of an older masking
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no

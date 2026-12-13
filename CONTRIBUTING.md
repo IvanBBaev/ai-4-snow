@@ -232,12 +232,13 @@ node scripts/identifier-gate.mjs --history                                      
 A history hit names the commit's short sha (with `(note)` for its note), the ref's position in
 `git for-each-ref` output or `branch`, never the text. Commit messages that cannot change any
 more (those on `main` from before the scrub) are accepted by full sha in the baseline's
-`commits`, by the full scan only, until B-505 publishes a fresh history: at B-509, once the list
-is in CI, the owner commits the output of `--history --print-baseline` (JSON entries, full shas
-only) there. A note is never accepted, since it can be added or edited without changing the
+`commits`, by the full scan only, until B-505 publishes a fresh history: FIX-038 committed the
+output of `--history --print-baseline` (JSON entries, full shas only), run under the owner's
+list. A note is never accepted, since it can be added or edited without changing the
 sha: edit or remove it (`git notes edit`, `git notes remove`). That list only shrinks too: an
-entry whose commit's message no longer hits, or whose commit is gone from the history, fails
-until it is removed. Ref and branch names are never baselined: rename or delete them.
+entry whose commit is gone from the history (or only in pull-request refs) fails until it is
+removed, and so does one whose message no longer hits when AI4SNOW_DENYLIST is set (without the
+list the hashed part cannot be judged). Ref and branch names are never baselined: rename or delete them.
 
 **What the list holds (owner).** The identifier classes of OD-28 and OD-39: the validation
 instance's id and its host label, the profile aliases, the names of custom applications and of

@@ -320,6 +320,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   deleted every row. `isValidField(name)` vouches for the name on that record's table only, and
   a field name with capitals is looked up in lower case, so `addQuery('Active', …)` is reported
   against `active` instead of skipped (FIX-010).
+- A field written as its label, or with capitals or spaces, in a filter or as a write target
+  (`addQuery('Assignment group', …)`, `setValue('Priority', …)`) is a certain `KB-UNKNOWN-FIELD`,
+  with or without knowledge: a warning on a read, refused with `--write` on every profile, and
+  neither stale knowledge, a suppression comment nor `--force` lowers it; with knowledge it names
+  the field whose label it is. Before, such a `--write` loop ran, and the platform, which drops a
+  condition on an unknown field, updated every row (FIX-008).
 - `agent install` and `agent uninstall` refuse a symbolic link or junction below the named
   folder (a linked `AGENTS.md`, skill folder or parent) before anything changes, write through
   exclusively created temp files, and count a CRLF copy of the skill as unchanged (B-254).

@@ -2,16 +2,21 @@
 // tables, fields, dot-walks and compared values checked against the knowledge build of the
 // instance it runs on. These findings are the schema preflight: there is no other checker.
 //
-// The rule runs only when the CLI hands it a knowledge build of the selected instance. Lookups
+// The rule checks names only when the CLI hands it a knowledge build of the selected instance;
+// without one it reports only fields written as their labels (below). Lookups
 // go through the knowledge access layer (src/knowledge/schema.ts), which reads one table's slice
-// of fields.tsv at a time. Every finding but a `certain` one (below) is a warning; the policy
-// turns the unknown table/field findings into blocks when the run asks for --write, and lowers
-// them all to info when the knowledge is stale, except on a protected instance
+// of fields.tsv at a time. Every finding but an impossible table name (below) is a warning; the
+// policy turns the unknown table/field findings into blocks when the run asks for --write, and
+// lowers all but the `certain` ones to info when the knowledge is stale, except on a protected
+// instance
 // (policy/prerun.ts). The names of the KB-UNKNOWN-TABLE, KB-UNKNOWN-FIELD and KB-FIELD-ON-CHILD
 // findings (`schemaRef`) may be newer than the build, so the wrapper checks them on the instance
 // before the script's first line (B-613, B-253); a name that no table a record may be on has is
 // checked on every one of them. A table name no instance can have (other characters than
-// letters, digits and _) cannot be checked, so its finding blocks and is `certain`.
+// letters, digits and _) cannot be checked, so its finding blocks and is `certain`. A field
+// name in a filter or write-target position with a character outside [a-z0-9_.], as a label
+// has (`Assignment group`, `Priority`), is no field name either: with or without knowledge its
+// KB-UNKNOWN-FIELD is `certain`, a warning that --write refuses and nothing lowers (FIX-008).
 // `A4S.count(table, query)` is checked as `new GlideAggregate(table)` with
 // `addEncodedQuery(query)`. A field name with capitals is looked up in lower case: `Active` is
 // reported against `active` (FIX-010).
@@ -105,6 +110,20 @@ const SYSTEM_FIELDS: ReadonlySet<string> = new Set([
 /** Names that are not dictionary fields but are valid on a record: catalog variables, metadata. */
 const PSEUDO_FIELDS: ReadonlySet<string> = new Set(["variables", "sys_meta", "variable_pool"]);
 
+/** Filter and write-target positions, where a field written as its label is a certain miss (FIX-008). */
+const LABEL_ROLES: ReadonlySet<Role> = new Set<Role>(["filter", "write", "order", "group"]);
+
+/** The first segment of a field path, before any pseudo-field, that no field name can be: one with a character outside [a-z0-9_]. */
+function labelAt(path: string): number | undefined {
+  const segments = path.split(".");
+  for (let at = 0; at < segments.length; at++) {
+    const segment = segments[at] ?? "";
+    if (PSEUDO_FIELDS.has(segment)) return undefined;
+    if (/[^a-z0-9_]/.test(segment)) return at;
+  }
+  return undefined;
+}
+
 /** Lower-case GlideRecord members that a dotted access may name without calling them. */
 const RECORD_MEMBERS: ReadonlySet<string> = new Set([
   "next",
@@ -191,9 +210,8 @@ function tablesOf(values: ValueSet, kind: "GR" | "GQ"): string[] | undefined {
 type Resolution =
   { ok: true; table: string; field?: FieldDef } | { ok: false; child: boolean; table: string; segment: string; at: number; below: string[]; column?: string };
 
-/** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. */
-export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } = {}): WalkRule {
-  const { schema } = knowledge;
+/** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. Without knowledge, only fields written as labels (FIX-008). */
+export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?: boolean } = {}): WalkRule {
   const tableUses: TableUse[] = [];
   const fieldUses: FieldUse[] = [];
   const queryUses: Array<Use & { query: string; tables: string[]; binding?: number | string }> = [];
@@ -220,7 +238,8 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
     const name = ctx.values.stringOf(node);
     if (name === undefined) return;
     const path = name.split("$")[0] ?? name;
-    if (!FIELD_PATH.test(path.toLowerCase()) || TEXT_QUERY_FIELDS.has(path)) return;
+    const label = LABEL_ROLES.has(role) && labelAt(path) !== undefined;
+    if (TEXT_QUERY_FIELDS.has(path) || !(label || FIELD_PATH.test(path.toLowerCase()))) return;
     const use: FieldUse = { node, how: `${how}('${name}')`, tables, path, role };
     if (extra.op !== undefined && extra.value) {
       const values = literals(extra.value, ctx);
@@ -352,9 +371,19 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
       path = value.field;
       if (!tables.includes(value.table)) tables.push(value.table);
     }
-    if (path === undefined || !FIELD_PATH.test(path.toLowerCase()) || RECORD_MEMBERS.has(path.split(".")[0] ?? "")) return;
+    if (path === undefined || RECORD_MEMBERS.has(path.split(".")[0] ?? "")) return;
     const role: Role = parent?.type === "AssignmentExpression" && parent.left === node ? "write" : "read";
-    fieldUses.push({ node: node.property, how: sourceName(node) || path, tables, path, role, ...(path !== path.toLowerCase() ? { caseOnly: true } : {}) });
+    // A write to a member that no field name can be (FIX-008); a read with capitals may be a method (FIX-010).
+    const label = role === "write" && labelAt(path) !== undefined;
+    if (!label && !FIELD_PATH.test(path.toLowerCase())) return;
+    fieldUses.push({
+      node: node.property,
+      how: sourceName(node) || path,
+      tables,
+      path,
+      role,
+      ...(path !== path.toLowerCase() && !label ? { caseOnly: true } : {}),
+    });
   };
 
   return {
@@ -376,7 +405,8 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
           confidence?: Confidence;
           binding?: number | string;
           schemaRef?: PolicyFinding["schemaRef"];
-          certain?: boolean;
+          /** `block`: blocks whatever the flags (B-253); `warn`: a warning that --write refuses (FIX-008). Nothing lowers either. */
+          certain?: "block" | "warn";
         } = {},
       ): void => {
         const line = use.node.loc!.start.line;
@@ -391,11 +421,68 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
         if (more.binding !== undefined) finding.binding = more.binding;
         if (more.schemaRef) finding.schemaRef = more.schemaRef;
         if (more.certain) {
-          finding.action = "block";
+          if (more.certain === "block") finding.action = "block";
           finding.certain = true;
         }
         ctx.report(finding);
       };
+
+      const consequence = (role: Role): string =>
+        role === "filter"
+          ? " The platform ignores a condition on an unknown field, so the query may match every row."
+          : role === "write"
+            ? " The platform ignores a write to an unknown field."
+            : "";
+
+      // FIX-008: a field written as its label, or with capitals or spaces, in a filter or
+      // write-target position. No field has such a name, so the miss is certain, with or without
+      // knowledge: neither stale knowledge, a comment, a guard nor --force lowers it. With
+      // knowledge, `meant` is what the record's table has: the field whose label it is, the field
+      // it is in lower case, or a did-you-mean.
+      const reportLabel = (use: FieldUse, at: number, meant?: { table: string; names: string[]; how: "label" | "case" | "near" }): void => {
+        const segments = use.path.split(".");
+        const segment = segments[at] ?? "";
+        const prefix = segments.slice(0, at).join(".");
+        const names = meant?.names ?? [];
+        const suggestions = names.map((name) => (prefix ? `${prefix}.${name}` : name));
+        const full = names.map((name) => `${meant?.table}.${name}`);
+        const means =
+          !full.length || meant?.how === "near"
+            ? ""
+            : meant?.how === "label"
+              ? ` It is the label of ${full.join(", ")}.`
+              : ` In lower case it is ${full.join(", ")}.`;
+        report(
+          "KB-UNKNOWN-FIELD",
+          use,
+          `${use.how}: '${segment}' is not a field name: field names have only lower-case letters, digits and _.${means}${consequence(use.role)}`,
+          {
+            ...(suggestions.length ? { suggestions } : {}),
+            fix: !suggestions.length
+              ? "Use the field's name (lower-case letters, digits and _), not its label."
+              : meant?.how === "near"
+                ? `Did you mean ${suggestions.join(" or ")}? Check with ai-4-snow kb table ${meant.table}.`
+                : `Use ${suggestions.join(" or ")}.`,
+            ...(use.binding !== undefined ? { binding: use.binding } : {}),
+            ...(meant ? { schemaRef: { table: meant.table, field: segment, suggestions: full } } : {}),
+            certain: "warn",
+          },
+        );
+      };
+      const reportLabels = (meaning?: (table: string, use: FieldUse, at: number) => Parameters<typeof reportLabel>[2]): void => {
+        for (const use of fieldUses) {
+          const at = LABEL_ROLES.has(use.role) ? labelAt(use.path) : undefined;
+          if (at === undefined) continue;
+          if (meaning) for (const table of use.tables) reportLabel(use, at, meaning(table, use, at));
+          else reportLabel(use, at);
+        }
+      };
+      if (!knowledge) {
+        reportLabels();
+        return;
+      }
+
+      const { schema } = knowledge;
       const built = schema.describe();
       // B-253: a name created after discover is not in the knowledge; the wrapper checks every
       // such name on the instance before the script's first line. --raw has no wrapper.
@@ -439,13 +526,6 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
         }
         return { ok: true, table };
       };
-
-      const consequence = (role: Role): string =>
-        role === "filter"
-          ? " The platform ignores a condition on an unknown field, so the query may match every row."
-          : role === "write"
-            ? " The platform ignores a write to an unknown field."
-            : "";
 
       const checkValues = (use: FieldUse, table: string, def: FieldDef): void => {
         if (!use.op || !use.values || !EQUALITY.has(use.op)) return;
@@ -497,6 +577,7 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
       };
 
       const checkField = (use: FieldUse): void => {
+        if (LABEL_ROLES.has(use.role) && labelAt(use.path) !== undefined) return;
         const results = use.tables.map((table) => resolve(table, use.path));
         const ok = results.find((r): r is Extract<Resolution, { ok: true }> => r.ok);
         if (ok) {
@@ -557,6 +638,29 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
 
       const roleOf = (role: FieldRole): Role => (role === "orderBy" ? "order" : role === "groupBy" ? "group" : "filter");
 
+      // FIX-008: a field written as its label needs no knowledge to be reported; a knowledge read
+      // that fails only loses what it means.
+      reportLabels((table, use, at) => {
+        try {
+          const miss = resolve(table, use.path);
+          if (miss.ok || miss.at !== at) return undefined;
+          const fields = schema.fields(miss.table);
+          const label = fields.filter((f) => f.label.trim().toLowerCase() === miss.segment.toLowerCase()).map((f) => f.field);
+          if (label.length) return { table: miss.table, names: label.slice(0, 3), how: "label" };
+          if (miss.column) return { table: miss.table, names: [miss.column], how: "case" };
+          return {
+            table: miss.table,
+            names: suggest(
+              miss.segment,
+              fields.map((f) => ({ name: f.field, label: f.label })),
+            ),
+            how: "near",
+          };
+        } catch {
+          return undefined;
+        }
+      });
+
       // A knowledge read that fails must not stop the analysis: the KB checks are skipped.
       try {
         for (const use of tableUses) {
@@ -572,7 +676,7 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
             report("KB-UNKNOWN-TABLE", use, `${use.how}: '${use.table}' cannot be a table name (only letters, digits and _), so no instance has it.`, {
               ...(names.length ? { suggestions: names } : {}),
               fix,
-              certain: true,
+              certain: "block",
             });
             continue;
           }

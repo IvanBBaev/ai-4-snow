@@ -408,15 +408,20 @@ stop the run; they come back in `analysis`.
   `KB-REFERENCE-LITERAL` and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
   can have blocks); with `--write`, each table or field they report as unknown refuses the script
   (exit 3). They do not report a name built at run time or on a record whose table they cannot
-  tell, a view's or remote table's field, a field name with spaces, a table the script checks
-  itself with `isValid()` or `gs.tableExists()` (its fields are still checked), or a field it
-  checks with `isValidField()` on that record's table. A field name with capitals is looked up in
-  lower case (`Active` is reported against `active`). While the knowledge is stale they are only
-  information (`KB-STALE`), except on a protected instance.
+  tell, a view's or remote table's field, a table the script checks itself with `isValid()` or
+  `gs.tableExists()` (its fields are still checked), or a field it checks with `isValidField()`
+  on that record's table. A field name with capitals is looked up in lower case (`Active` is
+  reported against `active`). A field written as its label, or with any character but lower-case
+  letters, digits and `_` (`"Assignment group"`, `"Priority"`), in a filter or as a write target
+  is no field name: its `KB-UNKNOWN-FIELD` comes with or without knowledge (with knowledge it
+  names the field whose label it is) and is certain: a warning on a read, refused with `--write`
+  on every profile, and neither stale knowledge, a suppression comment nor `--force` lowers it.
+  While the knowledge is stale the others are only information (`KB-STALE`), except on a
+  protected instance.
   The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be
   newer than the build (the message says so), so every run that sends them checks them on the
   instance first (see the helpers above). `analysis.knowledge` names the build they were checked
-  against; without knowledge the KB rules are skipped.
+  against; without knowledge the KB rules report only fields written as labels.
 - Correctness and performance (`CORR-*`, `PERF-*`, read tier): mistakes that fail at run time
   block with `resolve: "fix"` (an undeclared name that is a typo of a declared one,
   `current`/`g_form` in a background script, `next()` without `query()`, `getAggregate` without

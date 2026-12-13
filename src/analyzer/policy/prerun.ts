@@ -37,9 +37,9 @@ export interface PolicyFinding extends Finding {
    */
   schemaRef?: { table: string; field?: string; suggestions?: string[] };
   /**
-   * The finding holds whatever the knowledge's state and nothing can check it at run time (a
-   * table name no instance can have, B-253): it blocks, and no stale knowledge, comment or
-   * --force lowers it.
+   * The finding holds whatever the knowledge's state: no stale knowledge, comment or --force
+   * lowers it. A table name no instance can have blocks (B-253); a field written as its label
+   * warns on a read and, like any unknown field, refuses --write (FIX-008).
    */
   certain?: boolean;
 }

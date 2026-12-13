@@ -342,6 +342,53 @@ test("a table-existence check no longer turns off the field checks: a guarded de
   assert.deepEqual([accepted.exit, kbFinding(accepted.json)], [0, undefined]);
 });
 
+// FIX-008 (RETRO-939dc41): a field written as its label, with capitals or spaces, is no field name.
+test("a --write loop over a field written as its label is refused and sends nothing, with or without knowledge", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const seed = loadSeed();
+  seed.tables.task.fields.assignment_group = { label: "Assignment group" };
+  seed.tables.incident.rows.forEach((row, i) => (row.assignment_group = i < 3 ? "network" : "service_desk"));
+  const loop = (name) =>
+    `var gr = new GlideRecord('incident');\ngr.addQuery('${name}', 'network');\ngr.query();\nwhile (gr.next()) {\n  gr.setValue('short_description', 'Escalated');\n  gr.update();\n}\n`;
+  // The control: like the platform, the fake instance drops the condition on the label and updates every row.
+  const control = createRuntime({ seed });
+  control.run(loop("Assignment group"));
+  assert.equal(control.writes.filter((w) => w.op === "update").length, 12);
+
+  const runtime = createRuntime({ seed });
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const known = setup({ extracted: FAKE_KB }).env;
+  const unknown = testEnv();
+  writeInstance(unknown, "dev");
+  const write = ["--write", "--reason", "escalate the network incidents", "--no-history"];
+  for (const [env, kb] of [
+    [known, "with knowledge"],
+    [unknown, "without knowledge"],
+  ]) {
+    for (const extra of [[], ["--force"]]) {
+      const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write, ...extra], {
+        env,
+        stdin: loop("Assignment group"),
+        fetchImpl,
+        now: () => TAKEN + DAY,
+      });
+      assert.deepEqual([exit, json.failure, kbFinding(json).action, json.analysis.forced], [3, "blocked", "block", undefined], `${kb} ${extra}`);
+    }
+    // A read with the label is a warning, which names the field when the knowledge has the label.
+    const { file, cwd } = scratch(
+      "var gr = new GlideRecord('incident');\ngr.addQuery('Priority', 1);\ngr.setLimit(5);\ngr.query();\nreturn gr.getRowCount();\n",
+    );
+    const read = await runCli(["check", file, "-i", "dev"], { env, cwd, now: () => TAKEN + DAY });
+    const f = kbFinding(read.json);
+    assert.deepEqual([read.exit, read.json.decision, f.action, f.suggestions], [0, "warn", "warn", kb === "with knowledge" ? ["priority"] : undefined], kb);
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  // The field's name passes, and the loop updates only the rows it selects.
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write], { env: known, stdin: loop("assignment_group"), fetchImpl, now: () => TAKEN + DAY });
+  assert.equal(exit, 0, JSON.stringify(json.error ?? json.analysis));
+  assert.equal(runtime.writes.filter((w) => w.op === "update").length, 3);
+});
+
 test("a name no table the record may be on has is checked on every one; a variable reused for another table is not flagged", async () => {
   const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
   // The instance has incident.u_xx (added after the build), sys_user has no such field, and the knowledge lists neither.

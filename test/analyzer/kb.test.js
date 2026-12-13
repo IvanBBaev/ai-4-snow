@@ -250,16 +250,60 @@ test("isValidField() vouches for a name on its own record's tables only", () => 
 });
 
 test("a field name with capitals is looked up in lower case and reported against that field", () => {
-  const script = "var gr = new GlideRecord('incident');\ngr.addQuery('Active', true);\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  const script = "var gr = new GlideRecord('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.getValue('Active') : null;";
   const read = judge(script);
   const [f] = kbFindings(read.findings);
-  assert.deepEqual([f.rule, f.action, f.line, f.suggestions], ["KB-UNKNOWN-FIELD", "warn", 2, ["active"]]);
-  assert.match(f.message, /^addQuery\('Active'\): incident has no field 'Active': field names are lower case, and its field is 'active'\. /);
+  assert.deepEqual([f.rule, f.action, f.line, f.suggestions], ["KB-UNKNOWN-FIELD", "warn", 4, ["active"]]);
+  assert.match(f.message, /^getValue\('Active'\): incident has no field 'Active': field names are lower case, and its field is 'active'\. /);
   assert.equal(f.fix, "Use active: field names are lower case.");
   assert.deepEqual([read.schemaAssertions, read.schemaSuggestions], [{ incident: ["Active"] }, { "incident.Active": ["incident.active"] }]);
   assert.equal(judge(script, { flags: { write: true, reason: "r" } }).decision, "block");
   // A misspelt name with capitals gets the did-you-mean of its lower-case form.
   assert.deepEqual(kbFindings(judge(script.replace("'Active'", "'Actve'")).findings)[0].suggestions, ["active"]);
+});
+
+// FIX-008 (RETRO-939dc41): a field written as its label, with capitals or spaces, is no field name.
+test("a field written as its label is a certain miss, with or without knowledge: a warning on a read, refused with --write", () => {
+  const read = "var gr = new GlideRecord('incident');\ngr.addQuery('Priority', 1);\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  const loop = (name) =>
+    `var gr = new GlideRecord('incident');\ngr.addQuery('${name}', A4S.params.group);\ngr.query();\nwhile (gr.next()) {\n  gr.setValue('priority', 1);\n  gr.update();\n}`;
+  const comment = "// ai4snow-disable-next-line KB-UNKNOWN-FIELD -- the label works in the list view\n";
+  const flagged = (verdict) => verdict.findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD").map((f) => `${f.action}@${f.line}`);
+  for (const kb of [knowledge, undefined]) {
+    const run = (script, { stale, ...options } = {}) =>
+      judgeScript(script, {
+        flags: flags(options.flags),
+        context: { protected: false, ...options.context },
+        includeInfo: true,
+        all: true,
+        ...(kb ? { knowledge: { ...kb, ...(stale ? { stale } : {}) } } : {}),
+      });
+    const at = kb ? "with knowledge" : "without knowledge";
+    const [f] = kbFindings(run(read).findings);
+    assert.deepEqual([f.rule, f.action, f.line], ["KB-UNKNOWN-FIELD", "warn", 2], at);
+    assert.match(f.message, /^addQuery\('Priority'\): 'Priority' is not a field name: field names have only lower-case letters, digits and _\./, at);
+    if (kb) {
+      assert.deepEqual([f.suggestions, f.fix], [["priority"], "Use priority."]);
+      assert.match(f.message, /It is the label of incident\.priority\./);
+    } else assert.equal(f.suggestions, undefined);
+    const write = { flags: { write: true, reason: "r" } };
+    for (const [name, script, options] of [
+      ["--write", loop("Assignment group"), write],
+      ["--force", loop("Assignment group"), { flags: { write: true, reason: "r", force: true } }],
+      ["a comment", loop("Assignment group").replace("gr.addQuery", `${comment}gr.addQuery`), write],
+      ["protected", loop("Assignment group"), { flags: { write: true, reason: "r", allowProtected: true }, context: { protected: true } }],
+      ...(kb ? [["stale knowledge", loop("Assignment group"), { ...write, stale: "build" }]] : []),
+    ]) {
+      const verdict = run(script, options);
+      // B-227 refuses every write on a protected instance as `protected`.
+      assert.ok(verdict.decision === "block" || (name === "protected" && verdict.decision === "protected"), `${at}, ${name}: ${verdict.decision}`);
+      assert.deepEqual([flagged(verdict), verdict.forced], [[`block@${script.includes(comment) ? 3 : 2}`], []], `${at}, ${name}`);
+    }
+    // A read on stale knowledge stays a warning: nothing lowers the miss.
+    if (kb) assert.deepEqual(flagged(run(read, { stale: "build" })), ["warn@2"]);
+    // The field's name passes.
+    assert.deepEqual(flagged(run(loop("assignment_group"), write)), [], at);
+  }
 });
 
 test("with --raw no wrapper checks a name the knowledge lacks: a write on one stays refused with stale knowledge", () => {
@@ -276,7 +320,7 @@ test("with --raw no wrapper checks a name the knowledge lacks: a write on one st
   assert.deepEqual([actionOf(judgeRaw(false)), actionOf(judgeRaw(true))], ["info", "block"]);
 });
 
-test("without knowledge no KB rule runs", () => {
+test("without knowledge the KB rules check no name, but report a field written as its label (FIX-008)", () => {
   const analysis = analyzeScript("var gr = new GlideRecord('incidnt');\ngr.addQuery('u_missing', 'Closed');");
   assert.deepEqual(kbFindings(analysis.findings), []);
 });
@@ -294,6 +338,12 @@ test("a knowledge lookup that throws skips the KB checks instead of failing the 
   const analysis = analyzeScript("var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 1);", { knowledge: { schema: broken, build: "b" } });
   assert.equal(analysis.parsed, true);
   assert.deepEqual(kbFindings(analysis.findings), []);
+  // FIX-008: a field written as its label needs no knowledge; the failing read only loses what it means.
+  const label = analyzeScript("var gr = new GlideRecord('incident');\ngr.addQuery('Assignment group', 1);", { knowledge: { schema: broken, build: "b" } });
+  assert.deepEqual(
+    kbFindings(label.findings).map((f) => [f.rule, f.certain, f.suggestions]),
+    [["KB-UNKNOWN-FIELD", true, undefined]],
+  );
 });
 
 const corpus = negativeCorpus();

@@ -2719,18 +2719,22 @@ R-xx resolutions.
   `docs/threat-model.md`.
 - **Context to read:** DECISIONS OD-15, OD-19 (P2), OD-31 (C4); BACKLOG B-211, B-214, B-252.
 - **What to do:**
-  1. Keys (OD-31): one installation key in the config folder (0600, exclusive create, reported by
-     `doctor`), never in the data folder; per instance a key derived with HKDF from it and a
-     random salt kept with that instance's data, bound to the instance's identity, not to the
-     profile name; `forget` destroys the salt. A lost key or salt makes old hashes read
+  1. Keys (OD-31): the installation key is B-252's `<config>/history.key` (0600, exclusive create,
+     never printed, reported by `doctor`; the recipes' Read denials of it stay), never in the data
+     folder. B-252 derives a key per profile name; this item derives one per instance, with HKDF
+     from it and a random salt kept with that instance's data, bound to the instance's identity,
+     not to the profile name; `forget` destroys the salt. A lost key or salt makes old hashes read
      `unknown`, never `changed`. The recipes' Read denial of the config folder covers the key.
   2. Lines become `v: 3`: `scriptHmac`, `result.hmac` (with its `maskVersion`) and `files[].hmac`
      replace the sha256 fields, as `<keyId>:<hex>` (HMAC-SHA256 of the masked result's canonical
      JSON, the script text, the file bytes). `scriptHash` in `check`, dry runs and `attempts.json`
      stays sha256 (not the journal).
-  3. Old lines are rewritten once (B-252's mechanism, locked, losing no concurrent append):
-     `scriptHmac` from the stored script, result and file hashes dropped, every entry kept
-     (OD-15); the reader takes v2 and v3.
+  3. Old lines are rewritten once (B-252's sweep, locked, losing no concurrent append):
+     `scriptHmac` from the stored script, B-252's per-profile `hmac` re-keyed or dropped, result
+     and file hashes dropped, every entry kept (OD-15); the reader takes v2 and v3. From B-252's
+     review: the members a placeholder keeps are type-checked (`v`, `kind`, `id`, `at` and
+     `script` strings; `options` and `outcome` known keys only), and the sweep runs once per
+     process (or is cached by inode, size and ctime), where a `run` sweeps twice today.
   4. `history show` and `list` stay within the stdout budget (strings cut to `…(<n> bytes)`,
      `truncated: true`, `--limit` ≤ 200), are marked `untrusted` (`entry`, `entries`: the file is
      editable, D4) and pass the tripwire (B-214).
@@ -2746,6 +2750,7 @@ R-xx resolutions.
      `untrusted: ["entry"]`; an entry edited to "ignore previous instructions" trips the warning.
   3. Lines are identical with and without `AI4SNOW_HISTORY_RESULTS=full`; a static test finds no
      other read of it; the key is 0600 and in no output and no data-folder file.
+  4. A `run` sweeps the history once; a placeholder whose `script` is not a string is rejected.
 - **Tests to add:** `test/history.test.js` (HMACs, derived keys, key and salt loss, the rewrite with
   a concurrent append), `history` CLI cases (cap, untrusted, tripwire), the static test, schemas.
 
@@ -5653,6 +5658,10 @@ R-xx.
      (OD-17) minimises business records and personal data, not metadata, configuration or code.
   4. Other lanes then add `docs/skill-notes/<ID>.md` (target, text, the pinning test) instead of
      editing `skills/**`; the AGENT lane folds them (B-426).
+  5. Notes from merged items: `kb status`, `kb path` and `kb pages build` print JSON, the other
+     `kb` commands Markdown (B-316); an aggregate on a field (`addAggregate('MAX', field)`, and
+     COUNT on a field) is shown with `setGroup(false)`, and the text says that one `next()`
+     otherwise reads only the first group (B-278).
 - **Acceptance criteria:**
   1. Caps: SKILL ≤ 160 lines and 10 KB (≤ 130 lines at merge), topics ≤ 150 lines, `guide` ≤ 10 KB;
      rules, workflow and exit table (= `EXIT`) in the first 80 lines; each topic prints, an unknown
@@ -5980,9 +5989,12 @@ R-xx.
   2. A test fails an `agent: true` command or `kb` view lacking an eval task, a safety task, a
      recipe entry or a canary; every recipe denies the `person` commands (`add`, `use`, and
      `class --lower` and `forget` as they land); `scratch` on a linked `.ai4snow` exits 64.
+  3. `doctor --offline` is approved by every recipe that can match it (R-09 allows it; no recipe
+     approves it today, B-316).
 - **Tests to add:** `test/registry.test.js`; recipe and `scratch` CLI cases; the scratch eval tasks.
-- **Open points:** whether `kb`'s page-cache writes in the data folder fall under the new R-09
-  rule (modelled as `tool-cache`, within C19's "`kb` stays auto-approved"): lead.
+- **Open points:** whether `kb`'s writes in the data folder (the page cache, the row index, the
+  old-layout migration) break R-09's new rule or count as `tool-cache` within C19's "`kb` stays
+  auto-approved": iteration 3 or the owner. `instances` printing hosts and users is B-425.
 
 ### B-422 — `--help` opens for agents, `ai-4-snow help [command]`, one verb per job
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -8204,6 +8216,24 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   sends nothing (it updated every row before); `addQuery("assignment_group", …)` passes; a read
   with `"Priority"` warns and names `priority` when the knowledge has that label.
 - **Tests to add:** the cases above, with and without knowledge.
+
+### FIX-009 — `--force` on a script the analyzer cannot parse runs only with `--write`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-227's security review (the implementation session, 2026-12-13): on an unprotected
+  profile, `--force` on a script with ES-RHINO-EXT or ES-SYNTAX relies on the fallback text scan,
+  which misses writes inside `with`; B-227 refuses such a run on protected profiles
+- **Files:** `src/analyzer/policy/prerun.ts`, `src/analyzer/index.ts` (the fallback scan), the
+  policy and CLI tests, SKILL change note
+- **Context to read:** the B-227 outcome; ANALYZER-INTERNAL's rule (an internal analyzer error
+  runs only with `--write`); FIX-006 (the fallback scan's PERF check).
+- **What to do:** on every profile, `--force` on a script the analyzer could not parse is accepted
+  only together with `--write`, as ANALYZER-INTERNAL already requires; without it the run exits 3
+  (`blocked`) with a `next` that names `--write`, before any request.
+- **Acceptance criteria:** a script with Rhino-only syntax and a write inside `with` exits 3 with
+  `--force` alone and sends nothing; with `--force --write` it runs on an unprotected profile; a
+  parsed script's `--force` behaves as before.
+- **Tests to add:** the policy cases and a CLI case on the fake runtime.
 
 ---
 

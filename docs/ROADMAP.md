@@ -433,6 +433,7 @@ How the table works:
 | FIX-006 | PERF-HUGE-TABLE judges each query on its own; unreadable filters and tables block | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-006--perf-huge-table-judges-each-query-on-its-own-unreadable-filters-and-tables-block) |
 | FIX-007 | CORR-UNDEFINED-VAR: a class named like its variable is not a typo | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-007--corr-undefined-var-a-class-named-like-its-variable-is-not-a-typo) |
 | FIX-008 | A field written as its label is a certain miss: refused on a write, flagged on a read | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-008--a-field-written-as-its-label-is-a-certain-miss-refused-on-a-write-flagged-on-a-read) |
+| FIX-009 | `--force` on a script the analyzer cannot parse runs only with `--write` | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-009----force-on-a-script-the-analyzer-cannot-parse-runs-only-with---write) |
 <!-- backlog:table:end -->
 
 ---

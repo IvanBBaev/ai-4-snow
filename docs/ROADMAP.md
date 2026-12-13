@@ -314,6 +314,9 @@ How the table works:
 | B-255 | Failed write runs: never "retry"; platform log lines never flip a finished run | I2 | — | 0.9-internal | — | — | done e3c261b | [spec](BACKLOG.md#b-255--failed-write-runs-never-retry-platform-log-lines-never-flip-a-finished-run) |
 | B-256 | Test environment isolation and a per-test timeout | I2 | — | 0.9-internal | — | — | done cb26d4d | [spec](BACKLOG.md#b-256--test-environment-isolation-and-a-per-test-timeout) |
 | B-257 | Attribute every posted script | I2 | — | 0.9-internal | — | — | done 88ba36d | [spec](BACKLOG.md#b-257--attribute-every-posted-script) |
+| FIX-001 | Proxy tunnel: check the instance's certificate for an IP host; refuse `https://` proxies; one proxy parser | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-001--proxy-tunnel-check-the-instances-certificate-for-an-ip-host-refuse-https-proxies-one-proxy-parser) |
+| FIX-002 | Masking: the secret shapes B-250 leaves, and tests for masking on read | FIX | DATA | 0.9-internal | 1 | B-250 | todo | [spec](BACKLOG.md#fix-002--masking-the-secret-shapes-b-250-leaves-and-tests-for-masking-on-read) |
+| FIX-003 | A long condition with `<` no longer makes `kb page flows/…` exit 70 | FIX | KNOWLEDGE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-003--a-long-condition-with--no-longer-makes-kb-page-flows-exit-70) |
 <!-- backlog:table:end -->
 
 ---

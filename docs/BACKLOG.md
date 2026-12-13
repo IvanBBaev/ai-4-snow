@@ -4460,9 +4460,13 @@ R-xx.
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Depends on:** — · **Effort:** S ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-29, OD-31, OD-38 (U13, U18); L-04 (every posted script, its trailer, reason and
-  ticket, and its result stay in the instance's execution history)
+  ticket, and its result stay in the instance's execution history); the retroactive reviews of
+  `7cc37a4` and `dcef842` (OD-38 C16; [RETRO-7cc37a4](review-records/RETRO-7cc37a4.md) findings 2
+  and 3, [RETRO-dcef842](review-records/RETRO-dcef842.md) finding 2)
 - **Files:** SECURITY.md (:139-140, :211), README, `package.json` (`description`), SKILL (:93),
-  `docs/threat-model.md`, a new test of retired claims
+  `docs/threat-model.md`, `docs/agents.md`, the help texts in `src/cli.ts`, the `kb.stale`
+  descriptions in `schemas/{kb-status,kb-path,kb-pages-build,run}.v1.json`, a new test of
+  retired claims
 - **Context to read:** OD-29, OD-31 (the journal) and OD-38 in DECISIONS.md.
 - **What to do:**
   1. SECURITY.md: "every script" → "every script and its result"; the execution history is not
@@ -4471,9 +4475,17 @@ R-xx.
   2. "audited run" in README and the npm description become what is true (a recorded run, a
      local journal); SKILL: `gs.info` also writes to syslog; reading all domains is not claimed
      (OD-31).
-  3. A test fails on the retired claims in README, `package.json`, `--help`, SKILL and SECURITY.md.
+  3. The history is a journal (OD-15), never "the local audit trail": `--help` and
+     `history --help`, docs/agents.md and the threat model's asset A7; the threat model's SEC-R-17
+     lists "the history keeps every entry (OD-15)" as open, as SECURITY.md does.
+  4. The `kb.stale` description in the four schemas drops the 30-day age limit and `age`: stale
+     is false while nothing seen contradicts the knowledge; age never makes knowledge stale
+     (OD-16); `kb status` reports `ageDays`.
+  5. A test fails on the retired claims in README, `package.json`, `--help`, SKILL, SECURITY.md,
+     docs/agents.md, the threat model and the schemas' descriptions ("audit trail", the age limit).
 - **Acceptance criteria:** the listed lines say what is built; the retired-claims test passes and
-  fails on a planted claim.
+  fails on a planted claim, including "audit trail" in the threat model and the age limit in a
+  schema description.
 - **Tests to add:** the retired-claims test.
 
 ---
@@ -5251,6 +5263,98 @@ waits for them. Sources name the iteration-2 findings (I2-*), kept outside the r
 - **Acceptance criteria:** the golden discovery scripts end with the trailer; the static test
   passes; README and SECURITY describe the real behaviour.
 - **Tests to add:** the static test; golden updates.
+
+---
+
+## FIX — Fixes outside items
+
+Defects found outside an item's own review (retroactive reviews, audits). Each has a status file
+`docs/backlog/FIX-nnn.md` and follows the same rules as an item.
+
+### FIX-001 — Proxy tunnel: check the instance's certificate for an IP host; refuse `https://` proxies; one proxy parser
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `aa1cb5b` (OD-38 C16;
+  [RETRO-aa1cb5b](review-records/RETRO-aa1cb5b.md), findings 1–5); `f7fb4a8` (the tunnel);
+  SEC-R-10 (the workspace's environment can set a proxy)
+- **Files:** `src/http.ts` (`tunnel`, `proxyFor`, `proxyProblem`), `src/doctor.ts` (the proxy
+  check, `probeCheck`), `src/cli.ts` (the pre-check), `test/http.test.js`,
+  `test/cli/doctor.test.js`, CHANGELOG
+- **Context to read:** RETRO-aa1cb5b; B-105 (refused insecure TLS); R-01 as OD-32 amends it.
+- **What to do:**
+  1. The tunnel's TLS handshake checks the instance's certificate against the instance's host,
+     for a name and an IP alike: `tls.connect` gets `host` (and `servername` for a name), never
+     only the socket, whose host is the proxy's.
+  2. Only `http:` proxies (a plain CONNECT to the proxy) pass the check; `https:` is refused like
+     `socks5:`, with exit 64, `failure: "config"` and the hint `HTTPS_PROXY=http://host:port`;
+     `doctor`'s proxy check fails on it instead of warning.
+  3. One parser for `proxyFor` and `proxyProblem`: the credentials are decoded inside its error
+     handling (a malformed `%` sequence is a `config` refusal naming the variable, never echoing
+     its value), and an IPv6 literal loses its brackets.
+  4. The pre-check ignores the proxy setting when NO_PROXY matches the instance (the transport's
+     `bypassesProxy`), so a run that never uses the proxy is not refused.
+  5. `doctor --online` does not sign in through a proxy setting the check refuses ("not probed:
+     the proxy setting is not usable"), as it already does for disabled TLS.
+- **Acceptance criteria:**
+  1. A local proxy that answers the CONNECT itself with a valid certificate for its own name fails
+     the handshake for an instance addressed by IP (`ERR_TLS_CERT_ALTNAME_INVALID`), and no
+     sign-in request reaches it.
+  2. `HTTPS_PROXY=https://u:p@proxy:443` exits 64 `config` before any request and prints no
+     credential.
+  3. A `%` in the credentials exits 64 `config` naming HTTPS_PROXY; `http://[::1]:<port>` tunnels.
+  4. A `socks5h://` setting with NO_PROXY matching the instance runs directly; `doctor --online`
+     with a refused setting makes no request.
+- **Tests to add:** the cases above in `test/http.test.js` (a local proxy with its own
+  certificate) and `test/cli/doctor.test.js`.
+
+### FIX-002 — Masking: the secret shapes B-250 leaves, and tests for masking on read
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-250 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `18512b3` (OD-38 C16;
+  [RETRO-18512b3](review-records/RETRO-18512b3.md), findings 3 and 6); OD-17, OD-21 (P9), OD-36 (C8)
+- **Files:** `src/redact.ts`, `src/analyzer/data/secret-patterns.json` (or B-250's masking data
+  file), `src/knowledge/extract.ts`, `src/knowledge/pages/flow.ts`, `src/knowledge/view.ts`,
+  `test/redact.test.js`, `test/object-pages.test.js`, B-250's planted-secret corpus
+- **Context to read:** RETRO-18512b3; B-250, B-240, B-245.
+- **What to do:**
+  1. A term on a secret-named field is masked whatever its operator: the encoded-query operators
+     (`LIKE`, `STARTSWITH`, `ENDSWITH`, `>=`, `<=`, `IN`, …) as well as `=`, `==`, `===`, `!=`,
+     `!==` and `:`; every element of an `IN` list is masked.
+  2. The URL rule also runs on URLs inside `text` columns (conditions, qualifiers) and accepts a
+     `${…}` placeholder as the scheme.
+  3. JavaScript comparisons with the literal first or behind a getter are masked:
+     `'x' == current.u_token`, `current.getValue('u_token') == 'x'`,
+     `gs.getProperty('x.api_key') == 'x'`.
+  4. In a URL path, the segment after a secret-named segment (`/token/<value>/`) is masked
+     whatever its length.
+  5. Tests pin masking on read: `flow_triggers.tsv` and `overrides.tsv` rows written with
+     unmasked secrets, as a build from before OD-17 holds them, are masked by the flow page,
+     `kb field` and `kb table`; an endpoint longer than 500 code points is cut with its `kb grep`
+     pointer.
+- **Acceptance criteria:**
+  1. Each shape of RETRO-18512b3's finding 3 is masked in storage, `raw/`, `index.db` and `kb`
+     output and is a case of B-250's corpus; its negatives (sys_ids, GUIDs, encoded queries,
+     `${…}`) stay unmasked.
+  2. Removing the page's own masking, or restoring the endpoint's short value, fails a test.
+- **Tests to add:** the corpus cases; the read-path tests.
+
+### FIX-003 — A long condition with `<` no longer makes `kb page flows/…` exit 70
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `18512b3` ([RETRO-18512b3](review-records/RETRO-18512b3.md),
+  finding 4); OD-17 (conditions kept whole, a long one cut with a `kb grep` pointer)
+- **Files:** `src/knowledge/pages/flow.ts`, `src/knowledge/pages/object-cache.ts`,
+  `test/object-pages.test.js`
+- **Context to read:** RETRO-18512b3; `serveRendered` in `src/knowledge/pages/core.ts` (its
+  `oversized` path).
+- **What to do:**
+  1. The flow page cuts a condition by its escaped length (or leaves room for `sanitize`'s
+     growth), so the page fits its token cap.
+  2. `serveObjectPage` catches the page-budget error and serves the body uncached with the
+     oversized note, as `serveRendered` does.
+- **Acceptance criteria:** a flow whose trigger condition is `"u_n<1^".repeat(600)` renders with
+  the condition cut and its `kb grep` pointer, and the command exits 0.
+- **Tests to add:** the case above.
 
 ---
 

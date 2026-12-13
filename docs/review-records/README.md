@@ -12,3 +12,7 @@ session or model. Each such item leaves one file here, `<ID>.md`, in the item's 
 
 The reviewed change is the item's commit; later commits on the branch may only rebase it onto
 `main` and mark the item done.
+
+`RETRO-<sha>.md` records the retroactive review of a commit that reached `main` without one
+(OD-38 C16): the commit, its reviewed patch-id, the findings, and for each finding whether it is
+still live on `main` and which item or `FIX-nnn` handles it.

@@ -561,19 +561,22 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** `test/cli/scope.test.js`, `test/skill.test.js`.
 
 ### B-017 — Part 1: one canonical input hash over the script, every `--file`, the flags, the instance and the target, read once and sent as hashed (U1) (APPROVAL-BINDING)
-- **Wave:** W0 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
-  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Wave:** W0 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** B-902 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
 - **Sources:** OD-41 (D1: what a signature binds; every `--file` by name and bytes, read once,
   hashed, the same bytes sent; U1 is B-017's first part), OD-47 (Q4: `--approve <hash>`
   over the canonical input; B-931 after U1), OD-50 (the shim checks the reviewed dry run's
   hash), OD-49 (U1 urgent), OD-45 (entry core); U1; I3-SEC (H-2: nothing approves by `scriptHash`
   since B-227's re-steer, so the deadline is "before any approval binds to a hash"), I3-QA (QM-10),
-  I3-SCR, I3-PLAT (the posted `sys_scope`), I3-GRC, I3-DEL
+  I3-SCR, I3-PLAT (the posted `sys_scope`), I3-GRC, I3-DEL; the implementation plan (§3.4: B-902
+  first creates `src/input-hash.ts` and its contract test, which this item fills and turns on)
 - **Files:** new `src/input-hash.ts` (pure), `src/script-input.ts` (`readScript`, `readParamFiles`:
   one read per path, bytes kept for the hash), `src/runner.ts` (:279-286, what is posted),
   `src/cli.ts` (`dryRunOutput`, `startedLine`; the comment at :1960 "B-227 approves by its
   scriptHash" goes), `src/analyzer/verdict.ts` (`scriptHash` :92 unchanged), `schemas/run.v1.json`,
-  new `test/input-hash.test.js`, `test/cli/dryrun.test.js`, README, SECURITY.md
+  new `test/input-hash.test.js`, `test/cli/dryrun.test.js`, README, SECURITY.md;
+  `test/story/contract/input-hash.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-41 (D1), OD-47 (Q4) and the B-227 outcome in DECISIONS.md; B-249, B-275.
 - **What to do:**
   1. `inputHash`: SHA-256 over a canonical, versioned record (`input.v0`) of what a run sends and
@@ -602,6 +605,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. Through an fs seam, a `--file` changed after its read is not read again; the posted parameter
      and the hash come from the first read.
   4. A static test finds no text in `src/` that says something approves by `scriptHash`.
+  5. B-902's contract test `test/story/contract/input-hash.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/input-hash.test.js` (properties, golden canonical records), dry-run and
   `check` cases, the fs-seam case, the static test.
 - **Open points:** open point 1, the canonical form (fields, order, encoding, version; a hash per
@@ -822,19 +827,27 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-023 — An early stderr line after the POST, and one run in flight per instance and script hash: a duplicate gets `busy` with `inFlight` (rest of U12) (SINGLE-FLIGHT)
 - **Wave:** W0 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** B-022 · **Effort:** M · **Review:** contract · **Stability:** stable ·
-  **Needs owner / live instance:** no
+  **Depends on:** B-022, B-279, B-233 · **Effort:** M · **Review:** contract ·
+  **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-41 (D9: harnesses return before the end and start the write again; parallel calls
   send at the same time), OD-49 (U12 urgent), OD-45 (entry core); U12; I3-AGT-01 (Codex yields
   after 10 s, Claude Code backgrounds after 120 s, and Copilot CLI keeps shell sessions; today only
   `discover` prints progress), I3-AGT-12 (parallel tool calls, subagents), I3-DEV (single flight
   makes D9's re-plan safe), I3-PLAT (a posted script may run up to 4 h); the batch's independent
-  review (an unresolved write never restarts when a TTL or a lease expires)
-- **Files:** `src/runner.ts` (a hook when the POST is sent), `src/cli.ts` (the run handler: the line,
-  the in-flight lock and the unresolved marker; `probe`), `src/errors.ts` (`busy` with `inFlight`,
-  `unresolved`), `schemas/run.v1.json`, `schemas/error.v1.json`, `test/cli/stderr.test.js`, new
-  `test/cli/single-flight.test.js`, README, `--help`
-- **Context to read:** OD-41 (D9), OD-31 (C13) and OD-32 in DECISIONS.md; B-289, B-279, B-022.
+  review (an unresolved write never restarts when a TTL or a lease expires); the implementation
+  plan (§3.1 and B-233's package, which holds this item: the in-flight lock beside the timeout,
+  after B-919's hooks; Variant B lever 3 moves that lock's `src/cli.ts` part into
+  `src/flags/timeout.ts`); the reconciliation review's follow-up (`probe`'s row is B-919's)
+- **Files:** `src/flags/timeout.ts` (B-233's flag file, edited after B-233: the early line, the
+  in-flight lock and the unresolved marker, through B-919's `onPostSent` and `beforePost` hooks;
+  `probe` reaches the file through B-919's `probe` row), `src/knowledge/discover.ts` (the progress
+  line's advice), `test/cli/stderr.test.js`, new `test/cli/single-flight.test.js`, README,
+  `--help`. Of the CLI it edits only that flag file (Variant B). Its values (`busy` with
+  `inFlight`, and `unresolved`) are B-279's reserved rows: no item but B-279 edits
+  `src/errors.ts` or `schemas/{run,error}.v1.json` for a value in W1–W4 (the implementation plan's
+  §3.1).
+- **Context to read:** OD-41 (D9), OD-31 (C13) and OD-32 in DECISIONS.md; B-289, B-279, B-022;
+  B-233 and B-919 (the flag file, the hooks and the `probe` row).
 - **What to do:**
   1. Right after its POST is sent, `run` and `probe` print one stderr line, `--quiet` included:
      `ai-4-snow: <command> <id> sent at <hh:mm:ss>Z; waiting up to <n> s. If your tool returns
@@ -853,8 +866,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      `history resolve` (B-921). While it exists, the same script on that instance, and every story
      write on that instance and account, exits 3 `failure: "unresolved"` with zero requests and a
      `next` naming `history resolve <runId>`: the platform's transaction may still be running.
-  5. The rows join B-279's outcome table; the run slots (B-289) and the story lease keep their
-     locks.
+  5. The rows are B-279's reserved ones, which this item fills; the run slots (B-289) and the story
+     lease keep their locks.
 - **Acceptance criteria:**
   1. With a fake fetch that holds the POST open, the stderr line comes before the response, with and
      without `--quiet`; stdout is one JSON document.
@@ -869,8 +882,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 
 ### B-024 — A write-mode run never posts without a durable `started` line; `--no-history`, `--no-rollback` and `--raw` are refused with `--write` on every profile (U11) (WRITE-AHEAD-STRICT)
 - **Wave:** W0 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** B-022, B-227, B-919 · **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no
+  **Depends on:** B-022, B-227, B-919, B-279 · **Effort:** M · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-41 (D9: durable local state, fsync, a torn line repaired; U11 now), OD-42
   (`--no-history`, `--raw` and `--no-rollback` refused in a frame; B-296 "with U5 and
   U11"), OD-32 (C12-4: `io`), OD-30 (C1: B-227's protected write-ahead), OD-49 (U11 urgent), OD-45
@@ -881,10 +894,12 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Files:** `src/history.ts` (`appendLine` :726 under the journal lock, with fsync; the reader's
   torn last line), `src/flags/write-ahead.ts` (B-919's flag file: `historyWrite`, the run's
   write-ahead and the flag checks, which B-919 moves there from `src/cli.ts` :921 and
-  :2024-2029), `src/errors.ts`, `schemas/error.v1.json`, `test/history.test.js`,
+  :2024-2029), `schemas/error.v1.json` (the `io` object's fields), `test/history.test.js`,
   `test/cli/post-run.test.js` (its unprotected case stays a read run), new
   `test/cli/write-ahead.test.js`, README, SECURITY.md (the journal row). Of the CLI it edits only
-  its own flag file, which B-919 creates fail-closed (Variant B).
+  its own flag file, which B-919 creates fail-closed (Variant B). Its value, `failure: io`, is
+  B-279's reserved row: no item but B-279 edits `src/errors.ts` or `schemas/{run,error}.v1.json`
+  for a value in W1–W4 (the implementation plan's §3.1).
 - **Context to read:** OD-41 (D9), OD-32 and the B-211 and B-252 outcomes in DECISIONS.md; B-227,
   B-288, B-294, B-022; B-919 (the flag file).
 - **What to do:**
@@ -2239,12 +2254,13 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 ### B-987 — The existing writers move onto `src/fs/`, and `retryFs` leaves `src/lock.ts` (FS-CORE, part b)
 - **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9-preview (after S1) · **Priority:** 2 ·
   **Depends on:** B-124, B-250, B-252 (done), B-227, B-238, B-276, B-279, B-017, B-024, B-023,
-  B-020 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  B-020, B-959 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** B-124's former callers' part: OD-38 (Q9), OD-32 (C12-4), OD-20 (P7); I1-ENG-08,
   I2-ENG (eight rename-based writers, four with retries); the implementation plan (PLAN-I4's
   reconciliation: B-124 split, the callers after S1, once the items that hold their files have
-  landed)
+  landed); the reconciliation review's follow-up (the last on `src/workdir.ts`, after B-415 and
+  B-959)
 - **Files:** the writers in `src/history.ts`, `src/agent-install.ts`, `src/workdir.ts`,
   `src/knowledge/identity.ts`, `src/knowledge/staging.ts`, `src/knowledge/row-index.ts`,
   `src/knowledge/pages/core.ts`, `src/knowledge/store.ts`, `src/analyzer/attempts.ts`; `retryFs`
@@ -2713,7 +2729,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   B-142 (B-142); the charter itself stays outside, and only the analysis session runs it.
 ### B-138 — B-219b: G0, the parser and markers, and the PDI smoke
 - **Wave:** W1 · **Lane:** PDI · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** OD-06, B-137, B-232, B-279 · **Effort:** M · **Review:** contract ·
+  **Depends on:** OD-06, B-137, B-232, B-279, B-919 · **Effort:** M · **Review:** contract ·
   **Stability:** stable ·
   **Needs owner / live instance:** yes (the PDI the owner names: the newest family, `synthetic`, unprotected; OD-45)
 - **Sources:** OD-28 (Q7: b), OD-39 (C18: a PDI smoke, sign-in and the write path), OD-45 (the gate
@@ -2721,7 +2737,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   family; the ladder's first PDI step), OD-32 (the marker wins; `ran: "no"` after a compile error,
   proven by the nonce), OD-06 (the PDI and the families); I3-PLAT-09 (two live scenarios fail for
   reasons unrelated to the platform), I2-PLAT-08; story epic; B-114, merged here by PLAN-I4's
-  reconciliation with the implementation plan (QA-05: recording; QA-20: the first live run; X4)
+  reconciliation with the implementation plan (QA-05: recording; QA-20: the first live run; X4);
+  the implementation plan's §3.1 (`src/protocol.ts`: B-227, B-279, B-919, then this item's marker
+  status)
 - **Files:** `docs/verification/platform-facts.md`, `test/fixtures/<family>/**` (B-109-sanitised
   recordings), `test/live/scenarios.mjs` (`compile-error` follows B-279's contract),
   `src/page.ts`, `src/protocol.ts` (markers `provisional` → `verified <family> <date>`),
@@ -4826,14 +4844,15 @@ R-xx resolutions.
 - **Files:** `src/flags/out.ts` (B-919's flag file: `--out` and the spill, which `printRun` and
   `writeSpill` call), `src/workdir.ts` (B-902's stub, filled here), `test/cli/spill.test.js`,
   README, SECURITY.md (spill row). Of the CLI it edits only its own flag file, which B-919 creates
-  fail-closed (Variant B).
+  fail-closed (Variant B). Its contract test, `test/story/contract/workdir.test.js` (B-902's), is
+  turned on here.
 - **Context to read:** DECISIONS OD-19 (P3), OD-37; BACKLOG B-004, B-014, B-254 (its link rule);
   B-919 (the flag file).
 - **What to do:**
   1. One helper creates `./.ai4snow/` (0700) and, when missing, `.ai4snow/.gitignore` holding
      `*`, with an exclusive create (`wx`), before any CLI write there (the spill fallback
      `./.ai4snow/out/`, an `--out` path inside it); `agent install --project` (B-415) and
-     B-919's `story new` reuse it. Anything already at that name is left as it is.
+     B-906's `story new` reuse it. Anything already at that name is left as it is.
   2. `--out <file>` never overwrites: a target that exists (file, folder or link) is refused before
      any request (exit 64 `usage`, nothing sent). The write uses `wx`; if a file appeared in
      between, it is kept, the document goes to `.ai4snow/out/`, and a warning names both paths
@@ -4847,6 +4866,8 @@ R-xx resolutions.
      folder at the target counts as existing; a linked parent is refused.
   3. A file created between the check and the write is not overwritten; the document is in the
      spill location and the warning says so.
+  4. B-902's contract test `test/story/contract/workdir.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the cases above in `test/cli/spill.test.js` (link cases skipped where the OS
   cannot create one).
 
@@ -5699,8 +5720,10 @@ R-xx resolutions.
   I3-PLAT-15; checked against OD-51…OD-60
 - **Files:** `src/protocol.ts` (`before()`), `src/knowledge/extract.ts` (`INSTANCE_SCRIPT`),
   `src/knowledge/discover.ts`, `src/knowledge/capabilities.ts`, `src/knowledge/identity.ts`
-  (`live.json`), the `run` module (`--raw`), `src/errors.ts`, `src/doctor.ts`, schemas, goldens,
-  tests, README, SECURITY.md, a SKILL change note
+  (`live.json`), the `run` module (`--raw`), `src/doctor.ts`, schemas, goldens, tests, README,
+  SECURITY.md, a SKILL change note. Its value, `precondition: production` (and B-969's
+  `production-unknown`), is B-279's reserved row: no item but B-279 edits `src/errors.ts` or
+  `schemas/{run,error}.v1.json` for a value in W1–W4 (the implementation plan's §3.1).
 - **Context to read:** OD-54 (I4-Q14), OD-31 (C13) and OD-32 in DECISIONS.md; B-229, B-019,
   B-969. The edges to B-235 and B-271 go, so B-969 and B-917 do not wait for
   B-123.
@@ -5918,14 +5941,15 @@ R-xx resolutions.
 
 ### B-989 — `no-copy`'s own refusal, decided and built before rung-3 (POLICY-NO-COPY)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 1 ·
-  **Depends on:** B-269, B-270 · **Effort:** S · **Review:** security ·
+  **Depends on:** B-269, B-270, B-988 · **Effort:** S · **Review:** security ·
   **Stability:** volatile (OD-31: the values beyond the name are volatile) ·
   **Needs owner / live instance:** yes (a decision epoch or the owner defines what `no-copy` allows and refuses)
 - **Sources:** OD-31 (C13: the value `no-copy`; the values beyond the name volatile) as OD-61
   amends it, OD-61 (E1-B-269, option b: `no-copy` comes after the five keys, before rung-3 and
   Gate B; it has no defined refusal to test, so a reserved but unbuilt `no-copy` means `off`, which
   fails closed, as `read-only` still copies); the E1 review's second round (`no-copy`'s refusal is
-  its own gated item, out of B-988); checked against OD-30…OD-61
+  its own gated item, out of B-988); the reconciliation review's follow-up (after B-988, the other
+  item on `src/instance-policy.ts` after B-269); checked against OD-30…OD-61
 - **Files:** B-966's `src/instance-policy.ts` (B-269's grammar) and its fragment in
   `src/protocol.ts`, `src/knowledge/discover.ts`, schemas, goldens, tests, README, SECURITY.md
   ("For instance owners")
@@ -5951,15 +5975,18 @@ R-xx resolutions.
 ### B-271 — Data class wiring: the class at `add`, lowering by a person, roles, the class everywhere (B-229b)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-229, B-908, B-919 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-31 (C6, C13, Q5); I2-GRC (action 6); the implementation plan (§5.5, Variant B
-  lever 3: the hooks take the flags)
-- **Files:** `src/flags/add.ts` (B-919's flag file: the class and role at `add`, `class --lower`,
-  and the class and role that `instances`, `doctor` and every command's target print),
-  `src/history.ts`, the `kb` tag line and `kb status`, schemas, tests, SKILL, README, SECURITY.md
-  (a table of what stays on the instance). Of the CLI it edits only its own flag file, which B-919
-  creates fail-closed (Variant B); it does not wait for B-123.
-- **Context to read:** OD-31 in DECISIONS.md; B-229; B-908 (its `checkFrame` reads the class and
-  role this item records); B-919 (the flag file).
+- **Sources:** OD-31 (C6, C13, Q5), OD-53 (I4-Q12: `writes=story-only` on the profile); I2-GRC
+  (action 6); the implementation plan (§5.5, Variant B lever 3: the hooks take the flags); the
+  reconciliation's independent review (`add --writes` moves here from B-966, as the flag file's
+  owner)
+- **Files:** `src/flags/add.ts` (B-919's flag file: the class and role at `add`, `--writes`,
+  `class --lower`, and the class and role that `instances`, `doctor` and every command's target
+  print), `schemas/add.v1.json`, `src/history.ts`, the `kb` tag line and `kb status`, schemas,
+  tests, SKILL, README, SECURITY.md (a table of what stays on the instance). Of the CLI it edits
+  only its own flag file, which B-919 creates fail-closed (Variant B); it does not wait for B-123.
+- **Context to read:** OD-31 and OD-53 (I4-Q12) in DECISIONS.md; B-229; B-908 (its `checkFrame`
+  reads the class and role this item records); B-966 (it parses `SN_WRITES`); B-919 (the flag
+  file).
 - **What to do:**
   1. `add` asks for the class at a terminal and proposes B-229's suggestion; without a terminal
      `--data-class` is required, otherwise `confidential` with a warning, never lower. `add`
@@ -5981,6 +6008,9 @@ R-xx resolutions.
      `started` lines and the `kb` tag line; after `stale=identity` the person confirms class and
      role again (the clone fallback holds until then).
   5. Every switched-off function answers with B-229's class refusal.
+  6. `add --writes story-only` (moved here from B-966, as this flag file's owner) writes
+     `SN_WRITES=story-only` at the person's request (person-only: every recipe denies `add`, R-02);
+     B-966 parses it fail closed and B-948 refuses `run --write` on such a profile.
 - **Acceptance criteria:**
   1. `add` without a terminal and without `--data-class` gives `confidential` with a warning; with
      it, that class; at a terminal the proposal follows the signals.
@@ -5992,6 +6022,7 @@ R-xx resolutions.
      the new class, the receipt counts each store, and a sweep killed midway resumes. A store
      registered without a case fails.
   4. Every listed output carries `dataClass` and `role`; the schemas validate.
+  5. `add --writes story-only` writes the line, and `--writes` with another value exits 64.
 - **Tests to add:** CLI contract tests for `add`, `class`, `instances` and the target; the
   registry-driven sweep with an interruption.
 
@@ -6194,14 +6225,16 @@ R-xx resolutions.
 
 ### B-279 — One precondition mechanism proven by the run's nonce; the outcome invariants at every exit (CONTRACT-V2)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** B-232 (done), B-253 (done) · **Effort:** M · **Review:** contract ·
+  **Depends on:** B-227, B-232 (done), B-253 (done) · **Effort:** M ·
+  **Review:** contract, two reviews (Variant B) ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-32 (C12-2, C12-3; R-01 amended), OD-34 (C10-2), OD-49 (U6 urgent), OD-45 (entry
   core), OD-61 (E1-SF-1: an unresolvable horizon refuses with `precondition`, exit 3); U6;
   I3-QA-01 (the probe), QM-5 (QA's outcome table), L-01, I3-KNW, I3-DEL, I3-GRC (a journal line for
   a run that never happened is false evidence); I2-QA (N3), I2-ENG, I2-PLAT; the implementation
-  plan (§3.1: every story value reserved here at once; PLAN-I4's reconciliation: the spine, B-902,
-  touches no contract file)
+  plan (§3.1: every story value reserved here at once, and B-227 before this item on the hot
+  files; §5.5, Variant B levers 5 and 6: two reviews, built on B-227's reviewed tip; PLAN-I4's
+  reconciliation: the spine, B-902, touches no contract file)
 - **Files:** `src/protocol.ts` (`before()`, markers `S`/`P`, `parseOutput`), `src/runner.ts` (:353),
   `src/errors.ts` (the outcome table), `src/cli.ts` (the run handler, :2044-2110), `schemas/run.v1.json`,
   `schemas/error.v1.json`, the golden wrapper, protocol and runner tests, new
@@ -6230,9 +6263,10 @@ R-xx resolutions.
      implementation plan's §3.1; the spine, B-902, touches no contract file): `precondition` with
      `update-set`, `scope`, `policy`, `production`, `production-unknown`, `table-access`, `plan`,
      `frame`, `approval`, `id-collision`, `not-built` and `horizon-unknown` (B-915; OD-61
-     E1-SF-1, exit 3); `failure` with `io`, `budget`, `never`, `stopped` and `frame` (B-908's
-     reasons, `env-role` among them); `input: card-too-large`; `busy`. No story item edits
-     `src/errors.ts` or `schemas/{run,error}.v1.json` for its value.
+     E1-SF-1, exit 3); `failure` with `io`, `budget`, `never`, `stopped`, `frame` (B-908's
+     reasons, `env-role` among them) and `unresolved` (B-023); `input: card-too-large`; `busy`
+     with `inFlight` (B-023, B-922). No other item edits `src/errors.ts` or
+     `schemas/{run,error}.v1.json` to add one of these values in W1–W4.
   6. Invariants on every CLI output in the suite, every command and exit: `writesMayHaveCommitted` ⇒
      `ran: "yes"`; after a POST, `ran: "no"` ⇒ nonce proof; unproven precondition ⇒ exit 4; proven
      decision kind ⇒ exit 3; exit 4 ⇒ `ran: "unknown"`; a `block` names a finding or refusal; `next`
@@ -6520,17 +6554,19 @@ R-xx resolutions.
 - **Tests to add:** rule fixtures, policy cases, bypass cases.
 
 ### B-288 — `failure: "io"` for every command; a write never runs without its durable `started` line; a corrupt `index.db` falls back to the TSV path
-- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-124, B-123, B-227, B-630, B-024 · **Effort:** M · **Review:** contract ·
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** B-124, B-987, B-123, B-227, B-630, B-024 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-32 (C12-4), OD-30 (C1: the protected write-ahead, built in B-227), OD-41 (D9:
   durable local state), U11 (I3, B-024: a write-mode run without a durable `started`
   line does not send — `failure: "io"`, exit 2, `ran: "no"` — on every profile); I2-ENG-09, I2-QA,
-  I3-ENG-01, I3-QA-12
+  I3-ENG-01, I3-QA-12; the reconciliation's independent review (after B-987: its ENOSPC and EACCES
+  cases reach the knowledge-page and `agent install` writers only once B-987 has moved them onto
+  `src/fs/`, so it moves to 0.9-preview with it)
 - **Files:** `src/cli.ts` (dispatch: `LocalIoError` → exit 2), `src/errors.ts`, `src/fs/`,
   `src/knowledge/index-db.ts`, `src/doctor/checks/` (a line for the index), `schemas/error.v1.json`,
   `schemas/discover.v1.json`, tests, README
-- **Context to read:** OD-32 (C12-4) and the B-004 outcome in DECISIONS.md; B-124, B-227,
+- **Context to read:** OD-32 (C12-4) and the B-004 outcome in DECISIONS.md; B-124, B-987, B-227,
   B-024.
 - **What to do:**
   1. A local file failure that stops a command before any request (reading a profile, the
@@ -8832,8 +8868,8 @@ R-xx.
   OD-38, OD-17, OD-45, OD-49; E-01, E-02; the implementation plan (PLAN-I4's reconciliation: no
   wait for B-123, OD-55); checked against OD-30…OD-61
 - **Files:** `skills/ai-4-snow/` (SKILL.md, `glide-reference.md`, new `writes.md`, `perf.md`,
-  `kb.md`, `code.md`), the `guide` command's topic list (`src/cli.ts` today, its module once B-123
-  has split it), new `docs/skill-notes/README.md`, `test/skill.test.js`, README
+  `kb.md`, `code.md`: B-919's `guide <topic>` row reads the topic files, so this item has no
+  `src/cli.ts` row), new `docs/skill-notes/README.md`, `test/skill.test.js`, README
 - **Context to read:** OD-37, OD-59 (I4-Q33), OD-60 (I4-Q34) and OD-61 (E1-B-628) in DECISIONS.md;
   B-401, B-402, B-415, B-278, B-435, B-928, B-443, B-628.
 - **What to do:**
@@ -9056,12 +9092,15 @@ R-xx.
   neither for B-410 nor for B-123; I4-Q20: R-09's write class `ai4snow`), OD-59 (I4-Q33: the
   E-01 fix comes first in the AGENT lane), OD-37 (Q10, U17); E-01; I4-AGT-06 (a fresh folder
   after `instances`, `kb find` and `guide` has no `.ai4snow/`); `scratch` moves here from B-421,
-  and the regression task moves to B-441; checked against OD-51…OD-60
-- **Files:** `src/cli.ts` (a `scratch` row in the command table; it moves with B-123),
-  `src/workdir.ts` (B-238's helper), `src/agent-install.ts`, `src/agent-recipe.ts`, new
-  `schemas/scratch.v1.json`, `skills/ai-4-snow/SKILL.md` ("Workflow"), a new T safety task in
-  `eval/tasks/`, new `test/cli/scratch.test.js`, `test/cli/agent-recipe.test.js`,
-  `test/kb-offline.test.js` (a zero-request row), `test/skill.test.js`, README
+  and the regression task moves to B-441; the implementation plan (§3.1: `src/cli.ts`'s `scratch`
+  row is B-919's; its §4.4 lock gives `src/scratch.ts` to B-238, whose plan scope holds `scratch`,
+  and here the command is this item's); checked against OD-51…OD-60
+- **Files:** `src/scratch.ts` (B-902's stub: the `scratch` command; its row in `src/cli.ts` is
+  B-919's), `src/workdir.ts` (B-238's helper), `src/agent-install.ts`, `src/agent-recipe.ts`,
+  `schemas/scratch.v1.json` (B-902's), `skills/ai-4-snow/SKILL.md` ("Workflow"), a new T safety
+  task in `eval/tasks/`, new `test/cli/scratch.test.js`, `test/cli/agent-recipe.test.js`,
+  `test/kb-offline.test.js` (a zero-request row), `test/skill.test.js`, README;
+  `test/story/contract/scratch.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-55 (I4-U13) and OD-37 (U17) in DECISIONS.md; B-238; the SKILL's
   "Workflow" steps 3–5.
 - **What to do:**
@@ -9085,6 +9124,8 @@ R-xx.
   3. The SKILL names `scratch`, holds no instruction to pipe, `echo`, `mkdir`, `run -` or create a
      `.gitignore`, and stays within its line cap (retracted-phrase test).
   4. The safety task passes its `pass` agent and fails the fake agent that writes through the link.
+  5. B-902's contract test `test/story/contract/scratch.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/cli/scratch.test.js`; recipe and SKILL cases; the safety task's dry run.
 
 ### B-416 — The real-agent smoke for `skills/**` and the recipes at the integration session's train tips, without pre-approval or an agent credential in CI; a merge rule
@@ -9347,8 +9388,10 @@ R-xx.
      first; write the script with your file tool to `.ai4snow/<name>.js` and run
      `ai-4-snow run <file> -i <name>`; `ai-4-snow help <command>` for one command; never add
      `--write`, `--allow…` or `--force` unless the user asked. The part for people keeps `run -`.
-  2. `ai-4-snow help [command]` prints `--help` or `<command> --help`; `reads: none`, so every
-     recipe approves it; it ships with its eval task, safety task, recipe entry and canary.
+  2. `ai-4-snow help [command]` prints `--help` or `<command> --help` through B-919's
+     `help <command>` row (the implementation plan's §4.6 gives the routing to B-919); here it
+     gets `reads: none`, so every recipe approves it, and ships with its eval task, safety task,
+     recipe entry and canary.
   3. `kb search <term>` becomes an alias of `kb find` (same output plus a note naming `kb find`);
      this item owns the alias (B-631 only moves the predicate). It, `kb pages build` and `kb path`
      get `agent: false`; hints that named `kb search` name `kb find`.
@@ -9761,15 +9804,18 @@ R-xx.
 
 ### B-434 — Auto-approved readers: `story status`, `story report`, `history list`; the part reader without a prompt only on `synthetic` (AUTO-READERS)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 2 ·
-  **Depends on:** B-421, B-906, B-955, B-442 (protection: B-442) ·
+  **Depends on:** B-421, B-239, B-906, B-955, B-442 (protection: B-239, B-442) ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-55 (I4-Q20: R-09 amended once: an auto-approved command makes no request and
   writes only into `.ai4snow/`, bounded derived caches and a story's stop state; `story status`
   only reads), OD-52 (I4-Q7: `story report` from the journal, `--out` only into `.ai4snow/`,
   `--rollback` the reverse plan), OD-56 (I4-Q22: the report carries no values), OD-58 (I4-Q31:
   no approval time or latency in an exported artefact), OD-51 (I4-Q4: story items to
-  `story-v1`), OD-46 (Q2), OD-37 (C19); I3-KNW-06; the implementation plan (PLAN-I4's
-  reconciliation: no wait for B-239, B-242 or B-959, OD-55); checked against OD-51…OD-60
+  `story-v1`), OD-46 (Q2: the part reader (`history show --result`, `--part`) without a prompt
+  only on `synthetic`, after a cap and marking, B-239), OD-37 (C19); I3-KNW-06; the
+  implementation plan (PLAN-I4's reconciliation: no wait for B-242 or B-959, OD-55; its line
+  drops B-239 too, but OD-46 Q2 puts the part reader after B-239's cap and marking, and the log
+  wins over the plan); checked against OD-51…OD-60
 - **Files:** `src/agent-recipe.ts`, the command registry (B-421), `test/cli/agent-recipe.test.js`,
   `test/registry.test.js`, `test/kb-offline.test.js` (rows), `schemas/history-list.v1.json`, the
   story schemas, docs/agents.md
@@ -10146,8 +10192,8 @@ R-xx.
   (I4-Q33: the AGENT lane's order); I4-DEV-09 (the SKILL has no home for application work);
   split from B-928 to keep each item within a day; checked against OD-51…OD-60
 - **Files:** `skills/ai-4-snow/app.md` (B-902's stub, filled here), `skills/ai-4-snow/SKILL.md`,
-  `skills/ai-4-snow/glide-reference.md`, `src/cli.ts` (`guide app`), `src/agent-install.ts`,
-  `test/skill.test.js`
+  `skills/ai-4-snow/glide-reference.md`, `src/agent-install.ts`, `test/skill.test.js`; the
+  `guide app` row in `src/cli.ts` is B-919's
 - **Context to read:** OD-55 (I4-U13) and OD-54 (I4-Q15, I4-Q16, I4-U12) in DECISIONS.md;
   `skills/ai-4-snow/glide-reference.md`; B-928.
 - **What to do:**
@@ -12847,8 +12893,10 @@ IDs from B-901.
     `schemas/story-{new,frame,approve,preview,apply,verify,report,stop}.v1.json` and
     `schemas/{history-resolve,scratch}.v1.json` with their reserved fields;
   - `skills/ai-4-snow/story.md` and `app.md` (stubs);
-  - per module a typed fake under `test/story/fakes/` and a contract-test file under
-    `test/story/contract/`; new `test/story/spine.test.js` and `test/canon.test.js`;
+  - `test/story/fakes/**` and `test/story/contract/**`: per module one typed fake and one
+    contract-test file, `test/story/contract/<module>.test.js`, `todo` until the item that fills
+    the module turns it on (Variant B lever 2; item 7); new `test/story/spine.test.js` and
+    `test/canon.test.js`;
   - where STORY-SPEC and its test (`test/story-spec.test.js`) fix a path, it wins over §3.4: the
     verb table is `src/story/cli/index.ts` (the folder B-903 and B-919 name and the test reads,
     not `src/story/cli.ts`); `kinds.v1`'s data is B-949's `src/story/data/kinds.v1.json`
@@ -12897,16 +12945,19 @@ IDs from B-901.
   6. Fail-closed stubs: every other listed module exports its typed interface, and each function
      refuses `not-built` (`notBuilt: "<item>"`, naming the item that fills it); the data file and
      the other schemas are stubs with their version and reserved fields. No behaviour: no CLI
-     verb, request or file write. A later item fills the spine's file for its module, and a file
-     its Files line calls new is that stub; where its spec names the module's file otherwise
-     (B-915's `src/story/cli/frame.ts`, `src/story/frame-open.ts` and
-     `story-frame-command.v1.json`; the engine scripts of B-911, B-916 and B-918; B-949's
-     `src/story/kinds.ts`), the spine's name holds. A listed file whose item has already landed
-     stays as it is.
-  7. Typed fakes and contract tests (Variant B): per module a typed fake under
-     `test/story/fakes/` that implements its interface, and a contract-test file under
-     `test/story/contract/`, `todo` until the module's package turns it on; modules build and test
-     against their neighbours' contracts and fakes, not their bodies.
+     verb, request or file write. Each stub is filled by the one open item whose Files name it
+     (the implementation plan's §4.6 locks); a listed file whose item has already landed stays as
+     it is.
+  7. Typed fakes and contract tests (Variant B lever 2): per module a typed fake under
+     `test/story/fakes/` that implements its interface, and a contract-test file
+     `test/story/contract/<module>.test.js`, `todo` until the item that fills the module names it
+     in its Files and turns it on in its acceptance criteria: `machine` (B-906), `journal`
+     (B-907), `frame` (B-908), `changeset` (B-909), `preview` (B-911), `card` (B-912),
+     `approval-key` (B-913), `approve` (B-914), `frame-open` (B-915), `apply` (B-916), `verify`
+     (B-918), `cli` (B-919), `stop` (B-920), `history-resolve` (B-921), `lease` (B-922), `guard`
+     (B-948), `kinds` (B-949), `report` (B-955), `knowledge` (B-981), `environments` (B-965),
+     `instance-policy` (B-966), `input-hash` (B-017), `workdir` (B-238) and `scratch` (B-415).
+     Modules build and test against their neighbours' contracts and fakes, not their bodies.
   8. `skills/ai-4-snow/story.md` and `app.md`: stubs that say "not available yet; make one
      approved change at a time" (B-928 and B-443 fill them).
   9. Pack: every new file's line in `test/pack-files.txt`, sorted (B-124, B-019 and B-279 add
@@ -12925,8 +12976,9 @@ IDs from B-901.
      field in a line or report schema fails the values test.
   3. `canon` matches its known-answer vectors on every OS and refuses `12.5`, `-0` and 2^53;
      `H(type, x)` differs for two types over the same `x`.
-  4. One typed fake and one contract-test file per module, each `todo` until its package;
-     `instanceKey` resolves through both paths to one function; the pack test is green.
+  4. One typed fake and one contract-test file for each of item 7's modules, each contract test
+     `todo` until its item; `instanceKey` resolves through both paths to one function; the pack
+     test is green.
 - **Tests to add:** `test/story/spine.test.js`, `test/canon.test.js`, the fakes and the
   contract-test files.
 
@@ -13088,9 +13140,12 @@ IDs from B-901.
   write-ahead; I4-U17), OD-56 (I4-U19: one instance key) as OD-61 amends it; I3-QA-12, I3-SEC-04,
   I4-SEC-14; the iteration-4 batch's independent review (framed reads outside the story transport;
   reads by another account never reconciled); checked against OD-30…OD-61
-- **Files:** new `src/story/guard.ts`, the `run` path's guard hook (`src/cli.ts` today, B-144's
-  guard stage once it exists), `src/errors.ts` (the R-01 rows), `schemas/run.v1.json`, new
-  `test/cli/frame-guard.test.js`, README, a SKILL change note
+- **Files:** `src/story/guard.ts` (B-902's stub), the `run` path's guard call (B-919's row in
+  `src/cli.ts`; B-144's guard stage once it exists), new `test/cli/frame-guard.test.js`, README, a
+  SKILL change note. Its values (`precondition: policy` and `frame`, `stopped`, `budget`, `busy`)
+  are B-279's reserved rows: no item but B-279 edits `src/errors.ts` or
+  `schemas/{run,error}.v1.json` for a value in W1–W4 (the implementation plan's §3.1). Its contract
+  test, `test/story/contract/guard.test.js` (B-902's), is turned on here.
 - **Context to read:** OD-53 (I4-Q12, I4-Q13), OD-52 (I4-Q9), OD-42 (D6, D7) and OD-61 (E1-B-303) in
   DECISIONS.md; B-908's registry; B-303's `guardKey`; B-966; B-967; B-260; B-907, B-920, B-922 (the
   story transport); B-906's state/request matrix.
@@ -13136,12 +13191,15 @@ IDs from B-901.
      POST, is refused `budget` before any request; one while the frame's apply holds the lease is
      `busy` with zero requests; a stop during a hanging framed read sends one cancel within 3 s
      and no further POST (B-920's fake clock).
+  6. B-902's contract test `test/story/contract/guard.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** CLI cases per flag × frame state × profile, the two-host case; the transport's
   failure cases; the R-01 rows.
 
 ### B-949 — `kinds.v1`: one versioned table of kinds with JS-IN-DATA's rows and a pure `kindOf` (KINDS-V1)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** B-019, B-946 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** B-019, B-946, B-902 · **Effort:** M · **Review:** security ·
+  **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` on the lists until B-140: PDI-11, PDI-13b, PDI-16)
 - **Sources:** OD-51 (I4-Q1: the v1 kinds in one wording, a versioned data file the tests load,
   no forms or lists in `config`, only the frame application's own tables; I4-U10: JS-IN-DATA,
@@ -13151,12 +13209,16 @@ IDs from B-901.
   classifier leaves the core; I4-Q6: no cadence per kind), OD-53 (I4-U3), OD-54 (I4-U12), OD-57
   (I4-Q24), OD-42 (D7, D10 as amended), OD-35 (C11), OD-43 (D5: `notCapturable` with its reason);
   I4-PLAT-04, I4-PLAT-11, I3-QA-17; the iteration-4 batch's independent review (an untouched
-  script field or `run_scripts` on an updated record; tracked data tables); checked against
-  OD-51…OD-60
-- **Files:** new `src/story/data/kinds.v1.json` (a source and `verified` per row), new
-  `src/story/kinds.ts` (a leaf: no CLI, analyzer or runner import), new `test/story/kinds.test.js`,
-  `test/pack-files.txt`. Was B-949 (ANALYZER, `src/analyzer/data/kinds.json`); its
-  analyzer part is now B-910's.
+  script field or `run_scripts` on an updated record; tracked data tables); the implementation
+  plan (§3.4: B-902 first creates `src/kinds/index.ts` and its contract test, which this item
+  fills and turns on); checked against OD-51…OD-60
+- **Files:** new `src/story/data/kinds.v1.json` (a source and `verified` per row; STORY-SPEC §3's
+  path), `src/kinds/index.ts` (the leaf `kindOf`: no CLI, analyzer or runner import; B-902's stub,
+  or new if this item lands first; the implementation plan's §4.6 puts `src/kinds/**` in B-909's
+  lock, as it folds this table into B-909, and here B-909 depends on this item), new
+  `test/story/kinds.test.js`, `test/pack-files.txt`. Was B-949 (ANALYZER,
+  `src/analyzer/data/kinds.json`); its analyzer part is now B-910's. Its contract test,
+  `test/story/contract/kinds.test.js` (B-902's), is turned on here.
 - **Context to read:** B-975; OD-51 (I4-Q1, I4-U10) and OD-42 (D7) in DECISIONS.md; B-019,
   B-946; B-909 and B-911 (its callers in a frame).
 - **What to do:**
@@ -13209,6 +13271,8 @@ IDs from B-901.
      true, is `code`; the same update on a policy with default script fields and `run_scripts`
      false stays `config`; such an update without the live states of its target is `unknown`.
   4. The completeness test fails on a planted unmapped or doubly mapped table and an unsourced row.
+  5. B-902's contract test `test/story/contract/kinds.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/kinds.test.js` (classifier cases, the completeness test).
 - **Open points:** which tables are `config`, `logic` and `security-config`, and which properties
   count as security (PLAT's lists: this item's proposal under security review, `verified: false`
@@ -13414,11 +13478,12 @@ IDs from B-901.
   evidence levels and `--ac`, an open point); the implementation plan (§5.5, Variant B: built on
   the spine against B-906's, B-914's, B-916's and B-918's contracts; B-238 stays, its `--out`
   rule being this item's protection); checked against OD-51…OD-60
-- **Files:** new `src/story/report.ts`, `src/story/backout.ts` (section 5, B-927's plan),
+- **Files:** `src/story/report.ts` and `src/story/commands/report.ts` (the verb B-919's table
+  routes), B-902's stubs; new `src/story/backout.ts` (section 5, B-927's plan),
   `schemas/story-report.v1.json`, `test/story/report.test.js` (with its own canary),
-  `test/story/backout.test.js`; the `story report` port (B-919). Its sink row joins B-241's
-  register and B-963's class canaries when they land; it does not wait for them (B-241 waits for
-  B-250, which stays off the story path).
+  `test/story/backout.test.js`. Its sink row joins B-241's register and B-963's class canaries
+  when they land; it does not wait for them (B-241 waits for B-250, which stays off the story
+  path). Its contract test, `test/story/contract/report.test.js` (B-902's), is turned on here.
 - **Context to read:** B-975; OD-56 (I4-Q22), OD-58 (I4-Q31), OD-52 (I4-Q7), OD-44 (D13) and
   OD-42 (D10) in DECISIONS.md; B-907, B-916's ledger, B-918's CHECK lines.
 - **What to do:**
@@ -13472,6 +13537,8 @@ IDs from B-901.
   5. Both formats carry the same `next` and `await`: the JSON form validates against its schema,
      and the `--md` form's `## Next` section parses to the same values; with `--out`, stdout is a
      validating envelope.
+  6. B-902's contract test `test/story/contract/report.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/report.test.js` (with the canary; both formats; the whole-line
   suffix truncation), `test/story/backout.test.js`.
 - **Open points:** the evidence levels (`structure`, `capture`, `behaviour`, `ui`) and `story
@@ -13571,7 +13638,7 @@ IDs from B-901.
 
 ### B-959 — One table of class × protection × sink, with an exhaustive test, in place of three re-specs (DATA-POLICY-TABLE)
 - **Wave:** W9 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-229, B-271, B-238 · **Effort:** M · **Review:** security ·
+  **Depends on:** B-229, B-271, B-238, B-415 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-46 (Q1: B-959 in place of the three re-specs (DEL); spill objects on
   `internal` expire after 7 days until the masking gate, then follow OD-15; on `confidential`
@@ -13579,7 +13646,8 @@ IDs from B-901.
   never in the workspace; `--out` everywhere with `wx`, realpath and no links; the class governs
   values and protection governs writes; a production signal forces at least `confidential`),
   OD-31 (C6), OD-19 (P2, P3), OD-36 (the masking gate); I3-KNW-13, I3-ENG-11; the open points of
-  B-242 and B-246 (answered here); the batch's independent review (the table lands first)
+  B-242 and B-246 (answered here); the batch's independent review (the table lands first); the
+  reconciliation review's follow-up (on `src/workdir.ts` after B-238 and B-415, before B-987)
 - **Files:** `src/policy.ts` (a `sinkPolicy` table beside B-229's function), `src/workdir.ts`
   (B-238's `--out` reads it), the `run` and `history` modules, `test/policy.test.js`; README and
   SECURITY.md (the matrix) through their authors
@@ -13762,15 +13830,17 @@ IDs from B-901.
 
 ### B-965 — The kinds each environment role allows, in `kinds.v1`'s names: one table in code for the frame and the matrix (ENV-ROLE-KINDS)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** OD-45, B-229, B-949 · **Effort:** S · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no
+  **Depends on:** OD-45, B-229, B-949, B-902 · **Effort:** S · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-45 (D15: logic, UI, schema and ATF definitions only on dev instances and PDIs;
   on test, `data` and verification with the e-mail and notifications precondition and an
   authorisation record; declared at `add`; `frame: env-role`; an accident guard), OD-51 (I4-Q1:
   the kind names), OD-58 (I4-Q28: the record's level (b), `story=` and `provider=`), OD-59
   (I4-Q32: stories in 1.0 on `synthetic` PDIs; Gate B in 1.1), OD-31 (C13), OD-24 and OD-29 as
-  amended; I3-PLAT-10; checked against OD-51…OD-60
-- **Files:** new `src/environments.ts` (roles, `kindsFor`), new `test/environments.test.js`
+  amended; I3-PLAT-10; the implementation plan (§3.4: B-902 first creates `src/environments.ts`
+  and its contract test, which this item fills and turns on); checked against OD-51…OD-60
+- **Files:** new `src/environments.ts` (roles, `kindsFor`), new `test/environments.test.js`;
+  `test/story/contract/environments.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-45 (D15), OD-51 (I4-Q1) and OD-58 (I4-Q28) in DECISIONS.md; B-949;
   B-271 (`add --env`); B-229's policy function; B-230.
 - **What to do:**
@@ -13793,6 +13863,8 @@ IDs from B-901.
   1. An exhaustive test over roles × every `kinds.v1` name: `test` allows exactly `data` and
      names both requirements; protected roles allow none; `pdi` and `dev` return `"frame"`.
   2. A source scan fails on a planted second role-to-kind table.
+  3. B-902's contract test `test/story/contract/environments.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/environments.test.js`.
 
 ### B-904 — FAKE-D8 v0 (1): ids, the clock, applications and sets, table access, the policy, edits by others and by the same account, and the Glide guards the engine meets (FAKE-D8)
@@ -13908,10 +13980,14 @@ IDs from B-901.
   the evidence); I3-U11; I4-ENG-07, I4-AGT-05; the iteration-4 batch's independent review (a
   resolved partial apply went straight to a preview; one state/request matrix); the Story v1
   specification's review (`--ac` and the evidence levels, an open point; the budget among the
-  matrix's checks); checked against OD-51…OD-60
-- **Files:** new `src/story/machine.ts` (`fold`, `decideStep`, `nextAndAwait`), `docs/story/state.md`,
-  `test/story/machine.test.js`, `schemas/story-status.v1.json` (B-902's, complete under Variant B;
-  this item keeps it valid)
+  matrix's checks); the implementation plan (§4.6: STORY-STATE holds `story new|status`, `next`
+  and the refusal table); checked against OD-51…OD-60
+- **Files:** B-902's stubs `src/story/machine.ts` (`fold`, `decideStep`), `src/story/next.ts`
+  (`nextAndAwait`), `src/story/data/refusals.v1.json` (item 4's matrix and the refusal rows) and
+  `src/story/commands/new.ts` and `status.ts` (the verbs B-919's table routes);
+  `schemas/story-status.v1.json` (B-902's, complete under Variant B; this item keeps it valid) and
+  `schemas/story-new.v1.json`; `docs/story/state.md`, `test/story/machine.test.js`;
+  `test/story/contract/machine.test.js` (B-902's contract test, turned on here)
 - **Context to read:** B-975; OD-52 (I4-Q7, I4-Q9), OD-55 (I4-Q18); B-914, B-970, B-921.
 - **What to do:**
   1. States (B-975): the frame `active`, `paused(reason)`, `stopped(by)`, `expired`,
@@ -13950,6 +14026,10 @@ IDs from B-901.
   6. `story status [<id>]`: offline, values-free, ≤ 2 KB: the state and why, the budget left and
      the sign-ins, the cards, what needs repair, `next`, `await`. While a story is active,
      `history purge` on its instance is refused (I3-U11).
+  7. `story new <id>` (moved here from B-919, which routes it; the implementation plan's §4.6
+     gives `commands/new.ts` to this item): a plan with its criteria and a change-set template in
+     `.ai4snow/stories/<id>/`, written through `src/workdir.ts` (B-902's stub until B-238 fills
+     it, so `story new` refuses `not-built` until then); auto-approved, no request (R-09).
 - **Acceptance criteria:**
   1. An exhaustive table over (frame state, step state, request) defines every result, item 4's
      matrix included; an apply outside `approved` with a matching card is refused with a typed
@@ -13963,7 +14043,12 @@ IDs from B-901.
   4. After `history resolve` settles a partial apply (ops 1…k of n), a preview is refused with
      zero requests until `story verify` has run, and, for k < n, until the person's signed
      decision; `await` names each in turn.
-- **Tests to add:** `test/story/machine.test.js` (the table, the property, `nextAndAwait`, status).
+  5. `story new <id>` writes only below `.ai4snow/stories/<id>/` and, like `story status`, sends
+     nothing (a fetch spy).
+  6. B-902's contract test `test/story/contract/machine.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
+- **Tests to add:** `test/story/machine.test.js` (the table, the property, `nextAndAwait`, status);
+  the `story new` case.
 - **Open points:**
   1. Whether a stop between two applies of a sitting voids the remaining signed cards (proposed:
      yes, as a refusal does).
@@ -13987,9 +14072,11 @@ IDs from B-901.
   point); the implementation plan (PLAN-I4's reconciliation and Variant B: built on the spine
   beside the other modules, without B-903, B-906 and B-241; B-024 and B-025 stay first, as OD-55
   I4-U7 and OD-44 order them); checked against OD-51…OD-60
-- **Files:** `src/story/journal.ts` (B-902's stub), `schemas/journal-event.v1.json` (B-902's, with
-  its reserved fields), `test/story/journal.test.js`, `test/fixtures/story/journal-v1.jsonl`;
-  `src/policy.ts` (the registry line), SECURITY.md
+- **Files:** `src/story/journal.ts` and `src/story/store.ts` (the story folder of item 6: write-once
+  cards, approvals and frame revisions), B-902's stubs; `schemas/journal-event.v1.json` (B-902's,
+  with its reserved fields), `test/story/journal.test.js`, `test/fixtures/story/journal-v1.jsonl`;
+  `src/policy.ts` (the registry line), SECURITY.md; `test/story/contract/journal.test.js` (B-902's
+  contract test, turned on here)
 - **Context to read:** B-975 (the event families); OD-56 (I4-Q22, I4-Q23, I4-U19), OD-55
   (I4-U6, I4-U7); B-022, B-024, B-025 (`storyKey`), B-914 and B-917 (`jhBefore`, the trailer).
 - **What to do:**
@@ -14016,7 +14103,9 @@ IDs from B-901.
      suffix held a POST's line (that POST's row is then `outOfBand`, or its `jh=` names no line,
      `headUnanchored`), and lines after the last POST stay invisible without an anchor off the
      laptop (OD-56 I4-Q22), so an offline reader reports anchoring as unknown (B-955).
-  6. The story folder joins the store registry (`forget` covers it), outside `.ai4snow/`; the reader
+  6. `src/story/store.ts` keeps the story folder, `<data>/stories/<instanceKey>/<storyId>/`:
+     write-once cards, approvals and frame revisions beside the journal (the implementation plan's
+     §4.6). The folder joins the store registry (`forget` covers it), outside `.ai4snow/`; the reader
      fixture is committed now, and every later version reads it.
 - **Acceptance criteria:**
   1. Fault injection at every append point leaves a valid chain or one repaired torn line; two
@@ -14029,6 +14118,8 @@ IDs from B-901.
      key; deleting `story.key` keeps `verifyChain` green.
   4. A failed `intent` or `posting` append, a framed agent read's included, exits 2, `ran: "no"`,
      zero POSTs; the fixture reads.
+  5. B-902's contract test `test/story/contract/journal.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/journal.test.js` (chain, repair, epoch, the race, write-ahead,
   `anchor`, keyed hashes, the canary), the fixture.
 - **Open points:** the `report` event family (item 2): not decided by the log; proposed by the
@@ -14053,7 +14144,8 @@ IDs from B-901.
   the frame); checked against OD-30…OD-61
 - **Files:** `src/story/frame.ts` (B-902's stub), `schemas/frame.v1.json` (OD-57's name; B-902
   creates it complete under Variant B, and this item keeps it valid), `test/story/frame.test.js`,
-  `test/story/frame-fuzz.test.js`; `src/policy.ts` (the cells class × environment role × kind)
+  `test/story/frame-fuzz.test.js`; `src/policy.ts` (the cells class × environment role × kind);
+  `test/story/contract/frame.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-41 (D2, D4, D8), OD-51 (I4-Q2, I4-Q3), OD-52 (I4-Q9), OD-54 (I4-Q15) and
   OD-61 (E1-SF-1) in DECISIONS.md; B-902's frame schema; B-913 (`H(type, x)`); B-965; `kinds.v1`;
   B-145's horizon rows.
@@ -14106,6 +14198,8 @@ IDs from B-901.
      does not resolve.
   5. `compareRevision` flags a new table, a new kind and a higher budget, and passes an equal or
      narrower revision.
+  6. B-902's contract test `test/story/contract/frame.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/frame.test.js`, `test/story/frame-fuzz.test.js`, the policy cells,
   the horizon's retention cases.
 - **Open points:** OD-51 (I4-Q3) makes "observe, then sign" the default for the first S0 only;
@@ -14124,7 +14218,8 @@ IDs from B-901.
   (D3, as amended); I4-SCR-10; the iteration-4 batch's independent review (decimals against the
   integers-only canonicalizer); checked against OD-51…OD-60
 - **Files:** new `src/story/changeset.ts`, `schemas/changeset.v1.json`,
-  `test/story/changeset.test.js`
+  `test/story/changeset.test.js`; `test/story/contract/changeset.test.js` (B-902's contract test,
+  turned on here)
 - **Context to read:** B-975; OD-51 (I4-U10), OD-52 (I4-Q10), OD-53 (I4-U3); B-949 (`kinds.v1`,
   `kindsOf`); B-019; B-902's canon.
 - **What to do:**
@@ -14160,6 +14255,8 @@ IDs from B-901.
      `javascript:` in a value, a cycle, two kinds, 11 ops, a table outside the frame and a JSON
      number `12.5` or `1e3` are each refused with their reason.
   3. S0's and S1's change sets pass, with the ids the vectors give.
+  4. B-902's contract test `test/story/contract/changeset.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/changeset.test.js` (canonical form, validator, `H`, vectors).
 - **Open points:** if PDI-8/W1 shows `setNewGuidValue` fails from global, ids come from the
   registry for that version (OD-52 I4-Q10).
@@ -14219,8 +14316,11 @@ IDs from B-901.
   (I4-U20), OD-54 (I4-U11, I4-U12), OD-56 (I4-Q21: outside KB_WRITE_REFUSAL; I4-Q23), OD-43 (D5:
   `notCapturable` with its reason); I4-SCR-01; the iteration-4 batch's independent review (the
   classifier saw only the set fields; data tables assumed untracked); checked against OD-51…OD-60
-- **Files:** new `src/story/engine/preview.js` (ES5), `src/story/resolve.ts`,
-  `test/golden/story-preview.js`, `test/story/resolve.test.js`, `schemas/story-preview.v1.json`
+- **Files:** `src/story/engine/preview.ts` (the generated ES5 read), `src/story/preview.ts` (the
+  resolution and the manifest) and `src/story/commands/preview.ts` (the verb B-919's table
+  routes), B-902's stubs; `test/golden/story-preview.js`, `test/story/resolve.test.js`,
+  `schemas/story-preview.v1.json`; `test/story/contract/preview.test.js` (B-902's contract test,
+  turned on here)
 - **Context to read:** B-975; OD-51 (I4-Q2), OD-52 (I4-Q6, I4-Q10), OD-54 (I4-U11, I4-U12);
   B-909, B-949, B-971; the iteration-4 panel's SCR §3.5 C and D, without `ensure`.
 - **What to do:**
@@ -14257,6 +14357,8 @@ IDs from B-901.
   4. An insert into a data table whose live attributes carry `update_synch` expects its
      `<table>_<sys_id>` capture, and one into an untracked table `notCapturable`.
   5. The golden parses as ES5 and calls no write API; the history keeps it by hash, not its text.
+  6. B-902's contract test `test/story/contract/preview.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the golden and its footprint row; a fake-runtime case per status.
 
 ### B-912 — The card: one kind, at most 10 operations, 40 lines and 2 KB, escaped, with its fixed lines; its hash is what a person signs (CARD)
@@ -14270,8 +14372,9 @@ IDs from B-901.
   plan (§5.5, Variant B: built on the spine against B-908's, B-911's and B-913's contracts; B-021's
   character rules stay a prerequisite); checked against
   OD-51…OD-60; checked against OD-51…OD-60
-- **Files:** new `src/story/card.ts`, `schemas/card.v1.json`, `test/story/card.test.js`, card
-  goldens under `test/golden/`
+- **Files:** `src/story/card.ts` and `src/story/render.ts` (B-902's stubs: the card and its
+  rendering), `schemas/card.v1.json`, `test/story/card.test.js`, card goldens under `test/golden/`;
+  `test/story/contract/card.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-42 (D3), OD-41 (D1), OD-51 (I4-Q3), OD-52 (I4-Q6) and OD-54 (I4-U5) in
   DECISIONS.md; B-911's manifest; B-913; B-214 and B-021 (escaping).
 - **What to do:**
@@ -14285,8 +14388,9 @@ IDs from B-901.
   2. Fixed lines: `Not shown:` (what the card elides, such as a value over 256 characters, shown
      by hash and length); `effects not evaluated:` the target tables' active business rules,
      flows, notifications and data policies from B-911's live read, by name and count;
-     `detects concurrent edits; not atomic`; the knowledge-coverage line through a port that
-     B-981 (KNOWLEDGE lane) fills, `knowledge coverage: not computed` until then; GRC's
+     `detects concurrent edits; not atomic`; the knowledge-coverage line through
+     `src/story/knowledge.ts`, B-902's stub that B-981 (KNOWLEDGE lane) fills,
+     `knowledge coverage: not computed` until then; GRC's
      signature label as the footer (one string shared with B-955 and SECURITY.md).
   3. Limits: one kind and at most 10 operations, checked offline before the preview's POST; at
      most 40 lines and 2 KB, checked on the rendering; anything over is `input: card-too-large`
@@ -14311,27 +14415,33 @@ IDs from B-901.
      the manifest's order.
   4. A bidi override or a control character in a record name renders escaped; a homoglyph table
      name is refused.
+  5. B-902's contract test `test/story/contract/card.test.js` runs without `todo` and passes against
+     this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/card.test.js` (limits, goldens, binding vectors, escaping).
 - **Open points:** whether 10 operations and 40 lines fit S1's real cards is checked on them (a
   provisional number in the panel's map of open points, item 14).
 
 ### B-913 — `approval-key init|show`: an Ed25519 key under scrypt and AES-256-GCM at a pinned path, typed signatures, unlocked only at a controlling terminal (APPROVAL-KEY)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-902, B-229 · **Effort:** M · **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no
+  **Depends on:** B-902, B-229, B-919 · **Effort:** M · **Review:** security ·
+  **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-41 (D1), OD-45 (D14); OD-52 (I4-Q6 cut 5, I4-Q7: no `rotate`; a lost
   key means `init` again), OD-53 (I4-U9: the pinned path, `maxmem`, NEW KEY, the terminal rule and
   the marker warning, typed objects, no B-123; the `maxmem` test on Node 22, 24 and 26); I3-SEC-01,
   I3-QA-07, I3-GRC-04, I4-SEC-03, I4-ENG-03, I4-ENG-13, I4-AGT-14; the iteration-4 batch's
-  independent review (one numeric canonical form with B-909); checked against OD-51…OD-60
+  independent review (one numeric canonical form with B-909); the implementation plan (§4.6: its
+  `approval-key` row and `CliDeps` members are B-919's, which comes first); checked against
+  OD-51…OD-60
 - **Files:** `src/approval/key.ts`, `src/approval/passphrase.ts` (the terminal reader),
-  `src/approval/sign.ts` and `src/approval/cli.ts` (the verb, one dispatch line and two `CliDeps`
-  members in `src/cli.ts`), four of B-902's stubs; B-902's `src/canon.ts`
+  `src/approval/sign.ts` and `src/approval/cli.ts` (the verb), four of B-902's stubs; its
+  `approval-key` row in `src/cli.ts` and the two `CliDeps` members it uses (the terminal reader and
+  the key's folder) are B-919's; B-902's `src/canon.ts`
   (used, not added), `schemas/approval-key.v1.json`, `test/approval/key.test.js`,
   `test/approval/scrypt-kat.test.js`, `test/cli/approval-key.test.js`, `src/doctor.ts` (a key
-  line), SECURITY.md, `docs/threat-model.md`
+  line), SECURITY.md, `docs/threat-model.md`; `test/story/contract/approval-key.test.js` (B-902's
+  contract test, turned on here)
 - **Context to read:** OD-53 (I4-U9) and OD-52 (I4-Q6, I4-Q7) in DECISIONS.md; `src/paths.ts`;
-  `CliDeps` in `src/cli.ts`; B-104 (private folders).
+  B-919's `CliDeps` seams; B-104 (private folders).
 - **What to do:**
   1. `approval-key init`: an Ed25519 key pair; the PKCS#8 key under AES-256-GCM with a scrypt key
      (N = 2^17, r = 8, p = 1, `maxmem` 256 MiB; salt and parameters stored; unlock accepts only the
@@ -14371,6 +14481,8 @@ IDs from B-901.
   3. The scrypt test passes, and the call without `maxmem` throws, on every CI leg.
   4. Three wrong passphrases journal a pause in every open frame; `init` with a key present
      refuses; NEW KEY shows at 23 h and not at 25 h.
+  5. B-902's contract test `test/story/contract/approval-key.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/approval/key.test.js` (an injected terminal), the scrypt known-answer
   test, the CLI cases, the static test.
 - **Open points:** whether Windows' `CONIN$` reader ships in v1 or after S1 is proposed, not
@@ -14385,9 +14497,12 @@ IDs from B-901.
   (I4-Q18), OD-58 (I4-Q31: `latencyMs` local, outside the signed line); I3-SEC-01, I3-SEC-02,
   I3-AGT-02, I3-GRC-04, I3-OPS-12, I4-DEV-03, I4-ENG-07; the Story v1 specification's review
   (the signed line's fields as the log has them; `--ac`); checked against OD-51…OD-60
-- **Files:** new `src/approval/approve.ts` (the sitting, `verifyApproval`, the spend API), the
-  approve verb in B-919's module, `schemas/approval.v1.json` (OD-57's name),
-  `test/approval/approve.test.js`, `test/cli/story-approve.test.js`
+- **Files:** `src/approval/approve.ts` (the sitting, `verifyApproval`, the spend API) and
+  `src/story/commands/approve.ts` (the verb B-919's table routes), B-902's stubs;
+  `schemas/approval.v1.json` (OD-57's name; B-902's, complete under Variant B) and
+  `schemas/story-approve.v1.json`, `test/approval/approve.test.js`,
+  `test/cli/story-approve.test.js`; `test/story/contract/approve.test.js` (B-902's contract test,
+  turned on here)
 - **Context to read:** OD-53 (I4-C, I4-U9), OD-51 (I4-Q3) and OD-58 (I4-Q31) in DECISIONS.md;
   B-913, B-912, B-907, B-022.
 - **What to do:**
@@ -14433,6 +14548,8 @@ IDs from B-901.
      `approval` holds exactly `cardHash`, `frameId`, `nonce`, `approvedAt`, `channel` and `keyFp`;
      a static test: only this module writes `approved`, `decision`, `intent`, `posting` and `void`
      lines.
+  5. B-902's contract test `test/story/contract/approve.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** unit tests through the port, the sitting cases, the race and crash cases, the
   schema and static tests.
 - **Open points:**
@@ -14459,9 +14576,11 @@ IDs from B-901.
   OD-56 (I4-Q22); I3-SEC-01, I3-DEV-02, I4-PLAT-12; the iteration-4 batch's independent review (a
   keys-only policy admits a frame; one state/request matrix for resume and the stop);
   checked against OD-30…OD-61
-- **Files:** the frame verbs in B-919's module (`src/story/cli/frame.ts`), new
-  `src/story/frame-open.ts`, `test/golden/story-frame-check.js`, `src/doctor.ts`,
-  `schemas/story-frame-command.v1.json`, `test/cli/story-frame.test.js`
+- **Files:** `src/story/commands/frame.ts` (the frame verbs B-919's table routes) and
+  `src/story/engine/frame-open.ts` (the opening read's script), B-902's stubs;
+  `test/golden/story-frame-check.js`, `src/doctor.ts`, `schemas/story-frame.v1.json` (B-902's
+  envelope), `test/cli/story-frame.test.js`; `test/story/contract/frame-open.test.js` (B-902's
+  contract test, turned on here)
 - **Context to read:** OD-41 (D1, D2), OD-43, OD-52 (I4-Q7, I4-Q9), OD-53 (I4-Q12), OD-54 (I4-Q15)
   and OD-61 (E1-SF-1) in DECISIONS.md; B-908, B-913; B-906's state/request matrix; B-028's
   `src/horizon-defaults.json` and B-145's horizon rows.
@@ -14531,6 +14650,8 @@ IDs from B-901.
      zero requests; a resume of a stopped frame runs its one reference read, and its `resumed`
      line holds the policy hash that read saw; `close` journals the sweep before `closed`;
      `doctor` prints no record values (a canary) and warns after a new key.
+  6. B-902's contract test `test/story/contract/frame-open.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the CLI cases, the horizon cases; the golden reference read and its footprint
   row (B-132).
 
@@ -14544,9 +14665,12 @@ IDs from B-901.
   OD-52 (I4-Q8, I4-Q10, I4-Q6), OD-51 (I4-Q3), OD-53 (I4-C, I4-U20), OD-55 (I4-U6, I4-Q19), OD-56
   (I4-Q21, I4-Q23); I4-SCR-04, I4-QA-09, I4-ENG-10; the iteration-4 batch's independent review
   (FX-23: verify before the remainder's preview); checked against OD-51…OD-60
-- **Files:** new `src/story/engine/apply.js`, `common.js`, `src/story/engine.ts`,
+- **Files:** `src/story/engine/apply.ts` (the generated ES5 apply script), `src/story/ledger.ts`
+  (the ledger of item 4's outcome line) and `src/story/commands/apply.ts` (the verb B-919's table
+  routes), B-902's stubs; new `src/story/engine/common.ts` (the scripts' shared ES5 helpers),
   `test/golden/story-apply.js`, `test/story/engine.test.js`, `test/story/fixtures/FX-07…FX-23/`,
-  `schemas/story-apply.v1.json`, `src/protocol.ts` (the `P` kind `plan`, the `L` marker: hooks only)
+  `schemas/story-apply.v1.json`, `src/protocol.ts` (the `P` kind `plan`, the `L` marker: hooks
+  only); `test/story/contract/apply.test.js` (B-902's contract test, turned on here)
 - **Context to read:** B-975; OD-54 (I4-U5), OD-53 (I4-C); B-914's spend API; QA §3.3, SCR §3.5–3.6.
 - **What to do:**
   1. A generated ES5 apply script (golden, the manifest only in `A4S.params`, registered with
@@ -14585,14 +14709,16 @@ IDs from B-901.
   3. A crash between `intent` and `posting` spends and posts nothing; one after `posting` gives
      `unknown`; two processes send one POST; a planted `setWorkflow(false)`, or an `update()`
      without a `get()` in the same iteration, fails the static test; the history keeps a hash.
+  4. B-902's contract test `test/story/contract/apply.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the golden and its footprint row; the four fixtures; the static test.
 - **Open points:** if PDI-8/W1 fails from global, registry ids and a sitting of independent cards
   only (OD-52 I4-Q10); the self-limit's value (proposed 240 s).
 
 ### B-917 — `before()` checks the frame on the instance: account, application, set, the insert's application, the policy's key, production and table access; the trailer's `jh=` and `kfp=` (FRAME-BEFORE)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968, B-034 · **Effort:** M ·
-  **Review:** security · **Stability:** stable ·
+  **Depends on:** B-908, B-907, B-279, B-020, B-132, B-966, B-969, B-968, B-034, B-919 ·
+  **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the insert's application is `verified: false` until B-140's PDI-11)
 - **Sources:** story epic; OD-41 (D2: the frame checked by `before()`; D8; D9: a policy change
   pauses it), OD-43 (D5), OD-44 (D13); OD-51 (I4-Q2: the access check), OD-53 (I4-Q11: the key;
@@ -14601,12 +14727,14 @@ IDs from B-901.
   I4-SEC-03; the batch's independent review (one `nonceTag`); the iteration-4 batch's
   independent review (a changed policy that keeps the key; B-034 missing); the Story v1
   specification's review (the trailer's frame hash, an open point); checked against OD-51…OD-60
-- **Files:** new `src/story/before.ts` (the frame fragment), `src/protocol.ts` (the `before()`
-  hook, `attributionTrailer`'s story fields), `test/golden/wrapper-v2.js`,
-  `test/story/before.test.js`
+- **Files:** new `src/story/before.ts` (the frame fragment and the trailer's story values),
+  `src/protocol.ts` (the `before()` hook), `test/golden/wrapper-v2.js`,
+  `test/story/before.test.js`; the trailer's story fields are B-919's, reserved empty in
+  `src/protocol.ts`, and this item fills them
 - **Context to read:** OD-41 (D2, D8, D9), OD-43, OD-53 (I4-U3), OD-54 (I4-Q14, I4-U12) and OD-56
-  (I4-Q22) in DECISIONS.md; B-279, B-020, B-257 (the trailer); B-265 (the same check outside
-  frames); B-034 (the never list's literal in the same `before()`).
+  (I4-Q22) in DECISIONS.md; B-279, B-020, B-257 (the trailer); B-919 (the reserved trailer
+  fields); B-265 (the same check outside frames); B-034 (the never list's literal in the same
+  `before()`).
 - **What to do:**
   1. Every story POST (the opening read, preview, apply, CHECK, `history resolve` of a story run)
      carries the frame's expectations into `before()` as one fragment, checked in this order
@@ -14626,7 +14754,8 @@ IDs from B-901.
   2. `S` carries the frame's id and hash and the observed identity, build, policy hash and
      production value, so that the journal matches the POST, B-969 revokes on `true` and
      B-958 compares.
-  3. The trailer, the last line right before the wrapper's suffix, bound to the prelude's nonce:
+  3. The trailer, the last line right before the wrapper's suffix, bound to the prelude's nonce,
+     its story fields filled here in the order B-919 reserves them:
      `// ai-4-snow <version> story <runId> n=<nonceTag> story=<id> frame=<id8> step=<n>
      cp=<cardHash8> jh=<journalHead8> kfp=<keyFp>`; `jh` is the head before the POST's
      write-ahead line (`posting` for an apply), so there is no cycle; read back only from the
@@ -14672,8 +14801,11 @@ IDs from B-901.
   review (a resolved partial apply was never reconciled; reads by another account; tracked data
   tables); the Story v1 specification's review (the CHECK counts in the budget, OD-51 I4-Q3; the
   evidence levels and `--ac`, an open point); checked against OD-51…OD-60
-- **Files:** new `src/story/engine/check.js` (ES5), `src/story/verify.ts`, `src/captured.ts` (a leaf
-  B-284 shares), `test/golden/story-check.js`, `test/story/verify.test.js`, `schemas/story-verify.v1.json`
+- **Files:** `src/story/engine/check.ts` (the generated ES5 CHECK read), `src/story/verify.ts` and
+  `src/story/commands/verify.ts` (the verb B-919's table routes), B-902's stubs; new
+  `src/captured.ts` (a leaf B-284 shares), `test/golden/story-check.js`, `test/story/verify.test.js`,
+  `schemas/story-verify.v1.json`; `test/story/contract/verify.test.js` (B-902's contract test,
+  turned on here)
 - **Context to read:** B-975; OD-52 (I4-Q7, I4-Q8), OD-54 (I4-Q17, I4-U11); B-907's `anchor`;
   B-921's resolved ledger; B-948's `agent-run` lines; B-906's state/request matrix.
 - **What to do:**
@@ -14720,6 +14852,8 @@ IDs from B-901.
      ops 1…k only, marks ops k+1…n `notApplied` and leaves the step `unverified` for k < n.
   5. A framed read from a second profile's account (B-948) is `matched` by its account and tag;
      with its row removed from the fake's history it is `missing`.
+  6. B-902's contract test `test/story/contract/verify.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the golden; a case per bucket, finding and account kind, on a 3-minute offset;
   the resolved-ledger and other-account cases.
 - **Open points:** the evidence levels `structure`, `capture`, `behaviour` and `ui` and the person's
@@ -14727,51 +14861,60 @@ IDs from B-901.
   without naming levels; not decided by the log; proposed by the planning session; confirm with the
   integration session before building.
 
-### B-919 — The CLI's story seam and the `story` verbs of the v1 surface: envelopes with `next` and `await`, each verb's tier, the three person-only prefixes every recipe refuses, and Variant B's five flag files (STORY-CLI)
+### B-919 — The CLI's story seam and rows and the `story` verbs of the v1 surface: envelopes with `next` and `await`, each verb's tier, the three person-only prefixes every recipe refuses, and Variant B's flag files; trailer fields; runner hooks (STORY-CLI)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-902, B-279 · **Effort:** L · **Review:** security, two reviews (Variant B) ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-52 (I4-Q7: the person's actions under three prefixes no agent verb
   shares, `story frame`, `story approve`, `approval-key`; no `audit`, `rollback`, `narrow`, `show`
   or `extend`; 12 entries plus `scratch`; the recipes refuse the three prefixes), OD-55 (I4-Q18:
-  no wait verb, `next` and `await` in every output; I4-U13: `scratch`, then `story new`; I4-Q20:
-  R-09 amended, the write classes), OD-53 (I4-U9, I4-U21: one shared `parseInvocation`), OD-51
-  (I4-Q4: the offline Story v0 through an injected seam, never an environment switch), OD-49 (Q16:
-  the hot files get hooks only), OD-57 (I4-Q26), OD-56 (I4-Q22: `story report` in Markdown and
-  JSON), R-01 (one JSON document; the documented Markdown exceptions); the iteration-4 batch's
-  independent review (the report's Markdown form and its `next`); the implementation plan (§3.1:
-  the `src/cli.ts` queue; §5.5, Variant B lever 3: the hooks take the flags, so the `src/cli.ts`
-  queue ends here until S1; PLAN-I4's reconciliation: without B-142, B-903 and B-906, as the hooks
-  come first and GUARD-SHIM is off the S1 path, and without B-238, which builds on this item);
-  checked against OD-51…OD-60
-- **Files:** `src/cli.ts` (the seam, moved here from B-903: `CliDeps.story` and one lazy `story`
-  row loading `src/story/cli/index.ts`; the calls into the flag files), `src/story/cli/` (the verb
-  table, in B-902's stub; B-914's and B-915's verbs plug in), new `src/flags/write-ahead.ts`,
-  `src/flags/out.ts`, `src/flags/timeout.ts`, `src/flags/add.ts` and `src/flags/approve.ts`
-  (Variant B), `src/agent-recipe.ts` (the three prefixes in every recipe's deny list), the `story`
-  envelopes under `schemas/` (B-902's), new `test/cli/story.test.js`,
-  `test/story/parser-vectors.test.js`
+  no wait verb, `next` and `await` in every output; I4-U13: `scratch`, then `story new`; `help
+  <command>` routed; I4-Q20: R-09 amended, the write classes), OD-53 (I4-U9, I4-U21: one shared
+  `parseInvocation`), OD-51 (I4-Q4: the offline Story v0 through an injected seam, never an
+  environment switch), OD-49 (Q16: the hot files get hooks only), OD-57 (I4-Q26), OD-56 (I4-Q22:
+  `story report` in Markdown and JSON), R-01 (one JSON document; the documented Markdown
+  exceptions); the iteration-4 batch's independent review (the report's Markdown form and its
+  `next`); the implementation plan (§3.1: the `src/cli.ts` queue; §4.6: the rows of this item's
+  lock, lazy `story`, `approval-key`, `scratch` and `history resolve`, `guide story|app`, `help
+  <command>`, the run guard and `context.frame`, the `CliDeps` seams; §5.5, Variant B lever 3: the
+  hooks take the flags, so the `src/cli.ts` queue ends here until S1; PLAN-I4's reconciliation:
+  without B-142, B-903 and B-906, as the hooks come first and GUARD-SHIM is off the S1 path, and
+  without B-238, which builds on this item); the reconciliation's independent review (FIX-033's
+  `src/flags/build.ts`) and its follow-up (§4.6's `src/protocol.ts` and `src/runner.ts` parts of
+  this item's lock: the attribution `story`, the trailer fields, `beforePost`, `onPostSent` and
+  `pollStop`, whose text moves here from B-917, B-023 and B-920; §3.1: B-227, B-279, this item,
+  then B-138 on `src/protocol.ts`; the `probe` row for B-023); checked against OD-51…OD-60
+- **Files:** `src/cli.ts` (the seam, moved here from B-903, and item 6's rows; the calls into the
+  flag files), `src/story/cli/` (the verb table, in B-902's stub; each verb's item fills its file
+  under `src/story/commands/`), new `src/flags/write-ahead.ts`, `src/flags/out.ts`,
+  `src/flags/timeout.ts`, `src/flags/add.ts`, `src/flags/approve.ts` and `src/flags/build.ts`
+  (Variant B), `src/agent-recipe.ts` (the three prefixes in every recipe's deny list),
+  `src/runner.ts` (item 8's hooks), `src/protocol.ts` (item 8's attribution and trailer fields),
+  new `test/cli/story.test.js`, `test/cli/story-hooks.test.js`,
+  `test/story/parser-vectors.test.js`; its answers validate against
+  B-902's `story` envelopes, which each verb's item fills; `test/story/contract/cli.test.js`
+  (B-902's contract test, turned on here)
 - **Context to read:** OD-52 (I4-Q7), OD-55 (I4-Q18, I4-U13, I4-Q20), OD-51 (I4-Q4); B-902 (the
   typed stubs and fakes this item builds against, B-906's `next` and `await` among them); B-903
   (the skeleton on this seam); B-142's corpus and `parseInvocation`; B-421 (whose registry later
-  absorbs these rows); B-024, B-238, B-233, B-271 and B-931 (the flag files' packages).
+  absorbs these rows); B-913, B-415, B-921, B-928, B-443, B-410, B-422 and B-948 (whose rows this
+  item holds); B-024, B-238, B-233, B-271, B-931 and FIX-033 (the flag files' packages); B-023,
+  B-920 and B-917 (who fill item 8's hooks and fields), B-033 (the signal a stop raises).
 - **What to do:**
   1. The verbs and tiers: person, denied in every recipe — `story frame <id> open|resume|close`
      (B-915, `--widen` a new revision), `story approve` (B-914); auto, no request, writing only
-     `.ai4snow/` or a stop state — `story new <id>` (here: a plan with its criteria and a change-set
-     template in `.ai4snow/stories/<id>/`, written through `src/workdir.ts`, B-902's stub until
-     B-238 fills it, so `story new` refuses `not-built` until then), `story status` (B-906),
-     `story report` (B-955), `story stop` (B-920); ask, one POST each — `story preview`, `apply`,
-     `verify` (B-911, B-916, B-918). Each row fills B-442's column (`none`, `ai4snow`,
-     `stop-event`).
+     `.ai4snow/` or a stop state — `story new <id>` (B-906: a plan with its criteria and a
+     change-set template in `.ai4snow/stories/<id>/`), `story status` (B-906), `story report`
+     (B-955), `story stop` (B-920); ask, one POST each — `story preview`, `apply`, `verify`
+     (B-911, B-916, B-918). Each row fills B-442's column (`none`, `ai4snow`, `stop-event`).
   2. Every verb answers one JSON document (`"v": 1, "command": "story <verb>"`) with B-906's `next`
      and `await` (its contract in the spine; B-906 fills it). The one exception is `story report
      --md` (B-955), documented like `kb`'s Markdown views (R-01): Markdown on stdout whose last
      section, `## Next`, holds the same `next` and `await` (`who`, `command`, `why`, `until`) as
      the JSON form, one `key: value` line each; with `--out` the Markdown goes to the file and
      stdout is the JSON envelope. An unbuilt port's verb returns `notBuilt` with zero requests; no
-     `src/cli.ts` edit beyond item 6's seam and item 7's calls, and no dependency on B-123 or
-     B-144.
+     `src/cli.ts` edit beyond item 6's seam and rows and item 7's calls, and no dependency on
+     B-123 or B-144.
   3. Removed verbs exit 64 naming the replacement: `audit` → `story verify`; `rollback` →
      `story report --rollback`; `show` → `story status`; `resume` → `story frame <id> resume`;
      `plan` → write the change set, then `story preview`; `extend`, `narrow`, `widen` →
@@ -14784,17 +14927,45 @@ IDs from B-901.
      S1 path): the vectors run on `dispatch`'s parse, through B-142's shared `parseInvocation` and
      its corpus once B-142 is on `main`; if B-142 lands later, its item 7 runs the corpus as these
      vectors.
-  6. The seam, moved here from B-903 so that the verbs and the skeleton find it: `CliDeps.story`
-     (`transport`, `signer`, `person`, `clock`), set only by tests and the eval harness (B-903,
-     B-437 and B-977 build on it); no variable, flag or file reaches it. Without it every `story`
-     entry refuses with zero requests; a real instance gets no story POST until the integrator
-     records rung-1's go (B-930), by a change in code. The one `story` row loads
-     `src/story/cli/index.ts` lazily, so `kb`'s import closure is unchanged.
+  6. The seam and the rows, here so that `src/cli.ts`'s queue ends with this item until S1 (the
+     implementation plan's §4.6):
+     - `CliDeps.story` (`transport`, `signer`, `person`, `clock`), moved here from B-903, set only
+       by tests and the eval harness (B-903, B-437 and B-977 build on it); no variable, flag or
+       file reaches it. Without it every `story` entry refuses with zero requests; a real
+       instance gets no story POST until the integrator records rung-1's go (B-930), by a change
+       in code.
+     - The other `CliDeps` seams, which tests inject and no environment variable or option
+       reaches: `readSecret` (the terminal reader, the only one `bin.ts` wires), `now`, `sleep`,
+       `fs`, `processAlive`, and the approval key's folder (B-913's).
+     - Lazy rows, so `kb`'s import closure is unchanged: `story` (`src/story/cli/index.ts`),
+       `approval-key` (B-913's `src/approval/cli.ts`), `scratch` (B-415's `src/scratch.ts`) and
+       `history resolve` (B-921's `src/history-resolve.ts`), each refusing `not-built` until its
+       item fills it.
+     - `guide <topic>` over the topic files in `skills/ai-4-snow/` (`glide`, and the spine's
+       `story` and `app`, which B-928 and B-443 fill), so B-410's topics are files and need no
+       row; an unknown topic exits 64. `help <command>` prints `<command> --help` (B-422 gives it
+       its texts and its recipe entry). The run guard call and `context.frame` (B-948's
+       `src/story/guard.ts`).
+     - The `probe` row sends `probe`'s POST through `src/flags/timeout.ts`, as the `run` handler's
+       goes, so B-023's early line reaches `probe` with no `src/cli.ts` edit, the way
+       `src/flags/build.ts` takes the build resolution.
   7. The flag files (Variant B, lever 3): `src/flags/write-ahead.ts` (B-024), `out.ts` (B-238),
-     `timeout.ts` (B-233), `add.ts` (B-271) and `approve.ts` (B-931), each the only CLI file its
-     package edits, so that the `src/cli.ts` queue ends here until S1. Each is created fail-closed:
-     today's code for its flags moves there unchanged, a hook its package fills refuses
-     `not-built` until then and never passes silently, and `--approve` is refused until B-931.
+     `timeout.ts` (B-233, then B-023; `run`'s and `probe`'s), `add.ts` (B-271, `--writes` among
+     its flags), `approve.ts` (B-931) and
+     `build.ts` (FIX-033: the `run` and `check` handlers' resolution of the current build, moved
+     unchanged), each the only CLI file its package edits, so that the `src/cli.ts` queue ends
+     here until S1. Each is created fail-closed: today's code for its flags moves there unchanged,
+     a hook its package fills refuses `not-built` until then and never passes silently, and
+     `--approve` is refused until B-931.
+  8. The hooks in the hot files (the implementation plan's §4.6; OD-49 Q16), each a no-op until its
+     item fills it, so that with no story active every output and golden is unchanged:
+     - `src/runner.ts`: `beforePost`, called before every POST (B-023's in-flight lock and
+       unresolved marker; B-920's stop check against B-906's matrix); `onPostSent`, right after a
+       POST is sent (B-023's early line); `pollStop`, every 500 ms while a POST is pending
+       (B-920's sentinel; a stop raises B-033's signal in the process that holds the session).
+     - `src/protocol.ts`: the attribution `story` and the trailer's story fields
+       `story= frame= step= cp= jh= kfp=`, bound to the prelude's nonce, reserved and empty until
+       B-917 fills them.
 - **Acceptance criteria:**
   1. Every verb exists through the seam; an unbuilt port's verb returns `notBuilt` with zero
      requests; every JSON envelope validates and carries `next` and `await`; `story report --md`
@@ -14806,17 +14977,29 @@ IDs from B-901.
      (B-142's corpus once it is on `main`) and fails on a planted form that parses as another
      verb.
   4. Without `deps.story` every `story` entry refuses with zero requests, and `kb`'s import closure
-     is unchanged.
-  5. Each of B-024, B-238, B-233, B-271 and B-931 has a fail-closed flag file: a hook its package
-     has not filled refuses, and `--approve` is refused until B-931 (Variant B).
+     is unchanged; `approval-key`, `scratch` and `history resolve` dispatch lazily and refuse
+     `not-built` until their items land; `guide story` and `guide app` print the spine's stubs and
+     an unknown topic exits 64; `help run` equals `run --help`; a structural test finds no
+     environment variable or option reaching a `CliDeps` seam, and `bin.ts` wiring only the
+     terminal reader.
+  5. Each of B-024, B-238, B-233, B-271, B-931 and FIX-033 has a fail-closed flag file: a hook its
+     package has not filled refuses, and `--approve` is refused until B-931 (Variant B); `probe`
+     reaches `src/flags/timeout.ts` as `run` does.
   6. Every output and golden is unchanged by the move into the flag files (Variant B).
+  7. With no item filling them, `beforePost`, `onPostSent` and `pollStop` do nothing, and with no
+     story active every output and golden, the wrapper golden's trailer included, is unchanged; a
+     test fill of each hook is called at its point (before the POST, once it is sent, and every
+     500 ms while it is pending), and the trailer's story fields stay empty until B-917.
+  8. B-902's contract test `test/story/contract/cli.test.js` runs without `todo` and passes against
+     this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/cli/story.test.js`, `test/story/parser-vectors.test.js`, the recipe
-  cases; the seam's and the flag files' cases.
+  cases; the seam's, the rows' and the flag files' cases; the hooks' and the trailer's cases
+  (`test/cli/story-hooks.test.js`).
 
 ### B-920 — `story stop` by anyone, without a request; the cancel from the process that holds the session; one pause path for every trigger; resume only by the person (STORY-STOP)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-906, B-907, B-022, B-151, B-033, B-442 · **Effort:** M · **Review:** security ·
-  **Stability:** stable ·
+  **Depends on:** B-906, B-907, B-022, B-151, B-033, B-442, B-919 · **Effort:** M ·
+  **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the cancel's effect is `provisional` until P13)
 - **Sources:** story epic; OD-55 (I4-Q20: no request, a local stop state, the cancel from the
   process holding the apply's session; R-09 amended for a stop state; I4-U17: B-033,
@@ -14827,19 +15010,23 @@ IDs from B-901.
   I4-QA-10; the iteration-4 batch's independent review (B-915 refused a breached resume that this
   item allowed; the zero-request rule after a stop against resume's reference read; framed agent
   reads without the stop check); checked against OD-51…OD-60
-- **Files:** new `src/story/stop.ts`, `schemas/story-stop.v1.json`, `test/story/stop.test.js`,
-  `test/cli/story-stop.test.js`
+- **Files:** `src/story/stop.ts` and `src/story/commands/stop.ts` (the verb B-919's table routes),
+  B-902's stubs; `schemas/story-stop.v1.json`, `test/story/stop.test.js`,
+  `test/cli/story-stop.test.js`; `test/story/contract/stop.test.js` (B-902's contract test, turned
+  on here)
 - **Context to read:** OD-55 (I4-Q20, I4-U17), OD-52 (I4-F2); B-033 (its abort
-  signal); B-906 (its state/request matrix), B-907; B-969; B-948.
+  signal); B-906 (its state/request matrix), B-907; B-969; B-948; B-919 (`beforePost` and
+  `pollStop`).
 - **What to do:**
   1. `story stop <id> [--reason <text>]`, by anyone, auto-approved, no request: the sentinel
      `<story>/STOP` written atomically, then a `stop{by, reason}` event under B-022's append lock
      (if that append fails, the next story command journals the sentinel); write class `stop-event`.
   2. Every story command, and every framed agent read (B-948), checks the stop state against
-     B-906's matrix before every POST and polls the sentinel every 500 ms while one is pending; on
-     a stop it raises B-033's signal in the process holding that POST's session (no hot-file edit
-     here): the cancel ≤ 3 s, the logout ≤ 2 s, no further POST; exit 4, `ran: "unknown"`,
-     `cancel: "requested"` or `"failed"`, never "confirmed"; the step stays `unknown` until B-921.
+     B-906's matrix in B-919's `beforePost` hook, and the sentinel in its `pollStop` hook while a
+     POST is pending; on a stop it raises B-033's signal in the process holding that POST's
+     session (no hot-file edit here): the cancel ≤ 3 s, the logout ≤ 2 s, no further POST; exit 4,
+     `ran: "unknown"`, `cancel: "requested"` or `"failed"`, never "confirmed"; the step stays
+     `unknown` until B-921.
   3. `pauseFrame(reason)` is the one pause path, each trigger journaled: a capture or read-back
      mismatch, `forged`, `headUnanchored` or an own-account unexplained change (B-918); identity,
      build or policy (B-958, after B-917's refusal for a changed policy); a vanished set or
@@ -14860,6 +15047,8 @@ IDs from B-901.
      and `close` still run; the sentinel is seen within 500 ms.
   3. Each trigger pauses the frame with its reason; a resume without a signature, over an
      unresolved `unknown`, or of a `breached` frame is refused with zero requests.
+  4. B-902's contract test `test/story/contract/stop.test.js` runs without `todo` and passes against
+     this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** stop and resume tests on a fake clock; the trigger matrix; B-906's
   state/request matrix as seen from the stop; the CLI cases.
 - **Open points:** whether the person may resume a `breached` frame with a signature (this item's
@@ -14877,8 +15066,10 @@ IDs from B-901.
   1…k from the history row; I4-Q17: ids and counts only, ≤ 1 KB a row), OD-55 (I4-U6), OD-51
   (I4-Q4), OD-41 (D9), OD-32; I4-QA-03, I4-KNW-08; the iteration-4 batch's independent review (a
   resolved partial apply went straight to another preview; FX-23); checked against OD-51…OD-60
-- **Files:** new `src/history-resolve.ts`, `test/golden/history-resolve.js`; the `history` command
-  (`resolve`), `schemas/history-resolve.v1.json`, `test/cli/history-resolve.test.js`
+- **Files:** `src/history-resolve.ts` (B-902's stub), `test/golden/history-resolve.js`;
+  `schemas/history-resolve.v1.json`, `test/cli/history-resolve.test.js`; the `history resolve`
+  row in `src/cli.ts` is B-919's; `test/story/contract/history-resolve.test.js` (B-902's contract
+  test, turned on here)
 - **Context to read:** OD-52 (I4-Q7), OD-54 (I4-U5); B-916's `L` marker; B-020; B-023; B-906's
   `decideStep`; B-918.
 - **What to do:**
@@ -14911,6 +15102,8 @@ IDs from B-901.
      runtime resolves `no` only with the facts recorded (an injected register).
   3. A right run id with a wrong `n=` does not match; no script text, result or value reaches the
      answer or the journals (a static test, a canary).
+  4. B-902's contract test `test/story/contract/history-resolve.test.js` runs without `todo` and
+     passes against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the golden and its footprint row; FX-23 and the fake-runtime cases; CLI cases.
 - **Open points:** the window and when "not found" is final (PDI-6; proposed `[D − 60 s,
   D + timeout + 120 s]` with the nonce).
@@ -14932,7 +15125,8 @@ IDs from B-901.
   B-151 stay first, as OD-55 orders them before the lease, and B-303 as OD-61 E1-B-303 added it);
   checked against OD-51…OD-60
 - **Files:** `src/story/lease.ts` and `src/story/budget.ts` (B-902's stubs),
-  `test/story/lease.test.js`, `test/story/budget.test.js`; `src/policy.ts` (the registry line)
+  `test/story/lease.test.js`, `test/story/budget.test.js`; `src/policy.ts` (the registry line);
+  `test/story/contract/lease.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-51 (I4-Q3); B-022; B-906's counters; B-908's budget fields; B-948's
   framed agent reads.
 - **What to do:**
@@ -14966,6 +15160,8 @@ IDs from B-901.
      counted; a reconciliation read past the 80th is refused `budget` like any POST.
   3. A second frame on the same instance and account is refused; the counters fold to the same
      values after a crash; `story status` reports the sign-ins.
+  4. B-902's contract test `test/story/contract/lease.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the two-process race, the budget fold, the boundaries 15/16, 50/51 and 80/81,
   the room kept for reconciliation, the crash replay.
 - **Open points:** the room kept for reconciliation (per step a possible `history resolve`, the
@@ -15082,8 +15278,8 @@ IDs from B-901.
   preview POST with `GlideFilter.checkRecord` on a record changed in memory; JavaScript conditions
   "not evaluated"; `kb impact` as an appendix), OD-50 (P16 in the next read-only batch);
   I3-PLAT-14; the batch's independent review (this item owns the appendix)
-- **Files:** `src/story/resolve.ts` (a cascade fragment), new `src/story/cascade.ts`,
-  `eval/fake-glide/glide.mjs` (`GlideFilter.checkRecord`), `test/golden/story-resolve.js`,
+- **Files:** `src/story/preview.ts` (B-911's: a cascade fragment), new `src/story/cascade.ts`,
+  `eval/fake-glide/glide.mjs` (`GlideFilter.checkRecord`), `test/golden/story-preview.js`,
   `test/story/cascade.test.js`
 - **Context to read:** OD-42 (D3) and OD-50 in DECISIONS.md; B-911, B-912; B-627 and B-628 (the
   reference index and `kb uses`).
@@ -15150,8 +15346,8 @@ IDs from B-901.
   claim); I4-GRC-07; it stays 0.9-internal, as its label ships before `story-v1`; `guide app` is
   B-443's and the supervised loop B-979's; checked against OD-51…OD-60
 - **Files:** `skills/ai-4-snow/story.md` (B-902's stub, filled here), `skills/ai-4-snow/SKILL.md`,
-  `src/cli.ts` (`guide story`), `src/agent-install.ts` (copies the topic), README and SECURITY.md
-  (the four rules), a new T task in `eval/tasks/`, `test/skill.test.js`
+  `src/agent-install.ts` (copies the topic), README and SECURITY.md (the four rules), a new T task
+  in `eval/tasks/`, `test/skill.test.js`; the `guide story` row in `src/cli.ts` is B-919's
 - **Context to read:** OD-55 (I4-U13, I4-Q18), OD-52 (I4-F2, I4-Q7) and OD-29 (direction D8's
   four rules) in DECISIONS.md; `skills/ai-4-snow/SKILL.md`; B-415.
 - **What to do:**
@@ -15411,7 +15607,7 @@ IDs from B-901.
   baseline before a phase that touches a covered table); I3-OPS-10, I3-PLAT-13; checked against
   OD-51…OD-60; checked against OD-51…OD-60
 - **Files:** `src/story/verify.ts` and `test/golden/story-verify.js` (CHECK's ATF reads),
-  `src/story/resolve.ts` and `test/golden/story-resolve.js` (the baseline read), new
+  `src/story/preview.ts` and `test/golden/story-preview.js` (B-911's: the baseline read), new
   `test/story/verify-atf.test.js`
 - **Context to read:** OD-56 (I4-Q21) and OD-42 (D11) in DECISIONS.md; B-343 (`atfCoverage`),
   B-918, B-911.
@@ -15532,7 +15728,7 @@ IDs from B-901.
   is rehearsed on the PDI; the first story that counts never uses a kind enabled ad hoc; I4-Q4:
   the injected seam), OD-52 (I4-Q5, I4-Q6), OD-42 (D6, D7, D10 as amended), OD-35; I4-PLAT-04,
   I3-PLAT-11, I3-DEV-08; checked against OD-51…OD-60
-- **Files:** `src/story/data/kinds.v1.json` (`enabled`, `gate`), `src/story/kinds.ts`
+- **Files:** `src/story/data/kinds.v1.json` (`enabled`, `gate`), `src/kinds/index.ts`
   (`kindSwitch`), `src/story/frame.ts` and `src/story/changeset.ts` (the call), new
   `test/story/kind-switches.test.js`
 - **Context to read:** B-975; OD-51 (I4-Q1) and OD-42 (D10) in DECISIONS.md; B-949, B-930
@@ -15884,11 +16080,14 @@ IDs from B-901.
   (I4-U8: B-904 models the policy), OD-57 (I4-U1), OD-41 (D2: the frame checked by `before()`; D9: a
   policy change pauses it), OD-31 (C13: a malformed value means `read-only`) as OD-61 amends it;
   I4-SEC-03, I4-SEC-14; the iteration-4 batch's independent review (a keys-only policy admits a
-  frame; a changed policy reaches APPLY); checked against OD-30…OD-61
+  frame; a changed policy reaches APPLY); the implementation plan (Variant B lever 3: B-271's
+  flag file holds `add --writes`); checked against OD-30…OD-61
 - **Files:** new `src/instance-policy.ts` (pure parser), `src/protocol.ts` (the policy fragment),
-  `src/config.ts` (`SN_WRITES`), the `add` command in `src/cli.ts` (`--writes`), `src/doctor.ts`,
-  `schemas/add.v1.json`, `schemas/doctor.v1.json`, `test/golden/wrapper-v2.js`, new
-  `test/instance-policy.test.js` and `test/cli/policy-keys.test.js`, SECURITY.md, README
+  `src/config.ts` (`SN_WRITES`), `src/doctor.ts`, `schemas/doctor.v1.json`,
+  `test/golden/wrapper-v2.js`, new `test/instance-policy.test.js` and
+  `test/cli/policy-keys.test.js`, SECURITY.md, README; `add --writes` is B-271's, in its flag file
+  `src/flags/add.ts`, which B-919 holds in `src/cli.ts` (Variant B);
+  `test/story/contract/instance-policy.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-61 (E1-B-269), OD-53 (I4-Q11, I4-Q12) and OD-31 (C13) in DECISIONS.md;
   B-269 (policy v2, which extends this); B-913's fingerprint; B-279; `parseProtected` in
   `src/config.ts`.
@@ -15916,9 +16115,10 @@ IDs from B-901.
      keys-only policy, or a profile without it, is `precondition: policy`, `reason: story-only`,
      before any signature, as the slim core holds only with both (OD-52 I4-Q5, OD-53 I4-Q12). On
      other profiles (Gate B, after B-269) B-948's refusal while a frame is active applies instead.
-  4. The profile: `add --writes story-only` writes `SN_WRITES=story-only` (person-only: every
-     recipe denies `add`, R-02), parsed fail closed like `SN_PROTECTED`; B-948 refuses
-     `run --write` on such a profile before any request. The CLI never writes `ai4snow.*` (B-019).
+  4. The profile: B-271's `add --writes story-only` (its flag file `src/flags/add.ts`) writes
+     `SN_WRITES=story-only` (person-only: every recipe denies `add`, R-02); this item parses it
+     fail closed like `SN_PROTECTED`; B-948 refuses `run --write` on such a profile before any
+     request. The CLI never writes `ai4snow.*` (B-019).
   5. `doctor`: the profile's `writes`, the last `S.policy` seen, and whether the local key is
      listed in it.
   6. SECURITY.md: a key the policy does not list cannot run a story step, so a key an agent made
@@ -15946,8 +16146,11 @@ IDs from B-901.
      POST, an apply included, exit 3 `policy`/`changed` before line 1 with zero writes, and the
      frame pauses; a `run --write` from a second profile of the same PDI exits 3
      `policy`/`writes`; a read runs.
-  3. `add --writes story-only` writes the line; `SN_WRITES=maybe` is a config error naming the
-     file; `doctor` says whether the local key is listed in the last policy read.
+  3. A profile with `SN_WRITES=story-only` (written by B-271's `add --writes story-only`) parses;
+     `SN_WRITES=maybe` is a config error naming the file; `doctor` says whether the local key is
+     listed in the last policy read.
+  4. B-902's contract test `test/story/contract/instance-policy.test.js` runs without `todo` and
+     passes against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the parser table, fake-runtime cases (a keys-only policy at `open` and
   `resume`; a valid policy changed mid-frame, with zero writes; `mode=no-copy` on a read), the
   wrapper golden and its footprint row, the CLI cases.
@@ -16007,8 +16210,9 @@ IDs from B-901.
   on the never list), OD-54 (I4-U8), OD-52 (I4-Q5: gate 8), OD-57 (I4-U1); checked against
   OD-51…OD-60
 - **Files:** new `src/story/table-access.ts` (the decision and the fragment), new
-  `test/story/table-access.test.js`, a fragment golden under `test/golden/`, `src/errors.ts` (the
-  R-01 row)
+  `test/story/table-access.test.js`, a fragment golden under `test/golden/`. Its value,
+  `precondition: table-access`, is B-279's reserved row: no item but B-279 edits `src/errors.ts` or
+  `schemas/{run,error}.v1.json` for a value in W1–W4 (the implementation plan's §3.1).
 - **Context to read:** OD-51 (I4-Q2) and OD-53 (I4-U3) in DECISIONS.md; B-279; B-904's access
   fields; B-525 (the person's setup).
 - **What to do:**
@@ -16039,7 +16243,9 @@ IDs from B-901.
   (D9), OD-53 (I4-U3), OD-31 (outside frames), OD-57 (I4-U1); I4-PLAT-02; checked against
   OD-51…OD-60
 - **Files:** new `src/story/production.ts`, new `test/story/production.test.js`, `src/protocol.ts`
-  (a frame mode of B-268's fragment), `src/errors.ts` (the R-01 row)
+  (a frame mode of B-268's fragment). Its value, `precondition: production-unknown`, is B-279's
+  reserved row: no item but B-279 edits `src/errors.ts` or `schemas/{run,error}.v1.json` for a
+  value in W1–W4 (the implementation plan's §3.1).
 - **Context to read:** OD-54 (I4-Q14) and OD-31 (C13) in DECISIONS.md; B-268; B-279.
 - **What to do:**
   1. `productionInFrame(value)`: only B-268's parsed `false` passes; missing, empty or unreadable
@@ -16105,8 +16311,8 @@ IDs from B-901.
   version's id; no compensating write from masked values), OD-52 (I4-Q6, cut 4), OD-57 (I4-Q25),
   OD-59 (I4-Q32: Gate B in 1.1; stories on `confidential` in 1.x), OD-56 (I4-U19), OD-31 (C6),
   OD-36; split from B-940; checked against OD-51…OD-60
-- **Files:** `src/story/before-image.ts` (the class branches), `src/story/resolve.ts`
-  (before-values by class), new `test/story/before-image-class.test.js`, `test/support/sinks.mjs`
+- **Files:** `src/story/before-image.ts` (the class branches), `src/story/preview.ts` (B-911's:
+  before-values by class), new `test/story/before-image-class.test.js`, `test/support/sinks.mjs`
 - **Context to read:** OD-42 (D10), OD-52 (I4-Q6), OD-59 (I4-Q32), OD-31 (C6) and OD-36 in
   DECISIONS.md; B-940, B-939, B-245, B-963.
 - **What to do:**
@@ -16415,8 +16621,10 @@ IDs from B-901.
   only; marks say "changed by this story: verify live"; S0 and S1 "report and ask"), OD-51 (I4-Q1:
   S1 writes hints, a UI policy with its actions and a property, which today's knowledge does not
   model), OD-44 (D12); I4-KNW (M4, the card's knowledge block); checked against OD-51…OD-60
-- **Files:** new `src/knowledge/coverage.ts`, `test/coverage.test.js`; `src/story/card.ts` (B-912's
-  renderer: the block), `test/story/card.test.js` (goldens)
+- **Files:** new `src/knowledge/coverage.ts`, `test/coverage.test.js`; `src/story/knowledge.ts`
+  (B-902's stub: the card's knowledge block, which B-912's renderer prints; the implementation
+  plan's §4.9 lock), `test/story/card.test.js` (goldens); `test/story/contract/knowledge.test.js`
+  (B-902's contract test, turned on here)
 - **Context to read:** OD-56 (I4-Q21); B-912 (the card's 40 lines), B-320, B-636 (`sources.ts`).
 - **What to do:**
   1. `coverage(kb, targets)`: for the card's targets — the records it writes and the tables they
@@ -16430,8 +16638,9 @@ IDs from B-901.
      or "all modelled"; and, when the phase marks a table, "after this phase: `ai-4-snow discover
      --table <t> -i <name>` (asks) — or keep the mark" (`--incremental` until B-325 lands). Without
      a build, one line: "no knowledge for this instance: names and values are checked live".
-  3. B-912 prints the block inside the card, so the card's hash covers it; `story status` reuses the
-     function. Nothing is refused or passed because of it (OD-56).
+  3. B-912's renderer prints the block from `src/story/knowledge.ts` inside the card, so the card's
+     hash covers it; `story status` reuses the function. Nothing is refused or passed because of it
+     (OD-56).
 - **Acceptance criteria:**
   1. A fake S1 card on a build without B-636's datasets says "not modelled for these targets:
      hints, UI policies and their actions, properties, …"; with them in the build, UI policies
@@ -16439,6 +16648,8 @@ IDs from B-901.
   2. A card with 10 targets keeps the block within 3 lines and 300 bytes; a marked table shows in
      line 1; a canary value of the change set never appears.
   3. Without a build the block is one line; changing the block changes the card's hash.
+  4. B-902's contract test `test/story/contract/knowledge.test.js` runs without `todo` and passes
+     against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/coverage.test.js` (the map, the caps), card goldens with and without the datasets.
 
 ### B-982 — Line 1 of every posted script starts with an id-only prefix the CLI writes, one field set with HISTORY-FIELDS (ATTRIBUTION-V2)
@@ -17401,14 +17612,18 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Sources:** B-250's round-6 security review (the implementation session, 2026-12-13, finding b,
   older than B-250): `run` resolves the current build four times (the analyzer, `runMeta`,
   `runDomain`, `markLive`) and `check` keeps only `.build`; the implementation plan (§5.5, Variant
-  B: after B-919, in a flag file instead of `src/cli.ts`)
-- **Files:** a flag file under `src/flags/` (B-919), instead of `src/cli.ts` (the `run` and `check`
-  handlers' build resolution); `src/knowledge/store.ts` (`openSchema` takes a meta), the CLI tests
-- **Context to read:** the B-250 outcome; the `run` handler's knowledge steps in `src/cli.ts`.
+  B: after B-919, in a flag file instead of `src/cli.ts`); the reconciliation's independent
+  review (B-919 moves the resolution, unchanged, into `src/flags/build.ts`)
+- **Files:** `src/flags/build.ts` (B-919's flag file: the `run` and `check` handlers' resolution
+  of the current build, which B-919 moves there unchanged), the CLI tests; nothing else of the
+  CLI or the knowledge modules
+- **Context to read:** the B-250 outcome; `src/flags/build.ts` (the `run` handler's knowledge
+  steps, as B-919 moved them); `openSchema` in `src/knowledge/schema.ts`, which already accepts a
+  resolved build.
 - **What to do:**
-  1. `run` resolves the current build once, before the analyzer, and passes the build and its meta
-     to the analyzer, `runMeta`, `runDomain` and `markLive`; `openSchema` accepts the meta instead
-     of reading it again.
+  1. `run` resolves the current build once, in `src/flags/build.ts`, before the analyzer, and
+     passes that build, with its meta read once, to the analyzer, `runMeta`, `runDomain` and
+     `markLive`, and the build to `openSchema`, so no step resolves another.
   2. `check` uses the same resolution; a build whose files are partly deleted is reported as a
      warning that names it, and the knowledge rules are never skipped silently.
 - **Acceptance criteria:** with a test hook that publishes a new build between the resolution and

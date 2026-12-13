@@ -17835,6 +17835,24 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   0 hits on the tree, generator output included; the gate's tests pass.
 - **Tests to add:** none (the gate's tests; B-514 runs the list in CI).
 
+### FIX-040 — `run --kb <id>` must not use a retained build of an older masking
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-250's delta review (finding: low). B-250 keeps the build a discover replaced, also
+  one of an older masking, for readers in flight (OD-62). `findBuild` returns it for
+  `run --kb <id>`, and `analyzerKnowledge`, `runDomain` and `staleness` read it without masking
+  again or warning. No exposure is known today (the analyzer reads no `STORED_RULES` column), but
+  nothing enforces it.
+- **Files:** `src/cli.ts` (`checkKb`), `src/knowledge/store.ts` (`findBuild`), the knowledge tests.
+- **What to do:** `run --kb <id>` of a build of an older masking answers as for a deleted build
+  (the masking message naming the current build), or a test pins that no `STORED_RULES` column
+  reaches the analyzer, the domain or the staleness check from such a build.
+- **Acceptance criteria:** a retained older-masking build is refused by `run --kb` with the masking
+  message, or the pinning test fails when a stored column is added to those readers.
+- **Tests to add:** one case in the knowledge store tests.
+- **Note:** the same review found that a publish's rotation does not record the build it deletes;
+  that is FIX-032's criterion 4.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

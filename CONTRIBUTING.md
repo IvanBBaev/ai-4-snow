@@ -51,6 +51,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. Part of `npm test` and `npm run check`. |
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`). |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
+| `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)). The `check` also runs in `npm test` (`test/backlog.test.js`). |
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
 | `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
@@ -121,32 +122,29 @@ The format, the sanitizer and the guard are described in
 
 ## Working on a backlog item
 
-The backlog is [docs/BACKLOG.md](docs/BACKLOG.md); its status is in
-[docs/ROADMAP.md](docs/ROADMAP.md). The full rules are in
+Specs are in [docs/BACKLOG.md](docs/BACKLOG.md); each item's status lives in
+[docs/backlog/](docs/backlog/README.md), and the table in [docs/ROADMAP.md](docs/ROADMAP.md) is
+generated from it. The full rules are in
 [How to work this backlog](docs/BACKLOG.md#how-to-work-this-backlog). In short:
 
-1. **One item per session.** An item is claimable when its ROADMAP row says `todo` and every
-   item in "Depends on" is `done`. Never pick a `blocked-owner` row and never decide an `OD-xx`.
-2. **One worktree per item**, with the ID lower-cased:
-
-   ```sh
-   git worktree add ~/Development/_branches/ai-4-snow-b-001 -b wp/b-001
-   ```
-
-3. Read the item, the "Context to read" sections it names and the lead resolutions in
-   [00-SUMMARY §4](docs/reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions).
-4. Keep the diff focused on the item. If it reveals a new owner question, finish what is safe and
+1. **Pick and claim.** `node scripts/backlog.mjs ready` lists the claimable items in order;
+   `node scripts/backlog.mjs claim <ID>` pushes `wp/<id>` (the claim) and adds the worktree
+   `~/Development/_branches/ai-4-snow-<id>`. Never pick a `blocked-owner` item and never decide
+   an `OD-xx`.
+2. Read [docs/DECISIONS.md](docs/DECISIONS.md), the item and the "Context to read" sections it
+   names.
+3. Keep the diff focused on the item. If it reveals a new owner question, finish what is safe and
    report the question instead of widening the item.
-5. Run `npm run check`, then push the `wp/<id>` branch: CI must be green on it before the
-   merge (OD-26).
-6. Commit:
+4. Commit:
    - subject `<ID>: <summary>`, e.g. `B-005: Report unknown outcome after the POST`;
    - body: one line `AC: 1-6 met` (name any AC that was split off, with the follow-up ID);
-   - a second commit `<ID>: mark done` sets the ROADMAP row to `done <sha>` (the short sha of
-     the implementation commit);
    - no AI attribution (no `Co-Authored-By`, no "Generated with").
-7. Rebase on `main`, run the gate, push the branch and wait for green CI on it, then
-   fast-forward merge into `main`, push, remove the worktree and delete the branch (locally
+5. Rebase on `origin/main`, run `npm run check`, then `node scripts/backlog.mjs done <ID>`: it
+   sets `done <sha>` in the item's status file, regenerates the table and commits
+   `<ID>: mark done` (re-run it after a later rebase; it amends that commit).
+6. Push the branch and wait for green CI on it (OD-26); a `security` or `contract` item also
+   needs an independent review record in [docs/review-records/](docs/review-records/README.md).
+   Then fast-forward merge into `main`, push, remove the worktree and delete the branch (locally
    and on the remote).
 
 Never commit harness files (`CLAUDE.md`, `CLAUDE.local.md`, `WORKLOG.md`, `.claude/`,

@@ -1,0 +1,44 @@
+# Backlog status files
+
+One file per backlog item and owner decision, named `<ID>.md`. It is the source of truth for the
+item's status and planning fields (OD-26). The specification of an item stays in
+[BACKLOG.md](../BACKLOG.md); the table in [ROADMAP.md](../ROADMAP.md#work-items-claimable) is
+generated from these files.
+
+## Fields
+
+A front matter of `key: value` lines, every field present, lists comma-separated; `—` or an empty
+value means none.
+
+| Field | Values |
+|---|---|
+| `id` | `B-123`, `OD-12`, `FIX-001`, `CHORE-001`; the file name |
+| `title` | the item's title, as in its spec heading |
+| `status` | `todo`, `blocked-owner`, `parked (<reason>)`, `done <sha>` (the short sha of the `<ID>: …` implementation commit), `decided <date>` (decisions only) |
+| `wave` | `W0`…`W8`, `I2`, `OD`, `FIX`, `CHORE` |
+| `lane` | `PLAN`, `INFRA`, `CORE`, `DATA`, `KNOWLEDGE`, `ANALYZER`, `WRAPPER`, `AGENT`, `DOCS`, `PDI`; WIP limits in [lanes.json](lanes.json) |
+| `milestone` | `0.9`, `1.0`, `1.x` (OD-27); merged items count as `0.9` |
+| `priority` | `1` (first) to `3` |
+| `depends` | IDs that must be `done` (a decision: `decided`); `milestone:<m>` means every item of that milestone |
+| `protection` | the protective counterparts of an item that keeps, stores or shows more data, or grants more permission; they are in `depends` too, and the table says `waits for protection` until they are done |
+| `decisions` | the owner decisions the item implements |
+| `touches` | the files the item changes, for planning parallel work |
+| `review` | `security` or `contract`: an independent review before merge (OD-26); `global`: runs alone, nothing else in flight; `standard` |
+| `stability` | `stable`; `volatile` when its decision may change in the next review iteration |
+| `spec` | the link target of the specification, relative to `docs/` |
+
+Change a field by hand, then run `node scripts/backlog.mjs table --write` and commit both:
+`npm test` fails when the table and the files disagree, or when a field, a dependency or a
+protection is wrong.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `node scripts/backlog.mjs ready [--lane <lane>]` | the claimable items, in the order to take them |
+| `node scripts/backlog.mjs claim <ID> [--dir <folder>]` | pushes `wp/<id>` at `origin/main` (rejected when the branch exists), then adds the worktree `~/Development/_branches/ai-4-snow-<id>` |
+| `node scripts/backlog.mjs release <ID>` | deletes a claim branch that has no commits |
+| `node scripts/backlog.mjs status [ID]` | open items, or one item, with dependencies and live claims |
+| `node scripts/backlog.mjs done <ID>` | on the item's branch: `status: done <sha>`, the table, and the commit `<ID>: mark done` (amended when it is already the tip) |
+| `node scripts/backlog.mjs table [--write]` | prints or writes the ROADMAP table |
+| `node scripts/backlog.mjs check` | validates the files and the table, as the test does |

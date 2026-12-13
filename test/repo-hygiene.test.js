@@ -48,6 +48,15 @@ test("CI runs on work branches before merge, and runs on main are never cancelle
   assert.match(ci, /^\s+cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m);
 });
 
+test("a claim push (a new wp/** branch without commits) runs no CI job, every other push does (B-118)", () => {
+  const ci = read(".github", "workflows", "ci.yml");
+  const guards = ci.match(/^\s+if: .*$/gm) ?? [];
+  assert.deepEqual(guards, ["    if: ${{ !(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]') }}"]);
+  // The guard sits on the first job; pack-smoke needs it, so it is skipped with it.
+  assert.match(ci, /^jobs:\n(?:\s+#.*\n)*?  check:\n(?:\s+#.*\n)*\s+if: /m);
+  assert.match(ci, /^\s+needs: check$/m);
+});
+
 test("installs never run package scripts", () => {
   assert.match(read(".npmrc"), /^ignore-scripts=true$/m);
   assert.match(read(".github", "workflows", "ci.yml"), /^\s*- run: npm ci --ignore-scripts$/m);

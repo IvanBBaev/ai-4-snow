@@ -826,6 +826,40 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-255; I1-PLAT-01, I2-DEV-04, OQ2-6, R-01 (amended additively), OD-23 (suspect
   results stay a separate item).
 
+### B-118 — Status files are the backlog's source of truth; the ROADMAP table is generated
+- **Status:** in effect. The WIP limits and priorities are proposals until the owner sets them;
+  whether the table stays committed with the status (as OD-26 says) or becomes a static index
+  with a computed status is open for the next decision panel (I2-DEL Q3). That a claim push
+  runs no CI job rests on GitHub's push payload (no commits for a new branch at an existing
+  commit): verify on the first claim.
+- **Decision:**
+  - Every item and owner decision has `docs/backlog/<ID>.md`, a flat front matter of `key:
+    value` lines (fields in [backlog/README.md](backlog/README.md)); specs stay in BACKLOG.md.
+    The ROADMAP table between generated markers adds Lane, Milestone and P and says `waits for
+    protection <IDs>` while an item's protective counterparts are open. `test/backlog.test.js`
+    fails on a stale table, a bad field, an unknown dependency, a cycle, a protection outside
+    `depends` or a spec link to no heading.
+  - A claim is `git push --porcelain --force-with-lease=refs/heads/wp/<id>: origin
+    <origin/main>:refs/heads/wp/<id>` before the first commit, and it counts only when the push
+    reports the branch as new (flag `*`): a second claim of the same commit is "up to date" for
+    git and exits 0, so it loses, and a claim of another commit is rejected by the empty lease
+    (CI caught the first, which a plain exit-code check let through). `ready` orders by milestone, priority,
+    stability and ID, with WIP limits from `docs/backlog/lanes.json` (proposed: 1 per lane, 6
+    in all, 1 for 1.x); a `global` item runs alone.
+  - `done` replaces the hand edit of the ROADMAP row: `done <sha>` of the `<ID>: …`
+    implementation commit, the table regenerated, the commit `<ID>: mark done`, amended when
+    re-run after a rebase.
+  - Decisions read `decided <date>`. Merged items count as milestone 0.9 (they ship in the first
+    release). Open items older than the new spec headers got their lane, milestone and review
+    class in the migration (`LEGACY` in `scripts/backlog.mjs`), and the widening items their
+    `protection` (`PROTECTION`).
+- **Reason:** OD-26 (Q29: status files as the source of truth, the table generated and checked,
+  a claim is a pushed branch; F3: priority and WIP), OD-27 (a milestone on every item). The
+  hand-kept table was the most edited file in the repository and claims were invisible to
+  other sessions; a plain push of an empty branch is not an atomic claim, the empty lease is
+  (I2-DEL §3.2).
+- **Source:** B-118; OD-26, OD-27; I2-DEL-01, I2-DEL-14.
+
 ---
 
 ## Owner decisions

@@ -17,6 +17,9 @@ concurrency:
 
 jobs:
   check:
+    # A claim (B-118) pushes a new wp/<id> branch at a commit main already has: nothing new to
+    # test, so its push runs no job. Any push with commits runs the full matrix.
+    if: ${{ !(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]') }}
     name: check (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
       fail-fast: false

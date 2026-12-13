@@ -7,29 +7,52 @@ specification of each item.
 
 ## How to work this backlog
 
-- **One item per session.** Claim it with the `%-start-on-roadmap` skill, or by hand. An item is
-  claimable when its ROADMAP row says `todo` and every ID in "Depends on" is `done`.
-  Never pick a `blocked-owner` row, and never decide an `OD-xx` yourself.
-- **Branch worktree.** Run
-  `git worktree add ~/Development/_branches/ai-4-snow-<id> -b wp/<id>`, with the ID lower-cased,
-  e.g. `~/Development/_branches/ai-4-snow-b-001` on `wp/b-001`. When the item is done: rebase on
-  `main`, run the gate, fast-forward merge into `main`, `git push`, then `git worktree remove`
-  and `git branch -d`, in the same session.
-- **Read little.** Read this item, the "Context to read" sections it names, and
-  [DECISIONS.md](DECISIONS.md) (lead resolutions R-xx, owner decisions OD-xx and item outcomes,
-  binding everywhere; where an item's spec disagrees with it, DECISIONS.md wins). Do not read
-  whole review files.
+- **Read path.** Read [DECISIONS.md](DECISIONS.md) first: lead resolutions R-xx, owner decisions
+  OD-xx and item outcomes bind every item, and DECISIONS.md wins where a spec disagrees. Then
+  read the item's spec here and only the "Context to read" sections it names. The round-1
+  reviews are background: never acceptance criteria, never read whole.
+- **Status.** Every item and owner decision has a status file in [backlog/](backlog/README.md),
+  the source of truth for its status and planning fields: lane, milestone, priority,
+  dependencies, protection, review class and stability (OD-26, OD-27). The ROADMAP table is
+  generated from these files (`node scripts/backlog.mjs table --write`) and `npm test` fails when
+  it is stale: never edit the table by hand, and resolve a rebase conflict in it with
+  `table --write`.
+- **Pick.** `node scripts/backlog.mjs ready [--lane <lane>]` lists the claimable items in the
+  order to take them: milestone (0.9, 1.0, 1.x), priority, stable before volatile. Claimable
+  means: status `todo`; every dependency `done` (a decision: `decided`); no `wp/<id>` branch on
+  origin; the lane under its WIP limit ([lanes.json](backlog/lanes.json)); and no `global` item
+  in flight (a `global` item waits until nothing else is). Never pick a `blocked-owner` or
+  `parked` item and never decide an `OD-xx` yourself. W6 and W8 items need no permission
+  (OD-26 F3); W7 stays parked (OD-13).
+- **Claim.** `node scripts/backlog.mjs claim <ID>` pushes `wp/<id>` (the ID lower-cased) at
+  `origin/main` before the first commit, then adds the worktree
+  `~/Development/_branches/ai-4-snow-<id>`. The pushed branch is the claim (OD-26); a rejected
+  push means another session holds the item. `release <ID>` gives back a claim without commits;
+  `status [ID]` shows statuses, dependencies and live claims.
+- **One item per session**, one focused diff. A `review: global` item runs alone.
 - **Gate:** `npm run check` must be green, and CI must be green on the pushed `wp/<id>` branch
   before the fast-forward merge into `main` (OD-26, B-116).
   - Put each test in the lowest tier that can express it.
   - Add a CLI contract test (`test/cli/`) whenever the stdout/exit contract changes.
-  - Update README, `agent/SKILL.md` and `schemas/` in the same commit as the behaviour change.
+  - Update README, `skills/ai-4-snow/SKILL.md` and `schemas/` in the same commit as the
+    behaviour change.
 - **Commit format:**
   - Subject: `<ID>: <summary>`, e.g. `B-005: Report unknown outcome after the POST`.
   - Body: one line `AC: 1-6 met` (name any AC that was split off, with the follow-up ID).
-  - Mark the item done in a second commit, `<ID>: mark done`, which sets its ROADMAP row to
-    `done <sha>`, where `<sha>` is the short sha of the implementation commit.
   - No AI attribution (no `Co-Authored-By`, no "Generated with").
+- **Done.** After the final rebase on `origin/main`, `node scripts/backlog.mjs done <ID>` sets
+  `status: done <sha>` (the short sha of the implementation commit) in the item's file,
+  regenerates the table and commits `<ID>: mark done`; run it again after any later rebase (it
+  amends that commit). Push, wait for green CI on that exact commit, fast-forward `main`, push,
+  then remove the worktree and delete the branch locally and on origin.
+- **Review (OD-26).** An item of class `security` or `contract` is reviewed before merge by
+  another session or model; the record goes to [review-records/](review-records/README.md).
+- **Protection before widening.** An item that keeps, stores or shows more data, or grants more
+  permission, names its protective counterparts under `protection` (they are in `depends` too),
+  and the table flags it until they are done: the OD-19 and OD-21 controls come before the
+  OD-15 and OD-17 widenings they guard, and the I2 items come first.
+- **Non-item work.** A fix or chore outside any item gets a `FIX-nnn` or `CHORE-nnn` status file
+  and a `wp/fix-nnn` or `wp/chore-nnn` branch, with the same rules.
 - **Never commit harness files:** `CLAUDE.md`, `CLAUDE.local.md`, `WORKLOG.md`, `.claude/`,
   `docs/ai/`. Check the staged diff for secrets before every commit. Never commit `.env` files,
   passwords, tokens or real instance hosts.
@@ -45,13 +68,10 @@ specification of each item.
     "the validation instance" and `x_acme_*` placeholders.
   - Findings about real instances never go into the repo. Local scratch:
     `~/Development/_temp/ai4snow-analysis/`.
-- **Hot files.** Most W0 items touch `src/cli.ts`. Keep each diff focused on its item and rebase
-  before merging. After B-001, add new commands to the command table, not to a `switch`.
+- **Hot files.** Most items touch `src/cli.ts`. Keep each diff focused on its item and rebase
+  before merging. Add new commands to the command table, not to a `switch`.
 - **Scope changes.** If an item reveals a new owner question, stop, finish what is safe, and
   report the question. Do not widen the item.
-- **Protection before widening (iteration 2).** An item that adds data (kept, stored or shown)
-  or permissions depends on its protective counterpart: the OD-19/OD-21 controls come before
-  the OD-15/OD-17 widenings they guard. The I2 items below come first.
 
 ### Shared contract (from R-01; implemented by B-002/B-003/B-005/B-011/B-210)
 

@@ -5093,7 +5093,11 @@ waits for them. Sources name the iteration-2 findings (I2-*), kept outside the r
 ### B-250 — Masking hot-fix: URL paths and query values, comparisons, condition terms, mask version
 - **Wave:** I2 · **Depends on:** — · **Effort:** M · **Needs owner / live instance:** no
 - **Sources:** I2-SEC-02, I2-KNW-01, I2-KNW-02, I2-GRC-02, I2-GRC-03, I2-QA-02 (part), I2-QA-03,
-  I2-OPS-04, I2-SCR-06; OD-21 P9 (the URL rule, built now as the first part of masking v2)
+  I2-OPS-04, I2-SCR-06; OD-21 P9 (the URL rule, built now as the first part of masking v2);
+  OD-36 (C8: ratified with its forced full re-read; the deadline)
+- **Deadline:** on `main` by 2026-12-20 (OD-36). Until it is, `discover` runs only on `synthetic`
+  instances (an operating rule; the classes are OD-31's). If it misses the date, a stop-gap
+  lands first: `rest_endpoint` keeps only the scheme, the host and the first path segment.
 - **Files:** `src/redact.ts`, `src/analyzer/data/secret-patterns.json` (or a masking data file),
   `src/knowledge/extract.ts`, `src/knowledge/incremental.ts`, `src/knowledge/grep.ts`, pages,
   tests, SECURITY.md, README.
@@ -5113,6 +5117,9 @@ waits for them. Sources name the iteration-2 findings (I2-*), kept outside the r
      `discover --incremental` re-reads, and every page's `source_hash`, so cached pages render
      again. Builds and pages made with an older version are re-masked when read (`kb grep`,
      pages, `kb field`), and `kb` warns once that the build predates the fix.
+     The forced full re-read (OD-36), once its build is complete, deletes every build and
+     staging area from before the fix, the previous builds kept for rollback included, and
+     rebuilds the FTS tables of `index.db` from the masked rows, then checks them.
   5. `kb grep` masks every hit by its column's rule before printing, matches the whole line,
      and caps each hit's size with a pointer.
   6. A planted-secret corpus test (URLs, conditions, logs; negatives: sys_ids, GUIDs, hashes,
@@ -5120,14 +5127,16 @@ waits for them. Sources name the iteration-2 findings (I2-*), kept outside the r
 - **Acceptance criteria:**
   1. No planted secret appears in any stored file or `kb` output; no negative is masked.
   2. A build made before the fix is re-read in full by `--incremental`, and its pages render
-     again.
+     again; afterwards no build or staging area from before the fix is left, and no planted
+     secret is in the FTS tables of `index.db`.
   3. `u_token=x^state=1` stays a valid query that keeps `^state=1`.
 - **Tests to add:** the corpus test, tokenizer property tests, `kb grep` masking, the
   incremental re-read.
 
 ### B-251 — One local-file guard for `check` and `--file`; redacted finding snippets
 - **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no
-- **Sources:** I2-SEC-01; OD-22 Q7 (the path part)
+- **Sources:** I2-SEC-01; OD-22 Q7 (the path part); OD-37 (C19: the staged `check` approval,
+  the snippet scope, R-09's new rule)
 - **Files:** `src/script-input.ts`, `src/cli.ts`, `src/analyzer/` (snippets), `src/agent-recipe.ts`,
   `test/canary.test.js`, tests, docs.
 - **What to do:**
@@ -5136,14 +5145,24 @@ waits for them. Sources name the iteration-2 findings (I2-*), kept outside the r
      not be `~/.ssh`, `~/.aws`, `.env*`, `*.pem`, `*.key`, `.netrc`, `.git-credentials` or
      `.npmrc`; hard links to such files are refused too. Exit 64 with a hint, nothing printed
      from the file.
-  2. Finding `snippet` and `message` go through the text redactor, including secret-named
-     `KEY=value` pairs.
-  3. A canary case: `check` and `--file` on a profile file never print the password.
-  4. Recipes ask for `check` unless its path is under `.ai4snow/`.
-- **Acceptance criteria:** `check <profile>.env` exits 64 and prints no line of it; a script
-  with `SN_PASSWORD=…` in it shows the finding with the value masked; the canary passes.
-- **Tests to add:** guard cases (each path class, symlink, hard link), snippet redaction,
-  canary, recipe conformance.
+  2. A path with a `..` segment is refused the same way, wherever it resolves (OD-37).
+  3. Source lines (`snippet`) only for a file whose realpath is inside `<cwd>/.ai4snow/`; for
+     any other file the findings come without its text (OD-37). Finding `snippet` and `message`
+     go through the text redactor, including secret-named `KEY=value` pairs.
+  4. A canary case: `check` and `--file` on a profile file never print the password.
+  5. Recipes: until this item merges, no recipe auto-approves `check` (OD-37's "now" step).
+     With it, Claude Code, VS Code and Gemini CLI auto-approve only `ai-4-snow check
+     .ai4snow/…`, where they can match a path; every other harness asks.
+  6. R-09's new rule (OD-37): an auto-approved command makes no requests, prints no content of
+     files outside `.ai4snow/` and writes nothing outside `.ai4snow/`. The recipe conformance
+     test checks every auto-approved entry of every recipe against it. Creating `.ai4snow/` (its
+     `.gitignore`, no links) is B-238's.
+- **Acceptance criteria:** `check <profile>.env` exits 64 and prints no line of it; `check
+  ../x.js` and `check .ai4snow/../x.js` exit 64; a script outside `.ai4snow/` gets its findings
+  without source lines; a script inside `.ai4snow/` with `SN_PASSWORD=…` in it shows the finding
+  with the value masked; the canary passes; the recipe conformance test holds R-09's rule.
+- **Tests to add:** guard cases (each path class, `..`, symlink, hard link), snippet scope and
+  redaction, canary, recipe conformance.
 
 ### B-252 — History: shapes without key names, no stored values, scrub of existing lines
 - **Wave:** I2 · **Depends on:** — · **Effort:** S · **Needs owner / live instance:** no

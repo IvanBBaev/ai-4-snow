@@ -832,11 +832,10 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   results stay a separate item).
 
 ### B-118 — Status files are the backlog's source of truth; the ROADMAP table is generated
-- **Status:** in effect. The WIP limits and priorities are proposals until the owner sets them;
-  whether the table stays committed with the status (as OD-26 says) or becomes a static index
-  with a computed status is open for the next decision panel (I2-DEL Q3). That a claim push
-  runs no CI job rests on GitHub's push payload (no commits for a new branch at an existing
-  commit): verify on the first claim.
+- **Status:** in effect. The WIP limits and priorities are proposals until the owner sets them.
+  OD-38 replaces the committed table with a static index and a computed status (BACKLOG-V2
+  step 2). A claim push runs no CI job: GitHub's push payload for a new branch at an existing
+  commit has no commits, and the job's condition skips it (the first claims ran as `skipped`).
 - **Decision:**
   - Every item and owner decision has `docs/backlog/<ID>.md`, a flat front matter of `key:
     value` lines (fields in [backlog/README.md](backlog/README.md)); specs stay in BACKLOG.md.
@@ -854,8 +853,8 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   - `done` replaces the hand edit of the ROADMAP row: `done <sha>` of the `<ID>: …`
     implementation commit, the table regenerated, the commit `<ID>: mark done`, amended when
     re-run after a rebase.
-  - Decisions read `decided <date>`. Merged items count as milestone 0.9 (they ship in the first
-    release). Open items older than the new spec headers got their lane, milestone and review
+  - Decisions read `decided <date>`. Merged items count as milestone 0.9-internal (B-127,
+    OD-39: they ship in the first release). Open items older than the new spec headers got their lane, milestone and review
     class in the migration (`LEGACY` in `scripts/backlog.mjs`), and the widening items their
     `protection` (`PROTECTION`).
 - **Reason:** OD-26 (Q29: status files as the source of truth, the table generated and checked,

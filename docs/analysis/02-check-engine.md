@@ -103,7 +103,7 @@ in a custom scope). The report sorts by priority, not raw severity.
       "severity": "high",
       "confidence": "high",
       "priority": 87,
-      "object": { "table": "sys_script", "sys_id": "…", "name": "Set caller", "scope": "x_nuvo_cs", "onTable": "incident" },
+      "object": { "table": "sys_script", "sys_id": "…", "name": "Set caller", "scope": "x_acme_cs", "onTable": "incident" },
       "evidence": { "line": 14, "snippet": "  current.update();", "link": "https://…/sys_script.do?sys_id=…" },
       "metric": null,
       "status": "new",                         // new | open | fixed | suppressed
@@ -157,7 +157,7 @@ Outputs in `--out` (default `analysis/<instance>/runs/<run-id>/`):
 ## 7. Scope filtering
 
 `--scopes` (glob on scope names) limits findings to objects in those scopes, plus objects in
-`global` that act on tables of those scopes (e.g. a global BR on `x_nuvo_cs_*`). Default:
+`global` that act on tables of those scopes (e.g. a global BR on `x_acme_cs_*`). Default:
 all non-ServiceNow-vendor scopes + global customer changes.
 
 ## 8. Extensibility and quality
@@ -170,7 +170,7 @@ all non-ServiceNow-vendor scopes + global customer changes.
 
 ## 9. Acceptance criteria
 
-1. Offline packs over the validation instance's snapshot (with code for `x_nuvo_*`) finish < 60 s.
+1. Offline packs over the validation instance's snapshot (with code for `x_acme_*`) finish < 60 s.
 2. Live packs finish < 2 min total, and none of their scripts is refused by the read-only guard.
 3. Rerun without changes → zero `new`, same ids, same order.
 4. Suppression with expiry in the past → finding reappears as `open`.

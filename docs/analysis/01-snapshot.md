@@ -215,7 +215,7 @@ Preconditions: same build tag; previous snapshot complete; format version equal.
 ## 9. CLI surface
 
 ```
-ai-4-snow discover -i X [--with-code] [--scopes 'x_nuvo_*,x_acme_*'] [--incremental]
+ai-4-snow discover -i X [--with-code] [--scopes 'x_acme_*,x_acme_*'] [--incremental]
                         [--datasets fields,acls,…] [--sessions 1..3] [--pace <ms>]
                         [--allow-protected]
 ai-4-snow kb status|table|search|diff …            (doc 05 for diff)

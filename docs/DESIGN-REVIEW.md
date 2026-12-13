@@ -75,8 +75,8 @@ What is right and should stay:
 
 | # | Finding | Proposal | Pri |
 |---|---|---|---|
-| X1 | Agents re-derive common lookups (current user, scope sys_id by name, update set by name). | Built-in script helpers injected by the wrapper (`A4S.scopeId('x_nuvo_cs')`, `A4S.rows(gr, fields)`, `A4S.count(table, query)`), documented in the guide. Fewer tokens, fewer mistakes. | P2 |
-| X2 | Scope must be given as sys_id. | Accept `--scope x_nuvo_cs` (resolved from knowledge). | P2 |
+| X1 | Agents re-derive common lookups (current user, scope sys_id by name, update set by name). | Built-in script helpers injected by the wrapper (`A4S.scopeId('x_acme_cs')`, `A4S.rows(gr, fields)`, `A4S.count(table, query)`), documented in the guide. Fewer tokens, fewer mistakes. | P2 |
+| X2 | Scope must be given as sys_id. | Accept `--scope x_acme_cs` (resolved from knowledge). | P2 |
 | X3 | No `--version`, no per-command help, no `doctor`. | ROADMAP 4.5/4.6. | P2 |
 | X4 | No live integration test. | Optional nightly CI job against a PDI with credentials in GitHub Secrets (read-only scripts). | P3 |
 | X5 | Comparing instances (dev vs test vs prod) is a frequent need. | `kb diff <a> <b>` — see [DESIGN-INSTANCE-ANALYSIS.md](DESIGN-INSTANCE-ANALYSIS.md) §7. | P2 |

@@ -93,12 +93,12 @@ golden and check tests without any instance.
 | `discover` full metadata, 1 session | < 4 min |
 | `discover` full metadata, 3 sessions | < 2 min |
 | `discover --incremental`, small change | < 20 s |
-| `discover --with-code --scopes 'x_nuvo_*'` | < 6 min |
+| `discover --with-code --scopes 'x_acme_*'` | < 6 min |
 | `analyze` offline packs | < 60 s |
 | `analyze` live packs | < 2 min |
-| `document` (generated parts, `x_nuvo_*`) | < 60 s |
+| `document` (generated parts, `x_acme_*`) | < 60 s |
 | `kb table` / `kb search` with index.db | < 100 ms / < 300 ms |
-| `kb diff` same instance, `x_nuvo_*` | < 10 s |
+| `kb diff` same instance, `x_acme_*` | < 10 s |
 | Peak memory any command | < 300 MB |
 
 ## 7. Delivery plan (detailed)
@@ -111,7 +111,7 @@ with `npm run check` green on the CI matrix and a commit.
 | A1.1 | Streaming page writer, checkpoint/resume, atomic snapshot folders, `latest`, retention, `kb snapshots` | M | — | doc 01 §10 items 2, 3 |
 | A1.2 | Dataset catalogue v2 (doc 01 §3) + redaction rules + property allow-list | L | A1.1 | redaction tests; a full run on the validation instance < 4 min |
 | A1.3 | `index.db` (node:sqlite) + FTS + views; `kb` on SQLite with TSV fallback | M | A1.2 | `kb table` < 100 ms |
-| A1.4 | `--with-code`, code export, on-instance hashes, secret scan | M | A1.2 | code tree for `x_nuvo_*`; masked secrets |
+| A1.4 | `--with-code`, code export, on-instance hashes, secret scan | M | A1.2 | code tree for `x_acme_*`; masked secrets |
 | A1.5 | Incremental refresh | M | A1.3 | doc 01 §10 item 4 |
 | A1.6 | Parallel sessions, pace, back-off | S | A1.1 | 3-session run < 2 min |
 | A2.1 | Check engine: YAML loader, sql/code-regex logic, findings schema, baseline, suppressions, priority | L | A1.3 | doc 02 §9 items 1, 3, 4 |

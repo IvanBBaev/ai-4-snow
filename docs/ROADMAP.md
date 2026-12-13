@@ -621,6 +621,7 @@ How the table works:
 | FIX-033 | One build per command: `run` and `check` resolve the current build once | FIX | CORE | 0.9-internal | 2 | B-250, B-919 | todo | [spec](BACKLOG.md#fix-033--one-build-per-command-run-and-check-resolve-the-current-build-once) |
 | FIX-034 | A field label is a certain miss everywhere: encoded queries refused on a write, read positions warned (FIX-008's gaps) | FIX | ANALYZER | 0.9-internal | 1 | FIX-008, B-037 | todo | [spec](BACKLOG.md#fix-034--a-field-label-is-a-certain-miss-everywhere-encoded-queries-refused-on-a-write-read-positions-warned-fix-008s-gaps) |
 | FIX-035 | A result, error or capped marker without the meta marker is an unknown outcome, as OD-32 says | FIX | WRAPPER | 0.9-internal | 1 | B-931 | todo | [spec](BACKLOG.md#fix-035--a-result-error-or-capped-marker-without-the-meta-marker-is-an-unknown-outcome-as-od-32-says) |
+| FIX-037 | The employer's name and its scope prefix leave the tree: 25 mentions in 9 files | FIX | DOCS | 0.9-internal | 1 | FIX-030 | todo | [spec](BACKLOG.md#fix-037--the-employers-name-and-its-scope-prefix-leave-the-tree-25-mentions-in-9-files) |
 <!-- backlog:table:end -->
 
 ---
@@ -632,7 +633,7 @@ Status of D1–D6: [DECISIONS.md → Original owner decisions](DECISIONS.md#orig
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | D1 | Distribution | public npm `ai-4-snow` · scoped `@ivanbbaev/ai-4-snow` · private (GitHub Packages) | Develop + test from `npm pack` tarball first; decide public/private before 1.0 |
-| D2 | Ownership / IP | personal project vs. Nuvolo work product | Clarify before any public release (it was exercised on a Nuvolo instance) |
+| D2 | Ownership / IP | personal project vs. the employer's work product | Clarify before any public release (it was exercised on an instance of the employer) |
 | D3 | License | MIT · Apache-2.0 · proprietary | MIT if public |
 | D4 | Trademark | "snow" in name, no ServiceNow logo | Keep name; add "not affiliated with ServiceNow" disclaimer |
 | D5 | Node support | 22 LTS + 24 | `engines: >=22.12` |

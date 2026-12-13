@@ -17812,6 +17812,29 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   as none.
 - **Tests to add:** the three markers × two modes in `test/runner.test.js` and a CLI case.
 
+### FIX-037 — The employer's name and its scope prefix leave the tree: 25 mentions in 9 files
+- **Wave:** FIX · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-030 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no (the owner's hashed list holds both labels)
+- **Sources:** OD-58 (I4-U2: the owner's hashed list of bare labels, then the tree cleaned until the
+  gate counts again), OD-04 (employer identifiers go now), OD-28 (the identifier classes: the
+  employer's name, scope prefixes); the lead's order of 2026-12-13 (the list grew to 27 entries,
+  the employer's name and its scope-prefix form among them; 25 hits on main 6cbe450); FIX-030
+  (the same scrub for the validation instance's name)
+- **Files:** `docs/analysis/01`, `02`, `04`, `05`, `06`, `docs/DESIGN-INSTANCE-ANALYSIS.md`,
+  `docs/DESIGN-REVIEW.md`, `docs/reviews/04-ai-agent-integration.md`, `docs/ROADMAP.md` (its
+  hand-written part)
+- **Context to read:** OD-04, OD-28 and OD-58 (I4-U2) in DECISIONS.md; FIX-030's outcome; B-504.
+- **What to do:**
+  1. Replace the employer's name with "the employer" (or "the employer's"), and its scope prefix
+     with `x_acme_`, keeping the rest of each name (`x_acme_cs`, `x_acme_*`), in every tracked
+     file; never write either label into a spec, a commit message or a test.
+  2. The history keeps them; the commit-message baseline is FIX-038's, and publication still
+     needs B-505's fresh history.
+- **Acceptance criteria:** the identifier gate with the owner's hashed list (27 entries) reports
+  0 hits on the tree, generator output included; the gate's tests pass.
+- **Tests to add:** none (the gate's tests; B-514 runs the list in CI).
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

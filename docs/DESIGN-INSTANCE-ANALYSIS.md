@@ -97,7 +97,7 @@ client scripts, UI actions, scripted REST, flows, relationships, plugins.
 `code/<scope>/<type>/<name>.<sys_id>.js` for script includes, business rules, client scripts,
 UI actions, script actions, scheduled jobs, fix scripts, scripted REST resources, UI policy
 scripts, transform scripts, SP widget server/client scripts. Each file carries a header
-comment with table, sys_id, scope, `sys_updated_on`, hash. Scope filter (`--scopes x_nuvo_*`)
+comment with table, sys_id, scope, `sys_updated_on`, hash. Scope filter (`--scopes x_acme_*`)
 keeps it bounded. Enables offline static analysis, grep by agents, and diffs.
 
 ### 4.3 Storage
@@ -146,7 +146,7 @@ run, so reports show trends.
 
 ### 5.4 Execution
 
-`ai-4-snow analyze -i X --packs health,security [--scopes x_nuvo_*] --out <dir>` →
+`ai-4-snow analyze -i X --packs health,security [--scopes x_acme_*] --out <dir>` →
 `findings.json` + `findings.md` (grouped by severity, with evidence links to the
 instance: `https://<host>/<table>.do?sys_id=…`). Live checks run in one session,
 sequentially, each with its own time budget; offline checks need no instance access.
@@ -244,7 +244,7 @@ scripts → summarise with evidence links), **Document** (`document` → work pa
    (changes tone and depth)?
 2. Output location — a separate git repo per instance/customer (recommended: history and
    review for free), or inside the config folder?
-3. Default scope — all applications, or custom/Nuvolo scopes (`x_nuvo_*`) with platform
-   tables documented only when referenced?
+3. Default scope — all applications, or custom scopes, the employer's included (`x_acme_*`),
+   with platform tables documented only when referenced?
 4. May live checks run on protected (production) instances at all, and in which time window?
 5. Documentation language — English only?

@@ -68,7 +68,7 @@ reorders in choices (reported only if `--strict`), row counts (reported as % cha
 
 ```
 # Diff example@2026-12-05 → example@2026-12-12
-Build: same (glide-australia-…)  ·  Scopes: x_nuvo_*
+Build: same (glide-australia-…)  ·  Scopes: x_acme_*
 
 ## Summary
 | Area | Added | Removed | Modified | Code changed |
@@ -78,11 +78,11 @@ Build: same (glide-australia-…)  ·  Scopes: x_nuvo_*
 …
 
 ## Applications
-### x_nuvo_cs — OT Security
-- Tables added: x_nuvo_cs_…  (link)
-- Fields modified: x_nuvo_cs_asset_vulnerability.risk_score: max_length 40 → 100
+### x_acme_cs — OT Security
+- Tables added: x_acme_cs_…  (link)
+- Fields modified: x_acme_cs_asset_vulnerability.risk_score: max_length 40 → 100
 - Business rule "Calc risk" (before, 100): code changed (+12 −3)  [diff]
-- ACL x_nuvo_cs_….* write: roles x_nuvo_cs.admin → x_nuvo_cs.admin, x_nuvo_cs.editor
+- ACL x_acme_cs_….* write: roles x_acme_cs.admin → x_acme_cs.admin, x_acme_cs.editor
 …
 ## Deactivated / activated
 ## Security-relevant changes (ACLs, roles, public pages, REST auth, properties)
@@ -115,4 +115,4 @@ When both sides have `code/`, `diff/code/<scope>/<type>/<name>.diff` unified dif
 1. Diff of a snapshot with itself → empty.
 2. Synthetic fixtures covering every class in §4 produce exactly those classes.
 3. Cross-instance fixture with a hotfix created separately on both sides → `matched-by-name`.
-4. The validation instance's snapshot ↔ snapshot diff for `x_nuvo_*` < 10 s.
+4. The validation instance's snapshot ↔ snapshot diff for `x_acme_*` < 10 s.

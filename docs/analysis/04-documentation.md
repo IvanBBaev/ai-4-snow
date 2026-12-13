@@ -183,7 +183,7 @@ objects with active flag, table, link, last update, and a **one-line AI summary*
 
 ```json
 {
-  "slot": "tables/x_nuvo_cs_asset_vulnerability.md#represents",
+  "slot": "tables/x_acme_cs_asset_vulnerability.md#represents",
   "kind": "table-summary",                 // instance-overview | app-purpose | table-summary |
                                            // key-logic | process-narrative | code-summary-batch |
                                            // integrations-overview
@@ -226,7 +226,7 @@ custom tables → key logic of high-traffic tables → process narratives → co
 - `document check` lists stale slots (hash changed, prose not yet rewritten — the old prose
   stays visible with a "may be outdated" badge until rewritten).
 
-### 7.4 Cost estimate (the validation instance, custom `x_nuvo_*` scopes)
+### 7.4 Cost estimate (the validation instance, custom `x_acme_*` scopes)
 
 ~70 custom apps × app purpose (~1.5k in / 150 out) + ~1 500 custom tables × summary (~2k / 120)
 + code summaries for ~10 000 objects in batches of 20 (~6k / 600 per batch) → roughly
@@ -250,7 +250,7 @@ separate commits (`docs(gen): snapshot …`, `docs(ai): …`) so reviewers can t
 
 ## 10. Acceptance criteria
 
-1. `document` for all `x_nuvo_*` apps of the validation instance (no AI slots) finishes < 60 s, produces
+1. `document` for all `x_acme_*` apps of the validation instance (no AI slots) finishes < 60 s, produces
    valid Markdown (lint) and Mermaid that renders (validated with the Mermaid parser in tests).
 2. Rerun on an unchanged snapshot → no file changes (byte-identical).
 3. Human text outside markers survives regeneration.

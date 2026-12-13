@@ -1233,6 +1233,29 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   return outcome(ctx, probed);
 }
 
+/**
+ * Every `kb` subcommand, and the only ones the kb handler runs. Each reads local files only and
+ * never reaches the instance (OD-20 P5, R-09): test/kb-offline.test.js runs every one with the
+ * network trapped, so a new one needs a row there.
+ */
+export const KB_SUBCOMMANDS: readonly string[] = ["status", "path", "table", "page", "pages", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS];
+/** The listed subcommands that look nothing up: `status` and `path` take no argument, `pages` takes `build`. */
+const KB_NO_LOOKUP: readonly string[] = ["status", "path", "pages"];
+
+/**
+ * Flags that do not exist but that agents guess, keyed "<command> <flag>": the usage error names
+ * the flag to use instead. No alias is added (B-316).
+ */
+const GUESSED_FLAGS = new Map<string, [message: string, hint: string]>([
+  [
+    "discover --refresh",
+    [
+      "discover has no --refresh: --incremental reads only the rows changed since the current build (a plain discover reads everything)",
+      "ai-4-snow discover -i <name> --incremental",
+    ],
+  ],
+]);
+
 const COMMANDS: readonly Command[] = [
   {
     name: "check",
@@ -1502,7 +1525,11 @@ const COMMANDS: readonly Command[] = [
     maxArgs: 2,
     options: ["instance", "in", "max", "limit", "kind", "all", "part", "diagrams"],
     handler: (ctx) => {
-      const [sub, arg] = ctx.args;
+      const [sub = "", arg] = ctx.args;
+      const usage =
+        'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]';
+      // Only a listed subcommand runs (B-316), before anything is read.
+      if (!KB_SUBCOMMANDS.includes(sub)) throw new UsageError(usage);
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
       const source = instanceSource(ctx);
       // The profile, not just the name: knowledge must belong to the host it points to (KNW-03).
@@ -1563,9 +1590,7 @@ const COMMANDS: readonly Command[] = [
         });
         return EXIT.ok;
       }
-      const usage =
-        'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]';
-      const lookup = ["table", "page", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS].includes(sub ?? "") && arg;
+      const lookup = !KB_NO_LOOKUP.includes(sub) && arg;
       if (!(lookup || (sub === "path" && !arg) || (sub === "pages" && arg === "build"))) throw new UsageError(usage);
       if (!(meta && build)) throw new KnowledgeError(`no knowledge for "${name}" yet`, `ai-4-snow discover -i ${name}`);
       if (stale && stale.reason === "identity")
@@ -2012,6 +2037,11 @@ function ownOptions(command: Command): Record<string, { type: "string" | "boolea
 
 /** Strict parsing of the command's own options and positionals. */
 function parseCommand(command: Command, argv: string[]): { values: Values; args: string[] } {
+  const end = argv.indexOf("--");
+  for (const arg of end === -1 ? argv : argv.slice(0, end)) {
+    const guessed = GUESSED_FLAGS.get(`${command.name} ${arg.split("=")[0]}`);
+    if (guessed) throw new UsageError(...guessed);
+  }
   try {
     const { values, positionals } = parseArgs({
       args: argv,
@@ -2056,8 +2086,8 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     write(io.stdout, commandHelp(command));
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, string[]> = {
-    kb: ["status", "path", "table", "page", "pages", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS],
+  const SUBCOMMANDS: Record<string, readonly string[]> = {
+    kb: KB_SUBCOMMANDS,
     history: ["list", "show", "purge"],
     agent: ["install", "uninstall", "recipe"],
   };

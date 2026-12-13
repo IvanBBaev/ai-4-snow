@@ -1015,6 +1015,55 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-253; I2-SCR-01, I2-SCR-03, I2-AGT-01, I2-OPS-01, I2-DEV-03 (the assertion part);
   OD-16, OD-20, OD-22 Q1; B-612, B-613, B-614, R-11, R-16.
 
+### B-316 — `kb` never reaches the instance; `discover` is the only way in
+- **Status:** in effect; the import closure of the `kb` command waits for the command split
+  (B-123, CLI-SPLIT: OD-37's import-boundary test); whether `probe --capabilities` (B-613), which
+  reaches the instance and writes `capabilities.json` into the knowledge folder, moves under
+  `discover` is pending OD-20 (P5: the owner's call)
+- **Decision:**
+  - `src/cli.ts` exports `KB_SUBCOMMANDS`, and the `kb` handler runs only those: any other
+    subcommand is a usage error before the profile or the knowledge is read.
+    `test/kb-offline.test.js` runs every listed subcommand, every other command an agent recipe
+    approves without a prompt, and `doctor --offline` (R-09) over knowledge that is missing,
+    current with and without cached pages, stale (`build`, `identity`) and in the old flat
+    layout. From before the CLI's modules load to the end of the file, `fetch`,
+    `http(s).request` and `get`, `net.connect`, `net.createConnection`, `net.Socket#connect` and
+    `tls.connect` are traps that record the call and throw, and so is the fetch each command is
+    handed. A command fails on any call it makes, also one it leaves to run after it returned
+    (its check waits two rounds of timers and immediates); the file fails on a call while the
+    modules load and on any call no command's check saw. A listed subcommand or an approved
+    command without a row fails the test. This is the "makes no requests" part of OD-37's R-09
+    rule.
+  - Static, over the compiled `build/`: for every module under `knowledge/` but `discover.js`,
+    the test follows static imports, re-exports and dynamic imports through the build's own
+    modules. A hit is: `runner.js`, `session.js`, `http.js` or `knowledge/discover.js` among
+    them; an import of Node's `http`, `https`, `http2`, `net`, `tls`, `dgram` or `module` (whose
+    `createRequire` loads anything); a dynamic import of a computed name; and, in any module
+    reached, a free reference to `fetch`, `WebSocket`, `EventSource` or `require` (ESLint's
+    scope analysis), one of these names read from `globalThis`, `global` or `self`, or any
+    mention of `getBuiltinModule` other than a call with one literal name that is none of those
+    modules (`index-db`'s `node:sqlite` passes). ESLint comments in a module (`eslint-disable`,
+    rule settings, `global`) are ignored, since the build keeps comments. `version.ts` reads
+    `package.json` with `readFileSync` instead of `createRequire`, so the rule has no exception.
+    Not checked: other ways to run code (child processes, workers, `vm`, `eval` or `Function`),
+    computed property names, and the global object reached under another name; the traps cover
+    what the commands do. Type-only imports are erased in the build, so a module that posts
+    scripts takes the executor `discover.js` opens, as `extract.ts` does.
+  - Every `discover` mode passes the same gates, as built: the protected refusal (also from CI),
+    `--reason` with the confirmation, the TLS guard, the lock, the write-ahead `started` line
+    and the `finished` line, and the trailer with the history id, reason and ticket on every
+    posted script. The test's table has one row per mode (`full`, `incremental`); a new mode
+    (`--check`, `--table`, `--code`) adds a row, and a new gate (B-227's ticket and write-ahead
+    on protected profiles) adds its case to every mode.
+  - `discover --refresh` exits 64 with a message that names `--incremental`; no alias is added.
+    `GUESSED_FLAGS` in `src/cli.ts` holds such hints, keyed by command and flag.
+- **Reason:** agents may run `kb` without a prompt (R-09; OD-37: an auto-approved command makes
+  no requests), so it must never reach the network (OD-20 P5); a test per command and state, and
+  one over the module graph, catch what a review of one change misses. OD-20 makes B-802's
+  `--incremental` the refresh, so a `--refresh` alias would be a second name for it.
+- **Source:** B-316; OD-20 P5, OD-37 (C19), R-05, R-09, B-405, B-802, I1-KNW-02, I2-QA-13, the
+  SEC and ENG reviews of OD-20, I2-DEL-07, I2-KNW-17.
+
 ---
 
 ## Owner decisions

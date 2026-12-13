@@ -175,6 +175,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   prefix, `global-custom`), `scopes/*` (one page per application; `scopes/global` covers the whole
   global namespace) and `glossary/*` (labels to technical names, labels shared by several tables
   or fields flagged) (B-605).
+- Development: a test runs every `kb` subcommand, and `instances`, `guide`, `check` and
+  `doctor --offline`, over missing, current, stale, older-layout and cached knowledge with fetch
+  and every HTTP(S), TCP and TLS connection trapped, also for calls a command leaves to run after
+  it returned; a static test finds, in what any knowledge module but `discover` loads, no runner,
+  session or transport, no import of a network module or `node:module`, no free `fetch`,
+  `WebSocket`, `EventSource` or `require`, and no `getBuiltinModule` other than with the literal
+  name of a module that is none of these; a table checks the gates every `discover` mode shares
+  (B-316).
 
 ### Changed
 
@@ -215,6 +223,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `rest_functions.tsv` name the column `endpoint`. Credentials in them (URL user info,
   secret-named parameters, bearer tokens, `password=…`) are masked as `[REDACTED:secret]`
   before anything is stored, and flow and integration pages show them masked (OD-17).
+- `discover --refresh` exits 64 with a message that names `--incremental`, the refresh that
+  exists; no alias is added. `kb` with a subcommand it does not list is a usage error before the
+  profile or the knowledge is read (B-316).
 
 ### Fixed
 

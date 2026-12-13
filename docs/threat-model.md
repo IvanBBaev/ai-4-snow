@@ -135,7 +135,7 @@ items that address them ([BACKLOG traceability](BACKLOG.md)) and their state on 
 | SEC-R-23 | medium | AI-proposed custom live checks | not reachable today: B-704 |
 | SEC-R-24 | low | Writes without rollback by default | mitigated (B-210: `--write` records rollback unless `--no-rollback`); limits in SECURITY.md |
 | SEC-R-25 | low | Secret hygiene in memory, env and messages | partly mitigated (B-006: no query strings in echoed URLs; B-108: redacted page excerpts; no environment-variable password exists); open: B-225 |
-| SEC-R-26 | low | Auto-discovery copies metadata without consent | mitigated (B-010: knowledge only through explicit `discover`; B-211 `history purge`); no knowledge purge command |
+| SEC-R-26 | low | Auto-discovery copies metadata without consent | mitigated (B-010: knowledge only through explicit `discover`; B-316: a test proves that no `kb` command reaches the instance; B-211 `history purge`); no knowledge purge command |
 
 ## Out of scope
 

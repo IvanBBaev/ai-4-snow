@@ -165,4 +165,27 @@ test("run --kb refuses a build of the other instance before any request", async 
   }
 });
 
-test.todo("the analyzer KB preflight warns about x_acme_wo_order.u_vendor_ref on acme-prod, not on acme-dev (B-315)");
+test("the analyzer KB preflight warns about x_acme_wo_order.u_vendor_ref on acme-prod, not on acme-dev (B-315)", async () => {
+  const { env, builds } = setup();
+  await runCli(["use", DEV.profile], { env });
+  const script = "var o = new GlideRecord('x_acme_wo_order');\no.addNotNullQuery('u_vendor_ref');\no.setLimit(5);\no.query();\nreturn o.getRowCount();\n";
+  const kbFindings = (json) => json.analysis.findings.filter((f) => f.rule.startsWith("KB-"));
+  // check and the dry run judge the script against the knowledge of the -i instance, whatever the default.
+  for (const argv of [
+    ["check", "-"],
+    ["run", "-", "--dry-run"],
+  ]) {
+    const prod = await runCli([...argv, "-i", PROD.profile], { env, stdin: script });
+    assert.equal(prod.exit, 0, `${argv.join(" ")} -i acme-prod`);
+    assert.deepEqual(prod.json.analysis.knowledge, { build: builds[PROD.profile], stale: false });
+    assert.deepEqual(
+      kbFindings(prod.json).map((f) => [f.rule, f.action, f.line]),
+      [["KB-UNKNOWN-FIELD", "warn", 2]],
+    );
+    assert.match(kbFindings(prod.json)[0].message, /x_acme_wo_order has no field 'u_vendor_ref'/);
+    const dev = await runCli([...argv, "-i", DEV.profile], { env, stdin: script });
+    assert.equal(dev.exit, 0, `${argv.join(" ")} -i acme-dev`);
+    assert.deepEqual(dev.json.analysis.knowledge, { build: builds[DEV.profile], stale: false });
+    assert.deepEqual(kbFindings(dev.json), []);
+  }
+});

@@ -51,7 +51,7 @@ Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
 
 ## Instance knowledge
 
-Look things up cheapest first; every `kb` command prints Markdown:
+Look things up cheapest first; every `kb` command reads local files only and prints Markdown:
 - `ai-4-snow kb find "<words>" -i <name> [--kind table|field]`: ranked tables and fields; then
   `kb table` on the top hit; `kb field <t>.<f>`: one field; `kb page index`: overview, glossary.
 - `ai-4-snow kb table <table> -i <name>`: the table card: every field as

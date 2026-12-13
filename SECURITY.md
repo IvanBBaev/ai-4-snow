@@ -237,7 +237,8 @@ protected profile (R-24):
   secrets, and never for an instance with real data.
 - Do not let an agent harness auto-approve `run`, `probe`, `discover`, `add` or `use`, or reads
   of the `instances/` and `history/` folders and of `history.key`. Safe to auto-approve: `kb`,
-  `instances`, `guide` and `check` (R-09). The recipes per harness are in
+  `instances`, `guide` and `check` (R-09); a test runs each of them with fetch and every
+  HTTP(S), TCP and TLS connection trapped (B-316). The recipes per harness are in
   [docs/agents.md](docs/agents.md) and printed by `ai-4-snow agent recipe <agent>`.
 
 ## For instance owners

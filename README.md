@@ -528,6 +528,14 @@ business records, and no script bodies yet (which code is fetched awaits a decis
 agent asks you whether to build it (about 2 minutes of read-only load on a large instance).
 Protected instances are only scanned on an explicit `discover --allow-protected --reason "<why>"`.
 
+`kb` reads local files only: no `kb` command signs in or sends anything, whatever state the
+knowledge is in (missing, stale, in an older layout, with or without cached pages). A test runs
+every `kb` command, and `instances`, `guide`, `check` and `doctor --offline`, with fetch and
+every HTTP, HTTPS, TCP and TLS connection trapped, also after the command returned: a command an
+agent may run without a prompt makes no requests (R-09). Only `discover` builds or refreshes the
+knowledge from the instance; `discover --incremental` is the refresh (`discover --refresh` exits
+64 and names it).
+
 `kb` reads the profile too: knowledge built for another host than the profile now points to is
 refused (exit 64; run `discover` again). `kb table`, `kb page` and `kb search` start with one tag line,
 e.g. `[ai4snow] instance=acme1 host=acme1.service-now.com build=20261212T010134Z-3f9a1c

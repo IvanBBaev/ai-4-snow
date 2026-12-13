@@ -235,7 +235,7 @@ How the table works:
 | B-313 | Knowledge access layer | W3 | — | 0.9-internal | — | B-308 | done f1a6ca9 | [spec](BACKLOG.md#b-313--knowledge-access-layer) |
 | B-314 | Encoded-query parser | W3 | — | 0.9-internal | — | — | done 7098889 | [spec](BACKLOG.md#b-314--encoded-query-parser) |
 | B-315 | Knowledge-backed rules and schema preflight | W3 | — | 0.9-internal | — | B-313, B-314, B-210, B-302 | done 718692b | [spec](BACKLOG.md#b-315--knowledge-backed-rules-and-schema-preflight) |
-| B-316 | No `kb` command reaches the instance; `discover` is the only way in | W3 | KNOWLEDGE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#b-316--no-kb-command-reaches-the-instance-discover-is-the-only-way-in) |
+| B-316 | No `kb` command reaches the instance; `discover` is the only way in | W3 | KNOWLEDGE | 0.9-internal | 2 | — | done 1b2d242 | [spec](BACKLOG.md#b-316--no-kb-command-reaches-the-instance-discover-is-the-only-way-in) |
 | B-317 | One definition per dataset | W3 | KNOWLEDGE | 0.9-internal | 2 | B-316, B-123, B-250 | todo | [spec](BACKLOG.md#b-317--one-definition-per-dataset) |
 | B-318 | Format v3-lite: `sys_id`, instance clock, masking version, data class; rebuild, not migrate | W3 | KNOWLEDGE | 1.0 | 2 | B-230, B-317, B-229, B-244 | todo | [spec](BACKLOG.md#b-318--format-v3-lite-sys_id-instance-clock-masking-version-data-class-rebuild-not-migrate) |
 | B-319 | `discover --check`: one request that says what changed since the build | W3 | KNOWLEDGE | 1.0 | 2 | B-318, B-257 | todo | [spec](BACKLOG.md#b-319--discover---check-one-request-that-says-what-changed-since-the-build) |

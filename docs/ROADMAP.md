@@ -428,6 +428,11 @@ How the table works:
 | FIX-001 | Proxy tunnel: check the instance's certificate for an IP host; refuse `https://` proxies; one proxy parser | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-001--proxy-tunnel-check-the-instances-certificate-for-an-ip-host-refuse-https-proxies-one-proxy-parser) |
 | FIX-002 | Masking: the secret shapes B-250 leaves, and tests for masking on read | FIX | DATA | 0.9-internal | 1 | B-250 | todo | [spec](BACKLOG.md#fix-002--masking-the-secret-shapes-b-250-leaves-and-tests-for-masking-on-read) |
 | FIX-003 | A long condition with `<` no longer makes `kb page flows/…` exit 70 | FIX | KNOWLEDGE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-003--a-long-condition-with--no-longer-makes-kb-page-flows-exit-70) |
+| FIX-004 | The capped result is marked untrusted and scanned; its keys are clipped and its shape bounded | FIX | WRAPPER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-004--the-capped-result-is-marked-untrusted-and-scanned-its-keys-are-clipped-and-its-shape-bounded) |
+| FIX-005 | A recorded ES capability is voided by another build, with or without knowledge | FIX | CORE | 0.9-internal | 2 | — | todo | [spec](BACKLOG.md#fix-005--a-recorded-es-capability-is-voided-by-another-build-with-or-without-knowledge) |
+| FIX-006 | PERF-HUGE-TABLE judges each query on its own; unreadable filters and tables block | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-006--perf-huge-table-judges-each-query-on-its-own-unreadable-filters-and-tables-block) |
+| FIX-007 | CORR-UNDEFINED-VAR: a class named like its variable is not a typo | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-007--corr-undefined-var-a-class-named-like-its-variable-is-not-a-typo) |
+| FIX-008 | A field written as its label is a certain miss: refused on a write, flagged on a read | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-008--a-field-written-as-its-label-is-a-certain-miss-refused-on-a-write-flagged-on-a-read) |
 <!-- backlog:table:end -->
 
 ---

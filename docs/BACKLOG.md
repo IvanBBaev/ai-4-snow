@@ -2586,7 +2586,9 @@ R-xx resolutions.
      knowledge.
   2. Before line 1 the wrapper asserts every literal table and field in filter and write-target
      positions (`addQuery`, encoded-query terms, `addOrCondition`, `orderBy`, `groupBy`, GlideQuery
-     `where`/`parse`, `A4S.table`, `A4S.count`, `setValue` and field assignments) and B-253's names:
+     `where`/`parse`, `A4S.table`, `A4S.count`, `setValue` and field assignments) and B-253's names,
+     a name written as a label or with capitals or spaces (`addQuery("Assignment group", …)`)
+     included, since it is never a column name (RETRO-939dc41):
      at most 40, one `isValid`/`isValidField` call each (R-11 amended); dotted and dynamic names,
      and any past 40, are listed as `unchecked`.
   3. Writes: a missing name is the `schema` precondition (exit 1, `ran: "no"`); `--force` never
@@ -2605,6 +2607,8 @@ R-xx resolutions.
      `KB-UNKNOWN-FIELD` with `--write` runs with the assertion on unprotected, stays blocked on
      protected and with `--raw`.
   3. A typo'd read exits 0 with `schema.missing`; a filtered `--raw` write exits 64, zero requests.
+  4. A write loop over `addQuery("Assignment group", …)` exits 1 `precondition` and updates
+     nothing (it updated every row before).
 - **Tests to add:** extraction with and without knowledge, fake-runtime CLI cases, golden, schema.
 - **Open points:** `setStrictQuery(true)` waits for a PDI fact (B-140); WRITE-UNVERIFIED-FILTER (an
   approval) is kept when the assertion covers its field (C10-3 names only `KB-UNKNOWN-*`).
@@ -3645,8 +3649,9 @@ R-xx resolutions.
 - **What to do:**
   1. The script kept in the journal has its secrets masked (B-250's masker), and the entry says
      it is masked.
-  2. `--reason`, `--ticket`, `error` and platform messages are redacted before they reach the
-     trailer (sent to the instance) and the journal.
+  2. `--reason`, `--ticket`, `error`, platform messages and suppression reasons (the journal's
+     blocked entries; RETRO-7ba8d03) are redacted before they reach the trailer (sent to the
+     instance) and the journal.
 - **Acceptance criteria:** a planted secret in the script, the reason, the ticket or a platform
   message appears in neither the journal nor the posted trailer; the canary test covers both.
 - **Tests to add:** journal and trailer cases with planted secrets.
@@ -8104,6 +8109,101 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** a flow whose trigger condition is `"u_n<1^".repeat(600)` renders with
   the condition cut and its `kb grep` pointer, and the command exits 0.
 - **Tests to add:** the case above.
+
+### FIX-004 — The capped result is marked untrusted and scanned; its keys are clipped and its shape bounded
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `939dc41` ([RETRO-939dc41](review-records/RETRO-939dc41.md),
+  findings 1 and 2); B-214 (untrusted fields and the tripwire), B-613 (the result cap)
+- **Files:** `src/cli.ts` (`RUN_UNTRUSTED`), `src/protocol.ts` (`keyList`, `shape`, the T marker),
+  `test/golden/` (the posted wrapper), the CLI tests, `schemas/run.v1.json` if it changes
+- **Context to read:** RETRO-939dc41; B-214; OD-38 (a change to the posted wrapper merges alone,
+  with its golden and the footprint table).
+- **What to do:**
+  1. `resultCapped` joins `RUN_UNTRUSTED`: the output lists it and the tripwire scans its shape.
+  2. The wrapper clips each key of the capped shape (64 characters and "…") and gives
+     `shape: "unknown"` when the T payload would pass 4 KB, so a capped result never sends its data.
+- **Acceptance criteria:**
+  1. On the fake runtime, a capped read whose keys hold the seed's planted instruction lists
+     `resultCapped` in `untrusted` and prints the instruction-like warning.
+  2. A read returning 40 keys of 50,000 characters under the cap sends at most 4 KB of shape.
+- **Tests to add:** the two cases; the golden update.
+
+### FIX-005 — A recorded ES capability is voided by another build, with or without knowledge
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `939dc41` ([RETRO-939dc41](review-records/RETRO-939dc41.md),
+  finding 3); B-613 (the record is bound to the build tag), SAN-18
+- **Files:** `src/cli.ts` (`markLive`), `src/knowledge/capabilities.ts`, the CLI tests
+- **Context to read:** RETRO-939dc41; the B-613 outcome.
+- **What to do:** after a wrapped run whose `build` differs from the recorded capability's build,
+  the record is voided, whether or not a knowledge build exists.
+- **Acceptance criteria:** with no `discover`, `probe --capabilities` records es2021 for build A; a
+  run that reports build B voids it, and `check` no longer resolves es2021 from the probe.
+- **Tests to add:** the case above.
+
+### FIX-006 — PERF-HUGE-TABLE judges each query on its own; unreadable filters and tables block
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `7ba8d03` ([RETRO-7ba8d03](review-records/RETRO-7ba8d03.md),
+  findings 1, 4 and 5); B-612 (a block that `--force` never lifts); OD-39 (C18: 0 blocks on the
+  developer negative corpus)
+- **Files:** `src/analyzer/rules/records.ts`, `src/analyzer/rules/perf.ts`, `src/analyzer/index.ts`
+  (the fallback scan), `test/analyzer/fixtures/PERF-HUGE-TABLE/`, the negative corpus
+- **Context to read:** RETRO-7ba8d03; the B-612 outcome; B-272 (PERF precision).
+- **What to do:**
+  1. Each `new GlideRecord(…)` assignment is its own query: its table and its members up to the
+     next assignment of the variable.
+  2. A window or key set counts only when it is added before that `query()` and is not inside a
+     branch the query is outside of; otherwise the filter is unknown and the rule blocks at
+     medium confidence.
+  3. A field mention needs a comparison operator after it; a field after ORDERBY, ORDERBYDESC or
+     GROUPBY is no condition.
+  4. Every literal table a constructor argument can take is checked: array-literal elements, a
+     helper's literal call arguments, each definition of a GlideQuery variable,
+     `GlideQuery.parse`; `get(field, value)` with a field other than `sys_id` is a condition with a
+     limit of 1.
+  5. A script that does not parse gets PERF-HUGE-TABLE (medium) from the fallback scan when its
+     text names a huge table and no `sys_created_on`.
+- **Acceptance criteria:** each scenario of RETRO-7ba8d03's findings 1, 4 and 5 blocks, and
+  `--force` sends none of them; the developer negative corpus stays at 0 blocks.
+- **Tests to add:** positive fixtures per scenario; the corpus run.
+
+### FIX-007 — CORR-UNDEFINED-VAR: a class named like its variable is not a typo
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `7ba8d03` ([RETRO-7ba8d03](review-records/RETRO-7ba8d03.md),
+  finding 2); OD-39 (C18: 0 blocks on the developer negative corpus)
+- **Files:** `src/analyzer/rules/correctness.ts` (`closestDeclared`),
+  `test/analyzer/fixtures/CORR-UNDEFINED-VAR/`, the negative corpus
+- **Context to read:** RETRO-7ba8d03; B-261 (the corpus).
+- **What to do:** `closestDeclared` skips a binding whose name equals the undeclared name when
+  letter case is ignored; `var changeRequest = new ChangeRequest(gr)`, `var ciUtils = new
+  CIUtils()` and `var helper = new Helper()` join the negative corpus.
+- **Acceptance criteria:** the three idioms pass with and without knowledge; a real typo of a
+  declared variable is still flagged.
+- **Tests to add:** the negative fixtures; the typo case.
+
+### FIX-008 — A field written as its label is a certain miss: refused on a write, flagged on a read
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `939dc41` ([RETRO-939dc41](review-records/RETRO-939dc41.md),
+  the finding outside the commit: B-315's `FIELD_PATH` skips such names); OD-34 (C10: every
+  literal name in filters and write targets is checked; B-235 makes it live)
+- **Files:** `src/analyzer/rules/kb.ts` (`FIELD_PATH`) or `records.ts`, `src/analyzer/verdict.ts`,
+  `src/analyzer/policy/prerun.ts`, `test/analyzer/kb-mini/`, the CLI tests
+- **Context to read:** RETRO-939dc41; B-235; the B-253 and B-315 outcomes.
+- **What to do:**
+  1. A literal field name in a filter or write-target position with a character outside
+     `[a-z0-9_.]` (`"Assignment group"`, `"Priority"`) is reported as a certain unknown field,
+     with or without knowledge; with knowledge, the finding names the column whose label it is.
+  2. With `--write` it is refused before any request, as KB-UNKNOWN-FIELD with `--write` is
+     today (exit 3), on every profile; `--force` does not lift it. On a read it is a warning.
+  3. B-235's live assertion covers the same names once it lands.
+- **Acceptance criteria:** a `--write` loop over `addQuery("Assignment group", …)` exits 3 and
+  sends nothing (it updated every row before); `addQuery("assignment_group", …)` passes; a read
+  with `"Priority"` warns and names `priority` when the knowledge has that label.
+- **Tests to add:** the cases above, with and without knowledge.
 
 ---
 

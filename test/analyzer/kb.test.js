@@ -198,6 +198,70 @@ test("a table name no instance can have blocks, whatever the knowledge's state, 
   }
 });
 
+// FIX-010 (RETRO-718692b, finding 1): a table-existence check proves only that the table exists.
+test("a table-existence check silences only KB-UNKNOWN-TABLE: the fields stay checked, refused with --write and asserted", () => {
+  const body = "var gr = new GlideRecord('x_acme_wo_order');\ngr.addQuery('actve', false);\ngr.deleteMultiple();";
+  const variants = {
+    "gs.tableExists()": `if (!gs.tableExists('x_acme_wo_order')) return;\n${body}`,
+    "isValid() on the record": body.replace("\n", "\nif (!gr.isValid()) return;\n"),
+    "a later isValid() on another record": `${body}\nvar other = new GlideRecord('x_acme_wo_order');\nreturn other.isValid();`,
+    "isValidField() on another table": `var user = new GlideRecord('sys_user');\nif (!user.isValidField('actve')) return;\n${body}`,
+  };
+  const shape = (verdict) => ({
+    decision: verdict.decision,
+    findings: verdict.findings.filter((f) => f.rule.startsWith("KB-") || f.rule === "WRITE-UNVERIFIED-FILTER").map((f) => `${f.rule}:${f.action}`),
+    schemaAssertions: verdict.schemaAssertions,
+  });
+  const write = { flags: { write: true, reason: "r" } };
+  const prot = { flags: { write: true, reason: "r", allowProtected: true }, context: { protected: true } };
+  assert.deepEqual(shape(judge(body, write)), {
+    decision: "block",
+    findings: ["KB-UNKNOWN-FIELD:block", "WRITE-UNVERIFIED-FILTER:block"],
+    schemaAssertions: { x_acme_wo_order: ["actve"] },
+  });
+  for (const [name, script] of Object.entries(variants)) {
+    assert.deepEqual(shape(judge(script, write)), shape(judge(body, write)), name);
+    assert.deepEqual(shape(judge(script, prot)), shape(judge(body, prot)), `${name}, protected`);
+  }
+  // What a guard still does: a table it checks is not reported as unknown, nor asserted.
+  const unknown = judge("if (!gs.tableExists('x_acme_new')) return;\nvar n = new GlideRecord('x_acme_new');\nn.addQuery('u_a', 1);\nreturn n.getTableName();");
+  assert.deepEqual([kbFindings(unknown.findings), unknown.schemaAssertions], [[], undefined]);
+});
+
+test("isValidField() vouches for a name on its own record's tables only", () => {
+  const verdict = judge(
+    [
+      "var user = new GlideRecord('sys_user');",
+      "var inc = new GlideRecord('incident');",
+      "if (user.isValidField('u_region') && inc.isValidField('u_nick')) {",
+      "  inc.addQuery('u_region', 'EMEA');",
+      "  inc.addQuery('caller_id.u_nick', 'x');",
+      "  user.addQuery('u_region', 'EMEA');",
+      "  inc.addQuery('u_nick', 'x');",
+      "}",
+      "return [user.getTableName(), inc.getTableName()];",
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    kbFindings(verdict.findings).map((f) => `${f.rule}@${f.line}`),
+    ["KB-UNKNOWN-FIELD@4", "KB-UNKNOWN-FIELD@5"],
+  );
+  assert.deepEqual(verdict.schemaAssertions, { incident: ["u_region"], sys_user: ["u_nick"] });
+});
+
+test("a field name with capitals is looked up in lower case and reported against that field", () => {
+  const script = "var gr = new GlideRecord('incident');\ngr.addQuery('Active', true);\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  const read = judge(script);
+  const [f] = kbFindings(read.findings);
+  assert.deepEqual([f.rule, f.action, f.line, f.suggestions], ["KB-UNKNOWN-FIELD", "warn", 2, ["active"]]);
+  assert.match(f.message, /^addQuery\('Active'\): incident has no field 'Active': field names are lower case, and its field is 'active'\. /);
+  assert.equal(f.fix, "Use active: field names are lower case.");
+  assert.deepEqual([read.schemaAssertions, read.schemaSuggestions], [{ incident: ["Active"] }, { "incident.Active": ["incident.active"] }]);
+  assert.equal(judge(script, { flags: { write: true, reason: "r" } }).decision, "block");
+  // A misspelt name with capitals gets the did-you-mean of its lower-case form.
+  assert.deepEqual(kbFindings(judge(script.replace("'Active'", "'Actve'")).findings)[0].suggestions, ["active"]);
+});
+
 test("with --raw no wrapper checks a name the knowledge lacks: a write on one stays refused with stale knowledge", () => {
   const write = "var gr = new GlideRecord('incident');\ngr.get('x');\ngr.u_missing = 'x';\ngr.update();";
   const judgeRaw = (raw) =>

@@ -313,6 +313,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   A proxy password with an unencoded `/`, `?` or `#` is refused naming only the variable: the
   URL parser read the user name and the password's start as the proxy's host and port, which
   `doctor` printed and the transport would have connected to (FIX-001).
+- A table-existence check (`gs.tableExists()`, `gr.isValid()`) no longer turns off the field
+  checks of that table: a misspelt field on it is still reported, refused with `--write` and
+  checked on the instance before line 1. Before, a `--write` delete with such a guard and a
+  misspelt filter was sent, and the platform, which drops a condition on an unknown field,
+  deleted every row. `isValidField(name)` vouches for the name on that record's table only, and
+  a field name with capitals is looked up in lower case, so `addQuery('Active', …)` is reported
+  against `active` instead of skipped (FIX-010).
 - `agent install` and `agent uninstall` refuse a symbolic link or junction below the named
   folder (a linked `AGENTS.md`, skill folder or parent) before anything changes, write through
   exclusively created temp files, and count a CRLF copy of the skill as unchanged (B-254).

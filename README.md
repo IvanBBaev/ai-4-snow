@@ -270,8 +270,9 @@ output like the rest of `error` (a script can print one itself), so it changes n
 write mode the run still carries `writesMayHaveCommitted: true` and the `next` that says not to
 re-run it (exit codes below); check the effects first, fix the name, then run only on the
 remaining rows. The names are listed in `analysis.asserted`. A name that exists on the instance
-passes, and the script runs. A name the script guards itself (`isValid()`, `isValidField()`,
-`gs.tableExists()`) is neither reported nor asserted. `--raw` posts no wrapper and so asserts
+passes, and the script runs. A table the script checks itself (`isValid()`, `gs.tableExists()`)
+is neither reported nor asserted, but its fields still are; a field it checks with
+`isValidField()` is neither, on that record's table only. `--raw` posts no wrapper and so asserts
 nothing: there neither `--force`, a suppression comment nor stale knowledge lifts a write
 refused for these findings. A table name no instance can have (other characters than letters,
 digits and `_`) cannot be checked either: its `KB-UNKNOWN-TABLE` blocks (exit 3), and neither
@@ -405,8 +406,13 @@ stop the run; they come back in `analysis`.
   checked against it: `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean `suggestions`),
   `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
   `KB-REFERENCE-LITERAL` and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
-  can have blocks); with `--write`, an unknown table or field refuses the script (exit 3). While
-  the knowledge is stale they are only information (`KB-STALE`), except on a protected instance.
+  can have blocks); with `--write`, each table or field they report as unknown refuses the script
+  (exit 3). They do not report a name built at run time or on a record whose table they cannot
+  tell, a view's or remote table's field, a field name with spaces, a table the script checks
+  itself with `isValid()` or `gs.tableExists()` (its fields are still checked), or a field it
+  checks with `isValidField()` on that record's table. A field name with capitals is looked up in
+  lower case (`Active` is reported against `active`). While the knowledge is stale they are only
+  information (`KB-STALE`), except on a protected instance.
   The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be
   newer than the build (the message says so), so every run that sends them checks them on the
   instance first (see the helpers above). `analysis.knowledge` names the build they were checked

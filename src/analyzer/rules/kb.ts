@@ -13,12 +13,15 @@
 // checked on every one of them. A table name no instance can have (other characters than
 // letters, digits and _) cannot be checked, so its finding blocks and is `certain`.
 // `A4S.count(table, query)` is checked as `new GlideAggregate(table)` with
-// `addEncodedQuery(query)`.
+// `addEncodedQuery(query)`. A field name with capitals is looked up in lower case: `Active` is
+// reported against `active` (FIX-010).
 //
 // Precision first: a receiver the analyzer cannot type, a table name that is not a literal, a
-// view or remote table, a table without field rows, a `ref_` downcast, a pseudo-field, a hop
-// through a non-reference field (CORR-DOTWALK-UNKNOWN) and anything the script guards with
-// isValid(), isValidField() or gs.tableExists() are not reported.
+// view or remote table, a table without field rows, a `ref_` downcast, a pseudo-field and a hop
+// through a non-reference field (CORR-DOTWALK-UNKNOWN) are not reported. A table the script
+// checks with isValid() or gs.tableExists() is not reported as unknown, but its fields are still
+// checked; a field it checks with isValidField() is not reported on the receiver's tables
+// (FIX-010).
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { FieldDef, Schema } from "../../knowledge/schema.js";
@@ -76,9 +79,14 @@ interface FieldUse extends Use {
   values?: string[];
   /** The record binding, for WRITE-UNVERIFIED-FILTER (filters only). */
   binding?: number | string;
+  /** A member with capitals: reported only where its lower-case name is a field, since a method reference (`gr.getValue`) reads the same way. */
+  caseOnly?: boolean;
 }
 
 const FIELD_PATH = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
+
+/** Full-text search conditions (`addQuery('123TEXTQUERY321', 'term')`): no field to check. */
+const TEXT_QUERY_FIELDS: ReadonlySet<string> = new Set(["123TEXTQUERY321", "IR_AND_OR_QUERY", "IR_OR_QUERY"]);
 
 /** System fields every table has, whether or not the dictionary rows were extracted. */
 const SYSTEM_FIELDS: ReadonlySet<string> = new Set([
@@ -179,8 +187,9 @@ function tablesOf(values: ValueSet, kind: "GR" | "GQ"): string[] | undefined {
   return tables.length ? tables : undefined;
 }
 
-/** How a field resolved on one table. */
-type Resolution = { ok: true; table: string; field?: FieldDef } | { ok: false; child: boolean; table: string; segment: string; at: number; below: string[] };
+/** How a field resolved on one table; `column` is the field a name with capitals means in lower case. */
+type Resolution =
+  { ok: true; table: string; field?: FieldDef } | { ok: false; child: boolean; table: string; segment: string; at: number; below: string[]; column?: string };
 
 /** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. */
 export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } = {}): WalkRule {
@@ -211,7 +220,7 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
     const name = ctx.values.stringOf(node);
     if (name === undefined) return;
     const path = name.split("$")[0] ?? name;
-    if (!FIELD_PATH.test(path)) return;
+    if (!FIELD_PATH.test(path.toLowerCase()) || TEXT_QUERY_FIELDS.has(path)) return;
     const use: FieldUse = { node, how: `${how}('${name}')`, tables, path, role };
     if (extra.op !== undefined && extra.value) {
       const values = literals(extra.value, ctx);
@@ -232,7 +241,8 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
     }
     if (method === "isValidField") {
       const name = args[0] && ctx.values.stringOf(args[0]);
-      if (name) guardedFields.add(name);
+      // It vouches for the name on the receiver's tables only, never on every table (FIX-010).
+      if (name) for (const table of tables) guardedFields.add(`${table}.${name}`);
       return;
     }
     if (method === "addEncodedQuery" || (method === "addQuery" && args.length === 1)) {
@@ -342,9 +352,9 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
       path = value.field;
       if (!tables.includes(value.table)) tables.push(value.table);
     }
-    if (path === undefined || !FIELD_PATH.test(path) || RECORD_MEMBERS.has(path.split(".")[0] ?? "")) return;
+    if (path === undefined || !FIELD_PATH.test(path.toLowerCase()) || RECORD_MEMBERS.has(path.split(".")[0] ?? "")) return;
     const role: Role = parent?.type === "AssignmentExpression" && parent.left === node ? "write" : "read";
-    fieldUses.push({ node: node.property, how: sourceName(node) || path, tables, path, role });
+    fieldUses.push({ node: node.property, how: sourceName(node) || path, tables, path, role, ...(path !== path.toLowerCase() ? { caseOnly: true } : {}) });
   };
 
   return {
@@ -394,11 +404,17 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
         (options.raw
           ? "; --raw cannot check it on the instance."
           : ": the run checks it on the instance before the script's first line and stops if it is missing.");
+      // FIX-010: a name with capitals is no newer field, but the run checks it all the same.
+      const lowerCase = options.raw
+        ? " --raw cannot check it on the instance."
+        : " The run checks it on the instance before the script's first line and stops if it is missing.";
       const touched = new Set(tableUses.map((u) => u.table).filter((t) => schema.hasTable(t)));
 
+      // A table guard (isValid(), gs.tableExists()) proves only that the table exists: it silences
+      // its KB-UNKNOWN-TABLE below, never the checks of its fields (FIX-010).
       const checkable = (table: string): boolean => {
         const def = schema.table(table);
-        return Boolean(def) && def!.kind === "table" && !guardedTables.has(table) && schema.fields(table).length > 0;
+        return Boolean(def) && def!.kind === "table" && schema.fields(table).length > 0;
       };
 
       const resolve = (start: string, path: string): Resolution => {
@@ -409,7 +425,11 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
           if (PSEUDO_FIELDS.has(segment) || segment.startsWith("ref_") || !checkable(table)) return { ok: true, table };
           const def = schema.field(table, segment);
           if (!def) {
-            if (SYSTEM_FIELDS.has(segment) || guardedFields.has(segment) || guardedFields.has(segments.slice(0, at + 1).join("."))) return { ok: true, table };
+            const guarded = guardedFields.has(`${table}.${segment}`) || guardedFields.has(`${start}.${segments.slice(0, at + 1).join(".")}`);
+            if (SYSTEM_FIELDS.has(segment) || guarded) return { ok: true, table };
+            const lower = segment.toLowerCase();
+            if (lower !== segment && (SYSTEM_FIELDS.has(lower) || schema.field(table, lower)))
+              return { ok: false, child: false, table, segment, at, below: [], column: lower };
             const below = schema.definedBelow(table, segment);
             return { ok: false, child: below.length > 0, table, segment, at, below };
           }
@@ -486,7 +506,7 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
         // No table the record may be on has the name: it is reported and checked on every one of
         // them, not only the first (B-253). When one has it, a variable reused for another table
         // is the likely reading, and nothing is reported.
-        for (const miss of results) reportMiss(use, miss as Extract<Resolution, { ok: false }>);
+        for (const miss of results as Array<Extract<Resolution, { ok: false }>>) if (!use.caseOnly || miss.column) reportMiss(use, miss);
       };
 
       const reportMiss = (use: FieldUse, miss: Extract<Resolution, { ok: false }>): void => {
@@ -508,21 +528,27 @@ export function kbRule(knowledge: AnalyzerKnowledge, options: { raw?: boolean } 
           );
           return;
         }
-        const names = suggest(
-          miss.segment,
-          schema.fields(miss.table).map((f) => ({ name: f.field, label: f.label })),
-        );
+        const names = miss.column
+          ? [miss.column]
+          : suggest(
+              miss.segment,
+              schema.fields(miss.table).map((f) => ({ name: f.field, label: f.label })),
+            );
         const prefix = segments.slice(0, miss.at).join(".");
         const suggestions = names.map((name) => (prefix ? `${prefix}.${name}` : name));
         report(
           "KB-UNKNOWN-FIELD",
           use,
-          `${use.how}: ${miss.table}${walked} has no field '${miss.segment}', nor do its parent tables, in the knowledge (${built}).${union}${consequence(use.role)}${newer}`,
+          miss.column
+            ? `${use.how}: ${miss.table}${walked} has no field '${miss.segment}': field names are lower case, and its field is '${miss.column}'.${union}${consequence(use.role)}${lowerCase}`
+            : `${use.how}: ${miss.table}${walked} has no field '${miss.segment}', nor do its parent tables, in the knowledge (${built}).${union}${consequence(use.role)}${newer}`,
           {
             ...(suggestions.length ? { suggestions } : {}),
-            fix: suggestions.length
-              ? `Did you mean ${suggestions.join(" or ")}? Check with ai-4-snow kb table ${miss.table}.`
-              : `Check the field names with ai-4-snow kb table ${miss.table}.`,
+            fix: miss.column
+              ? `Use ${suggestions[0]}: field names are lower case.`
+              : suggestions.length
+                ? `Did you mean ${suggestions.join(" or ")}? Check with ai-4-snow kb table ${miss.table}.`
+                : `Check the field names with ai-4-snow kb table ${miss.table}.`,
             ...(use.binding !== undefined ? { binding: use.binding } : {}),
             schemaRef: { table: miss.table, field: miss.segment, suggestions: names.map((name) => `${miss.table}.${name}`) },
           },

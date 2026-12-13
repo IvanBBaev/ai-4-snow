@@ -301,6 +301,47 @@ test("a write forced past the unknown-field block is still checked on the instan
   assert.equal(runtime.rows("incident").length, before);
 });
 
+// FIX-010 (RETRO-718692b, finding 1): a table-existence check proves only that the table exists.
+test("a table-existence check no longer turns off the field checks: a guarded delete over a misspelt filter is refused and sends nothing", async () => {
+  const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const seed = loadSeed();
+  seed.tables.x_acme_wo_order = {
+    label: "Work order",
+    fields: { active: { type: "boolean", default: true }, u_priority: {} },
+    rows: [
+      { active: false, u_priority: "1" },
+      { active: true, u_priority: "2" },
+    ],
+  };
+  const runtime = createRuntime({ seed });
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
+  // Unchecked, the platform drops the condition on `actve` and deletes every work order.
+  const body = "var gr = new GlideRecord('x_acme_wo_order');\ngr.addQuery('actve', false);\ngr.deleteMultiple();\n";
+  const variants = [
+    `if (!gs.tableExists('x_acme_wo_order')) return;\n${body}`,
+    body.replace("\n", "\nif (!gr.isValid()) return;\n"),
+    `${body}var other = new GlideRecord('x_acme_wo_order');\nreturn other.isValid();\n`,
+    `var user = new GlideRecord('sys_user');\nif (!user.isValidField('actve')) return;\n${body}`,
+  ];
+  const write = ["--write", "--reason", "remove the inactive work orders"];
+  for (const stdin of variants) {
+    const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write, "--no-history"], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
+    assert.deepEqual([exit, json.failure], [3, "blocked"], stdin);
+    assert.deepEqual(
+      json.analysis.findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD" || f.rule === "WRITE-UNVERIFIED-FILTER").map((f) => `${f.rule}:${f.action}`),
+      ["KB-UNKNOWN-FIELD:block", "WRITE-UNVERIFIED-FILTER:block"],
+      stdin,
+    );
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  assert.equal(runtime.rows("x_acme_wo_order").length, 2);
+  // A guard on the field, on the record's own table, is still accepted.
+  const guarded = body.replace("\n", "\nif (!gr.isValidField('actve')) return;\n");
+  const accepted = await runCli(["check", "-", "-i", "dev", ...write], { env, stdin: guarded, now: () => TAKEN + DAY });
+  assert.deepEqual([accepted.exit, kbFinding(accepted.json)], [0, undefined]);
+});
+
 test("a name no table the record may be on has is checked on every one; a variable reused for another table is not flagged", async () => {
   const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
   // The instance has incident.u_xx (added after the build), sys_user has no such field, and the knowledge lists neither.

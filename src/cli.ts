@@ -746,6 +746,18 @@ function writeFailureNext(rollbackContext: string | undefined, recorded: boolean
   return `Do not re-run this script: its writes before the failure may have committed. ${check}; then fix the script and run it only on the remaining rows.`;
 }
 
+/**
+ * B-232: what to do after a run in write mode ended with an unknown outcome (exit 4: no answer,
+ * or a completed page without the wrapper's markers). It may have run, partly or wholly, so it is
+ * never re-run as it is either; `writesMayHaveCommitted` stays exit 1's (B-255).
+ */
+function writeUnknownNext(rollbackContext: string | undefined, recorded: boolean): string {
+  const check = rollbackContext
+    ? `Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${rollbackContext})`
+    : `Check their effects with a read-only script (${recorded ? "no rollback context came back for this run" : "no rollback context was recorded"})`;
+  return `Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. ${check}; then run it only on the remaining rows.`;
+}
+
 const DEFAULT_MAX_STDOUT = 16_384;
 const MIN_MAX_STDOUT = 1_024;
 
@@ -1946,7 +1958,10 @@ const COMMANDS: readonly Command[] = [
       const { capped, ...answer } = result;
       // B-255: a failed run in write mode (--write, or the analyzer found a W/X write) may have
       // committed writes before it failed; it must never be re-run as it is.
-      const writeFailed = result.failure === "script" && (policyFlags.write || verdict.mode === "write");
+      const writeMode = policyFlags.write || verdict.mode === "write";
+      const writeFailed = result.failure === "script" && writeMode;
+      // B-232: nor may a run in write mode whose outcome is unknown (exit 4).
+      const writeUnknown = result.ran === "unknown" && writeMode;
       const output: RunOutput = {
         v: 1,
         command: "run",
@@ -1961,6 +1976,7 @@ const COMMANDS: readonly Command[] = [
               ...(redacted.redactions ? { redactions: redacted.redactions } : {}),
             }),
         ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(result.rollbackContext, rollback) } : {}),
+        ...(writeUnknown ? { next: writeUnknownNext(result.rollbackContext, rollback) } : {}),
         ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),

@@ -64,13 +64,15 @@ export const SCENARIOS = [
     async body(session) {
       // The analyzer never sends a script that does not parse; ES2015 syntax parses, but
       // the platform's ES5 mode refuses it. --force sends it (ES-LEVEL is a fix finding).
+      // The page carries no marker of the wrapper: its recording shows B-219 the platform's
+      // wording, either of the two the CLI reads as a compile error (B-232).
       const { exit, json } = await session.cli(["run", "--no-history", "--force"], { stdin: "let x = 1;\nreturn x;" });
       assert.equal(exit, EXIT.script);
       assert.equal(json.failure, "script");
       assert.equal(json.ran, "yes");
       assert.equal(json.returned, false, "the echoed wrapper source is never read as a result");
       assert.equal(json.error.kind, "compile");
-      assert.match(json.error.message, /^Script compilation error/);
+      assert.match(json.error.message, /^(Script compilation error|Javascript compiler exception)/);
       assert.equal(json.error.line, 1);
       assert.deepEqual(json.error.source, ["let x = 1;", "return x;"]);
       assert.equal(json.platformError, undefined, "a compile error is reported once, as error");

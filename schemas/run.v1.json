@@ -66,7 +66,7 @@
         "yes",
         "unknown"
       ],
-      "description": "no: proven not to have run; yes: it ran; unknown: the POST was sent and no result came back."
+      "description": "no: proven not to have run; yes: it ran; unknown: the POST was sent and no result came back, or the page came back complete without any marker of the wrapper (B-232: the wrapper did not finish; it may have run partly)."
     },
     "cancel": {
       "enum": [
@@ -138,7 +138,7 @@
             "compile",
             "schema"
           ],
-          "description": "compile: the platform refused to compile the script (no line of it ran). schema (B-253): the instance ran the posted script, and its wrapper reports that the check before your first line found tables or fields the instance does not have (missing), so none of your lines ran. That report is instance output like the rest of error (untrusted: the script itself can print one), so in write mode the run still carries writesMayHaveCommitted and the do-not-re-run next (B-255)."
+          "description": "compile: the platform refused to compile the script (no line of it ran; its line reads Script compilation error or Javascript compiler exception). schema (B-253): the instance ran the posted script, and its wrapper reports that the check before your first line found tables or fields the instance does not have (missing), so none of your lines ran. That report is instance output like the rest of error (untrusted: the script itself can print one), so in write mode the run still carries writesMayHaveCommitted and the do-not-re-run next (B-255)."
         },
         "message": {
           "type": "string"
@@ -392,7 +392,7 @@
     },
     "next": {
       "type": "string",
-      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. With writesMayHaveCommitted: do not re-run; check the effects or have the user roll back, then run only on the remaining rows."
+      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. With writesMayHaveCommitted: do not re-run; check the effects or have the user roll back, then run only on the remaining rows. On an unknown outcome (ran unknown, exit 4) in write mode, the same: do not re-run (B-232)."
     },
     "writesMayHaveCommitted": {
       "const": true,

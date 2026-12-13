@@ -177,8 +177,14 @@ the wrapper decides the outcome: an error line the platform writes itself (for e
 business rule's `Evaluator: …` during the script's insert) comes back in `platformLog`
 (redacted like `logs`) with a warning, and never fails the run. Only when no marker came back
 (a compile error, a Java exception that escaped the wrapper, `--raw`) does the platform's line
-decide: `error.kind: "compile"` or `platformError`, exit 1. Which lines the platform writes
-there is provisional until B-219 checks it on live instances.
+decide: `error.kind: "compile"` (`Script compilation error` or `Javascript compiler exception`)
+or `platformError`, exit 1. A completed page of a wrapped run with neither a marker nor such a
+line (for example after a cancelled transaction) exits 4 with `failure: "unknown"` and
+`ran: "unknown"`: the wrapper did not finish, and the script may have run partly; no cancel is
+sent, since the page is complete. A result or error without the wrapper's closing marker (the
+one that brings `build`, `live`, `capture` and `platformMessages`) keeps its outcome, with a
+warning. Which lines the platform writes there is provisional until B-219 checks it on live
+instances.
 
 The wrapper (v2, ES5, global scope) adds a one-line prelude on the script's first line, so
 line numbers stay those of the script. It defines `A4S` (a reserved name; parameters reach the
@@ -276,7 +282,7 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST); `ran: "no"` |
 | 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
-| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST); `ran: "unknown"`. Never re-run a write before checking its effects |
+| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`); `ran: "unknown"`. Never re-run a write before checking its effects; in write mode `next` says so |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 

@@ -142,6 +142,17 @@ test("a compilation error gives its line and the source around it", () => {
   assert.deepEqual(sourceAround(script, 7), ["e", "f", "g"]);
 });
 
+test("the platform's other compile wording is a compile error too; a cancelled transaction's line is no platform error (B-232)", () => {
+  const line = "Javascript compiler exception: missing ; before statement (null.null.script; line 2) in:";
+  const parsed = parseScriptResponse(`Script completed in scope global: script<PRE>${line}<BR/>var a = ;</PRE>`);
+  assert.equal(parsed?.platformError, line);
+  assert.deepEqual(compileError(line), { line: 2 });
+  const printed = parseScriptResponse(`Script completed in scope global: script<PRE>*** Script: ${line}</PRE>`);
+  assert.equal(printed?.platformError, undefined, "a printed line is output");
+  const cancelled = parseScriptResponse("Script completed in scope global: script<PRE>Transaction cancelled: maximum execution time exceeded<BR/></PRE>");
+  assert.deepEqual([cancelled?.output, cancelled?.platformError], ["Transaction cancelled: maximum execution time exceeded", undefined]);
+});
+
 // B-108: every reason against a synthetic page (test/fixtures/synthetic; B-114 adds recorded ones).
 const HOST = "example.service-now.com";
 const answerOf = (exchange) =>

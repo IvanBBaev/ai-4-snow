@@ -59,8 +59,9 @@ test("snapshot: the wrapper's meta marker adds platformMessages, build and captu
 });
 
 test("returned separates 'returned nothing' from 'returned null'", async () => {
-  const nothing = await run(scriptOutput(() => ["only a log"]));
-  assert.equal(nothing.json.returned, false);
+  // The wrapper's meta marker alone: the script returned nothing (exit 0, B-232).
+  const nothing = await run(scriptOutput((markers) => ["only a log", `${markers.meta}{"capture":{}}`]));
+  assert.deepEqual([nothing.exit, nothing.json.ok, nothing.json.returned, nothing.json.logs], [0, true, false, ["only a log"]]);
   assert.ok(!("result" in nothing.json));
   const nil = await run(scriptResult(null));
   assert.equal(nil.json.returned, true);

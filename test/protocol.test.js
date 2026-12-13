@@ -5,7 +5,7 @@ import { CHUNK_SIZE, markersFor, newNonce, parseOutput, scriptLiteral, wrapScrip
 import { parseEs5 } from "./support/server-scripts.mjs";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
-const { result: RESULT_MARKER, error: ERROR_MARKER } = markersFor(NONCE);
+const { result: RESULT_MARKER, error: ERROR_MARKER, meta: META_MARKER, capped: CAPPED_MARKER } = markersFor(NONCE);
 
 /** Evaluates a wrapped script with a fake gs, the way the instance would. */
 function evaluate(script) {
@@ -60,7 +60,12 @@ test("a marker with another nonce is a log line, not a result", () => {
 });
 
 test("only one marker is accepted; extras are ignored with a warning", () => {
-  const output = [`*** Script: ${RESULT_MARKER}1`, `*** Script: ${ERROR_MARKER}{"message":"x"}`, `*** Script: ${RESULT_MARKER}3`].join("\n");
+  const output = [
+    `*** Script: ${RESULT_MARKER}1`,
+    `*** Script: ${ERROR_MARKER}{"message":"x"}`,
+    `*** Script: ${RESULT_MARKER}3`,
+    `*** Script: ${META_MARKER}{"capture":{}}`,
+  ].join("\n");
   const parsed = parseOutput(output, NONCE);
   assert.equal(parsed.result, 3);
   assert.equal(parsed.error, undefined);
@@ -100,6 +105,35 @@ test("after a marker, the platform's own error lines go to platformLog, never lo
   const unmarked = parseOutput(output.split("\n").slice(0, 4).join("\n"), NONCE);
   assert.deepEqual([unmarked.marked, unmarked.platformLog], [undefined, undefined]);
   assert.deepEqual(unmarked.logs, ["before", evaluator, "   script : Line(3) column(0)", "Evaluator: printed by the script"]);
+});
+
+// B-232: the epilogue prints the meta marker after the result or error; an outcome without it stands, with a warning.
+test("a result, error or capped marker without the meta marker keeps its outcome, with a warning (B-232)", () => {
+  const outcomes = [
+    [`${RESULT_MARKER}7`, { result: 7 }],
+    [`${ERROR_MARKER}{"message":"boom","line":2}`, { error: { message: "boom", line: 2 } }],
+    [`${CAPPED_MARKER}{"truncated":true,"chars":9,"shape":"string"}`, { capped: { chars: 9, shape: "string" } }],
+  ];
+  for (const [line, outcome] of outcomes) {
+    const { warnings, ...parsed } = parseOutput(`*** Script: ${line}`, NONCE);
+    assert.deepEqual(parsed, { marked: true, logs: [], ...outcome });
+    assert.equal(warnings?.length, 1, line);
+    assert.match(warnings[0], /^the wrapper's closing marker did not come back complete, .*The outcome stands; if the script wrote, check its effects$/);
+    assert.equal(parseOutput(`*** Script: ${line}\n*** Script: ${META_MARKER}{"capture":{}}`, NONCE).warnings, undefined, line);
+  }
+  // A meta marker whose chunks did not all arrive is no closing marker either.
+  const cut = parseOutput(`*** Script: ${RESULT_MARKER}1\n*** Script: @@A4S:${NONCE}:M#1/2@@{"capture"`, NONCE);
+  assert.deepEqual([cut.result, cut.warnings?.length], [1, 1]);
+  // Nor is one cut inside its single line: the outcome stands (no error), and only the warning is added.
+  const cutLine = parseOutput(`*** Script: ${RESULT_MARKER}{"n":1}\n*** Script: ${META_MARKER}{"build":"glide-x","capture":{"updateSet":{"sysId":"ab`, NONCE);
+  assert.deepEqual([cutLine.result, cutLine.error, cutLine.build, cutLine.warnings?.length], [{ n: 1 }, undefined, undefined, 1]);
+  assert.match(cutLine.warnings[0], /^the wrapper's closing marker did not come back complete/);
+  // A meta marker that holds no JSON object is none of the wrapper's either.
+  assert.equal(parseOutput(`*** Script: ${META_MARKER}null`, NONCE).warnings?.length, 1);
+  // No marker at all: nothing to keep and no warning; the runner judges such a page.
+  assert.deepEqual(parseOutput("*** Script: row 1\nTransaction cancelled: maximum execution time exceeded", NONCE), {
+    logs: ["row 1", "Transaction cancelled: maximum execution time exceeded"],
+  });
 });
 
 test("Rhino's zero lineNumber falls back to the stack frame", () => {

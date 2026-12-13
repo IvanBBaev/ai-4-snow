@@ -7,7 +7,7 @@ import { recordLive } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, platformLine, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { knowledgeFixture } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -95,6 +95,21 @@ test("probe --capabilities: a global scope that refuses ES2015+ syntax is record
     history.json.entries.map((e) => [e.command, e.status]),
     [["probe", "finished"]],
   );
+});
+
+test("probe --capabilities reads the other compile wording as es5; a page without the wrapper's markers is exit 4 (B-232)", async () => {
+  const { env } = setup();
+  const probe = (post) =>
+    runCli(["probe", "-i", "dev", "--capabilities"], {
+      env,
+      fetchImpl: fakeFetch(scriptsBackground(post, { "GET cancel_my_transaction.do": { body: "" } })).fetchImpl,
+    });
+  const line = "Javascript compiler exception: syntax error (null.null.script; line 1) in:";
+  const compiled = await probe(scriptOutput(() => [platformLine(line)]));
+  assert.equal(compiled.exit, 0, compiled.stdout);
+  assert.deepEqual([compiled.json.ran, compiled.json.capabilities.globalEs, compiled.json.capabilities.recorded], ["no", "es5", true]);
+  const unfinished = await probe(scriptOutput(() => []));
+  assert.deepEqual([unfinished.exit, unfinished.json.failure, unfinished.json.ran, unfinished.json.capabilities], [4, "unknown", "unknown", undefined]);
 });
 
 test("probe --capabilities on a global scope that compiles ES2021 raises the global target until the build tag changes", async () => {

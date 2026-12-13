@@ -269,6 +269,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   GlideAggregate and `A4S.count('incidnet', …)` gets `KB-UNKNOWN-TABLE`. An empty encoded query
   (`A4S.count(table, '')`, `addEncodedQuery('')`) no longer counts as a filter that passes those
   table rules (B-253).
+- A completed page of a wrapped run that carries no marker of the wrapper (for example after a
+  cancelled transaction) is no longer `ok: true`, exit 0: it exits 4 with `failure: "unknown"`
+  and `ran: "unknown"` (the wrapper did not finish; the script may have run partly), and no
+  cancel is sent after a completed page. A compile error worded `Javascript compiler exception`
+  is a compile error (exit 1, `error.kind: "compile"`, also for `probe --capabilities`) like
+  `Script compilation error`. A result or error without the wrapper's closing marker keeps its
+  outcome, with a warning; and every exit 4 of `run` in write mode carries a `next` that says not
+  to re-run the script before checking its effects (B-232).
 
 ### Security
 

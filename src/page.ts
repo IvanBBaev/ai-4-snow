@@ -9,7 +9,9 @@ export const SCRIPTS_PAGE = "sys.scripts.do";
 export const PRINT_PREFIX = "*** Script: ";
 
 const COMPLETION_MARKER = /Script completed in scope ([^:<]+):/;
-const PLATFORM_ERROR = /^(Script compilation error|Script execution error|Evaluator:)/;
+/** The platform's two wordings of a script that did not compile (B-232; verify with B-219). */
+const COMPILE_ERROR = /^(Script compilation error|Javascript compiler exception)/i;
+const PLATFORM_ERROR = /^(Script compilation error|Javascript compiler exception|Script execution error|Evaluator:)/;
 const HISTORY_LINK = /sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i;
 const ROLLBACK_LINK = /sys_rollback_context\.do\?sys_id=([0-9a-f]{32})/i;
 
@@ -50,8 +52,9 @@ function statusHeader(html: string): string {
 
 /**
  * A line the platform wrote itself that reports an error (`Evaluator: …`, `Script compilation
- * error …`): not printed by a script, so it has no print prefix. Which lines reach the page (a
- * business rule's errors, for example) is provisional: verify with B-219.
+ * error …`, `Javascript compiler exception …`): not printed by a script, so it has no print
+ * prefix. Which lines reach the page (a business rule's errors, for example) is provisional:
+ * verify with B-219.
  */
 export function isPlatformErrorLine(line: string): boolean {
   return !line.startsWith(PRINT_PREFIX) && PLATFORM_ERROR.test(line);
@@ -101,9 +104,12 @@ export function isLoginPage(html: string): boolean {
   return /<input\b[^>]*\bname\s*=\s*["']user_password["']/i.test(html) || /<form\b[^>]*\baction\s*=\s*["'][^"']*login\.do/i.test(html);
 }
 
-/** A platform error that means the script did not compile; its line, when the message has one. */
+/**
+ * A platform error that means the script did not compile, in either wording; its line, when the
+ * message has one.
+ */
 export function compileError(platformError: string): { line?: number } | undefined {
-  if (!/^Script compilation error/i.test(platformError)) return undefined;
+  if (!COMPILE_ERROR.test(platformError)) return undefined;
   const line = platformError.match(/\bline:? *(\d+)/i)?.[1];
   return line ? { line: Number(line) } : {};
 }

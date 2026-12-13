@@ -37,7 +37,8 @@ import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure
 
 /**
  * Why a run did not produce a script result. "script" means it ran and failed;
- * "unknown" means the POST was sent and no parseable answer came back.
+ * "unknown" means the POST was sent and no parseable answer came back, or a completed page
+ * carried no marker of the wrapper (B-232).
  */
 export type FailureKind = "auth" | "instance" | "csrf" | "transport" | "timeout" | "script" | "unknown" | "interrupted";
 
@@ -92,6 +93,11 @@ export { causeCodes } from "./net-errors.js";
 
 export const NOT_RUN = "the script did not run";
 export const MAY_HAVE_RUN = "the script may have run (partially); check its effects before re-running a write";
+
+/** B-232 (OD-32): a completed page of a wrapped run that carries no marker of the wrapper. */
+const UNFINISHED =
+  "The page came back complete but without the wrapper's markers (for example after a cancelled transaction): " +
+  "the wrapper did not finish; the script may have run partly. Check its effects before re-running a write";
 
 /** The warning that goes with `platformLog` (B-255). */
 function platformLogWarning(lines: number): string {
@@ -308,6 +314,22 @@ async function postScript(session: UiSession, tracker: Tracker, csrfToken: strin
   }
   const compiled = page.platformError ? compileError(page.platformError) : undefined;
   const parsed = parseOutput(page.output, nonce, { printedOnly: Boolean(compiled) });
+  // B-232 (OD-32, I2-PLAT-01): the wrapper prints a marker once the script returned or threw, so a
+  // completed page of a wrapped run with no marker, no platform error line and no compile error
+  // (a cancelled transaction, output cut short) means the wrapper did not finish: exit 4. The page
+  // is complete, so the transaction has ended and no cancel follows (OD-32). --raw has no markers.
+  if (!options.raw && !parsed.marked && !page.platformError) {
+    return {
+      ok: false,
+      failure: "unknown",
+      ran: "unknown",
+      message: UNFINISHED,
+      scope: page.scope,
+      logs: parsed.logs,
+      ...(page.historyId ? { historyId: page.historyId } : {}),
+      ...(page.rollbackContext && options.rollback ? { rollbackContext: page.rollbackContext } : {}),
+    };
+  }
   // B-255 (I1-PLAT-01): once a wrapper marker was read, the wrapper decided the outcome, and a
   // platform line (a business rule's Evaluator: error) only goes to platformLog. The platform's
   // error line is the failure only when no marker came back: a compile error, an exception that

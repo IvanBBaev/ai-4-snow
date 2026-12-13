@@ -35,14 +35,17 @@ export function platformLine(text) {
   return { platform: text };
 }
 
-/** The answer of sys.scripts.do to a script that returned `value` after printing `logs`. */
+/** The meta marker's minimal payload, as the wrapper prints it when no property or message comes back. */
+const META = JSON.stringify({ capture: {} });
+
+/** The answer of sys.scripts.do to a script that returned `value` after printing `logs`; the meta marker follows, as the wrapper prints it. */
 export function scriptResult(value, logs = []) {
-  return scriptOutput((markers) => [...logs, `${markers.result}${JSON.stringify(value)}`]);
+  return scriptOutput((markers) => [...logs, `${markers.result}${JSON.stringify(value)}`, `${markers.meta}${META}`]);
 }
 
-/** The answer of sys.scripts.do to a script that threw `error` (wrapper shape) after printing `logs`. */
+/** The answer of sys.scripts.do to a script that threw `error` (wrapper shape) after printing `logs`; the meta marker follows. */
 export function scriptError(error, logs = []) {
-  return scriptOutput((markers) => [...logs, `${markers.error}${JSON.stringify(error)}`]);
+  return scriptOutput((markers) => [...logs, `${markers.error}${JSON.stringify(error)}`, `${markers.meta}${META}`]);
 }
 
 function escapeHtml(text) {

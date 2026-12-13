@@ -511,6 +511,16 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+/**
+ * B-232: the epilogue prints the meta marker last, after the result or error. Without it (or with
+ * it cut short, across its chunks or inside its one line, so that it holds no JSON object) the
+ * outcome still stands, but the page may have ended early, and what the meta marker reports is
+ * missing: a business rule's abort message, where metadata writes went.
+ */
+const META_MISSING =
+  "the wrapper's closing marker did not come back complete, so the page may have been cut short: build, live, capture and " +
+  "platformMessages are missing. The outcome stands; if the script wrote, check its effects";
+
 /** Copies the meta marker's known fields, typed; anything else in it is dropped. */
 function applyMeta(parsed: ParsedOutput, value: unknown): void {
   if (!isObject(value)) return;
@@ -546,6 +556,8 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
  * each is the one accepted; any other marked line is ignored with a warning.
  * Once a marker was read, the platform's own error lines go to `platformLog`
  * instead of `logs`, and `printedOnly` no longer applies: a compile error leaves no marker.
+ * A marker without the complete meta marker after it keeps its outcome, with a warning (B-232);
+ * a page with no marker at all is the runner's to judge.
  */
 export function parseOutput(output: string, nonce: string, options: { printedOnly?: boolean } = {}): ParsedOutput {
   const parsed: ParsedOutput = { logs: [] };
@@ -570,5 +582,6 @@ export function parseOutput(output: string, nonce: string, options: { printedOnl
   if (extra > 0) parsed.warnings = [`${extra} extra result/error marker(s) in the output were ignored`];
   const lastMeta = meta.at(-1);
   if (lastMeta && lastMeta.value !== undefined) applyMeta(parsed, lastMeta.value);
+  if (parsed.marked && (!lastMeta || lastMeta.incomplete || !isObject(lastMeta.value))) parsed.warnings = [...(parsed.warnings ?? []), META_MISSING];
   return parsed;
 }

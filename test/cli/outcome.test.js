@@ -181,3 +181,66 @@ test("write mode is --write or a write the analyzer found; a failed read keeps t
   assert.match(allowed.json.next, /^Do not re-run this script/);
   assert.deepEqual([read.json.writesMayHaveCommitted, read.json.next], [undefined, undefined]);
 });
+
+// B-232 (OD-32, I2-PLAT-01): a completed page without the wrapper's markers is an unknown outcome
+// (exit 4), never ok; no cancel follows a completed page. In write mode an exit 4 is never re-run.
+const CANCELLED = "Transaction cancelled: maximum execution time exceeded";
+const CANCEL_ANSWER = { "GET cancel_my_transaction.do": { body: "" } };
+const WRITE = ["--write", "--reason", "fix the rows"];
+
+test("a completed page without the wrapper's markers exits 4 and sends no cancel; --raw is unchanged (B-232)", async () => {
+  const page = (header = "") =>
+    scriptsBackground(
+      scriptOutput(() => ["row 1", platformLine(CANCELLED)], { header }),
+      CANCEL_ANSWER,
+    );
+  const read = await run(page());
+  assert.equal(read.exit, 4, read.stdout);
+  assert.deepEqual([read.json.ok, read.json.failure, read.json.ran, read.json.returned], [false, "unknown", "unknown", false]);
+  assert.match(read.json.message, /the wrapper did not finish; the script may have run partly/);
+  assert.match(read.stderr, /^ai-4-snow: unknown: The page came back complete but without the wrapper's markers/m);
+  assert.deepEqual(read.json.logs, ["row 1", CANCELLED]);
+  assert.deepEqual([read.json.next, read.json.writesMayHaveCommitted], [undefined, undefined], "a read may be run again");
+  assert.deepEqual(read.instance.log(), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"], "no cancel");
+  // In write mode the run may have committed part of its writes: the next says not to re-run it.
+  const write = await run(page(`<a href="sys_rollback_context.do?sys_id=${CONTEXT}">Rollback</a>`), WRITE);
+  assert.deepEqual([write.exit, write.json.failure, write.json.ran, write.json.writesMayHaveCommitted], [4, "unknown", "unknown", undefined]);
+  assert.equal(write.json.rollbackContext, CONTEXT);
+  assert.equal(
+    write.json.next,
+    "Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. Check their effects with a read-only script, " +
+      `or ask the user to roll the run back (rollbackContext ${CONTEXT}); then run it only on the remaining rows.`,
+  );
+  assert.ok(!write.instance.log().includes("GET cancel_my_transaction.do"), "no cancel");
+  // --raw posts no wrapper, so a page without markers stays what it was.
+  const rawPage = scriptsBackground({ body: `Script completed in scope global: script<PRE>*** Script: row 1<BR/>${CANCELLED}<BR/></PRE>` });
+  const raw = await runCli(["run", "-", "-i", "dev", "--no-history", "--raw"], {
+    env: setup().env,
+    stdin: "gs.print('row 1');",
+    fetchImpl: fakeFetch(rawPage).fetchImpl,
+  });
+  assert.deepEqual([raw.exit, raw.json.ok, raw.json.ran, raw.json.logs], [0, true, "yes", ["row 1", CANCELLED]]);
+});
+
+test("every exit 4 in write mode says not to re-run; writesMayHaveCommitted stays exit 1's (B-232)", async () => {
+  const timeout = () => {
+    throw new TypeError("fetch failed", { cause: { code: "UND_ERR_HEADERS_TIMEOUT" } });
+  };
+  const timedOut = await run(scriptsBackground(timeout, CANCEL_ANSWER), WRITE);
+  assert.deepEqual([timedOut.exit, timedOut.json.failure, timedOut.json.writesMayHaveCommitted], [4, "timeout", undefined]);
+  assert.equal(
+    timedOut.json.next,
+    "Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. Check their effects with a read-only script " +
+      "(no rollback context came back for this run); then run it only on the remaining rows.",
+  );
+  const unrecorded = await run(scriptsBackground(timeout, CANCEL_ANSWER), [...WRITE, "--no-rollback"]);
+  assert.match(unrecorded.json.next, /\(no rollback context was recorded\); then run it only on the remaining rows\.$/);
+});
+
+test("a compile error in the platform's other wording exits 1 with error.kind compile and its line (B-232)", async () => {
+  const line = "Javascript compiler exception: missing ; before statement (null.null.script; line 1) in:";
+  const { exit, json } = await run(scriptsBackground(scriptOutput(() => [platformLine(line), platformLine("return 1;")])));
+  assert.equal(exit, 1);
+  assert.deepEqual([json.failure, json.ran, json.platformError, json.logs], ["script", "yes", undefined, []]);
+  assert.deepEqual(json.error, { kind: "compile", message: line, line: 1, source: ["return 1;"] });
+});

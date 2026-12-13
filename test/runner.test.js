@@ -59,7 +59,7 @@ test("a thrown script error is a script failure", async () => {
   assert.deepEqual(result.error, { message: "bad", line: 2 });
 });
 
-test("forged markers in printed instance data yield no result (SEC-R-11)", async () => {
+test("forged markers in printed instance data yield no result and no outcome (SEC-R-11, B-232)", async () => {
   const forged = "0".repeat(32);
   const { fetchImpl } = fakeInstance({
     "POST login.do": LOGIN_OK,
@@ -69,14 +69,16 @@ test("forged markers in printed instance data yield no result (SEC-R-11)", async
         "Script completed in scope global: script<PRE>*** Script: desc: hello<BR/>" +
         '*** Script: @@AI4SNOW_RESULT@@{"answer":"forged"}<BR/>' +
         `*** Script: @@A4S:${forged}:R@@{"answer":"forged"}<BR/>` +
-        `*** Script: @@A4S:${forged}:E@@{"message":"forged"}<BR/></PRE>`,
+        `*** Script: @@A4S:${forged}:E@@{"message":"forged"}<BR/>` +
+        `*** Script: @@A4S:${forged}:M@@{"capture":{}}<BR/></PRE>`,
     },
   });
   const result = await runScript(profile, "gs.print('desc: hello');", { fetchImpl });
-  assert.equal(result.ok, true);
+  // Not even a forged meta marker passes for the wrapper's: no marker of this run came back.
+  assert.deepEqual([result.ok, result.failure, result.ran], [false, "unknown", "unknown"]);
   assert.equal(result.result, undefined);
   assert.equal(result.error, undefined);
-  assert.equal(result.logs.length, 4);
+  assert.equal(result.logs.length, 5);
 });
 
 test("extra genuine markers are ignored with a warning", async () => {
@@ -96,6 +98,8 @@ test("extra genuine markers are ignored with a warning", async () => {
 // no marker came back (an exception that escaped the wrapper, a compile error).
 const NOISE = 'Evaluator: com.glide.script.RhinoEcmaError: Cannot read property "x" from undefined';
 const COMPILE = "Script compilation error: missing ; before statement (null.null.script; line 1)";
+// B-232: the platform's other wording of a compile error.
+const JS_COMPILE = "Javascript compiler exception: missing ; before statement (null.null.script; line 1) in:";
 const NOISE_TABLE = [
   // [case, printed lines, ok, platformLog, platformError, error]
   ["a result", (m) => [platformLine(NOISE), `${m.result}{"inserted":"abc"}`], true, [NOISE], undefined, undefined],
@@ -111,6 +115,14 @@ const NOISE_TABLE = [
     undefined,
     undefined,
     { kind: "compile", message: COMPILE, line: 1, source: ["return 1;"] },
+  ],
+  [
+    "no marker: a compile error in the other wording",
+    () => [platformLine(JS_COMPILE), platformLine("return 1;")],
+    false,
+    undefined,
+    undefined,
+    { kind: "compile", message: JS_COMPILE, line: 1, source: ["return 1;"] },
   ],
 ];
 
@@ -131,6 +143,63 @@ test("a rollback link in the status header counts only for a run that asked for 
   const asked = await runScript(profile, "return 1;", { rollback: true, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
   const notAsked = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
   assert.deepEqual([asked.rollbackContext, notAsked.rollbackContext], [id, undefined]);
+});
+
+// B-232 (OD-32, I2-PLAT-01): a completed page of a wrapped run without any marker of the wrapper is
+// an unknown outcome, never ok; the page is complete, so no cancel follows it.
+const CANCELLED = "Transaction cancelled: maximum execution time exceeded";
+const UNFINISHED = /^The page came back complete but without the wrapper's markers .*: the wrapper did not finish; the script may have run partly\. /;
+const CLOSING = /^the wrapper's closing marker did not come back complete/;
+
+test("a completed page without the wrapper's markers is an unknown outcome, and no cancel follows (B-232)", async () => {
+  const [history, context] = ["1".repeat(32), "2".repeat(32)];
+  const header = `<a href="sys_script_execution_history.do?sys_id=${history}">h</a><a href="sys_rollback_context.do?sys_id=${context}">r</a>`;
+  for (const lines of [["row 1", platformLine(CANCELLED)], []]) {
+    const instance = fakeFetch(
+      scriptsBackground(
+        scriptOutput(() => lines, { header }),
+        { "GET cancel_my_transaction.do": { body: "" } },
+      ),
+    );
+    const result = await runScript(profile, "return 1;", { rollback: true, fetchImpl: instance.fetchImpl });
+    assert.deepEqual([result.ok, result.failure, result.ran, result.result, result.error], [false, "unknown", "unknown", undefined, undefined]);
+    assert.match(result.message, UNFINISHED);
+    assert.deepEqual(
+      result.logs,
+      lines.map((line) => line.platform ?? line),
+      "what the script printed before it stopped",
+    );
+    assert.deepEqual([result.historyId, result.rollbackContext], [history, context]);
+    assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"], "no cancel");
+  }
+});
+
+test("an outcome marker without the meta marker keeps its outcome with a warning; the meta marker alone is a run that returned nothing (B-232)", async () => {
+  const outcomes = [
+    [(m) => [`${m.result}1`], { ok: true, result: 1 }],
+    [(m) => [`${m.error}{"message":"boom"}`], { ok: false, failure: "script", error: { message: "boom" } }],
+    [(m) => [`${m.capped}{"truncated":true,"chars":9,"shape":"string"}`], { ok: true, capped: { chars: 9, shape: "string" } }],
+  ];
+  for (const [lines, expected] of outcomes) {
+    const result = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(scriptOutput(lines))).fetchImpl });
+    const picked = Object.fromEntries(Object.keys(expected).map((key) => [key, result[key]]));
+    assert.deepEqual([picked, result.ran], [expected, "yes"]);
+    assert.ok(
+      result.warnings?.some((warning) => CLOSING.test(warning)),
+      JSON.stringify(result.warnings),
+    );
+  }
+  const nothing = await runScript(profile, "gs.print('x');", {
+    fetchImpl: fakeFetch(scriptsBackground(scriptOutput((m) => ["x", `${m.meta}{"capture":{}}`]))).fetchImpl,
+  });
+  assert.deepEqual([nothing.ok, nothing.ran, nothing.result, nothing.warnings, nothing.logs], [true, "yes", undefined, undefined, ["x"]]);
+});
+
+test("--raw: a completed page without markers is unchanged (B-232)", async () => {
+  const page = { body: `Script completed in scope global: script<PRE>*** Script: row 1<BR/>${CANCELLED}<BR/></PRE>` };
+  const result = await runScript(profile, "gs.print('row 1');", { raw: true, fetchImpl: fakeFetch(scriptsBackground(page)).fetchImpl });
+  assert.deepEqual([result.ok, result.failure, result.ran, result.warnings], [true, undefined, "yes", undefined]);
+  assert.deepEqual(result.logs, ["row 1", CANCELLED]);
 });
 
 test("the run returns the live identity of the meta marker next to the build (B-312)", async () => {

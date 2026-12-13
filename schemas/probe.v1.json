@@ -67,7 +67,7 @@
         "yes",
         "unknown"
       ],
-      "description": "no: nothing was posted (or the --capabilities compile test did not compile); yes: the compile test ran; unknown: it was sent and no answer came back."
+      "description": "no: nothing was posted (or the --capabilities compile test did not compile); yes: the compile test ran; unknown: it was sent and no answer came back, or the page carried no marker of the wrapper (B-232)."
     },
     "formFields": {
       "type": "array",

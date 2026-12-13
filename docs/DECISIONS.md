@@ -1064,6 +1064,48 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** B-316; OD-20 P5, OD-37 (C19), R-05, R-09, B-405, B-802, I1-KNW-02, I2-QA-13, the
   SEC and ENG reviews of OD-20, I2-DEL-07, I2-KNW-17.
 
+### B-232 — A completed page without the wrapper's markers is an unknown outcome
+- **Status:** in effect; the page shapes (a cancelled transaction's page, the `Javascript compiler
+  exception` wording) are provisional until B-219. Not built: `ran` after a compile error stays
+  as it was (`run`: `yes`; `probe --capabilities`: `no`); `ran: "no"` proven by a marker from
+  `before()` is CONTRACT-V2's part of OD-32.
+- **Decision:**
+  - A completed page (the platform's "Script completed in scope …" line came back) of a wrapped
+    run, not `--raw`, with no marker of the run, no platform error line and no recognised compile
+    error exits 4: `ok: false`, `failure: "unknown"`, `ran: "unknown"` and the message "… the
+    wrapper did not finish; the script may have run partly. Check its effects before re-running a
+    write", with what the script printed in `logs` and `historyId` and `rollbackContext` read
+    from the page's status header as B-255 reads them. No cancel follows: the page is complete,
+    so its transaction has ended (OD-32). This binds B-233: its cancel after every unknown
+    outcome leaves out a completed page, and a runner and a CLI test assert that none is sent.
+    `discover` pages and `probe --capabilities` share the runner: such a page fails the dataset,
+    and the probe exits 4.
+  - A marker is any of B-255's (result, error, capped or meta) with this run's nonce; a forged
+    one, a meta marker included, counts as none. A result, error or capped marker without the
+    complete meta marker after it keeps its outcome, with a warning that the page may have been
+    cut short and that `build`, `live`, `capture` and `platformMessages` are missing; a meta
+    marker cut short (across its chunks, or inside its one line) or holding no JSON object counts
+    as missing. The meta marker alone is a run that returned nothing: exit 0, `returned: false`.
+  - `Javascript compiler exception` is a platform error line and a compile error, like `Script
+    compilation error` (an addition to B-255's list): without a marker it is exit 1 with
+    `error.kind: "compile"`, its line and the source around it; after a marker it goes to
+    `platformLog`. That holds for `--raw` as well, as the first wording already did; otherwise
+    `--raw`, which has no markers, is unchanged.
+  - Write mode (as B-255 defines it): every exit 4 of `run` carries a `next`: "Do not re-run this
+    script: it may have run, partly or wholly, and its writes may have committed. Check their
+    effects with a read-only script, or ask the user to roll the run back (rollbackContext
+    <id>); then run it only on the remaining rows." Without a context it says that none came
+    back for this run, or that none was recorded (`--no-rollback`). `writesMayHaveCommitted`
+    stays exit 1's: the schema ties it to `failure: "script"` and `ran: "yes"` (B-255, OD-32).
+- **Reason:** I2-PLAT-01 (high): a page with only a `Transaction cancelled …` line and a compile
+  error worded `Javascript compiler exception …` both gave `ok: true`, exit 0, so a write that
+  never finished, or a script that never compiled, read as done. The epilogue prints the meta
+  marker after the result or error (B-217), so a page without any marker means the wrapper did
+  not finish (OD-32 C12 and U8; R-01 as amended). A cancel after a completed page would reach no
+  running transaction (OD-32). An exit 4 in write mode is never re-run (R-01), and agents follow
+  a `next` more reliably than prose (B-255).
+- **Source:** B-232; OD-32 (C12, U8), I2-PLAT-01, R-01 as amended by OD-32, B-217, B-255.
+
 ---
 
 ## Owner decisions

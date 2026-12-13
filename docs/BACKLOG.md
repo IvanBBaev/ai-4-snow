@@ -6067,7 +6067,7 @@ R-xx.
 
 ### B-424 — Outdated skill copies: a daily warning, `doctor` lists project copies, nothing rewritten
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
-  **Depends on:** B-123, B-410 · **Effort:** M · **Review:** contract · **Stability:** stable ·
+  **Depends on:** B-123, B-410, FIX-015 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-37 (Q10-3: every command warns once a day about an outdated user copy and never
   rewrites it; `doctor` reports the copies in projects); I2-AGT-07
@@ -6987,7 +6987,8 @@ R-xx.
   **Depends on:** B-504 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-39 (C17: "windows pre-push and nightly; a CI secret where available, otherwise
-  local and pre-push; fail closed in the main repository's CI, a warning in worktrees")
+  local and pre-push; fail closed in the main repository's CI, a warning in worktrees"); the B-504
+  review record (round 4: the notes limit)
 - **Files:** `scripts/hooks/pre-push` (new), `scripts/identifier-gate.mjs` (only if the hook needs
   an entry point), `test/identifier-gate.test.js`, CONTRIBUTING
 - **Context to read:** OD-39 in DECISIONS.md; the B-504 outcome (`--history --range`, the history
@@ -6999,9 +7000,15 @@ R-xx.
      at its merge base with `origin/main`; a deleted ref passes.
   2. Without a list it still runs the host patterns and warns that the hashed part was skipped.
   3. CONTRIBUTING: `git config core.hooksPath scripts/hooks` once per clone (worktrees share it).
+  4. From B-504's last review round: notes are read only through the commits the scan walks, so
+     an edited or removed note keeps its text in the history of `refs/notes/*`. The scan reads
+     the lines added in `git log -p --glob=refs/notes` too, and CONTRIBUTING gives the real remedy
+     (delete and recreate the notes ref locally and on `origin`; never push notes to the public
+     repository). CONTRIBUTING and `ci.yml` say "every push of a `wp/**` branch", which is what
+     the push trigger runs.
 - **Acceptance criteria:** in a temporary repository, the hook refuses a push whose tree or commit
   message holds a planted entry, passes a clean push, warns without a list, and lets a ref
-  deletion through.
+  deletion through; a planted host in a note that was then removed is still found.
 - **Tests to add:** hook cases on a temporary repository.
 
 ---
@@ -8062,7 +8069,10 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      `doctor`'s proxy check fails on it instead of warning.
   3. One parser for `proxyFor` and `proxyProblem`: the credentials are decoded inside its error
      handling (a malformed `%` sequence is a `config` refusal naming the variable, never echoing
-     its value), and an IPv6 literal loses its brackets.
+     its value), and an IPv6 literal loses its brackets. A value with an `@` after the scheme
+     whose parsed URL has no user info (a password with an unencoded `/`, `?` or `#`) is refused
+     naming only the variable; `doctor`'s `proxy` check no longer prints part of it as the host
+     ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md), finding 6).
   4. The pre-check ignores the proxy setting when NO_PROXY matches the instance (the transport's
      `bypassesProxy`), so a run that never uses the proxy is not refused.
   5. `doctor --online` does not sign in through a proxy setting the check refuses ("not probed:
@@ -8321,6 +8331,101 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   install then uninstall of `"# A\nUse tabs."` gives back the same bytes; a file of blank lines
   survives uninstall; the three paths of step 3 have tests that fail without them.
 - **Tests to add:** the cases above.
+
+### FIX-014 — A password written into `SN_INSTANCE` is never printed
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `2c6ae2e` ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md),
+  finding 1); B-405 (doctor never shows a password); R-09 (`doctor --offline` is auto-approved)
+- **Files:** `src/config.ts` (`normalizeBaseUrl`, `describeInstances`), `src/doctor.ts`, `src/cli.ts`
+  (the errors of `run`, `probe` and `instances`), `test/canary.test.js`, doctor and `instances` tests
+- **Context to read:** RETRO-2c6ae2e; B-104, B-405.
+- **What to do:**
+  1. `normalizeBaseUrl`'s messages never repeat the raw value; a value with user info says only
+     that the host must not hold one.
+  2. `instances` shows such a host as invalid, without the value.
+  3. The canary tests plant a password in `SN_INSTANCE`
+     (`https://admin:<password>@example.service-now.com`) for `doctor`, `instances`, `run` and `probe`.
+- **Acceptance criteria:** none of the four commands prints the planted password or user name, and
+  each still names `SN_INSTANCE` as the problem.
+- **Tests to add:** the canary cases.
+
+### FIX-015 — A skill copy or AGENTS.md block marked with another version is unverifiable, not outdated
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `2c6ae2e` ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md),
+  finding 2); B-403, B-405 (a tampered copy fails with "do not follow it")
+- **Files:** `src/doctor.ts` (the skill checks), `src/agent-install.ts` (`inspectFile`,
+  `inspectBlock`), a list of released hashes shipped with the package, README, the doctor tests
+- **Context to read:** RETRO-2c6ae2e; B-424 (the daily warning about outdated copies relies on
+  the same check).
+- **What to do:**
+  1. A marked copy whose version is not the installed one fails as unverifiable, with the
+     do-not-follow hint, unless its hash is in the list of released hashes shipped with the
+     package (empty until the first release).
+  2. The AGENTS.md block body is compared with the packaged body whatever its version.
+  3. README's "a recomputed hash fails" says it holds for every version.
+- **Acceptance criteria:** a repository copy marked `v0.0.9` with a self-computed hash fails with
+  the do-not-follow hint and a non-zero exit; a released older copy (a fixture hash) warns as
+  outdated.
+- **Tests to add:** the forged-older case for a skill file and for the block; the released-hash case.
+
+### FIX-016 — Windows: the permissions check finds broad access in every language and on paths with spaces
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `2c6ae2e` ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md),
+  finding 3); B-104 (`BROAD_PRINCIPALS`); OD-39 (testers on Windows come with the preview)
+- **Files:** `src/config.ts` (`BROAD_PRINCIPALS`, the icacls reader), `src/doctor.ts`, Windows tests,
+  SECURITY.md, `docs/threat-model.md`
+- **Context to read:** RETRO-2c6ae2e; B-104.
+- **What to do:**
+  1. Broad access is recognised by account SIDs (S-1-1-0 Everyone, S-1-5-11 Authenticated Users,
+     S-1-5-32-545 Users), not by English names; or only the user, SYSTEM and Administrators are
+     allowed.
+  2. The known file path is cut off icacls' first line instead of skipping one word.
+- **Acceptance criteria:** captured icacls outputs in German (`VORDEFINIERT\Benutzer`, `Jeder`) and
+  an explicit `Everyone:(R)` on a path with a space each fail the check; the user-only case passes.
+- **Tests to add:** the captured-output cases.
+
+### FIX-017 — `doctor` and the risky-option list catch TLS key logging and an environment-chosen CA store
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `2c6ae2e` ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md),
+  finding 4); OD-30 (risky `NODE_OPTIONS` exit 64 on protected profiles, B-227)
+- **Files:** `src/doctor.ts` (`caCheck`, the `node-options` check), the `RISKY_NODE_OPTION` list
+  B-227 uses, the doctor and protected tests, README
+- **Context to read:** RETRO-2c6ae2e; B-227.
+- **What to do:**
+  1. `--use-openssl-ca`, `--tls-keylog`, `--openssl-config` and `--openssl-shared-config` join
+     the risky options, so B-227 refuses them on protected profiles and `doctor` warns.
+  2. `caCheck` names OpenSSL's store when it is in use, with `SSL_CERT_FILE`, `SSL_CERT_DIR` and
+     `OPENSSL_CONF`, and warns.
+  3. `--tls-keylog` is a `doctor` failure: Node writes every connection's TLS secrets to the file.
+- **Acceptance criteria:** with `NODE_OPTIONS=--use-openssl-ca` and `SSL_CERT_FILE` set, `ca` warns
+  and names both; `--tls-keylog=<file>` fails `doctor` and exits 64 on a protected profile before
+  any request.
+- **Tests to add:** the doctor cases; the protected refusal.
+
+### FIX-018 — `doctor`: four false results (folders through XDG, a writing knowledge check, `--use-system-ca`, a folder named ai-4-snow)
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `2c6ae2e` ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md),
+  findings 5, 7, 9 and 10)
+- **Files:** `src/doctor.ts`, `src/knowledge/store.ts` (a read-only `currentBuild`), README, the
+  doctor tests
+- **Context to read:** RETRO-2c6ae2e.
+- **What to do:**
+  1. `folders` warns when `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` puts the folders
+     inside the working folder, as for `AI4SNOW_HOME`, and names the variable.
+  2. The `knowledge` check never migrates: an old flat layout with an empty `builds/` gives the
+     "old flat layout" warning and writes nothing.
+  3. `--use-system-ca` is not called unsupported (Node refuses an unknown flag in `NODE_OPTIONS`
+     at start-up); README's version note is corrected.
+  4. `shadowing` counts only files a shell would run from the working folder (on Windows the
+     extensions cmd.exe runs; on POSIX only with `.` or an empty entry in PATH), never a folder.
+- **Acceptance criteria:** each of the four cases gives the expected result, and a file snapshot
+  shows that `doctor` wrote nothing.
+- **Tests to add:** one case each; the snapshot.
 
 ---
 

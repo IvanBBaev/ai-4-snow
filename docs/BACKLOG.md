@@ -8091,6 +8091,14 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 
 ---
 
+## W9 — The story epic (OD-41…OD-49)
+
+A person-controlled story carried end to end (OD-29's D8): the contract and spine, the walking
+skeleton behind a switch, then one item per lane (OD-49 Q16). Lane STORY; the epic's
+integrator owns the gate list (OD-45). IDs from B-901.
+
+---
+
 ## I2 — Iteration-2 regression fixes (first, before any widening)
 
 Iteration 2 of the owner's review found places where the permissive half of a decision shipped

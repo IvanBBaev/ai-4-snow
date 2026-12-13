@@ -15,8 +15,8 @@ value means none.
 | `id` | `B-123`, `OD-12`, `FIX-001`, `CHORE-001`; the file name |
 | `title` | the item's title, as in its spec heading |
 | `status` | `todo`, `blocked-owner`, `parked (<reason>)`, `done <sha>` (the short sha of the `<ID>: …` implementation commit), `decided <date>` (decisions only) |
-| `wave` | `W0`…`W8`, `I2`, `OD`, `FIX`, `CHORE` |
-| `lane` | `PLAN`, `INFRA`, `CORE`, `DATA`, `KNOWLEDGE`, `ANALYZER`, `WRAPPER`, `AGENT`, `DOCS`, `PDI`; WIP limits in [lanes.json](lanes.json) |
+| `wave` | `W0`…`W9` (W9: the story epic, OD-49), `I2`, `OD`, `FIX`, `CHORE` |
+| `lane` | `PLAN`, `INFRA`, `CORE`, `DATA`, `KNOWLEDGE`, `ANALYZER`, `WRAPPER`, `AGENT`, `DOCS`, `PDI`, `STORY` (the story epic, OD-49); WIP limits in [lanes.json](lanes.json) |
 | `milestone` | `0.9-internal` (no input from the owner), `0.9-preview` (the testers' preview), `1.0`, `1.x` (OD-27, OD-39); merged items count as `0.9-internal` |
 | `priority` | `1` (first) to `3` |
 | `depends` | IDs that must be `done` (a decision: `decided`); `milestone:<m>` means every item of that milestone |

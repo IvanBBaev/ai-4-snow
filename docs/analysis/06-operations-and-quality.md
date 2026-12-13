@@ -86,7 +86,7 @@ Fixture snapshot: a small synthetic instance (~40 tables, 2 custom apps, BRs wit
 issues, ACL gaps, state model) checked into `test/fixtures/snapshot-small/` — drives unit,
 golden and check tests without any instance.
 
-## 6. Performance budgets (ven03019 class: 11k tables, 285k fields)
+## 6. Performance budgets (the validation instance's class: 11k tables, 285k fields)
 
 | Operation | Budget |
 |---|---|
@@ -109,7 +109,7 @@ with `npm run check` green on the CI matrix and a commit.
 | Step | Content | Size | Depends on | Exit criteria |
 |---|---|---|---|---|
 | A1.1 | Streaming page writer, checkpoint/resume, atomic snapshot folders, `latest`, retention, `kb snapshots` | M | — | doc 01 §10 items 2, 3 |
-| A1.2 | Dataset catalogue v2 (doc 01 §3) + redaction rules + property allow-list | L | A1.1 | redaction tests; ven03019 full run < 4 min |
+| A1.2 | Dataset catalogue v2 (doc 01 §3) + redaction rules + property allow-list | L | A1.1 | redaction tests; a full run on the validation instance < 4 min |
 | A1.3 | `index.db` (node:sqlite) + FTS + views; `kb` on SQLite with TSV fallback | M | A1.2 | `kb table` < 100 ms |
 | A1.4 | `--with-code`, code export, on-instance hashes, secret scan | M | A1.2 | code tree for `x_nuvo_*`; masked secrets |
 | A1.5 | Incremental refresh | M | A1.3 | doc 01 §10 item 4 |
@@ -119,7 +119,7 @@ with `npm run check` green on the CI matrix and a commit.
 | A2.3 | Offline checks with code (step 2) | M | A1.4, A2.1 | idem |
 | A2.4 | AST checks (optional parser) (step 3) | M | A2.3 | idem |
 | A3.1 | Live check runner + fake Glide runtime for script tests | M | A2.1, read-only mode | live scripts pass the guard |
-| A3.2 | Live packs health, performance, security-live (step 4) | M | A3.1 | < 2 min on ven03019 |
+| A3.2 | Live packs health, performance, security-live (step 4) | M | A3.1 | < 2 min on the validation instance |
 | A3.3 | Data-quality sampling (opt-in) | S | A3.1 | — |
 | A4 | `findings.md`/`.csv` report, trends | S | A2.1 | — |
 | D1 | `document` generated pages: README, applications, tables, integrations, security, glossary, code inventory; markers; human text preserved | L | A1.3 | doc 04 §10 items 1–3 |
@@ -135,7 +135,7 @@ A2.3 → D2 → D3 → D4 → X1 → A3.* → A1.5 → A1.6 → A2.4.
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Field/table names differ between families (several marked *verify*) | datasets missing | optional datasets, `fieldsExist` probe, verification task per dataset on ven03019 before coding |
+| Field/table names differ between families (several marked *verify*) | datasets missing | optional datasets, `fieldsExist` probe, verification task per dataset on the validation instance before coding |
 | Snapshot size with code on huge instances | disk/time | scope filter default, streaming, retention |
 | AI cost of documentation | money/time | budget flag, priority order, hash cache |
 | False positives erode trust | users ignore findings | confidence levels, fixtures, suppressions, priority scoring |

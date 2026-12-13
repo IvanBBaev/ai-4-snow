@@ -85,8 +85,8 @@ in a custom scope). The report sorts by priority, not raw severity.
 {
   "run": {
     "id": "2026-12-12T10-00-00Z",
-    "instance": "ven03019",
-    "host": "ven03019.service-now.com",
+    "instance": "example",
+    "host": "example.service-now.com",
     "build": "glide-australia-…",
     "snapshot": "2026-12-12T00-45-34Z",
     "packs": ["code-quality", "security"],
@@ -170,7 +170,7 @@ all non-ServiceNow-vendor scopes + global customer changes.
 
 ## 9. Acceptance criteria
 
-1. Offline packs over the ven03019 snapshot (with code for `x_nuvo_*`) finish < 60 s.
+1. Offline packs over the validation instance's snapshot (with code for `x_nuvo_*`) finish < 60 s.
 2. Live packs finish < 2 min total, and none of their scripts is refused by the read-only guard.
 3. Rerun without changes → zero `new`, same ids, same order.
 4. Suppression with expiry in the past → finding reappears as `open`.

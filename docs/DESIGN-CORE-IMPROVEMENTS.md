@@ -132,7 +132,7 @@ documented in SECURITY.md (a stolen session = admin access until expiry).
 - `--update-set <sys_id|name>` (requires `--write`): the prelude resolves the set
   (`sys_update_set` by sys_id or exact name, state `in progress`), remembers the user's current
   application and update set preferences, switches to the set, runs the script, then restores
-  the previous application (lesson from ven03019: `GlideUpdateSet.set` changes the current
+  the previous application (lesson from the validation instance: `GlideUpdateSet.set` changes the current
   application). Output `updateSet: {sys_id, name, application}`. Missing/complete set → error
   before the user script runs.
 

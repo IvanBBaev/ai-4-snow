@@ -21,7 +21,7 @@ This document **supersedes**:
   (§6.3); the old IDs stay as aliases.
 
 All measurements below were taken on 2026-12-12 on the owner's MacBook (Node 22.23), using
-acorn 8.19.2 and the local ven03019 knowledge folder. No instance was contacted.
+acorn 8.19.2 and the validation instance's local knowledge folder. No instance was contacted.
 
 ---
 
@@ -192,7 +192,7 @@ Blocked run (compact JSON per CORE §5; pretty-printed here for reading):
   1. `--es es5|es2021` (explicit).
   2. `--scope <sys_id>` → `scopes.tsv` `js_level` (`store.ts:81`). `es_latest` → es2021;
      `helsinki_es5` (ES5 standards mode) and `traditional` (compatibility mode) → es5; empty
-     → es5. Measured distribution on ven03019: 612 `es_latest`, 302 `helsinki_es5`,
+     → es5. Measured distribution on the validation instance: 612 `es_latest`, 302 `helsinki_es5`,
      30 `traditional`, 29 empty.
   3. Global → `knowledge.meta.capabilities.globalEs` if a capability probe recorded it
      (SAN-18), else **es5**.
@@ -368,7 +368,7 @@ changes. A failure in a read-only script costs only one round trip.
 
 | ID | Detects | Tier/Action | Sev | Conf |
 |---|---|---|---|---|
-| DATA-SECRET-FIELD | read of a field whose dictionary `type` is `password` or `password2` (knowledge: 894 `password2` + 11 `password` fields on ven03019), or a field named `/pass(word)?\|secret\|token\|api_?key\|client_secret\|private_key/` | X | C | H with knowledge / M without |
+| DATA-SECRET-FIELD | read of a field whose dictionary `type` is `password` or `password2` (knowledge: 894 `password2` + 11 `password` fields on the validation instance), or a field named `/pass(word)?\|secret\|token\|api_?key\|client_secret\|private_key/` | X | C | H with knowledge / M without |
 | DATA-CREDENTIAL-TABLE | any query (read) on a credential table: `sys_auth_profile_basic`, `oauth_entity*`, `oauth_credential`, `discovery_credentials`, `sys_certificate`, `sys_user_token`, `sys_alias`-linked credential tables | X | H | H |
 | DATA-SECRET-PROPERTY | `gs.getProperty(name)` where the name matches the secret pattern or the property type is `password2` (snapshot v2) | X | H | M |
 | DATA-RETURN-RECORD | returning or serializing whole records: `return gr`, `JSON.stringify(gr)`, loops over `getFields()`/`getElements()` with every value copied into the result | W (action) | M | H |
@@ -460,7 +460,7 @@ Snapshot v2 adds `indexes` and `row_counts` (analysis/01 lines 61–62). Rules d
 run reports skipped rules as `analysis.skipped: ["PERF-NONINDEXED-FILTER: no indexes in knowledge"]`
 (only in `check` and `--verbose` output).
 
-**Load budget.** Measured on ven03019:
+**Load budget.** Measured on the validation instance:
 
 - `fields.tsv` is 285 292 rows / 29 MB, and a full read + split takes **140 ms**. That is too
   slow per run (DESIGN-REVIEW P3 saw 0.7 s for `kb table`).
@@ -610,7 +610,7 @@ baselines (doc 02 line 136).
 | Rules that **block** (any tier) | ≥ 98 % | ≥ 95 % on seeded positives | ≥ 100 negatives with 0 FP blocks, plus ≥ 30 positives per rule |
 | warn | ≥ 85 % | ≥ 80 % | ≥ 50 labelled hits per rule (95 % CI ≈ ±10 pts) |
 | info | ≥ 70 % | — | ≥ 30 |
-| PERF-GR-IN-LOOP specifically | ≥ 90 % (regex baseline 67 %, 07 §3) | ≥ 90 % | ≥ 50 hits from the ven03019 candidates |
+| PERF-GR-IN-LOOP specifically | ≥ 90 % (regex baseline 67 %, 07 §3) | ≥ 90 % | ≥ 50 hits from the validation instance's candidates |
 
 **Measurement:**
 
@@ -628,8 +628,8 @@ baselines (doc 02 line 136).
     detect drift, so the code itself does not need to be stored;
   - `npm run analyzer:precision -- <corpus>` prints precision/recall per rule and fails if a
     block rule drops below target;
-  - seed: the 10 593 ven03019 scripts (07 §2) plus the 13 read-only analysis scripts already in
-    `_temp/ai4snow-analysis/ven03019/scripts/` (all read-only, so all must be R).
+  - seed: the 10 593 scripts of the validation instance (07 §2) plus the 13 read-only analysis scripts already in
+    `_temp/ai4snow-analysis/<instance>/scripts/` (all read-only, so all must be R).
 - **Field feedback from history.** Every blocked run that is followed within 15 min by a run
   of the same file with `--force`, a new suppression, or an `--allow` is an FP candidate.
   `ai-4-snow check --stats` lists them per rule.
@@ -868,7 +868,7 @@ Effort: S ≤ 2 h · M ≤ 1 day. There are no L items; anything larger was spli
 7. **Inline suppressions by the agent** for non-safety rules. Allowed (recommended, with a
    mandatory reason), or only `--force`?
 8. **Global ES capability probe** (`let`/arrow/template compile test in global) on
-   ven03019, and on each new instance at first `probe`. May it run automatically, given that it
+   the validation instance, and on each new instance at first `probe`. May it run automatically, given that it
    is read-only and compiles only?
 9. **Check-definition format**: JSON instead of YAML in doc 02 (no parser dependency)?
 10. **Labelled corpus from instance code** stays local only (IP, ROADMAP D2). Confirmed?

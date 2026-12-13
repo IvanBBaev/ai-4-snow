@@ -95,7 +95,7 @@ versions, so verify). There is also a post-upgrade relaxation window of up to 27
 (`glide.authenticate.multifactor.enforcement.max_relaxation_period`). Basic-auth API calls are
 not covered (`glide.authenticate.multifactor.for_integrations`). The platform's own exemption
 is the **MFA Exempted User Group**, intended for RPA bots. A login still works today on
-ven03019 probably because of a window or an existing adaptive-auth policy, not because the
+the validation instance probably because of a window or an existing adaptive-auth policy, not because the
 channel is MFA-free.
 
 **Design direction.**
@@ -369,7 +369,7 @@ Admins can also kill it from Active Transactions (`v_cluster_transaction`).
    that impersonation leaves an audit trail under the run identity?
 8. **Live validation.** Owner-approved live tests are needed for ARCH-04 (cancel), ARCH-05
    (capture), ARCH-06 (sandbox matrix), ARCH-07 (scoped transport) and ARCH-21 (ES level) on
-   a disposable PDI, not ven03019. Which PDI may be used?
+   a disposable PDI, not the validation instance. Which PDI may be used?
 
 ## Sources
 

@@ -3,7 +3,7 @@
 > **Superseded in part** by the [senior review](reviews/00-SUMMARY.md): C1 → R-03, C4 → R-13, P1 and S4 → R-06 (no session reuse in 1.0), P7 → R-11, S1 → R-04/OD-07, S3 → R-12.\
 > **Read with** [DECISIONS.md](DECISIONS.md) (binding decisions) and [BACKLOG.md](BACKLOG.md) (the items that now carry every finding).
 
-Date: 2026-12-12 · Scope: the code on `main` plus what the live runs on ven03019 showed.
+Date: 2026-12-12 · Scope: the code on `main` plus what the live runs on the validation instance showed.
 Each finding: **what**, **why it matters**, **proposal**, **priority** (P1 = before any
 publish, P2 = before 1.0, P3 = later). Items marked *unverified* need a live check first.
 Accepted items are folded into [ROADMAP.md](ROADMAP.md) (section "Design review items").
@@ -52,7 +52,7 @@ What is right and should stay:
 | # | Finding | Measured | Proposal | Gain | Pri |
 |---|---|---|---|---|---|
 | P1 | Every `run` = login + form GET + POST + logout. | ~0.8–1.0 s of a 1.3–2 s run is session overhead; every run is a login event in the instance. | **Session reuse**: keep the session cookie + CSRF token in the OS keychain with a short idle TTL (e.g. 15 min); re-login transparently on expiry; `ai-4-snow logout -i X`. | ~50 % per run; far fewer login events / lockout risk | P2 |
-| P2 | `discover` runs 25+ pages sequentially in one session. | 71–103 s on ven03019. | ServiceNow serialises requests per session, so parallelism needs **N sessions** (2–3; 1 on protected instances). | ~2.5× faster | P3 |
+| P2 | `discover` runs 25+ pages sequentially in one session. | 71–103 s on the validation instance. | ServiceNow serialises requests per session, so parallelism needs **N sessions** (2–3; 1 on protected instances). | ~2.5× faster | P3 |
 | P3 | `kb` loads the 29 MB `fields.tsv` on every call. | 0.7 s for `kb table incident`; grows with instance size. | Build a local **SQLite index** (`node:sqlite`, built into Node 22.13+, no dependency) next to the TSVs; TSVs stay for grep. Enables FTS for `kb search`. | 10–50× faster lookups | P3 |
 | P4 | Output JSON is pretty-printed and carries `host`, `historyFile`, `durationMs` every time. | ~15 % of a typical answer. | Compact by default, `--pretty` for humans; `--fields` to trim. | Tokens | P1 |
 | P5 | Compile errors echo the whole script back. | Seen live: full source in `logs`. | Return the error line ± 2 source lines only. | Tokens | P1 |

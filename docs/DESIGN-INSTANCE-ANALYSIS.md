@@ -18,7 +18,7 @@ This file is the overview. The detailed designs:
 | [analysis/04-documentation.md](analysis/04-documentation.md) | L2 page templates (section → source), diagrams, AI work packets, cache, budget, quality rules |
 | [analysis/05-diff-drift.md](analysis/05-diff-drift.md) | L3 keys, matching across instances, change classes, outputs |
 | [analysis/06-operations-and-quality.md](analysis/06-operations-and-quality.md) | load policy, privacy, failure/recovery, storage, testing strategy, performance budgets, detailed delivery plan, risks |
-| [analysis/07-validation-ven03019.md](analysis/07-validation-ven03019.md) | live validation: schema corrections, measured timings and precision, false-positive patterns, new checks, `instance-scan` logic type |
+| [analysis/07-validation-instance.md](analysis/07-validation-instance.md) | live validation: schema corrections, measured timings and precision, false-positive patterns, new checks, `instance-scan` logic type |
 
 Core prerequisites (wrapper v2, read-only mode, session reuse, output contract v2) are in
 [DESIGN-CORE-IMPROVEMENTS.md](DESIGN-CORE-IMPROVEMENTS.md).
@@ -214,7 +214,7 @@ the rules that move them (process pages). GitHub, VS Code and most viewers rende
   GlideAggregate for counts, sampled data-quality checks.
 - No record content: outputs hold counts, sys_ids, names of configuration records; property
   values only from an allow-list; secrets never read.
-- Sizing (ven03019): metadata snapshot ~40 MB/~2 min today; with ACLs/logic/integrations
+- Sizing (the validation instance): metadata snapshot ~40 MB/~2 min today; with ACLs/logic/integrations
   est. +30 MB/+1–2 min; `--with-code` for all scopes est. 100–200 MB → default to custom
   scopes only.
 

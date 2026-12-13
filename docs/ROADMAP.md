@@ -655,7 +655,7 @@ Status of D1–D6: [DECISIONS.md → Original owner decisions](DECISIONS.md#orig
    and `NODE_OPTIONS=--use-system-ca`; detect and report in `doctor` (no new deps).
 7. **Portable tests** — skip POSIX-mode assertions on win32; no shell-specific test globs.
 8. **Recorded fixtures** — sanitized real `sys.scripts.do` / `login.do` responses captured
-   from ven03019 as parser fixtures (guards against UI changes; note Australia already
+   from the validation instance as parser fixtures (guards against UI changes; note Australia already
    ships `sys.scripts.modern`).
 9. **CI** — GitHub Actions matrix `{ubuntu, macos, windows} × {Node 22, 24}`:
    lint, typecheck, tests, then **pack smoke test** (`npm pack` → install tarball into a
@@ -678,7 +678,7 @@ and passes the Windows acceptance checklist (end of this file) up to "Copilot".
    `--allow-protected`; history stores no results for protected instances.
 4. **History** — retention (`AI4SNOW_HISTORY_DAYS`, default 30), `AI4SNOW_HISTORY=off`.
 5. **SECURITY.md** — threat model: the channel is an admin "root shell" above ACLs
-   (GlideRecord ignores ACLs; verified on ven03019), prompt injection via instance data,
+   (GlideRecord ignores ACLs; verified on the validation instance), prompt injection via instance data,
    data leaving to the model provider, MFA/SSO impossibility; recommended setup
    (dedicated account, sub-prod only, auto-approve only read-only commands).
 
@@ -725,7 +725,7 @@ and passes the Windows acceptance checklist (end of this file) up to "Copilot".
    large results.
 2. **Code deployment helpers** — `--file NAME=path` (file contents injected as `FILES.NAME`,
    no escaping), `--update-set <sys_id|name>` (selects it for the run, then restores the
-   user's current application — `GlideUpdateSet.set` switches it, seen on ven03019).
+   user's current application — `GlideUpdateSet.set` switches it, seen on the validation instance).
 3. **Knowledge freshness** — the run wrapper prints the build tag in a marker line (zero
    extra round trip); mismatch with the knowledge → `knowledge.stale` in the output.
    Incremental refresh via `sys_updated_on` since the last build. Add ACL summary

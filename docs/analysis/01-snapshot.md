@@ -43,7 +43,7 @@ Retention: keep the last 5 snapshots per instance (`AI4SNOW_SNAPSHOTS_KEEP`), ne
 
 Columns are the stored TSV columns. *Source* lists the instance table and the query. Fields
 marked *(verify)* were checked on a live instance on 2026-12-12 — results and corrections in
-[07-validation-ven03019.md](07-validation-ven03019.md) §1 (they take precedence over this table) — the
+[07-validation-instance.md](07-validation-instance.md) §1 (they take precedence over this table) — the
 extractor already tolerates missing fields (empty value) and missing tables (`optional`).
 
 ### 3.1 Data model
@@ -225,7 +225,7 @@ ai-4-snow kb code <sys_id|name> -i X               print one code object (from c
 
 ## 10. Acceptance criteria
 
-1. Full snapshot of ven03019 (with ACLs, logic, integrations, platform) completes < 4 min
+1. Full snapshot of the validation instance (with ACLs, logic, integrations, platform) completes < 4 min
    with 1 session, < 2 min with 3 sessions; peak RSS < 300 MB.
 2. Killing the process mid-run and rerunning resumes from the checkpoint.
 3. Two consecutive runs with no instance change → identical dataset files (R9).

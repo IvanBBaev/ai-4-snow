@@ -3635,7 +3635,12 @@ R-xx resolutions.
   2. A PERF corpus of at least 60 reads, 30 of them heavy, gives 0 false blocks.
   3. The end-to-end question on protected with knowledge passes without `--force`.
 - **Tests to add:** the corpus test; rule cases for each wildcard operator and for aggregates.
-- **Open points:** the 1 million threshold has medium confidence until the counts are verified.
+- **Open points:** the 1 million threshold has medium confidence until the counts are verified. Also
+  the bound of a query for PERF (the implementation session's retroactive review of B-612): today
+  any `setLimit(n)` and any `chooseWindow` count as bounded, so `setLimit(500000)` and
+  `chooseWindow(0, 1000000)` pass on protected; the review suggests a literal limit of at most 10
+  000 and `chooseWindow` judged by its width (iteration 3 or the owner). `get(field, value)` is
+  settled by FIX-006 (a condition with a limit of 1 unless the field is `sys_id`).
 
 ### B-273 — PERF findings on protected are approvals that no `--force` or comment removes
 - **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Depends on:** B-227, B-272 ·

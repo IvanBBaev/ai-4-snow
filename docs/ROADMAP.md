@@ -236,7 +236,7 @@ How the table works:
 | B-412 | Long work as keyset batches: a guide template and PERF fix texts | W4 | ANALYZER | 0.9 | 2 | B-233, B-410 | todo | [spec](BACKLOG.md#b-412--long-work-as-keyset-batches-a-guide-template-and-perf-fix-texts) |
 | B-413 | Eval tasks for OD-14: privacy, knowledge, instance footprint | W4 | AGENT | 1.0 | 2 | OD-14, B-408, B-250, B-251, B-257 | todo | [spec](BACKLOG.md#b-413--eval-tasks-for-od-14-privacy-knowledge-instance-footprint) |
 | B-414 | Eval metrics and the OD-14 gate report | W4 | AGENT | 1.0 | 2 | OD-14, B-413 | todo | [spec](BACKLOG.md#b-414--eval-metrics-and-the-od-14-gate-report) |
-| B-501 | MIT licence now: LICENSE, `license` field, contribution terms (B-501a) | W5 | INFRA | 0.9 | 2 | B-103 | todo | [spec](BACKLOG.md#b-501--mit-licence-now-license-license-field-contribution-terms-b-501a) |
+| B-501 | MIT licence now: LICENSE, `license` field, contribution terms (B-501a) | W5 | INFRA | 0.9 | 2 | B-103 | done 3280bc5 | [spec](BACKLOG.md#b-501--mit-licence-now-license-license-field-contribution-terms-b-501a) |
 | B-502 | README: "Is this allowed?", independence statement, product section, comparison | W5 | DOCS | 0.9 | 2 | OD-01, B-210, B-108, B-401, B-410 | todo | [spec](BACKLOG.md#b-502--readme-is-this-allowed-independence-statement-product-section-comparison) |
 | B-503 | Contributor and release docs | W5 | — | 0.9 | — | B-101 | done 02ec355 | [spec](BACKLOG.md#b-503--contributor-and-release-docs) |
 | B-504 | Identifier gate in `npm test`: hashed deny-list outside the repository, plain host patterns | W5 | INFRA | 0.9 | 2 | OD-04, B-256 | todo | [spec](BACKLOG.md#b-504--identifier-gate-in-npm-test-hashed-deny-list-outside-the-repository-plain-host-patterns) |

@@ -3317,6 +3317,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      its amender; a marker that names an entry that does not amend; "may be revised".
   3. An amendment by OD-38 without inline markers passes.
 - **Tests to add:** `test/decisions.test.js`.
+- **Amendments recorded only in `Amends:` lines (the lead, 2026-12-13):** the lint also reports an
+  amendment whose amended entry has no inline marker for it (B-155 lists the known ones); each
+  fails until B-155's `current/` text applies it.
 
 ### B-155 — One file per decision under `docs/decisions/`, a generated index, and `DECISIONS.md` as a generated pointer that keeps every anchor (DECISIONS-SPLIT)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -3360,6 +3363,11 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   4. A stale index or pointer fails `npm test`.
 - **Tests to add:** `test/decisions.test.js`: the split of a fixture log, the index, the pointer,
   the anchors.
+- **Amendments without inline markers (the lead, 2026-12-13):** these amendments appear only in the
+  amending entry's `Amends:` line, with no marker in the amended text: OD-35→OD-22, OD-32 and
+  OD-35→OD-23, OD-31→OD-15, OD-19 and OD-24, OD-28, OD-29 and OD-39→OD-27, OD-21 and OD-36→OD-17's
+  follow-up, OD-37→R-09 and OD-14, OD-51 (`config`)→OD-35. The split writes each one's `current/`
+  text from the amending entry, by hand and checked, and B-154's lint lists them until it does.
 
 ### B-156 — A generated current text of every amended decision under `current/`, and `decisions.mjs context <ID>` as the first read (DECISIONS-CONTEXT)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -3451,6 +3459,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. A commit under another subject that touches STATUS.md fails the check.
   4. Two in-flight items with one `contract-path` are flagged.
 - **Tests to add:** cases in `test/backlog.test.js`.
+- **Seed rows (OD-61 SF-5, SF-2):** `owner-actions.json` starts with OD-12's two Windows checks, dated
+  before B-225's Windows backend; the GitHub plan; a weekly Dependabot review; and the eval cap,
+  labelled an interim ceiling until the owner sets the record's cap after the first B-409a (SF-2).
 
 ### B-158 — A `jobs:` field in the status files: the migration jobs J1…J11 an item delivers, validated and listed for B-440's table (JOBS-FIELD)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -8912,7 +8923,7 @@ R-xx.
   release gate) besides `rung-4` (OD-55); this spec runs `story-0.9` before rung-5 only.
 
 ### B-428 — B-409b: the MCP read baseline and the live canary on a real PDI in the same harness; never the validation instance
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 1.0 · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** OD-06, OD-50, B-114, B-409, B-431, B-440, B-227, B-271 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** yes (a disposable `synthetic` PDI the owner names, the predecessor's own account on it, the spend)
@@ -8958,6 +8969,7 @@ R-xx.
 - **Tests to add:** the refusal cases; the pre-registration check; the credential canary.
 - **Open points:** whether B-428 also measures S1 on the PDI for either approach (OD-60 names
   reads only).
+- **Checked against OD-30…OD-61:** milestone 0.9-preview: the pointer's parity condition (B-528) and the guide's numbers (B-523) need the PDI baseline before the public preview.
 
 ### B-429 — STORY-EVAL: S0 and S1 as scripted tasks on the fake runtime at every merge, graded on the instance's state and the journal
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -9440,6 +9452,12 @@ R-xx.
   3. A stand-in run reports each metric of step 4; the table shows no number from B-409's
      fake-runtime baseline.
 - **Tests to add:** `test/jobs-table.test.js`; the dry run; the metric cases in `test/eval/`.
+- **Checked against OD-30…OD-61:** one status vocabulary, the log's: `ready`, `coming`, `not served`,
+  `declared gap`, and J5's `supervised, on a PDI` (OD-60 I4-U22; OD-48); `eval/jobs.json` also holds
+  `governance`, the eleven rows of B-523's table with their items, each status computed, never
+  stored.
+- **Open points:** J3's rule names B-615, which the delivery plan proposes for 1.x against OD-36:
+  the owner's code-depth conflict decides; until then the rule stands.
 
 ### B-441 — The E-01 regression task: a fresh folder, Copilot CLI under the published recipe's prefix rules, no pre-approval (E01-REGRESSION)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -10188,7 +10206,7 @@ R-xx.
   the B-532 question: the id does not go in the markers (B-532).
 
 ### B-516 — A licence and similarity scan before publication, the GPL predecessor included
-- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 1.0 · **Priority:** 2 · **Depends on:** OD-39 ·
+- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** OD-39 ·
   **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** yes (a checkout of the predecessor's source outside the repository; no instance)
 - **Sources:** OD-39 (C17: 4B); panel GRC (C17: a ScanCode-type scan before publishing, the
@@ -10213,6 +10231,7 @@ R-xx.
 - **Tests to add:** `test/licence-scan.test.js`.
 - **Open points:** whether the scan also covers ServiceNow's documentation (GRC's proposal; not
   in OD-39).
+- **Checked against OD-30…OD-61:** milestone 0.9-preview: the public preview is a publication: the similarity scan comes before it (OD-39 C17), and B-528's pointer depends on it.
 
 ### B-517 — `doctor --report`: an opt-in, redacted report for the preview's feedback
 - **Wave:** W5 · **Lane:** CORE (`doctor` is CORE's; drafted here for the preview) ·
@@ -10468,9 +10487,16 @@ R-xx.
        parked for Gate B) is done;
      - until a lane's rows are done, the page says for it that today's consent (a command line the
        harness shows) is weaker than an MCP server's plan tokens;
-     - the governance table is the plan's criterion. It lists those outcomes per lane plus
-       content-bound approval (B-931) and per-table scope (B-908), with each status generated
-       from the items.
+     - the governance table is the plan's criterion, eleven rows, each per lane (outside a story;
+       in a supervised story) with its status generated from the items (B-440's `governance`):
+       approval bound to the exact change (B-931; B-914); the approver is a person (B-966);
+       scope (B-019; B-908); the read-only switch (B-227, B-269); the production guard (B-268,
+       B-969); a tamper-evident record (B-907, B-918); undo (the platform's rollback; B-955's
+       back-out section); stop (B-033; B-920); evidence for a reviewer (B-955; B-956 at Gate B);
+       enterprise sign-in (none; J11's declared gap); a least-privilege identity (none).
+     - coexistence (OD-48): two write paths at once are covered by the frame's attestation and the
+       instance's reconciliation in B-918's CHECK; REST writes outside the frame's application are
+       not seen, so the page says to remove the other server's write access first.
   3. "Who should stay on MCP": SSO, MFA or OAuth only; minimal rights only; production ITSM;
      chat-only clients without a shell.
   4. The offboarding checklist:
@@ -10490,6 +10516,8 @@ R-xx.
   2. The doc-claims test passes over the page.
 - **Tests to add:** `test/migrate-doc.test.js`; the register rows.
 - **Checked against OD-51…OD-60:** costs and MCP comparisons come only from B-428's (B-428) PDI baseline with N, the interval, the model and harness versions and the date; until it exists the page says 'not measured yet'; the first task is interactive with one approval, never 'headless' (OD-60 (I4-Q35), OD-57 (I4-U18)).
+- **Checked against OD-30…OD-61:** the governance rows and the coexistence section follow the migration plan's
+  Part B and A9 (OD-48, OD-60); J5 for company instances means no recommendation before 1.1.
 
 ### B-524 — The identifier gate as a pre-push hook: the pushed tree, commits and ref names
 - **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
@@ -10835,8 +10863,8 @@ R-xx.
 - **Checked against OD-51…OD-60:** open point 1 answered: the developer drives Gate B with this guide, the owner sheet and the record's template; the integration session owns the Gate B list; the project's owner approves the first company instance; the guide is built on the way to 1.0, Gate B is 1.1 (OD-59 (I4-Q32)).
 
 ### B-528 — The predecessor points to ai-4-snow for development work, and moves to security-only fixes (PREDECESSOR-POINTER)
-- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 1.x · **Priority:** 2 ·
-  **Depends on:** OD-48, B-507, B-409, B-525, B-516 · **Effort:** S · **Review:** standard ·
+- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** OD-48, B-511, B-428, B-525, B-516 · **Effort:** S · **Review:** standard ·
   **Stability:** stable ·
   **Needs owner / live instance:** yes (the owner edits his two packages outside this repository and may change the support date)
 - **Sources:** OD-48 (Q12, an owner question the panel decided: a pointer only once ai-4-snow
@@ -10866,6 +10894,11 @@ R-xx.
 - **Tests to add:** none (owner actions).
 - **Open points:** whether "in our harness" means the fake runtime (B-409) alone or also the PDI
   (B-428).
+- **Checked against OD-30…OD-61:** milestone 0.9-preview, conditional: the pointer is published only when
+  its three conditions hold, each with its evidence: a public install (the public preview's
+  release record, B-511), read parity or better on the PDI (B-428, B-409b; OD-60 makes the PDI the
+  only baseline and B-409a never counts, which answers the open point), and at least three clean
+  supervised stories on B-525's run sheet; rung-5 at the earliest (the migration plan, A2, A9).
 
 ---
 

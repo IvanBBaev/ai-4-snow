@@ -8235,6 +8235,64 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   parsed script's `--force` behaves as before.
 - **Tests to add:** the policy cases and a CLI case on the fake runtime.
 
+### FIX-010 — A table-existence check no longer turns off the field checks of that table
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `718692b` ([RETRO-718692b](review-records/RETRO-718692b.md),
+  finding 1); OD-34 (C10: every literal name in filters and write targets is checked)
+- **Files:** `src/analyzer/rules/kb.ts` (`checkable`, `guardedTables`, `guardedFields`,
+  `FIELD_PATH`), `test/analyzer/kb-mini/`, the CLI tests, README, SKILL change note
+- **Context to read:** RETRO-718692b; B-235; FIX-008 (names with capitals or spaces).
+- **What to do:**
+  1. `gs.tableExists()`, `isValid()` and the like silence only KB-UNKNOWN-TABLE for that table;
+     the fields of a known table stay checked, refused with `--write` and asserted before line 1.
+  2. `isValidField(name)` guards that name only on the receiver's tables (`table.field`), never
+     on every table.
+  3. Field names are looked up in lower case, so `Active` is reported against `active`.
+  4. README's "an unknown table or field refuses the script" and SKILL's guard sentence say what
+     is built.
+- **Acceptance criteria:** `if (!gs.tableExists('x_acme_wo_order')) return; … addQuery('actve',
+  false); deleteMultiple()` with `--write` is refused and sends nothing, and so are the variants
+  with `gr.isValid()`, a later `isValid()` on another record and `isValidField('actve')` on another
+  table; a guarded field on the same table is still accepted.
+- **Tests to add:** positive fixtures per variant; the CLI case.
+
+### FIX-011 — Findings that quote the instance are marked untrusted and pass the tripwire
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `718692b` ([RETRO-718692b](review-records/RETRO-718692b.md),
+  finding 3); B-214 (every field with instance text is listed in `untrusted` and scanned)
+- **Files:** `src/cli.ts` (`check`, `run`, the blocked envelope, `RUN_UNTRUSTED`), `src/output.ts`,
+  `src/untrusted.ts`, `schemas/{check,run,error}.v1.json`, the CLI tests
+- **Context to read:** RETRO-718692b; B-214; FIX-004 (the capped result).
+- **What to do:** when knowledge-backed rules ran, `analysis` joins `untrusted` in `check`, `run`
+  and the blocked envelope, and `looksLikeInstructions` scans its findings (choice labels and
+  values, the build tag).
+- **Acceptance criteria:** a choice label planted with an instruction makes `check` and `run` list
+  `analysis` in `untrusted` and print the instruction-like warning; the schemas validate.
+- **Tests to add:** the planted-label case for `check`, `run` and a blocked `run`.
+
+### FIX-012 — Did-you-mean offers the case-only match first; findings describe negated conditions truly
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the retroactive review of `718692b` ([RETRO-718692b](review-records/RETRO-718692b.md),
+  findings 4 and 5): an agent that follows SKILL's "use `suggestions`" points a write at another
+  table or other records
+- **Files:** `src/analyzer/suggest.ts`, `src/analyzer/rules/kb.ts` (choice suggestions,
+  KB-REFERENCE-LITERAL), the `kb-mini` fixtures
+- **Context to read:** RETRO-718692b.
+- **What to do:**
+  1. A name that differs only by letter case is suggested first (score 0); only an exact match is
+     skipped.
+  2. Choice values get suggestions from label matches only, never edit-distance guesses for
+     values shorter than 3 characters.
+  3. KB-REFERENCE-LITERAL words its consequence by operator: for `!=` and `NOT IN` the condition
+     excludes nothing (it matches every row with a value), not "matches no record".
+- **Acceptance criteria:** `new GlideRecord('Incident')` suggests `incident` first; an unknown
+  short state code gets no `1, 2, 3` guesses; `addQuery('assigned_to', '!=', 'admin')` says it
+  excludes nothing.
+- **Tests to add:** suggestion and message cases.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

@@ -434,6 +434,9 @@ How the table works:
 | FIX-007 | CORR-UNDEFINED-VAR: a class named like its variable is not a typo | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-007--corr-undefined-var-a-class-named-like-its-variable-is-not-a-typo) |
 | FIX-008 | A field written as its label is a certain miss: refused on a write, flagged on a read | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-008--a-field-written-as-its-label-is-a-certain-miss-refused-on-a-write-flagged-on-a-read) |
 | FIX-009 | `--force` on a script the analyzer cannot parse runs only with `--write` | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-009----force-on-a-script-the-analyzer-cannot-parse-runs-only-with---write) |
+| FIX-010 | A table-existence check no longer turns off the field checks of that table | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-010--a-table-existence-check-no-longer-turns-off-the-field-checks-of-that-table) |
+| FIX-011 | Findings that quote the instance are marked untrusted and pass the tripwire | FIX | CORE | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-011--findings-that-quote-the-instance-are-marked-untrusted-and-pass-the-tripwire) |
+| FIX-012 | Did-you-mean offers the case-only match first; findings describe negated conditions truly | FIX | ANALYZER | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-012--did-you-mean-offers-the-case-only-match-first-findings-describe-negated-conditions-truly) |
 <!-- backlog:table:end -->
 
 ---

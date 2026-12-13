@@ -209,6 +209,18 @@ test("a chain of thousands of variables is judged, not a stack overflow, and a w
   assert.deepEqual([verdict.decision, actionOf(verdict, "ANALYZER-INTERNAL"), actionOf(verdict, "WRITE-BULK")], ["block", undefined, "block"]);
 });
 
+test("an alias chain too long to follow still blocks a change of the print path", () => {
+  const chain = Array.from({ length: 3000 }, (_, i) => `var a${i + 1} = a${i};`).join("\n");
+  const verdict = judge(`var a0 = JSON;\n${chain}\nObject.defineProperty(a3000, 'stringify', { value: function () { return ''; } });\nreturn 1;`);
+  assert.deepEqual([verdict.decision, actionOf(verdict, "ANALYZER-INTERNAL"), actionOf(verdict, "META-WRAPPER-INTERNAL")], ["block", undefined, "block"]);
+});
+
+test("an alias chain from the define function still blocks a change of the print path", () => {
+  const chain = Array.from({ length: 3000 }, (_, i) => `var o${i + 1} = o${i};`).join("\n");
+  const verdict = judge(`var o0 = Object;\n${chain}\no3000.defineProperty(JSON, 'stringify', { value: function () { return ''; } });\nreturn 1;`);
+  assert.deepEqual([verdict.decision, actionOf(verdict, "ANALYZER-INTERNAL"), actionOf(verdict, "META-WRAPPER-INTERNAL")], ["block", undefined, "block"]);
+});
+
 test("a block is never hidden by an earlier finding of its rule on the same line", () => {
   const loops = judge("var n = 0; for (var i = 0; i < 200000; i++) { n++; } while (true) { n++; } return n;");
   assert.deepEqual(found(loops, "PERF-LONG-LOOP"), ["PERF-LONG-LOOP@1:block", "PERF-LONG-LOOP@1:warn"]);

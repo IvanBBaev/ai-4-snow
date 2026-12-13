@@ -285,6 +285,23 @@ const isElement = (values: readonly AbstractValue[]): boolean => values.length >
 /** How many object or array literals and variables CORR-PUSH-ELEMENT follows into one stored value. */
 const MAX_VALUE_DEPTH = 32;
 
+/** The aliases `ownersOf` follows before it answers every owner of a print-path member or of a define function. */
+const MAX_OWNER_CHAIN = 256;
+const PRINT_PATH_OWNERS: string[] = [
+  "this",
+  "JSON",
+  "gs",
+  "Object",
+  "Reflect",
+  "Function.prototype",
+  "Object.prototype",
+  "Array.prototype",
+  "String.prototype",
+  "Number.prototype",
+  "Boolean.prototype",
+  "Date.prototype",
+];
+
 /**
  * `gr.getValue('<field>')` for an element read from a record (`gr.state`, `gr.getElement('state')`,
  * `gr.caller_id.manager`), built from the element's field path; undefined when the record or the
@@ -437,6 +454,8 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
    * declaring it is still the global.
    */
   const ownersOf = (node: AnyNode, ctx: WalkContext, seen: Set<Binding> = new Set()): string[] => {
+    // A chain of aliases too long to follow may end at any print-path owner: it fails closed (FIX-026).
+    if (seen.size >= MAX_OWNER_CHAIN) return PRINT_PATH_OWNERS;
     switch (node.type) {
       case "ThisExpression":
         return ["this"];

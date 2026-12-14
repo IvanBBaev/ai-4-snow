@@ -447,7 +447,9 @@ for (const [command, name, args, expected] of MATRIX) {
     }
     if (expected.waived) {
       assert.equal(json.target.ticketWaiver, WAIVER);
-      for (const script of posted(instance))
+      // B-276: a discover carries the reason and ticket once, on its first posted script.
+      const scripts = posted(instance);
+      for (const script of command === "discover" ? scripts.slice(0, 1) : scripts)
         assert.match(script, /\n\/\/ ai-4-snow \S+ (?:run|discover|probe) \S+.* reason: the user confirmed in chat ticket: waived\n/);
     }
   });

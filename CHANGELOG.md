@@ -284,6 +284,18 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (`ran: "no"`); after a completed page no cancel is sent and the run keeps its outcome. After an
   interrupt the sign-out is abandoned after 2 s instead of 5 s, also when the interrupt comes while
   it runs (B-033).
+- `--timeout` accepts 1–290 s (was 1–3600; the default stays 110), since a load balancer cuts a
+  request at 5 minutes; any other value exits 64 before any request. A cancel request
+  (`cancel_my_transaction.do`, once, never retried) now follows every unknown outcome of a script
+  POST whose page did not come back complete, not only a timeout: a transport error and an answer
+  that is not a script page (an HTTP 500, 502, 503 or 504 page, the transport's 502, a page cut
+  short) too; `run` exits 4 with `cancel: "requested"` or `"failed"`, and nothing says that the
+  transaction was cancelled. Never before the POST and never after a completed page. Each script
+  `discover` posts has 120 s: a page past it is cancelled and the discover stops at its checkpoint
+  (`resumable: true`), never retrying on its own. An interrupt during another outcome's cancel
+  leaves it 3 s, so the output still comes within the 6 s grace. In write mode, an exit 4's `next`
+  still says to check the effects with a read-only script, never to re-run, and names
+  `history resolve <runId>` only as not available yet, until B-921 builds it (B-233).
 
 ### Fixed
 

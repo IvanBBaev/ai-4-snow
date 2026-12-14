@@ -98,7 +98,11 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   instance: string;
   /** "no": proven not to have run; "yes": it ran; "unknown": sent, no result came back. */
   ran: Ran;
-  /** After a POST timeout, or an interrupt while the POST was out (B-033): whether the cancel request reached the instance (never "confirmed"). */
+  /**
+   * After every unknown outcome of the POST whose page did not come back complete (a timeout, a transport error, an
+   * answer that is not a script page, B-233; an interrupt, B-033): whether the cancel request reached the instance
+   * (never "confirmed").
+   */
   cancel?: "requested" | "failed";
   /** True when the script returned a value (`result` is then present, possibly null). */
   returned: boolean;

@@ -750,6 +750,47 @@ test("an abort during a discover page: its cancel, then the logout, and no other
   }
 });
 
+// B-233 (OD-23 Q6): each script a discover posts has 120 s. A page past it is cancelled, once; the discover stops at
+// its checkpoint, resumable, and never retries on its own; --resume continues from that page.
+test(
+  "a hanging discover page is cancelled at 120 s, once, and the discover stops at its checkpoint; --resume continues from it (B-233)",
+  { timeout: 10_000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    let reached;
+    const hanging = new Promise((resolve) => (reached = resolve));
+    const hang = (file, start, value) =>
+      file === "fields" && start === 75
+        ? (call) => new Promise((_resolve, reject) => (call.signal.addEventListener("abort", () => reject(new Error("aborted"))), reached()))
+        : scriptResult(value);
+    const instance = fakeInstance(extracted, hang, { "GET cancel_my_transaction.do": { body: "" } });
+    const running = discover(PROFILE, { fetchImpl: instance.fetchImpl, datasets: small(25) });
+    await hanging;
+    await settle();
+    t.mock.timers.tick(119_999);
+    await settle();
+    assert.equal(instance.log().at(-1), "POST sys.scripts.do", "the page still has its 120 s");
+    t.mock.timers.tick(1);
+    for (let turn = 0; turn < 100 && !instance.log().includes("GET logout.do"); turn++) await settle();
+    assert.deepEqual(instance.log().slice(-3), ["POST sys.scripts.do", "GET cancel_my_transaction.do", "GET logout.do"]);
+    const result = await running;
+    t.mock.timers.reset();
+    assert.deepEqual([result.ok, result.failure, result.resumable, result.hint], [false, "timeout", true, "ai-4-snow discover -i dev --resume"]);
+    assert.match(result.message, /^No answer within 120s during post; /);
+    assert.equal(instance.log().filter((key) => key === "GET cancel_my_transaction.do").length, 1, "one cancel");
+    assert.equal(pagesPosted(instance).at(-1), "fields 75", "no page after it, and no retry");
+    assert.equal(readMeta("dev"), undefined, "nothing was published");
+
+    const again = fakeInstance(extracted);
+    const resumed = await discover(PROFILE, { fetchImpl: again.fetchImpl, datasets: small(25), resume: true });
+    assert.equal(resumed.ok, true, resumed.message);
+    assert.deepEqual(resumed.resumedAt, { dataset: "fields", page: 4 });
+    assert.equal(pagesPosted(again)[0], "fields 75", "the page past its deadline is asked for first");
+    assert.equal(resumed.meta.counts.fields, extracted.datasets.fields.length);
+  },
+);
+
 test("a page appended after the last checkpoint is dropped on resume", async () => {
   const failing = (file, start, value) => (file === "fields" && start === 50 ? scriptResult("not a page") : scriptResult(value));
   await discover(PROFILE, { fetchImpl: fakeInstance(extracted, failing).fetchImpl, datasets: small(25) });

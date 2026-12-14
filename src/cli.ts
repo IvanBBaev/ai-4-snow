@@ -42,7 +42,7 @@ import {
   runBuildMeta,
 } from "./flags/build.js";
 import { maxStdout, writeRunFile } from "./flags/out.js";
-import { sendProbe, sendRun, timeoutSeconds } from "./flags/timeout.js";
+import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
   BlockedError,
@@ -275,7 +275,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   rollback: ["--rollback", "Record data changes for rollback"],
   raw: ["--raw", "Post the script as written (no return-value wrapper)"],
   file: ["--file <name>=<path>", "Pass a local text file to the script as A4S.params.<name> (repeatable; 1 MB in total)"],
-  timeout: ["--timeout <seconds>", "Give up waiting after this long (default 110, 1-3600)"],
+  timeout: ["--timeout <seconds>", TIMEOUT_HELP],
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history"],
@@ -428,7 +428,7 @@ Run options:
   --scope <sys_id>        Application scope sys_id (default: global)
   --rollback              Record data changes for rollback
   --raw                   Post the script as written (no return-value wrapper)
-  --timeout <seconds>     Give up waiting after this long (default 110, 1-3600)
+  --timeout <seconds>     ${TIMEOUT_HELP}
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --retry-auth            Sign in even within 15 minutes of a failed sign-in
   --no-history            Do not append the run to the local history
@@ -1000,15 +1000,21 @@ function writeFailureNext(rollbackContext: string | undefined, recorded: boolean
 }
 
 /**
- * B-232: what to do after a run in write mode ended with an unknown outcome (exit 4: no answer,
- * or a completed page without the wrapper's markers). It may have run, partly or wholly, so it is
- * never re-run as it is either; `writesMayHaveCommitted` stays exit 1's (B-255).
+ * B-232, B-233: what to do after a run in write mode ended with an unknown outcome (exit 4: no answer,
+ * an answer that is not a script page, or a completed page without the wrapper's markers). It may have
+ * run, partly or wholly, so it is never re-run as it is: its effects are checked with a read. `history
+ * resolve <runId>` is named only as not available yet, never as a line to run: until B-921 builds it,
+ * it refuses not-built with `ran: "no"`, which reads as "make the change with run". B-921 switches the
+ * note to its runnable line. `writesMayHaveCommitted` stays exit 1's (B-255).
  */
 function writeUnknownNext(rollbackContext: string | undefined, recorded: boolean): string {
   const check = rollbackContext
     ? `Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${rollbackContext})`
     : `Check their effects with a read-only script (${recorded ? "no rollback context came back for this run" : "no rollback context was recorded"})`;
-  return `Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. ${check}; then run it only on the remaining rows.`;
+  return (
+    `Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. ${check}; then run it only on the remaining rows. ` +
+    "history resolve <runId> will settle such an outcome once B-921 builds it; it is not available yet."
+  );
 }
 
 /**

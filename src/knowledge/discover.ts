@@ -7,7 +7,8 @@
 // dataset specs are the same. A resume across a changed instance_name or instance_id on the same
 // host (a clone or reset) stops: the staged rows are deleted, nothing is published, and the
 // identity read is recorded as after a run when the current build is of that host (live.json,
-// STALE.md; FIX-021).
+// STALE.md; FIX-021). Each script it posts has 120 s: a page past it is cancelled and the
+// discover stops at its checkpoint, never retrying on its own (B-233).
 // With `incremental`, only the rows changed since the current build are read and merged into
 // it (incremental.ts); anything that a timestamp cannot show makes it a full discover. Every
 // new build starts its page cache from the previous build's pages (carryPages, KNW-13).
@@ -84,6 +85,8 @@ export type DiscoverResult =
     } & FailureDetail);
 
 const DISCOVER_TIMEOUT_MS = 30 * 60_000;
+/** Each script a discover posts, its pages included, has its own deadline (B-233, OD-23 Q6): the session aborts past it, with one cancel. */
+const DISCOVER_PAGE_TIMEOUT_MS = 120_000;
 /** The instance lock's TTL: the session's deadline plus the grace (B-022), renewed before each page and before the publish. */
 export const DISCOVER_LOCK_TTL_MS = DISCOVER_TIMEOUT_MS + LOCK_GRACE_MS;
 
@@ -184,6 +187,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const host = new URL(profile.baseUrl).host;
   const session = {
     timeoutMs: DISCOVER_TIMEOUT_MS,
+    postTimeoutMs: DISCOVER_PAGE_TIMEOUT_MS,
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(signal ? { signal } : {}),
     ...(home ? { home } : {}),

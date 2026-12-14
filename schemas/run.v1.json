@@ -102,7 +102,7 @@
         "requested",
         "failed"
       ],
-      "description": "After a POST timeout, or an interrupt while the POST was out (B-033): whether the request to cancel the running transaction reached the instance. Never confirmed."
+      "description": "After every unknown outcome of the POST whose page did not come back complete: a timeout, a transport error or an answer that is not a script page (B-233), an interrupt or a stop while the POST was out (B-033). Whether the request to cancel the running transaction reached the instance; never after a completed page, never confirmed."
     },
     "returned": {
       "type": "boolean",

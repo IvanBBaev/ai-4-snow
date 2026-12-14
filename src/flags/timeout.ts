@@ -1,7 +1,8 @@
 // How long a run waits, and the way its POST goes (B-919's flag file for B-233, then B-023,
-// Variant B): the --timeout bounds and their check, moved here from src/cli.ts unchanged, and
-// sendRun and sendProbe, the only ways the CLI's run and probe reach the runner. B-233 fills
-// cancelUnknown and B-023 inFlight; until then each refuses.
+// Variant B): the --timeout bounds, their check and their help text, and sendRun and sendProbe,
+// the only ways the CLI's run and probe reach the runner. The cancel after an unknown outcome is
+// the runner's (B-233): it must go within the session, before the sign-out. B-023 fills inFlight;
+// until then it refuses.
 
 import type { InstanceProfile } from "../config.js";
 import { UsageError } from "../errors.js";
@@ -18,9 +19,12 @@ import {
 } from "../runner.js";
 import { notBuiltFlag } from "./not-built.js";
 
-/** `--timeout` bounds (R-13); the HTTP client gives up at 300 s whatever we ask (B-105 lifts this). */
+/** `--timeout` bounds (OD-23 Q6): a load balancer cuts a request at 5 minutes, so a run waits 290 s at most. */
 const MIN_TIMEOUT_SEC = 1;
-const MAX_TIMEOUT_SEC = 3600;
+const MAX_TIMEOUT_SEC = 290;
+
+/** `--timeout`'s help line, for `--help` and `run --help` (B-233). */
+export const TIMEOUT_HELP = `Give up waiting after this long (default ${DEFAULT_TIMEOUT_MS / 1000}, ${MIN_TIMEOUT_SEC}-${MAX_TIMEOUT_SEC})`;
 
 /** `run --timeout <seconds>` (default 110): outside the bounds a usage error, before the script is read or anything sent. */
 export function timeoutSeconds(values: { timeout?: string }): number {
@@ -56,19 +60,6 @@ export function sendRun(profile: InstanceProfile, script: string, options: RunOp
  */
 export function sendProbe(profile: InstanceProfile, options: SessionOptions & ProbeScript, _post: PostContext): Promise<ProbeResult & { exec?: ExecResult }> {
   return probe(profile, options);
-}
-
-/**
- * B-233 fills this: after an outcome with `ran: "unknown"` past the POST that is not an
- * interrupt (a timeout, a transport error, an answer that is not a script page), one cancel
- * request (`cancel_my_transaction.do`, never retried), and the result's `cancel` says whether it
- * was `requested` or `failed`; never after a completed page. The cancel must go in the session
- * that holds the transaction, before its logout (runner.ts's withExecutor, as the timeout's cancel
- * does), which this hook, called after sendRun returns, cannot do: B-233 decides whether to fill it
- * or remove it. Not called before B-233: until then it refuses `not-built`.
- */
-export function cancelUnknown(_profile: InstanceProfile, _result: RunResult, _options: SessionOptions): Promise<RunResult> {
-  return notBuiltFlag("B-233");
 }
 
 /**

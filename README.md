@@ -359,7 +359,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021) |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
-| `--timeout <seconds>` | Default 110; accepted range 1–3600 |
+| `--timeout <seconds>` | Default 110; accepted range 1–290, since a load balancer cuts a request at 5 minutes (any other value exits 64 before any request); see [Timeouts and interrupts](#timeouts-and-interrupts) |
 | `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file; refused on a protected instance |
@@ -379,7 +379,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `ran: "no"` |
 | 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
-| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write before checking its effects; in write mode `next` says so |
+| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
@@ -566,21 +566,37 @@ proxy's. A corporate TLS-inspection CA is trusted with
 
 ## Timeouts and interrupts
 
-Every session ends with a sign-out, also after a timeout or an interrupt; a sign-out that hangs is
-abandoned after 10 s, or 2 s after an interrupt. When `--timeout` expires while the script's POST
-is out, ai-4-snow asks the instance to cancel the running transaction (`cancel_my_transaction.do`)
-and reports `cancel: "requested"` or `"failed"`; the cancel is never confirmed, so the script may
-still be running. Nothing is retried. The first Ctrl+C (SIGINT), SIGTERM or SIGHUP stops the
-session (B-033). While a script's POST is out, ai-4-snow sends that cancel once (abandoned after
-3 s), then signs out (abandoned after 2 s), and sends nothing else; `run` then exits 4 with
-`failure: "interrupted"`, `ran: "unknown"` and `cancel`, also in its history's `finished` line
-(`probe --capabilities` and `discover` send the cancel without reporting it). Before the POST, or
-between two scripts of one session, it only signs out (`ran: "no"`, exit 2). Once the script's
-page has come back, no cancel is sent and the run keeps its outcome. Whether the cancel endpoint
-stops the script is not verified on a live instance yet (PDI-9). A second Ctrl+C ends the process
-at once, without a cancel or a sign-out, and so does the end of a 6 s grace after the first. On
-Windows, Ctrl+C in a console works the same way; closing the window or `taskkill /F` ends the
-process without a sign-out.
+`--timeout` is how long a run waits, from its sign-in to its script's answer: 1–290 s, default
+110, since a load balancer cuts a request at 5 minutes and a longer run would never return its
+result while the script keeps running; any other value exits 64 before any request. Each script
+`discover` posts has 120 s of its own. Every session ends with a sign-out, also after a timeout or
+an interrupt; a sign-out that hangs is abandoned after 10 s, or 2 s after an interrupt.
+
+Whenever a script's POST ends without its complete page, its outcome is unknown, and ai-4-snow
+asks the instance once to cancel the running transaction (`cancel_my_transaction.do`, B-233):
+after `--timeout` or a `discover` page's 120 s, after a connection error or the transport's own
+timeout, and after an answer that is not a script page (an HTTP 500, 502, 503 or 504 page, the
+transport's 502 for a status it cannot pass on, a page cut short), but for the CSRF rejection and
+the login page, which prove that it did not run (exit 2). `run` then exits 4 with
+`ran: "unknown"` and `cancel: "requested"` or `"failed"` (an error, HTTP 400 or more, or no answer
+within 15 s), also in its history's `finished` line. A `discover` whose page passes its 120 s or
+loses its connection stops at its checkpoint (`resumable: true`) and never retries on its own;
+`probe --capabilities` and `discover` send the cancel without reporting it. The cancel is sent
+once and never confirmed, so the script may still be running, and nothing says that the
+transaction was cancelled; nothing is retried. Before the POST, and once the script's page has
+come back complete (one without the wrapper's markers included), no cancel is sent and the run
+keeps its outcome.
+
+The first Ctrl+C (SIGINT), SIGTERM or SIGHUP stops the session (B-033). While a script's POST is
+out, ai-4-snow sends that cancel once (abandoned after 3 s), then signs out (abandoned after
+2 s), and sends nothing else; `run` then exits 4 with `failure: "interrupted"`, `ran: "unknown"`
+and `cancel`. An interrupt while another outcome's cancel runs leaves that cancel 3 s, so it and
+the sign-out end within the grace below. Before the POST, or between two scripts of one session,
+it only signs out (`ran: "no"`, exit 2). Whether the cancel endpoint stops the script is not
+verified on a live instance yet (PDI-9). A second Ctrl+C ends the process at once, without a
+cancel or a sign-out; the 6 s grace after the first skips them only when the outcome is not
+printed by then. On Windows, Ctrl+C in a console works the same way; closing the window or
+`taskkill /F` ends the process without a sign-out, as do SIGKILL and a crash (exit 70).
 
 ## Large results and compile errors
 
@@ -900,7 +916,8 @@ Discovery pages each table with a keyset on `sys_id` (`ORDERBYsys_id^sys_id>last
 rows a page), so records added or removed during the scan never repeat or shift a page. Each
 page is written to `<data>/knowledge/<instance>/staging/` as soon as it arrives, with a
 checkpoint after it, so memory stays bounded by one page (under 150 MB for 300k rows). When a
-discover fails or is interrupted (network, Ctrl+C, a bad page), the output says
+discover fails or is interrupted (network, Ctrl+C, a bad page, a page past its 120 s, which is
+cancelled once and never retried on its own), the output says
 `resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it
 stopped. It resumes only for the same host, instance build tag, discovery version and
 masking version, and only when the checkpoint's `instance_name` and `instance_id` match the

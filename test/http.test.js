@@ -85,6 +85,33 @@ test("a whole run works over the transport: cookies, form, POST, logout", async 
   assert.match(seen[1], /JSESSIONID=abc/);
 });
 
+// B-233: a status outside 200-599 reaches the runner as the transport's synthetic 502. After the POST that is an
+// answer that is not a script page: an unknown outcome, one cancel request, then the logout.
+test("a POST answered with a status the transport cannot pass on is its synthetic 502: unknown, one cancel, then the logout (B-233)", async () => {
+  const { key, cert } = tlsMaterial();
+  const seen = [];
+  const port = await listen(
+    https.createServer({ key, cert }, (req, res) => {
+      req.resume();
+      req.on("end", () => {
+        seen.push(`${req.method} ${req.url}`);
+        if (req.url === "/login.do") {
+          res.writeHead(LOGIN_OK.status, LOGIN_OK.headers);
+          return res.end();
+        }
+        if (req.url === "/sys.scripts.do" && req.method === "GET") return res.end(FORM);
+        if (req.url === "/sys.scripts.do") res.writeHead(600);
+        res.end("");
+      });
+    }),
+  );
+  const profile = { name: "dev", baseUrl: `https://127.0.0.1:${port}`, user: "admin", password: "pw", protected: false, file: "" };
+  const result = await runScript(profile, "return 1;", { fetchImpl: createTransport({ env: {}, ca: cert }) });
+  assert.deepEqual([result.ok, result.failure, result.ran, result.cancel], [false, "unknown", "unknown", "requested"]);
+  assert.match(result.message, /^sys\.scripts\.do answered HTTP 502 without a script result; /);
+  assert.deepEqual(seen, ["POST /login.do", "GET /sys.scripts.do", "POST /sys.scripts.do", "GET /cancel_my_transaction.do", "GET /logout.do"]);
+});
+
 test("an untrusted certificate is a transport failure with the cause code", async () => {
   const { key, cert } = tlsMaterial();
   const port = await listen(https.createServer({ key, cert }, (_req, res) => res.end("x")));

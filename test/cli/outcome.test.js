@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRuntime, hashId, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
-import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { readHistory } from "../../build/history.js";
+import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, platformLine, scriptError, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -43,16 +44,22 @@ test("a lost POST answer exits 4 with failure unknown; a failed login exits 2 wi
   assert.deepEqual([login.json.failure, login.json.ran], ["auth", "no"]);
 });
 
-test("--timeout accepts 1-3600 seconds and defaults to 110", async () => {
-  for (const bad of ["3000000", "3601", "0", "0.5", "-1", "abc"]) {
-    const { exit, json, instance } = await run({}, ["--timeout", bad]);
-    assert.equal(exit, 64, bad);
-    assert.equal(json.failure, "usage");
-    assert.deepEqual(instance.calls, []);
+// B-233 (OD-23 Q6): a load balancer cuts a request at 5 minutes, so a run waits 290 s at most.
+test("--timeout accepts 1-290 seconds and defaults to 110; 291, 0 and 3600 exit 64 with zero requests (B-233)", async () => {
+  for (const bad of ["291", "3600", "3601", "3000000", "0", "0.5", "-1", "abc"]) {
+    for (const mode of [[], ["--dry-run"]]) {
+      const { exit, json, instance } = await run({}, ["--timeout", bad, ...mode]);
+      assert.deepEqual([exit, json.failure], [64, "usage"], bad);
+      // "-1" reads as an option, which the argument parser refuses first.
+      if (!bad.startsWith("-")) assert.equal(json.message, "--timeout must be between 1 and 290 seconds", bad);
+      assert.deepEqual(instance.calls, [], `${bad}: zero requests`);
+    }
   }
-  assert.equal((await run(scriptsBackground(scriptResult(1)), ["--timeout", "3600"])).exit, 0);
-  const help = await runCli(["--help"]);
-  assert.match(help.stdout, /default 110, 1-3600/);
+  for (const good of ["290", "1"]) assert.equal((await run(scriptsBackground(scriptResult(1)), ["--timeout", good])).exit, 0, good);
+  for (const argv of [["--help"], ["run", "--help"]]) {
+    const help = await runCli(argv);
+    assert.match(help.stdout, /--timeout <seconds> +Give up waiting after this long \(default 110, 1-290\)\n/, argv.join(" "));
+  }
 });
 
 test("a TLS failure exits 2 with a schema-valid cause; a plain network error has none", async () => {
@@ -227,6 +234,14 @@ const CANCELLED = "Transaction cancelled: maximum execution time exceeded";
 const CANCEL_ANSWER = { "GET cancel_my_transaction.do": { body: "" } };
 const WRITE = ["--write", "--reason", "fix the rows"];
 
+/**
+ * B-233: a write-mode exit 4's next: do not re-run, check the effects with a read; history resolve is named only as not
+ * available yet, with no line to run, since B-921's stub answers not-built with ran "no".
+ */
+const unknownNext = (check) =>
+  `Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. ${check}; then run it only on the remaining rows. ` +
+  "history resolve <runId> will settle such an outcome once B-921 builds it; it is not available yet.";
+
 test("a completed page without the wrapper's markers exits 4 and sends no cancel; --raw is unchanged (B-232)", async () => {
   const page = (header = "") =>
     scriptsBackground(
@@ -245,11 +260,7 @@ test("a completed page without the wrapper's markers exits 4 and sends no cancel
   const write = await run(page(`<a href="sys_rollback_context.do?sys_id=${CONTEXT}">Rollback</a>`), WRITE);
   assert.deepEqual([write.exit, write.json.failure, write.json.ran, write.json.writesMayHaveCommitted], [4, "unknown", "unknown", undefined]);
   assert.equal(write.json.rollbackContext, CONTEXT);
-  assert.equal(
-    write.json.next,
-    "Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. Check their effects with a read-only script, " +
-      `or ask the user to roll the run back (rollbackContext ${CONTEXT}); then run it only on the remaining rows.`,
-  );
+  assert.equal(write.json.next, unknownNext(`Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${CONTEXT})`));
   assert.ok(!write.instance.log().includes("GET cancel_my_transaction.do"), "no cancel");
   // --raw posts no wrapper, so a page without markers stays what it was.
   const rawPage = scriptsBackground({ body: `Script completed in scope global: script<PRE>*** Script: row 1<BR/>${CANCELLED}<BR/></PRE>` });
@@ -267,13 +278,9 @@ test("every exit 4 in write mode says not to re-run; writesMayHaveCommitted stay
   };
   const timedOut = await run(scriptsBackground(timeout, CANCEL_ANSWER), WRITE);
   assert.deepEqual([timedOut.exit, timedOut.json.failure, timedOut.json.writesMayHaveCommitted], [4, "timeout", undefined]);
-  assert.equal(
-    timedOut.json.next,
-    "Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. Check their effects with a read-only script " +
-      "(no rollback context came back for this run); then run it only on the remaining rows.",
-  );
+  assert.equal(timedOut.json.next, unknownNext("Check their effects with a read-only script (no rollback context came back for this run)"));
   const unrecorded = await run(scriptsBackground(timeout, CANCEL_ANSWER), [...WRITE, "--no-rollback"]);
-  assert.match(unrecorded.json.next, /\(no rollback context was recorded\); then run it only on the remaining rows\.$/);
+  assert.equal(unrecorded.json.next, unknownNext("Check their effects with a read-only script (no rollback context was recorded)"));
 });
 
 test("a compile error in the platform's other wording, with no marker of the wrapper, is unknown: exit 4 (B-232, B-279)", async () => {
@@ -281,4 +288,112 @@ test("a compile error in the platform's other wording, with no marker of the wra
   const { exit, json } = await run(scriptsBackground(scriptOutput(() => [platformLine(line), platformLine("return 1;")])));
   assert.equal(exit, 4);
   assert.deepEqual([json.failure, json.ran, json.platformError, json.error], ["unknown", "unknown", line, undefined]);
+});
+
+// B-233 (OD-23 Q6, OD-32 C12): a phase × cause matrix. Every outcome with ran "unknown" after the POST that is not
+// an interrupt gets exactly one cancel request, never retried: exit 4 with `cancel`, and nothing says the
+// transaction was cancelled. A failure before the POST and a completed page (B-232's without the M marker
+// included) send none. An interrupt keeps B-033's cancel.
+const SESSION = ["POST login.do", "GET sys.scripts.do"];
+const POST = "POST sys.scripts.do";
+const CANCEL = "GET cancel_my_transaction.do";
+const LOGOUT = "GET logout.do";
+const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
+const thrown = (code) => () => {
+  throw new TypeError("fetch failed", { cause: { code } });
+};
+const hung = (call) => new Promise((_resolve, reject) => call.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+const page = (status, body) => ({ status, body });
+
+test("a phase × cause matrix: one cancel per unknown outcome after the POST, none before it or after a completed page (B-233)", async () => {
+  // Before the POST nothing ran and nothing is cancelled: exit 2, ran no.
+  const failed = [
+    ["a transport error", thrown("ECONNRESET")],
+    ["the transport's timeout", thrown("UND_ERR_HEADERS_TIMEOUT")],
+    ["an HTTP 500 page", page(500, "<html>Internal Server Error</html>")],
+    ["HTTP 502", page(502, "<html>Bad gateway</html>")],
+    ["HTTP 503", page(503, "<html>Service unavailable</html>")],
+    ["HTTP 504", page(504, "<html>Gateway timeout</html>")],
+  ];
+  for (const phase of ["POST login.do", "GET sys.scripts.do"]) {
+    for (const [cause, answer] of failed) {
+      const label = `${phase} × ${cause}`;
+      const { exit, json, instance } = await run(scriptsBackground(scriptResult(1), { [phase]: answer, ...CANCEL_ANSWER }));
+      assert.deepEqual([exit, json.ran, json.cancel], [2, "no", undefined], label);
+      assert.deepEqual(instance.log(), [...SESSION.slice(0, SESSION.indexOf(phase) + 1), LOGOUT], `${label}: no POST, no cancel`);
+    }
+  }
+  // After the POST without a complete page: exit 4, and one cancel request, never retried, whatever it answers.
+  const unknown = [
+    // [cause, answer, failure, extra argv]
+    ["--timeout", hung, "timeout", ["--timeout", "1"]],
+    ["the transport's header timeout", thrown("UND_ERR_HEADERS_TIMEOUT"), "timeout"],
+    ["the transport's body timeout", thrown("UND_ERR_BODY_TIMEOUT"), "timeout"],
+    ["a connection reset", thrown("ECONNRESET"), "unknown"],
+    ["an HTTP 500 page", page(500, "<html>Internal Server Error</html>"), "unknown"],
+    ["HTTP 502", page(502, "<html>Bad gateway</html>"), "unknown"],
+    ["HTTP 503", page(503, "<html>Service unavailable</html>"), "unknown"],
+    ["HTTP 504", page(504, "<html>Gateway timeout</html>"), "unknown"],
+    ["the transport's synthetic 502", page(502, ""), "unknown"],
+    ["a page that is not a script page", page(200, "<html>some other page</html>"), "unknown"],
+    ["a script page cut short", page(200, "<html><body>Script completed in sc"), "unknown"],
+  ];
+  for (const [cause, answer, failure, extra = []] of unknown) {
+    for (const [answered, cancel] of [
+      [{ body: "" }, "requested"],
+      [{ status: 500, body: "" }, "failed"],
+    ]) {
+      const label = `post × ${cause}, cancel ${cancel}`;
+      const { exit, json, instance } = await run(scriptsBackground(answer, { [CANCEL]: answered }), extra);
+      assert.deepEqual([exit, json.failure, json.ran, json.cancel], [4, failure, "unknown", cancel], label);
+      assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT], `${label}: one cancel, then the logout`);
+      assert.match(json.message, /the script may have run \(partially\)/, label);
+      assert.doesNotMatch(json.message, /cancel/i, `${label}: nothing says that the transaction was cancelled`);
+    }
+  }
+  // After the POST with a complete page: its outcome, and no cancel (B-232's page without the M marker included).
+  const completed = [
+    // [page, answer, exit, failure]
+    ["a result", scriptResult(1), 0, undefined],
+    ["a script error", scriptError({ message: "boom", line: 1 }), 1, "script"],
+    ["a page without any marker of the wrapper", scriptOutput(() => ["row 1", platformLine(CANCELLED)]), 4, "unknown"],
+    ["a result without the M marker", scriptOutput((m) => [`${m.result}1`]), 0, undefined],
+    ["a compile error without a marker of the wrapper", scriptOutput(() => [platformLine("Javascript compiler exception: x (script#1)")]), 4, "unknown"],
+    ["the CSRF rejection", page(403, "not authorized"), 2, "csrf"],
+    ["the login page", LOGIN_PAGE, 2, "auth"],
+  ];
+  for (const [label, answer, code, failure] of completed) {
+    const { exit, json, instance } = await run(scriptsBackground(answer, CANCEL_ANSWER));
+    assert.deepEqual([exit, json.failure, json.cancel], [code, failure, undefined], `post × ${label}`);
+    assert.deepEqual(instance.log(), [...SESSION, POST, LOGOUT], `post × ${label}: no cancel`);
+  }
+  // An interrupt while the POST is out keeps B-033's cancel: once, then the logout.
+  const { env, script } = setup();
+  const interrupt = new AbortController();
+  const instance = fakeFetch(
+    scriptsBackground((call) => {
+      const pending = hung(call);
+      interrupt.abort();
+      return pending;
+    }, CANCEL_ANSWER),
+  );
+  const { exit, json } = await runCli(["run", script, "-i", "dev", "--no-history"], {
+    env,
+    fetchImpl: instance.fetchImpl,
+    seams: { signal: interrupt.signal },
+  });
+  assert.deepEqual([exit, json.failure, json.ran, json.cancel], [4, "interrupted", "unknown", "requested"]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT]);
+});
+
+test("in write mode an exit 4 with cancel says not to re-run but to check the effects, and names history resolve only as not available yet; its history line keeps cancel (B-233)", async () => {
+  const { env, script } = setup();
+  const instance = fakeFetch(scriptsBackground(page(502, "<html>Bad gateway</html>"), CANCEL_ANSWER));
+  const { exit, json } = await runCli(["run", script, "-i", "dev", ...WRITE], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([exit, json.failure, json.ran, json.cancel, json.writesMayHaveCommitted], [4, "unknown", "unknown", "requested", undefined]);
+  assert.equal(json.next, unknownNext("Check their effects with a read-only script (no rollback context came back for this run)"));
+  // Until B-921 builds it, history resolve answers not-built with ran "no", which reads as "make the change with run".
+  assert.doesNotMatch(json.next, /ai-4-snow history resolve|history resolve (?!<runId>)/, "no line to run");
+  const [record] = readHistory("dev", dataDir(env));
+  assert.deepEqual([record.finished.outcome.failure, record.finished.outcome.ran, record.finished.outcome.cancel], ["unknown", "unknown", "requested"]);
 });

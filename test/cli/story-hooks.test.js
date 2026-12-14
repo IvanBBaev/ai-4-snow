@@ -321,10 +321,11 @@ test("onPostSent is never called when the send threw at once; a transport that f
     throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
   };
   const events = [];
-  const instance = tracked(scriptsBackground(reset), events);
+  const instance = tracked(scriptsBackground(reset, { "GET cancel_my_transaction.do": { body: "" } }), events);
   const result = await runScript(profile, "return 1;", { trailer: TRAILER, fetchImpl: instance.fetchImpl, postHooks: logged(events).hooks });
-  assert.deepEqual([result.failure, result.ran], ["unknown", "unknown"]);
-  assert.deepEqual(events, [...SESSION, "beforePost", POST, "onPostSent", "GET logout.do"]);
+  assert.deepEqual([result.failure, result.ran, result.cancel], ["unknown", "unknown", "requested"]);
+  // B-233: the transport failed after the handover, so the POST may be running: its cancel goes before the logout.
+  assert.deepEqual(events, [...SESSION, "beforePost", POST, "onPostSent", "GET cancel_my_transaction.do", "GET logout.do"]);
 });
 
 // --- (d) pollStop ---

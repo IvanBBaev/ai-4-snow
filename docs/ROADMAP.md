@@ -34,6 +34,54 @@ plans. [reviews/00-SUMMARY.md](reviews/00-SUMMARY.md) holds:
 [BACKLOG.md](BACKLOG.md) turns the review into 112 implementation items (B-xxx, waves W0–W8),
 each with files, context, acceptance criteria and tests.
 
+<!-- release-progress:begin -->
+## Release progress (Opus 5.5 hours)
+
+> Maintained by the `%-relase-opus-5-5-persentage` skill. Unit: wall-clock hours
+> of one autonomous Opus 5.5 session at this project's gate standard.
+> Numbers are computed by the skill's script from the table below.
+
+| | |
+|---|---|
+| Release target | `0.9-internal` milestone (current version `0.1.0`) |
+| Progress | **36.2 %** — 177 h of 489 h earned |
+| Remaining | **312 h** Opus 5.5 (309 h workable now, 3 h blocked) |
+| Blocked by | B-125 (owner: profile cleanup checklist), B-514 (owner: hashed list in CI) |
+| Calibration | 1.5 h per backlog item, flat: clean single-session items (B-902, B-287, B-278, B-254, B-256, B-232) took 0.5–2 h from first commit to `mark done`, plus spec reading; parked items (6) are out of scope |
+| Updated | 2026-12-14 at `b4034c7` |
+
+| ID | Item | Source | Status | Est h |
+|---|---|---|---|---|
+| D-W0 | Wave W0 done (16 items) | docs/backlog/*.md, wave W0 | `done` | 24 |
+| D-W1 | Wave W1 done (21 items) | docs/backlog/*.md, wave W1 | `done` | 31.5 |
+| D-W2 | Wave W2 done (23 items) | docs/backlog/*.md, wave W2 | `done` | 34.5 |
+| D-W3 | Wave W3 done (14 items) | docs/backlog/*.md, wave W3 | `done` | 21 |
+| D-W4-8 | Waves W4–W8 done (24 items) | docs/backlog/*.md, waves W4–W8 | `done` | 36 |
+| D-I2 | I2 fixes done (8 items) | docs/backlog/*.md, wave I2 | `done` | 12 |
+| D-W9 | Wave W9 done (3 items) | docs/backlog/*.md, wave W9 | `done` | 4.5 |
+| D-FIX | FIX items done (9 items) | docs/backlog/FIX-*.md | `done` | 13.5 |
+| AGENT-1 | AGENT lane, P1 (16 items) | backlog lane AGENT | `open` | 24 |
+| AGENT-2 | AGENT lane, P2 (13 items) | backlog lane AGENT | `open` | 19.5 |
+| ANALYZER-1 | ANALYZER lane, P1 (23 items) | backlog lane ANALYZER | `open` | 34.5 |
+| ANALYZER-2 | ANALYZER lane, P2–P3 (17 items) | backlog lane ANALYZER | `open` | 25.5 |
+| CORE-1 | CORE lane, P1 (16 items) | backlog lane CORE | `open` | 24 |
+| CORE-2 | CORE lane, P2–P3 (12 items) | backlog lane CORE | `open` | 18 |
+| DATA-1 | DATA lane, P1 (11 items) | backlog lane DATA | `open` | 16.5 |
+| DATA-2 | DATA lane, P2 (11 items) | backlog lane DATA | `open` | 16.5 |
+| DOCS | DOCS lane (4 items) | backlog lane DOCS | `open` | 6 |
+| INFRA | INFRA lane (12 items) | backlog lane INFRA | `open` | 18 |
+| KNOWLEDGE-1 | KNOWLEDGE lane, P1 (10 items) | backlog lane KNOWLEDGE | `open` | 15 |
+| KNOWLEDGE-2 | KNOWLEDGE lane, P2 (23 items) | backlog lane KNOWLEDGE | `open` | 34.5 |
+| PDI | PDI lane (1 item) | backlog lane PDI | `open` | 1.5 |
+| PLAN | PLAN lane (14 items) | backlog lane PLAN | `open` | 21 |
+| STORY | STORY lane (10 items) | backlog lane STORY | `open` | 15 |
+| WRAPPER | WRAPPER lane (13 items) | backlog lane WRAPPER | `open` | 19.5 |
+| BLOCKED | B-125, B-514 (owner) | docs/backlog/B-125.md, B-514.md | `blocked-owner` | 3 |
+
+### History
+- 2026-12-14 `b4034c7` — 36.2 %, 312 h left (first run; scope = 0.9-internal: 118 done, 206 todo, 2 blocked-owner)
+<!-- release-progress:end -->
+
 ## Work items (claimable)
 
 This table supersedes the phase lists below for ordering and status. The phases stay as

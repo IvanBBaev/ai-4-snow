@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRuntime, hashId, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { readHistory } from "../../build/history.js";
+import { writeFailureNext, writeUnknownNext } from "../../build/rollback-text.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, platformLine, scriptError, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -180,33 +181,33 @@ test("a write that throws after its first insert exits 1 with writesMayHaveCommi
     ["insert x_test_order"],
     "the insert before the throw is committed",
   );
-  assert.deepEqual([json.writesMayHaveCommitted, json.rollbackContext, json.historyId], [true, CONTEXT, hashId("history", 1)]);
-  assert.equal(
-    json.next,
-    "Do not re-run this script: its writes before the failure may have committed. Check their effects with a read-only script, " +
-      `or ask the user to roll the run back (rollbackContext ${CONTEXT}); then fix the script and run it only on the remaining rows.`,
+  const handles = { historyId: hashId("history", 1), reversible: "run", rollbackUntil: "unknown" };
+  // The row's context is the run's; the planted header link differs from it, so the run warns and the row wins.
+  assert.deepEqual([json.writesMayHaveCommitted, json.rollbackContext, json.historyId], [true, hashId("rollback", 1), handles.historyId]);
+  assert.deepEqual([json.reversible, json.rollbackUntil], ["run", "unknown"]);
+  assert.ok(
+    json.warnings.some((w) => /header/.test(w)),
+    JSON.stringify(json.warnings),
   );
+  assert.equal(json.next, writeFailureNext(handles));
   assert.deepEqual(printedIds(json), [], "the links the script printed name nothing");
   // A spilled document keeps the instruction on stdout.
   const spilled = await write(createRuntime(), ["--out", path.join(tempDir("ai4snow-outcome-"), "full.json")]);
   assert.equal(spilled.exit, 1);
   assert.deepEqual(
     [spilled.json.truncated, spilled.json.writesMayHaveCommitted, spilled.json.rollbackContext, spilled.json.next],
-    [true, true, CONTEXT, json.next],
+    [true, true, hashId("rollback", 1), json.next],
   );
   // Not recorded for rollback: the header's link is not this run's, and the printed one never was.
   const unrecorded = await write(createRuntime(), ["--no-rollback"]);
   assert.deepEqual([unrecorded.exit, unrecorded.json.writesMayHaveCommitted, unrecorded.json.rollbackContext], [1, true, undefined]);
-  assert.equal(
-    unrecorded.json.next,
-    "Do not re-run this script: its writes before the failure may have committed. Check their effects with a read-only script " +
-      "(no rollback context was recorded); then fix the script and run it only on the remaining rows.",
-  );
+  assert.deepEqual([unrecorded.json.reversible, unrecorded.json.historyId], ["none", handles.historyId]);
+  assert.equal(unrecorded.json.next, writeFailureNext({ ...handles, reversible: "none" }));
   assert.deepEqual(printedIds(unrecorded.json), []);
   // Recorded, but the header links nothing: the printed links stay printed text.
   const unlinked = await write(createRuntime(), [], { rollback: false, history: false });
   assert.deepEqual([unlinked.exit, unlinked.json.rollbackContext, unlinked.json.historyId], [1, undefined, undefined]);
-  assert.match(unlinked.json.next, /\(the page named no rollback context for this run\); then fix the script/);
+  assert.equal(unlinked.json.next, writeFailureNext({ reversible: "unknown", rollbackUntil: "unknown" }));
   assert.deepEqual(printedIds(unlinked.json), []);
   assert.ok(
     unlinked.json.logs.some((line) => line.includes(FORGED_CONTEXT)),
@@ -235,14 +236,6 @@ const CANCELLED = "Transaction cancelled: maximum execution time exceeded";
 const CANCEL_ANSWER = { "GET cancel_my_transaction.do": { body: "" } };
 const WRITE = ["--write", "--reason", "fix the rows"];
 
-/**
- * B-233: a write-mode exit 4's next: do not re-run, check the effects with a read; history resolve is named only as not
- * available yet, with no line to run, since B-921's stub answers not-built with ran "no".
- */
-const unknownNext = (check) =>
-  `Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. ${check}; then run it only on the remaining rows. ` +
-  "history resolve <runId> will settle such an outcome once B-921 builds it; it is not available yet.";
-
 test("a completed page without the wrapper's markers exits 4 and sends no cancel; --raw is unchanged (B-232)", async () => {
   const page = (header = "") =>
     scriptsBackground(
@@ -261,7 +254,8 @@ test("a completed page without the wrapper's markers exits 4 and sends no cancel
   const write = await run(page(`<a href="sys_rollback_context.do?sys_id=${CONTEXT}">Rollback</a>`), WRITE);
   assert.deepEqual([write.exit, write.json.failure, write.json.ran, write.json.writesMayHaveCommitted], [4, "unknown", "unknown", undefined]);
   assert.equal(write.json.rollbackContext, CONTEXT);
-  assert.equal(write.json.next, unknownNext(`Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${CONTEXT})`));
+  assert.equal(write.json.historyId, undefined, "with no history id the next names no path");
+  assert.equal(write.json.next, writeUnknownNext({ reversible: "unknown", rollbackUntil: "unknown" }));
   assert.ok(!write.instance.log().includes("GET cancel_my_transaction.do"), "no cancel");
   // --raw posts no wrapper, so a page without markers stays what it was.
   const rawPage = scriptsBackground({ body: `Script completed in scope global: script<PRE>*** Script: row 1<BR/>${CANCELLED}<BR/></PRE>` });
@@ -279,9 +273,9 @@ test("every exit 4 in write mode says not to re-run; writesMayHaveCommitted stay
   };
   const timedOut = await run(scriptsBackground(timeout, CANCEL_ANSWER), WRITE);
   assert.deepEqual([timedOut.exit, timedOut.json.failure, timedOut.json.writesMayHaveCommitted], [4, "timeout", undefined]);
-  assert.equal(timedOut.json.next, unknownNext("Check their effects with a read-only script (no rollback context came back for this run)"));
+  assert.equal(timedOut.json.next, writeUnknownNext({ reversible: "unknown", rollbackUntil: "unknown" }));
   const unrecorded = await run(scriptsBackground(timeout, CANCEL_ANSWER), [...WRITE, "--no-rollback"]);
-  assert.equal(unrecorded.json.next, unknownNext("Check their effects with a read-only script (no rollback context was recorded)"));
+  assert.equal(unrecorded.json.next, writeUnknownNext({ reversible: "unknown", rollbackUntil: "unknown" }));
 });
 
 test("a compile error in the platform's other wording, with no marker of the wrapper, is unknown: exit 4 (B-232, B-279)", async () => {
@@ -392,7 +386,7 @@ test("in write mode an exit 4 with cancel says not to re-run but to check the ef
   const instance = fakeFetch(scriptsBackground(page(502, "<html>Bad gateway</html>"), CANCEL_ANSWER));
   const { exit, json } = await runCli(["run", script, "-i", "dev", ...WRITE], { env, fetchImpl: instance.fetchImpl, approve: true });
   assert.deepEqual([exit, json.failure, json.ran, json.cancel, json.writesMayHaveCommitted], [4, "unknown", "unknown", "requested", undefined]);
-  assert.equal(json.next, unknownNext("Check their effects with a read-only script (no rollback context came back for this run)"));
+  assert.equal(json.next, writeUnknownNext({ reversible: "unknown", rollbackUntil: "unknown" }));
   // Until B-921 builds it, history resolve answers not-built with ran "no", which reads as "make the change with run".
   assert.doesNotMatch(json.next, /ai-4-snow history resolve|history resolve (?!<runId>)/, "no line to run");
   const [record] = readHistory("dev", dataDir(env));

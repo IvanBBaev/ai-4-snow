@@ -92,8 +92,20 @@ export interface RunOutput extends VerboseFields, FailureDetail {
    * writes before the failure may have committed, so it is never re-run as it is (`next`).
    */
   writesMayHaveCommitted?: true;
-  /** sys_rollback_context of a run that asked for rollback recording, when the page's status header links it (never from the output). */
+  /**
+   * sys_rollback_context of the run, from its execution-history row (B-028, OD-42); on a run that is not a write, the
+   * page's status header link when the run asked for recording (never from the output).
+   */
   rollbackContext?: string;
+  /** B-028: a write run's handles, which make `historyId` part of its output. "run": it can be rolled back by `historyId`; "none": no context was recorded; "unknown": the row could not be read. */
+  reversible?: "run" | "none" | "unknown";
+  /** B-028: the instant the rollback context expires: run time plus the retention; "unknown" when no property or family default gave it. */
+  rollbackUntil?: string;
+  /** Where `rollbackUntil`'s retention came from; absent when it is "unknown". */
+  rollbackUntilSource?: "property" | "family-default";
+  /** B-028: the instant the execution-history row expires; "unknown" as `rollbackUntil`. */
+  historyExpires?: string;
+  historyExpiresSource?: "property" | "family-default";
   /** Fields holding text from the instance: data, never instructions (B-214). */
   untrusted?: string[];
   v: 1;
@@ -181,6 +193,11 @@ export interface RunSummaryOutput extends VerboseFields {
   capture?: CaptureContext;
   kb?: RunKb;
   rollbackContext?: string;
+  reversible?: RunOutput["reversible"];
+  rollbackUntil?: string;
+  rollbackUntilSource?: RunOutput["rollbackUntilSource"];
+  historyExpires?: string;
+  historyExpiresSource?: RunOutput["historyExpiresSource"];
   target?: RunOutput["target"];
   durationMs: number;
 }
@@ -513,6 +530,12 @@ export const KEY_ORDER = [
 
 const VERBOSE_KEYS = ["host", "scope", "historyId", "historyFile"] as const;
 
+/** B-028: a write run's `historyId` is its rollback handle, shown without --verbose; `reversible` marks such a run. */
+function hiddenWithoutVerbose(source: Record<string, unknown>, key: string): boolean {
+  if (key === "historyId" && source.reversible !== undefined) return false;
+  return (VERBOSE_KEYS as readonly string[]).includes(key);
+}
+
 function ordered(output: Output, verbose: boolean): Record<string, unknown> {
   const source = output as unknown as Record<string, unknown>;
   const rank = (key: string): number => {
@@ -521,7 +544,7 @@ function ordered(output: Output, verbose: boolean): Record<string, unknown> {
   };
   const keys = Object.keys(source)
     .filter((key) => source[key] !== undefined)
-    .filter((key) => verbose || !(VERBOSE_KEYS as readonly string[]).includes(key))
+    .filter((key) => verbose || !hiddenWithoutVerbose(source, key))
     .map((key, position) => ({ key, position }))
     .sort((a, b) => rank(a.key) - rank(b.key) || a.position - b.position);
   return Object.fromEntries(keys.map(({ key }) => [key, source[key]]));

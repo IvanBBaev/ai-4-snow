@@ -69,7 +69,45 @@
           "type": "object"
         },
         "finished": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "historyId": {
+              "type": "string",
+              "description": "The instance's own sys_script_execution_history record of the run."
+            },
+            "rollbackContext": {
+              "type": "string",
+              "description": "B-028: the run's sys_rollback_context, from its history row; absent when none was recorded or the row could not be read."
+            },
+            "reversible": {
+              "enum": [
+                "run",
+                "none",
+                "unknown"
+              ],
+              "description": "B-028: whether the run can be rolled back by historyId (a person's action in the instance's UI); unknown when the row could not be read."
+            },
+            "rollbackUntil": {
+              "type": "string",
+              "description": "B-028: the instant (ISO 8601, UTC) the rollback context expires, or \"unknown\" (OD-61)."
+            },
+            "rollbackUntilSource": {
+              "enum": [
+                "property",
+                "family-default"
+              ]
+            },
+            "historyExpires": {
+              "type": "string",
+              "description": "B-028: the instant (ISO 8601, UTC) the execution-history row expires, or \"unknown\" (OD-61)."
+            },
+            "historyExpiresSource": {
+              "enum": [
+                "property",
+                "family-default"
+              ]
+            }
+          }
         },
         "blocked": {
           "type": "object"

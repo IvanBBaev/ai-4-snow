@@ -227,7 +227,11 @@ const CANCEL_TIMEOUT_MS = 15_000;
 const INTERRUPTED_CANCEL_TIMEOUT_MS = 3_000;
 const INTERRUPTED_LOGOUT_TIMEOUT_MS = 2_000;
 
-export type RunOptions = ExecOptions & SessionOptions;
+export type RunOptions = ExecOptions &
+  SessionOptions & {
+    /** Called with the run's answer; the script it returns is posted in the same session when the run came back with a history id. */
+    followUp?: (first: ExecResult) => FollowUp | undefined;
+  };
 
 /** The answer to one posted script. */
 export interface ExecResult extends FailureDetail {
@@ -271,11 +275,21 @@ export interface ExecResult extends FailureDetail {
    * status header links one, never from the script's output (B-255; the link: verify with B-219).
    */
   rollbackContext?: string;
+  /** The rollback link of the page's status header as it stands, whether or not the run asked for recording: a cross-check only (B-028). */
+  rollbackLink?: string;
+}
+
+/** The generated read-only script a write run's session posts after the run, before the sign-out (B-028). */
+export interface FollowUp {
+  script: string;
+  trailer: string;
 }
 
 export interface RunResult extends ExecResult {
   instance: string;
   durationMs: number;
+  /** The follow-up's answer; a follow-up that could not be posted or answered reads as a failed result. */
+  followUp?: ExecResult;
 }
 
 export interface ProbeResult extends FailureDetail {
@@ -626,6 +640,7 @@ async function postScript(
       scope: page.scope,
       logs: parsed.logs,
       ...(page.historyId ? { historyId: page.historyId } : {}),
+      ...(page.rollbackContext ? { rollbackLink: page.rollbackContext } : {}),
       ...(page.rollbackContext && options.rollback ? { rollbackContext: page.rollbackContext } : {}),
     };
   }
@@ -664,6 +679,7 @@ async function postScript(
     ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...(page.historyId ? { historyId: page.historyId } : {}),
     // A rollback link counts only for a run that asked for rollback recording (B-255).
+    ...(page.rollbackContext ? { rollbackLink: page.rollbackContext } : {}),
     ...(page.rollbackContext && options.rollback ? { rollbackContext: page.rollbackContext } : {}),
   };
 }
@@ -859,9 +875,22 @@ export function describeFailure(
 
 export async function runScript(profile: InstanceProfile, script: string, options: RunOptions): Promise<RunResult> {
   const started = Date.now();
-  const outcome = refusedNonce(options.nonce) ?? (await withExecutor(profile, options, (executor) => executor.exec(script, options)));
+  const outcome =
+    refusedNonce(options.nonce) ??
+    (await withExecutor(profile, options, async (executor) => {
+      const first = await executor.exec(script, options);
+      // A run proven not to have started wrote nothing: there is nothing to roll back, so nothing is read.
+      const plan = first.historyId && first.ran !== "no" ? options.followUp?.(first) : undefined;
+      if (!plan) return { first };
+      // The run's outcome is final: a follow-up that fails never replaces it. It reads in the global scope.
+      try {
+        return { first, followUp: await executor.exec(plan.script, { trailer: plan.trailer }) };
+      } catch {
+        return { first, followUp: { ok: false, failure: "unknown", ran: "unknown", logs: [] } satisfies ExecResult };
+      }
+    }));
   const body: ExecResult = outcome.ok
-    ? outcome.value
+    ? outcome.value.first
     : {
         ok: false,
         failure: outcome.failure,
@@ -872,7 +901,12 @@ export async function runScript(profile: InstanceProfile, script: string, option
         ...(outcome.cause ? { cause: outcome.cause } : {}),
         logs: [],
       };
-  return { ...body, instance: profile.name, durationMs: Date.now() - started };
+  return {
+    ...body,
+    ...(outcome.ok && outcome.value.followUp ? { followUp: outcome.value.followUp } : {}),
+    instance: profile.name,
+    durationMs: Date.now() - started,
+  };
 }
 
 /**

@@ -72,6 +72,7 @@ build/fs/ops.js
 build/fs/retry.js
 build/history-resolve.js
 build/history.js
+build/horizon-defaults.json
 build/http.js
 build/identity.js
 build/input-hash.js
@@ -147,6 +148,8 @@ build/prelude/types.js
 build/prelude/update-set.js
 build/protocol.js
 build/redact.js
+build/rollback-handles.js
+build/rollback-text.js
 build/runner.js
 build/scratch.js
 build/script-input.js

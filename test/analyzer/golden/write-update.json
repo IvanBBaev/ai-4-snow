@@ -33,8 +33,8 @@
           "line": 4,
           "column": 6,
           "snippet": "gr.update();",
-          "message": "The script writes records and --rollback is not set, so its changes cannot be rolled back.",
-          "fix": "Add --rollback to the run."
+          "message": "The script writes records and the run records no rollback, so its changes cannot be rolled back by their history id.",
+          "fix": "Run it with --write, which records rollback unless --no-rollback is given; a rollback is then the user's action in the instance's UI."
         }
       ],
       "omitted": 0

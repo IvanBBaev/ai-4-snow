@@ -98,7 +98,38 @@ export interface FinishedEntry {
   durationMs?: number;
   /** The instance's own sys_script_execution_history record. */
   historyId?: string;
+  /** B-028: the run's sys_rollback_context, from its history row (OD-42). */
+  rollbackContext?: string;
+  /** B-028: whether the run can be rolled back by its history id: "run", "none", or "unknown" when the row could not be read. */
+  reversible?: "run" | "none" | "unknown";
+  /** B-028: the instant the rollback context expires, or "unknown"; `rollbackUntilSource` says where the retention came from. */
+  rollbackUntil?: string;
+  rollbackUntilSource?: "property" | "family-default";
+  /** B-028: the instant the execution history row expires, or "unknown". */
+  historyExpires?: string;
+  historyExpiresSource?: "property" | "family-default";
 }
+
+/**
+ * Every field of a `finished` line, with who reads it. A field the CLI writes and no consumer is
+ * named for does not belong on the line: the journal test fails on a field missing here.
+ */
+export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry, readonly string[]>> = {
+  v: ["history show", "history list"],
+  kind: ["history show", "history list"],
+  id: ["history show", "history list"],
+  at: ["history show", "history list"],
+  outcome: ["history show", "history list"],
+  result: ["history show"],
+  durationMs: ["history show", "history list"],
+  historyId: ["history show", "B-955", "B-941", "B-298"],
+  rollbackContext: ["B-955", "B-941", "B-298"],
+  reversible: ["B-955", "B-941"],
+  rollbackUntil: ["B-955", "B-941", "B-298"],
+  rollbackUntilSource: ["B-955", "B-298"],
+  historyExpires: ["B-298"],
+  historyExpiresSource: ["B-298"],
+};
 
 export interface BlockedEntry {
   v: 2;

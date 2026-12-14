@@ -785,11 +785,12 @@ would change the object instead of carrying the file.
 
 - Rollback covers records, not DDL: it does **not** undo schema changes (tables, fields,
   indexes), outbound calls (REST/SOAP), e-mails, events and the work they trigger, or flows and
-  other asynchronous work in other transactions. The output carries `rollbackContext` only when
-  the run asked for rollback recording and the page's own status header links one; a link the
-  script's output prints (record text) is never read as the run's rollback context or execution
-  history (B-255). The link and the retention of rollback contexts are still to be verified on a
-  live instance (B-219).
+  other asynchronous work in other transactions. Every write run prints its `historyId` and,
+  from a read-only follow-up in the same session, the history row's `rollbackContext`, `reversible`,
+  `rollbackUntil` and `historyExpires`; a link the script's output prints (record text) is never
+  read as the run's history or rollback context (B-255), and what the instance returns is checked
+  as a sys_id or a whole number of days before it is used. The family defaults for a missing
+  retention property are unverified until B-145 observes them. The path is a user's action: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it.
 - Writes to application files (business rules, script includes, dictionary entries, ACLs, …)
   are captured in the **signed-in user's current update set and application**, which may be a
   deliverable set headed for production. The analyzer flags writes that may be captured

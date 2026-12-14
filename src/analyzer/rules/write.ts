@@ -12,6 +12,7 @@
 // record write whose table is not known to be update-set-free may be captured in the
 // current update set or application of the user the CLI signs in as.
 
+import { WRITE_NO_ROLLBACK_FIX, WRITE_NO_ROLLBACK_MESSAGE } from "../../rollback-text.js";
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, lookupMethod, matchesPattern, memberEffects, tableEffects, type EffectMatch } from "../api.js";
 import { staticPropertyName, valueFlow } from "../ast.js";
@@ -33,7 +34,7 @@ export const WRITE_TIER_RULES: readonly RuleDef[] = [
   { id: "SIDE-FLOW", tier: "W", suppressible: false },
   { id: "SIDE-ATTACHMENT", tier: "W", suppressible: false },
   { id: "SEC-SESSION-MUTATION", tier: "W", suppressible: false },
-  // A warning resolved by --rollback, not a capability: tier R, so --write does not unlock it.
+  // A warning resolved by recording rollback, not a capability: tier R, so --write does not unlock it.
   { id: "WRITE-NO-ROLLBACK", tier: "R", suppressible: false },
 ];
 
@@ -43,7 +44,7 @@ const EFFECT_RULES: ReadonlySet<string> = new Set(WRITE_TIER_RULES.filter((r) =>
 const RECORD_WRITE_RULES: ReadonlySet<string> = new Set(["WRITE-DML", "WRITE-BULK"]);
 
 export interface WriteRuleOptions {
-  /** `--rollback` is set: WRITE-NO-ROLLBACK is not reported. */
+  /** The run records rollback (`--write` unless `--no-rollback`, or `--rollback`): WRITE-NO-ROLLBACK is not reported. */
   rollback?: boolean;
   /** The parent of a table (knowledge tables.tsv), for `descendants` entries of the capture lists. */
   parentOf?: (table: string) => string | undefined;
@@ -228,8 +229,8 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
         line: firstWrite.position.line,
         column: firstWrite.position.column,
         snippet: firstWrite.snippet,
-        message: "The script writes records and --rollback is not set, so its changes cannot be rolled back.",
-        fix: "Add --rollback to the run.",
+        message: WRITE_NO_ROLLBACK_MESSAGE,
+        fix: WRITE_NO_ROLLBACK_FIX,
       });
     },
   };

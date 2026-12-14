@@ -439,11 +439,41 @@
     },
     "writesMayHaveCommitted": {
       "const": true,
-      "description": "B-255: the script started (ran yes) in write mode (--write, or the analyzer found a write or a tier-X operation) and failed with exit 1. A background script has no transaction, so writes before the failure may have committed: never re-run it as it is; follow next (rollbackContext names the rollback when this run recorded one). Never set when ran is no: a failure proven before the first line wrote nothing (B-279)."
+      "description": "B-255: the script started (ran yes) in write mode (--write, or the analyzer found a write or a tier-X operation) and failed with exit 1. A background script has no transaction, so writes before the failure may have committed: never re-run it as it is; follow next (it names the rollback path by historyId and its deadline, rollbackUntil). Never set when ran is no: a failure proven before the first line wrote nothing (B-279)."
     },
     "rollbackContext": {
       "type": "string",
-      "description": "The sys_rollback_context of this run: only when it asked for rollback recording (--write unless --no-rollback, or --rollback) and the page's own status header links one; a link in the script's output never counts (B-255; provisional until B-219). A spilled summary keeps it."
+      "description": "The sys_rollback_context of this run. On a write run: the rollback_context of its execution-history row, read in the run's own session (B-028, OD-42); the page's status header link is only a cross-check, and a mismatch adds a warning. On another run: only when it asked for rollback recording (--rollback) and the page's own status header links one. A link in the script's output never counts (B-255; provisional until B-145). A spilled summary keeps it."
+    },
+    "reversible": {
+      "enum": [
+        "run",
+        "none",
+        "unknown"
+      ],
+      "description": "B-028: present on every write run that came back with a historyId, and then historyId is printed without --verbose. run: the history row names a rollback context, so the user can roll the run back by historyId in the instance's UI (Script Execution History, Rollback Script Execution) until rollbackUntil; none: no context was recorded; unknown: the row could not be read (a warning says so). A rollback is a person's action, never a command of this CLI."
+    },
+    "rollbackUntil": {
+      "type": "string",
+      "description": "B-028: with reversible, the instant (ISO 8601, UTC) the rollback context expires: the run's time plus the retention in days of glide.rollback.expiration_days_scripts_bg; \"unknown\" when that property is unreadable or invalid, or absent with no recorded family default (OD-61). Records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are never undone."
+    },
+    "rollbackUntilSource": {
+      "enum": [
+        "property",
+        "family-default"
+      ],
+      "description": "Where rollbackUntil's retention came from: the instance's property, or the family default of src/horizon-defaults.json (OD-61); absent when rollbackUntil is \"unknown\"."
+    },
+    "historyExpires": {
+      "type": "string",
+      "description": "B-028: with reversible, the instant (ISO 8601, UTC) the execution-history row expires, from the execution history's retention property; \"unknown\" as rollbackUntil."
+    },
+    "historyExpiresSource": {
+      "enum": [
+        "property",
+        "family-default"
+      ],
+      "description": "Where historyExpires' retention came from; absent when it is \"unknown\"."
     },
     "precondition": {
       "type": "object",

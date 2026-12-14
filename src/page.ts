@@ -22,7 +22,7 @@ export interface PageOutput {
   scope: string;
   /** sys_id of the sys_script_execution_history row, when the page's status header links one. */
   historyId: string;
-  /** sys_rollback_context the page's status header links, if any; whether the run asked for it is the runner's check. */
+  /** sys_rollback_context the page's status header links, if any: only a cross-check of the history row's (B-028); whether the run asked for it is the runner's check. */
   rollbackContext?: string;
   /**
    * First compilation / execution error line reported by the platform. The runner lets it decide
@@ -136,7 +136,7 @@ export function parseScriptResponse(html: string): PageOutput | null {
     scope: completed[1].trim(),
     historyId: header.match(HISTORY_LINK)?.[1] ?? "",
   };
-  // verify with B-219: the link the page shows when rollback recording is on.
+  // verify with B-145 (P6): the link the page shows when rollback recording is on. The run's context is the history row's, read after the run.
   const rollbackContext = header.match(ROLLBACK_LINK)?.[1];
   if (rollbackContext) result.rollbackContext = rollbackContext;
   // A printed line ("*** Script: Evaluator: ...") is script output, not a platform error.

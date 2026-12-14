@@ -435,7 +435,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 |---|---|
 | 0 | ok |
 | 1 | the script ran and threw (`failure: "script"`, `ran: "yes"`), or the wrapper proved with the run's nonce that it did not compile (`error.kind: "compile"`) or names a table or field the instance lacks (`failure: "precondition"`, `precondition.kind: "schema"`), both `ran: "no"`: fix the script |
-| 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
+| 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `historyId`, `rollbackContext` when the run's history row has one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `failure: "busy"` with `kind: "inFlight"` and `inFlight: {runId, since, until}` when a run of the same script is in flight on the instance (never start it again: wait for that run's output; see [One run in flight](#one-run-in-flight)), and `failure: "io"` when the run's in-flight lock or a write's unresolved marker could not be used; `ran: "no"` |
 | 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
@@ -447,7 +447,7 @@ Every failing exit prints one JSON document on stdout,
 for exits 1 and 2, and for `unresolved`), and one line on stderr, after the early line of a
 `run`, `probe` or `doctor --online` whose POST went out ([Console encoding and stderr](#console-encoding-and-stderr)). When the run result is spilled to a file (see
 [Large results](#large-results-and-compile-errors)), the summary on stdout keeps `next`,
-`writesMayHaveCommitted` and `rollbackContext`.
+`writesMayHaveCommitted`, `historyId` and `rollbackContext`.
 
 ## Analyzer gate
 
@@ -603,12 +603,16 @@ stop the run; they come back in `analysis`.
   window; only `--allow-heavy` sends the full scan (as a warning), never on a protected instance.
   `--force` and suppression comments do not.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
-  given; the output carries `rollbackContext` when the run asked for rollback recording and the
-  page's own status header (above the output) links one. The execution history link (`historyId`)
-  is read there too; a link in the script's output never counts. Rollback does **not**
-  undo outbound calls (REST/SOAP, e-mails sent), events and the work they trigger, flows and
-  other asynchronous work in other transactions, or schema side effects (tables, fields,
-  indexes).
+  given. Every write run prints its `historyId` (the page's own status header links it; a link in
+  the script's output never counts), and the CLI then posts one read-only follow-up script in the
+  same session that reads the history row's `rollback_context` and the two retention properties
+  (`glide.rollback.expiration_days_scripts_bg` and the execution history's retention). The output
+  carries `rollbackContext`, `reversible` (`run`, `none`, or `unknown` when the row could not be
+  read), `rollbackUntil` and `historyExpires`, each date with its source (`property`, or
+  `family-default` from `src/horizon-defaults.json`, which stays unverified until B-145 observes
+  it); an unreadable property, or an absent one with no default, gives `"unknown"`. A page link
+  that differs from the history row warns, and the row wins. The documented path is a user's
+  action in the instance's UI, never a command: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it.
 - Inline suppressions lower a read-tier finding for one line, the next line or the file (the
   file form only in the first 10 lines), and always need a reason after ` -- `:
   `// ai4snow-disable-next-line ES-LEVEL -- engine is ES2021 here`. They never lower writes,

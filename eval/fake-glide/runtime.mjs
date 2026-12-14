@@ -96,23 +96,31 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
   const runs = [];
 
   /** Evaluates one posted script. Returns the printed lines and what went wrong, if anything. */
-  function run(script, asUserName) {
+  function run(script, asUserName, options = {}) {
     const runUser = db.user;
     if (asUserName) db.user = userNamed(asUserName);
     try {
-      return evaluate(script);
+      return evaluate(script, options);
     } finally {
       db.user = runUser;
     }
   }
 
-  function evaluate(script) {
+  function evaluate(script, { rollback = false } = {}) {
     db.run += 1;
     const firstWrite = db.writes.length;
     const result = { run: db.run, lines: [], warnings: [] };
     const finish = () => {
       result.writes = db.writes.slice(firstWrite);
       result.output = result.lines.join("\n");
+      // B-028: the execution-history row of the run; a run that recorded for rollback has a context (PF-a-16, PF-a-26).
+      const history = db.place("sys_script_execution_history", {
+        sys_id: hashId("history", result.run),
+        script,
+        executed_by: db.user.user_name,
+        rollback_context: rollback ? hashId("rollback", result.run) : "",
+      });
+      result.history = history.sys_id;
       runs.push({ run: result.run, script });
       return result;
     };
@@ -159,11 +167,11 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
 
   const api = {
     db,
-    run: (script) => run(script),
+    run: (script, options) => run(script, undefined, options),
     /** The same instance with scripts running as another user (its own application and update set). */
     asUser: (userName) =>
       Object.assign(Object.create(api), {
-        run: (script) => run(script, userName),
+        run: (script, options) => run(script, userName, options),
         useApplication: (scope, options) => api.useApplication(scope, { user: userName, ...options }),
         useUpdateSet: (name, options) => api.useUpdateSet(name, { user: userName, ...options }),
       }),
@@ -262,6 +270,7 @@ export function scriptsPageAnswer(runtime) {
   return (call) => {
     const form = call.body instanceof URLSearchParams ? call.body : new URLSearchParams(String(call.body ?? ""));
     const script = form.get("script") ?? "";
-    return { status: 200, headers: { "content-type": "text/html;charset=UTF-8" }, body: renderScriptsPage(runtime.run(script), script) };
+    const rollback = form.get("record_for_rollback") === "on";
+    return { status: 200, headers: { "content-type": "text/html;charset=UTF-8" }, body: renderScriptsPage(runtime.run(script, { rollback }), script) };
   };
 }

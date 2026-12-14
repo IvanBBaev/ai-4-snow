@@ -109,10 +109,11 @@ counterpart).
 | `ai4snow.policy` seedable (`policy: { keys, writes }` in the seed renders `keys=…; writes=…`, or a property) | OD-53 (I4-Q11, I4-Q12); B-269 | provisional |
 | `glide.rollback.expiration_days_scripts_bg` (the rollback context's expiry) set, absent or unreadable | OD-61 (E1-SF-1); B-145 | documented |
 | `glide.script_execution_history.retention_days` (the history's retention; B-145 names the real property) set, absent or unreadable | OD-61 (E1-SF-1); B-145 | provisional |
+| One `sys_script_execution_history` row per run, with a `rollback_context` when the run asked for rollback recording and an empty one when it did not | OD-42; B-905 | invented |
 | An unreadable property: the seed's `unreadableProperties` (or `runtime.unreadable(name)`) makes the run user's `gs.getProperty` throw | OD-61 (E1-SF-1) | invented |
 
 Not modelled in v0 (1): `GlideFilter`, `GlideDigest` and the REST facade (OD-54), the execution
-history of every POST, capture rows, a cancel, a locked account, the history's expiry and
+history of a POST that is not a script run, capture rows, a cancel, a locked account, the history's expiry and
 rollback (B-905).
 
 ## The default seed (`seed.json`)

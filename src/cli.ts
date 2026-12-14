@@ -134,6 +134,8 @@ import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsA
 import { MASK_VERSION } from "./mask.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
+import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
+import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./rollback-text.js";
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitiseReason, type Attribution, type WrapHooks } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
@@ -1006,34 +1008,18 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
 /** Run fields whose text comes from the instance (B-214). */
 const RUN_UNTRUSTED = ["result", "error", "precondition", "platformError", "platformLog", "platformMessages", "logs", "domain", "resultCapped"] as const;
 
-/**
- * B-255: what to do after a run in write mode failed (exit 1). Its writes before the failure
- * stay committed (a background script has no transaction), so running it again repeats them.
- * `rollbackContext` is the runner's: set only for a run that asked for rollback recording.
- */
-function writeFailureNext(rollbackContext: string | undefined, recorded: boolean): string {
-  const check = rollbackContext
-    ? `Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${rollbackContext})`
-    : `Check their effects with a read-only script (${recorded ? "the page named no rollback context for this run" : "no rollback context was recorded"})`;
-  return `Do not re-run this script: its writes before the failure may have committed. ${check}; then fix the script and run it only on the remaining rows.`;
-}
-
-/**
- * B-232, B-233: what to do after a run in write mode ended with an unknown outcome (exit 4: no answer,
- * an answer that is not a script page, or a completed page without the wrapper's markers). It may have
- * run, partly or wholly, so it is never re-run as it is: its effects are checked with a read. `history
- * resolve <runId>` is named only as not available yet, never as a line to run: until B-921 builds it,
- * it refuses not-built with `ran: "no"`, which reads as "make the change with run". B-921 switches the
- * note to its runnable line. `writesMayHaveCommitted` stays exit 1's (B-255).
- */
-function writeUnknownNext(rollbackContext: string | undefined, recorded: boolean): string {
-  const check = rollbackContext
-    ? `Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${rollbackContext})`
-    : `Check their effects with a read-only script (${recorded ? "no rollback context came back for this run" : "no rollback context was recorded"})`;
-  return (
-    `Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. ${check}; then run it only on the remaining rows. ` +
-    "history resolve <runId> will settle such an outcome once B-921 builds it; it is not available yet."
-  );
+/** B-028: a write run's handles, as the run document and the `finished` line carry them; `historyId` is already there. */
+function handleFields(
+  handles: Handles,
+): Pick<RunOutput, "rollbackContext" | "reversible" | "rollbackUntil" | "rollbackUntilSource" | "historyExpires" | "historyExpiresSource"> {
+  return {
+    ...(handles.rollbackContext ? { rollbackContext: handles.rollbackContext } : {}),
+    reversible: handles.reversible,
+    rollbackUntil: handles.rollbackUntil,
+    ...(handles.rollbackUntilSource ? { rollbackUntilSource: handles.rollbackUntilSource } : {}),
+    historyExpires: handles.historyExpires,
+    ...(handles.historyExpiresSource ? { historyExpiresSource: handles.historyExpiresSource } : {}),
+  };
 }
 
 /**
@@ -1091,7 +1077,13 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.domain ? { domain: output.domain } : {}),
     ...(output.capture ? { capture: output.capture } : {}),
     ...(output.kb ? { kb: output.kb } : {}),
+    ...(output.historyId && output.reversible ? { historyId: output.historyId } : {}),
     ...(output.rollbackContext ? { rollbackContext: output.rollbackContext } : {}),
+    ...(output.reversible ? { reversible: output.reversible } : {}),
+    ...(output.rollbackUntil ? { rollbackUntil: output.rollbackUntil } : {}),
+    ...(output.rollbackUntilSource ? { rollbackUntilSource: output.rollbackUntilSource } : {}),
+    ...(output.historyExpires ? { historyExpires: output.historyExpires } : {}),
+    ...(output.historyExpiresSource ? { historyExpiresSource: output.historyExpiresSource } : {}),
     ...(output.target ? { target: output.target } : {}),
     durationMs: output.durationMs,
     ...(output.host ? { host: output.host } : {}),
@@ -2770,6 +2762,15 @@ const COMMANDS: readonly Command[] = [
           fetchImpl: ctx.deps.fetchImpl,
           ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
           ...authBackoff(ctx),
+          // B-028: after a write run that came back with a history id, one generated read-only script in the same session.
+          ...(writeMode
+            ? {
+                followUp: (first: { historyId?: string }) =>
+                  isSysId(first.historyId)
+                    ? { script: followUpScript(first.historyId), trailer: attributionTrailer(attributionOf(ctx, profile, "run", runId), "rollback") }
+                    : undefined,
+              }
+            : {}),
         },
         { command: "run", id: runId, writeMode, stderr: ctx.io.stderr },
       );
@@ -2789,7 +2790,24 @@ const COMMANDS: readonly Command[] = [
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const runMeta = runBuildMeta(ctx, profile.name, kb);
       const domain = runDomain(ctx, profile.name, kb, runMeta, result);
-      const { capped, ...answer } = result;
+      const { capped, rollbackLink, followUp, ...answer } = result;
+      const handles =
+        writeMode && result.historyId && result.ran !== "no"
+          ? resolveHandles({
+              historyId: result.historyId,
+              ...(rollbackLink ? { headerContext: rollbackLink } : {}),
+              requested: rollback,
+              ...(followUp ? { followUp } : {}),
+              at: ctx.deps.now(),
+            })
+          : undefined;
+      // The row's context, not the page's link, is the run's (B-028).
+      if (handles) delete answer.rollbackContext;
+      const undo: RollbackHandles = handles ?? {
+        ...(result.historyId ? { historyId: result.historyId } : {}),
+        reversible: "unknown",
+        rollbackUntil: "unknown",
+      };
       // B-255: a failed run in write mode (--write, or the analyzer found a W/X write) may have
       // committed writes before it failed; it must never be re-run as it is (writeMode, above).
       // B-279: only after the script started; a failure proven before its first line wrote nothing.
@@ -2812,8 +2830,8 @@ const COMMANDS: readonly Command[] = [
               ...(redacted.platformMessages ? { platformMessages: redacted.platformMessages } : {}),
               ...(redacted.redactions ? { redactions: redacted.redactions } : {}),
             }),
-        ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(result.rollbackContext, rollback) } : {}),
-        ...(writeUnknown ? { next: writeUnknownNext(result.rollbackContext, rollback) } : {}),
+        ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(undo) } : {}),
+        ...(writeUnknown ? { next: writeUnknownNext(undo) } : {}),
         ...(result.ran === "no" && (result.failure === "precondition" || result.error?.kind === "compile")
           ? {
               next: notStartedNext(result),
@@ -2821,6 +2839,7 @@ const COMMANDS: readonly Command[] = [
               ...(result.precondition && result.precondition.kind !== "schema" ? { stopRetrying: true as const } : {}),
             }
           : {}),
+        ...(handles ? handleFields(handles) : {}),
         ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),
@@ -2830,6 +2849,7 @@ const COMMANDS: readonly Command[] = [
         host: new URL(profile.baseUrl).host,
       };
       if (fileWarnings.length) output.warnings = [...fileWarnings, ...(output.warnings ?? [])];
+      if (handles?.warnings.length) output.warnings = [...(output.warnings ?? []), ...handles.warnings];
       if (capped) {
         output.warnings = [
           ...(output.warnings ?? []),
@@ -2868,6 +2888,7 @@ const COMMANDS: readonly Command[] = [
               ),
               durationMs: result.durationMs,
               ...(result.historyId ? { historyId: result.historyId } : {}),
+              ...(handles ? handleFields(handles) : {}),
             },
             ctx.home,
             historyOptions(ctx, sweepWarnings),

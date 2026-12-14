@@ -173,9 +173,9 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
 `ai-4-snow run .ai4snow/<name>.js -i <name> --write --reason "<the user's request>" [--ticket <id>] --approve <approveHash>`.
 - `--reason` is required; add `--ticket <ID>` if the user named one. Both go to the history and
   the trailer the CLI appends (never write it, nor a comment starting `ai-4-snow`: refused). Rollback is recorded by default.
-- `--no-rollback` only if the user asks; `rollbackContext` names the recorded rollback. Rollback does
-  **not** undo outbound calls (REST/SOAP/e-mail sent), events and the work they trigger, flows and
-  other async work in other transactions, or schema side effects (tables, fields, indexes): say so first.
+- `--no-rollback` only if the user asks. Every write run prints `historyId`, `rollbackContext`, `reversible`
+  and `rollbackUntil` (`"unknown"` when the date could not be read). A rollback is the user's action, not a
+  command: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it. Say so first.
 - `--allow RULE[,RULE]` unlocks a tier-X operation (outbound call, system property, …) only
   when `next` names it and the user approved that operation.
 - Report the affected count; only `insert()` / `update()` return values prove a write. After

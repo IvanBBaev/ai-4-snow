@@ -63,6 +63,11 @@ const PLATFORM_TABLES = {
       sys_scope: ref("sys_scope"),
     },
   },
+  sys_script_execution_history: {
+    label: "Script Execution History",
+    display: "sys_id",
+    fields: { script: {}, result: {}, started: {}, finished: {}, executed_by: {}, rollback_context: {}, transaction: {} },
+  },
   sys_choice: { label: "Choice", display: "label", fields: { name: {}, element: {}, value: {}, label: {}, sequence: int, inactive: bool, language: {} } },
   sys_script_include: {
     label: "Script Include",

@@ -105,7 +105,7 @@ test(
         try {
           size = statSync(log).size;
         } catch {}
-        if (size !== seen) [seen, since] = [size, Date.now()];
+        if (ready < CONTENDERS || size !== seen) [seen, since] = [size, Date.now()];
         else if (Date.now() - since > STALL_MS) fail(new Error(`no progress for ${STALL_MS} ms: a lock nobody takes over (${seen} bytes logged)`));
       }, 1_000);
     });

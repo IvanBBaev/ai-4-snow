@@ -9,9 +9,18 @@
 // Lines written before B-252 are scrubbed: every history read or write first sweeps the files of
 // the history folder (and of the old layout's, until one sweep of it completes) and rewrites
 // each one not scrubbed yet under its own lock, without result values, plain result hashes and
-// key names, every entry otherwise kept, behind a `scrubbed` marker line. Files are streamed in
-// chunks, never read whole; a rewrite is flushed to disk before it replaces the file. Readers
+// key names, behind a `scrubbed` marker line that names the scrub's version. Files are streamed
+// in chunks, never read whole; a rewrite is flushed to disk before it replaces the file. Readers
 // scrub every old line they return.
+//
+// Scrub version 3 (FIX-057; version 2 is B-239's, which drops the plain hashes of v2 lines) rewrites
+// once more each file whose marker names an older version, with both rules in one pass: no part
+// of a line is kept as it was unless it is JSON and scrubbed. A part that is not JSON, or
+// is over the size limit, becomes what readers show of it (B-252's placeholder, or an oversized
+// line's leading plain members), and one readers show nothing of becomes a `dropped` line that
+// keeps only its size, and its time and id in the form this CLI writes them. Readers skip it as
+// they skip the marker. The sweep and the purge also remove the temporary files that rewrites cut
+// short by a crash left behind, under their journals' locks.
 //
 // Glued lines (FIX-022): an append starts with a newline when the file does not end in one (an
 // editor saved it without, or an append was cut short). A line that is not JSON, such as one an
@@ -31,6 +40,7 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -39,6 +49,7 @@ import {
   renameSync,
   rmSync,
   type BigIntStats,
+  unlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -194,12 +205,26 @@ export interface BlockedEntry {
 
 export type HistoryLine = StartedEntry | FinishedEntry | BlockedEntry;
 
-/** The first line of a file this version wrote: its older lines are scrubbed (B-252). Readers skip it. */
+/** The first line of a file this version wrote: its older lines are scrubbed (B-252), by the scrub version `scrub`. Readers skip it. */
 export interface ScrubbedMarker {
   v: LineVersion;
   kind: "scrubbed";
   at: string;
   scrub: number;
+}
+
+/**
+ * What scrub version 3 writes in place of a part it drops (FIX-057): a part readers show nothing
+ * of. It keeps the part's size in bytes, and its time and run id only in the form this CLI writes
+ * them; nothing else of the part. Readers skip it as they skip the marker.
+ */
+export interface DroppedLine {
+  v: LineVersion;
+  kind: "dropped";
+  scrub: number;
+  bytes: number;
+  at?: string;
+  id?: string;
 }
 
 /** One run as read back: the started line merged with its finished line. */
@@ -264,10 +289,11 @@ export interface HistoryOptions {
 }
 
 /**
- * The scrub rule's version; a marker with a lower one makes the next write scrub again. 2 (B-239):
- * the plain script, input and file hashes of v2 lines go too.
+ * The scrub rule's version; a marker with a lower one (or none) makes the next history read or
+ * write scrub the file again. 1: B-252. 2 (B-239): the plain script, input and file hashes of v2
+ * lines go too. 3 (FIX-057): no part of a line is kept as it was unless it is JSON.
  */
-const SCRUB_VERSION = 2;
+const SCRUB_VERSION = 3;
 export const HISTORY_LOCK_WAIT_MS = 10_000;
 /** A scrub or purge renews its file's lock at least this often while it streams; the lock's TTL is this plus LOCK_GRACE_MS (B-022). */
 const HISTORY_RENEW_MS = 10_000;
@@ -536,6 +562,11 @@ function isMarker(line: unknown): boolean {
   return isRecord(line) && isLineVersion(line.v) && line.kind === "scrubbed";
 }
 
+/** A dropped line (FIX-057): readers skip it where they skip the marker. */
+function isDropped(line: unknown): boolean {
+  return isRecord(line) && isLineVersion(line.v) && line.kind === "dropped";
+}
+
 function parseOne(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
@@ -632,6 +663,32 @@ const PLACEHOLDER_TYPES: Record<string, (value: unknown) => boolean> = {
 /** True when a line's leading members make it a finished line or a 0.1 line, the kinds that can hold a whole result. */
 function holdsResult(members: Record<string, unknown>): boolean {
   return (isLineVersion(members.v) && members.kind === "finished") || (members.v === undefined && typeof members.at === "string");
+}
+
+/** A time as `Date.prototype.toISOString` writes it, and a run id as `randomUUID` writes it (newRunId). */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function isIsoTime(value: unknown): value is string {
+  if (typeof value !== "string" || !ISO_TIME.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+/**
+ * The dropped line of a part (FIX-057), from its start (`head`) and its size: the part's time and
+ * run id only when its leading members hold them exactly as this CLI writes them, else neither.
+ */
+function droppedLine(head: string, bytes: number): DroppedLine {
+  const { at, id } = leadingMembers(head);
+  return {
+    v: HISTORY_VERSION,
+    kind: "dropped",
+    scrub: SCRUB_VERSION,
+    bytes,
+    ...(isIsoTime(at) ? { at } : {}),
+    ...(typeof id === "string" && RUN_ID.test(id) ? { id } : {}),
+  };
 }
 
 /** A line of a history file: its text, or the start of a line longer than the limit. */
@@ -764,20 +821,17 @@ type Piece = { text: string; parsed: unknown; bytes: number } | { head: string; 
 
 /**
  * The pieces of a line: the line itself when it is JSON or too long to build, else its glued
- * pieces. When the line's start as B-252 read it, or its first piece, can hold a result (a
- * finished or 0.1 line), which made the whole line its placeholder before FIX-022, a later piece
- * that is not JSON and holds no result is left out as it was then: it may hold the rest of that
- * result.
+ * pieces. Readers show nothing of a piece that is not JSON and holds no result, and scrub
+ * version 3 drops it (FIX-022 left such a piece out of the scrub and the purge after a start that
+ * can hold a result, as it may hold the rest of that result; FIX-057 drops each one wherever it
+ * sits, and records that it did).
  */
 function linePieces(line: FileLine, maxPieces: number): Piece[] {
   if (!("text" in line)) return [line];
   const parsed = parseOne(line.text);
   const texts = parsed === undefined ? gluedPieces(line.text, maxPieces) : [];
   if (texts.length < 2) return [{ text: line.text, parsed, bytes: line.bytes }];
-  const pieces = texts.map((text) => ({ text, parsed: parseOne(text), bytes: Buffer.byteLength(text) }));
-  const [first] = pieces;
-  if (!first || !(holdsResult(leadingMembers(pieceHead(first))) || holdsResult(leadingMembers(line.text.slice(0, HEAD_BYTES))))) return pieces;
-  return pieces.filter((piece) => piece === first || piece.parsed !== undefined || holdsResult(leadingMembers(pieceHead(piece))));
+  return texts.map((text) => ({ text, parsed: parseOne(text), bytes: Buffer.byteLength(text) }));
 }
 
 /** The start of a piece, for the members it holds completely. */
@@ -789,6 +843,8 @@ function pieceHead(piece: Piece): string {
  * A piece as readers take it: its value, else what B-252 keeps of an unreadable or oversized line
  * (undefined: nothing). Of an oversized line that holds no result, only the members that are
  * scalars or objects of scalars are shown: a line glued on where a value starts is never one.
+ * The view is built from the line's first 64 KiB, so it stays far below the size limit; scrub
+ * version 3 writes it in place of the line (FIX-057).
  */
 function pieceValue(piece: Piece): unknown {
   if (!("text" in piece)) {
@@ -809,17 +865,6 @@ function writeAll(fd: number, data: Buffer, fs: Pick<HistoryFs, "writeSync"> = N
   }
 }
 
-/** Copies a byte range of one open file into another, a chunk at a time. */
-function copyRange(source: number, target: number, offset: number, bytes: number): void {
-  const chunk = Buffer.alloc(CHUNK_BYTES);
-  for (let done = 0; done < bytes;) {
-    const read = readSync(source, chunk, 0, Math.min(CHUNK_BYTES, bytes - done), offset + done);
-    if (read === 0) throw new Error("the history file shrank while it was rewritten");
-    writeAll(target, chunk.subarray(0, read));
-    done += read;
-  }
-}
-
 /** Flushes a folder's entries (a rename) to disk; Windows cannot open a folder for that. */
 function syncFolder(dir: string): void {
   if (process.platform === "win32") return;
@@ -834,17 +879,14 @@ function syncFolder(dir: string): void {
   }
 }
 
-/** Keep an oversized line's bytes as they are. */
-const COPY = Symbol("copy");
-
 /**
  * Rewrites a history file line by line, streamed, into a temporary file that is flushed to disk
  * and renamed over it (the folder is flushed too), so a crash leaves the old file or the new one.
- * `map` gives a line's new text, null to drop it, or COPY for an oversized line kept as it is.
- * `lock` is the file's lock: renewed while the rewrite streams, and once more just before the
- * rename, which never happens once the lock was lost (B-022).
+ * `map` gives a line's new text, or null to drop it. `lock` is the file's lock: renewed while the
+ * rewrite streams, and once more just before the rename, which never happens once the lock was
+ * lost (B-022).
  */
-function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null | typeof COPY, maxLine: number, lock: Lock): void {
+function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null, maxLine: number, lock: Lock): void {
   const fence = renewing(lock);
   const temp = `${file}.tmp-${process.pid}`;
   const target = openSync(temp, "w", 0o600);
@@ -862,13 +904,7 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
       for (const line of fileLines(source, maxLine)) {
         const text = map(line);
         if (text === null) continue;
-        if (text === COPY) {
-          flush();
-          copyRange(source, target, line.offset, line.bytes);
-          pending = "\n";
-        } else {
-          pending += `${text}\n`;
-        }
+        pending += `${text}\n`;
         if (pending.length > CHUNK_BYTES) flush();
       }
     }
@@ -894,45 +930,42 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
 
 /** The members that held a plain hash before B-239 (v2 lines, and B-211's results). */
 const PLAIN_HASH_NAMES = new Set(["scriptSha256", "inputHash", "sha256"]);
-/** Such a member and its hex value, whole or torn off at the line's end, in the text of a line that does not parse (its value is emptied). */
-const PLAIN_HASH = /("(?:scriptSha256|inputHash|sha256)"\s*:\s*)"[0-9a-fA-F]{1,64}(?:"|$)/g;
 
-/** One piece scrubbed for the rewrite: its new text (unchanged, its exact text), null for the marker, COPY for an oversized line kept as it is. */
-function scrubPiece(piece: Piece, keyOf?: HistoryOptions["keyOf"]): string | null | typeof COPY {
-  if (!("text" in piece)) {
-    const placeholder = placeholderLine(piece.head, piece.bytes, "oversized");
-    return placeholder ? JSON.stringify(placeholder) : COPY;
+/**
+ * One piece as the rewrite writes it (scrub version 3, FIX-057): its new text and the value
+ * readers take from that text, or null for an old marker. JSON is scrubbed (scrubLine: B-252's
+ * rule, and B-239's plain hashes and `keyOf`) and keeps its exact text when that changes nothing.
+ * Nothing else is kept as it was: a piece that is not JSON, or a line over the limit, becomes what
+ * readers show of it (pieceValue: B-252's placeholder, or an oversized line's leading plain
+ * members, never a plain hash), scrubbed the same way; and a piece readers show nothing of (text
+ * that is not JSON and holds no result, or an oversized line that starts as a marker or a dropped
+ * line) becomes its dropped line, which holds no hash. B-239's blanking of the plain hashes of a
+ * torn line kept as text has no text left to act on.
+ */
+function scrubPiece(piece: Piece, keyOf?: HistoryOptions["keyOf"]): { text: string; value: unknown } | null {
+  if ("text" in piece && piece.parsed !== undefined) {
+    const { text, parsed } = piece;
+    if (isMarker(parsed)) return null;
+    const value = scrubLine(parsed, keyOf);
+    if (value === parsed) return { text, value };
+    const json = JSON.stringify(value);
+    return { text: json === JSON.stringify(parsed) ? text : json, value };
   }
-  const { text, parsed } = piece;
-  if (parsed === undefined) {
-    const placeholder = placeholderLine(pieceHead(piece), piece.bytes, "unreadable");
-    // B-239: a torn line kept as text loses the values of its plain hashes (a started line's, say).
-    return placeholder ? JSON.stringify(placeholder) : text.replace(PLAIN_HASH, '$1""');
-  }
-  if (isMarker(parsed)) return null;
-  const scrubbed = scrubLine(parsed, keyOf);
-  if (scrubbed === parsed) return text;
-  const json = JSON.stringify(scrubbed);
-  return json === JSON.stringify(parsed) ? text : json;
+  const shown = pieceValue(piece);
+  const value = shown === undefined || isMarker(shown) || isDropped(shown) ? droppedLine(pieceHead(piece), piece.bytes) : scrubLine(shown, keyOf);
+  return { text: JSON.stringify(value), value };
 }
 
 /**
  * One line scrubbed for the rewrite, piece by piece, each piece of a glued line on a line of its
- * own (FIX-022); `keep` picks the pieces to write. Null when nothing is left of it.
+ * own (FIX-022); `keep` picks the pieces to write by the value readers take from each. Null when
+ * nothing is left of it.
  */
-function scrubFileLine(
-  line: FileLine,
-  maxPieces: number,
-  keep: (piece: Piece) => boolean = () => true,
-  keyOf?: HistoryOptions["keyOf"],
-): string | null | typeof COPY {
+function scrubFileLine(line: FileLine, maxPieces: number, keep: (value: unknown) => boolean = () => true, keyOf?: HistoryOptions["keyOf"]): string | null {
   const texts: string[] = [];
   for (const piece of linePieces(line, maxPieces)) {
-    if (!keep(piece)) continue;
-    const text = scrubPiece(piece, keyOf);
-    // Only a line over the limit is copied, and it is never cut.
-    if (text === COPY) return COPY;
-    if (text !== null) texts.push(text);
+    const scrubbed = scrubPiece(piece, keyOf);
+    if (scrubbed && keep(scrubbed.value)) texts.push(scrubbed.text);
   }
   return texts.length ? texts.join("\n") : null;
 }
@@ -1073,9 +1106,9 @@ function renewing(lock: Lock): (final: boolean) => void {
 }
 
 /**
- * The scrub of one file, under its lock: every line rewritten by scrubLine behind a marker line
- * (a line that is not JSON stays as it is). An append scrubs under its own lock first (B-024), so
- * no line is lost to the rename.
+ * The scrub of one file, under its lock: every line rewritten piece by piece by scrubPiece behind
+ * a marker line of the current scrub version. An append scrubs under its own lock first (B-024),
+ * so no line is lost to the rename.
  */
 function scrubFile(file: string, options: HistoryOptions): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -1087,7 +1120,7 @@ function scrubFile(file: string, options: HistoryOptions): void {
   }
 }
 
-/** The scrub of a file whose lock the caller holds; nothing when it starts with the marker already. */
+/** The scrub of a file whose lock the caller holds; nothing when it starts with the marker of the current scrub version (or a later one) already. */
 function scrubLocked(file: string, options: HistoryOptions, lock: Lock): void {
   if (isScrubbed(file)) return;
   rewriteFile(
@@ -1109,19 +1142,87 @@ function sweptAlready(marker: string): boolean {
   }
 }
 
-/** Scrubs every `*.jsonl` of a folder whose first line is not the marker; false when one could not be (it was reported). */
+/** A rewrite's temporary file, named as rewriteFile names it: its file's name, `.tmp-` and a process id. */
+const LEFTOVER = /^(.*\.jsonl)\.tmp-\d+$/;
+
+/**
+ * Removes one temporary file an interrupted rewrite left (FIX-057), under its file's lock, which
+ * the caller holds. It is lstat'ed first, and the entry alone is unlinked, only when it is a
+ * regular file or a link (never what a link points to); anything else is reported and left. False
+ * when it is left; a failure goes to `warn` with its errno alone, and is tried again next time.
+ */
+function removeLeftover(entry: string, options: HistoryOptions): boolean {
+  try {
+    const stat = lstatSync(entry);
+    if (!stat.isFile() && !stat.isSymbolicLink()) {
+      options.warn?.(`${entry} is named like a history rewrite's temporary file but is neither a file nor a link: left alone`);
+      return false;
+    }
+    unlinkSync(entry);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return true;
+    options.warn?.(`history file ${entry}, left by an interrupted rewrite, not removed yet (tried again next time): ${reason(error)}`);
+    return false;
+  }
+}
+
+/**
+ * Removes the temporary files that interrupted rewrites left among a folder's `names` (FIX-057),
+ * each under its file's lock, taken without waiting: a lock another process holds means a rewrite
+ * that still runs owns its temporary file, which is left, silently, for next time. False when one
+ * is left.
+ */
+function removeLeftovers(folder: string, names: string[], options: HistoryOptions): boolean {
+  let complete = true;
+  for (const name of names) {
+    const file = LEFTOVER.exec(name)?.[1];
+    if (file === undefined) continue;
+    const entry = path.join(folder, name);
+    try {
+      const lock = lockHistory(path.join(folder, file), { ...options, lockWaitMs: 0 });
+      try {
+        if (!removeLeftover(entry, options)) complete = false;
+      } finally {
+        lock.release();
+      }
+    } catch (error) {
+      complete = false;
+      if (!(error instanceof HistoryLockedError))
+        options.warn?.(`history file ${entry}, left by an interrupted rewrite, not removed yet (tried again next time): ${reason(error)}`);
+    }
+  }
+  return complete;
+}
+
+/** Removes the temporary files that interrupted rewrites of `file` left, under its lock, which the caller holds (history purge; FIX-057). */
+function removeOwnLeftovers(file: string, options: HistoryOptions): void {
+  const folder = path.dirname(file);
+  let names: string[];
+  try {
+    names = readdirSync(folder);
+  } catch {
+    return; // the purge's own read or removal of the file reports the folder's problem
+  }
+  for (const name of names.sort()) if (LEFTOVER.exec(name)?.[1] === path.basename(file)) removeLeftover(path.join(folder, name), options);
+}
+
+/**
+ * Sweeps a folder: removes the temporary files interrupted rewrites left (FIX-057), then scrubs every `*.jsonl` whose first
+ * line is not the marker of the current scrub version; false when one of either is left (a failure was reported).
+ */
 function sweepFolder(folder: string, options: HistoryOptions, except: string | undefined, isHistoryFolder: boolean): boolean {
   let names: string[];
   try {
-    names = readdirSync(folder).filter((name) => name.endsWith(".jsonl"));
+    names = readdirSync(folder).sort();
   } catch (error) {
     if (errorCode(error) === "ENOENT") return true;
     // The history folder's own problem shows in the read or write that follows.
     if (!isHistoryFolder) options.warn?.(`history folder ${folder} not scrubbed yet: ${reason(error)}`);
     return false;
   }
-  let complete = true;
-  for (const name of names.sort()) {
+  let complete = removeLeftovers(folder, names, options);
+  for (const name of names.filter((entry) => entry.endsWith(".jsonl"))) {
     const file = path.join(folder, name);
     if (file === except) continue;
     try {
@@ -1136,12 +1237,16 @@ function sweepFolder(folder: string, options: HistoryOptions, except: string | u
 
 /**
  * The sweep (B-252), before every history read or write. Each `*.jsonl` of the history folder
- * whose first line is not the marker is scrubbed under its own lock: a file written before
- * B-252 and never again, one restored from a backup or copied in, one a failed purge left
- * behind. Otherwise it costs a read of 256 bytes per file. The old layout's folder
- * (`options.legacy`), which this version never writes, is swept the same way until one sweep of
- * it completes, recorded by a marker file in the history folder. A file that fails goes to
- * `warn` and is tried again next time; `except` (a file about to be deleted) is left alone.
+ * whose first line is not the marker of the current scrub version is scrubbed under its own lock:
+ * a file written before B-252 and never again, one restored from a backup or copied in, one a
+ * failed purge left behind, and one an older scrub version marked (FIX-057). Otherwise it costs a
+ * read of 256 bytes per file. Before that, the temporary files that interrupted rewrites left are
+ * removed (FIX-057): a crash or a power loss in a rewrite leaves its temporary file, with what
+ * that rewrite had written. The old layout's folder (`options.legacy`), which this version never
+ * writes, is swept the same way until one sweep of it completes, recorded by a marker file in the
+ * history folder that names the scrub version, so a new version sweeps it once more. A file that
+ * fails goes to `warn` and is tried again next time; `except` (a file about to be deleted) is not
+ * scrubbed.
  */
 export function sweepHistory(home: string, options: HistoryOptions = {}, except?: string): void {
   if (options.keyOf) {
@@ -1344,7 +1449,8 @@ export function readHistory(instance: string, home: string = dataHome(), options
     for (const line of fileLines(fd, options.maxLine ?? MAX_LINE_BYTES)) {
       for (const piece of linePieces(line, maxPieces)) {
         const value = pieceValue(piece);
-        if (value !== undefined && !isMarker(value)) lines.push(scrubLine(value, options.keyOf));
+        // The marker and a dropped line (FIX-057) are no entry: skipped before the legacy numbering, so no legacy id moves.
+        if (value !== undefined && !isMarker(value) && !isDropped(value)) lines.push(scrubLine(value, options.keyOf));
       }
     }
   } finally {
@@ -1403,7 +1509,7 @@ export function readHistory(instance: string, home: string = dataHome(), options
   return records;
 }
 
-/** Entries of a file, counted from its raw bytes: non-blank lines other than the marker. No line is built. */
+/** Entries of a file, counted from its raw bytes: non-blank lines other than the marker (a dropped line counts, as the part it stands for did). No line is built. */
 function countEntries(file: string): number {
   const fd = openSync(file, "r");
   try {
@@ -1434,8 +1540,10 @@ function countEntries(file: string): number {
 /**
  * Removes the instance's history, under the file's lock: all of it (the file is deleted after
  * its entries are counted from the raw bytes, so no size or line length stops it), or only the
- * runs started before `before` (the rest is streamed into a scrubbed rewrite). Returns counts
- * of entries.
+ * runs started before `before` (the rest is streamed into a rewrite scrubbed as the sweep scrubs,
+ * each piece judged by the time of what it becomes: a dropped line by its own, and one without a
+ * time stays until a whole purge). Either way the temporary files interrupted rewrites of the
+ * file left are removed first, under the same lock (FIX-057). Returns counts of entries.
  */
 export function purgeHistory(instance: string, home: string = dataHome(), before?: number, options: HistoryOptions = {}): { removed: number; kept: number } {
   const file = historyFile(instance, home);
@@ -1443,6 +1551,7 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
   if (!existsSync(file)) return { removed: 0, kept: 0 };
   const lock = lockHistory(file, options);
   try {
+    removeOwnLeftovers(file, options);
     if (before === undefined) {
       const removed = countEntries(file);
       lock.renew();
@@ -1460,10 +1569,8 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
         scrubFileLine(
           line,
           options.maxPieces ?? MAX_LINE_PIECES,
-          (piece) => {
-            const parsed = "text" in piece ? piece.parsed : undefined;
-            if (isMarker(parsed)) return false;
-            if (lineTime(parsed ?? leadingMembers(pieceHead(piece))) < before) {
+          (value) => {
+            if (lineTime(value) < before) {
               removed++;
               return false;
             }

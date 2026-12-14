@@ -1095,21 +1095,39 @@ unknown, never as changed. Without the installation key or the salt a line has n
 and deleting either only makes earlier fingerprints incomparable. History written by B-025 and
 earlier (`v: 2`) loses its plain hashes in one more rewrite of each file: a `started` line's
 `scriptSha256` becomes `scriptHmac` from the script it keeps, when that is the script as sent (not
-masked) and its host's key exists and is bound to that host, and goes otherwise; `inputHash` and
-each file's `sha256` go (a torn line kept as text has their values emptied); the lines keep
-`v: 2`, and readers take both. A `v: 2` line over 64 MiB, and a line an older CLI appends after
-the new marker, keep their plain hashes on disk; no reader shows them. A process reads a file's
+masked) and its host's key exists and is bound to that host, and goes otherwise, as it does from
+what version 3 keeps of a line over 64 MiB; `inputHash` and
+each file's `sha256` go (version 2 emptied their values in a torn line it kept as text; version 3
+drops that line, below); the lines keep `v: 2`, and readers take both. A line an older CLI
+appends after the new marker keeps its plain hashes on disk; no reader shows them. A process reads a file's
 first line once and again only when the file changed, so a run sweeps the history once. History written before B-252 is
 scrubbed by the next history read or write, which checks every file of the history folder (one
 restored from a backup later too) and, until it is done, of the old layout's (`history` in
 `~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result
 hashes, its shapes become maps, a line cut short by a crash that could hold a result keeps only
-its id, time and outcome, every entry stays, and the file then starts with a
-`{"kind":"scrubbed"}` line (a file that cannot be scrubbed yet gives a warning and is tried
-again next time); `history show` never prints an old value either. Files are read in chunks and
-rewritten through a flushed temporary file, so neither their size nor a crash costs an entry.
-An append starts on a new line when the file does not end in one (an append cut short, or an
-editor that saved the file without its final newline), and a line that holds several entries
+its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":3}` line
+(a file that cannot be scrubbed yet gives a warning and is tried again next time); `history
+show` never prints an old value either. The scrub is at version 3 (FIX-057; version 2 is
+B-239's, which drops the plain hashes above): a file that version 1 (B-252) or 2 marked, and the
+old layout's folder, are scrubbed once more, with both rules in one rewrite, and a file version 3
+marked is not rewritten again. Version 3 keeps no part of a line as it was unless it is JSON, and
+B-239's rule holds in every line it keeps or writes. A part it cannot parse becomes what
+`history` shows of it: the placeholder above, or, of a line over 64 MiB that holds no result, its
+leading members that are plain values or objects of plain values, never a plain hash, and its
+size. A part `history` shows nothing of is dropped and leaves a
+`{"kind":"dropped","bytes":…}` line, with the part's time and run id only when they are in the
+form this CLI writes them, which `history` skips; such a part can hold entries an older version
+glued there, which `history` never showed either. So no value from before B-252 stays in any
+part, and `history` shows the same runs before and after. Files are read in chunks and rewritten
+through a flushed temporary file, so neither their size nor a crash costs an entry `history`
+shows. The temporary file of a rewrite that was cut short (`<instance>.jsonl.tmp-<pid>`, which
+holds what that rewrite had written, values kept by scrub versions 1 and 2 included) is removed by the
+next history command, in the history folder and the old layout's, and by `history purge`, each
+under its journal's lock: one whose lock a running rewrite holds is left for the next command,
+only a regular file or a link is removed (never what a link points to), and anything else of that
+name gives a warning.
+An append starts on a new line when the file does not end in one (an append cut short, or
+an editor that saved the file without its final newline), and a line that holds several entries
 glued together, as earlier versions could leave one, is read, scrubbed and purged entry by entry
 (FIX-022). It is cut only where the JSON shows that another line begins, never where a value may
 start, so no part of a stored result is cut out as an entry; and what readers keep of a line they
@@ -1118,10 +1136,11 @@ cannot read whole (a placeholder's id, time and outcome, or the leading members 
 starts is never shown as it. A line glued on just where a value would start stays part of the
 line before it; after text that is not JSON, or 512 levels deep, nothing more of the line is cut;
 and a line over 64 MiB, or one that would be cut into more than 1,024 pieces, is not cut at all:
-those parts still count as one unreadable line.
+each such part is judged whole, as above. `history purge --before` removes a `dropped` line by
+its time and keeps one without a time; a whole purge counts it as an entry.
 The history is a journal: it keeps
-every entry until a person changes or purges it, with no expiry by age or size (OD-15); it is
-not tamper-evident, and not an audit log. `ai-4-snow history list -i
+every entry `history` reads until a person changes or purges it, with no expiry by age or size
+(OD-15); it is not tamper-evident, and not an audit log. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON, marked `untrusted` (`entries`, `entry`: anyone with
 the data folder can edit the journal, and it holds the instance's messages) and checked by the
 tripwire; they stay within the stdout budget as printed (`AI4SNOW_MAX_STDOUT`, else 16 KB; with

@@ -599,6 +599,22 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A result value written before B-252 could stay on disk in a part of a history line that the
+  scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
+  scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap
+  or 512 levels of nesting, text after something that is not JSON, and a line over 64 MiB, which
+  was copied byte for byte; B-239's scrub version 2, which drops plain hashes, kept those parts
+  too. No command showed such a value. The scrub is now at version 3: the next history read or
+  write rewrites once more every file that version 1 or 2 marked, and the old layout's folder,
+  with both rules in one rewrite, and keeps no part of a line as it was unless it is JSON. A part
+  it cannot parse becomes what `history` shows of it (a placeholder, or a long line's leading
+  plain members and its size), and a part `history` shows nothing of becomes a
+  `{"kind":"dropped"}` line with its size, and its time and run id only in the form the CLI writes
+  them. Readers skip that line, `history purge --before` removes it by its time, `history` shows
+  the same runs as before, and a file version 3 marked is not rewritten again. The temporary file
+  of a rewrite that was cut short (`<instance>.jsonl.tmp-<pid>`), which could hold such a value
+  and which nothing removed, is removed by the next history command and by `history purge`, under
+  its journal's lock (FIX-057).
 - `doctor --offline` writes nothing, and its `-i` is a profile name. Before, `-i` was not checked:
   `-i ../../../x` made `x`, outside the data folder, the profile's knowledge and state folder, so
   the auth check read a file there, and the knowledge check converted what it took for an old flat

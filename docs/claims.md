@@ -24,7 +24,7 @@ row. Each phrase is replaced by what the code does.
 | C-24c | `audit log` | `not an audit log` | | "journal"; neither the journal nor a report built from it is an audit log |
 | C-24d | `explicit consent for every change` | | | "explicit write flags in a command the harness shows": a write needs `--write --reason`, a tier-X effect `--allow <rule>`, and a person sees them where the harness asks before it runs a command (B-435) |
 | C-24e | `sanitised`, `sanitized` | | | what is masked: secret values in output become `[REDACTED:secret]` (B-216, B-250); `--reason` and `--ticket` are flattened to one line of at most 120 characters, and nothing in them is masked |
-| C-24f | `story audit`, `ai-4-snow audit`, `audit export` | | | the checks by their names: `story verify`, whose CHECK read reconciles a story with the instance, coming (B-918, B-919); hash chains and an export are not built (OD-15) |
+| C-24f | `story audit`, `ai-4-snow audit`, `audit export` | | | the checks by their names: `story verify`, whose CHECK read reconciles a story with the instance, coming (B-918); hash chains and an export are not built (OD-15) |
 | C-24g | `governance` | `Scripting Governance` | | never the name of a feature; ServiceNow's Scripting Governance keeps its name, and ai-4-snow's controls are named by what they do |
 | C-24h | `governed` | | B-913, B-914 | "human-controlled" (OD-29); once the signed approvals are on `main`, B-521 allows "governed" only with "a person approves; the CLI enforces", and never next to Scripting Governance |
 

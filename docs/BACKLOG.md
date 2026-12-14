@@ -18781,6 +18781,32 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the repository's hygiene test reads the full matrix from both jobs, asserts
   `max-parallel: 2`, and asserts the shared steps.
 
+### FIX-054 — A discover that meets another command's knowledge lock says what holds it
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-022, FIX-032 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-032's review, round 1, finding 2 (low). FIX-032 makes every asking command a
+  second holder of an instance's knowledge lock, for the moment it deletes replaced builds of an
+  older masking (OD-62). The lock records no purpose, so a discover that meets that lock says
+  "another discover … has been running", and no discover is running.
+- **Files:** `src/lock.ts` (the holder record), `src/knowledge/store.ts` (the purge takes the
+  lock), `src/knowledge/discover.ts` (the busy message and the takeover warning), README.md, the
+  lock and discover tests.
+- **What to do:**
+  1. The lock's holder record carries a purpose, `discover` or `purge`. A record without one
+     reads as `discover`, so a lock written before this item keeps its meaning.
+  2. A discover that meets a purge's lock waits for it briefly (B-022's `waitMs`, a few seconds).
+     If the lock is still held after that, it fails `busy` with a message that names the purge,
+     never "another discover", and says that nothing was sent and to run discover again in a
+     moment.
+  3. The takeover warning names the dead holder's purpose.
+  4. README says what the message now says, in place of FIX-032's interim sentence.
+- **Acceptance criteria:**
+  1. A discover that meets a held purge lock gets the purge's message, not "another discover".
+  2. A discover whose purge releases within the wait runs.
+  3. A discover holder's message is unchanged, and a lock file without a purpose reads as a
+     discover.
+- **Tests to add:** the three cases, in the lock and discover tests.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

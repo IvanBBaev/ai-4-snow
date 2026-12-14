@@ -697,6 +697,7 @@ How the table works:
 | FIX-050 | "`frame.v1` cross-field rules and the `info` type: checkFrame must refuse what the schema cannot say" | FIX | STORY | 0.9-preview | 3 | B-902 | todo | [spec](BACKLOG.md#fix-050--framev1-cross-field-rules-and-the-info-type-checkframe-must-refuse-what-the-schema-cannot-say) |
 | FIX-051 | "B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)" | FIX | WRAPPER | story-v1 | 1 | B-279 | todo | [spec](BACKLOG.md#fix-051--b-219-verification-of-b-279s-compile-step-on-real-rhino-es-level-probe-compile-guard) |
 | FIX-052 | "Nightly: the macOS legs two at a time" | FIX | INFRA | 0.9-internal | 1 | — | done 1abdbdb | [spec](BACKLOG.md#fix-052--nightly-the-macos-legs-two-at-a-time) |
+| FIX-054 | "A discover that meets another command's knowledge lock says what holds it" | FIX | KNOWLEDGE | 0.9-preview | 2 | B-022, FIX-032 | todo | [spec](BACKLOG.md#fix-054--a-discover-that-meets-another-commands-knowledge-lock-says-what-holds-it) |
 | CHORE-001 | "eslint 10; Dependabot skips the majors of `@types/node` and `typescript`" | CHORE | INFRA | 0.9-internal | 1 | — | done 0e79ebc | [spec](BACKLOG.md#chore-001--eslint-10-dependabot-skips-the-majors-of-typesnode-and-typescript) |
 | CHORE-002 | "CI refuses a new commit whose message carries a `Co-authored-by:` line" | CHORE | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#chore-002--ci-refuses-a-new-commit-whose-message-carries-a-co-authored-by-line) |
 <!-- backlog:table:end -->

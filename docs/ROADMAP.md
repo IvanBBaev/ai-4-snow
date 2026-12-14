@@ -187,6 +187,7 @@ How the table works:
 | OD-68 | Decision epoch E8: the 0.9-internal cut for the owner's own use: its list, B-018, the cut marked by its SHA | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-68--decision-epoch-e8-the-09-internal-cut-for-the-owners-own-use-its-list-b-018-the-cut-marked-by-its-sha) |
 | OD-69 | Decision epoch E9: the licence is GPL-3.0-or-later | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-69--decision-epoch-e9-the-licence-is-gpl-30-or-later) |
 | OD-70 | Decision epoch E10: the six parked items of 0.9-internal return to todo | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-70--decision-epoch-e10-the-six-parked-items-of-09-internal-return-to-todo) |
+| OD-71 | Decision epoch E11: macOS leaves the branch gates until the 0.9-internal cut | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-71--decision-epoch-e11-macos-leaves-the-branch-gates-until-the-09-internal-cut) |
 | B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | 0.9-internal | — | — | done eda25b7 | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
 | B-002 | Exit-code contract and JSON error envelope | W0 | — | 0.9-internal | — | B-001 | done 1f24acb | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | — | 0.9-internal | — | B-002 | done c620c43 | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |

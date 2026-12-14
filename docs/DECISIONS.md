@@ -34,7 +34,8 @@ wins.
     of decision epoch E3 (OD-63), `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64),
     `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), `E6-Q1`…`E6-Q13` those of decision
     epoch E6 (OD-66), `E7-Q1` that of decision epoch E7 (OD-67), `E8-Q1`…`E8-Q8` those of
-    decision epoch E8 (OD-68), and `E9-Q1` that of decision epoch E9 (OD-69).
+    decision epoch E8 (OD-68), `E9-Q1` that of decision epoch E9 (OD-69), `E10-Q1`…`E10-Q4`
+    those of decision epoch E10 (OD-70), and `E11-Q1` that of decision epoch E11 (OD-71).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -6246,6 +6247,37 @@ or an earlier entry disagrees, the entry here wins.
 - **Affects:** the status files of the six items, the ROADMAP's work-item table and
   release-progress block.
 - **Source:** the owner's answer in the chat of 2026-12-14 (E10-Q1).
+
+### OD-71 — Decision epoch E11: macOS leaves the branch gates until the 0.9-internal cut
+- **Status:** decided (owner), 2026-12-14: temporary. It lapses when the 0.9-internal cut is
+  recorded (B-513), and the tiers of OD-38 (C15), as OD-57 (I4-U15) refined them, apply again.
+- **Decision:**
+  - The branch gate (E11-Q1) runs `check` and the Linux and Windows test legs. A platform path
+    adds the Windows 22.13.0 leg, and no macOS leg.
+  - macOS runs in three places:
+    - the nightly on `main`, which also runs every 4 hours until the cut and skips a SHA it has
+      already passed;
+    - every full-tier dispatch;
+    - the cut's full tier and nightly on the cut SHA, as B-513 requires. That requirement is
+      unchanged.
+  - A macOS failure on `main` is a P1 FIX, and it lands before the next item that changes the
+    failing area.
+  - The test job allows a macOS leg 45 minutes of running time, and the other legs keep 15.
+    GitHub fails a hosted job that no runner acquires within about 15 minutes, whatever its
+    limit, so a leg that never starts still fails.
+  - A macOS leg in the nightly, a full-tier dispatch or the cut's own run can fail the same way.
+    It is re-run, not treated as a failing test.
+- **Reason:**
+  - GitHub's hosted macOS runners kept platform legs waiting 10 to 30 minutes.
+  - GitHub's hosted macOS runners were scarce: a job no runner acquired failed at about 15
+    minutes with "not acquired", whatever its `timeout-minutes` (one leg was created at 17:47:04
+    and failed at 18:02:05 with no runner and no steps), and the gate failed with no failing test.
+  - The release still gets every macOS check before the cut.
+- **Amends:** OD-38 (C15) and OD-57 (I4-U15), until the cut.
+- **Affects:** `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`,
+  `scripts/ci-tier.mjs`, `test/ci-tier.test.js`, CONTRIBUTING (CI). B-513's CI line is
+  unchanged.
+- **Source:** the owner's answer of 2026-12-14 (E11-Q1).
 
 ---
 

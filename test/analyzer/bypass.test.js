@@ -98,6 +98,15 @@ const BLOCKED = [
   ["GlideQuery through variables", "var q = new GlideQuery('incident'); q.where('active', false); var w = q; w.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
   ["computed bulk method", "var w = 'delete' + 'Multiple'; new GlideQuery('incident')[w]();", ["WRITE-BULK", "WRITE-UNFILTERED-BULK"]],
   ["GlideMultipleDelete without a filter", "var md = new GlideMultipleDelete('incident'); md.execute();", ["WRITE-UNFILTERED-BULK"]],
+  // The reserved ai4snow.policy property (OD-31)
+  ["reserved property by setProperty", "gs.setProperty('ai4snow.policy', 'x');", ["WRITE-POLICY-PROPERTY"]],
+  ["reserved property, other case and joined literals", "gs.setProperty('Ai4Snow' + '.POLICY', 'x');", ["WRITE-POLICY-PROPERTY"]],
+  ["reserved property through a variable", "var n = 'ai4snow.policy'; gs.setProperty(n, 'x');", ["WRITE-POLICY-PROPERTY"]],
+  [
+    "reserved property by sys_properties insert",
+    "var p = new GlideRecord('sys_properties'); p.name = 'ai4snow.policy'; p.insert();",
+    ["WRITE-POLICY-PROPERTY"],
+  ],
   // Java and asynchronous jobs
   ["Packages", "var rt = Packages.java.lang.Runtime.getRuntime();", ["EXEC-JAVA"]],
   ["aliased Packages", "var P = Packages; P.java.io.File;", ["EXEC-JAVA"]],

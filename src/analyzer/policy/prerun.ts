@@ -151,6 +151,12 @@ const BULK_WRITE_RULES: ReadonlySet<string> = new Set(["WRITE-BULK", "WRITE-UNFI
  */
 export const HEAVY_RULE = "PERF-HUGE-TABLE";
 
+/**
+ * The property `ai4snow.policy` is reserved for the instance owner (OD-31): a script that writes
+ * it is refused on every profile, and no `--allow`, `--force`, `--write` or comment lifts that.
+ */
+export const POLICY_PROPERTY_RULE = "WRITE-POLICY-PROPERTY";
+
 /** `--allow` of this rule also turns off the CLI's secret redaction for the run (reviews/07 §4.5). */
 export const SECRET_REDACTION_RULE = "DATA-SECRET-FIELD";
 
@@ -207,6 +213,12 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
       f.action = "block";
       f.resolve = "none";
       refused.add(f.rule);
+      continue;
+    }
+    if (f.rule === POLICY_PROPERTY_RULE) {
+      f.action = "block";
+      f.resolve = "none";
+      delete f.unlock;
       continue;
     }
     f.resolve = "approve";

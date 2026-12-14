@@ -9,6 +9,7 @@ import { groupFindings } from "./group.js";
 import { analyzeWithComments } from "./index.js";
 import {
   decidePrerun,
+  POLICY_PROPERTY_RULE,
   type AppliedSuppression,
   type Decision,
   type PolicyContext,
@@ -110,12 +111,17 @@ export function readOnlyNext(refused: readonly string[]): string {
   return `${what} on a protected instance: it is read-only, and no flag unlocks that. Tell the user; use an unprotected development instance instead.`;
 }
 
+/** The `next` of a script that writes the reserved `ai4snow.policy` property (OD-31): no flag unlocks it. */
+const POLICY_PROPERTY_NEXT =
+  "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. No flag unlocks it. Tell the user.";
+
 /** The one-sentence instruction for the agent (§8.2), or undefined when nothing blocks. */
 export function nextStep(findings: readonly Finding[], refused: readonly string[], decision: Decision, writeRefused = false): string | undefined {
   if (decision !== "block" && decision !== "protected") return undefined;
   if (writeRefused) return readOnlyNext(refused);
   // Counted as the agent sees them: one entry per rule and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
+  if (blocks.some((f) => f.rule === POLICY_PROPERTY_RULE)) return POLICY_PROPERTY_NEXT;
   const fix = blocks.filter((f) => f.resolve === "fix");
   // A script the analyzer failed on is sent unchecked only as an approved write (--force
   // --write): without a write finding, `next` names no flag, only the bug to report.

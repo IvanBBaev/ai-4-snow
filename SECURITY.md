@@ -83,7 +83,9 @@ These hold today, on `main`:
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
   properties, security tables, impersonation, decryption, dynamic evaluation, Java access,
   scheduled jobs, unfiltered bulk writes, …) also need `--allow RULE`. Tiers W and X are refused
-  on a protected instance whatever the flags. A blocked script exits 3 (`failure: "blocked"`) and
+  on a protected instance whatever the flags. The property `ai4snow.policy` is reserved for the
+  instance owner: a script that writes it (`WRITE-POLICY-PROPERTY`) is refused on every profile,
+  and no flag unlocks it (OD-31); ai-4-snow never creates or edits it. A blocked script exits 3 (`failure: "blocked"`) and
   nothing is sent. `--force` turns only fixable findings into warnings; it never unlocks a W or
   X tier or a syntax error. Consent is always a flag on the command line, where the human
   approving the command sees it; there are no inline suppression comments today (B-212 adds

@@ -403,6 +403,11 @@ stop the run; they come back in `analysis`.
   `META-WRITE-REFUSED` (line 0), so no block comes without a finding. There no finding waits
   for an approval: the refused ones carry `resolve: "none"` (nothing unlocks them), not
   `"approve"`.
+- Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
+  instance; ai-4-snow never creates or edits it. A script that writes it (`gs.setProperty`, or an
+  insert or update of a `sys_properties` record named so, in any case) is refused on every
+  profile, with `WRITE-POLICY-PROPERTY`: no `--allow`, `--force`, `--write` or comment lifts it.
+  A property written under a name the analyzer cannot resolve stays `WRITE-PROPERTY`.
 - Secrets: reading a field whose name says it holds a secret (`password`, `api_key`,
   `client_secret`, …), `getDecryptedValue()`, a secret-looking system property or a credential
   table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:

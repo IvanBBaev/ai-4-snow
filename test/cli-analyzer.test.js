@@ -432,3 +432,42 @@ test("the wrapper's write helpers taken without a call, through an alias or dest
     assert.equal(sent.instance.calls[2].body.get("record_for_rollback"), "on");
   }
 });
+
+// OD-31 (B-287): ai4snow.policy is reserved for the instance owner.
+const POLICY_WRITES = {
+  setProperty: "gs.setProperty('ai4snow.policy', 'x');\nreturn 1;",
+  "upper case, joined literals": "gs.setProperty('AI4SNOW.' + 'POLICY', 'x');\nreturn 1;",
+  "sys_properties update": "var p = new GlideRecord('sys_properties');\np.get('name', 'ai4snow.policy');\np.value = 'x';\np.update();\nreturn 1;",
+};
+const POLICY_FLAGS = [
+  [],
+  ["--write", "--reason", "x"],
+  ["--force"],
+  ["--write", "--reason", "x", "--force", "--allow", "WRITE-POLICY-PROPERTY,WRITE-PROPERTY,WRITE-SECURITY-TABLE"],
+];
+
+for (const [name, script] of Object.entries(POLICY_WRITES)) {
+  test(`a write of ai4snow.policy (${name}) is refused with every flag combination and sends nothing`, async () => {
+    for (const flags of POLICY_FLAGS) {
+      const { exit, json, instance } = await run(script, flags);
+      assert.equal(exit, 3, flags.join(" "));
+      assert.deepEqual([json.failure, json.ran], ["blocked", "no"]);
+      assert.deepEqual(instance.calls, []);
+      const finding = json.analysis.findings.find((f) => f.rule === "WRITE-POLICY-PROPERTY");
+      assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "none", undefined]);
+      assert.match(json.next, /instance owner sets it, in the instance/);
+      assert.ok(!json.next.includes("--allow"));
+    }
+  });
+}
+
+test("a property written under a dynamic name stays WRITE-PROPERTY, which --allow unlocks", async () => {
+  const { exit, json } = await run("var name = gs.getProperty('x_acme.n');\ngs.setProperty(name, 'x');\nreturn 1;", [
+    "--allow",
+    "WRITE-PROPERTY",
+    "--reason",
+    "x",
+  ]);
+  assert.equal(exit, 0);
+  assert.ok(!json.analysis.findings.some((f) => f.rule === "WRITE-POLICY-PROPERTY"));
+});

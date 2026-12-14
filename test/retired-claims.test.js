@@ -18,11 +18,16 @@ const read = (...parts) => readFileSync(path.join(root, ...parts), "utf8");
 const COMMANDS = ["run", "check", "probe", "instances", "add", "use", "migrate", "doctor", "history", "guide", "agent", "discover", "kb"];
 
 const items = loadItems(root);
-/** An item or decision is open while its status file is neither done, decided nor parked; "B-409a" is a part of B-409. */
+/** The status of an item's or a decision's status file; "B-409a" is a part of B-409. */
+const statusOf = (id) => (items.get(id) ?? items.get(id.replace(/[a-z]$/, "")))?.status;
+/** For the status lint: open while its status file is neither done, decided nor parked; no file is not open. */
 function isOpen(id) {
-  const item = items.get(id) ?? items.get(id.replace(/[a-z]$/, ""));
-  return Boolean(item) && !/^(?:done|decided)\b/.test(item.status) && !item.status.startsWith("parked");
+  const status = statusOf(id);
+  return status !== undefined && !/^(?:done|decided)\b/.test(status) && !status.startsWith("parked");
 }
+/** For a never row's "Until": done only when the status file says done; an open, parked or missing item is not (fail closed). */
+const doneBy = (status) => (id) => /^done\b/.test(status(id) ?? "");
+const isDone = doneBy(statusOf);
 
 /** Text as a reader sees it: no code-span backticks or emphasis, one space for each run of white space. */
 const prose = (text) => text.replace(/[`*]/g, "").replace(/\s+/g, " ");
@@ -109,12 +114,12 @@ async function readClaimPlaces() {
   };
 }
 
-/** Markdown files under docs/, without the role reviews and the archive. */
+/** Markdown files under docs/, without the role reviews, the archive and the decisions log, whose entries are final and record the status of their date. */
 function docsFiles(dir = "docs") {
   return readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
     const rel = `${dir}/${entry.name}`;
     if (entry.isDirectory()) return rel === "docs/reviews" || rel === "docs/archive" ? [] : docsFiles(rel);
-    return rel.endsWith(".md") ? [rel] : [];
+    return rel.endsWith(".md") && rel !== "docs/DECISIONS.md" ? [rel] : [];
   });
 }
 
@@ -132,11 +137,11 @@ async function statusPlaces() {
 // ---------------------------------------------------------------------------------------------
 // The checks: each returns its findings, so a planted case can show that it fails.
 
-/** C-24: a never phrase outside its exceptions, while an item it waits for is open. */
-function neverFindings(places, rows, open) {
+/** C-24: a never phrase outside its exceptions; a row with "Until" items holds until every one of them is done. */
+function neverFindings(places, rows, done) {
   const found = [];
   for (const row of rows) {
-    if (row.until.length && !row.until.some(open)) continue;
+    if (row.until.length && row.until.every(done)) continue;
     for (const [place, text] of Object.entries(places)) {
       const plain = prose(text);
       const allowed = row.except.flatMap((phrase) => [...plain.matchAll(phraseRe(phrase))].map((m) => [m.index, m.index + m[0].length]));
@@ -201,17 +206,21 @@ function successorFindings(places) {
   for (const [place, text] of Object.entries(places)) {
     for (const paragraph of text.split(/\n\s*\n/)) {
       for (const [sentence] of prose(paragraph).matchAll(/[^.!?]*\bsuccessors?\b[^.!?]*/gi)) {
-        if (!/predecessor|servicenow-mcp-ai|\b(?:B|FIX|OD)-\d+/i.test(sentence)) found.push(`"successor" in ${place}: ${sentence.trim()}`);
+        if (!/predecessor|servicenow-mcp-ai/i.test(sentence) && !/\b(?:B|FIX)-\d+/.test(sentence)) found.push(`"successor" in ${place}: ${sentence.trim()}`);
       }
     }
   }
   return found;
 }
 
-/** A phrase in quotation marks is a mention, not a status. */
+/** A phrase in quotation marks is a mention, not a status; after "while", "until", "unless", "if" or "as long as" it is a condition. */
 const quoted = (text, start, end) => /^["“]$/.test(text.slice(Math.max(0, start - 1), start)) && /^["”]/.test(text.slice(end, end + 1));
+const conditional = (text, start) => /\b(?:while|until|unless|if|as long as)\s*$/i.test(text.slice(Math.max(0, start - 20), start));
 
-/** Every "planned (…)", "not implemented yet (…)" or "coming (…)" names open items; every "OD-nn is open" or "an open owner decision (OD-nn)" an open decision. */
+/**
+ * Every "planned (…)", "not implemented yet (…)" or "coming (…)" names open items; every "OD-nn is open" (also "OD-nn (…) stays
+ * open", "remains still open") or "an open owner decision (OD-nn)" an open decision.
+ */
 function statusFindings(places, open) {
   const found = [];
   for (const [place, text] of Object.entries(places)) {
@@ -220,9 +229,11 @@ function statusFindings(places, open) {
       if (quoted(plain, m.index, m.index + m[0].length)) continue;
       for (const id of m[1].match(/\b(?:B|FIX)-\d+[a-z]?\b/g) ?? []) if (!open(id)) found.push(`${place}: "${m[0]}" names ${id}, which is not open`);
     }
-    for (const m of plain.matchAll(/\b(OD-\d+)\s+is\s+open\b|\bopen\s+(?:owner\s+)?decision\s*\((OD-\d+)\)/gi)) {
+    for (const m of plain.matchAll(
+      /\b(OD-\d+)(?:\s*\([^)]*\))?\s+(?:is|stays|remains)\s+(?:still\s+)?open\b|\bopen\s+(?:owner\s+)?decision\s*\((OD-\d+)\)/gi,
+    )) {
       const id = m[1] ?? m[2];
-      if (!quoted(plain, m.index, m.index + m[0].length) && !open(id)) found.push(`${place}: "${m[0]}", but ${id} is decided`);
+      if (!quoted(plain, m.index, m.index + m[0].length) && !conditional(plain, m.index) && !open(id)) found.push(`${place}: "${m[0]}", but ${id} is decided`);
     }
   }
   return found;
@@ -242,7 +253,10 @@ test("docs/claims.md starts with C-24's never rows and C-22's required text", ()
     register.never.map((row) => row.id),
     ["C-24a", "C-24b", "C-24c", "C-24d", "C-24e", "C-24f", "C-24g", "C-24h"],
   );
-  for (const row of register.never) assert.ok(row.phrases.length, `${row.id} has phrases`);
+  for (const row of register.never) {
+    assert.ok(row.phrases.length, `${row.id} has phrases`);
+    for (const id of row.until) assert.ok(statusOf(id), `${row.id} waits for ${id}, which has a status file`);
+  }
   assert.deepEqual(register.required, [
     {
       id: "C-22",
@@ -254,7 +268,7 @@ test("docs/claims.md starts with C-24's never rows and C-22's required text", ()
 
 test("no retired word stands in any place; C-22, the descriptions and every 'successor' are as the register says", async () => {
   const places = await claimPlaces();
-  assert.deepEqual(neverFindings(places, register.never, isOpen), []);
+  assert.deepEqual(neverFindings(places, register.never, isDone), []);
   assert.deepEqual(requiredFindings(register.required, sources()), []);
   assert.deepEqual(descriptionFindings(sources()), []);
   assert.deepEqual(successorFindings(places), []);
@@ -265,7 +279,7 @@ test("each never row fails in each place it is planted in, and passes inside its
   for (const row of register.never) {
     for (const phrase of row.phrases) {
       for (const [place, text] of Object.entries(places)) {
-        const found = neverFindings({ [place]: `${text}\nIt is ${phrase} here.\n` }, [row], () => true);
+        const found = neverFindings({ [place]: `${text}\nIt is ${phrase} here.\n` }, [row], () => false);
         assert.ok(
           found.some((line) => line.startsWith(`${row.id} "${phrase}" in ${place}:`)),
           `${row.id} "${phrase}" planted in ${place}`,
@@ -274,23 +288,27 @@ test("each never row fails in each place it is planted in, and passes inside its
     }
     for (const phrase of row.except)
       assert.deepEqual(
-        neverFindings({ README: `It is ${phrase} here.` }, [row], () => true),
+        neverFindings({ README: `It is ${phrase} here.` }, [row], () => false),
         [],
         `${row.id} inside "${phrase}"`,
       );
   }
 });
 
-test('"governed" fails while B-913 or B-914 is open and passes once both are done', () => {
+test('"governed" fails until B-913 and B-914 are both done: an open, parked or missing item keeps it retired', () => {
   const row = register.never.find((r) => r.phrases.includes("governed"));
   assert.deepEqual(row.until, ["B-913", "B-914"]);
   const text = { README: "Governed ServiceNow development for AI coding agents." };
-  for (const open of [["B-913"], ["B-914"], ["B-913", "B-914"]])
-    assert.equal(neverFindings(text, [row], (id) => open.includes(id)).length, 1, open.join(" and "));
-  assert.deepEqual(
-    neverFindings(text, [row], () => false),
-    [],
-  );
+  const done = (statuses) => doneBy((id) => statuses[id]);
+  for (const [name, statuses] of Object.entries({
+    "B-913 open": { "B-913": "todo", "B-914": "done 0000000" },
+    "B-914 waits for the owner": { "B-913": "done 0000000", "B-914": "blocked-owner" },
+    "B-913 parked": { "B-913": "parked (OD-99)", "B-914": "done 0000000" },
+    "B-914 without a status file": { "B-913": "done 0000000" },
+  })) {
+    assert.equal(neverFindings(text, [row], done(statuses)).length, 1, name);
+  }
+  assert.deepEqual(neverFindings(text, [row], done({ "B-913": "done 0000000", "B-914": "done 1111111" })), []);
 });
 
 test("a description that starts otherwise, an opening line or npm description without 'human-controlled', or C-22 missing from a place fails", () => {
@@ -318,18 +336,22 @@ test("a 'successor' sentence that does not concern the predecessor or developmen
     assert.equal(found.length, 1, place);
     assert.ok(found[0].startsWith(`"successor" in ${place}:`), found[0]);
   }
+  assert.equal(successorFindings({ README: "ai-4-snow is the successor of every MCP server (OD-29)." }).length, 1, "a decision is not development work");
   assert.deepEqual(successorFindings({ README: "ai-4-snow is its predecessor's successor. B-428 is the successor of B-409's PDI part." }), []);
 });
 
 test("the status lint passes on the tree and fails on 'planned (B-216)', done, and on 'OD-14 is open'", async () => {
   const places = await statusPlaces();
-  assert.ok(places["docs/threat-model.md"] && places["docs/BACKLOG.md"] && !Object.keys(places).some((file) => file.startsWith("docs/reviews/")));
+  assert.ok(places["docs/threat-model.md"] && places["docs/BACKLOG.md"] && !places["docs/DECISIONS.md"]);
+  assert.ok(!Object.keys(places).some((file) => file.startsWith("docs/reviews/")));
   assert.deepEqual(statusFindings(places, isOpen), []);
   for (const planted of [
     "Secret redaction is planned (B-216).",
     "It is not implemented yet (B-216).",
     "Code is coming (B-216, B-616).",
     "The agent list: OD-14 is open.",
+    "OD-14 (the supported agents) is open.",
+    "OD-14 remains still open.",
     "The agent list is an open owner decision (OD-14).",
   ]) {
     for (const place of ["README.md", "SECURITY.md", "docs/threat-model.md", "docs/agents.md", "skills/ai-4-snow/SKILL.md", "--help"]) {
@@ -340,7 +362,10 @@ test("the status lint passes on the tree and fails on 'planned (B-216)', done, a
   assert.equal(statusFindings({ README: "Instance analysis is planned (B-99999)." }, isOpen).length, 1, "an unknown item is not open");
   assert.deepEqual(
     statusFindings(
-      { README: 'The lint fails on "planned (B-216)" and on "OD-14 is open". Code is coming (B-616, B-618); MFA is planned (OD-05, B-224); OD-02 is open.' },
+      {
+        README:
+          'The lint fails on "planned (B-216)" and on "OD-14 is open". Code is coming (B-616, B-618); MFA is planned (OD-05, B-224); OD-02 (IP / employer clearance) is open. No tarball is built while OD-14 is open.',
+      },
       isOpen,
     ),
     [],

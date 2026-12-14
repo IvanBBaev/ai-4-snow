@@ -195,8 +195,10 @@ These hold today, on `main`:
   file): values under secret-named keys, credential formats (PEM keys, bearer and basic
   credentials, JWTs), vendor tokens, the user info and webhook paths of URLs, and in log and
   platform text the values compared with or assigned to secret-named identifiers; `redactions`
-  counts them. The knowledge is masked before storage and again when shown. Both go by name and
-  shape: see "Secrets in unusual shapes" under
+  counts them. One flag turns it off: on an unprotected profile, `--allow DATA-SECRET-FIELD`
+  shows that run's stdout and spill file unredacted; on a protected profile nothing turns it
+  off. The knowledge is masked before storage and again when shown. Both go by name and shape:
+  see "Secrets in unusual shapes" under
   [What it does not protect against](#what-it-does-not-protect-against).
 - **No local secret file through `check`, `run` or `--file`** (B-251). The script file and every
   `--file` pass one guard: ai-4-snow's own folders (also at their defaults, wherever

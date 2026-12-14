@@ -33,7 +33,7 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
 | A4 | Business data returned by scripts | Personal and customer data; goes to stdout, the agent, its model provider and spill files; history keeps only a shape by type and a keyed hash (B-252). |
 | A5 | Instance knowledge | Customer configuration metadata: whole conditions, qualifiers and endpoints, masked before storage and again when shown (OD-17; masking version 6, B-250: endpoints without user info, query values and fragment, webhook, token and high-entropy path segments and the values compared with secret-named fields masked); no code bodies yet, no records. |
 | A6 | Analysis findings and generated documentation | A vulnerability inventory of an instance. Not produced yet (Phase 6, B-701…B-706). |
-| A7 | Local run history | The local journal of runs (OD-15), which people may edit: a second copy of what the instance keeps itself, every script and its result (L-04). |
+| A7 | Local run history | The local journal of runs (OD-15), which people may edit: the scripts of `run` and `probe --capabilities`, with flags, reason, ticket and outcome, and of each result only its shape, size and HMAC (B-252); `discover` and the sign-ins of `probe` and `doctor --online` on a protected instance without a script; `--no-history` skips it, except on a protected instance, where it is refused. The instance itself keeps every script and its result (L-04). |
 | A8 | Agent instructions (`agent/SKILL.md`, `ai-4-snow guide`) | They steer what the agent believes is allowed. |
 | A9 | npm package and publishing identity | One compromised release reaches every user's credentials. Not published yet. |
 

@@ -661,8 +661,8 @@ every entry until a person changes or purges it, with no expiry by age or size (
 not tamper-evident, and not an audit log. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
 person at a terminal. The instance keeps every script it ran, and its result, in
-`sys_script_execution_history`: the journal is a second copy, and `history purge` never reaches
-the instance's.
+`sys_script_execution_history`; the journal keeps the script but never the result's values, and
+`history purge` never reaches the instance's copy.
 
 Every script the CLI posts ends with one attribution comment after the script, so its line
 numbers are unchanged:

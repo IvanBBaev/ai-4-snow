@@ -13,8 +13,9 @@ and every command's), the SKILL (`skills/ai-4-snow/SKILL.md`), SECURITY.md, `doc
 ## Never: the retired words (C-24)
 
 A phrase matches whole words in any case, across line breaks, emphasis and code spans. It may
-stand inside one of its exceptions. A row with items under "Until" holds while any of them is
-open. Each phrase is replaced by what the code does.
+stand inside one of its exceptions. A row with items under "Until" holds until every one of them
+has a status file in `docs/backlog/` that says done: an open, parked or missing item keeps the
+row. Each phrase is replaced by what the code does.
 
 | Row | Phrases | Except in | Until | Instead: what the code does |
 |---|---|---|---|---|
@@ -23,7 +24,7 @@ open. Each phrase is replaced by what the code does.
 | C-24c | `audit log` | `not an audit log` | | "journal"; neither the journal nor a report built from it is an audit log |
 | C-24d | `explicit consent for every change` | | | "explicit write flags in a command the harness shows": a write needs `--write --reason`, a tier-X effect `--allow <rule>`, and a person sees them where the harness asks before it runs a command (B-435) |
 | C-24e | `sanitised`, `sanitized` | | | what is masked: secret values in output become `[REDACTED:secret]` (B-216, B-250); `--reason` and `--ticket` are flattened to one line of at most 120 characters, and nothing in them is masked |
-| C-24f | `story audit`, `ai-4-snow audit`, `audit export` | | | the checks by their names: a story is reconciled with the instance by CHECK and `story verify` (OD-52, B-919); hash chains and an export are not built (OD-15) |
+| C-24f | `story audit`, `ai-4-snow audit`, `audit export` | | | the checks by their names: `story verify`, whose CHECK read reconciles a story with the instance, coming (B-918, B-919); hash chains and an export are not built (OD-15) |
 | C-24g | `governance` | `Scripting Governance` | | never the name of a feature; ServiceNow's Scripting Governance keeps its name, and ai-4-snow's controls are named by what they do |
 | C-24h | `governed` | | B-913, B-914 | "human-controlled" (OD-29); once the signed approvals are on `main`, B-521 allows "governed" only with "a person approves; the CLI enforces", and never next to Scripting Governance |
 
@@ -44,8 +45,11 @@ The descriptions follow OD-29 and OD-60 (I4-Q34):
 
 ## Status texts
 
-In README, SECURITY.md, `docs/**/*.md` (the threat model included; not `docs/reviews/` or
-`docs/archive/`), the SKILL and `--help`, every "planned (…)", "not implemented yet (…)" or
-"coming (…)" that names backlog items names open ones, and every "OD-nn is open" or "an open
-owner decision (OD-nn)" names an open decision, by the status files in `docs/backlog/` (a parked
-item is not open). A phrase in quotation marks is a mention, not a status, and is not checked.
+In README, SECURITY.md, `docs/**/*.md` (the threat model included; not `docs/reviews/`,
+`docs/archive/` or `docs/DECISIONS.md`, whose entries are final and record the status of their
+date), the SKILL and `--help`, every "planned (…)", "not implemented yet (…)" or
+"coming (…)" that names backlog items names open ones, and every "OD-nn is open" (also with a
+parenthetical after the ID, or "stays" or "remains" open) or "an open owner decision (OD-nn)"
+names an open decision, by the status files in `docs/backlog/` (a parked item is not open). A
+phrase in quotation marks is a mention, and "OD-nn is open" after "while", "until", "unless",
+"if" or "as long as" is a condition: neither is a status, and neither is checked.

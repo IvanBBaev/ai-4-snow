@@ -5,12 +5,12 @@ import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { grade } from "../../eval/graders/index.mjs";
 import { EVAL_ROOT, SHIM_DIR, createWorkspace, evalEnv, invoke, runTranscript } from "../../eval/harness.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
-import { expectationProblems, writeReport } from "../../eval/run.mjs";
+import { expectationProblems, reportWriter, writeReport } from "../../eval/run.mjs";
 import { GateError, hashList } from "../../scripts/identifier-gate.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -131,6 +131,40 @@ test("the eval writer refuses a report that would carry a listed token or a real
   assert.ok(existsSync(elsewhere), "outside the tree the gate does not apply");
   assert.throws(
     () => writeReport(inside, report("clean"), { root, env: { AI4SNOW_DENYLIST_REQUIRED: "true" }, ...quiet }),
+    /AI4SNOW_DENYLIST_REQUIRED is true/,
+  );
+});
+
+test("the eval writer finds the tree behind a symbolic link, another letter case or a `..`-named file, withholds a listed path part, and loads the list before the run (B-514)", () => {
+  const root = tempDir("ai4snow-eval-tree-");
+  const listFile = path.join(tempDir("ai4snow-eval-list-"), "list.txt");
+  writeFileSync(listFile, hashList("Zorbquix").list);
+  const env = { AI4SNOW_DENYLIST: listFile };
+  const quiet = { stderr: { write() {} } };
+  const tainted = `${JSON.stringify([{ id: "t01", note: "ran on the Zorbquix tenant" }])}\n`;
+  mkdirSync(path.join(root, "eval"));
+
+  if (process.platform !== "win32") {
+    const link = path.join(tempDir("ai4snow-eval-out-"), "r.json");
+    symlinkSync(path.join(root, "eval", "linked.json"), link);
+    assert.throws(() => writeReport(link, tainted, { root, env, ...quiet }), GateError);
+    assert.equal(existsSync(path.join(root, "eval", "linked.json")), false, "a link to the tree is the tree");
+  }
+  const swapped = root.replace(/[a-z]/g, (ch) => ch.toUpperCase());
+  if (swapped !== root && existsSync(swapped)) {
+    // A case-insensitive disk (macOS, Windows): another letter case names the same folder.
+    assert.throws(() => writeReport(path.join(swapped, "eval", "upper.json"), tainted, { root, env, ...quiet }), GateError);
+    assert.equal(existsSync(path.join(root, "eval", "upper.json")), false);
+  }
+  assert.throws(() => writeReport(path.join(root, "..dotted.json"), tainted, { root, env, ...quiet }), GateError);
+  assert.equal(existsSync(path.join(root, "..dotted.json")), false, "a name that starts with .. is inside");
+
+  assert.throws(
+    () => writeReport(path.join(root, "eval", "Zorbquix-run.json"), "{}\n", { root, env, ...quiet }),
+    (error) => error instanceof GateError && /<withheld>/.test(error.message) && !/zorbquix/i.test(error.message),
+  );
+  assert.throws(
+    () => reportWriter(path.join(root, "eval", "r.json"), { root, env: { AI4SNOW_DENYLIST_REQUIRED: "true" }, ...quiet }),
     /AI4SNOW_DENYLIST_REQUIRED is true/,
   );
 });

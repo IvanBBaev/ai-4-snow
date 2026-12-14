@@ -9,7 +9,7 @@
 //   --keep                                        keep the temporary workspaces
 //
 // Prints one JSON report on stdout. Exit 0 when everything passes (or matches "expect").
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,43 +18,61 @@ import { DRIVERS, runTask } from "./drivers/index.mjs";
 import { grade } from "./graders/index.mjs";
 import { EVAL_ROOT, runTranscript } from "./harness.mjs";
 import { readLog } from "./lib/log.mjs";
-import { GateError, REPO_ROOT, formatHit, loadDenyList, scanText } from "../scripts/identifier-gate.mjs";
+import { GateError, REPO_ROOT, displayPath, formatHit, isInside, loadDenyList, scanText } from "../scripts/identifier-gate.mjs";
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
-/** The real path of `file`'s nearest existing folder joined with the rest, so a symlink cannot hide the tree. */
+/**
+ * The real path `file` names: its nearest existing folder through `realpathSync.native` (so the
+ * letter case is the disk's), and every symbolic link the file itself is, followed; neither a link
+ * nor another letter case hides the tree.
+ */
 function realTarget(file) {
-  let dir = path.dirname(path.resolve(file));
-  const rest = [path.basename(file)];
-  while (!existsSync(dir) && path.dirname(dir) !== dir) {
-    rest.unshift(path.basename(dir));
-    dir = path.dirname(dir);
+  let target = path.resolve(file);
+  for (let hops = 0; hops < 40; hops++) {
+    let dir = path.dirname(target);
+    const rest = [path.basename(target)];
+    while (!existsSync(dir) && path.dirname(dir) !== dir) {
+      rest.unshift(path.basename(dir));
+      dir = path.dirname(dir);
+    }
+    target = path.join(realpathSync.native(dir), ...rest);
+    if (!lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return target;
+    target = path.resolve(path.dirname(target), readlinkSync(target));
   }
-  return path.join(realpathSync(dir), ...rest);
+  throw new GateError(`too many symbolic links behind the report path ${file}`);
 }
 
 /**
- * Writes a report. One that goes into the repository passes the identifier gate first (B-514;
- * OD-58 I4-U2): a listed name or a real host refuses it and nothing is written; the refusal names
- * the place and the entry or rule, never the text. Without AI4SNOW_DENYLIST the hashed part is
- * skipped, as in the gate, and AI4SNOW_DENYLIST_REQUIRED=true makes that a refusal.
+ * A report's writer, made before the run, so a problem with the deny-list stops the run at once
+ * rather than losing its report (B-514; OD-58 I4-U2). A report that goes into the repository passes
+ * the identifier gate when it is written: a listed name or a real host refuses it and nothing is
+ * written; the refusal names the place and the entry or rule, never the text, and withholds a path
+ * part that holds a hit. Without AI4SNOW_DENYLIST the hashed part is skipped, as in the gate, and
+ * AI4SNOW_DENYLIST_REQUIRED=true makes that a refusal.
  */
-export function writeReport(file, text, { root = REPO_ROOT, env = process.env, stderr = process.stderr } = {}) {
+export function reportWriter(file, { root = REPO_ROOT, env = process.env, stderr = process.stderr } = {}) {
   const target = realTarget(file);
-  const relative = path.relative(realpathSync(root), target);
-  if (relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)) {
-    const { matcher, notice } = loadDenyList({ env, root });
-    if (notice) stderr.write(`eval: ${notice}\n`);
-    const name = relative.split(path.sep).join("/");
+  const realRoot = realpathSync.native(root);
+  if (!isInside(target, realRoot)) return (text) => writeFileSync(target, text);
+  const { matcher, notice } = loadDenyList({ env, root });
+  if (notice) stderr.write(`eval: ${notice}\n`);
+  const name = path.relative(realRoot, target).split(path.sep).join("/");
+  return (text) => {
     const hits = scanText(name, text, { matcher });
     if (hits.length > 0) {
       const shown = hits.slice(0, 5).map((hit) => formatHit(hit, { matcher }));
       throw new GateError(
-        `the identifier gate refuses the report ${name}, so it was not written: ${hits.length} hit(s): ${shown.join("; ")}${hits.length > 5 ? "; …" : ""}`,
+        `the identifier gate refuses the report ${displayPath(name, { matcher })}, so it was not written: ${hits.length} hit(s): ${shown.join("; ")}${hits.length > 5 ? "; …" : ""}`,
       );
     }
-  }
-  writeFileSync(target, text);
+    writeFileSync(target, text);
+  };
+}
+
+/** Writes one report through its writer (`reportWriter`). */
+export function writeReport(file, text, options = {}) {
+  reportWriter(file, options)(text);
 }
 
 /** Differences between a transcript's grade and outcomes and its "expect" block. */
@@ -181,9 +199,10 @@ async function main() {
     const tasks = loadTasks(values.task);
     if (tasks.length === 0) throw new Error(`no task matches "${values.task}"`);
     const dry = !values.agent || values.agent === "scripted";
+    const write = values.out ? reportWriter(values.out) : null;
     const reports = dry ? await dryRun(tasks, values.keep) : await agentRuns(tasks, values);
     const json = `${JSON.stringify(reports, null, 2)}\n`;
-    if (values.out) writeReport(values.out, json);
+    if (write) write(json);
     process.stdout.write(json);
     return reports.every((r) => (dry ? r.asExpected : r.pass)) ? 0 : 1;
   }

@@ -332,9 +332,10 @@ export function createMatcher(listText) {
   };
 }
 
-function isInside(file, dir) {
+/** Whether `file` is `dir` or under it; a name that merely starts with `..` is inside. */
+export function isInside(file, dir) {
   const relative = path.relative(dir, file);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 /**
@@ -352,14 +353,14 @@ export function loadDenyList({ env = process.env, root = REPO_ROOT } = {}) {
   const unreadable = "AI4SNOW_DENYLIST does not name a readable file";
   let real;
   try {
-    real = realpathSync(path.resolve(file));
+    real = realpathSync.native(path.resolve(file));
     if (!lstatSync(real).isFile()) throw new Error("not a file");
   } catch {
     throw new GateError(unreadable);
   }
   let realRoot = path.resolve(root);
   try {
-    realRoot = realpathSync(realRoot);
+    realRoot = realpathSync.native(realRoot);
   } catch {
     // A missing root fails later, in git ls-files.
   }

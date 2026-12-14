@@ -430,8 +430,15 @@ test("a lock or a marker folder that cannot be used refuses the run with io, bef
   writeFileSync(state(neither.env), "not a folder");
   const nothing = fakeFetch({});
   const both = await runCli(["run", neither.files.read, "-i", "dev"], { env: neither.env, fetchImpl: nothing.fetchImpl });
-  assert.deepEqual([both.exit, both.json.failure, both.json.io?.code, both.json.io?.path, nothing.calls], [2, "io", "ENOTDIR", "state/dev1/unresolved", []]);
-  assert.match(both.json.message, /^Not sent: the unresolved-write markers of this instance could not be read \(ENOTDIR: /);
+  assert.deepEqual([both.exit, both.json.failure, both.json.io?.code, nothing.calls], [2, "io", "ENOTDIR", []]);
+  if (process.platform === "win32") {
+    // Windows reads a path through a file as absent (ENOENT): no marker can be there, so the lock's io stands.
+    assert.match(both.json.io.path, /^state\/dev1\/inflight(\/|$)/);
+    assert.match(both.json.message, /^Not sent: the in-flight lock of this script could not be taken \(ENOTDIR: /);
+  } else {
+    assert.equal(both.json.io.path, "state/dev1/unresolved");
+    assert.match(both.json.message, /^Not sent: the unresolved-write markers of this instance could not be read \(ENOTDIR: /);
+  }
 
   // The markers cannot be read: a run cannot know that no write of its script is running, so nothing is sent.
   const unreadable = setup();

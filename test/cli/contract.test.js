@@ -54,6 +54,8 @@ const SCENARIOS = {
     ),
   },
   "no-marker": { answers: scriptsBackground({ body: "Script completed in scope global: script<PRE></PRE>" }) },
+  // FIX-035: a result marker of the run with no M marker after it.
+  "marker-without-meta": { answers: scriptsBackground(scriptOutput((m) => [`${m.result}1`])) },
   "compile-unproven": {
     answers: scriptsBackground(scriptOutput(() => [{ platform: "Javascript compiler exception: syntax error (script#1)" }])),
   },
@@ -153,7 +155,7 @@ for (const row of OUTCOME_TABLE.filter((r) => r.status === "built")) {
 test("the outcome table has one scenario per built row and a named item on every row", () => {
   const built = OUTCOME_TABLE.filter((r) => r.status === "built").map((r) => r.scenario);
   assert.deepEqual([...built].sort(), Object.keys(SCENARIOS).sort());
-  for (const row of OUTCOME_TABLE) assert.match(row.item, /^B-\d+/, `${row.failure}/${row.kind}`);
+  for (const row of OUTCOME_TABLE) assert.match(row.item, /^(B|FIX)-\d+/, `${row.failure}/${row.kind}`);
 });
 
 test("reserved rows: every precondition kind has a row, and the story's refusal values are all reserved", () => {

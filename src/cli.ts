@@ -1109,6 +1109,11 @@ function handleFields(
   };
 }
 
+/** FIX-035 (OD-32): `next` of a read-mode run whose outcome marker came back without the closing marker. */
+const READ_UNCONFIRMED_NEXT =
+  "The script is read-only, so it may be run again as it is: the page may have been cut short before the wrapper's closing marker, " +
+  "so its output is unconfirmed. If the same cut repeats, return less (aggregate, setLimit, fewer fields).";
+
 /**
  * B-279: what to do after a failure the wrapper proved before the script's first line (`ran: "no"`):
  * nothing was written, so nothing needs checking. A syntax error or a missing name is fixed and the
@@ -2902,7 +2907,7 @@ const COMMANDS: readonly Command[] = [
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
       const runMeta = runBuildMeta(ctx, profile.name, kb);
       const domain = runDomain(ctx, profile.name, kb, runMeta, result);
-      const { capped, rollbackLink, followUp, ...answer } = result;
+      const { capped, rollbackLink, followUp, unconfirmed, ...answer } = result;
       const handles =
         writeMode && result.historyId && result.ran !== "no"
           ? resolveHandles({
@@ -2944,6 +2949,8 @@ const COMMANDS: readonly Command[] = [
             }),
         ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(undo) } : {}),
         ...(writeUnknown ? { next: writeUnknownNext(undo) } : {}),
+        // FIX-035: in read mode the page that was cut short after its outcome marker may be run again.
+        ...(unconfirmed && !writeMode ? { next: READ_UNCONFIRMED_NEXT } : {}),
         ...(result.ran === "no" && (result.failure === "precondition" || result.error?.kind === "compile")
           ? {
               next: notStartedNext(result),

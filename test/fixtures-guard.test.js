@@ -208,7 +208,9 @@ const RAW = {
       path: "/sys.scripts.do",
       form: { script: "return gs.getUserName();", runscript: "Run script", sysparm_ck: "c3f1e2d4a5b6978812ab34cd56ef7890a1b2c3d4e5f6", sys_scope: "global" },
     },
-    response: ok(`Script completed in scope global: script<PRE>*** Script: @@A4S:5f0c1e2d3b4a69788796a5b4c3d2e1f0:R@@&quot;jane.doe&quot;<BR/></PRE>`),
+    response: ok(
+      `Script completed in scope global: script<PRE>*** Script: @@A4S:5f0c1e2d3b4a69788796a5b4c3d2e1f0:R@@&quot;jane.doe&quot;<BR/>*** Script: @@A4S:5f0c1e2d3b4a69788796a5b4c3d2e1f0:M@@{&quot;capture&quot;:{}}<BR/></PRE>`,
+    ),
   },
   "04-logout.json": {
     request: { method: "GET", path: "/logout.do" },

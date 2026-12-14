@@ -22,6 +22,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   full `discover` binds it again under a new salt, so the two instances' fingerprints never compare. Stories
   get a key of their own (`story.key`) for their value hashes. `doctor` has a `keys` check that
   reports the keys by count, never a value.
+- A completed page whose result, error or capped marker has no complete meta marker after it
+  exits 4 with `failure: "unknown"` and `ran: "unknown"`, in read and write mode alike, instead of
+  keeping its outcome with a warning: the page may have been cut short. What the marker carried
+  comes back only as a line of `logs` (untrusted, redacted); in read mode `next` says the script may
+  be run again, in write mode not to re-run it (FIX-035, OD-32; amends B-232).
+
 - A write-mode run's wrapper checks the never list a second time, on the instance, before the
   script's first line: the posted wrapper carries a copy of `src/never/never-v1.json` and the
   run's literal write targets (tables with their ops and fields, properties), and a match exits 3

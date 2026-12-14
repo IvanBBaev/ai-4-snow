@@ -15,6 +15,6 @@
     "headers": {
       "content-type": "text/html;charset=UTF-8"
     },
-    "body": "<html><body>Script completed in scope global: script<hr/><a href=\"sys_script_execution_history.do?sys_id=00000000000000000000000000000b09\">Script execution history</a><pre>*** Script: hi<BR/>*** Script: @@A4S:{{NONCE}}:R@@{&quot;n&quot;:3}<BR/></pre></body></html>\n"
+    "body": "<html><body>Script completed in scope global: script<hr/><a href=\"sys_script_execution_history.do?sys_id=00000000000000000000000000000b09\">Script execution history</a><pre>*** Script: hi<BR/>*** Script: @@A4S:{{NONCE}}:R@@{&quot;n&quot;:3}<BR/>*** Script: @@A4S:{{NONCE}}:M@@{&quot;capture&quot;:{}}<BR/></pre></body></html>\n"
   }
 }

@@ -127,7 +127,7 @@
         "yes",
         "unknown"
       ],
-      "description": "no: proven not to have run (the CSRF rejection, the login page, or the wrapper's own P marker with this run's nonce); yes: it ran; unknown: the POST was sent and no result came back, or the page came back without any marker of the wrapper (B-232), or the platform's compile error came without one (B-279): it may have run partly."
+      "description": "no: proven not to have run (the CSRF rejection, the login page, or the wrapper's own P marker with this run's nonce); yes: it ran; unknown: the POST was sent and no result came back, or the page came back without any marker of the wrapper (B-232), or with a result, error or capped marker but no complete meta marker after it (FIX-035: what it carried is a line of logs, never result or error), or the platform's compile error came without one (B-279): it may have run partly."
     },
     "cancel": {
       "enum": [
@@ -438,7 +438,7 @@
     },
     "next": {
       "type": "string",
-      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. For a finding of the never list (B-019) it names no flag: remove the write and tell the user, since no flag unlocks it. With writesMayHaveCommitted: do not re-run; check the effects or have the user roll back, then run only on the remaining rows. On an unknown outcome (ran unknown, exit 4) in write mode, the same: do not re-run (B-232)."
+      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. For a finding of the never list (B-019) it names no flag: remove the write and tell the user, since no flag unlocks it. With writesMayHaveCommitted: do not re-run; check the effects or have the user roll back, then run only on the remaining rows. On an unknown outcome (ran unknown, exit 4) in write mode, the same: do not re-run (B-232). In read mode, after a result, error or capped marker without the meta marker, it says the script may be run again (FIX-035)."
     },
     "writesMayHaveCommitted": {
       "const": true,

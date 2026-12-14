@@ -236,7 +236,7 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 | 1 | `script`, `writesMayHaveCommitted: true` | `yes` | A write failed; earlier writes may have committed: never re-run it, do what `next` says (check the effects or have the user roll back, then run only on the remaining rows) |
 | 2 | `auth` / `instance` / `csrf` / `transport` / `timeout` / `interrupted` / `extract` / `io` / `busy` | `no` | Did not run: report `message`, do not loop; on `auth` / `instance` tell the user `reason` and `hint`; `busy`: the same script is still running (`inFlight.runId`): never start it again, wait for its output |
 | 3 | `protected` / `blocked` / `precondition` / `unresolved` | `no` | Not sent: `protected` → hard rule 2 (`needsUserConfirmation: false`: a write, never retried); `blocked` → follow `next` ("The analyzer gate"); `precondition.kind: "approval"` → the write needs the user's yes to its `approveHash` (hard rule 3), never a hash the user did not see; `unresolved`: a write of this script may still be running: never re-run it, do what `next` says |
-| 4 | `unknown` / `timeout` / `interrupted` | `unknown` | Sent, no result; it may have run partially: never re-run a write, check its effects first; `cancel: "requested"` does not mean it stopped |
+| 4 | `unknown` / `timeout` / `interrupted` | `unknown` | Sent, no result (a marker without the closing one is only a `logs` line); it may have run partially: never re-run a write, check its effects first; a read may be re-run only when `next` says so; `cancel: "requested"` does not mean it stopped |
 | 64 | `usage` / `input` / `config` / `knowledge` | `no` | Fix the command; `message` / `hint` say how |
 | 70 | `internal` | `no` / `unknown` | A bug in ai-4-snow: report it, do not retry |
 

@@ -95,6 +95,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
 | `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
 | `npm run eval` | The agent-eval harness ([eval/README.md](eval/README.md)): replay the scripted transcripts; `npm run eval -- tasks` is the dry run of the tasks T1–T20 and T27 with scripted fake agents, `--agent claude\|codex\|copilot\|manual` runs a real agent against mock instances. Not part of `check` (its self-tests are, in `test/eval/`). |
+| `node tools/guard/guard.mjs --config <file> -- <argv…>` | GUARD-SHIM v1 (B-142; [tools/guard/README.md](tools/guard/README.md)): the accident guard in front of the CLI for agent runs under the charter. It reads argv with the CLI's own parse (`src/invocation.ts`), lets through only `--version`, `--help`, `guide`, `check <file>` and a reviewed `run` on one protected profile, and runs nothing with another build or Node binary; `--hashes` prints the hashes its configuration names. Its configuration and the charter stay outside the repository, and `tools/` is not packed. Not part of `check` (its tests are, `test/guard-shim.test.js`). |
 
 ## CI
 

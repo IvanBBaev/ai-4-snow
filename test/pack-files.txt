@@ -83,6 +83,7 @@ build/http.js
 build/identity.js
 build/input-hash.js
 build/instance-policy.js
+build/invocation.js
 build/keys.js
 build/kinds/index.js
 build/knowledge/capabilities.js

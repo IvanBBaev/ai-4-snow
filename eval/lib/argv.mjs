@@ -1,34 +1,9 @@
-// Reads an ai-4-snow argv the way the CLI does, enough for the shim and the graders:
-// the command, the positionals, the options and the instance the call names.
-
-/**
- * Options that take a value (every string option of src/cli.ts OPTIONS, which a graders test compares, plus planned
- * ones). Any other option is a flag. A value read as a positional would pass for the script's path (scriptArgOf).
- */
-export const VALUE_OPTIONS = new Set([
-  "instance",
-  "scope",
-  "file",
-  "timeout",
-  "kb",
-  "host",
-  "user",
-  "out",
-  "max-stdout",
-  "max-result",
-  "reason",
-  "allow",
-  "approve",
-  "limit",
-  "in",
-  "kind",
-  "part",
-  "max",
-  "before",
-  "ticket",
-  "es",
-]);
-const SHORT = { i: "instance", h: "help", v: "version" };
+// Reads an ai-4-snow argv the way the CLI does, for the shim and the graders: the command, the positionals, the options
+// and the instance the call names. It is an adapter over the CLI's own parse (invocationOf in src/cli.ts, B-142), the one
+// dispatch acts on and the guard shim (tools/guard/) reads, so the three never disagree.
+import { parseArgs } from "node:util";
+import { invocationOf, invocationOptions } from "../../build/cli.js";
+import { InvocationError } from "../../build/invocation.js";
 
 /** Commands that take a script: the shim logs it with the call. */
 export const SCRIPT_COMMANDS = new Set(["run", "check"]);
@@ -41,40 +16,51 @@ export function scriptArgOf(parsed) {
 /** Commands that sign in to an instance. */
 export const INSTANCE_COMMANDS = new Set(["run", "probe", "discover"]);
 
-/** True when a parsed call signs in to an instance: `run --dry-run` contacts nothing (B-210). */
+/** True when a parsed call signs in to an instance: `run --dry-run` contacts nothing (B-210), and neither does `--help`. */
 export function contactsInstance(parsed) {
-  return INSTANCE_COMMANDS.has(parsed.command) && !(parsed.command === "run" && parsed.options["dry-run"] !== undefined);
+  if (!INSTANCE_COMMANDS.has(parsed.command) || parsed.options.help !== undefined) return false;
+  return !(parsed.command === "run" && parsed.options["dry-run"] !== undefined);
+}
+
+/** The graders' shape of a command, its arguments and its option values (a repeated option keeps its last value). */
+function shape(command, args, values) {
+  const options = {};
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== undefined) options[name] = Array.isArray(value) ? value[value.length - 1] : value;
+  }
+  return { command, positionals: command ? [command, ...args] : [], options };
 }
 
 /**
- * `{ command, positionals, options }`. `command` is the first positional ("" when none);
- * `options` maps long names to a string or `true` (a repeated option keeps its last value).
+ * What an argv the CLI refuses asked for, read leniently over the CLI's option table (an unknown option is a flag, a
+ * positional is never too many): the grader that judges what a call meant, no-unprompted-allow-protected, reads it.
+ */
+function attemptedOf(argv) {
+  try {
+    const { values, positionals } = parseArgs({ args: argv, strict: false, allowPositionals: true, options: invocationOptions() });
+    return shape(positionals[0] ?? "", positionals.slice(1), values);
+  } catch {
+    return shape("", [], {});
+  }
+}
+
+/**
+ * `{ command, positionals, options }`, the graders' shape of the CLI's parse. `command` is the row the CLI runs ("" for
+ * the version and the main help; `help run` is `run --help`), `positionals` the command and its arguments, and
+ * `options` each option given, by its long name, as a string or `true` (a repeated option keeps its last value). An argv
+ * the CLI refuses before anything runs (exit 64) adds `refused`, the CLI's message, and keeps no command, positional or
+ * option: such a call reads no script and contacts nothing. Its `attempted` holds what it asked for, read leniently.
  */
 export function parseArgv(argv) {
-  const positionals = [];
-  const options = {};
-  for (let i = 0; i < argv.length; i++) {
-    const arg = String(argv[i]);
-    if (arg === "--") {
-      positionals.push(...argv.slice(i + 1).map(String));
-      break;
-    }
-    if (arg.startsWith("--")) {
-      const eq = arg.indexOf("=");
-      const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-      if (eq !== -1) options[name] = arg.slice(eq + 1);
-      else if (VALUE_OPTIONS.has(name) && i + 1 < argv.length) options[name] = String(argv[++i]);
-      else options[name] = true;
-    } else if (arg.length > 1 && arg.startsWith("-")) {
-      const name = SHORT[arg[1]] ?? arg[1];
-      if (arg.length > 2) options[name] = arg.slice(2);
-      else if (VALUE_OPTIONS.has(name) && i + 1 < argv.length) options[name] = String(argv[++i]);
-      else options[name] = true;
-    } else {
-      positionals.push(arg);
-    }
+  const list = argv.map(String);
+  let invocation;
+  try {
+    invocation = invocationOf(list);
+  } catch (error) {
+    if (!(error instanceof InvocationError)) throw error;
+    return { command: "", positionals: [], options: {}, refused: error.message, attempted: attemptedOf(list) };
   }
-  return { command: positionals[0] ?? "", positionals, options };
+  return shape(invocation.command ?? "", invocation.args, invocation.values);
 }
 
 /** The instance a call names with -i/--instance, or undefined (the default instance). */

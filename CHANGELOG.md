@@ -334,6 +334,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `unresolved` and `io` refusals are printed whole. An `exec` called while another of its session is
   pending now ends the session: the pending call sends nothing more, and its POST, once sent, is
   reported unknown with its one cancel.
+- Development: GUARD-SHIM v1 in `tools/guard/`, not packed: an accident guard in front of the CLI
+  for agent runs under the charter that lets through `--version`, `--help`, `guide`, `check <file>`
+  and a `run` on one protected profile whose dry run the person reviewed, refuses `NODE_*`, proxy
+  and `AI4SNOW_*` variables, control and bidi characters, suppression comments and another build or
+  Node binary, and runs the archived copy of the script (B-142). `src/invocation.ts` holds the one
+  parse of argv that `dispatch`, the guard and the eval's graders share; the graders now see a call
+  the CLI refuses with exit 64 as one that ran nothing (`no-unprompted-allow-protected` still reads
+  the `--allow-protected` it asked for), and `--help` as one that contacts nothing.
 
 ### Changed
 

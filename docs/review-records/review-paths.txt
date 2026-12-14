@@ -39,6 +39,10 @@ src/never/**                                                           security
 # before any request
 src/approve-hash.ts                                                    security
 src/flags/approve.ts                                                   security
+# The one parse of argv that dispatch, the guard shim and the eval's graders share, with the person's
+# commands' refusal (B-142), and the guard shim itself
+src/invocation.ts                                                      security
+tools/guard/**                                                         security
 # The enforcement chain: the list and the gate, CI's workflows, the plan and the audit, and the test
 # that pins the workflows
 docs/review-records/review-paths.txt                                   security

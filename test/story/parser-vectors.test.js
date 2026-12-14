@@ -2,9 +2,9 @@
 // through runCli with an injected story seam and a fetch that fails on any request; its outcome is exit 64, help text, or
 // a document whose `command` names the verb reached. A form that reaches a person's command (`story frame`,
 // `story approve`, `approval-key`) must meet a deny rule in every recipe whose harness can deny, and VS Code and Cursor
-// must never auto-approve it. The vectors run on dispatch's own parse; B-142's shared parseInvocation and its corpus join
-// them once B-142 is on main. Forms the shell hands the CLI unchanged but no harness rule sees as the command are the
-// GAPS below.
+// must never auto-approve it. The vectors run on dispatch's own parse, B-142's shared parseInvocation; B-142's corpus
+// runs as these vectors in test/guard-shim.test.js. Forms the shell hands the CLI unchanged but no harness rule sees as
+// the command are the GAPS below.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PERSON_ONLY, REMOVED, VERBS } from "../../build/story/cli/index.js";

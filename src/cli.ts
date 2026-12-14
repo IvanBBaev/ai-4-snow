@@ -6,7 +6,6 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import {
   dataHome,
   defaultInstanceName,
@@ -176,6 +175,7 @@ import { packageVersion } from "./version.js";
 import { readParamFiles, readScript, type Script } from "./script-input.js";
 import { inputHash as hashOfInput, inputRecord, POSTED_NONCE, POSTED_RUN_ID, type InputRecord } from "./input-hash.js";
 import { signedText } from "./canon.js";
+import { InvocationError, parseInvocation, type CommandGrammar, type Grammar, type Invocation, type OptionSpec } from "./invocation.js";
 import type { FileGuardOptions } from "./local-file.js";
 import type { FetchLike } from "./session.js";
 import type { StoryDeps } from "./story/types.js";
@@ -237,6 +237,11 @@ export interface CliDeps {
    * a change to the copy changes nothing and the gate still decides. No variable or option reaches it.
    */
   observeApproval?: (input: ApproveInput) => void;
+  /**
+   * Sees a copy (structuredClone) of the invocation dispatch acts on, right after the parse (B-142): a test seam that
+   * only observes, so a change to the copy changes nothing. No variable or option reaches it.
+   */
+  observeInvocation?: (invocation: Invocation) => void;
 }
 
 /**
@@ -404,7 +409,7 @@ interface Command {
   ownOptionsAfter?: boolean;
   /**
    * The row parses its own arguments (B-919: `story`, `approval-key`): no strict parse; `args` is everything after the
-   * command name but `-h`/`--help` and the print flags after the first argument, which the CLI takes (`rawArguments`).
+   * command name but `-h`/`--help` and the print flags after the first argument, which the CLI takes (`rawArguments` in invocation.ts).
    */
   raw?: true;
   /** More help after the options, loaded at the point of use (the story verbs). */
@@ -1350,22 +1355,37 @@ const PLACEHOLDER_IDS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
+/** A `--ticket` as checkTicket reads it: after NFKC, without invisible characters, trimmed. */
+const ticketValue = (raw: string): string =>
+  raw
+    .normalize("NFKC")
+    .replace(/\p{Cf}+/gu, "")
+    .trim();
+
+/**
+ * The ticket IDs of a `--ticket` as checkTicket reads them: its value split on commas, each ID
+ * trimmed; none when only whitespace is left. The guard shim (tools/guard/, B-142) reads them so
+ * too, so a character that NFKC folds into a comma separates two IDs there as it does here.
+ */
+export function ticketIds(raw: string): string[] {
+  const value = ticketValue(raw);
+  return value ? value.split(",").map((id) => id.trim()) : [];
+}
+
 /**
  * A `--ticket` is one or more ticket IDs separated by commas (OD-30; the lead's decision after
  * the security review): after NFKC and without invisible characters, at most 120 characters
  * before any truncation, and each ID matches {@link TICKET_ID}, so no sentence, no space inside
  * an ID and no look-alike letter passes. An ID that is a placeholder exits 64 too, and one that
  * starts with `waived` is reserved: in the trailer `ticket: waived` marks the profile's waiver.
- * Whitespace only counts as no ticket. Exit 64 on every profile, before anything is sent.
+ * Whitespace only counts as no ticket. Exit 64 on every profile, before anything is sent. The guard
+ * shim (tools/guard/, B-142) checks the ticket of a run it lets through with it too.
  */
-function checkTicket(raw: string): void {
-  const value = raw
-    .normalize("NFKC")
-    .replace(/\p{Cf}+/gu, "")
-    .trim();
+export function checkTicket(raw: string): void {
+  const value = ticketValue(raw);
   if (!value) return;
   if (value.length > TICKET_MAX) throw new UsageError(`--ticket is longer than ${TICKET_MAX} characters: give the ticket ID`, TICKET_HINT);
-  const ids = value.split(",").map((id) => id.trim());
+  const ids = ticketIds(raw);
   if (!ids.every((id) => TICKET_ID.test(id))) {
     throw new UsageError("--ticket takes ticket IDs: letters and digits, then . _ : # / - (no spaces), several separated by commas", TICKET_HINT);
   }
@@ -3171,75 +3191,59 @@ function ownOptions(command: Command): Record<string, { type: "string" | "boolea
   return Object.fromEntries(Object.entries(command.ownOptions ?? {}).map(([name, { type }]) => [name, { type }]));
 }
 
-/** Strict parsing of the command's own options and positionals. */
-function parseCommand(command: Command, argv: string[]): { values: Values; args: string[] } {
-  const end = argv.indexOf("--");
-  for (const arg of end === -1 ? argv : argv.slice(0, end)) {
-    const guessed = GUESSED_FLAGS.get(`${command.name} ${arg.split("=")[0]}`);
-    if (guessed) throw new UsageError(...guessed);
-  }
-  try {
-    const { values, positionals } = parseArgs({
-      args: argv,
-      allowPositionals: true,
-      strict: true,
-      options: { ...pick([...command.options, ...COMMON_OPTIONS]), ...ownOptions(command) },
-    });
-    if (!values.help && positionals.length > command.maxArgs) {
-      throw new UsageError(`unexpected argument "${positionals[command.maxArgs]}"; usage: ai-4-snow ${command.usage}`, `ai-4-snow ${command.name} --help`);
-    }
-    return { values: values as Values, args: positionals };
-  } catch (error) {
-    if ((error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS")) {
-      throw new UsageError((error as Error).message.split("\n")[0] ?? "invalid arguments", `ai-4-snow ${command.name} --help`);
-    }
-    throw error;
-  }
-}
-
-const GLOBAL_FLAGS = new Set(["-h", "--help", "-v", "--version", "--pretty", "--verbose", "--ascii", "--quiet"]);
-
-/** The print flags a row that parses its own arguments leaves to the CLI (B-919). */
-const PRINT_FLAGS = new Map<string, "pretty" | "verbose" | "ascii" | "quiet">([
-  ["--pretty", "pretty"],
-  ["--verbose", "verbose"],
-  ["--ascii", "ascii"],
-  ["--quiet", "quiet"],
-]);
+/** The rows whose first argument may name a subcommand, which refines the command an envelope names. */
+const SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
+  kb: KB_SUBCOMMANDS,
+  history: ["list", "show", "purge", "resolve"],
+  agent: ["install", "uninstall", "recipe"],
+};
 
 /**
- * The arguments of a row that parses its own (B-919): the global flags before the command, `-h`/`--help` anywhere and
- * the print flags after the first argument become values; the rest stays as given. A print flag first (`story --pretty
- * approve`) stays an argument, so it still meets the verb's own check.
+ * The command table as parseInvocation reads it (B-142): each row's options (its own, the common ones and its
+ * ownOptions, the kb views' flags read from their page module at each call, B-919), its positionals and subcommands.
  */
-function rawArguments(before: readonly string[], rest: readonly string[]): { values: Values; args: string[] } {
-  const values: Values = {};
-  for (const flag of before) {
-    const printFlag = PRINT_FLAGS.get(flag);
-    if (printFlag) values[printFlag] = true;
-    else if (flag === "-h" || flag === "--help") values.help = true;
-  }
-  const end = rest.indexOf("--");
-  const args: string[] = [];
-  rest.forEach((arg, index) => {
-    const option = end === -1 || index < end;
-    const printFlag = option && index > 0 ? PRINT_FLAGS.get(arg) : undefined;
-    if (option && (arg === "-h" || arg === "--help")) values.help = true;
-    else if (printFlag) values[printFlag] = true;
-    else args.push(arg);
+function grammar(): Grammar {
+  const subcommand = (name: string) => {
+    const listed = SUBCOMMANDS[name];
+    if (!listed) return undefined;
+    return (args: readonly string[]): string | undefined => {
+      if (!listed.includes(args[0] ?? "")) return undefined;
+      return name === "kb" && args[0] === "pages" && args[1] === "build" ? "pages build" : args[0];
+    };
+  };
+  const rows = COMMANDS.map((command): [string, CommandGrammar] => {
+    const refine = subcommand(command.name);
+    return [
+      command.name,
+      {
+        usage: command.usage,
+        options: { ...pick([...command.options, ...COMMON_OPTIONS]), ...ownOptions(command) },
+        maxArgs: command.maxArgs,
+        ...(command.raw ? { raw: true } : {}),
+        ...(refine ? { subcommand: refine } : {}),
+      },
+    ];
   });
-  return { values, args };
+  return { commands: new Map(rows), guessed: GUESSED_FLAGS };
 }
 
 /**
- * The person's commands (OD-52 I4-Q7): `approval-key`, and `story` whose first argument is `frame` or `approve`. They
- * accept only their canonical prefix form, so no order of the arguments slips past a recipe's prefix deny (B-919).
+ * The invocation dispatch acts on for `argv` (B-142): parseInvocation over this module's command table. The guard
+ * shim (tools/guard/) and the eval's graders (eval/lib/argv.mjs) read argv through it, so the three parses are one.
+ * Throws an InvocationError where dispatch exits 64.
  */
-function personCommand(argv: readonly string[], at: number): string | undefined {
-  const name = argv[at];
-  const verb = argv[at + 1];
-  if (name === "approval-key") return name;
-  return name === "story" && (verb === "frame" || verb === "approve") ? `story ${verb}` : undefined;
+export function invocationOf(argv: readonly string[]): Invocation {
+  return parseInvocation(argv, grammar());
+}
+
+/**
+ * Every option of the command table by its long name, OPTIONS' type first where a row's own option shares a name
+ * (B-142): the eval's graders read an argv the CLI refuses with it, leniently, for what the call asked for.
+ */
+export function invocationOptions(): Record<string, OptionSpec> {
+  const options: Record<string, OptionSpec> = { ...OPTIONS };
+  for (const command of COMMANDS) for (const [name, { type }] of Object.entries(command.ownOptions ?? {})) options[name] ??= { type };
+  return options;
 }
 
 /** The selected profile's address for the proxy pre-check; undefined when it cannot be read (the command then reports why). */
@@ -3261,46 +3265,31 @@ function selectedInstanceUrl(explicit: string | undefined, env: Env): URL | unde
 const ASKING_COMMANDS: ReadonlySet<string> = new Set(["run", "probe", "discover", "add", "use", "migrate", "history purge"]);
 
 async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
-  // Only global flags may come before the command name; command options follow it.
-  const at = argv.findIndex((arg) => !arg.startsWith("-") || arg === "-");
-  const before = at === -1 ? argv : argv.slice(0, at);
-  const unknown = before.find((arg) => !GLOBAL_FLAGS.has(arg));
-  if (unknown) throw new UsageError(`unknown option "${unknown}" before the command`, "ai-4-snow --help");
-  const person = personCommand(argv, at);
-  if (person && before.length) {
-    called.command = person;
-    throw new UsageError(
-      `"${person}" is the person's command and takes nothing before it: the person runs exactly "ai-4-snow ${person} …" in their own terminal`,
-      `ai-4-snow ${person.split(" ")[0]} --help`,
-    );
+  // The one parse (B-142): the guard shim and the eval's graders read argv through invocationOf too.
+  let invocation: Invocation;
+  try {
+    invocation = invocationOf(argv);
+  } catch (error) {
+    if (!(error instanceof InvocationError)) throw error;
+    called.command = error.command;
+    throw new UsageError(error.message, error.hint);
   }
-  if (before.includes("--version") || before.includes("-v")) {
-    write(io.stdout, `${packageVersion()}\n`);
-    return EXIT.ok;
-  }
-  const name = at === -1 ? undefined : argv[at];
-  if (!name || name === "help") {
-    // `help <command>` is `<command> --help`, the same path and bytes (B-919; B-422 gives it its texts); later words are ignored.
-    const asked = name && argv.slice(at + 1).find((arg) => !arg.startsWith("-"));
-    if (asked) return dispatch([...before, asked, "--help"], io, deps, called, stderr);
-    write(io.stdout, `${helpText(deps.env)}\n`);
+  deps.observeInvocation?.(structuredClone(invocation));
+  const { command: name, subcommand } = invocation;
+  const values = invocation.values as Values;
+  const args = invocation.args;
+  if (name === undefined) {
+    write(io.stdout, values.version ? `${packageVersion()}\n` : `${helpText(deps.env)}\n`);
     return EXIT.ok;
   }
   called.command = name;
   const command = COMMANDS.find((c) => c.name === name);
   if (!command) throw new UsageError(`unknown command "${name}"`, "ai-4-snow --help");
-  const { values, args } = command.raw ? rawArguments(before, argv.slice(at + 1)) : parseCommand(command, [...before, ...argv.slice(at + 1)]);
   if (values.help) {
     write(io.stdout, `${commandHelp(command)}${command.moreHelp ? await command.moreHelp() : ""}`);
     return EXIT.ok;
   }
-  const SUBCOMMANDS: Record<string, readonly string[]> = {
-    kb: KB_SUBCOMMANDS,
-    history: ["list", "show", "purge", "resolve"],
-    agent: ["install", "uninstall", "recipe"],
-  };
-  if (SUBCOMMANDS[name]?.includes(args[0] ?? ""))
-    called.command = name === "kb" && args[0] === "pages" && args[1] === "build" ? "kb pages build" : `${name} ${args[0]}`;
+  if (subcommand !== undefined) called.command = `${name} ${subcommand}`;
   if (["run", "probe", "discover"].includes(command.name)) {
     const insecure = insecureTlsProblem(deps.env);
     if (insecure) throw new ConfigError(insecure, "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file");

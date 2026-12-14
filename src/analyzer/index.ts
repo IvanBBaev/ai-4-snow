@@ -49,7 +49,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             parsed.program,
             [
               esRule({ es, source, global: options.scope === "global" }),
-              writeRule({ rollback: options.rollback }),
+              writeRule({ rollback: options.rollback, ...hooks }),
               dangerousRule(),
               dataRule(),
               kbRule(options.knowledge, { raw: options.raw }),

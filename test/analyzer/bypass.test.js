@@ -50,6 +50,11 @@ const BLOCKED = [
   // this[…] / global[…]
   ["this[...] reaching eval", "this['ev' + 'al']('gs.setProperty(\"a\", \"b\")');", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
   ["this[...] with a runtime key", "this[k](x);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["this[...] in a plainly called function", "function run(m) { this[m](); } run('deleteRecord');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["this[...] in an arrow function at the top level", "var f = (m) => this[m](); f('x');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["global[name]", "var f = global[name]; f();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["global.eval", "global.eval(code);", ["EXEC-DYNAMIC"]],
+  ["global.Packages", "global.Packages.java.lang.Runtime.getRuntime();", ["EXEC-JAVA"]],
   ["global[...]", "global['gs'].setProperty('a', 'b');", ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"]],
   ["this.eval", "this.eval(code);", ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"]],
   ["global.eval", "global.eval(code);", ["EXEC-DYNAMIC"]],

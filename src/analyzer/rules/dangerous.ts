@@ -32,7 +32,7 @@ import {
   type EffectMatch,
   type TableEntry,
 } from "../api.js";
-import { staticPropertyName, valueFlow } from "../ast.js";
+import { childrenOf, isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
@@ -193,6 +193,43 @@ function isGlobalObject(node: AnyNode, scopes: ScopeAnalysis): boolean {
   return n.type === "ThisExpression" || (n.type === "Identifier" && GLOBAL_OBJECTS.has(n.name) && !scopes.resolve(n));
 }
 
+/**
+ * Whether `this` at the walk's current position is the global object. It is at the top level and
+ * in a function called plainly; in a method (an object-literal, class or prototype member) or in a
+ * function the script calls with `new`, it is the object itself (B-234). Arrow functions take the
+ * `this` of the code around them.
+ */
+function thisIsGlobal(ctx: WalkContext, constructors: ReadonlySet<Binding>): boolean {
+  const chain = ctx.ancestors;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const fn = chain[i]!;
+    if (!isFunction(fn) || fn.type === "ArrowFunctionExpression") continue;
+    const parent = chain[i - 1];
+    if (parent?.type === "Property" || parent?.type === "MethodDefinition") return false;
+    if (parent?.type === "AssignmentExpression" && parent.right === fn && unwrap(parent.left).type === "MemberExpression") return false;
+    let name: Binding | undefined;
+    if (fn.type === "FunctionDeclaration" && fn.id) name = ctx.scopes.resolve(fn.id);
+    else if (parent?.type === "VariableDeclarator" && parent.id.type === "Identifier") name = ctx.scopes.resolve(parent.id);
+    else if (parent?.type === "AssignmentExpression" && parent.left.type === "Identifier") name = ctx.scopes.resolve(parent.left);
+    return !(name && constructors.has(name));
+  }
+  return true;
+}
+
+/** The functions the script calls with `new F()`. */
+function constructorsOf(program: AnyNode, scopes: ScopeAnalysis): Set<Binding> {
+  const found = new Set<Binding>();
+  const scan = (node: AnyNode): void => {
+    if (node.type === "NewExpression" && node.callee.type === "Identifier") {
+      const binding = scopes.resolve(node.callee);
+      if (binding) found.add(binding);
+    }
+    for (const child of childrenOf(node)) scan(child.node);
+  };
+  scan(program);
+  return found;
+}
+
 const isEcmaScriptGlobal = (name: string): boolean => serverGlobal(name)?.id === "ecmascript";
 
 /** True when a global (dotted) name has a catalogue entry: a global, a method receiver or a class. */
@@ -326,6 +363,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   const storedReads: StoredRead[] = [];
   const policySites: PolicySite[] = [];
   let policyNameSeen = false;
+  let constructors: ReadonlySet<Binding> = new Set();
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -530,7 +568,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     const position = positionOf(node.computed ? node : node.property);
 
     // this[…], global[…], and the globals reached through `this.eval`, `globalThis.Packages`.
-    if (isGlobalObject(node.object, ctx.scopes)) {
+    const globalObject = isGlobalObject(node.object, ctx.scopes) && (unwrap(node.object).type !== "ThisExpression" || thisIsGlobal(ctx, constructors));
+    if (globalObject) {
       const objectName = sourceName(unwrap(node.object));
       const globals = name === undefined ? [] : lookupGlobal(name).filter((g) => g.rule !== null && (g.name === name || g.prefix));
       for (const entry of globals) {
@@ -541,7 +580,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
         });
       }
       const platform = name !== undefined && (globals.length > 0 || (serverGlobal(name) !== undefined && !isEcmaScriptGlobal(name)));
-      if (node.computed || platform) {
+      // `global.X` names X, which the catalogue judges; only a computed `global[…]` hides the name.
+      if ((node.computed || platform) && !(!node.computed && sourceName(unwrap(node.object)) === "global")) {
         dynamicMember(
           ctx,
           positionOf(node),
@@ -613,6 +653,9 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   return {
     name: "dangerous",
     enter: {
+      Program(node, ctx) {
+        constructors = constructorsOf(node, ctx.scopes);
+      },
       CallExpression: visitCall,
       NewExpression(node, ctx) {
         computedCallee(node, ctx);

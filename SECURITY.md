@@ -222,6 +222,13 @@ methods, a table name it cannot see in a bulk write, an unparseable script) bloc
 suite (`test/analyzer/bypass.test.js`, B-208) holds over 70 evasion attempts that must block.
 These known gaps are **not** detected, and pass once the visible part of the script is approved:
 
+`this` is taken as the global object at the top level and in a function called plainly, so
+`this[k]` there blocks. In a method (an object-literal, class or prototype member, `initialize` of
+`Class.create`) or in a function the script calls with `new`, `this[k]` is an ordinary member and
+does not block; this assumes such a function is called as a method or constructor, so one taken out
+and called plainly (`var f = o.run; f()`, `o.run.call(null)`) is read as a method. A plain
+`global.X` is judged as `X` (`global.eval` is `EXEC-DYNAMIC`); only a computed `global[…]` blocks.
+
 | Gap | Why it passes |
 |---|---|
 | A scoped or global script include that writes (`new x_acme_app.Cleanup().purgeAll()`) | calling a script include is only an info finding; its code is not analysed |

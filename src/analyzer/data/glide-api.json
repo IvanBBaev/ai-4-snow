@@ -20,7 +20,9 @@
     { "name": "GlideSysAttachment", "verified": true },
     { "name": "GlideMultipleUpdate", "verified": false },
     { "name": "GlideMultipleDelete", "verified": false },
-    { "name": "A4S", "verified": true }
+    { "name": "A4S", "verified": true },
+    { "name": "Class", "verified": true },
+    { "name": "Object", "verified": true }
   ],
   "methods": [
     { "class": "GlideRecord", "method": "insert", "rule": "WRITE-DML", "dml": true, "effect": "inserts a record", "verified": true },

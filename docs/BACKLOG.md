@@ -3672,7 +3672,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Sources:** OD-57 (I4-Q26: the integration session "owns … the nightly STATUS, which lists
   every owner action with its date"; the planning session numbers every item), the owner clauses
   of OD-51…OD-60's Affects lines as OD-63 amends them (its owner clause replaces the OD-50 and
-  OD-02 requests, the window's end date and the git-history decision before B-505), OD-38 (C15:
+  OD-02 requests, the window's end date and the git-history decision before B-505), OD-64 (E4-Q1:
+  its owner clause, private vulnerability reporting, OD-63's advice made an action), OD-38 (C15:
   4B; Q9: the contract-path label), OD-26 (Q29,
   amended), OD-49 (Q17); the old B-134's steps 2–6, split out by B-134's re-spec; I4-DEL-06;
   checked against OD-51…OD-60
@@ -3680,8 +3681,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   `docs/backlog/owner-actions.json` (new), `docs/STATUS.md` (new, generated),
   `docs/backlog/<ID>.md` (an optional `contract-path`), `test/backlog.test.js`,
   `docs/backlog/README.md`, CONTRIBUTING
-- **Context to read:** OD-38 (Q9), OD-57 (I4-Q26) and OD-63 in DECISIONS.md; the "The owner:"
-  clauses of OD-51…OD-60 and OD-63; B-134.
+- **Context to read:** OD-38 (Q9), OD-57 (I4-Q26), OD-63 and OD-64 in DECISIONS.md; the "The
+  owner:" clauses of OD-51…OD-60, OD-63 and OD-64; B-134.
 - **What to do:**
   1. `status [ID | --milestone M]` computes each state from the files and `git ls-remote`
      (claimed: a pushed `wp/<id>`, with its last push), the marks (B-148) and parked reasons; an
@@ -3704,9 +3705,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      (B-514); deleting `refs/agents/*`, ref by ref, never `--mirror` (B-514; the stale branches
      whose tips hold the name are the sessions', by the lead's call with the owner's OK of
      2026-12-13); OD-02's written answer, from counsel or the employer, target 2027-01-15,
-     before 0.9-preview (B-511); advised, undated: a new salt for the list, and private
-     vulnerability reporting (B-514). Every `blocked-owner` item and open OD gets a row from its
-     "Needs owner" text.
+     before 0.9-preview (B-511); private vulnerability reporting on this repository, undated, an
+     action since OD-64 (E4-Q1; B-514); advised, undated: a new salt for the list. Every
+     `blocked-owner` item and open OD gets a row from its "Needs owner" text.
   3. `status --write` writes `docs/STATUS.md`: owner actions first, by date, with overdue ones
      marked; then each milestone's items by state, claims with their last push, and marks. The
      integration session commits it each night, and after each B-147 assembly, as
@@ -5281,11 +5282,15 @@ R-xx resolutions.
 
 ### B-246 — Result values in the history by data class: masked on `synthetic`, never on `confidential`
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** B-229, B-271, B-242, B-243, B-240, B-241, B-244, B-230 (protection: B-229, B-240, B-241, B-244) ·
+  **Depends on:** B-229, B-271, B-242, B-243, B-240, B-241, B-244, B-230, B-989 (protection: B-229, B-240, B-241, B-244) ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-61 (E1-B-246, option c: the authorisation record's values line governs output
-  only, values shown where the record allows and never stored; B-230's template line "values in
-  output (masked; never stored)"; canaries per sink prove that nothing is kept on `confidential`),
+- **Sources:** OD-64 (E4-Q2, 12 of 12: under the instance policy's `no-copy` nothing derived from
+  instance data is kept locally beyond the command's output, so no value object; B-229's store
+  registry gains a `no-copy` column, and every data sink refuses, with one canary per sink, OD-46;
+  B-989 builds it), OD-61 (E1-B-246, option c: the authorisation record's values line governs
+  output only, values shown where the record allows and never stored; B-230's template line
+  "values in output (masked; never stored)"; canaries per sink prove that nothing is kept on
+  `confidential`),
   OD-19 P2 (the value matrix), OD-31 (C6-C: values never on `confidential`, with or without a
   record, as OD-61 amends the record's line; C4-3: `--file` as name, size and HMAC on every class),
   OD-46 (Q1: the class governs values and protection governs writes, so a protected `synthetic`
@@ -5297,41 +5302,47 @@ R-xx resolutions.
   `src/store/cas.ts`, `schemas/history-show.v1.json`, `test/history.test.js`,
   `test/history-contract.test.js`, `test/support/sinks.mjs` (B-241's register), README, SECURITY.md
   (the matrix)
-- **Context to read:** OD-15, OD-19 (P1, P2), OD-31 (C6), OD-46 (Q1), OD-61 (E1-B-246) and the
-  B-252 outcome in DECISIONS.md; B-229, B-241, B-242, B-271; B-230.
+- **Context to read:** OD-15, OD-19 (P1, P2), OD-31 (C6), OD-46 (Q1), OD-61 (E1-B-246), OD-64
+  (E4-Q2) and the B-252 outcome in DECISIONS.md; B-229, B-241, B-242, B-271; B-230; B-989.
 - **What to do:**
   1. B-229's policy gains `historyValues: "types" | "masked"`: `synthetic` → `masked`, protected
      or not (OD-46: the class governs values); `internal` → `types` (B-247 switches it after the
-     gate); `confidential` → `types`, always. Its only inputs are the class and, for `internal`,
-     the gate: no environment variable, flag, profile key or record line raises it (the old
-     `SN_HISTORY_VALUES` opt-in goes with OD-31).
+     gate); `confidential` → `types`, always. Its only inputs are the class, for `internal` the
+     gate, and the instance policy's `no-copy`, which only lowers it: under it every class gets
+     `types` (OD-64 E4-Q2, B-989). No environment variable, flag, profile key or record line
+     raises it (the old `SN_HISTORY_VALUES` opt-in goes with OD-31).
   2. `masked`: the `finished` line names a `value` object in the store (the result through the
      masker, even with `--allow DATA-SECRET-FIELD`), written before the line; purge collects
      orphans (B-243). `types`: shape, size and HMAC only.
   3. The record's `values` line (B-230) governs output only (OD-61): on `confidential` it lets the
      output show values where the record allows, masked (B-231), and it keeps none: no value
      object, no value in the `finished` line.
-  4. The value objects register in B-229's store registry. A class raise or the clone fallback
-     runs B-271's full registry sweep (every store, one durable receipt), which deletes the value
-     objects the new class may not keep, and a rerun after an interruption finishes the job;
-     `history show` then says `value: "removed (class raised)"`. An expired record deletes nothing.
+  4. The value objects register in B-229's store registry, with their `no-copy` cell (B-989):
+     under `no-copy` none is written, and the first asking command's sweep removes those kept
+     before, after which `history show` says `value: "removed (no-copy)"`. A class raise or the
+     clone fallback runs B-271's full registry sweep (every store, one durable receipt), which
+     deletes the value objects the new class may not keep, and a rerun after an interruption
+     finishes the job; `history show` then says `value: "removed (class raised)"`. An expired
+     record deletes nothing.
   5. `--file` payloads are never kept, on any class (B-296, B-239).
   6. `history show <id>` names the value object and its `parts`; README and SECURITY.md state the
      matrix and the record's line.
 - **Acceptance criteria:**
   1. One run keeps a masked value object on `synthetic`, protected or not, and none on `internal`
-     or `confidential`.
+     or `confidential`, or on `synthetic` under the instance policy's `no-copy`.
   2. On `confidential` with a valid record whose allowances hold `values`: a canary value the
      output shows is in no sink that keeps data, one case per sink of B-241's register (the
-     history line, the value objects, the store); spill and `--out` follow B-242.
+     history line, the value objects, the store); spill and `--out` follow B-242. Under `no-copy`
+     on `synthetic`, a canary value the output shows is in no value object (this sink's `no-copy`
+     case in B-241's register, B-989), and a value object kept before is gone after the next `run`.
   3. `AI4SNOW_HISTORY_RESULTS=full` and `SN_HISTORY_VALUES` (profile or environment) change
      nothing; a canary secret in the result is not in the object, with or without
      `--allow DATA-SECRET-FIELD`.
   4. Raising `synthetic` to `confidential` deletes every value object in the same sweep and receipt
      as the other stores (B-271), also when the sweep is killed midway and rerun; a failure between
      object and line leaves an orphan that purge collects.
-- **Tests to add:** policy cases; per-class CLI cases on the fake runtime; the per-sink canaries;
-  interruption and write-order fault injection.
+- **Tests to add:** policy cases; per-class CLI cases on the fake runtime; the per-sink canaries,
+  the `no-copy` case included; interruption and write-order fault injection.
 
 ### B-247 — `internal` keeps masked values once the masking gate passes
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 1.0 · **Depends on:** B-246, B-245 · **Effort:** S ·
@@ -5889,11 +5900,14 @@ R-xx resolutions.
 - **Sources:** OD-61 (E1-B-269, option b: `story-v1` and 0.9 use grammar v2's five keys; `no-copy`
   and OD-31's levers come later, before rung-3 and Gate B; an unknown key parses as malformed, so
   `read-only` (OD-31); a reserved but unbuilt `no-copy` means `off`, which fails closed, as
-  `read-only` still copies), OD-53 (I4-Q11: grammar v2, fail closed, a missing `keys` refuses a
-  frame, the opt-in except on one's own account on a single-user `synthetic` PDI; I4-Q12) as OD-61
-  amends it, OD-59 (I4-Q32: the kit on the way to 1.0), OD-24 (Q15: the policy only tightens), OD-31
-  (C13-3) as OD-61 amends it, OD-41 (D1), OD-42 (D6), OD-32 (C12-3), OD-63 (E3-Q1: B-219 is parked;
-  the policy rows are B-140's, on a PDI); I4-SEC (§3.3.8), I4-OPS-02,
+  `read-only` still copies) as OD-64 amends it, OD-64 (E4-Q2, 12 of 12: that `off` ends when B-989
+  lands, which builds `no-copy`'s own refusal; `read-only` plus `no-copy` gives "read-only and no
+  copies"; a malformed policy never drops `no-copy`, as `read-only` alone still copies), OD-53
+  (I4-Q11: grammar v2, fail closed, a missing `keys` refuses a frame, the opt-in except on one's
+  own account on a single-user `synthetic` PDI; I4-Q12) as OD-61 amends it, OD-59 (I4-Q32: the kit
+  on the way to 1.0), OD-24 (Q15: the policy only tightens), OD-31 (C13-3) as OD-61 and OD-64 amend
+  it, OD-41 (D1), OD-42 (D6), OD-32 (C12-3), OD-63 (E3-Q1: B-219 is parked; the policy rows are
+  B-140's, on a PDI); I4-SEC (§3.3.8), I4-OPS-02,
   I4-OPS-03; the E1 review's second round (B-270's switch gates only `mode`'s other values,
   `stories=`, `never=` and the reads outside `before()`); it is 0.9-preview, before rung-3 (B-511),
   as OD-61 has 0.9 use the five keys and puts what comes later before rung-3 (E1-B-269);
@@ -5903,27 +5917,31 @@ R-xx resolutions.
   `src/knowledge/extract.ts`, `src/knowledge/capabilities.ts`, `src/knowledge/identity.ts`
   (`live.json`); the `run` module (`--raw`); `src/doctor.ts`; `src/errors.ts`; schemas, goldens,
   tests, README, SECURITY.md ("For instance owners")
-- **Context to read:** OD-61 (E1-B-269), OD-53 (I4-Q11, I4-Q12), OD-31 (C13), OD-24 and OD-59
-  (I4-Q32) in DECISIONS.md; B-966, B-268, B-019, B-034, B-908, B-958, B-270, B-988, B-989, B-140
-  (the policy rows).
+- **Context to read:** OD-61 (E1-B-269), OD-64 (E4-Q2), OD-53 (I4-Q11, I4-Q12), OD-31 (C13), OD-24
+  and OD-59 (I4-Q32) in DECISIONS.md; B-966, B-268, B-019, B-034, B-908, B-958, B-270, B-988,
+  B-989, B-140 (the policy rows).
 - **What to do:**
   1. Grammar v2 in B-966's parser, for the CLI and `before()`: `key=value` pairs split on `;`,
      trimmed, keys in any case, and only the five keys (OD-61). `mode`: one or more of `read-only`,
-     `ticket-required`, `no-copy`, `off` (absent or `none`: no restriction); `stories`: `on` |
-     `off`; `keys`: B-913 fingerprints; `writes`: `any` | `story-only` | `none`; `never`: table
-     names (a trailing `*` is a prefix). `no-copy` is reserved and unbuilt: it means `off` until
-     B-989 builds its own refusal. An unknown key or value (OD-31's levers included, until B-988
+     `ticket-required`, `no-copy`, `off`, comma-separated like `keys`, each adding its own
+     refusals, so `read-only` plus `no-copy` gives "read-only and no copies" (absent or `none`: no
+     restriction); `stories`: `on` | `off`; `keys`: B-913 fingerprints; `writes`: `any` |
+     `story-only` | `none`; `never`: table names (a trailing `*` is a prefix). `no-copy` means
+     `off` here, which fails closed, until B-989 lands with its own refusal (OD-61 E1-B-269 as
+     OD-64 E4-Q2 amends it). An unknown key or value (OD-31's levers included, until B-988
      makes them keys), a duplicate key or a stray part reads as `mode=read-only; stories=off`,
-     reported with the part, and refuses a frame; v0's `unsupported` reason goes.
+     reported with the part, and refuses a frame; v0's `unsupported` reason goes. A malformed
+     policy never drops `no-copy` (OD-64 E4-Q2): one whose text names it anywhere, in any case,
+     reads as `mode=read-only,no-copy; stories=off`.
   2. One fragment reads it on every POST (`before()`, discover's `INSTANCE_SCRIPT` and pages,
      `probe --capabilities`, `count`, `get`, the freshness checks); `live.json` keeps the parsed
      policy and its hash, which the frame and B-958 compare. The stricter of profile and property
      applies.
   3. Refusals are `P` `policy` (exit 3, `ran: "no"`, `needsUserConfirmation: false`,
-     `stopRetrying: true`) with a `reason`: `mode` (`off`, and `no-copy` as `off`: nothing past the
-     policy read, discover after its info script only; `read-only`: write-mode runs and story
-     writes; `ticket-required`: a run without a real `--ticket`), `stories`, `key`, `writes`,
-     `never`, `malformed` or `changed`.
+     `stopRetrying: true`) with a `reason`: `mode` (`off`, and `no-copy` as `off` until B-989
+     lands: nothing past the policy read, discover after its info script only; `read-only`:
+     write-mode runs and story writes; `ticket-required`: a run without a real `--ticket`),
+     `stories`, `key`, `writes`, `never`, `malformed` or `changed`.
   4. The opt-in: a story POST needs `stories=on` and its key in `keys=`, except on one's own
      account on a single-user `synthetic` PDI as the frame records it (B-908), where `keys=` alone
      is required as B-966 has it; `writes=none` refuses every write-mode run and story write.
@@ -5943,11 +5961,14 @@ R-xx resolutions.
   1. A table test over profile × `mode` × `stories` × `writes` × intent (read, write, story POST,
      discover) never gives a looser rule than the profile alone; each malformed form, every OD-31
      lever included until B-988 (`knowledgeChecks=off`, `maxSessions=1`), reads as
-     `mode=read-only; stories=off` and refuses a frame; `mode=no-copy` gives exactly `mode=off`'s
-     results.
-  2. Fake runtime: `mode=off` and `mode=no-copy` stop `run` before line 1 and `discover` after its
-     info script; a story POST that needs the opt-in, with `stories` missing or the key absent, is
-     refused; on the exempt PDI a missing `stories` passes and a missing `keys` refuses.
+     `mode=read-only; stories=off` and refuses a frame, and one that names `no-copy`
+     (`mode=no-copy; maxSessions=1`, `MODE=No-Copy,bogus`) reads as
+     `mode=read-only,no-copy; stories=off`; `mode=read-only,no-copy` refuses what either value
+     refuses; until B-989 lands, `mode=no-copy` gives exactly `mode=off`'s results.
+  2. Fake runtime: `mode=off`, and `mode=no-copy` until B-989, stop `run` before line 1 and
+     `discover` after its info script; a story POST that needs the opt-in, with `stories` missing
+     or the key absent, is refused; on the exempt PDI a missing `stories` passes and a missing
+     `keys` refuses.
   3. With B-270's switch on, `never=sys_user` refuses a write the shipped list passes, and a policy
      changed between the analysis and the POST gives `changed`. With it off the goldens are
      B-966's: `mode=off`, `no-copy`, `keys=` and `writes=` refuse in `before()` as they do from
@@ -5957,7 +5978,8 @@ R-xx resolutions.
   story-step cases; goldens with the switch on and off.
 - **Open points:** rule ids in `never=` (the old spec) are not in v2. Closed: OD-31's levers are
   B-988's and `no-copy`'s own refusal is B-989's, both after the five keys and before rung-3 and
-  Gate B (OD-61 E1-B-269).
+  Gate B (OD-61 E1-B-269); OD-64 (E4-Q2) defines that refusal, and E4-Q3 `discoverWindow`'s
+  format.
 
 ### B-270 — Enable the instance policy after the facts
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -5969,7 +5991,8 @@ R-xx resolutions.
   B-219 is split a–d, with d on the PDI only; B-140 is B-219d's, so its PDI rows meet "after
   B-219"; the missing policy property in the validation instance's batch), OD-53 (I4-Q11, I4-Q12:
   `keys=` and `writes=` are on from `story-v1` through B-966), OD-24 (Q15), OD-63 (E3-Q1: B-219 is
-  parked, so B-140's PDI rows alone turn the switch on); I2-OPS-10; the E1
+  parked, so B-140's PDI rows alone turn the switch on), OD-64 (E4-Q2: `no-copy` means `off` only
+  until B-989 lands, and then keeps no local copy of instance data); I2-OPS-10; the E1
   review's second round (the switch's scope); it is 0.9-preview, before rung-3 (B-511), priority
   2, and after B-140's PDI facts it switches on `mode`'s other values, `stories=`, `never=` and the
   policy reads outside `before()`; checked against OD-30…OD-61
@@ -5993,10 +6016,10 @@ R-xx resolutions.
      `story-v1` through B-966, like `keys=` and `writes=`. Replays take over where the platform
      answers differently.
   4. Owner docs: how to set it, what each value does (`off` switches ai-4-snow off; `no-copy` means
-     `off` until its own refusal is defined, B-989), the levers once B-988 builds them, and that it
-     is a cooperative signal, not a boundary (`--raw` without a cache, older versions and a
-     modified CLI ignore it; to stop the tool for certain, deactivate the account or remove its
-     role). SKILL change note: `policy` is a decision kind.
+     `off` until B-989 lands, and then keeps no local copy of instance data, OD-64 E4-Q2), the
+     levers once B-988 builds them, and that it is a cooperative signal, not a boundary (`--raw`
+     without a cache, older versions and a modified CLI ignore it; to stop the tool for certain,
+     deactivate the account or remove its role). SKILL change note: `policy` is a decision kind.
 - **Acceptance criteria:** replay fixtures for each value pass, and the lever reads as malformed;
   the switch is on; the verification note gives the family and the date and names no host; the
   docs call it a signal and list the bypasses.
@@ -6011,24 +6034,34 @@ R-xx resolutions.
   **Needs owner / live instance:** no
 - **Sources:** OD-31 (C13: the levers `maxSessions`, `discoverWindow`, `knowledgeChecks: off` and
   `code: off`; read on every POST and cached in `live.json`; a malformed value means `read-only`;
-  enabled after the facts, B-270; the values beyond the name volatile) as OD-61 amends it, OD-61
-  (E1-B-269, option b: OD-31's levers come after the five keys, before rung-3 and Gate B; until
-  built, an unbuilt lever is malformed, so `read-only`; E1-B-335: `knowledgeChecks: off` stops every
-  refresh the CLI starts), OD-33 (C7: the owner's switch `knowledgeChecks: off`), OD-36 (C9: code on
-  demand), OD-24 (Q15: the policy only tightens); the independent review of the E1
+  enabled after the facts, B-270; the values beyond the name volatile) as OD-61 and OD-64 amend
+  it, OD-61 (E1-B-269, option b: OD-31's levers come after the five keys, before rung-3 and Gate
+  B; until built, an unbuilt lever is malformed, so `read-only`; E1-B-335: `knowledgeChecks: off`
+  stops every refresh the CLI starts; E1-B-304: an environment value can be set by the agent,
+  unseen in the command a person approves), OD-64 (E4-Q3, option b, 7 of 12, with QA, PRD, DEL,
+  SEC and KNW for UTC: `discoverWindow` is `HH:MM-HH:MM <IANA zone>` in the instance owner's local
+  time, DST handled; the zone is mandatory and `UTC` allowed; a bare time or an unknown zone is
+  malformed, so `read-only`; computed with the built-in `Intl` and the policy's zone, never the
+  process's `TZ`; fake-clock tests cross both DST changes; refusals and `doctor` show the window
+  and its next opening in ISO 8601; weekdays may extend the volatile format later; KNW's point for
+  the spec: where the platform allows, `before()` also checks the window by the instance's clock,
+  which an agent cannot fake), OD-33 (C7: the owner's switch `knowledgeChecks: off`), OD-36 (C9:
+  code on demand), OD-24 (Q15: the policy only tightens); the independent review of the E1
   re-specification (no item built the levers) and its second round (`discoverWindow` is built, in
-  a volatile format: `HH:MM-HH:MM` in UTC; `no-copy`'s own refusal is B-989's; `code=off` also
-  stops B-619's bulk code); checked against OD-30…OD-61
+  a volatile format, which OD-64 E4-Q3 sets in place of `HH:MM-HH:MM` in UTC; `no-copy`'s own
+  refusal is B-989's; `code=off` also stops B-619's bulk code); checked against OD-30…OD-64
 - **Files:** B-966's `src/instance-policy.ts` (B-269's grammar, extended) and its fragment in
   B-279's `policy` slot (`src/prelude/policy.ts`, `test/prelude/policy.test.js`), `src/slots.ts`
   (B-289), `src/knowledge/discover.ts` (the window) and `src/knowledge/code/fetch.ts` (B-616's
-  `--code`), `src/knowledge/check.ts` (B-321) and `src/knowledge/written.ts` (B-335), schemas
-  (`reason: window`), tests, README, SECURITY.md ("For instance owners")
-- **Context to read:** OD-31 (C13), OD-33 (C7), OD-36 (C9) and OD-61 (E1-B-269, E1-B-335) in
-  DECISIONS.md; B-269, B-270, B-289; B-616, B-619 and B-634; B-321, B-335; B-989.
+  `--code`), `src/knowledge/check.ts` (B-321) and `src/knowledge/written.ts` (B-335),
+  `src/doctor.ts` (the window and its next opening), schemas (`reason: window`, `window`,
+  `nextOpen`), tests, README, SECURITY.md ("For instance owners")
+- **Context to read:** OD-31 (C13), OD-33 (C7), OD-36 (C9), OD-61 (E1-B-269, E1-B-335) and OD-64
+  (E4-Q3) in DECISIONS.md; B-269, B-270, B-289; B-616, B-619 and B-634; B-321, B-335; B-989.
 - **What to do:**
   1. The levers become valid keys of B-269's parser; each fails closed on a bad value, which reads
-     as `mode=read-only; stories=off`, reported with the part:
+     as `mode=read-only; stories=off`, with `no-copy` kept when the text names it (B-269),
+     reported with the part:
      - `maxSessions=<n>`, an integer n ≥ 1, only lowers B-289's slot count (the lower applies);
      - `knowledgeChecks=off`, the lever B-321's automatic check and B-335's `refreshAllowed` read:
        it stops every refresh the CLI starts (OD-61 E1-B-335); this item parses it and keeps it in
@@ -6036,15 +6069,26 @@ R-xx resolutions.
      - `code=off` refuses code on demand, `discover --code` (B-616) and its `--frame` form (B-634)
        once that lands: `precondition: policy`, `reason: code`, with zero requests; and B-619's
        bulk code at `discover`: no body fetched (B-619's acceptance case);
-     - `discoverWindow=HH:MM-HH:MM`, in UTC, 24-hour, by the CLI's clock; the window may cross
-       midnight (`22:00-02:00`), and its start is inside it and its end is not. The format is
-       volatile (OD-31 C13), as for `maxSessions` and `code`. The window is checked before every
-       page, as the policy is read on every POST (OD-31 C13): outside it `discover` is refused
-       before its first page, and a run the window's end overtakes stops at the next page boundary,
-       both with `precondition: policy`, `reason: window`, exit 3, nothing more copied; the
-       checkpoint stays (`resumable: true`, as at B-233's deadline) and the run never continues on
-       its own. A bad value (a missing part, one digit, an hour above 23, a minute above 59, equal
-       ends) is malformed, so `read-only`.
+     - `discoverWindow=HH:MM-HH:MM <zone>` (OD-64 E4-Q3): a 24-hour window in the instance
+       owner's local time, then one space and an IANA time zone that the runtime's `Intl` knows
+       (`22:00-06:00 Europe/Berlin`; `UTC` is allowed). The zone is mandatory: a bare time, an
+       unknown zone or an offset such as `+02:00` is malformed, so `read-only` (OD-31). The window
+       may cross midnight, and its start is inside it and its end is not. The CLI computes it with
+       the built-in `Intl` (`Intl.DateTimeFormat` with the policy's `timeZone`), never with the
+       process's `TZ` or the machine's zone, which an agent can set (OD-61 E1-B-304). DST is
+       handled: a day's window runs from the first instant the zone's clock shows its start to the
+       first instant after that the clock shows its end; a start or end inside the spring gap
+       falls at the first instant after the gap, and in the autumn's repeated hour the first
+       occurrence counts. The window is checked before every page, as the policy is read on every
+       POST (OD-31 C13): outside it `discover` is refused before its first page, and a run the
+       window's end overtakes stops at the next page boundary, both with `precondition: policy`,
+       `reason: window`, exit 3, nothing more copied, and with `window` (the policy's value) and
+       `nextOpen` (the next opening in ISO 8601, with the zone's offset at that instant), which
+       `doctor` shows too; the checkpoint stays (`resumable: true`, as at B-233's deadline) and the
+       run never continues on its own. A bad value (a missing part or zone, one digit, an hour
+       above 23, a minute above 59, equal ends) is malformed, so `read-only`. The format stays
+       volatile beyond this (OD-31 C13), as for `maxSessions` and `code`: weekdays (E4-Q3's option
+       c) may extend it later.
   2. Every lever is read on every POST through B-966's fragment, as B-269 extends it, and kept in
      `live.json`; `discover` honours the levers once B-270's switch is on. A lever only tightens
      (OD-24): none loosens what the profile or the five keys refuse.
@@ -6054,54 +6098,170 @@ R-xx resolutions.
   1. A replay or fake-runtime case for `maxSessions`, `code` and `discoverWindow`, each tightening
      and never loosening: `maxSessions=1` leaves one slot where the profile allows two, and
      `maxSessions=5` leaves two; `code=off` refuses `discover --code` with zero requests; on a fake
-     clock, `discoverWindow=08:00-18:00` lets `discover` run at 12:00 UTC and refuses it at 20:00
-     UTC before its first page (`policy`/`window`, exit 3, nothing copied), and
-     `discoverWindow=22:00-02:00` lets it run at 23:30 and at 01:00 and refuses it at 12:00; a
-     `discover` that starts at 17:59 under `08:00-18:00` stops at the first page after 18:00 with
-     `policy`/`window` and `resumable: true`, and `discover --resume` inside the next window
-     finishes it.
+     clock, `discoverWindow=08:00-18:00 Europe/Berlin` lets `discover` run at 12:00 local and
+     refuses it at 20:00 local before its first page (`policy`/`window`, exit 3, nothing copied,
+     `nextOpen` the next day's 08:00 with its offset), with the same results whatever the
+     process's `TZ`; `discoverWindow=22:00-02:00 UTC` lets it run at 23:30 and at 01:00 UTC and
+     refuses it at 12:00; a `discover` that starts at 17:59 local under
+     `08:00-18:00 Europe/Berlin` stops at the first page after 18:00 with `policy`/`window` and
+     `resumable: true`, and `discover --resume` inside the next window finishes it. Across both DST
+     changes of `Europe/Berlin` in 2027 (28 March and 31 October): `02:30-05:00` opens at 03:00
+     local on the spring day; on the autumn day `22:00-02:30` closes at the first 02:30 and stays
+     closed through the repeated hour, and `02:30-06:00` opens at the first 02:30 and stays open
+     through it; each `nextOpen` carries the offset of its instant.
   2. `knowledgeChecks=off` has a parse and accessor test: the parsed policy that `live.json` keeps
      gives `knowledgeChecks: off`, and nothing when the lever is absent. The "no refresh"
      behaviour is B-321's acceptance criterion 2 and B-335's criterion 4.
   3. Malformed forms (`maxSessions=0`, `maxSessions=two`, `knowledgeChecks=maybe`, `code=1`,
-     `discoverWindow=8-18`, `discoverWindow=24:00-02:00`, `discoverWindow=10:00-10:00`) read as
+     `discoverWindow=8-18 UTC`, `discoverWindow=24:00-02:00 UTC`,
+     `discoverWindow=10:00-10:00 UTC`, a bare `discoverWindow=08:00-18:00`, an unknown zone
+     `discoverWindow=08:00-18:00 Mars/Base`, an offset `discoverWindow=08:00-18:00 +02:00`) read as
      `read-only` and refuse a frame.
 - **Tests to add:** the parser's lever table and a fuzz case; fake-runtime cases for `maxSessions`,
-  `code` and `discoverWindow`, the window inside, outside, across midnight and closing mid-run on a
-  fake clock; the `knowledgeChecks` accessor case.
+  `code` and `discoverWindow`, the window inside, outside, across midnight, across both DST changes,
+  under another process `TZ` and closing mid-run on a fake clock; the `knowledgeChecks` accessor
+  case.
+- **Implementation consideration (KNW's point, OD-64 E4-Q3):** where the platform allows,
+  `before()` also checks the window by the instance's clock, which an agent cannot fake as it can
+  the CLI's clock and `TZ`: for example, the CLI puts the current window's opening and closing
+  instants, in UTC, into the wrapper, and the fragment compares them with the instance's
+  `GlideDateTime` and refuses `policy`/`window` at the page. Whether an ES5 fragment can convert to
+  an IANA zone itself is a platform fact for a PDI first (B-140's batch); until such a check
+  exists, the CLI's check is the one that refuses.
 
-### B-989 — `no-copy`'s own refusal, decided and built before rung-3 (POLICY-NO-COPY)
+### B-989 — `no-copy`'s own refusal before rung-3: nothing derived from instance data kept locally, every data sink refused, existing copies swept with a receipt (POLICY-NO-COPY)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 1 ·
-  **Depends on:** B-269, B-270, B-988 · **Effort:** S · **Review:** security ·
+  **Depends on:** B-269, B-270, B-988, B-229, B-238, B-241, B-242, B-959, B-271, FIX-032, B-940, OD-64
+  (protection: B-241) · **Effort:** L · **Review:** security ·
   **Stability:** volatile (OD-31: the values beyond the name are volatile) ·
-  **Needs owner / live instance:** yes (a decision epoch or the owner defines what `no-copy` allows and refuses)
-- **Sources:** OD-31 (C13: the value `no-copy`; the values beyond the name volatile) as OD-61
-  amends it, OD-61 (E1-B-269, option b: `no-copy` comes after the five keys, before rung-3 and
-  Gate B; it has no defined refusal to test, so a reserved but unbuilt `no-copy` means `off`, which
-  fails closed, as `read-only` still copies); the E1 review's second round (`no-copy`'s refusal is
-  its own gated item, out of B-988); the reconciliation review's follow-up (after B-988, the other
-  item on `src/instance-policy.ts` after B-269); checked against OD-30…OD-61
+  **Needs owner / live instance:** no
+- **Sources:** OD-64 (E4-Q2, option a, 12 of 12: with `mode=no-copy`, scripts run under the
+  profile's other rules, and nothing derived from instance data is kept locally beyond the
+  command's output; `discover` and every knowledge build, code fetches, spill and `--out` files,
+  before-images that hold values and the knowledge refresh are refused; stories are allowed with
+  value-free artefacts; outputs are shown under the class's masking; `read-only` plus `no-copy`
+  gives "read-only and no copies"; B-229's store registry gains a `no-copy` column, and every data
+  sink refuses, with one canary per sink (OD-46); existing local copies are swept by the first
+  asking command, with a receipt (E2-Q1), and `kb` does not serve them meanwhile; value-free
+  receipts, rollback handles and `live.json` stay; a card whose reversal needs kept values is
+  refused; `no-copy` never unlocks outbound or e-mail side effects; the docs say that output still
+  reaches the agent's AI provider; a malformed policy never drops `no-copy`), OD-31 (C13: the value
+  `no-copy`, for instance owners who fear copies; dev and test refreshed from production are
+  "writable, nothing kept"; the values beyond the name are volatile) as OD-61 and OD-64 amend it,
+  OD-61 (E1-B-269: a reserved but unbuilt `no-copy` means `off`, which fails closed, as `read-only`
+  still copies; OD-64 ends that `off` when this item lands), OD-46 (Q1: a canary per sink; the
+  class governs values), OD-62 (E2-Q1: the first asking command deletes, and records it; never
+  `kb`, `check`, `doctor` or another auto-approved command), OD-47 (Q5: an outbound call is X, which
+  a person's `--allow` unlocks), OD-42 (D10) and OD-52 (I4-Q6: the before-images and their
+  reversal), OD-24 (Q15: the policy only tightens); the E1 review's second round (`no-copy`'s
+  refusal is its own gated item, out of B-988); the reconciliation review's follow-up (after B-988,
+  the other item on `src/instance-policy.ts` after B-269); checked against OD-30…OD-64
 - **Files:** B-966's `src/instance-policy.ts` (B-269's grammar) and its fragment in B-279's `policy`
-  slot (`src/prelude/policy.ts`, `test/prelude/policy.test.js`), `src/knowledge/discover.ts`,
-  schemas, goldens, tests, README, SECURITY.md ("For instance owners")
-- **Context to read:** OD-31 (C13) and OD-61 (E1-B-269) in DECISIONS.md; B-966, B-269, B-270,
-  B-988.
+  slot (`src/prelude/policy.ts`, `test/prelude/policy.test.js`); `src/stores.ts` (the column and
+  the sweep's reason); the asking commands' start (shared with FIX-032); `src/knowledge/discover.ts`,
+  `src/knowledge/code/fetch.ts`, the `kb` module and the page build; `src/store/cas.ts` and
+  `src/flags/out.ts` (spill and `--out`); `src/policy.ts` (B-959's table);
+  `src/analyzer/policy/prerun.ts` (outbound and e-mail); `src/story/before-image.ts` and
+  `src/story/preview.ts` (the card); `test/support/sinks.mjs` (B-241's register), new
+  `test/no-copy.test.js`; schemas (`reason: no-copy`), goldens, README, SECURITY.md ("For instance
+  owners")
+- **Context to read:** OD-64 (E4-Q2), OD-31 (C13), OD-61 (E1-B-269), OD-46 (Q1), OD-62 (E2-Q1) and
+  OD-47 (Q5) in DECISIONS.md; B-966, B-269, B-270, B-988; B-229's outcome (the store registry);
+  B-238, B-241, B-242, B-959, B-271, FIX-032, B-940, B-941, B-246.
 - **What to do:**
-  1. A decision epoch or the owner defines what `no-copy` allows and what it refuses (OD-61
-     E1-B-269's reason: no defined refusal to test), recorded in the log before any code.
-  2. Until then `no-copy` means `off` (B-966), which fails closed: every POST that runs `before()`
-     stops, and `discover` honours it once B-270's switch is on.
-  3. Then B-269's parser and fragment build `no-copy`'s refusal as decided, a `policy` refusal
-     never looser than the profile alone, as B-269's table requires; README and SECURITY.md say
-     what it allows and what it refuses.
+  1. The meaning (OD-64 E4-Q2): with `no-copy` in `mode`, scripts run under the profile's other
+     rules, and nothing derived from instance data is kept locally beyond the command's output,
+     which is shown under the class's masking. Like every value it only tightens (OD-24):
+     `read-only` plus `no-copy` gives "read-only and no copies", `ticket-required` adds its own
+     refusal, and `off` still stops everything. In the same commit as the refusals below, never
+     before them, B-269's parser and B-966's fragment stop reading `no-copy` as `off`: OD-61's
+     reserved but unbuilt `off` ends here.
+  2. The CLI decides by the policy in force: `live.json`'s copy before any request, and the live
+     read of every POST (B-269), where the fragment refuses `changed` when the policy differs from
+     the one the CLI decided by, so no command keeps a copy under a `no-copy` it did not see. A
+     malformed policy never drops `no-copy` (B-269 step 1).
+  3. B-229's store registry gains a `no-copy` column beside `raise` and `forget`: a store that holds
+     data derived from instance data is swept (never written under `no-copy`, and removed by step
+     6); every other store keeps, with its reason. A store registered without the cell fails the
+     registry test, so a later store (B-246's value objects, B-326's change journal) adds its cell,
+     and its canary, in its own commit.
+  4. Every data sink refuses, each with one canary in B-241's register (OD-46):
+     - knowledge: every knowledge build is refused. `discover` in every mode (`--table`,
+       `--incremental`, `--check`, `--written`, `--resume`) and the page build (`pages build`,
+       B-349) exit 3 `policy`/`no-copy` before any request when `live.json` holds `no-copy`, and
+       otherwise after discover's info script, with nothing staged; builds, staging, `raw/`,
+       `index.db` and pages are swept. Canary: no planted row under the knowledge root.
+     - the knowledge refresh: a refresh is a knowledge build, so B-321's automatic check and
+       B-335's refresh get the same refusal when they land and start nothing; marks stay `stale`,
+       and the command reports them and asks. Canary: no build after a story's write.
+     - code: `discover --code`, its `--frame` form and B-619's bulk code are refused with zero
+       requests, as `code=off` refuses them (B-988); the code store is swept. Canary: no planted
+       code body on disk.
+     - spill: a result past the stdout budget is cut there and marked `truncated`, with
+       `spill: "refused: no-copy"` and no `out`, `object` or `parts`: no spill object (B-242), file
+       or `.ai4snow/out` copy. Canary: the planted value past the budget is in no file.
+     - `--out` (B-238): refused before any request (exit 3) when `live.json` holds `no-copy`; a run
+       whose live read first shows it writes no file and cuts its output as a refused spill.
+       Canary: no file at the path.
+     - kept values: no value object (B-246 adds its cell: `historyValues` is `types` under
+       `no-copy`); the journal's lines stay value-free (OD-15, B-252). Canary: B-246's case.
+     - before-images: none holds a value, and B-940's journal line says `beforeImage: "not-kept"`.
+       A card whose reversal needs kept values (an `update`, or the `remove` of a record the story
+       inserted, B-941) is refused at preview with `policy`/`no-copy`, before any signature; an
+       `insert`, reversed by its deterministic id, passes. Canary: no planted before-value on disk.
+     - story artefacts (plans, ledgers, cards, reports, the story journal): allowed value-free, as
+       B-959's table gives every class its `confidential` cells under `no-copy` (ids, field names,
+       counts, HMACs; never in the working folder). Canary: no planted value in the story folder.
+  5. What stays, as it holds no copy of instance data: value-free receipts (the journal's lines,
+     B-248's effects records, the sweep's receipt, `deleted-builds.json`), rollback handles (a
+     run's rollback context id, an insert's deterministic id), `live.json`, `capabilities.json`
+     (the probed ES level), the marks in `check.json`, the guards (`state/attempts.json`, the
+     sign-in backoff), the history key and B-239's salt, the profile with its confirmed class, and
+     locks.
+  6. The sweep (OD-62 E2-Q1's pattern): the first asking command (`run`, `probe`, `discover`, the
+     `story` verbs, a person's command; never `kb`, `check`, `doctor` or another auto-approved
+     command) that finds `no-copy` in force, in `live.json` or in its own live read, runs B-229's
+     `sweepInstance` with the reason `no-copy` over every swept store of the instance, under its
+     knowledge try-lock (a held lock skips it, and a later asking command finishes), with B-271's
+     durable receipt: an intent record before the first deletion, counts per store, then a journal
+     line; an interrupted sweep resumes at the next asking command. Under `no-copy`, `kb` serves
+     nothing and writes no cache: it exits 3 `policy`/`no-copy`, says while copies remain that the
+     next asking command removes them, and deletes nothing; `history show` of a removed object says
+     `removed (no-copy)`.
+  7. `no-copy` never unlocks outbound or e-mail side effects (OD-47 Q5): under it, `SIDE-OUTBOUND`
+     and `SIDE-EMAIL` refuse whatever `--allow` says, with `policy`/`no-copy` and
+     `resolve: "none"`, as a person's `--allow` on an unprotected profile would otherwise send
+     instance data off the instance.
+  8. README and SECURITY.md ("For instance owners") list what `no-copy` refuses and what stays, and
+     say that a command's output still reaches the agent, its harness's transcript and its AI
+     provider, which the CLI cannot stop: only `mode=off` does.
 - **Acceptance criteria:**
-  1. Until the decision, `mode=no-copy` gives exactly `mode=off`'s results, and
-     `backlog.mjs cut 0.9-preview` fails while this item is not done (B-511).
-  2. After it, a fake-runtime case per intent (read, write, story POST, `discover`) gives what the
-     decision allows or refuses, never looser than the profile alone.
-- **Tests to add:** the intent table on the fake runtime; the goldens of `no-copy`.
-- **Open points:** what `no-copy` allows and what it refuses is not defined by the log (OD-61
-  E1-B-269; OD-31 keeps the values volatile); it needs a decision epoch or the owner before rung-3.
+  1. A table test over profile × `mode` (`no-copy` alone, with `read-only`, with
+     `ticket-required`) × intent (read run, write run, story POST, each `discover` mode, `--code`,
+     `--out`, a result past the budget, `kb`, `probe --capabilities`) gives step 4's refusals and
+     nothing looser than the profile alone; `mode=read-only,no-copy` refuses what either refuses;
+     a malformed policy that names `no-copy` keeps its refusals.
+  2. One canary per sink: with canaries planted in instance data on the fake runtime, after each
+     command under `no-copy` they are in stdout only, masked as the class requires, and in no file
+     under the data, config or working folder; a sink of B-241's register without its `no-copy`
+     case, or a registered store without its cell, fails the test.
+  3. With a fixture filling every store and the policy turned to `no-copy`: `kb` exits 3 and
+     deletes nothing; the first `run` removes every swept store, keeps the rest, and its receipt
+     counts each store; killed midway, the next asking command finishes; with the knowledge lock
+     held it is skipped, and a later one finishes.
+  4. A script with `SIDE-OUTBOUND` or `SIDE-EMAIL` and the matching `--allow`, on an unprotected
+     profile, is refused under `no-copy` and runs without it.
+  5. On the fake runtime under `no-copy`, a card that updates a field is refused at preview with
+     nothing signed; an insert card applies and keeps its rollback handle; no before-image file
+     holds a value.
+  6. Until this item lands, `mode=no-copy` gives exactly `mode=off`'s results (B-966, B-269), and
+     `backlog.mjs cut 0.9-preview` fails while it is not done (B-511).
+- **Tests to add:** `test/no-copy.test.js` (the intent table, the sweep with an interruption and a
+  held lock, the side effects, the card); a `no-copy` canary per sink in B-241's register; the
+  registry's cell test; the goldens of `no-copy`.
+- **Open points:** answered by OD-64 (E4-Q2): what `no-copy` allows and refuses, which the log had
+  not defined (OD-61 E1-B-269), is decided, so the item is `todo`, no longer `blocked-owner`; the
+  values stay volatile beyond the name (OD-31 C13).
 
 ### B-271 — Data class wiring: the class at `add`, lowering by a person, roles, the class everywhere (B-229b)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Depends on:** B-229, B-908, B-919 · **Effort:** M ·
@@ -10569,10 +10729,13 @@ R-xx.
   nothing is rewritten now; the stale branches whose tips still hold the name go once their `-r`
   copies land, and `refs/agents/*`, never `--mirror`; advised to the owner: re-salt the list and
   enable private vulnerability reporting. The owner keeps the repository public, which overrules
-  OD-58's I4-U2 order "private first"), OD-61 (E1-B-516, option b: the similarity scan covers
-  OD-39's sources, not the vendor's documentation, and this checklist adds a review by hand of the
-  guide, SKILL and catalogue prose for quotations: short, quoted and cited by URL; CONTRIBUTING
-  forbids pasted documentation),
+  OD-58's I4-U2 order "private first"), OD-64 (E4-Q1, 11 of 12: the known-gap pins are public,
+  class-level tests with inert fixtures, so `test/known-gaps/` enters the publication tree; a gap
+  that no inert pin can express is a vulnerability on GitHub's private advisory route, never a KG
+  row; the owner enables private vulnerability reporting, OD-63's advice made an action), OD-61
+  (E1-B-516, option b: the similarity scan covers OD-39's sources, not the vendor's documentation,
+  and this checklist adds a review by hand of the guide, SKILL and catalogue prose for quotations:
+  short, quoted and cited by URL; CONTRIBUTING forbids pasted documentation),
   OD-58 (I4-Q29: "B-505 gets a review step that moves exploit-level detail (bypass scripts, holes in
   a guard) into the private record until it is fixed; SECURITY.md describes gaps at class level
   only. The decision on the git history is the owner's: under OD-04 publication comes from a fresh
@@ -10581,12 +10744,13 @@ R-xx.
   the headline; after OD-02's answer he reserves the name on npm as publication's first act, with
   the statement of independence and trademarks), OD-51 (I4-Q4: rung-5, the public preview), OD-39
   (C17: 2, 3, 4) as OD-49 (Q10) and OD-61 amend it, OD-04, OD-26; I4-GRC-02; I3-GRC-09, I3-PRD-01;
-  checked against OD-30…OD-63
+  checked against OD-30…OD-64
 - **Files:** `docs/verification/publication-checklist.md` (new, in the new history);
   `docs/review-records/B-505.md` (the review step's record); a new public repository from a clean
   root (OD-04, OD-63 E3-Q3); nothing in this repository is rewritten
 - **Context to read:** OD-02, OD-04, OD-39, OD-49 (Q10), OD-58 (I4-Q29), OD-60 (I4-Q34), OD-61
-  (E1-B-516) and OD-63 (E3-Q2, E3-Q3) in DECISIONS.md; B-509; B-514; B-516; B-529; B-531.
+  (E1-B-516), OD-63 (E3-Q2, E3-Q3) and OD-64 (E4-Q1) in DECISIONS.md; B-509; B-514; B-516; B-529;
+  B-531.
 - **What to do:** a checklist, each line with its evidence:
   1. Before any other line, two decisions. The git history (OD-63 E3-Q3): publication is a fresh
      public repository from a clean root (OD-04), and this repository then goes private or is
@@ -10614,9 +10778,11 @@ R-xx.
      register form (FIX-036); `docs/archive/` enters only scrubbed and reviewed. The validation
      instance enters only as rows of `docs/verification/platform-facts.md`, unless OD-02's
      clearance allows more.
-  6. Known gaps: every open KG row is class-level, with an open item; `test/known-gaps/` stays
-     out; B-531 passes; the owner confirms that no private report and no `security` FIX against a
-     stated control is open.
+  6. Known gaps: every open KG row is class-level, with an open item, and its public pin in
+     `test/known-gaps/` goes into the new tree, inert, as B-529's lint checks (OD-64 E4-Q1); a gap
+     that no inert pin can express is on GitHub's private advisory route, never a row; B-531
+     passes; the owner confirms that no private report and no `security` FIX against a stated
+     control is open.
   7. Name and headline: the owner's OD-03 record of the name check and the headline exists; the
      first act of publication is the owner reserving the name on npm, after OD-02's recorded
      answer (step 1), with C-22's statement.
@@ -10627,14 +10793,15 @@ R-xx.
      the secret scan run with the owner's list.
   9. After the push, GitHub's private vulnerability reporting is enabled on the new repository,
      and SECURITY.md names it instead of B-530's mailbox. Until then testers get tarballs only.
-     Advised to the owner now, as no line of this checklist (OD-63 E3-Q3): enable it on this
-     public repository already, and re-salt the list himself (OD-61 E1-B-504).
+     On this public repository the owner enables it already, B-514's owner step (OD-64 E4-Q1
+     makes OD-63's advice an action); advised to the owner, as no line of this checklist: re-salt
+     the list himself (OD-61 E1-B-504).
 - **Acceptance criteria:**
   1. The new history has one root commit and no ref but `main`; every gate is green with the
      owner's list; this repository is private or archived.
   2. The review record exists and lists the moved passages by ID only, and the quotation review's
-     passages by file and line; the KG lint and B-531 pass on the new tree, which holds no
-     `test/known-gaps/` file and no report on the validation instance outside the register.
+     passages by file and line; the KG lint and B-531 pass on the new tree, which holds the public
+     pins of `test/known-gaps/` and no report on the validation instance outside the register.
   3. Each line names its evidence; the owner confirms OD-02's recorded answer, the OD-03 record,
      the npm reservation, this repository's visibility and step 9.
 - **Tests to add:** none (owner actions; the gates are tested by their items).
@@ -11054,7 +11221,7 @@ R-xx.
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-504, FIX-030, FIX-037, FIX-038, OD-04, OD-39, OD-58 · **Effort:** S ·
   **Review:** standard · **Stability:** stable ·
-  **Needs owner / live instance:** yes (the CI secret `AI4SNOW_DENYLIST` and the repository variable `AI4SNOW_DENYLIST_REQUIRED=true`; deleting `refs/agents/*`; private vulnerability reporting, advised; the list stays outside the repository)
+  **Needs owner / live instance:** yes (the CI secret `AI4SNOW_DENYLIST` and the repository variable `AI4SNOW_DENYLIST_REQUIRED=true`; deleting `refs/agents/*`; private vulnerability reporting, an action since OD-64 (E4-Q1); the list stays outside the repository)
 - **Sources:** OD-63 (E3-Q3, 12 of 12: the tree now, and CI requires the hashed list: FIX-030, the
   register-form rewrite split from B-509 (FIX-036), and the owner adds the secret
   `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED=true` together with B-504's one-commit baseline
@@ -11062,20 +11229,24 @@ R-xx.
   still hold the name and `refs/agents/*` deleted once their `-r` copies land, never `--mirror`;
   advised to the owner: re-salt the list himself (E1-B-504) and enable private vulnerability
   reporting. E3-Q4: the employer's name goes into the hashed list only, never written anywhere
-  else), the lead's call, which the owner approved on 2026-12-13 (the sessions delete the stale branches), OD-58
-  (I4-U2: first the owner's hashed list, with bare labels rather than full hosts, as the host rule
-  catches only full hosts (ENG M8); then FIX-030, B-509 and B-514 clean the tree, the gate counts
-  again, and CI requires the list; eval outputs and the end-to-end logs pass the same gate (AGT);
-  the cleanup does not remove the history (I4-Q29); the local `refs/agents/*` are deleted), OD-61
+  else), OD-64 (E4-Q1: the owner enables private vulnerability reporting, E3-Q3's advice made an
+  action, as GitHub's private advisory route takes a gap that no inert class-level pin can
+  express, B-529 and B-530), the lead's call, which the owner approved on 2026-12-13 (the
+  sessions delete the stale branches), OD-58 (I4-U2: first the owner's hashed list, with bare
+  labels rather than full hosts, as the host rule catches only full hosts (ENG M8); then FIX-030,
+  B-509 and B-514 clean the tree, the gate counts again, and CI requires the list; eval outputs
+  and the end-to-end logs pass the same gate (AGT); the cleanup does not remove the history
+  (I4-Q29); the local `refs/agents/*` are deleted), OD-61
   (E1-B-504: the list stays an owner-only CI secret and gets a new salt after any exposure), OD-04
   (amended), OD-39 (C17: 1, 2) as OD-58 amends it, OD-28 (the classes); I4-GRC-01, I4-ENG-01;
   I2-GRC-09; it is 0.9-internal and no longer waits for B-509, as E3-Q3 needs neither the archive
-  nor a scrub of its own; checked against OD-51…OD-63
+  nor a scrub of its own; checked against OD-51…OD-64
 - **Files:** `eval/run.mjs` (its report writer runs the gate), `test/eval/harness.test.js` (the
   writer's case), CONTRIBUTING (CI requires the list); no list in the repository. The workflows
   already read the secret and the variable (B-504), and the baseline is FIX-038's.
-- **Context to read:** OD-04, OD-28, OD-39, OD-58 (I4-U2), OD-61 (E1-B-504) and OD-63 (E3-Q3,
-  E3-Q4) in DECISIONS.md; B-504's outcome; FIX-030, FIX-036, FIX-037 and FIX-038.
+- **Context to read:** OD-04, OD-28, OD-39, OD-58 (I4-U2), OD-61 (E1-B-504), OD-63 (E3-Q3,
+  E3-Q4) and OD-64 (E4-Q1) in DECISIONS.md; B-504's outcome; FIX-030, FIX-036, FIX-037 and
+  FIX-038.
 - **What to do:**
   1. Done elsewhere, not here: the tree's scrub (FIX-030 and FIX-037: the gate with the owner's
      list reports no hit on the tree), the register-form rewrite (FIX-036) and the commit baseline
@@ -11091,9 +11262,10 @@ R-xx.
      push); `--history` then reports counts by ref namespace to him, never text. The stale
      branches whose tips still hold the name are deleted ref by ref once their `-r` copies land,
      never with `--mirror`: the sessions do it, by the lead's call of 2026-12-13, which the owner
-     approved that day (OD-63 lists them among his actions; E3-Q3). Private vulnerability reporting is advised (E3-Q3): the owner enables it on
-     this public repository, or records in the chat that he declines. B-505's line checks the
-     refs again at publication.
+     approved that day (OD-63 lists them among his actions; E3-Q3). The owner enables private
+     vulnerability reporting on this public repository: OD-64 (E4-Q1) makes E3-Q3's advice an
+     action, as GitHub's private advisory route takes a gap that no inert class-level pin can
+     express (B-529, B-530). B-505's line checks the refs again at publication.
   4. Eval outputs and end-to-end logs pass the same gate: `eval/run.mjs` runs it on every report
      and log it writes into the tree, and refuses one with a hit.
 - **Acceptance criteria:**
@@ -11101,7 +11273,7 @@ R-xx.
      (the owner confirms in the chat).
   2. No ref under `refs/agents/` remains, locally or on the remote, and no branch whose tip holds
      a listed name remains once its `-r` copy has landed; the owner has enabled private
-     vulnerability reporting, or recorded that he declines.
+     vulnerability reporting (he confirms in the chat).
   3. A fixture eval report with a planted listed token is refused by the writer.
   4. No list or listed token is in any tracked file or output.
 - **Tests to add:** the eval writer's case; the rest is the gate's own tests.
@@ -11292,11 +11464,12 @@ R-xx.
   **Needs owner / live instance:** no
 - **Sources:** OD-39 (C18: "updated SECURITY.md and threat model"), as OD-49 amends it (Q10: the
   known-gaps register and the testers' channel; Q17: safety-claim lines change in the item's own
-  commit, under a path lock); OD-30, OD-31, OD-12, OD-36; B-218, B-512; I3-DEL-01 (SECURITY.md was in
-  11 conflicting pairs and the threat model in 9)
+  commit, under a path lock); OD-64 (E4-Q1: a gap that no inert class-level pin can express is a
+  vulnerability on GitHub's private advisory route, never a KG row); OD-30, OD-31, OD-12, OD-36;
+  B-218, B-512; I3-DEL-01 (SECURITY.md was in 11 conflicting pairs and the threat model in 9)
 - **Files:** `SECURITY.md`, `docs/threat-model.md`, `docs/review-records/B-520.md`
-- **Context to read:** OD-30, OD-31, OD-36, OD-39 and OD-49 in DECISIONS.md; B-512;
-  B-529.
+- **Context to read:** OD-30, OD-31, OD-36, OD-39, OD-49 and OD-64 (E4-Q1) in DECISIONS.md;
+  B-512; B-529.
 - **What to do:**
   1. Under SECURITY.md's lock (B-149, or by hand until it lands), read both documents against
      the done 0.9-internal and 0.9-preview items: read-only protected profiles with a ticket
@@ -11307,7 +11480,9 @@ R-xx.
   2. Since OD-49, each item changes its own safety-claim lines in its own commit. This item
      corrects only the drift that is left. Its review record names each drifted line and the
      item that should have changed it, never with a reproducer.
-  3. Nothing unbuilt is claimed. Every known limit appears as a KG row.
+  3. Nothing unbuilt is claimed. Every known limit that an inert class-level pin can express
+     appears as a KG row; one that none can is a vulnerability on GitHub's private advisory route,
+     never a row (OD-64 E4-Q1).
 - **Acceptance criteria:**
   1. An independent review record approves both documents against the listed items and lists
      every drift.
@@ -11491,55 +11666,84 @@ R-xx.
   deletion through; a planted host in a note that was then removed is still found.
 - **Tests to add:** hook cases on a temporary repository.
 
-### B-529 — Known gaps as a KG-nn register in SECURITY.md: class-level, each linked to an open item, pinned by a private test (KG-REGISTER) (NEEDS-RESPEC)
+### B-529 — Known gaps as a KG-nn register in SECURITY.md: class-level, each linked to an open item, pinned by a public test with inert fixtures (KG-REGISTER)
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-512, B-530, OD-49 · **Effort:** M ·
+  **Depends on:** B-512, B-530, OD-49, OD-64 · **Effort:** M ·
   **Review:** security (SECURITY.md states the controls and their limits) · **Stability:** stable ·
   **Needs owner / live instance:** no
-- **Sources:** OD-49 (Q10, B-509 option A with QA's pinning tests, amending OD-39 C17:
-  "class-level limits in a KG-nn register at the level of the analyzer's limits table in
-  SECURITY.md, each linked to an open item, never with a payload; a test pins today's behaviour
-  (internal, private until the fix), and the entry closes when the test passes in the blocked set;
-  … concrete reproducers go into the CHANGELOG after the fix"); B-208 (the bypass suite); panel SEC
-  (KG-nn), QA (class-level, non-weaponised fixtures), GRC (a public test is a published payload);
-  I3-PRD-01; OD-63 (E3-Q3: the repository stays public, so "private until the fix" has no place in
-  this tree; marked for re-specification, its status kept, as B-505 depends on it)
+- **Sources:** OD-64 (E4-Q1, option b, 11 of 12, AGT for a pin only with the fix: the pins are
+  public, class-level tests with inert fixtures, fictional and reserved names only and no script,
+  call or evasion that works, which a lint in CI enforces; a gap that no inert class-level pin can
+  express is a vulnerability (OD-49), handled through GitHub's private advisory route until it is
+  fixed, and never a KG row; this item renames B-208's public `GAPS` into
+  `test/known-gaps/KG-nn.test.js`; the lint allows only reserved fictional names, such as `x_kg_*`
+  and `kgfix*`; a closed row's id moves into the blocked set in the fix's own commit; exploit-level
+  detail stays in the private record (OD-58 I4-Q29); the owner enables private vulnerability
+  reporting (B-514). Its reasons: `GAPS` already pins twelve gaps in public CI, a temporary private
+  fork runs no CI, and the analyzer judges script text only), amending OD-49 (Q10, B-509 option A
+  with QA's pinning tests, amending OD-39 C17: "class-level limits in a KG-nn register at the level
+  of the analyzer's limits table in SECURITY.md, each linked to an open item, never with a payload;
+  a test pins today's behaviour (internal, private until the fix), and the entry closes when the
+  test passes in the blocked set; … concrete reproducers go into the CHANGELOG after the fix");
+  OD-63 (E3-Q3: the repository stays public, and nothing is rewritten); B-208 (the bypass suite and
+  its `GAPS`); panel SEC (KG-nn), QA (class-level, non-weaponised fixtures), GRC (a public test is a
+  published payload, which inert fixtures answer); I3-PRD-01; checked against OD-30…OD-64
 - **Files:** SECURITY.md ("Analyzer limits" becomes "Known gaps"), `test/known-gaps/` (new: one
-  pinning test per open row, and a README), `test/known-gaps.test.js` (new: the lint),
-  `test/analyzer/bypass.test.js` (closed cases), CONTRIBUTING (closing a gap)
-- **Context to read:** OD-49 (Q10) and OD-39 (C17) in DECISIONS.md; SECURITY.md "Analyzer
-  limits"; `test/analyzer/bypass.test.js`.
+  public pin per open row, from B-208's `GAPS`, and a README), `test/known-gaps.test.js` (new: the
+  lint), `test/analyzer/bypass.test.js` (`GAPS` goes; closed rows' cases join `BLOCKED`),
+  CONTRIBUTING (closing a gap; a gap that no inert pin can express)
+- **Context to read:** OD-64 (E4-Q1), OD-49 (Q10), OD-39 (C17) and OD-58 (I4-Q29) in DECISIONS.md;
+  SECURITY.md "Analyzer limits"; `test/analyzer/bypass.test.js` (`BLOCKED`, `GAPS`); B-530.
 - **What to do:**
   1. The analyzer-limits table, and any "Further limits" a test can pin, become rows KG-01…; IDs
      are never reused. Each row gives: the class, in prose; the layer that should catch it (analyzer,
      policy, wrapper or instance); the control it limits (an anchor under "What ai-4-snow protects
      against", or none); its status (`open` or `closed <ID>`); the open item that closes it. The
      planning session files an item for any row without one before this lands.
-  2. No row holds a payload: no script, call or working evasion. The table's current inline
-     examples move into the pinning tests.
-  3. Each open row gets a pinning test, `test/known-gaps/KG-nn.test.js`, with a class-level,
-     non-weaponised fixture. It asserts today's behaviour (the case is not blocked) and names
-     its row and item. The folder is internal: it stays out of the publication tree (B-505)
-     and is never quoted.
-  4. To close a gap, the fixing item in one commit: moves the case into the blocked set
-     (`test/analyzer/bypass.test.js` or its own tests); sets the row to `closed <ID>`; puts the
-     concrete reproducer in its CHANGELOG entry.
-  5. The lint fails on: an open row whose item is missing or done; an open row without exactly one
-     pinning test (checked only where `test/known-gaps/` exists); a code span with a call or
-     property access in a row; a duplicate ID; an open row's fixture quoted in a tracked Markdown
-     file.
-  6. A paragraph above the register says a listed gap is a documented limitation of an
-     accident guard, not a vulnerability. It links B-530's definition.
+  2. No row holds a payload: no script, call or working evasion. The table's inline examples go:
+     the row says the class in prose, and its pin holds the fixture.
+  3. B-208's public `GAPS` becomes the pins, in one commit: each case still in it moves from
+     `test/analyzer/bypass.test.js` into `test/known-gaps/KG-nn.test.js` for its row, one file per
+     open row, and `GAPS` goes; B-208's count check (at least 10 documented, SEC-R-04) counts the
+     register's rows, open or closed. A pin asserts today's behaviour at class level (the case is
+     not blocked) and names its row and item. It is public like every test: the analyzer judges
+     script text only, so an inert fixture drives the code path a working payload would, and a pin
+     never runs on an instance (OD-64 E4-Q1).
+  4. Every fixture is inert: reserved fictional names only, `x_kg_*` for scoped names (scopes,
+     tables, properties, events) and `kgfix*` for global ones (script includes, classes, functions,
+     fields), beside the platform's own API names, and no script, call or evasion that works on an
+     instance. The moved cases take reserved names wherever they name anything else.
+  5. A gap that no inert class-level pin can express is a vulnerability (OD-49), never a KG row: it
+     goes through GitHub's private advisory route (B-530) until it is fixed, and its exploit-level
+     detail stays in the private record (OD-58 I4-Q29); its CHANGELOG entry after the fix follows
+     OD-49.
+  6. To close a gap, the fixing item, in its own commit: moves the row's case, with the row's id in
+     the case's name, into the blocked set (`BLOCKED` in `test/analyzer/bypass.test.js`, or its own
+     tests) and deletes the pin; sets the row to `closed <ID>`; puts the concrete reproducer in its
+     CHANGELOG entry. CONTRIBUTING says so, and where a gap that no inert pin can express goes
+     instead (step 5).
+  7. The lint runs in `npm test`, so in CI, and fails on: an open row whose item is missing or
+     done; an open row without exactly one pin, or a pin without an open row; a closed row whose id
+     is not in the blocked set, or whose pin remains; a code span with a call or property access in
+     a row; a duplicate ID; a fixture's string literal, or a free identifier that is neither a
+     JavaScript global nor named in the analyzer's catalogues (`src/analyzer/data/glide-api.json`,
+     `server-globals.json`), that does not start with `x_kg_` or `kgfix` (the prefix in any case).
+  8. A paragraph above the register says a listed gap is a documented limitation of an accident
+     guard, not a vulnerability, and that a gap no inert pin can express is reported privately
+     instead. It links B-530's definition and route.
 - **Acceptance criteria:**
-  1. Every row of today's table is a KG row with its item, and the lint passes.
+  1. Every row of today's table is a KG row with its item; B-208's `GAPS` cases are the pins, one
+     per open row, and `test/analyzer/bypass.test.js` keeps no `GAPS`; the lint passes in CI.
   2. Each planted case fails the lint: an open row whose item is done; a call in a code span; an
-     open row without a pinning test; a quoted fixture.
-  3. Each pinning test passes today and fails against a fixture fix of its gap.
+     open row without a pin; a fixture that names a real table or an `x_acme_*` scope; a closed row
+     whose id is not in the blocked set.
+  3. Each pin passes today and fails against a fixture fix of its gap.
 - **Tests to add:** `test/known-gaps.test.js`; `test/known-gaps/KG-*.test.js`.
-- **Open points:** for the lead, as the repository stays public (OD-63 E3-Q3) and OD-49 keeps the
-  pins "internal, private until the fix" without saying where: where the pinning tests of open
-  gaps live, outside this public tree, or how a test pins today's behaviour without exploit-level
-  detail (a class-level case that is no working evasion), so that step 3 and the lint can stand.
+- **Open points:** answered by OD-64 (E4-Q1): the pins live in this public repository, in
+  `test/known-gaps/`, as class-level tests with inert fixtures under the lint, and a gap that no
+  such pin can express is a vulnerability on GitHub's private advisory route, never a row. The
+  folder enters the publication tree (B-505), and the lint no longer looks for quoted fixtures, as
+  an inert fixture is no secret.
 
 ### B-530 — A security mailbox the owner controls, before rung-3; the testers' private route and their incident route (SECURITY-CONTACT)
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -11550,20 +11754,29 @@ R-xx.
   reports that he controls himself, not an employer's address"), OD-49 (Q10: a private channel
   for testers' security reports; a vulnerability is a bypass of a documented boundary or a stated
   guarantee), OD-39 (C18), OD-26 (issues only after publication), OD-51 (I4-Q4: rung-3);
+  OD-64 (E4-Q1: a gap that no inert class-level pin can express is a vulnerability (OD-49),
+  handled through GitHub's private advisory route until it is fixed, and never a KG row; the owner
+  enables private vulnerability reporting, B-514), OD-63 (E3-Q3: the repository stays public);
   I3-GRC-12; checked against OD-51…OD-60
 - **Files:** SECURITY.md ("Reporting a vulnerability", "If something goes wrong"), CONTRIBUTING
   (one line), `test/security-contact.test.js` (new), `scripts/backlog.mjs` (the placeholder check
   in B-513's `cut 0.9-preview`)
-- **Context to read:** OD-39 (Testers), OD-49 (Q10) and OD-58 (I4-Q28) in DECISIONS.md;
-  SECURITY.md "Reporting a vulnerability" and its Owner TODO.
+- **Context to read:** OD-39 (Testers), OD-49 (Q10), OD-58 (I4-Q28) and OD-64 (E4-Q1) in
+  DECISIONS.md; SECURITY.md "Reporting a vulnerability" and its Owner TODO; B-529.
 - **What to do:**
-  1. Until the repository is public, testers report privately to the mailbox the owner names,
-     one he controls himself, never an employer's address; never an issue, a pull request or a
-     public post. After publication, GitHub's private vulnerability reporting (B-505). The Owner
-     TODO paragraph goes.
+  1. Testers report privately to the mailbox the owner names, one he controls himself, never an
+     employer's address, as they get a tarball rather than the repository (B-511); anyone may
+     use GitHub's private vulnerability reporting on this public repository, which the owner
+     enables (B-514; OD-64 E4-Q1); never an issue, a pull request or a public post. After B-505's
+     publication, the new repository's private vulnerability reporting (B-505). The Owner TODO
+     paragraph goes.
   2. What to report: a bypass of a documented boundary or a stated guarantee; a listed known gap
-     (B-529) is a documented limitation. Reports carry no instance data, credentials or hosts; no
-     reproducer is published before the fix, and the CHANGELOG has it after.
+     (B-529) is a documented limitation. A gap that no inert class-level pin can express is a
+     vulnerability, never a KG row (OD-64 E4-Q1): it goes through GitHub's private advisory route
+     (a report to the mailbox included, which the owner moves there) until it is fixed, and its
+     exploit-level detail stays in the private record (OD-58 I4-Q29). Reports carry no instance
+     data, credentials or hosts; no reproducer is published before the fix, and the CHANGELOG has
+     it after.
   3. The incident route: a one-page checklist for a tester whose agent did something unexpected
      on an instance: stop the agent (`story stop` once it exists); note the run ids and keep the
      evidence; change the account's password; tell the organisation's security team, which owns
@@ -11572,9 +11785,9 @@ R-xx.
   4. Both channels stay marked placeholders until the owner names them; `cut 0.9-preview` fails
      on a placeholder; B-519's note points here.
 - **Acceptance criteria:**
-  1. SECURITY.md names the private route, the definition and the incident checklist; the test
-     fails on the Owner TODO text, on a public route before publication, and on a placeholder at
-     the cut.
+  1. SECURITY.md names the private routes, the definition, the advisory route for a gap that no
+     inert pin can express, and the incident checklist; the test fails on the Owner TODO text, on
+     a public route, on a missing advisory route, and on a placeholder at the cut.
   2. The identifier gate, with the owner's list, passes on the section.
 - **Tests to add:** `test/security-contact.test.js`; a `cut` case.
 - **Open points:** whether the incident channel is the same mailbox, and who answers it (the
@@ -16385,11 +16598,13 @@ IDs from B-901.
   **Needs owner / live instance:** no (the owner sets the PDI's policy in the UI through B-525's runbook; the read of a missing property is `verified: false` until B-140)
 - **Sources:** OD-61 (E1-B-269, option b: `story-v1` and 0.9 use grammar v2's five keys; an unknown
   key parses as malformed, so `read-only` (OD-31); a reserved but unbuilt `no-copy` means `off`,
-  which fails closed, as `read-only` still copies; `no-copy` and OD-31's levers come later), OD-53
-  (I4-Q11 anchor B, I4-Q12 A, I4-U3) as OD-61 amends it, OD-52 (I4-Q5: gate 5, and the slim core
-  holds only with `writes=story-only` on the story PDI; I4-F2), OD-51 (the owner's setup), OD-54
-  (I4-U8: B-904 models the policy), OD-57 (I4-U1), OD-41 (D2: the frame checked by `before()`; D9: a
-  policy change pauses it), OD-31 (C13: a malformed value means `read-only`) as OD-61 amends it;
+  which fails closed, as `read-only` still copies; `no-copy` and OD-31's levers come later) as
+  OD-64 amends it, OD-64 (E4-Q2: that `off` ends when B-989 lands; a malformed policy never drops
+  `no-copy`), OD-53 (I4-Q11 anchor B, I4-Q12 A, I4-U3) as OD-61 amends it, OD-52 (I4-Q5: gate 5,
+  and the slim core holds only with `writes=story-only` on the story PDI; I4-F2), OD-51 (the
+  owner's setup), OD-54 (I4-U8: B-904 models the policy), OD-57 (I4-U1), OD-41 (D2: the frame
+  checked by `before()`; D9: a policy change pauses it), OD-31 (C13: a malformed value means
+  `read-only`) as OD-61 and OD-64 amend it;
   I4-SEC-03, I4-SEC-14; the iteration-4 batch's independent review (a keys-only policy admits a
   frame; a changed policy reaches APPLY); the implementation plan (Variant B lever 3: B-271's
   flag file holds `add --writes`); checked against OD-30…OD-61
@@ -16399,19 +16614,22 @@ IDs from B-901.
   `test/instance-policy.test.js` and `test/cli/policy-keys.test.js`, SECURITY.md, README;
   `add --writes` is B-271's, in its flag file `src/flags/add.ts`, which B-919 holds in `src/cli.ts`
   (Variant B); `test/story/contract/instance-policy.test.js` (B-902's contract test, turned on here)
-- **Context to read:** OD-61 (E1-B-269), OD-53 (I4-Q11, I4-Q12) and OD-31 (C13) in DECISIONS.md;
-  B-269 (policy v2, which extends this); B-913's fingerprint; B-279; `parseProtected` in
-  `src/config.ts`.
+- **Context to read:** OD-61 (E1-B-269), OD-64 (E4-Q2), OD-53 (I4-Q11, I4-Q12) and OD-31 (C13) in
+  DECISIONS.md; B-269 (policy v2, which extends this); B-989; B-913's fingerprint; B-279;
+  `parseProtected` in `src/config.ts`.
 - **What to do:**
   1. The parser: `key=value` pairs separated by `;`, in grammar v2's five keys (`mode`, `stories`,
      `keys`, `writes`, `never`; OD-61). v0 implements `keys` (comma-separated fingerprints in
      B-913's format), `writes` (`story-only`) and, of `mode`, `off` and `no-copy`: `no-copy` is
-     reserved and unbuilt, so it means `off` (OD-61), and with either every POST, reads included,
-     stops in `before()` before line 1 (`precondition: policy`, `reason: mode`). `mode`'s other
-     values, `stories` and `never` are B-269's: until then they read as `read-only`, so every
-     story POST and every write is refused (`reason: unsupported`). A malformed string, a
-     duplicate key or an unknown key, OD-31's levers included, is malformed: read-only, with every
-     story POST and every write refused (`reason: malformed`), never ignored.
+     reserved and unbuilt, so it means `off` until B-989 lands (OD-61 as OD-64 E4-Q2 amends it),
+     and with either every POST, reads included, stops in `before()` before line 1
+     (`precondition: policy`, `reason: mode`). `mode`'s other values, `stories` and `never` are
+     B-269's: until then they read as `read-only`, so every story POST and every write is refused
+     (`reason: unsupported`). A malformed string, a duplicate key or an unknown key, OD-31's levers
+     included, is malformed: read-only, with every story POST and every write refused
+     (`reason: malformed`), never ignored; a malformed policy never drops `no-copy` (OD-64 E4-Q2),
+     so one whose text names it anywhere, in any case, stops every POST as `off` does, with
+     `reason: malformed`.
   2. One fragment reads the property once per POST. In a story POST (B-915 and B-917 run it), a
      missing property, a missing `keys` or a list without the frame's `keyFp` is
      `precondition: policy`, `reason: key`, and a policy that differs from the one the person
@@ -16442,14 +16660,16 @@ IDs from B-901.
   7. B-269 (policy v2, 0.9-preview) extends this parser and fragment; B-270 (0.9-preview) switches
      on only `mode`'s other values, `stories=`, `never=` and the policy reads outside `before()`;
      B-988 adds the levers and B-989 `no-copy`'s own refusal, all before rung-3 (OD-61 E1-B-269);
-     nothing here changes then except the keys and values it accepts.
+     nothing here changes then except the keys and values it accepts, and `no-copy`, which B-989
+     turns from `off` into its own refusal (OD-64 E4-Q2).
 - **Acceptance criteria:**
   1. A table over the property (missing, empty, malformed, an unknown key, `knowledgeChecks=off`,
      `mode=off`, `mode=no-copy`, `mode=read-only`, `keys` with and without the frame's key, `keys`
      alone without `writes=story-only`, `writes=story-only`, a valid policy changed since the
      signature) × (`story frame open` and `resume`, story POST, other write, read) gives the
-     expected pass, or the `policy` refusal with its reason and `ran: "no"`; `mode=off` and
-     `mode=no-copy` refuse the read too, and `mode=read-only` lets it run.
+     expected pass, or the `policy` refusal with its reason and `ran: "no"`; `mode=off`,
+     `mode=no-copy` and a malformed policy that names `no-copy` (`mode=no-copy; maxSessions=1`)
+     refuse the read too, and `mode=read-only` lets it run.
   2. Fake runtime: a preview signed by a key the policy lacks exits 3 `policy`/`key`, and with the
      key it runs; a keys-only policy, or a profile without `SN_WRITES=story-only`, refuses
      `story frame open` and `resume` with `policy`/`story-only` and nothing signed; a valid policy
@@ -16464,8 +16684,8 @@ IDs from B-901.
   4. B-902's contract test `test/story/contract/instance-policy.test.js` runs without `todo` and
      passes against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** the parser table, fake-runtime cases (a keys-only policy at `open` and
-  `resume`; a valid policy changed mid-frame, with zero writes; `mode=no-copy` on a read), the
-  wrapper golden and its footprint row, the CLI cases.
+  `resume`; a valid policy changed mid-frame, with zero writes; `mode=no-copy`, and a malformed
+  policy that names it, on a read), the wrapper golden and its footprint row, the CLI cases.
 
 ### B-967 — In a frame an agent's script passes only with a positive list of read APIs; evidence POSTs are golden templates with parameters only in `A4S.params` (FRAME-READ-STRICT)
 - **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·

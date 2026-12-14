@@ -1,7 +1,7 @@
 // B-919 item 8 and AC 7: the runner's POST hooks and the trailer's story fields. Without hooks
 // every request and outcome is today's; a test fill of each hook is called at its point (before
 // the POST, once it is sent, every 500 ms while it is pending); the story fields stay empty until
-// B-917, and the run, discover and probe trailers keep their bytes.
+// B-917, and the run, discover and probe trailers keep their bytes but for B-020's tag.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DATASETS } from "../../build/knowledge/extract.js";
@@ -478,13 +478,14 @@ test("every script a discover posts through withExecutor, its pages included, as
 
 // --- (f) the trailer ---
 
-test("a story trailer ends with the reserved story fields, empty and in order, after reason and ticket; the run, discover and probe trailers keep their bytes", () => {
+test("a story trailer ends with the reserved story fields, empty and in order, after reason and ticket; the run, discover and probe trailers keep their bytes but for B-020's tag", () => {
   const { attributionTrailer, STORY_TRAILER_FIELDS } = protocol;
   const story = { version: "1.2.3", command: "story", id: "r1" };
-  assert.equal(attributionTrailer(story), "// ai-4-snow 1.2.3 story r1 story= frame= step= cp= jh= kfp=");
+  // B-020: the reserved tag n= comes right before the story fields.
+  assert.equal(attributionTrailer(story), "// ai-4-snow 1.2.3 story r1 n= story= frame= step= cp= jh= kfp=");
   assert.equal(
     attributionTrailer({ ...story, reason: "preview\n*/ S1", ticket: "CHG1" }, "preview"),
-    "// ai-4-snow 1.2.3 story r1 preview reason: preview * / S1 ticket: CHG1 story= frame= step= cp= jh= kfp=",
+    "// ai-4-snow 1.2.3 story r1 preview reason: preview * / S1 ticket: CHG1 n= story= frame= step= cp= jh= kfp=",
   );
   // A reason that imitates the fields comes before the CLI's own, which a reader takes from the line's end.
   const imitated = attributionTrailer({ ...story, reason: "x story=S9 frame=f step=9 cp=c jh=j kfp=k" });
@@ -492,15 +493,16 @@ test("a story trailer ends with the reserved story fields, empty and in order, a
   assert.deepEqual(tail.exec(imitated)?.slice(1), ["", "", "", "", "", ""]);
 
   const base = { version: "1.2.3", id: "r1" };
+  // B-020: a run's and a probe's trailer reserve n=, and a free-text key= reads key: (B-919's FIX-NEW-trailer-field-forgery).
   const unchanged = [
-    [{ ...base, command: "run" }, [], "// ai-4-snow 1.2.3 run r1"],
-    [{ ...base, command: "run", reason: "count story= kfp=", ticket: "CHG1" }, [], "// ai-4-snow 1.2.3 run r1 reason: count story= kfp= ticket: CHG1"],
+    [{ ...base, command: "run" }, [], "// ai-4-snow 1.2.3 run r1 n="],
+    [{ ...base, command: "run", reason: "count story= kfp=", ticket: "CHG1" }, [], "// ai-4-snow 1.2.3 run r1 reason: count story: kfp: ticket: CHG1 n="],
     [{ ...base, command: "discover" }, ["info"], "// ai-4-snow 1.2.3 discover r1 info"],
     [{ ...base, command: "discover", ticket: "CHG1" }, ["fields", "p2"], "// ai-4-snow 1.2.3 discover r1 fields p2 ticket: CHG1"],
     [
       { ...base, command: "probe", reason: "can global take ES2021?" },
       ["capabilities"],
-      "// ai-4-snow 1.2.3 probe r1 capabilities reason: can global take ES2021?",
+      "// ai-4-snow 1.2.3 probe r1 capabilities reason: can global take ES2021? n=",
     ],
   ];
   for (const [attribution, detail, expected] of unchanged) assert.equal(attributionTrailer(attribution, ...detail), expected);

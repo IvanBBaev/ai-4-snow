@@ -9,7 +9,8 @@ import { readHistory } from "../../build/history.js";
 import { inputHash as hashOfInput } from "../../build/input-hash.js";
 import { LIVE_FILE } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
-import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { nonceTag } from "../../build/protocol.js";
+import { asDryRun, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -275,7 +276,7 @@ test("B-017: the posted form is bound: the schema check the knowledge or --kb ad
   assert.equal((await startedHash(env, ["run", script, "-i", "dev", "--kb", older], "dev")).inputHash, checked.inputHash);
 });
 
-test("B-017: the dry run's wrapped is the text the run posts but for its nonce and run id: a read-only wrapper, --raw and a --file with hidden characters too", async () => {
+test("B-017, B-020: the dry run's wrapped is the text the run posts but for its nonce, its run id and its tag: a read-only wrapper, --raw and a --file with hidden characters too", async () => {
   const { env, script, rows, put } = inputSetup();
   const raw = put("raw.js", "gs.print(1);\n");
   // B-021: a parameter with hidden characters is posted as it is, with one warning in the dry run and in the run.
@@ -299,10 +300,11 @@ test("B-017: the dry run's wrapped is the text the run posts but for its nonce a
     const post = fetch.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
     const { started } = readHistory(instance, dataDir(env)).at(-1);
     const nonce = /"nonce":"([0-9a-f]{32})"/.exec(post)?.[1];
-    const fixed = (nonce ? post.replaceAll(nonce, "0".repeat(32)) : post).replace(` run ${started.id}`, " run <run id>");
-    assert.equal(fixed, dry.wrapped, argv.join(" "));
+    // Exactly the nonce, the run id and the nonce's tag differ; the started line keeps the tag (B-020).
+    assert.equal(asDryRun(post, started.id), dry.wrapped, argv.join(" "));
     assert.equal(started.inputHash, dry.inputHash, argv.join(" "));
     assert.equal(Boolean(nonce), !argv.includes("--raw"));
+    assert.equal(started.nonceTag, nonce && nonceTag(nonce), argv.join(" "));
     const fileWarnings = (doc) => (doc.warnings ?? []).filter((w) => w.startsWith("--file "));
     assert.deepEqual([fileWarnings(dry).length, fileWarnings(json).length], [warned, warned], argv.join(" "));
   }

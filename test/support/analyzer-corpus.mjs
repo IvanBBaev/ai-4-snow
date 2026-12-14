@@ -79,7 +79,8 @@ export function jsBlocks(markdown) {
 /** Every negative-corpus script as `{ name, text }`, in a stable order. */
 export function negativeCorpus() {
   const scripts = [{ name: "own/wrapper-sample", text: SAMPLE_BODY }];
-  for (const [name, text] of Object.entries(discoveryScripts())) scripts.push({ name: `own/${name}`, text });
+  // As a discover writes them, without the trailer it adds: a script with such a line is refused (B-020).
+  for (const [name, text] of Object.entries(discoveryScripts(undefined, { trailer: false }))) scripts.push({ name: `own/${name}`, text });
   jsBlocks(readFileSync(new URL("skills/ai-4-snow/SKILL.md", ROOT), "utf8")).forEach((text, i) => scripts.push({ name: `skill/example-${i + 1}`, text }));
   for (const file of readdirSync(CORPUS)
     .filter((f) => f.endsWith(".js"))

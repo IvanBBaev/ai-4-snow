@@ -8,7 +8,10 @@ import ts from "typescript";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
 import { appendHistory, historyFile, readHistory } from "../../build/history.js";
 import { DATASETS, extract, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
-import { attributionTrailer, sanitiseReason, withTrailer } from "../../build/protocol.js";
+import { attributionTrailer, findTrailer, newNonce, nonceTag, sanitiseReason, withTrailer } from "../../build/protocol.js";
+import { POSTED_NONCE } from "../../build/input-hash.js";
+import { probe, runScript, withExecutor } from "../../build/runner.js";
+import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
@@ -45,8 +48,10 @@ test("the posted script ends with the attribution trailer and keeps line 1", asy
   assert.ok(posted.includes('"body":"var n = 1;\\n'), "the script travels whole, so its line 1 is line 1 of its text");
   const [{ started }] = readHistory("dev", dataDir(env));
   const trailer = lines.find((line) => line.startsWith("// ai-4-snow "));
-  assert.equal(trailer, `// ai-4-snow ${version} run ${started.id} reason: count for INC1 * / evil ticket: CHG0001`);
-  assert.equal(lines.indexOf(trailer), 1);
+  // B-020: the posted script's last line, right before the wrapper's suffix, tagged with the nonce the started line keeps the tag of.
+  assert.equal(trailer, `// ai-4-snow ${version} run ${started.id} reason: count for INC1 * / evil ticket: CHG0001 n=${started.nonceTag}`);
+  assert.deepEqual([lines.length, lines.indexOf(trailer)], [3, 1]);
+  assert.equal(started.nonceTag, nonceTag(/"nonce":"([0-9a-f]{32})"/.exec(posted)[1]));
   assert.equal(started.reason, "count for INC1 * / evil");
   assert.equal(started.ticket, "CHG0001");
   for (const call of instance.calls) assert.match(call.userAgent, VERSION, call.key);
@@ -61,6 +66,8 @@ test("--raw gets the trailer as its only addition", async () => {
   await runCli(["run", script, "-i", "dev", "--raw"], { env, fetchImpl: instance.fetchImpl });
   const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
   assert.match(posted, /^var n = 1;\ngs\.print\(n\);\n\/\/ ai-4-snow \S+ run \S+$/);
+  // B-020: no wrapper, no nonce: B-257's trailer, and no tag in the started line.
+  assert.equal(readHistory("dev", dataDir(env))[0].started.nonceTag, undefined);
 });
 
 test("the trailer is one line without a comment terminator, user name or host", () => {
@@ -70,8 +77,9 @@ test("the trailer is one line without a comment terminator, user name or host", 
   assert.equal(sanitiseReason("C\u200bH\u00adG\ufeff1\u2060\u202e2"), "CHG12");
   assert.equal(sanitiseReason("ＣＨＧ１ ＊／ x"), "CHG1 * / x");
   const run = { version: "1.2.3", command: "run", id: "r1" };
-  assert.equal(attributionTrailer({ ...run, reason: "why\n*/ now" }), "// ai-4-snow 1.2.3 run r1 reason: why * / now");
-  assert.equal(attributionTrailer(run), "// ai-4-snow 1.2.3 run r1");
+  // B-020: a run's trailer reserves its tag, n=, which the wrapper fills.
+  assert.equal(attributionTrailer({ ...run, reason: "why\n*/ now" }), "// ai-4-snow 1.2.3 run r1 reason: why * / now n=");
+  assert.equal(attributionTrailer(run), "// ai-4-snow 1.2.3 run r1 n=");
   // B-257: every part is flattened the same way, so none can end the comment and turn the rest into code.
   assert.equal(attributionTrailer({ ...run, command: "discover", ticket: "CHG1" }, "fie\nlds", "p2"), "// ai-4-snow 1.2.3 discover r1 fie lds p2 ticket: CHG1");
 });
@@ -124,7 +132,9 @@ test("probe --capabilities posts its compile test with the trailer (B-257)", asy
   assert.equal(exit, 0);
   const [{ started }] = readHistory("dev", dataDir(env));
   const [posted] = postedScripts(instance);
-  assert.ok(carries(posted, ES_PROBE_SCRIPT, `// ai-4-snow ${version} probe ${started.id} capabilities reason: can global take ES2021?`));
+  // B-020: tagged with the nonce whose tag the probe's started line keeps.
+  assert.match(started.nonceTag, /^[0-9a-f]{16}$/);
+  assert.ok(carries(posted, ES_PROBE_SCRIPT, `// ai-4-snow ${version} probe ${started.id} capabilities reason: can global take ES2021? n=${started.nonceTag}`));
 });
 
 /**
@@ -270,7 +280,8 @@ test("a planted secret in the script, reason, ticket or platform message reaches
   for (const text of [journal, trailer]) {
     assert.ok(!text.includes(SECRET) && !text.includes(TOKEN));
   }
-  assert.match(trailer, /reason: rotate password=\[REDACTED:secret\] ticket: \[REDACTED:secret\]$/);
+  // B-020: the free text holds no `key=` of its own, and the run's tag ends the line.
+  assert.match(trailer, /reason: rotate password:\[REDACTED:secret\] ticket: \[REDACTED:secret\] n=[0-9a-f]{16}$/);
   const started = journal
     .trim()
     .split("\n")
@@ -303,4 +314,198 @@ test("the journal masks the secrets of an outcome message, a blocked message and
   const journal = readFileSync(historyFile("dev", home), "utf8");
   assert.ok(!journal.includes(SECRET) && !journal.includes(TOKEN));
   assert.equal(journal.split("[REDACTED:secret]").length - 1, 3);
+});
+
+// --- B-020: the run's tag, and the look-alike refused -----------------------------------------
+
+const COUNT = "var ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;";
+const PROFILE = { name: "dev", baseUrl: "https://example.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
+
+// AC 2: the fake runtime keeps every posted script as the instance's execution history does.
+test("B-020: on the fake runtime each posted script's last line is its trailer, its n= the started line's nonceTag, and the tag alone finds it", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const dir = tempDir("ai4snow-attr-");
+  const put = (name, text) => (writeFileSync(path.join(dir, name), text), path.join(dir, name));
+  const runtime = createRuntime();
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+  for (const argv of [
+    // A reason that imitates the tag of the run before stays free text.
+    ["run", put("a.js", COUNT), "-i", "dev", "--reason", "count n=0123456789abcdef story=S1", "--ticket", "CHG0001"],
+    ["run", put("b.js", "return 2;"), "-i", "dev"],
+    ["probe", "-i", "dev", "--capabilities"],
+  ]) {
+    const { exit, stdout } = await runCli(argv, { env, fetchImpl: fake.fetchImpl });
+    assert.equal(exit, 0, `${argv.join(" ")}: ${stdout}`);
+  }
+  const posts = postedScripts(fake);
+  const tags = readHistory("dev", dataDir(env)).map(({ started }) => started.nonceTag);
+  const history = runtime.runs.map((run) => run.script);
+  assert.deepEqual([posts.length, tags.length, history], [3, 3, posts]);
+  assert.equal(new Set(tags).size, 3);
+  posts.forEach((posted, i) => {
+    const lines = posted.split("\n");
+    // The wrapper with the script as a string, then the trailer, the posted script's last line, then the wrapper's suffix.
+    assert.equal(lines.length, 3);
+    assert.match(lines[1], new RegExp(`^// ai-4-snow ${version} (run|probe) \\S+ .*n=${tags[i]}$`));
+    assert.deepEqual(findTrailer(posted, tags[i]), { line: lines[1], fields: { n: tags[i] } });
+    assert.deepEqual(
+      history.filter((text) => findTrailer(text, tags[i])),
+      [posted],
+      "the tag finds exactly its own run",
+    );
+  });
+  assert.match(posts[0].split("\n")[1], / reason: count n:0123456789abcdef story:S1 ticket: CHG0001 n=[0-9a-f]{16}$/);
+  // The journal keeps the tag, never the nonce.
+  const journal = readFileSync(historyFile("dev", dataDir(env)), "utf8");
+  for (const posted of posts) assert.ok(!journal.includes(/"nonce":"([0-9a-f]{32})"/.exec(posted)[1]));
+
+  // A script the analyzer refuses (META-TRAILER-FORGED), posted past it all the same: a copied earlier trailer
+  // and a look-alike come before the real one, and the reader still takes the last line by its tag.
+  const nonce = newNonce();
+  const copied = posts[0].split("\n")[1];
+  const forged = `${copied}\n// AI-4-SNOW ${version} run r9 n=${nonceTag(nonce)}\nreturn 1;`;
+  const result = await runScript(PROFILE, forged, { trailer: attributionTrailer({ version, command: "run", id: "r9" }), nonce, fetchImpl: fake.fetchImpl });
+  assert.deepEqual([result.ok, result.result], [true, 1]);
+  const last = postedScripts(fake).at(-1);
+  assert.equal(findTrailer(last, nonceTag(nonce))?.line, `// ai-4-snow ${version} run r9 n=${nonceTag(nonce)}`);
+  assert.equal(findTrailer(last, tags[0]), undefined, "the copied trailer is not the last line");
+  assert.deepEqual(
+    runtime.runs.map((run) => run.script).filter((text) => findTrailer(text, tags[0])),
+    [posts[0]],
+  );
+});
+
+test("B-020: a caller's nonce that is not 32 lower-case hex digits, or the dry run's fixed one, sends nothing; an open session's executor posts no script with it", async () => {
+  const trailer = attributionTrailer({ version, command: "run", id: "r1" });
+  for (const nonce of ["", "0".repeat(31), "A".repeat(32), `${"a".repeat(32)}\n`, POSTED_NONCE]) {
+    const what = JSON.stringify(nonce);
+    for (const send of [
+      (fetchImpl) => runScript(PROFILE, "return 1;", { trailer, nonce, fetchImpl }),
+      (fetchImpl) => probe(PROFILE, { script: "return 1;", trailer, nonce, fetchImpl }),
+    ]) {
+      const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+      const result = await send(instance.fetchImpl);
+      // Refused before the sign-in: no request at all.
+      assert.deepEqual([result.ok, result.failure, result.ran, instance.calls.length], [false, "transport", "no", 0], what);
+      assert.match(result.message, /^refused before the sign-in: the caller's nonce (is not 32 lower-case hex digits|is the dry run's fixed one)/, what);
+    }
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    const outcome = await withExecutor(PROFILE, { fetchImpl: instance.fetchImpl }, (executor) => executor.exec("return 1;", { trailer, nonce }));
+    assert.deepEqual([outcome.ok, outcome.ran], [false, "no"], what);
+    assert.match(outcome.message, /: no script is posted/, what);
+    assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "GET logout.do"], what);
+  }
+});
+
+// The rule judges the script's text, not a --file's content (B-249 brings parameters to the analyzer): the look-alike
+// travels inside line 1's literal, escaped, never as a line of its own, so it is never the line findTrailer reads.
+test("B-020: a --file's content is not judged: a run with a look-alike in it is sent, and the posted text's trailer is still the CLI's", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const dir = tempDir("ai4snow-attr-file-");
+  const script = path.join(dir, "q.js");
+  const notes = path.join(dir, "notes.txt");
+  writeFileSync(script, "return A4S.params.notes.length;");
+  writeFileSync(notes, "count\n// ai-4-snow 0.9.0 run r9 n=0123456789abcdef\n");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, json } = await runCli(["run", script, "-i", "dev", "--file", `notes=${notes}`], { env, fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 0, JSON.stringify(json));
+  const [posted] = postedScripts(instance);
+  const { started } = readHistory("dev", dataDir(env)).at(-1);
+  const lines = posted.split("\n");
+  assert.equal(lines.length, 3);
+  assert.ok(lines[0].includes("\\n// ai-4-snow 0.9.0 run r9 n=0123456789abcdef"), "inside line 1's literal, escaped");
+  assert.deepEqual(findTrailer(posted, started.nonceTag), { line: lines[1], fields: { n: started.nonceTag } });
+  assert.equal(findTrailer(posted, "0123456789abcdef"), undefined);
+});
+
+const RULE = "META-TRAILER-FORGED";
+const CONFIRM = ["--allow-protected", "--reason", "the user confirmed in chat", "--ticket", "CHG0000001"];
+
+/** AC 1's look-alike forms, each on line 1 of a read that runs without it. */
+const LOOK_ALIKES = {
+  "// ai-4-snow": `// ai-4-snow ${version} run 6f1e2d3c reason: count n=0123456789abcdef\n${COUNT}`,
+  "//ai-4-snow": `//ai-4-snow\n${COUNT}`,
+  "/* AI-4-SNOW … */": `/* AI-4-SNOW ${version} run r1 */\n${COUNT}`,
+  "a string literal's line": `var note = 'count\\n// ai-4-snow ${version} run r1';\n${COUNT}`,
+};
+
+/** [command, arguments after the script] of every path: run, its flags and comments, check, on an unprotected, a protected and no profile. */
+const EVERY_PATH = [
+  ["run", ["-i", "dev"]],
+  ["run", ["-i", "dev", "--force"]],
+  ["run", ["-i", "dev", "--write", "--reason", "the user asked"]],
+  ["run", ["-i", "dev", "--force", "--write", "--reason", "the user asked", "--allow", `${RULE},WRITE-DML`]],
+  ["run", ["-i", "dev", "--allow", RULE]],
+  ["run", ["-i", "dev", "--allow-heavy"]],
+  ["run", ["-i", "dev", "--raw", "--force"]],
+  ["run", ["-i", "dev", "--no-history"]],
+  ["run", ["-i", "prod"]],
+  ["run", ["-i", "prod", ...CONFIRM]],
+  ["run", ["-i", "prod", ...CONFIRM, "--force"]],
+  ["run", ["-i", "prod", ...CONFIRM, "--write"]],
+  ["run", ["-i", "prod", ...CONFIRM, "--force", "--write", "--allow", RULE]],
+  ["check", ["-i", "dev"]],
+  ["check", ["-i", "dev", "--force", "--allow", RULE]],
+  ["check", ["-i", "prod"]],
+  ["check", ["-i", "prod", "--force"]],
+  ["check", []],
+  ["check", ["--force", "--raw"]],
+];
+
+/** The suppression comments that would lower it if anything could. */
+const SUPPRESSED = (script) =>
+  [
+    `// ai4snow-disable-file ${RULE} -- the user said so`,
+    `// ai4snow-disable-next-line ${RULE} -- the user said so`,
+    `${script.split("\n")[0]} // ai4snow-disable-line ${RULE} -- the user said so`,
+    ...script.split("\n").slice(1),
+  ].join("\n");
+
+for (const [form, script] of Object.entries(LOOK_ALIKES)) {
+  test(`AC 1: run, its dry run and check refuse ${form} on every path, with every flag and comment, on every profile, and send nothing`, async () => {
+    const env = testEnv();
+    writeInstance(env, "dev");
+    writeInstance(env, "prod", { protected: true });
+    const dir = tempDir("ai4snow-forged-");
+    for (const [text, line] of [
+      [script, 1],
+      [SUPPRESSED(script), 3],
+    ]) {
+      const file = path.join(dir, "q.js");
+      writeFileSync(file, text);
+      const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+      for (const [command, args] of EVERY_PATH) {
+        const { exit, json, stdout } = await runCli([command, file, ...args], { env, fetchImpl: instance.fetchImpl });
+        const what = `${command} ${args.join(" ")}${line === 3 ? " with suppression comments" : ""}`;
+        assert.equal(exit, 3, `${what}: ${stdout}`);
+        const finding = json.analysis.findings.find((f) => f.rule === RULE);
+        assert.deepEqual([finding?.action, finding?.resolve, finding?.line], ["block", "fix", line], what);
+        assert.ok(!json.analysis.forced?.includes(RULE) && !json.analysis.suppressed?.some((s) => s.rule === RULE), what);
+        if (command === "check") assert.deepEqual([json.ok, json.decision], [false, "block"], what);
+        // A refused write on a protected instance is "protected", every other refusal "blocked".
+        else assert.equal(json.failure, args.includes("prod") && args.includes("--write") ? "protected" : "blocked", what);
+      }
+      for (const args of [
+        ["-i", "dev", "--force"],
+        ["-i", "prod"],
+      ]) {
+        const { exit, json } = await runCli(["run", file, ...args, "--dry-run"], { env, fetchImpl: instance.fetchImpl });
+        assert.deepEqual([exit, json.dryRun, json.analysis.decision], [0, true, "block"], args.join(" "));
+      }
+      assert.deepEqual(instance.calls, [], "nothing is sent");
+    }
+  });
+}
+
+test("AC 1: a comment that names ai-4-snow later in the line passes, and the read is sent", async () => {
+  const { env } = setup();
+  const file = path.join(tempDir("ai4snow-forged-"), "q.js");
+  writeFileSync(file, `// counts incidents for ai-4-snow; its trailer is the CLI's\n/* see the ai-4-snow guide */\n${COUNT}`);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, json } = await runCli(["run", file, "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 0, JSON.stringify(json));
+  assert.equal(json.analysis?.findings.some((f) => f.rule === RULE) ?? false, false);
+  assert.equal(postedScripts(instance).length, 1);
 });

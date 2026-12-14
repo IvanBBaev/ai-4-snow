@@ -402,7 +402,7 @@
     },
     "wrapped": {
       "type": "string",
-      "description": "run --dry-run with --show-wrapped or --verbose (B-931; never without one): the text the run would post, byte for byte, but for its nonce (zeros) and the run id of its trailer (<run id>): the posted form inputHash binds (B-017). For a script the never list blocks it is shown too, though no hash binds it and no flag sends it (B-019)."
+      "description": "run --dry-run with --show-wrapped or --verbose (B-931; never without one): the text the run would post, byte for byte, but for its nonce (zeros), the run id of its trailer (<run id>) and the trailer's n=, the tag of that nonce (B-020): the posted form inputHash binds (B-017). For a script the never list blocks it is shown too, though no hash binds it and no flag sends it (B-019)."
     },
     "next": {
       "type": "string",

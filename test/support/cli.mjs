@@ -1,16 +1,36 @@
 // Runs the CLI in-process through main() with captured output, an isolated config
 // folder and injected fetch/stdin/clock.
+import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { main } from "../../build/cli.js";
 import { dataHome } from "../../build/config.js";
 import { readHistory } from "../../build/history.js";
+import { POSTED_NONCE } from "../../build/input-hash.js";
+import { nonceTag } from "../../build/protocol.js";
 import { assertOutcome } from "./outcome-invariants.mjs";
 import { assertSchema } from "./schema.mjs";
 import { tempDir } from "./tmp.mjs";
 
 export const FIXED_NOW = Date.parse("2026-01-02T03:04:05.000Z");
+
+/**
+ * A run's POST as its dry run shows it in `wrapped` (B-017, B-020): exactly three parts differ, each standing once in
+ * the POST: its nonce (zeros in the dry run), its run id in the trailer (`<run id>`) and its trailer's tag of that
+ * nonce (`n=`, the zeros' tag). A --raw run has neither nonce nor tag.
+ */
+export function asDryRun(post, runId) {
+  const nonce = /"nonce":"([0-9a-f]{32})"/.exec(post)?.[1];
+  const parts = [[` run ${runId}`, " run <run id>"]];
+  if (nonce) parts.push([nonce, POSTED_NONCE], [` n=${nonceTag(nonce)}`, ` n=${nonceTag(POSTED_NONCE)}`]);
+  let form = post;
+  for (const [from, to] of parts) {
+    assert.equal(post.split(from).length, 2, `${from} stands once in the POST`);
+    form = form.replace(from, to);
+  }
+  return form;
+}
 
 /** A fresh env whose AI4SNOW_HOME is an empty temp folder. Never the user's real config. */
 export function testEnv(extra = {}) {

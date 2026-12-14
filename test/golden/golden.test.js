@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { GOLDEN_NONCE, bodyOfPage, goldenFiles, parseEs5, postedScripts, walk, walkOwn } from "../support/server-scripts.mjs";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
-import { wrapScript } from "../../build/protocol.js";
+import { nonceTag, wrapScript } from "../../build/protocol.js";
 import { isGolden } from "./update.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -26,12 +26,16 @@ test("the wrapper and every discovery script match their golden file byte for by
 
 // B-257: every posted script ends with the attribution trailer, on its own line after the
 // script's last line (B-215); the golden files show it with placeholders for version and id.
+// B-020: the wrapper's trailer, right before its suffix, carries the tag of the golden nonce.
 test("every golden script carries the attribution trailer right after its last line", () => {
   for (const name of readdirSync(dir).filter(isGolden)) {
     const lines = readFileSync(path.join(dir, name), "utf8").split("\n");
     // A discovery script ends with it; the wrapper's epilogue closes the run's script after it.
     const trailer = name.startsWith("wrapper-") ? lines.at(-3) : lines.at(-2);
-    assert.match(trailer, /^\/\/ ai-4-snow <version> (run <id>|discover <id> (info|[a-z_]+ p[12]))$/, name);
+    const expected = name.startsWith("wrapper-")
+      ? new RegExp(`^// ai-4-snow <version> run <id> n=${nonceTag(GOLDEN_NONCE)}$`)
+      : /^\/\/ ai-4-snow <version> discover <id> (info|[a-z_]+ p[12])$/;
+    assert.match(trailer, expected, name);
     assert.equal(lines.filter((line) => line.includes("ai-4-snow")).length, 1, name);
   }
 });

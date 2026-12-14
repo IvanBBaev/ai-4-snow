@@ -27,11 +27,14 @@ const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "re
  * Unwrapped discovery scripts by name, each ending with the attribution trailer a discover adds
  * (B-257): the instance info and each dataset's first and next page, then (as `page-<file>-ds`)
  * the pages that differ on a domain-separated instance (B-611), and (as `page-fields-since`) a
- * first page of an incremental refresh (B-802).
+ * first page of an incremental refresh (B-802). With `trailer: false`, the scripts as a discover
+ * writes them, before the trailer is added: what the analyzer would judge, since a line like the
+ * trailer in a script is refused (META-TRAILER-FORGED, B-020).
  */
-export function discoveryScripts(datasets = DATASETS) {
-  const page = (spec, cursor, number) => withTrailer(pageScript(spec, cursor), pageTrailer(GOLDEN_ATTRIBUTION, spec, number));
-  const scripts = { instance: withTrailer(INSTANCE_SCRIPT, infoTrailer(GOLDEN_ATTRIBUTION)) };
+export function discoveryScripts(datasets = DATASETS, { trailer = true } = {}) {
+  const attributed = (script, line) => (trailer ? withTrailer(script, line) : script);
+  const page = (spec, cursor, number) => attributed(pageScript(spec, cursor), pageTrailer(GOLDEN_ATTRIBUTION, spec, number));
+  const scripts = { instance: attributed(INSTANCE_SCRIPT, infoTrailer(GOLDEN_ATTRIBUTION)) };
   for (const spec of datasets) {
     scripts[`page-${spec.file}`] = page(spec, "", 1);
     scripts[`page-${spec.file}-next`] = page(spec, NEXT_CURSOR, 2);

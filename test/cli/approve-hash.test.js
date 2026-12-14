@@ -17,7 +17,7 @@ import { approveFields, approveGate, refuseApprove } from "../../build/flags/app
 import { readHistory } from "../../build/history.js";
 import { LIVE_FILE } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
-import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { asDryRun, dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { assertSchema } from "../support/schema.mjs";
@@ -554,7 +554,7 @@ test("AC 2: check --write prints the dry run's inputHash and approveHash for the
   assert.match(fileless.json.message, /^check takes --file only with --write/);
 });
 
-test("AC 2: the dry run's stdout holds the wrapper only with --show-wrapped or --verbose, and that wrapper is the POST but for its nonce and run id", async () => {
+test("AC 2: the dry run's stdout holds the wrapper only with --show-wrapped or --verbose, and that wrapper is the POST but for its nonce, run id and tag", async () => {
   const setup = writeSetup();
   const { env } = setup;
   const plain = await runCli([...writeArgv(setup), "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl });
@@ -571,9 +571,9 @@ test("AC 2: the dry run's stdout holds the wrapper only with --show-wrapped or -
   const out = await runCli([...writeArgv(setup), "--approve", plain.json.approveHash, "--show-wrapped"], { env, fetchImpl: instance.fetchImpl });
   assert.equal(out.exit, 0, out.stdout);
   const post = posted(instance);
-  const nonce = /"nonce":"([0-9a-f]{32})"/.exec(post)[1];
   const { started } = readHistory("dev", dataDir(env)).at(-1);
-  assert.equal(post.replaceAll(nonce, "0".repeat(32)).replace(` run ${started.id}`, " run <run id>"), shown.json.wrapped);
+  // B-020: the trailer's tag of the nonce differs with it.
+  assert.equal(asDryRun(post, started.id), shown.json.wrapped);
 });
 
 test("FIX-NEW-dry-run-kb-not-current: the dry run says whether --kb is the current build; a write on a build that is not is refused, --approve or not", async () => {

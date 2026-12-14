@@ -80,7 +80,10 @@ export interface RunOutput extends VerboseFields, FailureDetail {
    * history line keeps the same value. It binds content; it names no person.
    */
   inputHash?: string;
-  /** The text the run would post, but for its nonce (zeros) and the trailer's run id (`<run id>`): what `inputHash` binds. */
+  /**
+   * The text the run would post, but for its nonce (zeros), the trailer's run id (`<run id>`) and the trailer's tag of
+   * that nonce (`n=`, B-020): what `inputHash` binds.
+   */
   wrapped?: string;
   /** One instruction: from a dry run, or after a failed write (`writesMayHaveCommitted`, B-255). */
   next?: string;

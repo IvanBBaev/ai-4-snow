@@ -22,7 +22,8 @@ What it gives the agent, and you:
   boundary (see SECURITY.md). A protected instance takes reads only, with a ticket.
 - **A run that is attributed and journaled.** Approved work runs through the platform's own
   Scripts - Background path (`login.do` → `sys.scripts.do`), the same access an admin has in the
-  browser. Every posted script ends with a trailer that carries its run id, reason and ticket;
+  browser. Every posted script ends with a trailer that carries its run id, reason and ticket,
+  and on a run or a probe the tag of its nonce, by which a reader matches it, never by its text;
   the instance keeps the script and its result in its execution history, and the CLI keeps a
   local journal; writes record rollback by default.
 - **An honest result.** One JSON document per command: whether the script ran (`yes`, `no` or
@@ -410,10 +411,10 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--no-rollback` | With `--write`: do not record the run for rollback |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
-| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
+| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` whether that build is the current one |
-| `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, run id as `<run id>`); `--verbose` prints it too |
+| `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, the trailer's run id as `<run id>` and its tag as the zeros' tag); `--verbose` prints it too |
 | `--approve <hash>` | Send a write only if `<hash>` is the `approveHash` of what the run is about to send ([Writes outside a story](#writes-outside-a-story---approve)); not with `--dry-run`, not for a read, and `check` takes none (exit 64) |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, a hidden entry of the home, a credential store or file, or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
@@ -514,6 +515,28 @@ stop the run; they come back in `analysis`.
   file's own leading byte-order mark; a mark the reader leaves is sent, so it is reported at line 1, column 1.
   A `--file` may hold them (right-to-left text carries such marks): it runs, with one warning per
   parameter that names it, the code points and their count.
+- A line that imitates the attribution trailer (B-020) gives a `META-TRAILER-FORGED` block on
+  every profile (past 100 such lines, one more finding covers the rest), and no `--force`,
+  `--allow`, `--write` or suppression comment lowers it: a comment with a line whose text, past
+  spaces and comment marks, starts with `ai-4-snow` (`// ai-4-snow …`, `//ai-4-snow`,
+  `/* AI-4-SNOW … */`, a ` * ai-4-snow` line of a block comment); a string or template literal
+  holding a line that starts with `//` or `/*` and then that name; and any line of the script
+  that starts, past spaces, with a `*`, or a `/` followed by `/` or `*` (with or without
+  spaces between them), and then, past more of them and spaces, the name, whatever a lexer makes
+  of it (a division and then a regular expression with a blank between the two slashes). A
+  script that does not parse is judged the same way, through the comments, strings and
+  templates the fallback masker finds, and there every `//` or `/*` followed by the name counts
+  wherever it stands. The name matches in any case, with any dash or spacing between its parts,
+  after NFKC; format, default-ignorable and control characters (a zero-width space, a variation
+  selector, a Hangul filler, NEL; tab, VT and FF are spacing) are read both as nothing and as a
+  space. A comment that names ai-4-snow later in the line passes, and so do `ai4snow-disable-…`
+  and a line of code or of a literal that starts with one `/` and the name, such as a regular
+  expression that searches for the trailer or a path in a template (inside a comment such a line
+  is still refused). The rule judges the script's text, not a `--file`'s
+  content. The CLI adds the real trailer itself; readers tell it apart by the run's tag, not by
+  its text ([Output contract](#output-contract)), so a look-alike built at run time
+  (`'// ai-' + '4-snow'`), spelled in look-alike letters, digits or slashes or with a blank glyph
+  (U+2800), or held in a `--file`, which this rule does not see, is never taken for it either.
 - Secrets: reading a field whose name says it holds a secret (`password`, `api_key`,
   `client_secret`, …), `getDecryptedValue()`, a secret-looking system property or a credential
   table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:
@@ -625,7 +648,8 @@ stop the run; they come back in `analysis`.
   script; identical input, identical hash; `check` prints the same value), `inputHash` (B-017)
   and, for a write it would send, `approveHash` (B-931). With `--show-wrapped` or `--verbose` it
   also prints `wrapped`, the text the run would post, byte for byte, but for the two parts each
-  run makes new: its nonce, shown as zeros, and its run id in the trailer, shown as `<run id>`.
+  run makes new: its nonce, shown as zeros (and with it the trailer's `n=`, the zeros' tag), and
+  its run id in the trailer, shown as `<run id>`.
   `inputHash` is the SHA-256 of one canonical record of what the run would send and where
   (`input.v0`, `src/input-hash.ts`). It binds `wrapped` itself, so the wrapper and its prelude
   (the read-only form, the result cap, the schema checks the knowledge build or `--kb` adds, the
@@ -898,10 +922,21 @@ can still change it.
 
 Every script the CLI posts ends with one attribution comment after the script, so its line
 numbers are unchanged:
-`// ai-4-snow <version> <command> <id> [<what>] reason: <reason> ticket: <ticket>`, with reason
-and ticket only when given (`ticket: waived` when a protected profile waives it). `<id>` is the
-local history id of the `run`, `discover` or `probe`, so an instance admin can tie each
-`sys_script_execution_history` row to the local record.
+`// ai-4-snow <version> <command> <id> [<what>] reason: <reason> ticket: <ticket> n=<tag>`, with
+reason and ticket only when given (`ticket: waived` when a protected profile waives it). `<id>` is
+the local history id of the `run`, `discover` or `probe`, so an instance admin can tie each
+`sys_script_execution_history` row to the local record. It is the posted script's last line: in
+a wrapped script, the line right before the wrapper's closing line (B-020). `n=<tag>` binds it to
+the run: `<tag>` is 16 hex digits of SHA-256 over a fixed prefix and the nonce of the run's
+wrapper, and the `started` history line of the `run` or `probe --capabilities` keeps it as
+`nonceTag` (never the nonce itself). A reader of execution history (`history resolve`,
+`story verify`; not built yet) matches a run by that tag, never by the trailer's text, so a line
+in a script that looks like the trailer, or a trailer copied from another run, is never taken
+for it; and a script that holds such a line is refused before it is sent
+(`META-TRAILER-FORGED`, [Analyzer gate](#analyzer-gate)). A `--raw` run has no wrapper and no
+nonce, and no journal line keeps a tag of a `discover`'s scripts: their trailers carry none. In
+the reason, the ticket and `<what>`, an `=` after a non-space is written `:`, so none of them
+reads as `n=` or another field of the trailer.
 `<what>` names the script within its command: a `discover` posts its instance info script
 (`info`) and one script per dataset page (`<dataset> p<n>`, e.g. `fields p3`), all with the
 discover's id, reason and ticket; `probe --capabilities` posts one compile test

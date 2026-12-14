@@ -94,7 +94,8 @@ export interface Analysis {
   /**
    * False when the script did not parse or the analyzer failed. The findings are then
    * `ES-SYNTAX` / `ES-RHINO-EXT` or `ANALYZER-INTERNAL`, plus the fallback scan's safety
-   * findings (fallback.ts). `META-HIDDEN-CHAR` (rules/hidden.ts) is reported either way.
+   * findings (fallback.ts). `META-HIDDEN-CHAR` (rules/hidden.ts) and `META-TRAILER-FORGED`
+   * (rules/trailer.ts) are reported either way.
    */
   parsed: boolean;
   findings: Finding[];

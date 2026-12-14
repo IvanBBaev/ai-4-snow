@@ -447,10 +447,14 @@ for (const [command, name, args, expected] of MATRIX) {
     }
     if (expected.waived) {
       assert.equal(json.target.ticketWaiver, WAIVER);
-      // B-276: a discover carries the reason and ticket once, on its first posted script.
+      // B-276: a discover carries the reason and ticket once, on its first posted script. B-020: a
+      // run's and a probe's trailer end with the tag of their nonce; a discover's have none.
       const scripts = posted(instance);
       for (const script of command === "discover" ? scripts.slice(0, 1) : scripts)
-        assert.match(script, /\n\/\/ ai-4-snow \S+ (?:run|discover|probe) \S+.* reason: the user confirmed in chat ticket: waived\n/);
+        assert.match(
+          script,
+          /\n\/\/ ai-4-snow \S+ (?:(?:run|probe) \S+.* reason: the user confirmed in chat ticket: waived n=[0-9a-f]{16}|discover \S+.* reason: the user confirmed in chat ticket: waived)\n/,
+        );
     }
   });
 }
@@ -765,7 +769,7 @@ test("OD-30: --ticket takes ticket IDs only; a sentence, a placeholder, a look-a
   const instance = answering();
   const run = await runCli(["run", files.READ, "-i", "prod", ...NO_TICKET, "--ticket", "CHG\u200b0000\u00ad002"], { env, fetchImpl: instance.fetchImpl });
   assert.equal(run.exit, 0);
-  assert.match(posted(instance)[0], / ticket: CHG0000002\n/);
+  assert.match(posted(instance)[0], / ticket: CHG0000002 n=[0-9a-f]{16}\n/);
   assert.equal(readHistory("prod", dataDir(env)).at(-1).started.ticket, "CHG0000002");
 });
 
@@ -827,11 +831,15 @@ test("a waived protected profile: instances, doctor, the run's target, its histo
   });
   const [{ started }] = readHistory("waived", dataDir(env));
   assert.deepEqual([started.ticket, started.ticketWaiver], [null, WAIVER]);
-  assert.match(posted(instance)[0], new RegExp(`\\n// ai-4-snow \\S+ run ${started.id} reason: the user confirmed in chat ticket: waived\\n`));
+  // B-020: the trailer ends with the tag of the run's nonce, which the started line keeps.
+  assert.match(
+    posted(instance)[0],
+    new RegExp(`\\n// ai-4-snow \\S+ run ${started.id} reason: the user confirmed in chat ticket: waived n=${started.nonceTag}\\n`),
+  );
   // A ticket given anyway is the run's ticket: no waiver in the trailer, the history or the output.
   const ticketed = answering();
   const withTicket = await runCli(["run", files.READ, "-i", "waived", ...CONFIRM], { env, fetchImpl: ticketed.fetchImpl });
   assert.equal(withTicket.exit, 0);
   assert.equal(withTicket.json.target, undefined);
-  assert.match(posted(ticketed)[0], / ticket: CHG0000001\n/);
+  assert.match(posted(ticketed)[0], / ticket: CHG0000001 n=[0-9a-f]{16}\n/);
 });

@@ -1,8 +1,9 @@
 // Entry point of the pre-run script analyzer (reviews/07). Pure: no I/O.
 // It parses the script and runs the rule walk; a script that does not parse gets the ES
 // findings plus the fallback scan (fallback.ts), and an internal error fails closed. The
-// hidden-character scan (rules/hidden.ts, B-021) judges the text in all three cases. More
-// rule passes and the policy decision are added by later items.
+// hidden-character scan (rules/hidden.ts, B-021) and the trailer look-alike rule
+// (rules/trailer.ts, B-020) judge the script in all three cases. More rule passes and the
+// policy decision are added by later items.
 
 import { analyzeFailClosed, fallbackFindings } from "./fallback.js";
 import { parseSource } from "./parse.js";
@@ -16,8 +17,9 @@ import { kbRule } from "./rules/kb.js";
 import { neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
 import { knowledgeHooks } from "./rules/records.js";
+import { trailerFindings } from "./rules/trailer.js";
 import { writeRule } from "./rules/write.js";
-import type { Comment } from "../../vendor/acorn/acorn.mjs";
+import type { Comment, Program } from "../../vendor/acorn/acorn.mjs";
 import { createSource, type Source } from "./source.js";
 import { walk } from "./walk.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions } from "./types.js";
@@ -39,9 +41,10 @@ export function analyzeScript(script: string, options: AnalyzeOptions = {}): Ana
 export function analyzeWithComments(script: string, options: AnalyzeOptions = {}): { analysis: Analysis; comments: Comment[]; source: Source } {
   const source = createSource(script);
   let comments: Comment[] = [];
+  let program: Program | undefined;
   const analysis = analyzeFailClosed(source, options, () => {
     const parsed = parseSource(source, { raw: options.raw });
-    if (parsed.ok) comments = parsed.comments;
+    if (parsed.ok) ({ comments, program } = parsed);
     const es = options.es ?? DEFAULT_ES_LEVEL;
     const hooks = options.knowledge ? knowledgeHooks(options.knowledge) : {};
     return {
@@ -69,8 +72,9 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
   });
   // In a frame, a script the analyzer could not read through is refused whole (B-967).
   if (options.frame && !analysis.parsed) analysis.findings.push(frameUnparsedFinding());
-  // Outside the fail-closed path: a parse error or an analyzer failure never skips it. A loop, not
-  // a spread: the arguments of one call are bounded.
+  // Outside the fail-closed path: a parse error or an analyzer failure never skips them. A loop,
+  // not a spread: the arguments of one call are bounded.
   for (const finding of hiddenCharFindings(source)) analysis.findings.push(finding);
+  for (const finding of trailerFindings(source, program ? { program, comments } : undefined)) analysis.findings.push(finding);
   return { analysis, comments, source };
 }

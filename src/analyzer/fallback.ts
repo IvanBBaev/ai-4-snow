@@ -83,6 +83,18 @@ export interface TemplateParts {
   holes: Array<{ start: number; end: number }>;
 }
 
+/** A comment the masker found: a line comment to the end of its line, a block comment to its closing mark (B-020's trailer rule reads them). */
+export interface CommentSpan {
+  /** Offset of its opening mark. */
+  start: number;
+  /** Offset just past it: past a block comment's closing mark, or at the end of its line. */
+  end: number;
+  /** A block comment. */
+  block: boolean;
+  /** False for a block comment without a closing mark, which the masker ends at its line break (fail closed). */
+  closed: boolean;
+}
+
 export interface MaskedSource {
   /** As long as the input: comments and literal contents are spaces, line breaks are kept. */
   text: string;
@@ -90,6 +102,8 @@ export interface MaskedSource {
   strings: StringLiteral[];
   /** The template literals, in the order they close. */
   templates: TemplateParts[];
+  /** The comments, in source order. */
+  comments: CommentSpan[];
 }
 
 // ---------------------------------------------------------------------------------------
@@ -112,6 +126,7 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
   const n = text.length;
   const out = text.split("");
   const strings: StringLiteral[] = [];
+  const comments: CommentSpan[] = [];
   const blank = (from: number, to: number): void => {
     for (let k = from; k < Math.min(to, n); k++) if (!isLineBreak(text[k])) out[k] = " ";
   };
@@ -161,11 +176,13 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
     } else if (c === "/" && text[i + 1] === "/") {
       const end = lineEnd(i);
       blank(i, end);
+      comments.push({ start: i, end, block: false, closed: true });
       i = end;
     } else if (c === "/" && text[i + 1] === "*") {
       if (commentClose !== -1 && commentClose < i + 2) commentClose = text.indexOf("*/", i + 2);
       const end = commentClose === -1 ? lineEnd(i) : commentClose + 2;
       blank(i, end);
+      comments.push({ start: i, end, block: true, closed: commentClose !== -1 });
       i = end;
     } else if (c === "/" && regexAllowed(prev)) {
       const end = regexEnd(text, i);
@@ -203,7 +220,7 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       i++;
     }
   }
-  return { text: out.join(""), strings, templates: parts, ...(templates.length > 0 ? { unterminatedTemplate: templates[0]!.start } : {}) };
+  return { text: out.join(""), strings, templates: parts, comments, ...(templates.length > 0 ? { unterminatedTemplate: templates[0]!.start } : {}) };
 }
 
 function regexAllowed(prev: string): boolean {

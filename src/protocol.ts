@@ -26,8 +26,14 @@
 // that fails prints `P` {kind, detail} instead and ends `before()`: the script never started,
 // and only this marker proves it (`ran: "no"`). A `P` after an `S` is not read; neither marker
 // decides an outcome under B-255's rule.
+//
+// B-020 (OD-56 I4-Q22): the trailer of a run, a probe and a story POST is the posted script's last
+// line, right before the wrapper's suffix, and carries `n=`, the tag of the prelude's nonce. A
+// reader of execution history finds it with `findTrailer` by the tag its journal kept, never by
+// its text, so a line in the script that imitates it (META-TRAILER-FORGED refuses one) or a
+// trailer copied from another run is never taken for it.
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { PRECONDITION_KINDS, type PreconditionKind } from "./errors.js";
 import { maskLogLine } from "./mask.js";
 import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
@@ -168,6 +174,26 @@ export function markersFor(nonce: string): Markers {
     precondition: `@@A4S:${nonce}:P@@`,
   };
 }
+
+/** The fixed prefix of a nonce's tag (B-020): a domain of its own, so the tag is no other hash of the nonce. */
+const TAG_PREFIX = "ai4snow/nonce-tag/v1\n";
+
+/**
+ * The tag of a run's nonce (B-020): the first 16 hex digits of SHA-256 over {@link TAG_PREFIX} and the
+ * nonce. The trailer of a run, a probe and a story POST carries it as `n=`, and the command's journal
+ * line keeps it as `nonceTag`: the journal never holds the nonce, and the tag does not give it back.
+ */
+export function nonceTag(nonce: string): string {
+  return createHash("sha256").update(`${TAG_PREFIX}${nonce}`, "utf8").digest("hex").slice(0, 16);
+}
+
+/**
+ * A trailer's reserved tag (B-020): `attributionTrailer` ends the free text of a `run`, `probe` or
+ * `story` trailer with an empty `n=`, `wrapScript` fills it with the tag of the nonce it wraps with,
+ * and `withTrailer` drops it, as a script posted without the wrapper has no nonce. The free text
+ * holds no `n=` of its own (`unkeyed`), so the first is the reserved one.
+ */
+const TAG_SLOT = / n=(?= |$)/;
 
 /** Results longer than this (UTF-16 code units, 500 KB) are printed as numbered chunks. */
 export const CHUNK_SIZE = 500 * 1024;
@@ -437,7 +463,9 @@ const WRAPPER_SUFFIX =
  * instance_id, session domain), capture context (current update set and
  * application, read after the script ran) and platform messages. `params` reaches
  * the script as `A4S.params`, through one JSON literal; so does the script itself, compiled by
- * `before()` (B-279), and the attribution trailer stays a comment of the posted script.
+ * `before()` (B-279), and the attribution trailer stays a comment of the posted script: the line
+ * right before the suffix, the posted script's last, with its reserved `n=` filled with the tag
+ * of `nonce` (B-020).
  */
 export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}, trailer?: string, hooks: WrapHooks = {}): string {
   const schema = hooks.schema && Object.keys(hooks.schema).length ? hooks.schema : undefined;
@@ -453,12 +481,16 @@ export function wrapScript(script: string, nonce: string, params: Record<string,
     { readOnly: Boolean(hooks.readOnly), ...(schema ? { schema } : {}), ...(hooks.maxResult ? { maxResult: hooks.maxResult } : {}), params },
     hooks.slots,
   );
-  return `${WRAPPER_START}${built}(${literal}, ${WRAPPER_COMPILER})${WRAPPER_INNER}${trailer ? `\n${trailer}` : ""}\n${WRAPPER_SUFFIX}`;
+  const last = trailer ? `\n${trailer.replace(TAG_SLOT, ` n=${nonceTag(nonce)}`)}` : "";
+  return `${WRAPPER_START}${built}(${literal}, ${WRAPPER_COMPILER})${WRAPPER_INNER}${last}\n${WRAPPER_SUFFIX}`;
 }
 
-/** Appends the attribution comment on its own line after the script, so line numbers stay. */
+/**
+ * Appends the attribution comment on its own line after the script, so line numbers stay. A script
+ * posted so (`--raw`) has no nonce: the reserved `n=` is dropped, and the trailer is B-257's.
+ */
 export function withTrailer(script: string, trailer?: string): string {
-  return trailer ? `${script}\n${trailer}` : script;
+  return trailer ? `${script}\n${trailer.replace(TAG_SLOT, "")}` : script;
 }
 
 /** A script `wrapScript` built, split at its run's literal (B-967). */
@@ -578,9 +610,9 @@ export interface Attribution {
  * The story fields of a `story` trailer (B-919; OD-56 I4-Q22), in this order at the end of the
  * line, each `key=value` like B-020's `n=`. Reserved and empty until B-917 fills them in this
  * order (the story, its frame, the step, the card's hash, the journal's head and the key's
- * fingerprint); B-020 adds the tag `n=` that binds the trailer to the prelude's nonce. Known gap
- * (FIX-NEW-trailer-field-forgery): the reason, the ticket and a detail can still hold `story=` …
- * `kfp=` text, so a reader must trust only the fields after the nonce's tag.
+ * fingerprint); B-020's tag `n=` comes right before them and binds the trailer to the prelude's
+ * nonce. The free text before it holds no `key=` (B-919's FIX-NEW-trailer-field-forgery, closed by
+ * B-020), and `findTrailer` reads the fields from `n=` on only.
  */
 export const STORY_TRAILER_FIELDS = ["story", "frame", "step", "cp", "jh", "kfp"] as const;
 
@@ -597,6 +629,9 @@ export function freshAttribution(command: Attribution["command"]): Attribution {
  * It carries no machine user name and no host (OD-04). A `story` trailer ends with the story
  * fields, after reason and ticket, so the CLI's own fields come after any free text and a reader
  * finds them at the end of the line: `… story= frame= step= cp= jh= kfp=` (B-919, empty until B-917).
+ * B-020: the trailer of a `run`, `probe` or `story` then holds the tag `n=`, reserved empty here and
+ * filled by `wrapScript` (`… ticket: <id> n=<tag> story= …`); a discover's have none. The free text
+ * holds no `key=` of its own (`unkeyed`), so only `n=` and what follows it are the CLI's fields.
  */
 export function attributionTrailer(attribution: Attribution, ...detail: string[]): string {
   const { version, command, id, reason, ticket } = attribution;
@@ -605,8 +640,66 @@ export function attributionTrailer(attribution: Attribution, ...detail: string[]
   if (why) parts.push(`reason: ${why}`);
   const tag = ticket ? sanitiseReason(ticket) : "";
   if (tag) parts.push(`ticket: ${tag}`);
-  if (command === "story") parts.push(...STORY_TRAILER_FIELDS.map((field) => `${field}=`));
-  return parts.join(" ");
+  const fields = command === "discover" ? [] : ["n=", ...(command === "story" ? STORY_TRAILER_FIELDS.map((field) => `${field}=`) : [])];
+  return [unkeyed(parts.join(" ")), ...fields].join(" ");
+}
+
+/**
+ * A trailer's free text, from `// ai-4-snow` to the ticket, with no `key=` of its own (B-020; B-919's
+ * FIX-NEW-trailer-field-forgery): an `=` after a non-space reads `:`, so a reason, a ticket or a
+ * detail that holds `n=…` or `story=…` never reads as one of the CLI's fields. Same length: the
+ * 120-character cut of a reason stands.
+ */
+function unkeyed(text: string): string {
+  return text.replace(/(?<=\S)=/g, ":");
+}
+
+/** A trailer's fields from its tag on (B-020): `n`, then a story trailer's fields in B-919's order. */
+export type TrailerField = "n" | (typeof STORY_TRAILER_FIELDS)[number];
+
+/** The CLI's own trailer of a posted text, as `findTrailer` found it (B-020). */
+export interface FoundTrailer {
+  /** The trailer line as posted. */
+  line: string;
+  /** Its fields from `n=` on: the tag and, on a story trailer, the story fields; nothing of the free text before. */
+  fields: Partial<Record<TrailerField, string>>;
+}
+
+const TAG_SHAPE = /^[0-9a-f]{16}$/;
+/** The nonce of a posted text's prelude: the first key of the literal the prelude is called with. */
+const PRELUDE_NONCE = /\}\)\(\{"nonce":"([0-9a-f]{32})"/;
+
+/**
+ * The CLI's own trailer of a posted text (B-020; OD-56 I4-Q22): the posted script's last line, the
+ * one right before the wrapper's suffix, and only when it is a trailer whose `n=` is `tag` and the
+ * text's prelude has the nonce of that tag. Its fields are read from `n=` on, never from the free
+ * text before it. A look-alike line, a copied trailer of another run (another tag), a trailer that
+ * is not that line, or a text that is not a wrapped script (a `--raw` run has no nonce) give
+ * undefined. Every reader of execution history matches a run with it, by the `nonceTag` its
+ * journal kept, never by the trailer's text.
+ */
+export function findTrailer(posted: string, tag: string): FoundTrailer | undefined {
+  if (!TAG_SHAPE.test(tag)) return undefined;
+  const lines = posted.replace(/\r\n/g, "\n").split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  const [first] = lines;
+  const line = lines.at(-2);
+  const nonce = first?.startsWith(WRAPPER_START) ? PRELUDE_NONCE.exec(first)?.[1] : undefined;
+  if (lines.length < 3 || lines.at(-1) !== WRAPPER_SUFFIX || !nonce || nonceTag(nonce) !== tag || !line?.startsWith("// ai-4-snow ")) return undefined;
+  const tokens = line.split(" ");
+  let at = tokens.length - 1;
+  while (at >= 0 && !tokens[at]!.startsWith("n=")) at--;
+  if (at < 0 || tokens[at] !== `n=${tag}`) return undefined;
+  const fields: FoundTrailer["fields"] = { n: tag };
+  let next = 0;
+  for (const token of tokens.slice(at + 1)) {
+    const key = token.slice(0, Math.max(0, token.indexOf("=")));
+    const index = (STORY_TRAILER_FIELDS as readonly string[]).indexOf(key, next);
+    if (index < 0) return undefined;
+    fields[STORY_TRAILER_FIELDS[index]!] = token.slice(key.length + 1);
+    next = index + 1;
+  }
+  return { line, fields };
 }
 
 /** Strips the platform's "*** Script: " prefix from a printed line. */

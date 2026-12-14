@@ -110,6 +110,18 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
    every profile whatever the flags and comments (`META-HIDDEN-CHAR`, B-021); the escaped spelling
    passes, and a `--file` holding them runs with a warning. Residual: characters outside the set,
    look-alike letters, and hidden characters a script writes into a record as escapes (B-282).
+9. **Forged attribution trailer.** A script holds a line like the trailer (`// ai-4-snow …`), or
+   a trailer copied from another run, so a reader of execution history takes it for the CLI's own
+   line and ties the row to the wrong run (I3-SEC-05). Today: the trailer is the posted script's
+   last line, right before the wrapper's closing line, and carries the tag of the run's nonce,
+   which the `started` line keeps; readers match the tag, never the text (`findTrailer`), and a
+   script with such a line, in a comment, in a string literal's line or in any line that starts
+   like one whatever a lexer makes of it, is blocked on every profile whatever the flags and
+   comments (`META-TRAILER-FORGED`, B-020). Residual: a look-alike built at run time (not a line
+   of the posted text); one in look-alike letters or glyphs, or in a `--file`'s content, which
+   the rule does not judge (in the posted text, but never the line right before the wrapper's
+   closing line, and readers match the tag); `--raw` runs and `discover`'s scripts, which carry
+   no tag; and the tag is no secret to whoever reads the posted text.
 
 ## Findings and status
 

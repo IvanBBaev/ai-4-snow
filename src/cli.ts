@@ -134,7 +134,7 @@ import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsA
 import { MASK_VERSION } from "./mask.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
-import { attributionTrailer, DEFAULT_MAX_RESULT_KB, sanitiseReason, type Attribution, type WrapHooks } from "./protocol.js";
+import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitiseReason, type Attribution, type WrapHooks } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
@@ -307,7 +307,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
     "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer",
   ],
   allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them); never a rule of the never list"],
-  force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes or a hidden character, META-HIDDEN-CHAR)"],
+  force: [
+    "--force",
+    "Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED)",
+  ],
   "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
   "show-wrapped": ["--show-wrapped", "With --dry-run: also print wrapped, the exact text the run would post (--verbose does too)"],
@@ -1260,7 +1263,10 @@ function waivedTarget(profile: InstanceProfile, waiver: string | undefined): { t
   return waiver ? { target: { host: new URL(profile.baseUrl).host, protected: true, ticketWaiver: waiver } } : {};
 }
 
-/** A command's `started` line; a run's keeps the `inputHash` its dry run prints (B-017). */
+/**
+ * A command's `started` line; a run's keeps the `inputHash` its dry run prints (B-017), and a run's or
+ * a probe's the `nonceTag` of the nonce its POST is wrapped with, never the nonce (B-020).
+ */
 function startedLine(
   ctx: Context,
   profile: InstanceProfile,
@@ -1269,6 +1275,7 @@ function startedLine(
   flags: Record<string, unknown>,
   script?: string,
   inputHash?: string,
+  tag?: string,
 ): Parameters<typeof appendHistory>[1] {
   const { ticket, waiver } = ticketOf(ctx, profile);
   return {
@@ -1286,6 +1293,7 @@ function startedLine(
     ticket: ticket ?? null,
     ...(waiver ? { ticketWaiver: waiver } : {}),
     ...(inputHash !== undefined ? { inputHash } : {}),
+    ...(tag !== undefined ? { nonceTag: tag } : {}),
     ...(script !== undefined ? { scriptSha256: sha256(script), script } : {}),
   };
 }
@@ -1661,8 +1669,11 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   const id = newRunId();
   const host = new URL(profile.baseUrl).host;
   const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
+  // B-020: the POST's nonce, made before the started line, which keeps its tag.
+  const nonce = newNonce();
+  const tag = nonceTag(nonce);
   // Write-ahead; on a protected instance (where --no-history is refused) it must succeed (B-227).
-  const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT), false);
+  const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT, undefined, tag), false);
   if (ahead.failure) {
     const refused: ProbeOutput = {
       v: 1,
@@ -1685,6 +1696,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
     {
       script: ES_PROBE_SCRIPT,
       trailer: attributionTrailer(attributionOf(ctx, profile, "probe", id), "capabilities"),
+      nonce,
       fetchImpl: ctx.deps.fetchImpl,
       ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
       ...authBackoff(ctx),
@@ -2713,10 +2725,14 @@ const COMMANDS: readonly Command[] = [
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);
       // Write-ahead: the started line exists before anything is sent (SEC-R-05); on a protected
-      // instance the run stops when it cannot be written (OD-11, B-227).
+      // instance the run stops when it cannot be written (OD-11, B-227). B-020: the run's nonce is made
+      // before it, and the line keeps the nonce's tag, which the trailer of the POST carries; --raw
+      // posts no wrapper, so it has neither.
       const runId = newRunId();
+      const nonce = values.raw ? undefined : newNonce();
+      const tag = nonce === undefined ? undefined : nonceTag(nonce);
       const historyWarnings: string[] = [];
-      const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script, inputHash), writeMode, historyWarnings);
+      const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script, inputHash, tag), writeMode, historyWarnings);
       const shownTarget = waiver ? { target: runTarget(profile, target, verdict, rollback, waiver) } : {};
       if (ahead.failure) {
         const refused: RunOutput = {
@@ -2746,6 +2762,7 @@ const COMMANDS: readonly Command[] = [
           ...options,
           hooks,
           trailer,
+          ...(nonce ? { nonce } : {}),
           fetchImpl: ctx.deps.fetchImpl,
           ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
           ...authBackoff(ctx),

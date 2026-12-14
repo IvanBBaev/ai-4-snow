@@ -29,6 +29,7 @@ import { HIDDEN_CHAR_RULES } from "./rules/hidden.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
 import { NEVER_RULE_DEFS } from "./rules/never.js";
 import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
+import { TRAILER_RULES } from "./rules/trailer.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { EsLevel, Finding } from "./types.js";
@@ -48,6 +49,7 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
     ...SUPPRESS_RULES,
     ...HIDDEN_CHAR_RULES,
     ...FRAME_RULE_DEFS,
+    ...TRAILER_RULES,
   ].map((rule) => [rule.id, rule]),
 );
 

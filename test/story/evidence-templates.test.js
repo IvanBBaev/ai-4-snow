@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { parse } from "../../vendor/acorn/acorn.mjs";
-import { attributionTrailer, scriptLiteral, wrapScript, wrappedParts } from "../../build/protocol.js";
+import { attributionTrailer, findTrailer, nonceTag, scriptLiteral, wrapScript, wrappedParts } from "../../build/protocol.js";
 import { EVIDENCE_POSTS, PARAMS_MARKER, evidenceTemplates, splitAtParams } from "../../build/story/evidence-templates.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -114,7 +114,9 @@ const READ_BACK = [
     generate: (params, run) => {
       const posted = wrapScript(SAMPLE_BODY, run.nonce, params, run.trailer, { readOnly: true });
       const note = JSON.parse(splitAtParams(posted).params).x_kg_note;
-      return posted.replace(run.trailer, `${run.trailer}\n// ${String(note)}`);
+      // The posted trailer, its n= filled with the nonce's tag (B-020).
+      const { line } = findTrailer(posted, nonceTag(run.nonce));
+      return posted.replace(line, `${line}\n// ${String(note)}`);
     },
   },
   {
@@ -124,7 +126,8 @@ const READ_BACK = [
       const posted = wrapScript(SAMPLE_BODY, run.nonce, params, run.trailer, { readOnly: true });
       const { literal, params: span } = wrappedParts(posted);
       const note = /"x_kg_note":("(?:[^"\\]|\\.)*")/.exec(literal.slice(span.start, span.end))?.[1] ?? "none";
-      return posted.replace(run.trailer, `${run.trailer} ${note}`);
+      const { line } = findTrailer(posted, nonceTag(run.nonce));
+      return posted.replace(line, `${line} ${note}`);
     },
   },
 ];

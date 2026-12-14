@@ -62,6 +62,8 @@ export interface StartedEntry {
   ticketWaiver?: string;
   /** B-017: a run's input hash, as its dry run prints it (B-239 turns it into an HMAC). */
   inputHash?: string;
+  /** B-020: the tag of the nonce a run's or a probe's POST is wrapped with, which its trailer carries as `n=`; never the nonce. */
+  nonceTag?: string;
   scriptSha256?: string;
   /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptSha256` is the hash of the script as sent. */
   script?: string;

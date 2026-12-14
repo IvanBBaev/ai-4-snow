@@ -154,7 +154,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
 - `KB-*` findings check names and choice values against the knowledge: use `suggestions`. A name it lacks
   may be newer: `run` checks it on the instance before line 1 (unless `isValidField` on that table guards it). Exit 1
   `precondition.kind: "schema"` (`A4S_SCHEMA`), `ran: "no"`: nothing ran; fix the name. Exit 3 `failure: "precondition"`: do not retry unchanged.
-- `--force` turns fixable findings into warnings (never a write, a call-out, `PERF-HUGE-TABLE`, a hidden character, an `update()` of a new record the script never loads, tests or passes on (within the analyzer's bounds), or on a protected instance a script that did not parse). Use it only when
+- `--force` turns fixable findings into warnings (never a write, a call-out, `PERF-HUGE-TABLE`, a hidden character, a line like the attribution trailer, an `update()` of a new record the script never loads, tests or passes on (within the analyzer's bounds), or on a protected instance a script that did not parse). Use it only when
   the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a `sys_created_on` window; `--allow-heavy` only if the user asks.
 - `run --dry-run` contacts nothing and prints the target, `mode` (`read` / `write`), the verdict,
   `scriptHash` and, for a write it would send, `approveHash` (`--show-wrapped` adds the exact posted script).
@@ -171,7 +171,7 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
 `--dry-run`, wait for an explicit "yes" in a new user turn, then the same command with `--approve`:
 `ai-4-snow run .ai4snow/<name>.js -i <name> --write --reason "<the user's request>" [--ticket <id>] --approve <approveHash>`.
 - `--reason` is required; add `--ticket <ID>` if the user named one. Both go to the history and
-  the trailer the CLI appends (never write it). Rollback is recorded by default.
+  the trailer the CLI appends (never write it, nor a comment starting `ai-4-snow`: refused). Rollback is recorded by default.
 - `--no-rollback` only if the user asks; `rollbackContext` names the recorded rollback. Rollback does
   **not** undo outbound calls (REST/SOAP/e-mail sent), events and the work they trigger, flows and
   other async work in other transactions, or schema side effects (tables, fields, indexes): say so first.

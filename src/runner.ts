@@ -34,6 +34,7 @@ import {
   type ScriptError,
   type WrapHooks,
 } from "./protocol.js";
+import { POSTED_NONCE } from "./input-hash.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike, type PageResponse } from "./session.js";
 
 /**
@@ -130,6 +131,14 @@ export interface ExecOptions {
   raw?: boolean;
   /** The attribution comment appended after the script (B-215): every posted script has one (B-257). */
   trailer: string;
+  /**
+   * The POST's nonce, made by the caller (B-020): `run` and `probe` make it before their `started`
+   * line, which keeps its tag (`nonceTag`), never the nonce. Without it the POST makes its own
+   * (discover's scripts). One per POST: 32 lower-case hex digits, never B-017's fixed nonce, which
+   * every dry run prints. `runScript` and `probe` refuse any other before the sign-in, so nothing
+   * is sent; an executor's `exec` refuses it before its POST, so no script is posted.
+   */
+  nonce?: string;
   /** Reach the script as `A4S.params` (`--file name=path`, B-614). */
   params?: Record<string, unknown>;
   /** The wrapper's result cap and schema assertion (B-613). */
@@ -453,11 +462,30 @@ async function whilePending(sending: Promise<PageResponse>, gate: PostGate): Pro
 /**
  * The `script` field of a POST: the wrapped script, or with `raw` the script and its trailer; on a
  * protected instance (`readOnly`) the wrapper has no write helpers (B-227). The run's input hash
- * binds it with a fixed nonce and run id (B-017), and the dry run shows that text.
+ * binds it with a fixed nonce and run id (B-017), and the dry run shows that text; the trailer's
+ * tag (B-020) is then the fixed nonce's.
  */
 export function postedScript(script: string, nonce: string, options: ExecOptions, readOnly: boolean): string {
   const hooks: WrapHooks = { ...options.hooks, ...(readOnly ? { readOnly: true } : {}) };
   return options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer, hooks);
+}
+
+const NONCE_SHAPE = /^[0-9a-f]{32}$/;
+
+/**
+ * Why a caller's nonce may not wrap a POST (B-020), or undefined when it may: printed text could know one of another
+ * shape (an empty one) or B-017's fixed nonce, which every dry run prints, and so forge the outcome.
+ */
+function nonceProblem(nonce: string | undefined): string | undefined {
+  if (nonce === undefined) return undefined;
+  if (!NONCE_SHAPE.test(nonce)) return "the caller's nonce is not 32 lower-case hex digits";
+  return nonce === POSTED_NONCE ? "the caller's nonce is the dry run's fixed one, which every dry run prints" : undefined;
+}
+
+/** `runScript`'s and `probe`'s refusal of a caller's nonce (B-020): before the sign-in, so nothing is sent. */
+function refusedNonce(nonce: string | undefined): SessionOutcome<never> | undefined {
+  const problem = nonceProblem(nonce);
+  return problem ? { ok: false, failure: "transport", ran: "no", phase: "login", message: `refused before the sign-in: ${problem}; ${NOT_RUN}` } : undefined;
 }
 
 /** Posts one script; on a protected instance (`readOnly`) its wrapper has no write helpers (B-227). */
@@ -472,7 +500,11 @@ async function postScript(
   limits: PostLimits,
   gate?: PostGate,
 ): Promise<ExecResult> {
-  const nonce = newNonce();
+  // B-020: the caller's nonce, whose tag its journal keeps, else one of its own. An executor of an open session refuses
+  // one that printed text could know before its POST, so no script is posted (runScript and probe refuse it earlier).
+  const problem = nonceProblem(options.nonce);
+  if (problem) throw new Error(`${problem}: no script is posted`);
+  const nonce = options.nonce ?? newNonce();
   const fields: Record<string, string> = {
     script: postedScript(script, nonce, options, readOnly),
     runscript: "Run script",
@@ -782,7 +814,7 @@ export function describeFailure(
 
 export async function runScript(profile: InstanceProfile, script: string, options: RunOptions): Promise<RunResult> {
   const started = Date.now();
-  const outcome = await withExecutor(profile, options, (executor) => executor.exec(script, options));
+  const outcome = refusedNonce(options.nonce) ?? (await withExecutor(profile, options, (executor) => executor.exec(script, options)));
   const body: ExecResult = outcome.ok
     ? outcome.value
     : {
@@ -798,8 +830,11 @@ export async function runScript(profile: InstanceProfile, script: string, option
   return { ...body, instance: profile.name, durationMs: Date.now() - started };
 }
 
-/** The one script `probe` may post (the capability probe, B-613), with its attribution trailer (B-257). */
-export type ProbeScript = { script?: undefined; trailer?: undefined } | { script: string; trailer: string };
+/**
+ * The one script `probe` may post (the capability probe, B-613), with its attribution trailer (B-257) and the nonce
+ * its `started` line keeps the tag of (B-020).
+ */
+export type ProbeScript = { script?: undefined; trailer?: undefined; nonce?: undefined } | { script: string; trailer: string; nonce?: string };
 
 /**
  * Signs in and renders the form; runs nothing. Lists the form's field names. With `script`
@@ -808,10 +843,15 @@ export type ProbeScript = { script?: undefined; trailer?: undefined } | { script
  */
 export async function probe(profile: InstanceProfile, options: SessionOptions & ProbeScript = {}): Promise<ProbeResult & { exec?: ExecResult }> {
   const started = Date.now();
-  const outcome = await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => ({
-    formFields: executor.formFields,
-    exec: options.script === undefined ? undefined : await executor.exec(options.script, { trailer: options.trailer }),
-  }));
+  const outcome =
+    refusedNonce(options.nonce) ??
+    (await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => ({
+      formFields: executor.formFields,
+      exec:
+        options.script === undefined
+          ? undefined
+          : await executor.exec(options.script, { trailer: options.trailer, ...(options.nonce !== undefined ? { nonce: options.nonce } : {}) }),
+    })));
   const body = outcome.ok
     ? {
         ok: true,

@@ -765,6 +765,24 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   parameters other than by handing them to `wrapScript` whole, once, and keeps 10,000 hostile
   parameter sets, filled at every parameter each generator declares, inside `A4S.params`, and a
   committed report counts the rule's refusals over the corpus's read scripts (B-967).
+- The attribution trailer of a `run` and of `probe --capabilities` ends with `n=<tag>`, 16 hex
+  digits of SHA-256 over a fixed prefix and the nonce of the POST's wrapper, and is the posted
+  script's last line, right before the wrapper's closing line; the command makes the nonce before
+  its `started` history line, which keeps the tag as `nonceTag` and never the nonce. A `--raw` run
+  and a `discover`'s scripts keep the trailer without a tag. `findTrailer` (in `src/protocol.ts`)
+  gives a posted text's trailer only for the run's tag, so a reader of execution history matches a
+  run by its tag, never by the trailer's text. In the trailer's reason, ticket and detail an `=`
+  after a non-space is written `:`, so free text never reads as `n=` or a story field. A script
+  that holds a line imitating the trailer (a comment line whose text starts with `ai-4-snow`, a
+  string or template literal's line that starts with `// ai-4-snow`, or any line that starts with
+  a `*`, or a `/` followed by `/` or `*` (with or without spaces between them), and then the name,
+  whatever a lexer makes of it; the name in any case, dash or spacing, after NFKC, with format,
+  default-ignorable and control characters read both as nothing and as a space) is blocked on
+  every profile with `META-TRAILER-FORGED`, also when it does not parse (then through the
+  comments, strings and templates the fallback masker finds, every line as above, and every `//`
+  or `/*` followed by the name), and neither `--force`, `--allow`, `--write` nor a comment lowers
+  it; a `--file`'s content is not judged. The dry run's `wrapped` shows the tag of its fixed
+  nonce, so its `inputHash` stays the run's (B-020).
 
 ## [0.1.0] - 2026-12-12
 

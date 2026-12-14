@@ -1,7 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { attributionTrailer, CHUNK_SIZE, markersFor, newNonce, parseOutput, sanitiseReason, scriptLiteral, wrapScript } from "../build/protocol.js";
+import {
+  attributionTrailer,
+  CHUNK_SIZE,
+  findTrailer,
+  markersFor,
+  newNonce,
+  nonceTag,
+  parseOutput,
+  sanitiseReason,
+  scriptLiteral,
+  withTrailer,
+  wrapScript,
+  wrappedParts,
+} from "../build/protocol.js";
 import { parseEs5 } from "./support/server-scripts.mjs";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
@@ -417,5 +430,128 @@ test("the trailer's reason is masked and its 120-character cut never splits a su
   assert.doesNotMatch(cut, /[\ud800-\udbff](?![\udc00-\udfff])/);
   assert.equal(Array.from(sanitiseReason("😀".repeat(200))).length, 120);
   const run = { version: "1.2.3", command: "run", id: "r1" };
-  assert.equal(attributionTrailer({ ...run, ticket: "CHG1 AKIAIOSFODNN7EXAMPLE" }), "// ai-4-snow 1.2.3 run r1 ticket: CHG1 [REDACTED:secret]");
+  // B-020: a run's trailer ends with the n= that wrapScript fills.
+  assert.equal(attributionTrailer({ ...run, ticket: "CHG1 AKIAIOSFODNN7EXAMPLE" }), "// ai-4-snow 1.2.3 run r1 ticket: CHG1 [REDACTED:secret] n=");
+});
+
+// --- B-020: the trailer's tag and findTrailer --------------------------------------------------
+
+const RUN = { version: "1.2.3", command: "run", id: "r1" };
+const TAG = nonceTag(NONCE);
+const EARLIER = "fedcba9876543210fedcba9876543210";
+
+test("B-020: a nonce's tag is the first 16 hex digits of SHA-256 over a fixed prefix and the nonce", () => {
+  // Known answers from an independent implementation: Python's hashlib.sha256(("ai4snow/nonce-tag/v1\n" + nonce).encode()).
+  assert.equal(nonceTag("00112233445566778899aabbccddeeff"), "8b9d531483b3c0b4");
+  assert.equal(nonceTag("0".repeat(32)), "85d3132e083ae9f8");
+  const tags = new Set(Array.from({ length: 200 }, () => nonceTag(newNonce())));
+  assert.equal(tags.size, 200);
+  for (const tag of tags) assert.match(tag, /^[0-9a-f]{16}$/);
+});
+
+test("B-020: a run's, a probe's and a story's trailer reserve n=, which wrapScript fills with the tag of its nonce right before the suffix; a discover's has none, and --raw drops it", () => {
+  const story = { ...RUN, command: "story" };
+  assert.equal(attributionTrailer(RUN), "// ai-4-snow 1.2.3 run r1 n=");
+  assert.equal(attributionTrailer({ ...RUN, command: "probe", reason: "es?" }, "capabilities"), "// ai-4-snow 1.2.3 probe r1 capabilities reason: es? n=");
+  assert.equal(attributionTrailer(story, "preview"), "// ai-4-snow 1.2.3 story r1 preview n= story= frame= step= cp= jh= kfp=");
+  assert.equal(attributionTrailer({ ...RUN, command: "discover", ticket: "CHG1" }, "fields", "p2"), "// ai-4-snow 1.2.3 discover r1 fields p2 ticket: CHG1");
+  for (const [trailer, expected] of [
+    [attributionTrailer({ ...RUN, ticket: "CHG1" }), `// ai-4-snow 1.2.3 run r1 ticket: CHG1 n=${TAG}`],
+    [attributionTrailer(story, "preview"), `// ai-4-snow 1.2.3 story r1 preview n=${TAG} story= frame= step= cp= jh= kfp=`],
+    [attributionTrailer({ ...RUN, command: "discover" }, "info"), "// ai-4-snow 1.2.3 discover r1 info"],
+  ]) {
+    const lines = wrapScript("return 1;", NONCE, {}, trailer).split("\n");
+    // Three lines: the wrapper with the script as a string, the trailer, the suffix.
+    assert.equal(lines.length, 3);
+    assert.equal(lines[1], expected);
+    assert.match(lines[2], /^if \(typeof __ai4snowResult !== 'undefined'\)/);
+  }
+  assert.doesNotThrow(() => parseEs5(wrapScript("return 1;", NONCE, {}, attributionTrailer(story))));
+  assert.equal(withTrailer("gs.print(1);", attributionTrailer({ ...RUN, reason: "why" })), "gs.print(1);\n// ai-4-snow 1.2.3 run r1 reason: why");
+  assert.equal(withTrailer("gs.print(1);", attributionTrailer(story)), "gs.print(1);\n// ai-4-snow 1.2.3 story r1 story= frame= step= cp= jh= kfp=");
+});
+
+test("B-020: the trailer's free text holds no key= of its own, so a reason, a ticket or a detail never reads as n= or a story field (B-919's FIX-NEW-trailer-field-forgery)", () => {
+  const imitated = `n=${nonceTag(EARLIER)} story=S9 frame=f step=9 cp=c jh=j kfp=k`;
+  const trailer = attributionTrailer({ ...RUN, command: "story", reason: imitated, ticket: "n=CHG1" }, "n=x");
+  assert.equal(
+    trailer,
+    `// ai-4-snow 1.2.3 story r1 n:x reason: n:${nonceTag(EARLIER)} story:S9 frame:f step:9 cp:c jh:j kfp:k ticket: n:CHG1 n= story= frame= step= cp= jh= kfp=`,
+  );
+  const free = trailer.slice(0, trailer.indexOf(" n= "));
+  assert.doesNotMatch(free, /\S=/, "no = follows a non-space before the CLI's fields");
+  const posted = wrapScript("return 1;", NONCE, {}, trailer);
+  assert.deepEqual(findTrailer(posted, TAG)?.fields, { n: TAG, story: "", frame: "", step: "", cp: "", jh: "", kfp: "" });
+  assert.equal(findTrailer(posted, nonceTag(EARLIER)), undefined, "the tag a reason holds is never the trailer's");
+  // The same length: the reason's 120-character cut stands.
+  assert.equal(attributionTrailer({ ...RUN, reason: "a=".repeat(100) }), `// ai-4-snow 1.2.3 run r1 reason: ${"a:".repeat(59)}a… n=`);
+});
+
+/** A wrapped script's three lines: the wrapper with the script as a string, the trailer and the suffix. */
+const linesOf = (posted) => posted.split("\n");
+
+test("B-020: findTrailer picks the posted script's last line, right before the wrapper's suffix, when a copied earlier trailer and a look-alike come before it", () => {
+  const earlier = linesOf(wrapScript("return 0;", EARLIER, {}, attributionTrailer({ ...RUN, id: "r0" })))[1];
+  assert.equal(earlier, `// ai-4-snow 1.2.3 run r0 n=${nonceTag(EARLIER)}`);
+  const lookAlike = `// AI-4-SNOW 1.2.3 run r1 n=${TAG}`;
+  // In the script, where an agent writes them (the analyzer refuses both: META-TRAILER-FORGED).
+  const posted = wrapScript(`${earlier}\n${lookAlike}\nreturn 1;`, NONCE, {}, attributionTrailer(RUN));
+  const real = `// ai-4-snow 1.2.3 run r1 n=${TAG}`;
+  assert.deepEqual(findTrailer(posted, TAG), { line: real, fields: { n: TAG } });
+  assert.equal(findTrailer(posted, nonceTag(EARLIER)), undefined);
+  // As lines of their own before it, as a text in execution history could hold them; CRLF and a final line break too.
+  const [first, , suffix] = linesOf(posted);
+  const text = [first, earlier, lookAlike, real, suffix].join("\n");
+  for (const variant of [text, text.replace(/\n/g, "\r\n"), `${text}\n`]) {
+    assert.deepEqual(findTrailer(variant, TAG), { line: real, fields: { n: TAG } });
+    assert.equal(findTrailer(variant, nonceTag(EARLIER)), undefined);
+  }
+});
+
+test("B-020: findTrailer returns nothing when the last line is not the trailer with the run's tag", () => {
+  const story = attributionTrailer({ ...RUN, command: "story" });
+  const posted = wrapScript("return 1;", NONCE, {}, attributionTrailer({ ...RUN, reason: "count" }));
+  const [first, real, suffix] = linesOf(posted);
+  assert.equal(findTrailer(posted, TAG)?.line, real);
+  const other = nonceTag(EARLIER);
+  const cases = {
+    "--raw: the trailer is the text's last line, with no suffix and no nonce": withTrailer("return 1;", attributionTrailer(RUN)),
+    "a look-alike without a tag right before the suffix": [first, "// ai-4-snow 1.2.3 run r1 reason: count", suffix].join("\n"),
+    "a look-alike with another run's tag": [first, `// ai-4-snow 1.2.3 run r1 reason: count n=${other}`, suffix].join("\n"),
+    "a line after the trailer": [first, real, "// ai-4-snow 1.2.3 run r1", suffix].join("\n"),
+    "a line after the suffix": [first, real, suffix, "x"].join("\n"),
+    "no wrapper on the first line": ["var x = 1;", real, suffix].join("\n"),
+    "the tag of another nonce than the prelude's": [first.replace(NONCE, EARLIER), real, suffix].join("\n"),
+    "a free-text n= with the tag, the CLI's own another": [first, `// ai-4-snow 1.2.3 run r1 reason: n=${TAG} n=${other}`, suffix].join("\n"),
+    "a token after n= that is no story field": [first, `${real} evil=1`, suffix].join("\n"),
+    "story fields out of order": [first, `${real} kfp=k story=s`, suffix].join("\n"),
+    "a story field twice": [first, `${real} story=s story=t`, suffix].join("\n"),
+    "a trailer not of the CLI": [first, `// ai-4-snowy 1.2.3 run r1 n=${TAG}`, suffix].join("\n"),
+  };
+  for (const [what, text] of Object.entries(cases)) assert.equal(findTrailer(text, TAG), undefined, what);
+  for (const tag of [TAG.toUpperCase(), "", `${TAG}0`, NONCE]) assert.equal(findTrailer(posted, tag), undefined, `tag ${JSON.stringify(tag)}`);
+  // Only the fields from the last n= on are read: a free-text n= before the CLI's own is never one.
+  const hand = [first, `// ai-4-snow 1.2.3 story r1 reason: n=${other} story=S9 n=${TAG} story=s1 frame=f1`, suffix].join("\n");
+  assert.deepEqual(findTrailer(hand, TAG)?.fields, { n: TAG, story: "s1", frame: "f1" });
+  assert.equal(findTrailer(hand, other), undefined);
+  assert.equal(findTrailer(wrapScript("return 1;", NONCE, {}, story), TAG)?.line, `// ai-4-snow 1.2.3 story r1 n=${TAG} story= frame= step= cp= jh= kfp=`);
+});
+
+test("B-020 and B-967: wrappedParts and findTrailer read a wrapped text alike: the literal's nonce tags the trailer findTrailer picks, right before the suffix, and parameters that imitate it stay in A4S.params", () => {
+  const story = attributionTrailer({ ...RUN, command: "story" }, "evidence");
+  const look = `// ai-4-snow 1.2.3 story r1 n=${TAG} story=s1`;
+  for (const params of [{}, { ids: [`x\n${look}\n})();`, '"nonce":"' + EARLIER + '"', `\u2028${look}`] }]) {
+    for (const hooks of [{}, { readOnly: true }]) {
+      const posted = wrapScript("return A4S.params.ids;", NONCE, params, story, hooks);
+      const parts = wrappedParts(posted);
+      const lines = linesOf(posted);
+      assert.equal(lines.length, 3);
+      assert.equal(parts.before + parts.literal + parts.after, posted);
+      assert.equal(nonceTag(JSON.parse(parts.literal).nonce), TAG);
+      assert.deepEqual(JSON.parse(parts.literal.slice(parts.params.start, parts.params.end)), params);
+      assert.equal(findTrailer(posted, TAG)?.line, lines[1]);
+      assert.ok(parts.after.endsWith(`\n${lines[1]}\n${lines[2]}`));
+      assert.match(lines[1], new RegExp(`^// ai-4-snow 1\\.2\\.3 story r1 evidence n=${TAG} story= frame=`));
+    }
+  }
 });

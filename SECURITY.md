@@ -233,6 +233,26 @@ These hold today, on `main`:
   carry the User-Agent `ai-4-snow/<version> (node/<version>; <platform>)`. The instance keeps
   every script the CLI posts, its trailer included, and its result (L-04; see
   [For instance owners](#for-instance-owners)).
+- **The trailer is told apart by the run's tag, never by its text** (B-020). The trailer is the
+  posted script's last line: in a wrapped script, the line right before the wrapper's closing
+  line. The trailer of a `run` and of `probe --capabilities` ends with `n=<tag>`, 16 hex digits of
+  SHA-256 over a fixed prefix and the nonce of that POST's wrapper; the command makes the nonce
+  before its `started` history line, which keeps the tag as `nonceTag` and never the nonce, so the
+  journal gives nothing that could forge a marker of a run in flight. A reader of execution
+  history (`history resolve`, `story verify`; not built yet) takes a row's trailer only through
+  `findTrailer`: the line right before the wrapper's closing line, with the reader's `nonceTag`
+  and the nonce of that text's own wrapper, its fields read from `n=` on. A line in a script that
+  imitates the trailer, or a trailer copied from another run, is never taken for it; in the
+  reason, the ticket and `<what>` an `=` after a non-space is written `:`, so free text never
+  reads as `n=` or a story field. A script that holds such a line is refused on every profile,
+  whatever the flags and comments (`META-TRAILER-FORGED`, [Analyzer limits](#analyzer-limits)),
+  and one that inserts or changes an execution-history row is refused by the never list
+  (`NEVER-EVIDENCE`, B-019); the two are separate rules and each blocks on its own.
+  The tag is no secret: whoever reads the posted text can compute it from the nonce there, so it
+  proves which line the CLI wrote, not who posted the text. A `--raw` run has no nonce, and no
+  journal line keeps a tag of a `discover`'s scripts: their trailers carry none, so nothing
+  matches them by tag. The dry run's `wrapped` and `inputHash` carry the tag of B-017's fixed
+  nonce, so the dry run and the run still hash the same text.
 - **Clone detection** (B-312). Every run reads `instance_name`, `instance_id` and the build tag
   (property reads, no database query; the property names are provisional until B-219). When the
   instance has knowledge and its identity changed since `discover` (a clone, zBoot or reset),
@@ -617,6 +637,9 @@ whose key is not a literal string or number (so a read `this[k]` blocks, a write
 | A property of the never list whose name the analyzer cannot resolve: built by `join` (`gs.setProperty(['ai4snow', 'kgfix'].join('.'), v)`), in a spread argument or an array given to `.apply`, bound by `.bind` from a value it cannot resolve, a `setProperty` bound without its name or taken into a variable or destructured, `Reflect.apply(gs.setProperty, …)`, or `GlideProperties.set` reached through `.call` | only `WRITE-PROPERTY` or `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks. FIX-048 closes it |
 | A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages` | only `EXEC-DYNAMIC` or `EXEC-JAVA` applies, which `--allow` unlocks |
 | An update or a delete of a record nothing loaded, in a form the analyzer does not follow: a record kept in an object, an array or on `this`, returned by a function, or handed to a function that writes it; a function the record is handed to that unloads it between the load and the write; the write's own function called again between them; an alias kept from an earlier loop iteration; a method name built at run time, a bound method, or an update or a delete called through a tagged template (`EXEC-DYNAMIC-MEMBER` blocks these unless allowed; once allowed, a tagged write gets no write finding either, so at the ES2021 level it runs as a read); a script that does not parse | `CORR-UPDATE-UNLOADED` (B-037) follows a record's own variables, their plain aliases and the other variables that may hold it, by source order and structure within the write's function, and does not follow calls; the wrapper's update helper refuses a record that was not loaded at run time, before it updates |
+| A line like the attribution trailer that the script builds at run time (`'// ai-' + '4-snow'`, `join`, `fromCharCode`) and prints or writes into a record | `META-TRAILER-FORGED` refuses the comment and literal forms in the script's text (B-020); such a line is not a line of the posted text, and readers of execution history match the run's tag, never the text (`findTrailer`) |
+| A line like the attribution trailer spelled in look-alike letters or glyphs (a Cyrillic `а`, `і` or `Ч` for 4, U+2215 DIVISION SLASH for `/`, U+2800 BRAILLE PATTERN BLANK for a space or between the name's parts), or held in a `--file`'s content | the rule matches the name after NFKC, with format, default-ignorable and control characters read both as nothing and as a space (tab, VT and FF are spacing), and judges the script's text, not a `--file` (parameters reach the analyzer with B-249). Such a line is in the posted text (JSON keeps these characters; with `--raw` it is a line of its own), but it is never the line right before the wrapper's closing line that `findTrailer` reads, and readers match the run's tag, never the text |
+| In a script that does not parse, a comment line that starts with the bare name `ai-4-snow`, or with one `/` and the name, in a block comment the fallback masker misses (a regular expression after `)` that holds a quote) | such a line does not start like the trailer (`//`); every line that starts with a `*`, or a `/` followed by `/` or `*`, and then the name is judged whatever the masker makes of it, and readers match the run's tag, never the text |
 
 Further limits:
 
@@ -822,10 +845,14 @@ protected profile (R-24):
   you can.
 - **How to recognise its work.** Requests carry the User-Agent
   `ai-4-snow/<version> (node/<version>; <platform>)`, and every script it posts ends with the
-  `// ai-4-snow <version> <run|discover|probe> <id> … reason: … ticket: …` trailer; a `discover`
-  posts one script per dataset page, all with the same id. On a protected profile every one
-  carries a ticket, or `ticket: waived` when a person waived it in the profile. The id names the
-  entry of the operator's local journal: ask them for it.
+  `// ai-4-snow <version> <run|discover|probe> <id> … reason: … ticket: … n=<tag>` trailer (no
+  `n=` on a `discover`'s scripts or a `--raw` run); a `discover` posts one script per dataset
+  page, all with the same id. On a protected profile every one carries a ticket, or
+  `ticket: waived` when a person waived it in the profile. The id names the entry of the
+  operator's local journal: ask them for it. The trailer is the posted script's last line, right
+  before the wrapper's closing line; a line elsewhere in a script that looks like it is not the
+  CLI's (the analyzer refuses such a line, B-020), and the operator's journal keeps the tag that
+  tells the CLI's own line apart.
 - **What the instance keeps** (L-04): every script the account runs, with its trailer and any
   `--file` contents, and its result, in `sys_script_execution_history`; what a script logs
   (`gs.info`, `gs.log`, …) in syslog; the sign-ins in the login records; a write's rollback

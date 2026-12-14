@@ -4,12 +4,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRuntime } from "../../eval/fake-glide/index.mjs";
 import { SLOT_NAMES, SLOTS, preludeParts } from "../../build/prelude/index.js";
 import "../../build/prelude/types.js";
 import { newNonce, parseOutput, wrapScript } from "../../build/protocol.js";
 
-const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "src", "prelude");
+const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "prelude");
 const runtime = createRuntime();
 const run = (body, hooks) => {
   const nonce = newNonce();

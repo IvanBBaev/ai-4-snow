@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { EXIT, OUTCOME_TABLE, PRECONDITION_KINDS } from "../../build/errors.js";
 import { readHistory } from "../../build/history.js";
 import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
@@ -13,7 +14,7 @@ import { fakeFetch, scriptError, scriptOutput, scriptResult, scriptsBackground }
 import { violations } from "../support/outcome-invariants.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
 const WRITE =
   "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn 1;";

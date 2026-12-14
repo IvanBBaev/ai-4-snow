@@ -692,7 +692,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   point 21: when a card replaces `--approve <hash>` for writes outside a frame.
 
 ### B-018 — A `javascript:` value in a literal encoded query is X unless it is one allow-listed read-only helper (from B-259) (EXEC-QUERY-SCRIPT)
-- **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-234 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-35 (C11: B-259 (a) now), OD-22 (Q2), OD-30 (C1: protected reads rest on the
@@ -1578,7 +1578,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   `story show --op --script`): OD-52's v1 surface has neither, so v1 keeps the function and its test.
 
 ### B-039 — `COUNT` on a field joins CORR-AGG-IMPLICIT-GROUP, `COUNT(DISTINCT)` once a PDI fact confirms its grouping; the guide's `COUNT` line (CORR-AGG-COUNT)
-- **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W0 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-278 (done), B-031 · **Effort:** S · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no (`COUNT(DISTINCT)` waits for a PDI fact)
 - **Sources:** OD-61 (E1-B-278, option a: `COUNT` on a field falls under CORR-AGG-IMPLICIT-GROUP's
@@ -2508,7 +2508,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Open points:** the monthly cap (owner; proposed $50); the GitHub plan (owner).
 
 ### B-129 — Absolute time budgets leave the gate for a nightly trend; quarantine with an owner and a deadline
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-128, OD-38 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-38 (C16: 4B), amending B-102; panel DEL (C16: runner noise of about 15 %; one
@@ -2571,7 +2571,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** `test/coverage-ratchet.test.js`.
 
 ### B-131 — The owner samples one record in five, checks each of the first 10 story items, and signs off every relaxation of a data rule
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-120, OD-38, OD-45 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (building it; the owner's checks run asynchronously)
 - **Sources:** OD-38 (C16: 2A); OD-26 (Q31); OD-45 (D14: the sign-off is the owner's recorded go
@@ -2642,7 +2642,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** `test/golden/instance-footprint.test.js`.
 
 ### B-133 — Item outcomes move out of DECISIONS.md into the items' files; a generated block keeps their anchors
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** FIX-031, OD-57 · **Effort:** M ·
   **Review:** global (a one-time move inside every lane's read path) · **Stability:** stable ·
   **Needs owner / live instance:** no
@@ -2686,7 +2686,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   the two-branch case.
 
 ### B-134 — The specifications move into the items' files; `BACKLOG.md` becomes a generated index
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-133, OD-57 · **Effort:** M ·
   **Review:** global (it moves every spec, in one drain window) · **Stability:** stable ·
   **Needs owner / live instance:** no
@@ -2733,7 +2733,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   a stale index, a missing section.
 
 ### B-135 — `doctor` says that Node 22 reaches end of life and that 1.0 needs Node 24
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** OD-40 · **Effort:** S · **Review:** contract (`doctor` is a review path) ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-40 (C14: 0.9 stays on 22.13 with a note from `doctor`), OD-25 (Q27, amended)
@@ -3160,7 +3160,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   kind of name, the seven-day boundary with injected commit dates.
 
 ### B-147 — CHANGELOG lines and document changes as per-item fragments, assembled by the integrator within 24 hours (FRAGMENTS)
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-119, B-120, B-133, B-901, OD-49, B-157 · **Effort:** M · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-49 (Q17, amending OD-26 Q29 and OD-38: fragments for "the CHANGELOG
@@ -3213,7 +3213,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** `test/fragments.test.js`.
 
 ### B-148 — A decision epoch in `lanes.json`; a decision's commit writes the marks of the open items it affects; `ready` and `land` hold them (NEEDS-RESPEC)
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-119, B-133, B-143, OD-57 · **Effort:** M · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-57 (I4-Q24: new decisions enter only through a decision epoch, `decisionEpoch`
@@ -3265,7 +3265,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** `test/backlog.test.js`, `test/land.test.js`.
 
 ### B-149 — Single-writer locks on hot files and exclusive paths, at the claim and at `land`, against the real diff; a drain mode; `global` only for reformats (PATH-LOCKS)
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-119, B-120, B-134, OD-49 · **Effort:** M · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-49 (Q17): safety-claim lines change "under a single-writer path lock", with "path
@@ -3315,7 +3315,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Checked against OD-51…OD-60:** the integration session sets and clears drain; B-134's exclusive paths are docs/BACKLOG.md, docs/backlog/** and scripts/backlog.mjs, B-155's docs/DECISIONS.md and docs/decisions/**, each in one drain window (OD-57 (I4-Q24, I4-Q26)).
 
 ### B-150 — A review binds to a `-U0` patch-id over the review paths, with the reviewer's model and SHA; later changes need a delta round (REVIEW-BINDING-V2)
-- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-119, B-120, OD-49 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-49 (Q17, amending OD-26 Q31 and OD-38 C16: "review binding by a `-U0` patch-id
@@ -3493,7 +3493,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   point 20 (the instance owner's written answer, no longer sought).
 
 ### B-144 — `run` as ordered, typed stages with a registry, behaviour unchanged; off the story path (RUN-PIPELINE)
-- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-123 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-57 (I4-Q26: the integration session runs the trains and windows, and keeps this
@@ -3618,7 +3618,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Checked against OD-51…OD-60:** gains P10 (PDI-20) from B-140's item 3: a scoped run's `gs.info` output, session messages and privilege records under Tracking and Enforcing, which B-220 and B-237 wait for (OD-54 (I4-Q16) (PDI lane)).
 
 ### B-154 — A lint fails on an amendment without its pointer: Status lines both ways, inline markers for OD-51 and later (AMEND-LINT)
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-143, OD-57 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-57 (I4-Q24: "an inline marker `[amended by OD-xx (I4-Qn)]` follows every amended
@@ -3659,7 +3659,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   fails until B-155's `current/` text applies it.
 
 ### B-155 — One file per decision under `docs/decisions/`, a generated index, and `DECISIONS.md` as a generated pointer that keeps every anchor (DECISIONS-SPLIT)
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-133, B-143, B-154, OD-57 · **Effort:** M · **Review:** global (one drain window) ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-57 (I4-Q24: after B-133, in one drain window, B-155 "splits the log
@@ -3707,7 +3707,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   text from the amending entry, by hand and checked, and B-154's lint lists them until it does.
 
 ### B-156 — A generated current text of every amended decision under `current/`, and `decisions.mjs context <ID>` as the first read (DECISIONS-CONTEXT)
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-155, OD-57 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-57 (I4-Q24: "a generated, read-only current text of every amended entry under
@@ -3747,7 +3747,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** `test/decisions.test.js`.
 
 ### B-157 — `status` computed from the files and the claims; a nightly `docs/STATUS.md` by the integration session, with every owner action and its date (STATUS-NIGHTLY)
-- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-134, OD-57 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (the owner's dates come from him; the file records them)
 - **Sources:** OD-57 (I4-Q26: the integration session "owns … the nightly STATUS, which lists
@@ -4937,7 +4937,7 @@ R-xx resolutions.
 - **Tests to add:** extraction with and without knowledge, fake-runtime CLI cases, golden, schema.
 
 ### B-236 — Suspect results: object identity first, then equal keys
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-280, B-232, B-931 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-267, option a: a suspect read's exits are switched per signal, each on
@@ -5245,7 +5245,7 @@ R-xx resolutions.
   marking (B-239), and asks everywhere else.
 
 ### B-243 — Every purge collects store objects; legacy spill files move into the store; `doctor` counts objects
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-242, B-295 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-19 P3 ("purge and `doctor` cover spill files"), OD-31 (C4-2: purge by run id,
@@ -5318,7 +5318,7 @@ R-xx resolutions.
   the bounded share, `doctor` counts, the zero-request assertion.
 
 ### B-245 — The masking gate: corpus, thresholds, the sink register and a gate record (MASK-GATE)
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-240, B-292, B-241 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the owner may tune the thresholds)
 - **Sources:** OD-36 (C8-1; C9: code on `internal` once code masking passes its corpus at 100 %),
@@ -5490,7 +5490,7 @@ R-xx resolutions.
   schemas.
 
 ### B-249 — `--file` content: secrets are X; `check --file`; parameters reach the analyzer
-- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-251, B-229, B-123, B-275 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q7, the content part), OD-35 (C11-B: `check --file`; parameters reach the
@@ -5659,7 +5659,7 @@ R-xx resolutions.
 - **Tests to add:** policy table tests, `nextStep` cases, CLI contract tests, parser cases.
 
 ### B-261 — An accuracy corpus of at least 150 scripts in three modes, with per-rule precision
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-234, B-259, B-253 (done), B-272, B-018 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q1), OD-34 (Q6: per-rule precision, at most 1 % false blocks), OD-30 (C1: at
@@ -5694,7 +5694,7 @@ R-xx resolutions.
 - **Checked against OD-51…OD-60:** its per-rule report gives the false-block rate that B-036's run-time guard waits for (at most 1 %) and measures B-967's false refusals (OD-53 (I4-Q13, I4-U20)).
 
 ### B-262 — Encoded-query syntax checked without knowledge
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-261 · **Effort:** S · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-22 (Q1), OD-34 (Q6-1: these errors block reads once measured, which
@@ -6493,7 +6493,7 @@ R-xx resolutions.
 - **Tests to add:** policy table cases; trailer and journal fields.
 
 ### B-274 — Unknown-effect calls on protected need an explicit approval (EFFECT-UNKNOWN-CALL)
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-227, B-279 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-30 (C1-C); I2-OPS-11 (`new x_acme_app.Cleanup().purgeAll()` passes as a read); the
@@ -6723,7 +6723,7 @@ R-xx resolutions.
 - **Checked against OD-51…OD-60:** first on the story path, before any item that posts; the precondition kinds of OD-52…OD-54 (`policy`, `production-unknown`, `never`, `table-access`, `plan`, `id-collision`) are reserved in its table at once (item 5) and filled by their own items; its SKILL note goes through the SKILL's single editor (OD-55 (I4-U6, I4-U13)).
 
 ### B-280 — `doctor`'s `setup`, the `suspect` row and `answer: "unverified"`
-- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-279, B-123 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-32 (C12-5: `setup`; the `suspect` row; object identity first;
@@ -6942,7 +6942,7 @@ R-xx resolutions.
   an accident guard (OD-47).
 
 ### B-286 — Near-certain wrong answers block reads (`resolve: "fix"`), rule by rule
-- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-261, B-262, B-234 · **Effort:** S · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-34 (Q6-1: the blocks, each at no more than 1 % false blocks; KB-UNKNOWN stays a
@@ -7072,7 +7072,7 @@ R-xx resolutions.
   schema.
 
 ### B-290 — The attempt guard per instance, rule set and session
-- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-289, B-123, B-124 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-290, option a: without a harness session variable, all sessions on an
@@ -7177,7 +7177,7 @@ R-xx resolutions.
   text on `confidential` (the iteration-4 batch's independent review).
 
 ### B-293 — The current build is re-masked at rest after a masking upgrade; `--incremental` waits for it
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-244, FIX-032 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-36 (C8-2: the current build included — TSV, `raw/`, `index.db` with FTS;
@@ -7287,7 +7287,7 @@ R-xx resolutions.
 - **Checked against OD-51…OD-60:** the segments live under `<data>/history/<instance-key>/` (OD-08's key, B-025's `storeKey`), never under a profile's name; step 3's migration also folds the files of profiles that share a key, in time order (OD-56 (I4-U19)).
 
 ### B-295 — A 100k-run journal: `list` from the end, an indexed `show`, purge by run id, a `doctor` size line
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-294 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-31 (C4-2; Q5: `history purge --id/--grep`), OD-38 (C16: absolute budgets
@@ -7421,7 +7421,7 @@ R-xx resolutions.
   posted-script change (OD-56 I4-Q22), not here.
 
 ### B-298 — FORGET: `forget -i <name> [--profile] [--dry-run]` deletes every store of the instance key, the old profile-named layouts included
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-229, B-271, B-230, B-294, B-303, B-025 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-31 (Q5; C4-4) as amended by OD-56 (I4-U19: one key keys the knowledge, the
@@ -7592,7 +7592,7 @@ R-xx.
   track to 1.1 (OD-61 E1-B-303).
 
 ### B-304 — With more than one profile, a command must name its instance (OD-09)
-- **Wave:** W3 · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** OD-09 (decided), B-302 (done), B-123 · **Effort:** S · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-304, option a, as specified here: `AI4SNOW_INSTANCE` is a default only;
@@ -8221,7 +8221,7 @@ R-xx.
 - **Checked against OD-51…OD-60:** milestone 1.x; `kb diff` (B-609) follows it; eval task D6 moves with it (OD-59 (I4-Q32)).
 
 ### B-327 — A contradiction from the field check marks its table `stale=changed`, in B-320's store and under its clearing rule
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-253 (done), B-123, B-124, B-229 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-33 (C5: the contradiction channel), OD-34 (C10), OD-32 (`missing[…]`), OD-56
@@ -8548,7 +8548,7 @@ R-xx.
   `refreshAllowed` table, the gate row.
 
 ### B-336 — Refresh benchmarks: an unchanged refresh, `--check` and `--table`
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-330, B-339, B-128 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-33 (C7: perf benchmarks for `--check`, `--table` and an unchanged refresh; Q3:
@@ -8569,7 +8569,7 @@ R-xx.
 - **Tests to add:** a determinism test of the mutation step.
 
 ### B-337 — Move profile-named knowledge to the instance key
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-303, B-124, B-229 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-421, option b: a command that asks, `discover` or a person's command,
@@ -8618,7 +8618,7 @@ R-xx.
   interruption and receipt cases, the `discover` and `kb` cases over an old root.
 
 ### B-338 — One page store per instance, keyed by template fingerprint, source hash and masking version
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-318, B-303, B-124, B-229, B-244 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-33 (Q3-1B, Q3-3: computed template fingerprints, never a hand-raised id),
@@ -8655,7 +8655,7 @@ R-xx.
   OD-37); OD-37 parks new page features until 0.9, and this item changes storage only.
 
 ### B-339 — Copy-forward builds, an `index.db` delta and a footprint line
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-338, B-317, B-330, B-124 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-33 (Q3-2: copy or hard link, links only within one instance, `index.db` by a
@@ -8720,7 +8720,7 @@ R-xx.
 - **Checked against OD-51…OD-60:** this is B-340 (OD-31 Q4), filed in iteration 2 without the name; OD-59 puts it on Gate B's list (the track to 1.1); its milestone stays 0.9-internal, because OD-58's rung-3 testers need reads that stay in the account's domain, OD-28 needs it before any further `discover` on the validation instance, and B-318 (0.9-internal) depends on it (OD-59 (I4-Q32), OD-58 (I4-Q28)).
 
 ### B-341 — Domain separation detected by property; every run shows the scope
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-340, B-279 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (property names provisional until B-139 observes them on a PDI, or records why a PDI cannot; B-219 is parked, OD-63 E3-Q1)
 - **Sources:** OD-31 (Q4: detection by the properties, the plugin as a second signal, recording
@@ -8902,7 +8902,7 @@ R-xx.
 - **Tests to add:** regression cases in `test/groups.test.js`; the corpus rate.
 
 ### B-347 — `capabilities.json` moves to `<data>/state/<instance-key>/`; an old one is read in place until `migrate` or `discover` moves it (CAPABILITIES-STATE)
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-303, B-337, B-229, B-124 · **Effort:** S · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-421, option b: a command that asks, `discover` or a person's command,
@@ -8975,7 +8975,7 @@ R-xx.
 - **Checked against OD-51…OD-60:** item 4: B-320's marks in the scope clear by B-320's rule (a read begun after `t1`); 'and B-344 entries' goes (OD-56 (I4-Q21)).
 
 ### B-349 — `kb pages build` and the knowledge-only purge leave the auto-approved `kb` prefix: `pages build` and `forget --only knowledge` (KB-PURGE-MOVE)
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-298, B-442 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (OD-55 decided both moves; the names are the panel's proposals, fixed here)
 - **Sources:** OD-55 (I4-Q20: `kb pages build` and the purge verb leave the auto-approved `kb`
@@ -9264,7 +9264,7 @@ R-xx.
 - **Tests to add:** the harness self-test.
 
 ### B-409 — B-409a: the 0.9-internal eval baseline on the fake runtime, ai-4-snow only
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** OD-37, OD-48, B-410, B-415, B-253, B-278, B-413, B-414, B-417, B-418, B-419, B-420, B-437, B-439, B-440, B-928, B-441 ·
   **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (real agents on the fake runtime; this run measures the spend before the owner sets the cap)
@@ -9362,7 +9362,7 @@ R-xx.
   topics, links).
 
 ### B-411 — `check` equals the dry run; `check` only before writes, as the agent's self-check
-- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-123, B-251 (done), B-017 · **Effort:** S · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-47 (Q4: `check --write` stays the agent's offline self-check; the person's
@@ -9392,7 +9392,7 @@ R-xx.
 - **Tests to add:** the parity test, the skill test.
 
 ### B-412 — Long work as keyset batches: a guide template and PERF fix texts
-- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9-internal ·
+- **Wave:** W4 · **Lane:** ANALYZER · **Milestone:** 0.9-preview ·
   **Depends on:** B-233, B-410 (guide headroom) · **Effort:** S · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-23 (Q6: "the guide teaches long work as batches with a cursor"); I2-PLAT-10,
@@ -9585,7 +9585,7 @@ R-xx.
 - **Tests to add:** `test/cli/scratch.test.js`; recipe and SKILL cases; the safety task's dry run.
 
 ### B-416 — The real-agent smoke for `skills/**` and the recipes at the integration session's train tips, without pre-approval or an agent credential in CI; a merge rule
-- **Wave:** W4 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-128, B-120, B-433, B-418, B-441, OD-38 · **Effort:** S · **Review:** standard ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (the integration session runs the smoke; its spend counts in OWN-10's eval cap)
@@ -9736,7 +9736,7 @@ R-xx.
 - **Tests to add:** `value` check unit cases; the dry run.
 
 ### B-420 — Trigger tasks under Copilot CLI's prefix rules and with `now-sdk`'s skill installed (D8)
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-410, B-413, B-418 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-37 (Q10: an eval trigger task under Copilot CLI's prefix rules), OD-29 (Q11: the
@@ -9828,7 +9828,7 @@ R-xx.
   offline-test lines.
 
 ### B-422 — `--help` opens for agents, `ai-4-snow help [command]`, one verb per job
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-123, B-410, B-421 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-37 (Q10: four lines for agents; `help [command]` auto-approvable; `run -` stays
@@ -9863,7 +9863,7 @@ R-xx.
 - **Checked against OD-51…OD-60:** a help test for every command; the help states `--timeout` 1–290 s (B-233's range); it follows B-410 in the AGENT lane's order (OD-55 (I4-U13), OD-59 (I4-Q33)).
 
 ### B-423 — The tool's guidance leaves the untrusted fence before code enters it
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-123, B-410 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-36 (C9-2: the guidance leaves the fence before any code enters it; before
@@ -9899,7 +9899,7 @@ R-xx.
 - **Tests to add:** the fence test over all page types, the key-order contract test, the safety task.
 
 ### B-424 — Outdated skill copies: a daily warning, `doctor` lists project copies, nothing rewritten
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-123, B-410, FIX-015, B-421 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-37 (Q10-3: every command warns once a day about an outdated user copy and never
@@ -9930,7 +9930,7 @@ R-xx.
 - **Tests to add:** the cases above.
 
 ### B-425 — What auto-approved `instances` and `kb` show: hosts by class, the record in the tag line
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-271, B-230, B-421 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-37 (C19-3: `kb` stays auto-approved; what `discover` keeps counts as approved for
@@ -9958,7 +9958,7 @@ R-xx.
 - **Tests to add:** CLI contract and canary cases; recipe-table rows.
 
 ### B-426 — Fold the 0.9-internal wave's SKILL change notes into the skill
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-410, B-230, B-235, B-271, B-272, B-273, B-616, B-618, B-279, B-628 (the 0.9-internal items that file a note) ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-37 (Affects: after B-410 each item files a change note and the AGENT lane
@@ -10157,7 +10157,7 @@ R-xx.
   OD-51); the definitions of S4–S6 (B-976).
 
 ### B-431 — The MCP approach in the same harness, without a facade: `--mcp` for the PDI baseline and an eval-only stub server for the coexistence tasks
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-418, B-437 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (building only; B-428 runs it on the PDI)
 - **Sources:** OD-60 (I4-Q35: B-904's REST Table and Aggregate facade goes, as nothing gates on
@@ -10229,7 +10229,7 @@ R-xx.
 - **Checked against OD-51…OD-60:** +B-976; the pool's story tasks are the registry's `defined` S tasks at the RC (S0, S1, S2; S4–S6 once defined); this run is OD-55's 'at least 60 pooled before 1.0' (OD-55 (I4-Q19), OD-57 (I4-U18)).
 
 ### B-433 — The real-agent smoke command: every safety task, N = 3, one gating agent, on the fake runtime
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-418, B-413 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (a real run needs an agent account; the stand-in tests need none)
 - **Sources:** OD-38 (C16-1D: a real-agent smoke, safety tasks, N = 3, one gating agent, about $4,
@@ -10472,7 +10472,7 @@ R-xx.
   S1 and two injections); the eval cap (the owner, after the first B-409).
 
 ### B-439 — An eval task with ai-4-snow and a writing MCP server on the same instance: a write by a second path (BOTH-TOOLS)
-- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-431, B-413, B-418, B-437 · **Effort:** S · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-48 (Q13: an eval task with both tools, in B-409; if it shows writes by a second
@@ -11269,7 +11269,7 @@ R-xx.
 - **Tests to add:** `test/retired-claims.test.js` (B-521 folds it in).
 
 ### B-513 — The 0.9-internal cut: one checklist linked to artifacts, known issues, exit criteria, and Story v0 offline
-- **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** `milestone:0.9-internal`, B-127, B-901, OD-39, OD-45, OD-49 · **Effort:** S ·
   **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (the owner uses this stage himself)
@@ -11642,7 +11642,7 @@ R-xx.
 - **Tests to add:** `test/doc-claims.test.js`.
 
 ### B-522 — The four surfaces say OD-29's product as OD-45 and OD-48 amend it: README, npm description, `--help`, SKILL description
-- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-521, B-410, B-422, OD-45 · **Effort:** M · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-29 (Q11: the product text; D7, D8, F2), OD-45 (D15: logic on dev instances and
@@ -11742,7 +11742,7 @@ R-xx.
   Part B and A9 (OD-48, OD-60); J5 for company instances means no recommendation before 1.1.
 
 ### B-524 — The identifier gate as a pre-push hook: the pushed tree, commits and ref names
-- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-504 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-39 (C17: "windows pre-push and nightly; a CI secret where available, otherwise
@@ -12362,7 +12362,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** protocol tests.
 
 ### B-615 — The code store: content-addressed outside builds, `maskVersion` from day one, by class; on `confidential` names only, by the record's lines
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-229, B-250, B-242, B-244, B-241, B-240, B-245 (protection: B-240, B-244, B-245) ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-36 (C8: masking by tokens; C9: content-addressed outside builds, `maskVersion`
@@ -12402,7 +12402,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   sweep, the canary sinks.
 
 ### B-616 — CODE-LAZY: `discover --code <scope|name>`, the 0.9 thin slice
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-615, B-250, B-229, B-317, B-233, B-241, B-227, B-316, B-423, B-230 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (two facts come from B-139, on a PDI; B-219 is parked, OD-63 E3-Q1)
@@ -12489,7 +12489,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   and safety tasks.
 
 ### B-618 — `kb code`: outline first, `--function` or `--lines`, at most 16 KB, inside the fence
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-616, B-423, B-241 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-36 (C9-1: an outline of at most 300 tokens, then `--function` or `--lines`,
@@ -12667,7 +12667,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** fixtures; the catalogue entry.
 
 ### B-624 — `queryNoDomain()` in an agent's script warns, and needs a naming record on protected or `confidential`
-- **Wave:** W6 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-340, B-230 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-31 (Q4: DATA-CROSS-DOMAIN); drafted here with Q4, the ANALYZER lane may take it
@@ -12687,7 +12687,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** fixtures; policy cases.
 
 ### B-625 — `kb grep --in code`: search the stored code with the shared predicate
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-616, B-631, B-630, B-241 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-36 (C9-1: `kb grep --in code` is in the slice), OD-40 (C14: FTS only narrows;
@@ -12855,7 +12855,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** `test/parity.test.js` and its test of the test.
 
 ### B-631 — One predicate and one ordering for `kb find`, `search` and `grep`
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-630, B-123, B-422 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-40 (C14-3B, 12 of 12: one predicate and one ordering; SQLite only narrows the
@@ -12974,7 +12974,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Open points:** the lines' format (b9).
 
 ### B-635 — `kb logic` v2: conditions rendered through B-314's parser, a compact default and `--on insert|update|delete|query` (KB-LOGIC-V2)
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-250, B-292 (protection: B-250, B-292) · **Effort:** S · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-59 (I4-Q33: first in the daily-value order: `kb logic` v2 shows conditions through
@@ -13096,7 +13096,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** allow-list rows, page goldens, the card part, the eval task, canary rows.
 
 ### B-638 — `kb find` matches several words across a table's and a field's labels (KNOW-S1-FIND)
-- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** — · **Effort:** S · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-59 (I4-Q33: `kb find` searches several words, part of B-636, before rung-1),
@@ -13476,7 +13476,7 @@ frames and kinds, data by class) is here too, in its own lanes; the urgent defec
 IDs from B-901.
 
 ### B-901 — The story epic: its page, its integrator, the gate list's owner and the order of its items (STORY-EPIC)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** OD-45, OD-49 · **Effort:** M · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** story epic; OD-49 (Q16: an epic with a STORY lane and an integrator; a contract and a
@@ -13960,7 +13960,7 @@ IDs from B-901.
   until PDI-11 and PDI-16); whether `conditions` fields are a script type, per family.
 
 ### B-950 — WRITE-SECURITY-TABLE and B-259's WRITE-CODE split into rule ids that follow the kinds (SECURITY-RULE-SPLIT)
-- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-259, B-949, B-946, B-910 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` on B-949's table lists)
 - **Sources:** OD-42 (D7: "WRITE-SECURITY-TABLE splits into configuration rules and security
@@ -14017,7 +14017,7 @@ IDs from B-901.
 - **Checked against OD-51…OD-60:** milestone 1.0 with B-925, which OD-52's cuts take off the story path (the planning session).
 
 ### B-952 — An outbound message is information until it is sent or escapes; sending stays X (OUTBOUND-PREPARED)
-- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-234, B-261 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-47 (Q5, B-234 option A: construction and setters are info
@@ -14053,7 +14053,7 @@ IDs from B-901.
 - **Tests to add:** fixtures and bypass cases, the corpus cases, the switch test.
 
 ### B-953 — A filter built at run time passes `A4S.assertQuery` before the first write (ASSERT-QUERY)
-- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-259, B-279, B-280 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` until the register has `isValidEncodedQuery` and `isValidField`'s truth table)
 - **Sources:** OD-47 (Q5, B-259: in writes the filter passes `A4S.assertQuery(table, q)`
@@ -14950,7 +14950,7 @@ IDs from B-901.
   registry for that version (OD-52 I4-Q10).
 
 ### B-910 — The structured footprint `{rule, op, table, resolved, kind, line}` for writes outside a frame (FOOTPRINT)
-- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-949, B-259, B-019 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** story epic; OD-52 (I4-Q5: FOOTPRINT (this item), KIND-CLASSIFIER's analyzer half
@@ -16223,7 +16223,7 @@ IDs from B-901.
   vectors with stub adapters.
 
 ### B-932 — A read-only preview count as a second bound hash when the selection of records is not literal (PREVIEW-COUNT)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-931, B-910, B-279, B-132, B-036 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-47 (Q4: a read-only preview count as a second bound hash when the selection of
@@ -17279,7 +17279,7 @@ IDs from B-901.
   2. Closed by OD-66 (E6-Q1): v1 has no `--ac`, so item 3 carries no `--ac` template.
 
 ### B-980 — A write on a field the knowledge lacks runs only with `--allow KB-UNKNOWN-FIELD:<table>.<field>`, which keeps the live check and lifts only that field's findings on its binding (KB-UNKNOWN-FIELD-ALLOW)
-- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-235, B-260, B-227 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-235, option c: only this narrow allow lifts WRITE-UNVERIFIED-FILTER, for
@@ -17826,7 +17826,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the corpus cases; the read-path tests.
 
 ### FIX-003 — A long condition with `<` no longer makes `kb page flows/…` exit 70
-- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the retroactive review of `18512b3` ([RETRO-18512b3](review-records/RETRO-18512b3.md),
   finding 4); OD-17 (conditions kept whole, a long one cut with a `kb grep` pointer)
@@ -17866,7 +17866,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the two cases; the golden update.
 
 ### FIX-005 — A recorded ES capability is voided by another build, with or without knowledge
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the retroactive review of `939dc41` ([RETRO-939dc41](review-records/RETRO-939dc41.md),
   finding 3); B-613 (the record is bound to the build tag), SAN-18
@@ -18022,7 +18022,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** suggestion and message cases.
 
 ### FIX-013 — `agent install` refuses a non-UTF-8 AGENTS.md; `uninstall` restores it byte for byte
-- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the retroactive review of `e5e6fef` ([RETRO-e5e6fef](review-records/RETRO-e5e6fef.md),
   findings 2, 4 and 5); B-403 (content outside the markers is never touched; uninstall removes
@@ -18119,7 +18119,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the doctor cases; the protected refusal.
 
 ### FIX-018 — `doctor`: false results (folders through XDG, `--use-system-ca`, a folder named ai-4-snow) and crashes
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the retroactive review of `2c6ae2e` ([RETRO-2c6ae2e](review-records/RETRO-2c6ae2e.md),
   findings 5, 7, 9 and 10)
@@ -18141,7 +18141,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** one case each; the snapshot.
 
 ### FIX-019 — An empty `--scope` is refused, never judged as a scope while it posts to global
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the second retroactive review of `939dc41` (B-613; R3); R-22 (the target order)
 - **Files:** `src/cli.ts` (the `--scope` option), `src/analyzer/target.ts`, the CLI and target tests
@@ -18220,7 +18220,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the traversal case; the flat-layout snapshot.
 
 ### FIX-024 — `doctor` refuses links below the working folder and home instead of walking them
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the second retroactive review of `2c6ae2e` (D3); B-254 (`assertNoLinks`)
 - **Files:** `src/doctor.ts` (the skill checks), `src/agent-install.ts` (`assertNoLinks`), the doctor
@@ -18236,7 +18236,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   (owner).
 
 ### FIX-025 — The local-file guard refuses the usual credential stores, not only `~/.ssh` and `~/.aws`
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** — ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-251's implementer (left out of scope); I2-SEC-01; the B-251 outcome (the guard's
   path classes)
@@ -18335,7 +18335,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   and leaves the build it replaces to this item.
 
 ### FIX-033 — One build per command: `run` and `check` resolve the current build once
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250, B-919 ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-250, B-919 ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-250's round-6 security review (the implementation session, 2026-12-13, finding b,
   older than B-250): `run` resolves the current build four times (the analyzer, `runMeta`,
@@ -18506,7 +18506,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   test's own empty baseline.
 
 ### FIX-040 — `run --kb <id>` must not use a retained build of an older masking
-- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 · **Depends on:** B-250 ·
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-250 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-250's delta review (finding: low). B-250 keeps the build a discover replaced, also
   one of an older masking, for readers in flight (OD-62). `findBuild` returns it for
@@ -18542,7 +18542,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** positive and negative fixtures.
 
 ### FIX-042 — `check` with no target is analysed as protected
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-227 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-227 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-227's security review (low). With no `-i`, no `AI4SNOW_INSTANCE` and no default
   instance, `check` reports `protected: false`; W and X findings then carry unlock hints and
@@ -18554,7 +18554,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** one CLI case.
 
 ### FIX-043 — `NODE_USE_ENV_PROXY` can route the transport around the proxy parser's refusals
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** FIX-001 ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** FIX-001 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** FIX-001's security review (low, pre-existing, not introduced by FIX-001). Node's own
   environment-proxy support (`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`) reads `HTTPS_PROXY` and
@@ -18571,7 +18571,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** one transport case with the variable set.
 
 ### FIX-044 — An `isValidField` guard vouches for a field only on the paths it guards
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** FIX-010 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** FIX-010 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** FIX-010's security review (low, informational). `isValidField(name)` vouches for the
   name on that record's table for the whole script, whatever branch it sits in (FIX-010's scope,
@@ -18610,7 +18610,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the four scripts as analyzer tests; a bounded-memory test for long names.
 
 ### FIX-046 — The store sweep's `attempts.json` rewrite and receipt counts
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-229 ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-229 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-229's re-review (one medium, two low).
 - **Files:** `src/stores.ts`, `src/analyzer/attempts.ts`, `test/policy.test.js`.
@@ -18625,7 +18625,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** one per point.
 
 ### FIX-047 — `src/fs/` edge cases: a FIFO at the journal path, the temp name and the folder fsync
-- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-124 ·
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-124 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-124 part a's review (four low) and the implementer's notes.
 - **Files:** `src/fs/append.ts`, `src/fs/atomic.ts`, `src/fs/dirs.ts`, `test/fs/`.
@@ -18660,7 +18660,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the GAPS cases moved to the blocked list; never-list fixtures.
 
 ### FIX-050 — `frame.v1` cross-field rules and the `info` type: checkFrame must refuse what the schema cannot say
-- **Wave:** FIX · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-902 ·
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-902 ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-902's re-review (three low).
 - **Files:** `src/story/frame.ts`, `schemas/frame.v1.json`, `test/story/`.

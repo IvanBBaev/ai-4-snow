@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-66` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-67` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -32,8 +32,8 @@ wins.
     part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`);
     `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), `E3-Q1`…`E3-Q4` those
     of decision epoch E3 (OD-63), `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64),
-    `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), and `E6-Q1`…`E6-Q13` those of decision
-    epoch E6 (OD-66).
+    `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), `E6-Q1`…`E6-Q13` those of decision
+    epoch E6 (OD-66), and `E7-Q1` that of decision epoch E7 (OD-67).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -6034,6 +6034,33 @@ or an earlier entry disagrees, the entry here wins.
   of the backlog's open points against this log, `docs/story/story-v1.md` and the code; the
   Craft Sharing Protocol's specification 0.19.0 and its reference implementation, read on
   2026-12-14.
+
+### OD-67 — Decision epoch E7: P2 and P3 work moves from 0.9-internal to 0.9-preview
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Decision:**
+  - The cut (E7-Q1): every open item of milestone 0.9-internal with priority 2 or 3 moves to
+    milestone 0.9-preview. Items that are done keep their milestone. 0.9-internal keeps its P1
+    work, and it also keeps the P2 items that a P1 item of 0.9-internal still depends on,
+    directly or through another item, so no P1 item waits for a later milestone.
+  - Moved (84 items):
+    B-018, B-039, B-129, B-131, B-133, B-134, B-135, B-144, B-147, B-148, B-149, B-150, B-154,
+    B-155, B-156, B-157, B-236, B-243, B-245, B-249, B-261, B-262, B-274, B-280, B-286, B-290,
+    B-293, B-295, B-298, B-304, B-327, B-336, B-337, B-338, B-339, B-341, B-347, B-349, B-409,
+    B-411, B-412, B-416, B-420, B-422, B-423, B-424, B-425, B-426, B-431, B-433, B-439, B-513,
+    B-522, B-524, B-615, B-616, B-618, B-624, B-625, B-631, B-635, B-638, B-901, B-910, B-932,
+    B-950, B-952, B-953, B-980, FIX-003, FIX-005, FIX-013, FIX-018, FIX-019, FIX-024, FIX-025,
+    FIX-033, FIX-040, FIX-042, FIX-043, FIX-044, FIX-046, FIX-047, FIX-050.
+  - Kept in 0.9-internal as dependencies of P1 work (14 items): B-230, B-242, B-244, B-292,
+    B-294, B-303, B-318, B-419, B-442, B-627, B-628, B-636, B-637, B-959.
+  - Only the milestone changes. Lane, priority, dependencies and specs stay as they are, and the
+    spec headers in BACKLOG.md follow the status files.
+- **Reason:** 0.9-internal had grown to 326 items, and the release-progress block put it at
+  36 % with 312 Opus 5.5 hours left. The owner keeps 0.9-internal to the work that must land
+  before internal use, so that it can be reached sooner.
+- **Affects:** the status files of the 84 moved items (their `milestone`), their spec headers in
+  BACKLOG.md, and the ROADMAP's work-item table and release-progress block. B-511, which depends
+  on `milestone:0.9-preview`, now also waits for the moved items.
+- **Source:** the owner's instruction in the chat of 2026-12-14 (E7-Q1).
 
 ---
 

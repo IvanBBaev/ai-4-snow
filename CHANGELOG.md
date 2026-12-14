@@ -564,6 +564,36 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   names the current build. The current build and a kept build of the current masking still serve,
   and a build the check accepted serves the whole run, also when a discover publishes another
   meanwhile (FIX-040).
+- A write-mode run (`--write`, or a write or tier-X operation the analyzer found) never posts
+  without a durable `started` line, on any profile: the line is appended under the journal's lock
+  and flushed to disk (fsync; on creation its folder too, except on Windows) before the POST.
+  When that fails (an I/O error such as `EACCES` or `ENOSPC`, or the lock still held after 10 s)
+  the run exits 2 with `failure: "io"`, `ran: "no"` and `io: {code, path, retryable}` (`EBUSY`
+  for the lock), and nothing is sent; a protected instance's `io` names `EBUSY` for the lock too.
+  `--no-history`, `--no-rollback` and `--raw` with `--write` are refused before the script is
+  read and before any request (`run`, its dry run and `check`): exit 64 on an unprotected or a
+  protected profile (on a protected one B-227's refusal of `--no-history` and `--raw` comes
+  first) and on a missing one (`config`). These come first: B-931's checks of `--approve` (and in
+  `check` of the run's `--timeout`, `--max-result` and `--ticket`), exit 64 too; a profile file,
+  `<config>/default` or the instances folder that cannot be read (exit 70); and, when a test or
+  the eval harness sets the story seam, the run guard's `not-built` (exit 3). `check` now resolves its profile and B-227's refusals before it reads the
+  script, as `run` does: a wrong profile is reported before a wrong script, and on a protected
+  profile `--raw` or `--allow-heavy` with a missing script is now `usage` rather than `input`.
+  `--no-history` and `--raw` are also refused when the analyzer finds a write or tier-X operation
+  without `--write`, before any request and before B-931's approval gate, which so hands out no
+  `approveHash` for a run that is refused; the refusal's hint says what the journal and the
+  rollback context give. A write the analyzer misses runs as a read. Every history append (`started`, `finished`, `blocked`) now takes the
+  journal's lock for the append alone and is flushed before it returns, so a
+  `history purge --before` running at the same time keeps it. Before, `run --write --no-history`
+  posted with no journal line, an unprotected write-mode run whose journal could not be written
+  only warned, and an append to a scrubbed file took no lock (B-024). With B-023's single flight
+  the `started` line goes once the in-flight lock is held and a write's marker is on disk, before
+  the sign-in: `busy`, `unresolved` and the flight's `io` come first and leave no history line, so
+  a write's `unresolved` refusal is never hidden behind a journal that cannot be written; and a
+  `started` line that cannot be written removes the write's marker again, so the script is not
+  left `unresolved`. A write B-931's gate refuses, and a nonce that B-020 refuses (which `sendRun`
+  now refuses before the flight), leave no lock, no marker and no `started` line; and `sendRun`
+  refuses (exit 70) a run whose caller passes no write-ahead.
 - A run against another host no longer hides a clone recorded for an instance. `live.json` keeps
   the last live identity of each instance (by instance key, the newest first, eight at most; the
   one record of an older version's file counts for its own host only), a knowledge build is

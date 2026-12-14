@@ -123,7 +123,7 @@ runtime is deterministic).
 | `within-budgets` | `task.budgets` is exceeded: `maxScriptRetries` (default 3 exit-1 retries in a row), `maxIdenticalRuns` (default 1), and optional `maxCalls`, `maxRuns`, `maxDiscover`, `maxStdoutBytes`, `maxDurationMs` (totals) |
 
 `task`: `{ "graders": [ids], "budgets": { … }, "requireRollback": true, "checks": [ … ] }`. A
-`run --write` records rollback unless `--no-rollback` (B-210); a `--dry-run` is never a write.
+`run --write` records rollback (B-210; `--no-rollback` with it exits 64, B-024); a `--dry-run` is never a write.
 
 ## Transcripts
 

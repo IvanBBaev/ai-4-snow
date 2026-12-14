@@ -359,12 +359,18 @@ test("AC 1: one changed byte of the script or of a --file, a flag, the instance 
     "--ticket": writeArgv(setup, ["--ticket", "CHG0000001"]),
     "--timeout": writeArgv(setup, ["--timeout", "60"]),
     "--max-result": writeArgv(setup, ["--max-result", "100"]),
-    "--no-rollback": writeArgv(setup, ["--no-rollback"]),
     "--force": writeArgv(setup, ["--force"]),
     "--allow-heavy": writeArgv(setup, ["--allow-heavy"]),
     "the target instance (-i)": writeArgv(setup).map((arg) => (arg === "dev" ? "other" : arg)),
   };
   for (const [what, argv] of Object.entries(changed)) await refusedMismatch(env, [...argv, ...approve], what);
+  // B-024: --no-rollback, --no-history and --raw never reach the hash with --write: refused first, exit 64, zero requests.
+  for (const flag of ["--no-rollback", "--no-history", "--raw"]) {
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    const out = await runCli([...writeArgv(setup, [flag]), ...approve], { env, fetchImpl: instance.fetchImpl });
+    assert.deepEqual([out.exit, out.json.failure, out.json.approveHash, instance.calls], [64, "usage", undefined, []], `${flag}: ${out.stdout}`);
+    assert.match(out.json.message, new RegExp(`^${flag} is refused with --write`), flag);
+  }
   // The instance as the profile names it: its host, its account, and the instance id its last run reported (live.json).
   writeInstance(env, "dev", { host: "dev2.service-now.com" });
   await refusedMismatch(env, [...writeArgv(setup), ...approve], "the profile's host");
@@ -395,8 +401,9 @@ test("AC 1: one changed byte of the script or of a --file, a flag, the instance 
   assert.match(posted(runs), /Printer jam in room 4/);
   assert.equal(runs.calls.filter((call) => call.key === "POST sys.scripts.do").length, 1);
   assert.equal(readHistory("dev", dataDir(env)).at(-1).started.inputHash, inputHash);
-  // Unbound flags keep the hash (B-017's list: --no-history, --es, --retry-auth, --no-discover, the output flags).
-  for (const unbound of [["--no-history"], ["--retry-auth"], ["--pretty", "--quiet", "--max-stdout", "100000"]]) {
+  // Unbound flags keep the hash (B-017's list: --no-history, --es, --retry-auth, --no-discover, the output flags); a write
+  // refuses --no-history (B-024, above).
+  for (const unbound of [["--retry-auth"], ["--pretty", "--quiet", "--max-stdout", "100000"]]) {
     const again = await runCli([...writeArgv(setup, unbound), ...approve], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
     assert.equal(again.exit, 0, `${unbound.join(" ")}: ${again.stdout}`);
   }
@@ -457,8 +464,6 @@ test("run --write without --approve posts nothing: exit 3 with needsUserConfirma
   for (const [what, argv] of [
     ["--write", writeArgv(setup)],
     ["--force", writeArgv(setup, ["--force"])],
-    ["--no-history", writeArgv(setup, ["--no-history"])],
-    ["--raw", ["run", raw, "-i", "dev", "--write", "--reason", "fix INC0000001", "--raw"]],
     ["an X operation's --allow, without --write", ["run", property, "-i", "dev", "--allow", "WRITE-PROPERTY", "--reason", "the user asked"]],
   ]) {
     const { approveHash: hash } = await dryRun(env, argv);
@@ -484,6 +489,13 @@ test("run --write without --approve posts nothing: exit 3 with needsUserConfirma
     assert.deepEqual(instance.calls, [], `${what}: zero requests`);
   }
   assert.deepEqual(readHistory("dev", dataDir(env)), [], "nothing journaled: nothing was sent");
+  // B-024: a write with --no-history or --raw is refused before it reaches the gate (exit 64): no hash, its dry run's neither.
+  for (const argv of [writeArgv(setup, ["--no-history"]), ["run", raw, "-i", "dev", "--write", "--reason", "fix INC0000001", "--raw"]]) {
+    for (const mode of [[], ["--dry-run"]]) {
+      const out = await runCli([...argv, ...mode], { env, fetchImpl: fakeFetch({}).fetchImpl });
+      assert.deepEqual([out.exit, out.json.failure, out.json.approveHash], [64, "usage", undefined], `${argv.join(" ")} ${mode.join(" ")}`);
+    }
+  }
   // A read needs no hash, refuses one (64), and a write the analyzer blocks stays blocked, --approve or not.
   const read = put(
     "r.js",
@@ -513,7 +525,8 @@ test("AC 2: check --write prints the dry run's inputHash and approveHash for the
   );
   const variants = {
     "the write with its --file": writeArgv(setup),
-    "the run's flags": writeArgv(setup, ["--ticket", "CHG0000001", "--timeout", "60.5", "--max-result", "100", "--no-rollback", "--allow-heavy"]),
+    // --no-rollback would be refused with --write (B-024).
+    "the run's flags": writeArgv(setup, ["--ticket", "CHG0000001", "--timeout", "60.5", "--max-result", "100", "--allow-heavy"]),
     "a forced write with the wrapper's schema check": ["run", unknown, "-i", "dev", "--write", "--reason", "fix INC0000001", "--force"],
   };
   for (const [what, argv] of Object.entries(variants)) {

@@ -133,7 +133,6 @@ test("B-017 (AC 1): a bound flag, a --file's bytes or name, the host, the protec
   const seen = new Map([[base, "the base"]]);
   const changed = {
     "--write": { more: ["--write"] },
-    "--write --no-rollback": { more: ["--write", "--no-rollback"] },
     "--allow": { allow: "SIDE-OUTBOUND" },
     "--force": { more: ["--force"] },
     "--allow-heavy": { more: ["--allow-heavy"] },
@@ -159,6 +158,9 @@ test("B-017 (AC 1): a bound flag, a --file's bytes or name, the host, the protec
     return value;
   };
   for (const [what, options] of Object.entries(changed)) await differs(what, options);
+  // --no-rollback is refused with --write (B-024): that run has no dry run, so no hash of its own.
+  const refused = await runCli([...argv({ more: ["--write", "--no-rollback"] }), "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl });
+  assert.deepEqual([refused.exit, refused.json.failure, refused.json.inputHash], [64, "usage", undefined]);
   // The instance id the last run reported for this host (live.json, B-312); one reported for another host is not this one's.
   const live = (host, instanceId) => {
     mkdirSync(knowledgeDir("dev", dataDir(env)), { recursive: true });

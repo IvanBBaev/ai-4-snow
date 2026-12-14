@@ -22,6 +22,14 @@
 // AI4SNOW_DATA only where permissions refuse a write, once this folder's markers are settled. A
 // finished run removes the files its lock left, so the folders hold only runs in flight, killed
 // runs and unresolved writes.
+//
+// B-024 (WRITE-AHEAD-STRICT) puts the run's `started` line between the flight and the sign-in: the
+// run handler's write-ahead, which sendRun calls once the lock is taken, the markers are read and a
+// write's marker is on disk. So `busy`, `unresolved` and B-023's `io` come first and write no
+// `started` line, and a line that must exist first and cannot be written refuses the run with `io`,
+// nothing sent, its flight landed as `ran: "no"`: a write's marker goes with the lock. sendRun
+// requires that write-ahead (a run without it throws before the flight), and refuses a nonce that
+// B-020's runScript would refuse before the flight too, so neither holds or writes anything.
 
 import { createHash, randomBytes } from "node:crypto";
 import * as nodeFs from "node:fs";
@@ -33,6 +41,8 @@ import { acquireLock, LOCK_GRACE_MS, LockBusyError, retryFs, type Lock, type Loc
 import type { IoDetail } from "../output.js";
 import {
   DEFAULT_TIMEOUT_MS,
+  nonceProblem,
+  NOT_RUN,
   probe,
   PROBE_TIMEOUT_MS,
   runScript,
@@ -75,6 +85,23 @@ export interface PostContext {
   /** `--write`, or a verdict whose mode is `write` (run only; probe and doctor never write). */
   writeMode: boolean;
   stderr: { write(chunk: string): unknown };
+  /**
+   * `run` only, where it is required (B-024, `RunPostContext`): its write-ahead, the run's
+   * `started` line, which sendRun calls once the flight is held (the lock taken, the markers read,
+   * a write's marker on disk) and before the sign-in. A refusal it returns sends nothing, and the
+   * flight lands as `ran: "no"`, so a write's marker goes with the lock. B-023's refusals come
+   * before it, so they write no `started` line.
+   */
+  ahead?: () => AheadRefusal | undefined;
+}
+
+/** sendRun's context: a run's, whose write-ahead is required, so that no run goes without its `started` line (B-024). */
+export type RunPostContext = PostContext & { command: "run"; ahead: () => AheadRefusal | undefined };
+
+/** A run's `started` line that had to be written and could not (B-227, B-024): `io`, nothing sent. */
+export interface AheadRefusal {
+  message: string;
+  io: IoDetail & { retryable?: boolean };
 }
 
 /** `history --help`'s note on an unresolved write (B-023): how the user settles it until B-921 builds `history resolve`. */
@@ -498,8 +525,16 @@ export async function inFlight(
       };
     }
   }
+  // One early line per run, at its script's POST: B-028's follow-up is a second POST of the same session, which prints none.
+  let told = false;
   return {
-    hooks: { onPostSent: (post: PostInfo) => tell(run.stderr, sentLine("run", run.id, post.at, timeoutMs)) },
+    hooks: {
+      onPostSent: (post: PostInfo) => {
+        if (told) return;
+        told = true;
+        tell(run.stderr, sentLine("run", run.id, post.at, timeoutMs));
+      },
+    },
     land: (ran) => {
       const warnings: string[] = [];
       if (held.tookOver) {
@@ -512,7 +547,8 @@ export async function inFlight(
       }
       // The marker goes with a final outcome, while the lock still keeps the same script out: `ran` yes, or no, which
       // a run that ended before its POST was handed over has (a refused sign-in, a form without its token, a transport
-      // error, an interrupt), as nothing of it was sent. An unknown outcome keeps it, and so does a runner that threw.
+      // error, an interrupt; a started line that could not be written, B-024), as nothing of it was sent. An unknown
+      // outcome keeps it, and so does a runner that threw.
       if (run.writeMode && (ran === "yes" || ran === "no")) {
         try {
           // Retried on Windows as the rename is: a transient EPERM must not keep the marker of a known outcome.
@@ -646,7 +682,7 @@ function steady(clock: () => number): () => number {
 }
 
 /** A run refused before its sign-in, as the runner's answer reads: nothing sent, `ran: "no"`. */
-function refusedRun(profile: InstanceProfile, refused: FlightRefusal): SentRun {
+function refusedRun(profile: InstanceProfile, refused: FlightRefusal | (AheadRefusal & { failure: "io" })): SentRun {
   const { failure, message } = refused;
   return {
     ok: false,
@@ -667,16 +703,50 @@ function refusedRun(profile: InstanceProfile, refused: FlightRefusal): SentRun {
  * the sign-in while the same script is in flight or unresolved on the instance, or when its lock or
  * its marker cannot be written, else with a write's marker on disk before the sign-in and the early
  * line once the POST is sent. The lock goes once the outcome is in, on every outcome; the marker
- * only with a final one.
+ * only with a final one. Between the flight and the sign-in goes the run's `started` line (B-024,
+ * `post.ahead`, required): one that must exist first and cannot be written refuses the run with
+ * `io`, and the flight lands as `ran: "no"`. A nonce runScript would refuse (B-020) is refused
+ * before the flight, so nothing is held or written for it.
  */
-export async function sendRun(profile: InstanceProfile, script: string, options: RunOptions, post: PostContext): Promise<SentRun> {
+export async function sendRun(profile: InstanceProfile, script: string, options: RunOptions, post: RunPostContext): Promise<SentRun> {
   const { home } = options;
   // The run handler always passes the data folder (its auth backoff's); without it there is no lock to hold.
   if (!home) throw new Error("sendRun needs the data folder: the in-flight lock lives there (B-023)");
+  // B-024, fail closed: the type requires the write-ahead, and a caller the type does not reach gets no run without it,
+  // a write's above all, which may go only once its started line is on disk. Thrown before the flight: nothing is held.
+  if (typeof post.ahead !== "function") throw new Error("sendRun needs the run's write-ahead (B-024): without it no started line goes first; nothing was sent");
+  // B-020: a nonce runScript would refuse before the sign-in is refused here, before the flight, with runScript's own
+  // refusal: nothing is sent, and no lock, marker or started line is left for it.
+  const problem = nonceProblem(options.nonce);
+  if (problem !== undefined) {
+    return {
+      ok: false,
+      failure: "transport",
+      ran: "no",
+      message: `refused before the sign-in: ${problem}; ${NOT_RUN}`,
+      logs: [],
+      instance: profile.name,
+      durationMs: 0,
+    };
+  }
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const now = steady(options.now ?? Date.now);
   const flight = await inFlight({ home, deps: { now } }, profile, scriptHash(script), timeoutMs, post);
   if ("refused" in flight) return refusedRun(profile, flight.refused);
+  // B-024: the started line, once the flight is held and before the sign-in. Refused, or thrown, nothing was sent: the
+  // flight lands as ran "no", so a write's marker goes with the lock and never refuses the script as unresolved.
+  let ahead: AheadRefusal | undefined;
+  try {
+    ahead = post.ahead();
+  } catch (error) {
+    flight.land("no");
+    throw error;
+  }
+  if (ahead) {
+    const landed = flight.land("no");
+    const refused = refusedRun(profile, { failure: "io", ...ahead });
+    return landed.length ? { ...refused, warnings: landed } : refused;
+  }
   let result: RunResult | undefined;
   let warnings: string[] = [];
   try {

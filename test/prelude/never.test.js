@@ -302,7 +302,9 @@ async function cliRun(argv, inject) {
       return answer({ ...call, body });
     }),
   );
-  const out = await runCli(["run", file, "-i", "dev", "--no-history", ...argv], { env, fetchImpl: instance.fetchImpl, approve: true });
+  // A write keeps its history: B-024 refuses --no-history with --write.
+  const history = argv.includes("--write") ? [] : ["--no-history"];
+  const out = await runCli(["run", file, "-i", "dev", ...history, ...argv], { env, fetchImpl: instance.fetchImpl, approve: true });
   return { ...out, runtime, posted };
 }
 

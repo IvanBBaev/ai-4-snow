@@ -21,7 +21,9 @@ function setup() {
 async function run(answers, extra = []) {
   const { env, script } = setup();
   const instance = fakeFetch(answers);
-  const out = await runCli(["run", script, "-i", "dev", "--no-history", ...extra], { env, fetchImpl: instance.fetchImpl, approve: true });
+  // A write keeps its journal: --no-history is refused with --write (B-024).
+  const history = extra.includes("--write") ? [] : ["--no-history"];
+  const out = await runCli(["run", script, "-i", "dev", ...history, ...extra], { env, fetchImpl: instance.fetchImpl, approve: true });
   return { ...out, instance };
 }
 
@@ -168,7 +170,7 @@ test("a write that throws after its first insert exits 1 with writesMayHaveCommi
   writeInstance(env, "dev");
   const write = async (runtime, extra = [], links = {}) => {
     const fetchImpl = fakeFetch(scriptsBackground(platformPage(scriptsPageAnswer(runtime), links))).fetchImpl;
-    const argv = ["run", "-", "-i", "dev", "--no-history", "--verbose", "--write", "--reason", "add the order", ...extra];
+    const argv = ["run", "-", "-i", "dev", "--verbose", "--write", "--reason", "add the order", ...extra];
     return runCli(argv, { env, stdin: INSERT_THEN_THROW, fetchImpl, approve: true });
   };
   const printedIds = (json) => [json.rollbackContext, json.historyId, json.next].filter((field) => /e{32}|f{32}/.test(field ?? ""));
@@ -198,8 +200,14 @@ test("a write that throws after its first insert exits 1 with writesMayHaveCommi
     [spilled.json.truncated, spilled.json.writesMayHaveCommitted, spilled.json.rollbackContext, spilled.json.next],
     [true, true, hashId("rollback", 1), json.next],
   );
-  // Not recorded for rollback: the header's link is not this run's, and the printed one never was.
-  const unrecorded = await write(createRuntime(), ["--no-rollback"]);
+  // Not recorded for rollback: the header's link is not this run's, and the printed one never was. --write always records
+  // rollback (--no-rollback is refused with it, B-024), so this is a write the analyzer found, run without --write.
+  const unrecorded = await runCli(["run", "-", "-i", "dev", "--verbose", "--allow", "WRITE-PROPERTY", "--reason", "add the order"], {
+    env,
+    stdin: ["gs.setProperty('x_acme.flag', 'on');", ...INSERT_THEN_THROW.split("\n").slice(4)].join("\n"),
+    fetchImpl: fakeFetch(scriptsBackground(platformPage(scriptsPageAnswer(createRuntime())))).fetchImpl,
+    approve: true,
+  });
   assert.deepEqual([unrecorded.exit, unrecorded.json.writesMayHaveCommitted, unrecorded.json.rollbackContext], [1, true, undefined]);
   assert.deepEqual([unrecorded.json.reversible, unrecorded.json.historyId], ["none", handles.historyId]);
   assert.equal(unrecorded.json.next, writeFailureNext({ ...handles, reversible: "none" }));
@@ -219,7 +227,7 @@ test("write mode is --write or a write the analyzer found; a failed read keeps t
   const failing = (script, extra) => {
     const { env } = setup();
     const fetchImpl = fakeFetch(scriptsBackground(scriptError({ message: "boom", line: 2 }))).fetchImpl;
-    return runCli(["run", "-", "-i", "dev", "--no-history", ...extra], { env, stdin: script, fetchImpl, approve: true });
+    return runCli(["run", "-", "-i", "dev", ...extra], { env, stdin: script, fetchImpl, approve: true });
   };
   const flagged = await failing("var n = A4S.count('incident', 'active=true');\nreturn n;", ["--write", "--reason", "user asked"]);
   const allowed = await failing("gs.setProperty('x_acme.flag', 'on');\nreturn 1;", ["--allow", "WRITE-PROPERTY", "--reason", "user asked"]);
@@ -274,7 +282,15 @@ test("every exit 4 in write mode says not to re-run; writesMayHaveCommitted stay
   const timedOut = await run(scriptsBackground(timeout, CANCEL_ANSWER), WRITE);
   assert.deepEqual([timedOut.exit, timedOut.json.failure, timedOut.json.writesMayHaveCommitted], [4, "timeout", undefined]);
   assert.equal(timedOut.json.next, writeUnknownNext({ reversible: "unknown", rollbackUntil: "unknown" }));
-  const unrecorded = await run(scriptsBackground(timeout, CANCEL_ANSWER), [...WRITE, "--no-rollback"]);
+  // --write always records rollback (B-024): a write the analyzer found, run without --write, records none.
+  const { env, script } = setup();
+  writeFileSync(script, "gs.setProperty('x_acme.flag', 'on');\nreturn 1;");
+  const unrecorded = await runCli(["run", script, "-i", "dev", "--allow", "WRITE-PROPERTY", "--reason", "fix the rows"], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(timeout, CANCEL_ANSWER)).fetchImpl,
+    approve: true,
+  });
+  assert.equal(unrecorded.exit, 4);
   assert.equal(unrecorded.json.next, writeUnknownNext({ reversible: "unknown", rollbackUntil: "unknown" }));
 });
 

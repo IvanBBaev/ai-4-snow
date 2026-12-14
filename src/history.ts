@@ -17,10 +17,16 @@
 // editor saved it without, or an append was cut short). A line that is not JSON, such as one an
 // older version glued, is cut only where the JSON grammar shows that another line begins, and
 // readers, the scrub and the purge judge each piece on its own.
+//
+// Durable appends (B-024): every append (started, finished, blocked) takes the file's lock for
+// the append alone, so a scrub or a `history purge --before` that rewrites the file under that
+// lock keeps it, and it returns only once the line is flushed to disk (fsync; on creation its
+// folder too, where the platform allows). A write-mode run sends nothing until that returns.
 
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
   existsSync,
   fchmodSync,
   fstatSync,
@@ -39,7 +45,7 @@ import path from "node:path";
 import { dataHome } from "./config.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { maskLogLine } from "./mask.js";
-import { acquireLock, LOCK_GRACE_MS, LockBusyError, retryFs, type Lock, type LockOptions } from "./lock.js";
+import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
 
 export const HISTORY_VERSION = 2;
 
@@ -187,14 +193,32 @@ export interface HistoryRecord {
   legacy?: unknown;
 }
 
+/**
+ * The file calls of the durable append (B-024): node:fs, or a test's stand-in that injects faults
+ * (the CLI passes CliDeps.fs, which no variable or option reaches).
+ */
+export interface HistoryFs {
+  openSync(path: string, flags: number, mode?: number): number;
+  readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number): number;
+  writeSync(fd: number, buffer: Uint8Array, offset: number, length: number): number;
+  fsyncSync(fd: number): void;
+  closeSync(fd: number): void;
+  fstatSync(fd: number): { isFile(): boolean; size: number };
+  mkdirSync(path: string, options: { recursive: true; mode: number }): string | undefined;
+}
+
+const NODE_FS: HistoryFs = { openSync, readSync, writeSync, fsyncSync, closeSync, fstatSync, mkdirSync };
+
 /** Where the history functions look and how they wait (B-252). */
 export interface HistoryOptions {
   /** The old layout's history folder, swept with the history folder. */
   legacy?: string;
   /** Milliseconds since the epoch, for the marker lines (default: now). */
   now?: number;
-  /** How long to wait for another process that holds a file's lock (a scrub or a purge). */
+  /** How long to wait for another process that holds a file's lock (a scrub, a purge or an append). */
   lockWaitMs?: number;
+  /** The durable append's file calls (B-024): node:fs unless a test injects faults. */
+  fs?: HistoryFs;
   /** The lock's clock, liveness check and file calls (tests inject them; B-022). */
   lock?: LockOptions;
   /** A line longer than this many bytes is never built as a string. */
@@ -659,8 +683,13 @@ function pieceValue(piece: Piece): unknown {
   return piece.parsed ?? placeholderLine(pieceHead(piece), piece.bytes, "unreadable");
 }
 
-function writeAll(fd: number, data: Buffer): void {
-  for (let offset = 0; offset < data.length;) offset += writeSync(fd, data, offset, data.length - offset);
+/** Writes every byte of `data`, continuing after a short write; a write that makes no progress is an EIO. */
+function writeAll(fd: number, data: Buffer, fs: Pick<HistoryFs, "writeSync"> = NODE_FS): void {
+  for (let offset = 0; offset < data.length;) {
+    const written = fs.writeSync(fd, data, offset, data.length - offset);
+    if (!(written > 0)) throw Object.assign(new Error("no progress"), { code: "EIO" });
+    offset += written;
+  }
 }
 
 /** Copies a byte range of one open file into another, a chunk at a time. */
@@ -815,9 +844,17 @@ function isScrubbed(file: string): boolean {
   return isCurrentMarker(firstLine(file));
 }
 
+/** A history file's lock still held by another process after the wait (B-252; for an append, B-024). */
+export class HistoryLockedError extends Error {
+  constructor(readonly holder: LockInfo) {
+    super(`the history file is locked by another ai-4-snow process (pid ${holder.pid}) since ${holder.startedAt}`);
+    this.name = "HistoryLockedError";
+  }
+}
+
 /**
  * Takes the history file's lock (B-022: a TTL of HISTORY_LOCK_TTL_MS, renewed while a rewrite
- * streams), waiting while another process holds it.
+ * streams), waiting while another process holds it; still held after the wait: HistoryLockedError.
  */
 function lockHistory(file: string, options: HistoryOptions): Lock {
   try {
@@ -826,7 +863,7 @@ function lockHistory(file: string, options: HistoryOptions): Lock {
     return acquireLock(`${file}.lock`, { ttlMs: HISTORY_LOCK_TTL_MS, waitMs: options.lockWaitMs ?? HISTORY_LOCK_WAIT_MS, root, ...options.lock });
   } catch (error) {
     if (!(error instanceof LockBusyError)) throw error;
-    throw new Error(`the history file is locked by another ai-4-snow process (pid ${error.holder.pid}) since ${error.holder.startedAt}`);
+    throw new HistoryLockedError(error.holder);
   }
 }
 
@@ -846,24 +883,29 @@ function renewing(lock: Lock): (final: boolean) => void {
 
 /**
  * The scrub of one file, under its lock: every line rewritten by scrubLine behind a marker line
- * (a line that is not JSON stays as it is). An append checks for the marker first and waits
- * for the lock while it is missing, so no line is lost to the rename.
+ * (a line that is not JSON stays as it is). An append scrubs under its own lock first (B-024), so
+ * no line is lost to the rename.
  */
 function scrubFile(file: string, options: HistoryOptions): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const lock = lockHistory(file, options);
   try {
-    if (isScrubbed(file)) return;
-    rewriteFile(
-      file,
-      markerLine(options.now ?? Date.now()),
-      (line) => scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES),
-      options.maxLine ?? MAX_LINE_BYTES,
-      lock,
-    );
+    scrubLocked(file, options, lock);
   } finally {
     lock.release();
   }
+}
+
+/** The scrub of a file whose lock the caller holds; nothing when it starts with the marker already. */
+function scrubLocked(file: string, options: HistoryOptions, lock: Lock): void {
+  if (isScrubbed(file)) return;
+  rewriteFile(
+    file,
+    markerLine(options.now ?? Date.now()),
+    (line) => scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES),
+    options.maxLine ?? MAX_LINE_BYTES,
+    lock,
+  );
 }
 
 function sweptAlready(marker: string): boolean {
@@ -923,26 +965,24 @@ export function sweepHistory(home: string, options: HistoryOptions = {}, except?
   }
 }
 
-/**
- * Appends one line, after a newline when the file's last byte is not one (an editor saved the
- * file without it, or an append was cut short), so the line is not glued onto the one before it
- * (FIX-022). Only that byte is read, through the descriptor the line is written to; an empty or
- * new file gets none. An append of another process cut short between that read and the write
- * can still glue the two, which readers cut again (B-024 takes the journal lock for appends). Not
- * fsynced, as before (B-024 makes appends durable).
- */
-function appendLine(file: string, line: HistoryLine): void {
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const fd = openSync(file, "a+", 0o600);
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) throw Object.assign(new Error("not a file"), { code: "EISDIR" });
-    const last = Buffer.alloc(1);
-    const ended = stat.size === 0 || (readSync(fd, last, 0, 1, stat.size - 1) === 1 && last[0] === 0x0a);
-    writeAll(fd, Buffer.from(`${ended ? "" : "\n"}${JSON.stringify(line)}\n`, "utf8"));
-    if (process.platform !== "win32") fchmodSync(fd, 0o600);
-  } finally {
-    closeSync(fd);
+const { O_APPEND, O_CREAT, O_EXCL, O_RDONLY, O_RDWR } = constants;
+/** Errno codes of a folder fsync that mean the platform cannot (not a failure of the write), as src/fs/atomic.ts has them. */
+const FOLDER_FSYNC_UNSUPPORTED = new Set(["EINVAL", "EPERM", "EISDIR", "EACCES", "ENOTSUP", "EBADF"]);
+
+/** Opens a history file to append to it, created 0600 when missing: its descriptor, and whether this call created it. */
+function openToAppend(fs: HistoryFs, file: string): { fd: number; created: boolean } {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return { fd: fs.openSync(file, O_RDWR | O_APPEND | O_CREAT | O_EXCL, 0o600), created: true };
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") throw error;
+    }
+    try {
+      return { fd: fs.openSync(file, O_RDWR | O_APPEND), created: false };
+    } catch (error) {
+      // Removed between the two opens (by a person: every ai-4-snow writer holds the lock): create it again.
+      if (errorCode(error) !== "ENOENT" || attempt >= 4) throw error;
+    }
   }
 }
 
@@ -984,12 +1024,101 @@ export function maskLine(line: HistoryLine): HistoryLine {
   };
 }
 
-/** Appends one line to the instance's history (after the sweep, and the file's own scrub) and returns the file. */
+/**
+ * Appends one line and flushes it to disk (B-024), after a newline when the file's last byte is
+ * not one (an editor saved the file without it, or an append was cut short), so the line is not
+ * glued onto the one before it (FIX-022). Only that byte is read, through the descriptor the line
+ * is written to; an empty or new file gets none. The caller holds the file's lock, so no other
+ * append comes between that read and the write. Returns whether this call created the file.
+ */
+function appendLine(fs: HistoryFs, file: string, line: HistoryLine): boolean {
+  const { fd, created } = openToAppend(fs, file);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw Object.assign(new Error("not a file"), { code: "EISDIR" });
+    const last = Buffer.alloc(1);
+    const ended = stat.size === 0 || (fs.readSync(fd, last, 0, 1, stat.size - 1) === 1 && last[0] === 0x0a);
+    writeAll(fd, Buffer.from(`${ended ? "" : "\n"}${JSON.stringify(line)}\n`, "utf8"), fs);
+    if (process.platform !== "win32") fchmodSync(fd, 0o600);
+    fs.fsyncSync(fd);
+  } catch (error) {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* the first failure is the one to report */
+    }
+    throw error;
+  }
+  fs.closeSync(fd);
+  return created;
+}
+
+/** Flushes a folder's entries to disk once a file or folder was created in it (B-024); not on Windows, nor where the file system cannot. */
+function fsyncFolder(fs: HistoryFs, dir: string): void {
+  if (process.platform === "win32") return;
+  let fd: number;
+  try {
+    fd = fs.openSync(dir, O_RDONLY);
+  } catch (error) {
+    if (FOLDER_FSYNC_UNSUPPORTED.has(String(errorCode(error)))) return;
+    throw error;
+  }
+  try {
+    fs.fsyncSync(fd);
+  } catch (error) {
+    if (!FOLDER_FSYNC_UNSUPPORTED.has(String(errorCode(error)))) throw error;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** The folders a recursive mkdir created, from `dir` up to `first`, the first one it created. */
+function createdFolders(first: string, dir: string): string[] {
+  const folders: string[] = [];
+  for (let folder = dir; ; folder = path.dirname(folder)) {
+    folders.push(folder);
+    if (folder === first || path.dirname(folder) === folder) return folders;
+  }
+}
+
+/**
+ * The durable append every history line goes through (B-024). The line is written under the
+ * file's lock, taken for the append alone (a file not scrubbed yet is scrubbed under it first),
+ * and flushed to disk before the lock is given up; when the append created the file, or a folder
+ * on the way to it, the folder that holds it is flushed too, where the platform allows. Any
+ * failure throws: an I/O error (its errno in `code`), HistoryLockedError (the lock still held
+ * after the wait), or LockLostError (the lock was lost before the line was flushed, so a rewrite
+ * may have replaced the file without it).
+ */
+function appendDurably(file: string, line: HistoryLine, options: HistoryOptions): void {
+  const fs = options.fs ?? NODE_FS;
+  const dir = path.dirname(file);
+  const first = fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lock = lockHistory(file, options);
+  let created = false;
+  try {
+    if (!isScrubbed(file)) {
+      created = !existsSync(file);
+      scrubLocked(file, options, lock);
+    }
+    if (appendLine(fs, file, line)) created = true;
+    // Still this append's lock: no rewrite started before the line was on disk, so the next one keeps it.
+    if (!lock.held()) throw new LockLostError(lock.file, lock.epoch);
+  } finally {
+    lock.release();
+  }
+  const folders = first === undefined ? [] : createdFolders(path.resolve(first), path.resolve(dir)).map((folder) => path.dirname(folder));
+  for (const folder of created ? [dir, ...folders] : folders) fsyncFolder(fs, folder);
+}
+
+/**
+ * Appends one line to the instance's history (after the sweep) through the durable append, its free
+ * text masked first (B-276), and returns the file.
+ */
 export function appendHistory(instance: string, line: HistoryLine, home: string = dataHome(), options: HistoryOptions = {}): string {
   sweepHistory(home, options);
   const file = historyFile(instance, home);
-  if (!isScrubbed(file)) scrubFile(file, options);
-  appendLine(file, maskLine(line));
+  appendDurably(file, maskLine(line), options);
   return file;
 }
 

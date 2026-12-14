@@ -83,7 +83,17 @@ test("the retention states: set, absent with a family default, absent without on
 });
 
 test("a run recorded without rollback has no context and says so; no output tells the user to add --rollback", async () => {
-  const { json } = await write(createRuntime(), { extra: ["--no-rollback"] });
+  // --write always records rollback (--no-rollback is refused with it, B-024): a write the analyzer found, run without
+  // --write, records none.
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime())));
+  const { json } = await runCli(["run", "-", "-i", "dev", "--allow", "WRITE-PROPERTY", "--reason", "turn the flag on"], {
+    env,
+    stdin: "gs.setProperty('x_acme.flag', 'on');\nthrow new Error('stopped after the property');",
+    fetchImpl: fake.fetchImpl,
+    approve: true,
+  });
   assert.deepEqual([json.reversible, json.rollbackContext, json.historyId], ["none", undefined, hashId("history", 1)]);
   assert.match(json.next, /No rollback context was recorded/);
   assert.doesNotMatch(JSON.stringify(json), /Add --rollback/);

@@ -64,13 +64,16 @@
     },
     "io": {
       "type": "object",
-      "description": "With failure io, nothing of the script was sent (exit 2): the history line that a protected instance needs first could not be written (B-227), or the run's in-flight lock or a write's unresolved marker could not be taken, read or written (B-023). code: the errno (absent when the error had none); path: that file or folder, relative to the data folder.",
+      "description": "With failure io, nothing of the script was sent (exit 2): a history line that had to exist before anything is sent could not be written, on a protected instance (B-227) and in write mode on every profile, where the started line must also be flushed to disk under the journal's lock (B-024); or the run's in-flight lock or a write's unresolved marker could not be taken, read or written (B-023). code: the errno (absent when the error had none; in write mode EBUSY for the journal's lock still held after the wait); path: that file or folder (the history file for a history line), relative to the data folder; retryable (B-024's write mode only): whether a later try may succeed.",
       "properties": {
         "code": {
           "type": "string"
         },
         "path": {
           "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
         }
       },
       "required": [

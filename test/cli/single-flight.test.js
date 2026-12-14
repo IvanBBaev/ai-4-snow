@@ -163,8 +163,12 @@ test(
     assert.match(busy.json.next, new RegExp(`^Do not start this script again: wait for the output of run ${runId}, which is still running`));
     assert.ok(busy.json.next.includes(`"ai-4-snow history show ${runId} -i dev"`), busy.json.next);
     assert.match(busy.stderr, /^ai-4-snow: busy: Not sent: run /m);
-    // The journal keeps the refusal: not sent, ran no (runCli checks it against the printed outcome).
-    assert.ok(busy.json.historyFile);
+    // B-024: the started line goes once the flight is held, so the refusal writes none: the journal holds the run in flight only.
+    assert.equal(busy.json.historyFile, undefined);
+    assert.deepEqual(
+      readHistory("dev", dataDir(env)).map((entry) => entry.id),
+      [runId],
+    );
 
     post.release(scriptResult(1));
     assert.equal((await running).exit, 0);

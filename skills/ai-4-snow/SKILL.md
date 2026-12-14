@@ -172,8 +172,8 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
 `--dry-run`, wait for an explicit "yes" in a new user turn, then the same command with `--approve`:
 `ai-4-snow run .ai4snow/<name>.js -i <name> --write --reason "<the user's request>" [--ticket <id>] --approve <approveHash>`.
 - `--reason` is required; add `--ticket <ID>` if the user named one. Both go to the history and
-  the trailer the CLI appends (never write it, nor a comment starting `ai-4-snow`: refused). Rollback is recorded by default.
-- `--no-rollback` only if the user asks. Every write run prints `historyId`, `rollbackContext`, `reversible`
+  the trailer the CLI appends (never write it, nor a comment starting `ai-4-snow`: refused). Rollback is always recorded with `--write`.
+- With `--write`, `--no-rollback`, `--no-history` and `--raw` exit 64. Every write run prints `historyId`, `rollbackContext`, `reversible`
   and `rollbackUntil` (`"unknown"` when the date could not be read). A rollback is the user's action, not a
   command: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it. Say so first.
 - `--allow RULE[,RULE]` unlocks a tier-X operation (outbound call, system property, …) only
@@ -186,7 +186,7 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
 
 ```
 ai-4-snow run [file|-] -i <name> [--kb <build>] [--timeout <s>] [--dry-run]
-              [--write --reason "<why>" [--ticket <id>] [--no-rollback]]
+              [--write --reason "<why>" [--ticket <id>]]
               [--allow RULE[,RULE]] [--allow-heavy] [--force] [--file <name>=<path>] [--raw]
 ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # offline
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
@@ -203,7 +203,7 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 
 - `--timeout` defaults to 110 s: use 90 and keep it below your own command timeout.
 - Scripts run in the global scope only. `--raw` posts the script without the wrapper (no
-  `result` / `error`, only `logs`); do not use it for questions.
+  `result` / `error`, only `logs`); do not use it for questions or writes.
 - Protected instances (production, customer; new profiles' default) are read-only: exit 3
   `protected` with `needsUserConfirmation: false` is a write no flag unlocks (tell the user,
   never retry with flags); `--no-history`, `--raw`, `--allow-heavy` exit 64. Never use `add`

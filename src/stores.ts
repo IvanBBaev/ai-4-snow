@@ -206,6 +206,8 @@ export function ownerOf(location: Location, relative: string): Ownership | undef
     if (top !== ".ai4snow") return undefined;
     const [out, file, ...more] = rest;
     if (out === undefined) return folder();
+    // The `.gitignore` the CLI writes (B-238) is shared by every instance: kept, never swept, not reported.
+    if (out === ".gitignore" && file === undefined) return folder();
     if (out !== "out" || more.length) return undefined;
     return file === undefined ? folder() : spillOwner([file]);
   }

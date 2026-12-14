@@ -64,6 +64,8 @@ export interface Finding {
   suggestions?: string[];
   /** How sure the rule is; absent means high. The fallback scan of an unparseable script reports `medium`. */
   confidence?: Confidence;
+  /** The table the finding is about, when the analyzer knows it (EXEC-QUERY-SCRIPT: the table of the query, B-018). */
+  table?: string;
 }
 
 export type Confidence = "high" | "medium" | "low";

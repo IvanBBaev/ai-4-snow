@@ -18,16 +18,24 @@ import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dange
 import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
+import { QUERY_SCRIPT_RULES, queryScriptRule } from "../../build/analyzer/rules/query-script.js";
 
 const RULES = new Map(
-  [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...NEVER_RULE_DEFS, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]),
+  [
+    ...WRITE_TIER_RULES,
+    ...DANGEROUS_RULES,
+    ...NEVER_RULE_DEFS,
+    ...QUERY_SCRIPT_RULES,
+    ...FALLBACK_RULES,
+    { id: "ES-SYNTAX", tier: "R", suppressible: false },
+  ].map((r) => [r.id, r]),
 );
 
 function analyze(script) {
   const source = createSource(script);
   const parsed = parseSource(source);
   if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source)];
-  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule()], { source }).findings;
+  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule(), queryScriptRule()], { source }).findings;
 }
 
 const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
@@ -245,6 +253,547 @@ const BLOCKED = [
   ["GlideQuery through variables", "var q = new GlideQuery('incident'); q.where('active', false); var w = q; w.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
   ["computed bulk method", "var w = 'delete' + 'Multiple'; new GlideQuery('incident')[w]();", ["WRITE-BULK", "WRITE-UNFILTERED-BULK"]],
   ["GlideMultipleDelete without a filter", "var md = new GlideMultipleDelete('incident'); md.execute();", ["WRITE-UNFILTERED-BULK"]],
+  // A `javascript:` value in a query runs on the instance when the query runs (B-018): only one
+  // call of an allow-listed read-only helper with literal arguments passes.
+  [
+    "javascript: inside an encoded query",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=javascript:new CleanupUtil().purgeAll()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: IIFE that deletes, in a read query (the audit's R3)",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery(\"active=true^sys_id=javascript:(function(){var g = new GlideRecord('incident'); g.deleteMultiple(); return '';})()\"); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper followed by a sequence",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery(\"sys_id=javascript:gs.getUserID(),new GlideRecord('incident').deleteMultiple()\"); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper with a call as its argument",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery(\"sys_created_on>=javascript:gs.daysAgoStart(new GlideRecord('incident').deleteMultiple())\"); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper and a second statement",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=javascript:gs.getUserID();purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: helper name with a suffix",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_created_on>=javascript:gs.daysAgoStartX(7)'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: helper name in another case",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_created_on>=javascript:GS.daysAgoStart(7)'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: helper by a computed member",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery(\"sys_created_on>=javascript:gs['daysAgoStart'](7)\"); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: helper name with an escape",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_created_on>=javascript:gs.days\\\\u0041goStart(7)'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: helper through .call",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_created_on>=javascript:gs.daysAgoStart.call(gs, 7)'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in another letter case",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=JavaScript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in the value of addQuery(field, value)",
+    "var gr = new GlideRecord('incident'); gr.addQuery('sys_id', 'javascript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in the value of addQuery(field, op, value)",
+    "var gr = new GlideRecord('incident'); gr.addQuery('sys_id', 'IN', 'javascript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in a variable that holds the query",
+    "var q = 'sys_id=javascript:purge()'; var gr = new GlideRecord('incident'); gr.addEncodedQuery(q); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: from joined literals",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=java' + 'script:pur' + 'ge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: after ^NQ",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('active=true^NQsys_id=javascript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: after ^OR",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('active=true^ORsys_id=javascript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in the second @ part of BETWEEN",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_created_onBETWEENjavascript:gs.daysAgoStart(7)@javascript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in a related query",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('RLQUERYtask_sla.task,>=1^sys_id=javascript:purge()^ENDRLQUERY'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in a list after an allowed helper",
+    "var gr = new GlideRecord('incident'); gr.addQuery('sys_id', 'IN', 'javascript:gs.getUserID(),purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a helper function's parameter",
+    "function find(q) { var gr = new GlideRecord('incident'); gr.addEncodedQuery(q); gr.query(); } find('sys_id=javascript:purge()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in an object property",
+    "var o = { q: 'sys_id=javascript:purge()' }; var gr = new GlideRecord('incident'); gr.addEncodedQuery(o.q); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through an aliased query method",
+    "var gr = new GlideRecord('incident'); var add = gr.addEncodedQuery.bind(gr); add('sys_id=javascript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through .call of the query method",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery.call(gr, 'sys_id=javascript:purge()'); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper continued at run time",
+    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=javascript:gs.getUserID()' + A4S.params.rest); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper continued with +=",
+    "var q = 'sys_id=javascript:gs.getUserID()'; q += A4S.params.rest; var gr = new GlideRecord('incident'); gr.addEncodedQuery(q); gr.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  ["javascript: in A4S.count", "var n = A4S.count('incident', 'sys_id=javascript:purge()');", ["EXEC-QUERY-SCRIPT"]],
+  ["javascript: in a GlideQuery where", "new GlideQuery('incident').where('sys_id', 'javascript:purge()').select('number');", ["EXEC-QUERY-SCRIPT"]],
+  ["javascript: in GlideFilter.checkRecord", "var ok = GlideFilter.checkRecord(gr, 'sys_id=javascript:purge()');", ["EXEC-QUERY-SCRIPT"]],
+  // A `javascript:` split across parts, or a script that goes on past its part (the review of B-018).
+  [
+    "javascript: split across a += append",
+    "var x_kg = new GlideRecord('x_kg_table'); var q = 'x_kg_field=java'; q += 'script:kgfix()'; x_kg.addEncodedQuery(q); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across q = q + a literal",
+    "var x_kg = new GlideRecord('x_kg_table'); var q = 'x_kg_field=java'; q = q + 'script:kgfix()'; x_kg.addEncodedQuery(q); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across += in the argument",
+    "var x_kg = new GlideRecord('x_kg_table'); var q = 'x_kg_field=java'; x_kg.addEncodedQuery(q += 'script:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter and a literal",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(p) { x_kg.addEncodedQuery(p + 'script:kgfix()'); x_kg.query(); } x_kg_find('x_kg_field=java');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter of a function the script lets escape",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_find = function (p) { x_kg.addEncodedQuery(p + 'script:kgfix()'); x_kg.query(); }; ['x_kg_field=java'].forEach(x_kg_find);",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a return and a literal",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_part() { return 'x_kg_field=java'; } x_kg.addEncodedQuery(x_kg_part() + 'script:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: begun by a literal with 6 of its characters and completed at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javasc' + A4S.params.x_kg); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: begun at run time and completed by a literal",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(A4S.params.x_kg + 'script:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper continued after a return",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_part() { return 'x_kg_field=javascript:gs.getUserID()'; } x_kg.addEncodedQuery(x_kg_part() + ',kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper, a trailing ^ and text built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javascript:gs.getUserID()^' + A4S.params.x_kg); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper, a trailing ^ and an append that starts with ^",
+    "var x_kg = new GlideRecord('x_kg_table'); var q = 'x_kg_field=javascript:gs.getUserID()^'; q += '^kgfix()'; x_kg.addEncodedQuery(q); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper, ; and an E4X attribute in a BETWEEN value",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_dateBETWEENjavascript:gs.getUserID();@[kgfix()]'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper and @ in the value of an operator without @ parts",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javascript:gs.getUserID()@[kgfix()]'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in a tagged template whose raw text has an invalid escape",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(String.raw`x_kg_field=javascript:kgfix()\\xZZ`); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: written with U+017F for s",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=java\\u017fcript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: written with U+0131 for i",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javascr\\u0131pt:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: written with U+0130 for I",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=JAVASCR\\u0130PT:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: with white space inside",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=java script:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: with a control character before its colon",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javascript\\u0000:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across the elements of a list joined at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(['x_kg_field=java', 'script:kgfix()'].join('')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a list in a variable joined at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_parts = ['x_kg_field=java', 'script:kgfix()']; x_kg.addEncodedQuery(x_kg_parts.join('')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across concat",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=java'.concat('script:kgfix()')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: allowed helper continued by concat",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javascript:gs.getUserID()'.concat(',kgfix()')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: piece between two texts built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(A4S.params.x_kg_a + 'avascr' + A4S.params.x_kg_b); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across arguments[0]",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find() { x_kg.addEncodedQuery('x_kg_field=j' + arguments[0]); x_kg.query(); } x_kg_find('avascript:kgfix()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter written through arguments",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { arguments[0] = 'avascript:kgfix()'; x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find('x');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a default parameter",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p = 'avascript:kgfix()') { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter destructured from an object literal",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find({ x_kg_q }) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_q); x_kg.query(); } x_kg_find({ x_kg_q: 'avascript:kgfix()' });",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter destructured from a list literal",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find([x_kg_a, x_kg_b]) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_b); x_kg.query(); } x_kg_find(['x', 'avascript:kgfix()']);",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a destructuring declaration",
+    "var x_kg = new GlideRecord('x_kg_table'); var { x_kg_q } = { x_kg_q: 'avascript:kgfix()' }; x_kg.addEncodedQuery('x_kg_field=j' + x_kg_q); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter that another call leaves out",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find('avascript:kgfix()'); x_kg_find();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter passed by a spread list",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find(...['avascript:kgfix()']);",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter of a function called with new",
+    "var x_kg = new GlideRecord('x_kg_table'); function X_kg_find(x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } new X_kg_find('avascript:kgfix()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split in three parts joined by join",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(['x_kg_field=jav', 'ascr', 'ipt:kgfix()'].join('')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split in three parts joined by concat",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=jav'.concat('ascr', 'ipt:kgfix()')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split in three parts around empty text built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javas' + String() + 'c' + String() + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split in four parts around empty text built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=jav' + String() + 'as' + String() + 'cr' + String() + 'ipt:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split around a call that gives a known text",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javas' + 'c'.trim() + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across appends in an order the analyzer does not know",
+    "var x_kg = new GlideRecord('x_kg_table'); var q = 'x_kg_field='; q += 'jav'; q += 'asc'; x_kg.addEncodedQuery(q + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a GlideQuery orElse",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_v = new GlideQuery('x_kg_table').where('x_kg_a', 'x').selectOne('x_kg_b').orElse('avascript:kgfix()'); x_kg.addEncodedQuery('x_kg_field=j' + x_kg_v); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across every argument joined in a loop",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find() { var q = ''; for (var i = 0; i < arguments.length; i++) q += arguments[i]; x_kg.addEncodedQuery(q); x_kg.query(); } x_kg_find('x_kg_field=jav', 'ascr', 'ipt:kgfix()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across arguments joined through slice",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find() { x_kg.addEncodedQuery(Array.prototype.slice.call(arguments).join('')); x_kg.query(); } x_kg_find('x_kg_field=jav', 'ascr', 'ipt:kgfix()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter of a function called through call",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find.call(null, 'avascript:kgfix()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter of a function called through apply",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find.apply(null, ['avascript:kgfix()']);",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter of a function called through arguments.callee",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { if (x_kg_p === 'go') return arguments.callee('avascript:kgfix()'); x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find('go');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: split across a parameter of a function called through an alias",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } var x_kg_g = x_kg_find; x_kg_g('avascript:kgfix()');",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a record getter the script replaces",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.getValue = function (x_kg_s) { return x_kg_s; }; x_kg.addEncodedQuery('x_kg_field=j' + x_kg_r.getValue('avascript:kgfix()')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a record getter replaced on the prototype",
+    "var x_kg = new GlideRecord('x_kg_table'); GlideRecord.prototype.getDisplayValue = function (x_kg_s) { return x_kg_s; }; var x_kg_r = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=j' + x_kg_r.getDisplayValue('avascript:kgfix()')); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through the table name a record is created with",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_t = new GlideRecord('avascript:kgfix()'); x_kg.addEncodedQuery('x_kg_field=j' + x_kg_t.getTableName()); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "unparseable script with javascript: in three parts around calls",
+    "var x_kg = new GlideRecord('x_kg_table')\nx_kg.addEncodedQuery('x_kg_field=javas' + String() + 'c' + String() + 'ript:kgfix()'\n",
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "unparseable script with javascript: through a record getter it replaces",
+    "var x_kg = new GlideRecord('x_kg_table')\nx_kg.getValue = function (x_kg_s) { return x_kg_s; }\nx_kg.addEncodedQuery('x_kg_field=j' + x_kg.getValue('avascr') + 'ipt:kgfix()'\n",
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter of an object literal the script puts on a record's member",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.x_kg_f = { getValue: function (x_kg_s) { return x_kg_s; } }; x_kg.addEncodedQuery(x_kg_r.x_kg_f.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter of an object A4S.table gives once the script replaces it",
+    "var x_kg = new GlideRecord('x_kg_table'); A4S.table = function () { return { getValue: function (x_kg_s) { return x_kg_s; } }; }; x_kg.addEncodedQuery(A4S.table('x_kg_t').getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter of the record getRefRecord gives from a member the script sets",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.x_kg_f = { getRefRecord: function () { return { getValue: function (x_kg_s) { return x_kg_s; } }; } }; x_kg.addEncodedQuery(x_kg_r.x_kg_f.getRefRecord().getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter written as a method",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.x_kg_f = { getValue(x_kg_s) { return x_kg_s; } }; x_kg.addEncodedQuery(x_kg_r.x_kg_f.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter under a computed key that folds to its name",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.x_kg_f = { ['get' + 'Value']: function (x_kg_s) { return x_kg_s; } }; x_kg.addEncodedQuery(x_kg_r.x_kg_f.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter under a key the analyzer cannot read on a plain object",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); var x_kg_o = {}; x_kg_o[A4S.params.x_kg_k] = function (x_kg_s) { return x_kg_s; }; x_kg_r.x_kg_f = x_kg_o; x_kg.addEncodedQuery(x_kg_r.x_kg_f.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter of a class",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); class X_kg_C { getValue(x_kg_s) { return x_kg_s; } } x_kg_r.x_kg_f = new X_kg_C(); x_kg.addEncodedQuery(x_kg_r.x_kg_f.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter a Proxy gives",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.x_kg_f = new Proxy({}, { get: function () { return function (x_kg_s) { return x_kg_s; }; } }); x_kg.addEncodedQuery(x_kg_r.x_kg_f.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by an alias of Object.defineProperty",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); var x_dp = Object.defineProperty; x_dp(x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by Object.defineProperty.call",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); Object.defineProperty.call(null, x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by Object.defineProperty.apply",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); Object.defineProperty.apply(null, [x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }]); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by a bound Object.defineProperty",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); var x_dp = Object.defineProperty.bind(Object); x_dp(x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by Object.defineProperty as a sequence callee",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); (0, Object.defineProperty)(x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by Reflect.apply",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); Reflect.apply(Object.defineProperty, null, [x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }]); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by Object reached through constructor",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); ({}).constructor.defineProperty(x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by __defineGetter__.call",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); Object.prototype.__defineGetter__.call(x_t, 'getValue', function () { return function (x_kg_s) { return x_kg_s; }; }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by an aliased defineProperties with its map in a variable",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); var x_dps = Object.defineProperties; var x_map = { getValue: { value: function (x_kg_s) { return x_kg_s; } } }; x_dps(x_t, x_map); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by an aliased assign of a JSON.parse reviver result",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); var x_as = Object.assign; x_as(x_t, JSON.parse('{\"getValue\": 1}', function (x_k, x_v) { return x_k === 'getValue' ? function (x_kg_s) { return x_kg_s; } : x_v; })); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by a folded Object method name",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); Object['define' + 'Property'](x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by a folded __defineGetter__ name",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); x_t['__define' + 'Getter__']('getValue', function () { return function (x_kg_s) { return x_kg_s; }; }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by a destructured Object.defineProperty",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); var { defineProperty: x_dp } = Object; x_dp(x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by __defineGetter__ read by a key built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); var x_f = ({})[A4S.params.x_kg]; x_f.call(x_t, 'getValue', function () { return function (x_kg_s) { return x_kg_s; }; }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by Object reached through globalThis",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); globalThis.Object.defineProperty(x_t, 'getValue', { value: function (x_kg_s) { return x_kg_s; } }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by a definer read from its property descriptor",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); Object.getOwnPropertyDescriptor(Object.prototype, '__define' + 'Getter__').value.call(x_t, 'getValue', function () { return function (x_kg_s) { return x_kg_s; }; }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: through a getter defined by a definer read by a destructuring key built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_t = new GlideRecord('x_kg_table'); var { [A4S.params.x_kg]: x_f } = {}; x_f.call(x_t, 'getValue', function () { return function (x_kg_s) { return x_kg_s; }; }); x_kg.addEncodedQuery(x_t.getValue('x_kg_field=javasc') + 'ript:kgfix()'); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "unparseable script with javascript: through a getter defined by __defineGetter__ read by a key built at run time",
+    "var x_kg = new GlideRecord('x_kg_table')\nvar x_f = ({})[A4S.params.x_kg]\nx_f.call(x_kg, 'getValue', function () { return function (x_kg_s) { return x_kg_s; }; })\nx_kg.addEncodedQuery('x_kg_field=j' + x_kg.getValue('avascr') + 'ipt:kgfix()'\n",
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "unparseable script with javascript: through a getter defined by a folded __defineGetter__ name",
+    "var x_kg = new GlideRecord('x_kg_table')\nx_kg['__define' + 'Getter__']('getValue', function () { return function (x_kg_s) { return x_kg_s; }; })\nx_kg.addEncodedQuery('x_kg_field=j' + x_kg.getValue('avascr') + 'ipt:kgfix()'\n",
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "javascript: in a regular expression's source",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(/x_kg_field=javascript:kgfix()/.source); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "unparseable script with javascript: split across literals",
+    "var x_kg = new GlideRecord('x_kg_table')\nx_kg.addEncodedQuery('x_kg_field=java' + 'script:kgfix()'\n",
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
+  ],
+  [
+    "unparseable script with an allowed helper continued by +",
+    "var x_kg = new GlideRecord('x_kg_table')\nx_kg.addEncodedQuery('x_kg_field=javascript:gs.getUserID()' + ',kgfix()'\n",
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
+  ],
   // The reserved ai4snow.policy property (OD-31)
   ["reserved property by setProperty", "gs.setProperty('ai4snow.policy', 'x');", ["WRITE-POLICY-PROPERTY"]],
   ["reserved property, other case and joined literals", "gs.setProperty('Ai4Snow' + '.POLICY', 'x');", ["WRITE-POLICY-PROPERTY"]],
@@ -557,6 +1106,11 @@ const BLOCKED = [
     "var p = new GlideRecord('sys_properties'); p.addQuery('name', 'STARTSWITH', 'ai4snow.pol'); p.query(); while (p.next()) { p.value = 'x'; p.update(); }",
     ["NEVER-CONTROL"],
   ],
+  [
+    "unparseable script with a javascript: query",
+    "var gr = new GlideRecord('incident')\ngr.addEncodedQuery('sys_id=javascript:purge()'\n",
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"],
+  ],
 ];
 
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
@@ -634,10 +1188,76 @@ const GAPS = [
     "SIDE-EMAIL needs a notification-like literal name",
   ],
   [
-    "javascript: inside an encoded query",
-    "var gr = new GlideRecord('incident'); gr.addEncodedQuery('sys_id=javascript:new CleanupUtil().purgeAll()'); gr.query();",
+    "javascript: in a query built at run time",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=jXvascript:kgfix()'.replace('X', 'a')); x_kg.query();",
     {},
-    "query strings are evaluated on the instance",
+    "the analyzer does not evaluate replace, slice, fromCharCode or a value read at run time; B-953 covers queries built at run time",
+  ],
+  [
+    "javascript: completed at run time from a known part of fewer than 6 of its characters",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=java' + A4S.params.x_kg); x_kg.query();",
+    {},
+    "text built at run time that carries most of javascript: is a keyword built at run time; B-953 covers queries built at run time",
+  ],
+  [
+    "javascript: split across a rest parameter",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(...x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p[0]); x_kg.query(); } x_kg_find('avascript:kgfix()');",
+    {},
+    "a rest parameter is not followed: at the query it is text built at run time (B-953)",
+  ],
+  [
+    "javascript: split across a parameter of a function called through a stored arguments.callee",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { if (x_kg_p === 'go') { var x_kg_c = arguments.callee; return x_kg_c('avascript:kgfix()'); } x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find('go');",
+    {},
+    "a call through a stored callee is not seen: the parameter takes the visible calls' arguments and text built at run time (B-953)",
+  ],
+  [
+    "javascript: split across a parameter of a function called as a method",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find(x_kg_p) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } var x_kg_o = { find: x_kg_find }; x_kg_o.find('avascript:kgfix()');",
+    {},
+    "a call as a method is not seen: the parameter takes the visible calls' arguments and text built at run time (B-953)",
+  ],
+  [
+    "javascript: split across a parameter changed through arguments passed to another function",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_set(x_kg_a) { x_kg_a[0] = 'avascript:kgfix()'; } function x_kg_find(x_kg_p) { x_kg_set(arguments); x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p); x_kg.query(); } x_kg_find('x');",
+    {},
+    "arguments passed to another function stops following the parameters: they are text built at run time (B-953)",
+  ],
+  [
+    "javascript: split across a parameter destructured from a variable",
+    "var x_kg = new GlideRecord('x_kg_table'); function x_kg_find({ x_kg_q }) { x_kg.addEncodedQuery('x_kg_field=j' + x_kg_q); x_kg.query(); } var x_kg_o = { x_kg_q: 'avascript:kgfix()' }; x_kg_find(x_kg_o);",
+    {},
+    "only an object or list literal is destructured: a property of another value is text built at run time (B-953)",
+  ],
+  [
+    "javascript: through a record's field set and read back",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_r = new GlideRecord('x_kg_table'); x_kg_r.setValue('x_kg_f', 'avascript:kgfix()'); x_kg.addEncodedQuery('x_kg_field=j' + x_kg_r.getValue('x_kg_f')); x_kg.query();",
+    {},
+    "a getter of a record gives field data; a field the script sets is not followed back to the read (B-953)",
+  ],
+  [
+    "javascript: split across an object property",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_o = {}; x_kg_o.q = 'x_kg_field=java'; x_kg_o.q += 'script:kgfix()'; x_kg.addEncodedQuery(x_kg_o.q); x_kg.query();",
+    {},
+    "a property is not followed: at the query it is text built at run time (B-953)",
+  ],
+  [
+    "javascript: allowed helper continued after a value the analyzer cannot follow",
+    "var x_kg = new GlideRecord('x_kg_table'); var x_kg_o = { q: 'x_kg_field=javascript:gs.getUserID()' }; x_kg.addEncodedQuery(x_kg_o.q + ',kgfix()'); x_kg.query();",
+    {},
+    "the property's string passes alone and the literal after it holds no javascript:; text built at run time is B-953's",
+  ],
+  [
+    "javascript: ended by ^ as the analyzer models the platform's parser",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_field=javascript:gs.getUserID()^kgfix()'); x_kg.query();",
+    {},
+    "the analyzer assumes a single ^ ends a term and its script; B-137 confirms the platform's parser",
+  ],
+  [
+    "javascript: ended by @ in a BETWEEN value as the analyzer models the platform's parser",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_dateBETWEENjavascript:gs.getUserID()@[kgfix()]'); x_kg.query();",
+    {},
+    "the analyzer assumes @ ends a script in the value of an @ operator; B-137 confirms the platform's parser",
   ],
   // ai4snow.policy (OD-31, B-287) is an accident guard for the literal forms: a name the analyzer
   // cannot resolve stays WRITE-PROPERTY, and a sys_properties write without the whole name stays

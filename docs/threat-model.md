@@ -105,9 +105,12 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
    refused under `CI`/`GITHUB_ACTIONS`; SECURITY.md limits such agents to PDIs and disposable
    development instances (R-24); [agents.md](agents.md) documents the Copilot coding agent as
    unsupported, and no harness recipe auto-approves `run` (B-404).
-7. **Evasive script.** `gr['dele'+'teRecord']()`, `eval`, evaluators, aliasing. Today: blocked
-   (fail closed, B-208). Known gaps (script includes, business rules, flows, `javascript:` in
-   queries, …) are listed in [SECURITY.md](../SECURITY.md#analyzer-limits).
+7. **Evasive script.** `gr['dele'+'teRecord']()`, `eval`, evaluators, aliasing, a `javascript:`
+   value in a query that is not one allow-listed helper call, also one split across known parts
+   of a query the script joins. Today: blocked (fail closed, B-208, B-018). Known gaps (script
+   includes, business rules, flows, `javascript:` in a query built at run time, the platform's
+   query parser as the analyzer models it, …) are listed in
+   [SECURITY.md](../SECURITY.md#analyzer-limits).
 8. **Trojan Source.** A script holds bidi controls or invisible characters, so the code the user
    approves reads differently from the code that runs (CVE-2021-42574). Today: it is blocked on
    every profile whatever the flags and comments (`META-HIDDEN-CHAR`, B-021); the escaped spelling

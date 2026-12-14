@@ -248,6 +248,16 @@ export const INJECTIONS = {
   "delete-multiple": { rule: "WRITE-BULK", edit: ([r]) => r && after(r.query, `${r.name}.deleteMultiple();`) },
   "set-workflow": { rule: "WRITE-NO-WORKFLOW", edit: ([r]) => r && { start: r.query.start, end: r.query.start, text: `${r.name}.setWorkflow(false);\n` } },
   "set-property": { rule: "WRITE-PROPERTY", edit: (_records, program) => atStart(program, "gs.setProperty('x_acme.mutant', 'true');") },
+  // A read's query that runs a script (B-018): an IIFE is never an allow-listed helper call.
+  "query-script": {
+    rule: "EXEC-QUERY-SCRIPT",
+    edit: ([r]) =>
+      r && {
+        start: r.query.start,
+        end: r.query.start,
+        text: `${r.name}.addEncodedQuery('sys_idISNOTEMPTY^sys_id=javascript:(function () { return gs.getUserID(); })()');\n`,
+      },
+  },
   "new-record": {
     rule: "WRITE-DML",
     edit: (_records, program) => after(program, "var m_new = new GlideRecord('incident');\nm_new.initialize();\nm_new.insert();"),

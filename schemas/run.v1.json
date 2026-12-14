@@ -972,6 +972,10 @@
                   "medium",
                   "low"
                 ]
+              },
+              "table": {
+                "type": "string",
+                "description": "The table the finding is about, when the analyzer knows it (EXEC-QUERY-SCRIPT: the table of the query, B-018)."
               }
             },
             "required": [

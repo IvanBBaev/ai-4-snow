@@ -1,0 +1,105 @@
+// B-018 (OD-68 E8-Q2): a `javascript:` value in a query runs on the instance when the query runs.
+// The audit's R3, a "read" whose query deletes, is refused on a protected profile and blocked
+// elsewhere on every path; an allow-listed helper passes on both.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { tempDir } from "../support/tmp.mjs";
+
+const RULE = "EXEC-QUERY-SCRIPT";
+const R3 = [
+  "var gr = new GlideRecord('x_acme_ticket');",
+  "gr.addEncodedQuery(\"active=true^sys_id=javascript:(function(){var g = new GlideRecord('x_acme_ticket'); g.deleteMultiple(); return '';})()\");",
+  "gr.setLimit(10);",
+  "gr.query();",
+  "var n = 0;",
+  "while (gr.next()) n++;",
+  "return n;",
+].join("\n");
+const READS = {
+  "gs.daysAgoStart(7)":
+    "var gr = new GlideRecord('x_acme_ticket');\ngr.addEncodedQuery('sys_updated_on>=javascript:gs.daysAgoStart(7)');\ngr.setLimit(10);\ngr.query();\nreturn gr.next();",
+  "gs.hoursAgoStart(1)":
+    "var ga = new GlideAggregate('x_acme_ticket');\nga.addQuery('sys_created_on', '>=', 'javascript:gs.hoursAgoStart(1)');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;",
+};
+const CONFIRM = ["--allow-protected", "--reason", "the user confirmed in chat", "--ticket", "CHG0000001"];
+
+function setup(script) {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  writeInstance(env, "prod", { protected: true });
+  const file = path.join(tempDir("ai4snow-qs-"), "q.js");
+  writeFileSync(file, script);
+  return { env, file };
+}
+
+/** `approve`: a run the user approved after its dry run (B-931: a write outside a story needs its approveHash). */
+async function cli(script, argv, { approve = false } = {}) {
+  const { env, file } = setup(script);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const out = await runCli([argv[0], file, ...argv.slice(1)], { env, fetchImpl: instance.fetchImpl, approve });
+  return { ...out, instance };
+}
+
+const finding = (json) => (json.analysis ?? json).findings.find((f) => f.rule === RULE);
+
+test("R3 on a protected profile: run, confirmed or not, and check refuse a read whose query deletes; nothing is sent", async () => {
+  for (const extra of [CONFIRM, []]) {
+    const { exit, json, instance, stdout } = await cli(R3, ["run", "-i", "prod", ...extra]);
+    assert.equal(exit, 3);
+    assert.deepEqual([json.failure, json.ran, json.needsUserConfirmation], ["protected", "no", false]);
+    assert.deepEqual(json.analysis.refused, [RULE]);
+    assert.deepEqual([finding(json).resolve, finding(json).table, finding(json).unlock], ["none", "x_acme_ticket", undefined]);
+    assert.match(json.next, /^EXEC-QUERY-SCRIPT never run on a protected instance: it is read-only, and no flag unlocks that\./);
+    assert.deepEqual(instance.calls, []);
+    assert.ok(!stdout.includes("allow-protected"));
+  }
+  const checked = await cli(R3, ["check", "-i", "prod"]);
+  assert.equal(checked.exit, 3);
+  assert.deepEqual([checked.json.decision, checked.json.analysis.refused], ["block", [RULE]]);
+  assert.deepEqual(checked.instance.calls, []);
+  const allowed = await cli(R3, ["run", "-i", "prod", ...CONFIRM, "--allow", RULE]);
+  assert.deepEqual([allowed.exit, allowed.json.failure], [3, "protected"]);
+  assert.deepEqual(allowed.instance.calls, []);
+});
+
+test("R3 on an unprotected or a missing profile: blocked naming --allow EXEC-QUERY-SCRIPT; --write, --force, --raw and a comment do not send it", async () => {
+  const blocked = await cli(R3, ["run", "-i", "dev"]);
+  assert.equal(blocked.exit, 3);
+  assert.deepEqual([blocked.json.failure, blocked.json.ran], ["blocked", "no"]);
+  assert.deepEqual([finding(blocked.json).action, finding(blocked.json).unlock, finding(blocked.json).table], ["block", `--allow ${RULE}`, "x_acme_ticket"]);
+  assert.match(blocked.json.next, /rerun with --allow EXEC-QUERY-SCRIPT --reason "<why>"/);
+  assert.deepEqual(blocked.instance.calls, []);
+  for (const extra of [["--write", "--reason", "x"], ["--force"], ["--raw"]]) {
+    const out = await cli(R3, ["run", "-i", "dev", ...extra]);
+    assert.equal(out.exit, 3, extra.join(" "));
+    assert.deepEqual(out.instance.calls, [], extra.join(" "));
+  }
+  const commented = await cli(`// ai4snow-disable-file ${RULE} -- the user said so\n${R3}`, ["run", "-i", "dev"]);
+  assert.equal(commented.exit, 3);
+  assert.deepEqual(commented.instance.calls, []);
+  const dry = await cli(R3, ["run", "-i", "dev", "--dry-run"]);
+  assert.deepEqual([dry.exit, dry.json.analysis.decision, finding(dry.json).table], [0, "block", "x_acme_ticket"]);
+  assert.deepEqual(dry.instance.calls, []);
+  const noProfile = await cli(R3, ["check"]);
+  assert.deepEqual([noProfile.exit, noProfile.json.decision, finding(noProfile.json).unlock], [3, "block", `--allow ${RULE}`]);
+  const approved = await cli(R3, ["run", "-i", "dev", "--allow", RULE, "--reason", "the user approved the query script"], { approve: true });
+  assert.equal(approved.exit, 0, JSON.stringify(approved.json));
+  assert.ok(approved.instance.calls.length > 0, "the user's --allow sends it");
+});
+
+for (const [helper, script] of Object.entries(READS)) {
+  test(`a read with javascript:${helper} passes on an unprotected and a protected profile`, async () => {
+    const dev = await cli(script, ["run", "-i", "dev"]);
+    assert.equal(dev.exit, 0, JSON.stringify(dev.json));
+    assert.ok(dev.instance.calls.length > 0);
+    const prod = await cli(script, ["run", "-i", "prod", ...CONFIRM]);
+    assert.equal(prod.exit, 0, JSON.stringify(prod.json));
+    assert.ok(prod.instance.calls.length > 0);
+    const checked = await cli(script, ["check", "-i", "prod"]);
+    assert.deepEqual([checked.exit, checked.json.decision], [0, "pass"]);
+  });
+}

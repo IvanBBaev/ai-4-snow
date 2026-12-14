@@ -17,12 +17,13 @@ import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { WRITE_TIER_RULES } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES } from "../../build/analyzer/rules/dangerous.js";
 import { DATA_RULES } from "../../build/analyzer/rules/data.js";
+import { QUERY_SCRIPT_RULES } from "../../build/analyzer/rules/query-script.js";
 import { fixtureFolders, fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
 
 const folders = fixtureFolders();
 
 test("every write-tier and dangerous rule has a fixture folder, and every folder names a known rule", () => {
-  const missing = [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...DATA_RULES].map((r) => r.id).filter((id) => !folders.includes(id));
+  const missing = [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...QUERY_SCRIPT_RULES, ...DATA_RULES].map((r) => r.id).filter((id) => !folders.includes(id));
   assert.deepEqual(missing, []);
   assert.deepEqual(
     folders.filter((name) => !RULE_CATALOG.has(name)),

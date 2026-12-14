@@ -29,6 +29,7 @@ import { HIDDEN_CHAR_RULES } from "./rules/hidden.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
 import { NEVER_RULE_DEFS } from "./rules/never.js";
 import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
+import { QUERY_SCRIPT_RULES } from "./rules/query-script.js";
 import { TRAILER_RULES } from "./rules/trailer.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
@@ -42,6 +43,7 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
     ...WRITE_TIER_RULES,
     ...DANGEROUS_RULES,
     ...NEVER_RULE_DEFS,
+    ...QUERY_SCRIPT_RULES,
     ...DATA_RULES,
     ...KB_RULES,
     ...CORRECTNESS_RULES,

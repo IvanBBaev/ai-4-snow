@@ -16,6 +16,7 @@ import { hiddenCharFindings } from "./rules/hidden.js";
 import { kbRule } from "./rules/kb.js";
 import { neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
+import { queryScriptRule } from "./rules/query-script.js";
 import { knowledgeHooks } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
 import { writeRule } from "./rules/write.js";
@@ -59,6 +60,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               writeRule({ rollback: options.rollback, ...hooks }),
               dangerousRule(),
               neverRule(),
+              queryScriptRule(),
               dataRule(),
               kbRule(options.knowledge, { raw: options.raw }),
               correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),

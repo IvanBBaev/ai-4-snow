@@ -83,8 +83,8 @@ then right-click the breadcrumb, "Copy query").
   **sys_ids** (or dot-walk to a readable field), booleans `true`/`false`.
 - An unknown field is dropped silently and the query matches **every** record. Check names
   with `kb` and test the filter with a count before using it for anything else.
-- `javascript:` values (`sys_created_on>=javascript:gs.beginningOfLast30Days()`) run on the
-  instance; the analyzer cannot check them. Prefer a computed `GlideDateTime` value.
+- `javascript:` runs on the instance: one allow-listed read-only date or user helper call with literal arguments
+  passes (`javascript:gs.daysAgoStart(7)`, `gs.getUserID()`); else `EXEC-QUERY-SCRIPT` (X), refused on protected.
 
 ## GlideDateTime
 

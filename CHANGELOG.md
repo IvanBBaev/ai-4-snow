@@ -570,6 +570,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   that cannot be relied on says so. `run` and `check` refused
   `--approve` as not built yet (B-931, which has built it since) before the script or any
   `--file` was read and before any request (B-919).
+- A `javascript:` value in a query is judged before the script is sent: it passes only as one call
+  of an allow-listed read-only date or user helper with literal arguments
+  (`javascript:gs.daysAgoStart(7)`, `javascript:gs.getUserID()`, …;
+  `src/analyzer/data/query-script.json`). Any other script, in any term (`^`, `^OR`, `^NQ`), an
+  `@` part of a `BETWEEN` or `ON` value or a `,` part of an `IN` value, in the value of
+  `addQuery`, a GlideQuery filter or `A4S.count`, split across known parts of a query the script
+  joins, or in any other string of the script, is `EXEC-QUERY-SCRIPT` (X), refused on a
+  protected instance; its finding names the query's `table` (a new optional field of the
+  `check`, `run` and error documents). Before, the analyzer skipped such values, so a "read"
+  whose query deleted rows when it ran passed on a protected instance (B-018).
 - ai-4-snow starts only with a short allow-list of node's own flags (`node <flags> …/bin.js`):
   `--enable-source-maps`, `--max-old-space-size`, `--no-warnings`, `--no-deprecation`,
   `--trace-warnings`, `--trace-deprecation`, `--dns-result-order` and the CA choices

@@ -31,6 +31,7 @@
 // `.bind`), which counts as every op; a tagged template counts as a call.
 
 import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
+import { keywordAcross, keywordMatches, partsShown, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
 import {
   NEVER_OPS,
   NEVER_RULES,
@@ -54,10 +55,42 @@ import {
   neverPropertyEffect,
   neverTableEffect,
 } from "./rules/never.js";
+import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import type { Source } from "./source.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
 
 export const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
+
+/** String tests whose literal argument never becomes part of the result (`q.indexOf('javascript:')`). */
+const STRING_TESTS: ReadonlySet<string> = new Set(["indexOf", "lastIndexOf", "startsWith", "endsWith", "includes", "search", "match", "test", "split"]);
+
+/** How many times the scan looks again for a keyword across literals after setting aside literals no text can join; past it, it does not pass. */
+const MAX_ACROSS_ROUNDS = 64;
+
+/** How far back the scan looks for the `(` of a literal's call; past it the literal is judged as a part. */
+const MAX_ARGUMENTS_SCAN = 4096;
+
+/** The record classes whose getters give field data, never the text of their arguments. */
+const GETTER_CLASSES: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate"]);
+
+/** Query and logging calls by their whole name, whose literal arguments no text can join. */
+const ALONE_CALLS: ReadonlySet<string> = new Set([
+  "A4S.count",
+  "GlideQuery.parse",
+  "GlideFilter",
+  "GlideFilter.checkRecord",
+  "gs.info",
+  "gs.warn",
+  "gs.error",
+  "gs.debug",
+  "gs.log",
+  "gs.print",
+  "gs.addInfoMessage",
+  "gs.addErrorMessage",
+]);
+
+/** The text after a `javascript:` outside a string literal that a finding shows (cut again to 80 characters). */
+const SHOWN_REST = 120;
 
 /** Rules this module emits besides the catalogue's safety rules. */
 export const FALLBACK_RULES: readonly RuleDef[] = [{ id: ANALYZER_INTERNAL, tier: "R", suppressible: false }];
@@ -312,6 +345,9 @@ function mayCreateRecord(name: string): boolean {
 const MAX_CHAIN = 8;
 /** Distinct typed receivers kept per variable; past it the variable is also untyped. */
 const MAX_RECEIVERS = 8;
+
+/** A member key the scan reads: a number, or one string literal (masked to its quotes); sticky. */
+const READ_KEY = /\s*(?:\d+|(['"])[^'"\n]*\1)\s*\]/y;
 
 interface Receiver {
   /** The class or global; absent when not known. */
@@ -858,6 +894,182 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       if (joined) out.push(value);
     }
     return out;
+  }
+
+  /** The `(` of the call whose argument list holds offset `k` at its own level, if any within {@link MAX_ARGUMENTS_SCAN} characters. */
+  const openParen = (k: number): number | undefined => {
+    let depth = 0;
+    for (let j = k; j >= 0 && j > k - MAX_ARGUMENTS_SCAN; j--) {
+      const c = m[j];
+      if (c === ")" || c === "]" || c === "}") depth++;
+      else if (c === "(" || c === "[" || c === "{") {
+        if (depth === 0) return c === "(" ? j : undefined;
+        depth--;
+      }
+    }
+    return undefined;
+  };
+  /** Whether the script uses the global `root` only to call its methods or to construct it: it does not change, replace or pass it. */
+  const onlyCalled = new Map<string, boolean>();
+  const usedOnlyToCall = (root: string): boolean => {
+    let only = onlyCalled.get(root);
+    if (only !== undefined) return only;
+    only = true;
+    for (const match of m.matchAll(new RegExp(`(?<![\\w$])${root}(?![\\w$])`, "g"))) {
+      const before = back(match.index - 1);
+      if (m[before] === "." && !/(?<![\w$])global\s*$/.test(m.slice(Math.max(0, before - 16), before))) continue;
+      const rest = m.slice(match.index + root.length, match.index + root.length + 160);
+      if (/^\s*\.\s*[A-Za-z_$][\w$]*\s*\(/.test(rest)) continue;
+      if (/^\s*\(/.test(rest) && /(?<![\w$])new\s*$/.test(m.slice(Math.max(0, match.index - 16), match.index))) continue;
+      only = false;
+      break;
+    }
+    onlyCalled.set(root, only);
+    return only;
+  };
+
+  /** An operator that writes what is on its left: `=`, `+=`, `||=` and the like, not `==`. */
+  const WRITES = "(?:[-+*/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?!=)";
+  /**
+   * A member read by a key the scan cannot read (`o[k]`, `o['__define' + 'Getter__']`): it may be
+   * `__defineGetter__`, which every object has, `constructor` or a global. A number, or one string
+   * literal that names none of them, is read.
+   */
+  const memberByUnreadKey = (): boolean => {
+    for (const match of m.matchAll(/\[/g)) {
+      const before = back(match.index - 1);
+      const c = m[before];
+      if (c === undefined || !/[\w$)\]'"`]/.test(c)) continue;
+      let word = before;
+      while (word > 0 && /[\w$]/.test(m[word - 1]!)) word--;
+      // `return [a]`: an array, not a member.
+      if (/[\w$]/.test(c) && REGEX_KEYWORDS.has(m.slice(word, before + 1))) continue;
+      READ_KEY.lastIndex = match.index + 1;
+      const key = READ_KEY.exec(m);
+      if (!key) return true;
+      if (key[1] !== undefined && reachesDefiner(stringAt.get(skip(match.index + 1))?.value)) return true;
+    }
+    return false;
+  };
+  /**
+   * Members written or defined by a name the scan cannot read, or reached in a way it does not
+   * follow: `o[k] = …`, an object key that is a string or computed (`{ 'm': f }`, `{ [k]: f }`),
+   * `Object.defineProperty` and the like, `Reflect`, `.constructor`, `Object` as a value, a member
+   * read by a key the scan cannot read, `with`, `Proxy`, code it does not read (`eval`, `Packages`).
+   */
+  const anyMemberWritten =
+    new RegExp(
+      `\\]\\s*${WRITES}|\\]\\s*(?:\\+\\+|--)|(?:\\+\\+|--)\\s*[\\w$.\\s]*\\[|[{,]\\s*(?:['"\`][^'"\`\\n]*['"\`]|\\[[^\\]\\n]*\\])\\s*[:(]|` +
+        `(?<![\\w$])(?:defineProperty|defineProperties|setPrototypeOf|__defineGetter__|__defineSetter__|__proto__|assign|fromEntries|` +
+        `Reflect|constructor|getOwnPropertyDescriptors?|__lookupGetter__|__lookupSetter__|` +
+        `eval|Function|Proxy|GlideEvaluator|GlideScopedEvaluator|Packages|java|javax|JavaImporter|importPackage|importClass)(?![\\w$])|` +
+        `(?<![\\w$])Object(?![\\w$])(?!\\s*(?:\\.\\s*[A-Za-z_$]|\\())|Object\\s*\\.\\s*create(?![\\w$])|` +
+        `\\.\\s*prototype\\s*${WRITES}|(?<![\\w$])with\\s*\\(`,
+    ).test(m) || memberByUnreadKey();
+  /**
+   * Whether the script writes or defines a member named `name` on any object (`gr.getValue = …`, an
+   * object key, method or class member of that name), so a getter of that name may give anything.
+   */
+  const writtenMembers = new Map<string, boolean>();
+  const memberWrittenNamed = (name: string): boolean => {
+    let written = writtenMembers.get(name);
+    if (written === undefined) {
+      written =
+        anyMemberWritten ||
+        new RegExp(
+          `\\.\\s*${name}\\s*(?:${WRITES}|\\+\\+|--)|(?:\\+\\+|--)\\s*[\\w$.\\s]*\\.\\s*${name}(?![\\w$])|` +
+            `(?:^|[{,;}\\n])\\s*(?:(?:get|set|async|static)\\s+)?${name}\\s*[:(]`,
+        ).test(m);
+      writtenMembers.set(name, written);
+    }
+    return written;
+  };
+
+  /**
+   * A literal that is a whole argument of a query call, of a string test, of a getter of a record
+   * (`si.getValue('script')`, which gives field data, while the script writes no member of that
+   * name) or of a call the script makes only of a global (`gs.info`): no text can join it.
+   */
+  const alone = (s: StringLiteral): boolean => {
+    const before = back(s.start - 1);
+    const after = m[skip(s.end)];
+    if ((m[before] !== "(" && m[before] !== ",") || (after !== ")" && after !== ",")) return false;
+    const paren = m[before] === "(" ? before : openParen(before - 1);
+    const name = paren === undefined ? undefined : receiverBefore(paren);
+    if (name === undefined) return false;
+    const dot = name.lastIndexOf(".");
+    const method = name.slice(dot + 1);
+    if (dot !== -1 && (QUERY_METHODS.has(method) || STRING_TESTS.has(method))) return true;
+    const receivers = dot === -1 ? [] : receiversOf(name.slice(0, dot));
+    if (
+      RECORD_GETTERS.has(method) &&
+      !memberWrittenNamed(method) &&
+      receivers.length > 0 &&
+      receivers.every((r) => r.name !== undefined && GETTER_CLASSES.has(r.name))
+    )
+      return true;
+    const global = stripGlobal(name);
+    return ALONE_CALLS.has(global) && usedOnlyToCall(global.split(".")[0]!);
+  };
+
+  // A `javascript:` value (B-018). The scan follows no variable and no `+`, so a string literal
+  // is judged as a part with text the scan cannot see before and after it: each of its scripts
+  // must pass as rules/query-script.ts judges a string it cannot follow, its last script must end
+  // inside it, and it must not carry MIN_KEYWORD_PART or more characters of `javascript:` at an
+  // edge or as a whole piece (`'x=javasc' + 'ript:…'`). Only a whole argument of a query call, a
+  // string test, a record's getter or a `gs` log call is judged alone. A `javascript:` anywhere
+  // else in the text (a template, a regular expression, a comment, an E4X literal, a literal the
+  // scan misread) does not pass.
+  for (const s of strings) {
+    const own = stringScriptProblem(s.value);
+    const edge = own ? undefined : sequenceProblem([{ hole: "any" }, { text: s.value }, { hole: "any" }], "either", { boundaries: true });
+    const problem = own ?? (edge && !alone(s) ? edge : undefined);
+    if (problem) {
+      const shown = problem.text !== undefined ? problem.text : `javascript:${problem.script}`;
+      const why = own ? problem.problem : `the scan cannot see the text around a string in a script that does not parse, and ${problem.problem}`;
+      hit(s.start, QUERY_SCRIPT_RULE, `A string with \`${shownScript(shown)}\``, `${why}; if it reaches a query, ${QUERY_SCRIPT_WHY}`);
+    }
+  }
+  // Known parts read in order across the text between them, as on the parsed path: the literals in
+  // text order, with text the scan cannot see between them, which may be empty. A literal no text
+  // can join is text the scan cannot see itself.
+  if (![...hits.values()].some((h) => h.rule === QUERY_SCRIPT_RULE)) {
+    const gap: QueryPiece = { hole: "any" };
+    const joinless = new Set<number>();
+    for (let round = 0; round <= MAX_ACROSS_ROUNDS; round++) {
+      const pieces: QueryPiece[] = [gap];
+      strings.forEach((s, i) => pieces.push(joinless.has(i) ? gap : { text: s.value }, gap));
+      const span = keywordAcross(pieces);
+      if (!span) break;
+      const inSpan = strings.map((_, i) => i).filter((i) => 1 + 2 * i >= span.from && 1 + 2 * i <= span.to && !joinless.has(i));
+      const alones = round < MAX_ACROSS_ROUNDS ? inSpan.filter((i) => alone(strings[i]!)) : [];
+      if (alones.length > 0) {
+        for (const i of alones) joinless.add(i);
+        continue;
+      }
+      hit(
+        strings[inSpan[0] ?? 0]!.start,
+        QUERY_SCRIPT_RULE,
+        `Strings with \`${shownScript(partsShown(pieces.slice(span.from, span.to + 1)))}\``,
+        "the scan cannot see the text between strings in a script that does not parse, and text built at run time between these parts, " +
+          `even none, may complete javascript: with them; if it reaches a query, ${QUERY_SCRIPT_WHY}`,
+      );
+      break;
+    }
+  }
+
+  let literal = 0;
+  for (const match of keywordMatches(source.text)) {
+    while (literal < strings.length && strings[literal]!.end <= match.start) literal++;
+    const s = strings[literal];
+    if (s && s.start < match.start) continue;
+    const rest = source.text.slice(match.end, match.end + SHOWN_REST).split(/[\n\r\u2028\u2029]/)[0] ?? "";
+    hit(
+      match.start,
+      QUERY_SCRIPT_RULE,
+      `\`${shownScript(source.text.slice(match.start, match.end) + rest)}\` outside a string literal the scan reads`,
+      `the scan cannot tell which string holds it; if it reaches a query, ${QUERY_SCRIPT_WHY}`,
+    );
   }
 
   return [

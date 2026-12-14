@@ -13,6 +13,7 @@ build/analyzer/data/es-features.json
 build/analyzer/data/frame-read-strict.v1.json
 build/analyzer/data/glide-api.json
 build/analyzer/data/hot-tables.json
+build/analyzer/data/query-script.json
 build/analyzer/data/secret-patterns.json
 build/analyzer/data/server-globals.json
 build/analyzer/data/update-capture.json
@@ -32,6 +33,7 @@ build/analyzer/rules/hidden.js
 build/analyzer/rules/kb.js
 build/analyzer/rules/never.js
 build/analyzer/rules/perf.js
+build/analyzer/rules/query-script.js
 build/analyzer/rules/records.js
 build/analyzer/rules/trailer.js
 build/analyzer/rules/write.js

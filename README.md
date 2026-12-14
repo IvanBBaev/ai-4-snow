@@ -550,6 +550,21 @@ stop the run; they come back in `analysis`.
   table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:
   `DATA-SECRET-FIELD`, `DATA-SECRET-PROPERTY` and `DATA-CREDENTIAL-TABLE` need the user's
   `--allow` and are never suppressible by a comment.
+- Query scripts: a `javascript:` value in a query runs on the instance when the query runs, so a
+  read could write through one. Only one call of an allow-listed read-only date or user helper
+  with literal arguments passes (`javascript:gs.daysAgoStart(7)`, `javascript:gs.getUserID()`;
+  the list is `src/analyzer/data/query-script.json`); any other script, in any term of a query,
+  an `@` part of a `BETWEEN` or `ON` value, a `,` part of an `IN` value, the value of
+  `addQuery`, a GlideQuery filter or `A4S.count`, split across known parts of a query the script
+  joins (variables, parameters, `join`, `concat`), or in any other string of the script, is
+  `EXEC-QUERY-SCRIPT` (X, with the query's `table`): `--allow EXEC-QUERY-SCRIPT` sends it, never
+  on a protected instance. Known parts are read in order across the text built at run time
+  between them, which may be empty: they fail only where they supply at least 6 characters of one
+  `javascript:` (`'x=javasc' + v`, `'x=javas' + String() + 'c' + String() + 'ript:…'`) or end
+  with a script that text could continue; ordinary parts pass (`'PRJ' + n`, `h + ':00'`,
+  `d + ' ' + h + ':00:00'`). What a value built at run time holds (a property read back,
+  `replace`, a `--file` parameter, a keyword whose known parts supply fewer than 6 of its
+  characters) is not judged (B-953).
 - Schema preflight (`KB-*`): with knowledge of the selected instance (`check -i <name>`, `run`;
   the build named by `run --kb`, else the current one, and only while it describes the host the
   profile points to), the script's literal tables, fields, dot-walks and encoded queries are

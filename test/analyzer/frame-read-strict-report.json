@@ -1,0 +1,209 @@
+{
+  "$comment": [
+    "FRAME-READ-STRICT's refusals over the read scripts of test/analyzer/corpus/ and the js examples of skills/ai-4-snow/SKILL.md, each judged in a story frame (B-967, item 5).",
+    "Every script here only reads, so each refusal is a false refusal; the rule stays on in frames whatever the count (OD-53 I4-U20). B-261's corpus joins once it exists.",
+    "test/analyzer/frame-read-strict.test.js computes this file and fails when it is stale; UPDATE_FRAME_REPORT=1 rewrites it."
+  ],
+  "rule": "FRAME-READ-STRICT",
+  "listVersion": 1,
+  "scripts": 14,
+  "passed": 7,
+  "falseRefusals": 7,
+  "entries": [
+    {
+      "script": "skill/example-1",
+      "verdict": "pass"
+    },
+    {
+      "script": "skill/example-2",
+      "verdict": "pass"
+    },
+    {
+      "script": "agent/business-rules-on-table.js",
+      "verdict": "pass"
+    },
+    {
+      "script": "agent/change-request-classes.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "message": "CIUtils is not on the frame's read list."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "message": "Helper is not on the frame's read list."
+        },
+        {
+          "lines": [
+            7
+          ],
+          "message": "A query term of addEncodedQuery() holds javascript:, which the instance runs as a script: in a story frame no string spells it."
+        },
+        {
+          "lines": [
+            12
+          ],
+          "message": "ChangeRequest is not on the frame's read list."
+        }
+      ]
+    },
+    {
+      "script": "agent/ci-relationships.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            10
+          ],
+          "message": "A query term of addQuery() is not a literal: in a story frame each table, field, operator, value and encoded query is a string, number or boolean literal the analyzer can read (a parameter, A4S.params, a value read from a record or a variable written more than once is not)."
+        },
+        {
+          "lines": [
+            10
+          ],
+          "message": "A query term of addOrCondition() is not a literal: in a story frame each table, field, operator, value and encoded query is a string, number or boolean literal the analyzer can read (a parameter, A4S.params, a value read from a record or a variable written more than once is not)."
+        },
+        {
+          "lines": [
+            21
+          ],
+          "message": "gs.info is not on the frame's read list; of gs the list has only getProperty: printing is outside the list, as the result comes back through return."
+        }
+      ]
+    },
+    {
+      "script": "agent/count-open-by-priority.js",
+      "verdict": "pass"
+    },
+    {
+      "script": "agent/group-members.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            5
+          ],
+          "message": "A query term of addQuery() is not a literal: in a story frame each table, field, operator, value and encoded query is a string, number or boolean literal the analyzer can read (a parameter, A4S.params, a value read from a record or a variable written more than once is not)."
+        }
+      ]
+    },
+    {
+      "script": "agent/property-values.js",
+      "verdict": "pass"
+    },
+    {
+      "script": "agent/recent-changes.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            4
+          ],
+          "message": "A query term of addEncodedQuery() holds javascript:, which the instance runs as a script: in a story frame no string spells it."
+        }
+      ]
+    },
+    {
+      "script": "agent/script-include-idioms.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            3
+          ],
+          "message": "Class is not on the frame's read list: it is a script include, whose code the analyzer does not see."
+        },
+        {
+          "lines": [
+            4
+          ],
+          "message": ".prototype reaches a prototype, which every object of its kind shares: in a story frame a script neither reads nor writes it."
+        },
+        {
+          "lines": [
+            6,
+            7,
+            10,
+            16
+          ],
+          "message": "This sets a member of a value that may be a record, a parameter or an object every script shares: in a story frame a script changes only its own object and array literals."
+        },
+        {
+          "lines": [
+            6
+          ],
+          "message": "A member of a value the analyzer cannot type is read by a name it cannot tell: in a story frame a script reads only fields and listed methods of such a value."
+        },
+        {
+          "lines": [
+            11
+          ],
+          "message": "this may be the global object, through which a script reaches every global: in a story frame a script does not use this."
+        },
+        {
+          "lines": [
+            18
+          ],
+          "message": "Object.extendsObject is not on the frame's read list; of Object the list has only keys, create, getOwnPropertyNames, isFrozen, isSealed, isExtensible, entries, and values."
+        },
+        {
+          "lines": [
+            18,
+            23,
+            32
+          ],
+          "message": "global is not on the frame's read list: it reaches every global, script includes too."
+        },
+        {
+          "lines": [
+            35
+          ],
+          "message": "new Counter() constructs with a value the analyzer cannot resolve to one of the script's own functions: in a story frame a script constructs only what it can see."
+        },
+        {
+          "lines": [
+            36
+          ],
+          "message": "add() is called on a value the analyzer cannot type, and no value on the frame's read list has add: in a story frame a script calls only the listed read methods."
+        }
+      ]
+    },
+    {
+      "script": "agent/script-include-search.js",
+      "verdict": "pass"
+    },
+    {
+      "script": "agent/stale-incidents.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            6
+          ],
+          "message": "A query term of addQuery() is not a literal: in a story frame each table, field, operator, value and encoded query is a string, number or boolean literal the analyzer can read (a parameter, A4S.params, a value read from a record or a variable written more than once is not)."
+        }
+      ]
+    },
+    {
+      "script": "agent/table-fields.js",
+      "verdict": "pass"
+    },
+    {
+      "script": "agent/user-by-email.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            12
+          ],
+          "message": "A query term of addQuery() is not a literal: in a story frame each table, field, operator, value and encoded query is a string, number or boolean literal the analyzer can read (a parameter, A4S.params, a value read from a record or a variable written more than once is not)."
+        }
+      ]
+    }
+  ]
+}

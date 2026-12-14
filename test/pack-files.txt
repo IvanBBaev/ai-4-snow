@@ -10,6 +10,7 @@ build/analyzer/ast.js
 build/analyzer/attempts.js
 build/analyzer/data/dangerous.json
 build/analyzer/data/es-features.json
+build/analyzer/data/frame-read-strict.v1.json
 build/analyzer/data/glide-api.json
 build/analyzer/data/hot-tables.json
 build/analyzer/data/secret-patterns.json
@@ -17,6 +18,7 @@ build/analyzer/data/server-globals.json
 build/analyzer/data/update-capture.json
 build/analyzer/encoded-query.js
 build/analyzer/fallback.js
+build/analyzer/frame-list.js
 build/analyzer/group.js
 build/analyzer/index.js
 build/analyzer/parse.js
@@ -25,6 +27,7 @@ build/analyzer/rules/correctness.js
 build/analyzer/rules/dangerous.js
 build/analyzer/rules/data.js
 build/analyzer/rules/es.js
+build/analyzer/rules/frame.js
 build/analyzer/rules/hidden.js
 build/analyzer/rules/kb.js
 build/analyzer/rules/never.js
@@ -167,6 +170,7 @@ build/story/engine/apply.js
 build/story/engine/check.js
 build/story/engine/frame-open.js
 build/story/engine/preview.js
+build/story/evidence-templates.js
 build/story/frame.js
 build/story/guard.js
 build/story/journal.js

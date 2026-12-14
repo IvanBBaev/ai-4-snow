@@ -50,6 +50,7 @@ const MODULES = {
   "story/stop": "B-920",
   "story/commands/stop": "B-920",
   "history-resolve": "B-921",
+  "story/evidence-templates": "B-967",
   "story/lease": "B-922",
   "story/budget": "B-922",
   "story/guard": "B-948",

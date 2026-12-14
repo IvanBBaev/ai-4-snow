@@ -460,6 +460,84 @@ export function withTrailer(script: string, trailer?: string): string {
   return trailer ? `${script}\n${trailer}` : script;
 }
 
+/** A script `wrapScript` built, split at its run's literal (B-967). */
+export interface WrappedParts {
+  /** The wrapper's start and the prelude, up to the literal. */
+  before: string;
+  /** The run's literal: `scriptLiteral` of the nonce, the hooks' values, the parameters and the body. */
+  literal: string;
+  /** The compiler, the epilogue and the attribution trailer, after the literal. */
+  after: string;
+  /** Where the value of the literal's `params` member, `A4S.params`, sits in `literal`. */
+  params: { start: number; end: number };
+}
+
+/** The end of the JSON value at `at`, written as JSON.stringify writes it (no whitespace); -1 when none is there. */
+function jsonValueEnd(text: string, at: number): number {
+  const first = text[at];
+  if (first === '"') {
+    for (let i = at + 1; i < text.length; i++) {
+      if (text[i] === "\\") i++;
+      else if (text[i] === '"') return i + 1;
+    }
+    return -1;
+  }
+  if (first === "{" || first === "[") {
+    let depth = 0;
+    for (let i = at; i < text.length; i++) {
+      const c = text[i];
+      if (c === '"') {
+        const end = jsonValueEnd(text, i);
+        if (end < 0) return -1;
+        i = end - 1;
+      } else if (c === "{" || c === "[") {
+        depth++;
+      } else if ((c === "}" || c === "]") && --depth === 0) {
+        return i + 1;
+      }
+    }
+    return -1;
+  }
+  const primitive = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(text.slice(at, at + 64));
+  return primitive ? at + primitive[0].length : -1;
+}
+
+/** Where the value of the one top-level member `key` of a JSON object text sits; undefined when it has none, or two. */
+function memberSpan(json: string, key: string): { start: number; end: number } | undefined {
+  let found: { start: number; end: number } | undefined;
+  let at = 1;
+  while (json[at] === '"') {
+    const keyEnd = jsonValueEnd(json, at);
+    if (keyEnd < 0 || json[keyEnd] !== ":") return undefined;
+    const valueEnd = jsonValueEnd(json, keyEnd + 1);
+    if (valueEnd < 0) return undefined;
+    if (JSON.parse(json.slice(at, keyEnd)) === key) {
+      if (found) return undefined;
+      found = { start: keyEnd + 1, end: valueEnd };
+    }
+    at = json[valueEnd] === "," ? valueEnd + 1 : valueEnd;
+  }
+  return at === json.length - 1 && json[at] === "}" ? found : undefined;
+}
+
+/**
+ * The run's literal of a script `wrapScript` built, located the way it writes it (B-967): the
+ * JSON object right after the prelude, read as JSON to its end and followed by the compiler, in a
+ * text that starts and ends as the wrapper does; and its `params` member, the one place a run's
+ * parameters reach the posted text. Undefined for any other text.
+ */
+export function wrappedParts(posted: string): WrappedParts | undefined {
+  if (!posted.startsWith(WRAPPER_START) || !posted.endsWith(`\n${WRAPPER_SUFFIX}`)) return undefined;
+  const open = posted.indexOf('({"nonce":', WRAPPER_START.length);
+  if (open < 0) return undefined;
+  const start = open + 1;
+  const end = jsonValueEnd(posted, start);
+  if (end < 0 || !posted.startsWith(`, ${WRAPPER_COMPILER})${WRAPPER_INNER}`, end)) return undefined;
+  const literal = posted.slice(start, end);
+  const params = memberSpan(literal, "params");
+  return params ? { before: posted.slice(0, start), literal, after: posted.slice(end), params } : undefined;
+}
+
 const REASON_MAX = 120;
 
 /**

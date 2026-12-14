@@ -9,6 +9,7 @@
 // A finding of the never list (B-019, src/never/) blocks on every profile: no flag, comment or
 // downgrade lowers it, `--allow` of its rule is a usage error, and it is not counted as a write
 // the profile refused (the list refuses it), so its decision is `block`, never `protected`.
+// Inside a story frame, FRAME-READ-STRICT (B-967, rules/frame.ts) is held the same way.
 // A script the analyzer could not parse is never forced onto a protected instance: only a text
 // scan judged it, so neither the load guard nor the exact write rules ran. Its PERF escalations
 // stay forceable and suppressible until PERF-PRECISION (OD-30).
@@ -80,6 +81,12 @@ export interface PolicyContext {
    * never blocked for it; the output names the consent instead. A refused write still is.
    */
   confirmationLater?: boolean;
+  /**
+   * The script runs inside a story frame: its id and the never list's version it was opened
+   * with (B-967; shared with B-947 and B-925). FRAME-READ-STRICT judges the script, and its
+   * findings hold like the never list's. No caller sets it before frames exist (B-908, B-948).
+   */
+  frame?: { id: string; neverVersion: number };
 }
 
 /** An inline suppression, already parsed and validated (reason present) by the caller. */
@@ -122,6 +129,8 @@ export interface PolicyResult {
   writeRefused: boolean;
   /** A finding of the never list (B-019) blocks: nothing unlocks the script on any profile; `decision` is `block`. */
   neverBlocked: boolean;
+  /** FRAME-READ-STRICT blocks (B-967): in a frame nothing unlocks the script on any profile; `decision` is `block`. */
+  frameBlocked: boolean;
   suppressed: AppliedSuppression[];
   /** Command-line errors; non-empty exactly when `decision` is `usage`. */
   usage: string[];
@@ -172,6 +181,13 @@ export const POLICY_PROPERTY_RULE = "WRITE-POLICY-PROPERTY";
 /** `--allow` of this rule also turns off the CLI's secret redaction for the run (reviews/07 §4.5). */
 export const SECRET_REDACTION_RULE = "DATA-SECRET-FIELD";
 
+/**
+ * FRAME-READ-STRICT (B-967): inside a story frame an agent's script uses only the positive list of
+ * read APIs (rules/frame.ts). Its findings hold like the never list's, on every profile: a block
+ * nothing resolves, never forced, suppressed or lowered, and `--allow` of it is a usage error.
+ */
+export const FRAME_RULE = "FRAME-READ-STRICT";
+
 export function decidePrerun(input: PolicyInput): PolicyResult {
   const { flags, context } = input;
   const rules = new Map<string, RuleDef>(POLICY_RULES.map((r) => [r.id, r]));
@@ -188,7 +204,10 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // protected instance, so whether it could be rolled back does not matter there. A never
   // finding blocks, whatever the rule that reported it said.
   let findings: PolicyFinding[] = input.findings.filter((f) => !(context.protected && f.rule === "WRITE-NO-ROLLBACK")).map((f) => ({ ...f }));
-  for (const f of findings) if (NEVER_RULES.has(f.rule)) holdNever(f);
+  for (const f of findings) {
+    if (NEVER_RULES.has(f.rule)) holdNever(f);
+    else if (f.rule === FRAME_RULE) holdFrame(f);
+  }
   const hasWriteTier = findings.some((f) => tierOf(f.rule) !== "R");
 
   // 2. Escalations.
@@ -266,22 +285,23 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // No flag unlocks anything on a protected instance, so there is nothing to report as unused.
   if (!context.protected) findings.push(...unusedFlagFindings(findings, flags, tierOf, rules));
 
-  // 7. Decide. A never finding comes first: the script never runs, on any profile. Then a refused
-  // write: no flag and no fix of another finding sends it. A block comes before the protected
-  // confirmation, so the user confirms the script that runs.
+  // 7. Decide. A never finding comes first: the script never runs, on any profile; so does a
+  // FRAME-READ-STRICT one in a frame. Then a refused write: no flag and no fix of another finding
+  // sends it. A block comes before the protected confirmation, so the user confirms the script that runs.
   const neverBlocked = findings.some((f) => f.never && f.action === "block");
-  const writeRefused = !neverBlocked && context.protected && (flags.write || refused.size > 0);
+  const frameBlocked = findings.some((f) => f.rule === FRAME_RULE && f.action === "block");
+  const writeRefused = !neverBlocked && !frameBlocked && context.protected && (flags.write || refused.size > 0);
   // OD-30 (U16): no block without a finding. --write alone, refused, gets one of its own.
   if (writeRefused && refused.size === 0) findings.push(writeRefusedFinding());
   let decision: Decision = "pass";
   if (usage.length > 0) decision = "usage";
-  else if (neverBlocked) decision = "block";
+  else if (neverBlocked || frameBlocked) decision = "block";
   else if (writeRefused) decision = "protected";
   else if (findings.some((f) => f.action === "block")) decision = "block";
   else if (context.protected && !flags.allowProtected && !context.confirmationLater) decision = "protected";
   else if (findings.some((f) => f.action === "warn")) decision = "warn";
 
-  return { decision, findings, forced: [...forced], refused: [...refused], writeRefused, neverBlocked, suppressed, usage };
+  return { decision, findings, forced: [...forced], refused: [...refused], writeRefused, neverBlocked, frameBlocked, suppressed, usage };
 }
 
 /** A finding of the never list: a block nothing resolves, with no flag to name (B-019). */
@@ -289,6 +309,14 @@ function holdNever(f: PolicyFinding): void {
   f.never = true;
   f.action = "block";
   f.resolve = "none";
+  delete f.unlock;
+}
+
+/** A FRAME-READ-STRICT finding (B-967): held like the never list's, as a certain block nothing resolves. */
+function holdFrame(f: PolicyFinding): void {
+  f.action = "block";
+  f.resolve = "none";
+  f.certain = true;
   delete f.unlock;
 }
 
@@ -300,6 +328,7 @@ function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, co
   if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
   for (const id of flags.allow) {
     if (NEVER_RULES.has(id)) errors.push(`--allow ${id}: ${id} is on the never list; no flag unlocks it`);
+    else if (id === FRAME_RULE) errors.push(`--allow ${id}: ${id} refuses a script in a story frame whatever the flags; no flag unlocks it`);
     else if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
   }
   return errors;

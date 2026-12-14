@@ -350,6 +350,120 @@ evaluator, `new Function`), Java, and anything done outside a script sent throug
 not stopped ([Analyzer limits](#analyzer-limits)). The owner's policy may only add rows (OD-42 D6); every row
 added or changed bumps the version.
 
+### Strict reads in a story frame (FRAME-READ-STRICT)
+
+Inside a story frame an agent's script passes only if everything it uses is on a positive list of
+read APIs (B-967; OD-53 I4-U20): one versioned data file, `src/analyzer/data/frame-read-strict.v1.json`
+(version 1), with a source per row. It allows the read methods of GlideRecord, GlideRecordSecure
+and GlideAggregate, a field's reads (`getValue`, `getDisplayValue`, `toString`, `nil`),
+GlideDateTime's constructor, getters and date arithmetic, `gs.getProperty`, `JSON.parse` and
+`JSON.stringify`, the wrapper's `A4S.table`, `A4S.count` and `A4S.params`, and ECMAScript's own
+objects. The file is validated when it loads: an unknown key, a reflective member or a query call
+that is none of its row's calls refuses it whole. The rule applies only once frames exist: no
+command opens one yet (B-908), `run` hands the frame to the analyzer in B-948, and without a frame
+no verdict changes.
+
+Anything else the analyzer sees in the script's text is refused before any request, one finding
+per site:
+
+- a class or global off the list: `GlideQuery`, `GlideFilter`, `GlideEvaluator`,
+  `GlideScopedEvaluator`, `Packages`, `eval`, a script include, an application's namespace;
+  and the top level's `arguments`, which are the run wrapper's (its `A4S`, with the write helpers
+  on an unprotected profile);
+- a method of a record that is not on the list, writes included, and `gs.*` but `getProperty`:
+  `gs.include`, and printing too, as the result comes back through `return`; and a member of a
+  value the analyzer cannot type read as a value (by a dot, a computed name or destructuring)
+  under a name that is no field's (lower case, and no catalogued effect's or global's) and no
+  listed method's, or all of them by a rest element;
+- a call whose function the analyzer cannot resolve: a method it cannot name, an indirect call, a
+  call of a variable that holds anything but the script's own function, `.call`, `.apply` or
+  `.bind` of anything but the script's own function, or taken as a value, a callback of a built-in
+  that is not the script's own function, ECMAScript's own or a listed static that takes no query
+  term;
+- `Object.create` with property descriptors (their getters and setters run on a read or a write),
+  with a prototype the script does not own, or through `.call` or `.apply`;
+- a function the script did not write as a value: a listed static or method such as `A4S.count`
+  or `gr.getValue`, a method of ECMAScript's own values, a prototype, a global's function, a
+  member of a listed function. It is only called where it is named (`gs.getProperty('x')`),
+  tested (`typeof`, a condition, an operand) or given to the built-in itself that calls it at
+  once (`list.map(Math.abs)`). Kept in a variable, a literal, a member, a prototype, a getter's or
+  a reviver's return, an argument or a thrown value it is refused, and so is any member read off it:
+  `.call`, `.apply` and `.bind` (so a borrowed built-in such as
+  `Object.prototype.hasOwnProperty.call(…)` or `Math.max.apply(…)` is refused; call the method
+  on the script's own value instead), `.valueOf`, which hands it back, and any other name; called
+  later under another name, it would run with query terms the analyzer never reads;
+- a call on the script's own value, or on one the analyzer cannot type, under a name where the
+  script may have put a value that could be a function it did not write: by a literal, a write, a
+  getter, a prototype given to `Object.create`, a reviver's return (which may stand under any key
+  of the parsed value), or a write by a key the analyzer cannot tell (which may set the object's
+  prototype, so the written value's members count too). Such a call runs what stands there, not
+  the method of that name;
+- a member the language or a built-in calls by itself (`toJSON`, with a key the script chose,
+  `toString`, `valueOf`, `toLocaleString`, `toISOString`, `join`, `get`, `set`, `then`,
+  `next`, or one whose name the analyzer cannot tell) given a value that may be a function the
+  script did not write, in a literal, a class or a write, and a getter there that returns one;
+- `this`, `with`, a tagged template, `import()` and a reflective member (`constructor`,
+  `__proto__`, `__parent__`, `caller`, Rhino's `__noSuchMethod__` and `__iterator__`, the
+  getter and setter definers, …), read, written, or as a key of an object literal or a class;
+- a write to anything but the script's own object and array literals: a record's field (a write's
+  preparation), a global, a prototype, the run's parameters; and a method that changes its receiver
+  (`push`, `sort`, `splice`, a Date setter, …) on a value the script does not own, borrowed onto a
+  record included;
+- `__a4s` in any name or string, and `javascript:` in a string the script writes or the analyzer
+  resolves (a literal, a template's raw and cooked text, a run of known strings joined by `+`, a
+  value it resolves), folded as Java folds case (ſ, ı and İ included) and with whitespace or
+  control characters inside the keyword or before its colon, with no allow-list; a string built at
+  run time is a limit below;
+- a query term that is not a string, number or boolean literal the analyzer can read: the table
+  of `new GlideRecord(…)` or `A4S.table(…)` and each argument of `addQuery`, `addEncodedQuery`,
+  `get`, `orderBy`, `addAggregate`, `A4S.count` and the other query calls; a parameter,
+  `A4S.params` or a value read from a record is none;
+- a script that does not parse, or that the analyzer fails on, whole.
+
+The findings carry `resolve: "none"` and no `unlock`. No `--write`, `--allow`, `--force`,
+`--allow-heavy` or comment lowers them, on any profile, and `--allow FRAME-READ-STRICT` exits 64.
+`next` lists the allowed APIs and says how to rewrite the script: read with them and literal
+queries, return the result, and let the CLI write through the change set. The rule refuses reads
+too: `test/analyzer/frame-read-strict-report.json` counts and lists the corpus's read scripts it
+refuses, and it stays on in frames whatever that count (OD-53). Its limits, each pinned in
+`test/analyzer/bypass.test.js`:
+
+- A listed read still runs the instance's own read-time scripts: query business rules, ACL scripts
+  (GlideRecordSecure), calculated fields and the stored script of a literal query's `DYNAMIC`
+  filter. They are the instance's configuration, as business rules are.
+- Only query terms must be literals: a string built at run time (`['java', 'script:'].join('')`)
+  is not seen, and can reach a listed read that takes no query term (a field's name in
+  `getDisplayValue`), which the platform is not known to evaluate (B-219 checks it).
+- A listed static (`Math.abs`, `JSON.stringify`, …) and ECMAScript's own callables given as a
+  callback to a built-in are taken to ignore the receiver it passes, as ECMAScript says. How Rhino
+  hands them a receiver is not yet checked on an instance (B-219).
+- A lower-case member of a value the analyzer cannot type, read as a value, is taken as a field:
+  only its calls are judged, and a call through a variable, `.call`, `.apply`, a callback, a
+  member a built-in calls by itself and a call under a method's name of an object that keeps it are
+  refused.
+- The platform's own conversions of its values (a field's `toString` in `'' + gr.field`,
+  `JSON.stringify` of a record) are taken as reads.
+- A write by a name the analyzer cannot tell (`box[A4S.params.key] = …`) may name `__proto__` at
+  run time. Its value must be no function the script did not write, and a call on `box` is judged
+  by the written value's members too; a read through such a prototype answers with its members (a
+  record's fields, for one).
+- It judges the script's text, as the rest of the analyzer does: an accident guard (R-10).
+
+The evidence POSTs (the preview, the apply, the CHECK and `history resolve`) are golden templates
+whose only parameters sit in the `A4S.params` literal. Each registers its generator in
+`src/story/evidence-templates.ts` in its own item (B-911, B-916, B-918, B-921), and a property test
+holds every registered one, and sample generators on the same wrapper, to two things. A generator
+hands its parameters to `wrapScript` whole, once, and reads none of them: only `wrapScript`'s
+serialization of the run's literal may touch them, so a member read, a copy, a JSON round trip, a
+`scriptLiteral` of its own, a second `wrapScript` after reading the first one's literal back or a
+check fails it, whatever the key, the path or the values; their values sit behind getters, so
+inspecting them shows none, and calling the getters fails too. And 10,000 hostile parameter sets,
+each with a hostile value at every parameter the generator declares (a path of keys), leave the
+posted text byte-identical outside `A4S.params`. What remains: a generator that reads its own
+posted text back (`wrappedParts`, `splitAtParams`, a pattern) and splices a value elsewhere is not
+seen by the parameter guard, and is caught for the parameters it declares only (generators are
+reviewed repository code).
+
 ## What it does not protect against
 
 - **A compromised or steered agent with shell access.** The agent runs as the same OS user as

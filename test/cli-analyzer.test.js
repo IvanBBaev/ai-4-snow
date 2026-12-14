@@ -50,6 +50,18 @@ test("--write without --reason exits 64 before anything is sent", async () => {
   assert.deepEqual(instance.calls, []);
 });
 
+test("--allow FRAME-READ-STRICT exits 64 before anything is sent: no flag unlocks a story frame's read list (B-967)", async () => {
+  const { exit, json, instance } = await run(READ, ["--allow", "FRAME-READ-STRICT"]);
+  assert.equal(exit, 64);
+  assert.match(json.message, /FRAME-READ-STRICT refuses a script in a story frame whatever the flags; no flag unlocks it/);
+  assert.deepEqual(instance.calls, []);
+  const file = path.join(tempDir("ai4snow-frame-"), "s.js");
+  writeFileSync(file, READ);
+  const checked = await runCli(["check", file, "--allow", "FRAME-READ-STRICT"], { env: testEnv() });
+  assert.equal(checked.exit, 64);
+  assert.match(checked.json.message, /no flag unlocks it/);
+});
+
 test("--write --reason sends with rollback recording on; --no-rollback turns it off", async () => {
   const on = await run(WRITE, ["--write", "--reason", "user asked"]);
   assert.equal(on.exit, 0);

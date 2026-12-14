@@ -16,8 +16,8 @@ import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
-import { NEVER_RULES } from "../../build/never/index.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
+import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 
 const RULES = new Map(
   [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...NEVER_RULE_DEFS, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]),
@@ -1036,5 +1036,216 @@ for (const [name, script, over, why] of UNLOADED_GAPS) {
     });
     assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}
+
+// FRAME-READ-STRICT's refusals of B-967's review rounds 1 and 2: each reaches a write, the global
+// object, a query term the analyzer cannot read, or code it does not see, through what the list
+// allows. Each is refused in a story frame, on unprotected and protected profiles, whatever the
+// flags.
+const FRAME_BLOCKED = [
+  ["the wrapper's A4S reached through the top level's arguments", "var kgfixApi = arguments[0];\nreturn typeof kgfixApi;"],
+  [
+    "a member of an untyped value taken as a value under a name no field has",
+    "function kgfixPick(api) {\n  return api.kgfixHelper;\n}\nreturn typeof kgfixPick({});",
+  ],
+  [
+    "a member of an untyped value taken by destructuring under a name no field has",
+    "function kgfixTake(api) {\n  var { kgfixWrite: kgfixTaken } = api;\n  return typeof kgfixTaken;\n}\nreturn kgfixTake({});",
+  ],
+  ["a record's write method taken by destructuring", "var gr = new GlideRecord('x_kg_task');\nvar { deleteRecord } = gr;\nreturn typeof deleteRecord;"],
+  ["property descriptors given to Object.create", "var kgfixHold = Object.create(null, { 0: { value: 1 } });\nreturn typeof kgfixHold;"],
+  ["Object.create with a prototype the script does not own", "function kgfixChild(proto) {\n  return Object.create(proto);\n}\nreturn typeof kgfixChild;"],
+  [
+    "a helper read off the top level's arguments, made a setter by Object.create and run by a borrowed push",
+    "var kgfixApi = arguments[0];\nvar kgfixHelper = kgfixApi.kgfixWrite;\nvar kgfixHolder = Object.create(null, { 0: { set: kgfixHelper } });\nvar gr = new GlideRecord('x_kg_task');\n[].push.call(kgfixHolder, gr);\nreturn 1;",
+  ],
+  ["a borrowed built-in on a null receiver, which Rhino gives the global object", "var kgfixTop = [].concat.call(null);\nreturn kgfixTop.length;"],
+  ["a borrowed built-in on a missing receiver", "return typeof Object.prototype.valueOf.call();"],
+  ["a borrowed built-in bound to undefined", "var kgfixBound = [].slice.bind(undefined);\nreturn typeof kgfixBound;"],
+  [
+    "a borrowed built-in on a var read before its declaration runs",
+    "var kgfixEarly = [].concat.call(kgfixLater);\nvar kgfixLater = [];\nreturn kgfixEarly.length;",
+  ],
+  [
+    "a borrowed built-in on a var a hoisted function may read first",
+    "function kgfixFirst() {\n  return [].concat.call(kgfixList);\n}\nvar kgfixList = [];\nreturn kgfixFirst().length;",
+  ],
+  [
+    "a borrowed built-in on a function declared in a block that may not have run",
+    "if (A4S.params.kgfix_flag) {\n  function kgfixLate() {}\n}\nvar kgfixTop = [].concat.call(kgfixLate);\nreturn kgfixTop.length;",
+  ],
+  ["a borrowed built-in on a parameter", "function kgfixCat(v) {\n  return ''.concat.apply(v, ['x']);\n}\nreturn kgfixCat('a');"],
+  [
+    "the global object from a null receiver, a member of it taken as a value, and toJSON with a key the script chose",
+    "var kgfixTop = [].concat.call(null)[0];\nvar kgfixRun = kgfixTop.kgfixEval;\nreturn JSON.stringify({ 'x_kg_code()': { toJSON: kgfixRun } });",
+  ],
+  [
+    "toJSON given a function the script did not write",
+    "function kgfixWrap(api) {\n  return JSON.stringify({ toJSON: api.kgfix_run });\n}\nreturn kgfixWrap({});",
+  ],
+  ["valueOf set to a record's method", "function kgfixConv(record) {\n  var o = {};\n  o.valueOf = record.getValue;\n  return o;\n}\nreturn typeof kgfixConv;"],
+  [
+    "a member the analyzer cannot name given a function the script did not write",
+    "function kgfixPut(api, key) {\n  var o = {};\n  o[key] = api.kgfix_run;\n  return o;\n}\nreturn typeof kgfixPut;",
+  ],
+  ["join given a listed method taken as a value", "var kgfixList = { join: gs.getProperty, length: 1 };\nreturn typeof kgfixList;"],
+  ["a getter of toJSON that returns a listed method", "var kgfixLazy = { get toJSON() { return gs.getProperty; } };\nreturn JSON.stringify(kgfixLazy);"],
+  ["Rhino's call hook written on the script's own object", "var o = {};\no.__noSuchMethod__ = function () {\n  return 1;\n};\nreturn 1;"],
+  ["Rhino's iteration hook written by a computed name", "var o = {};\no['__iterator__'] = 1;\nreturn 1;"],
+  ["constructor written on the script's own object", "var o = {};\no.constructor = 1;\nreturn 1;"],
+  ["an object literal's prototype key", "var o = { __proto__: [] };\nreturn 1;"],
+  ["an object literal's getter definer key", "var o = { __defineGetter__: 1 };\nreturn 1;"],
+  ["push on a parameter", "function kgfixAdd(list) {\n  list.push(1);\n}\nreturn typeof kgfixAdd;"],
+  ["push on the run's parameters", "A4S.params.kgfix_list.push(1);\nreturn 1;"],
+  ["push borrowed onto a record", "var gr = new GlideRecord('x_kg_task');\nArray.prototype.push.call(gr, 1);\nreturn 1;"],
+  ["sort borrowed onto a record through apply", "var gr = new GlideRecord('x_kg_task');\n[].sort.apply(gr, []);\nreturn 1;"],
+  // Review round 2: a function the script did not write, kept or handed on, then called under a method's name.
+  [
+    "a listed static kept in an object literal and called under an array method's name",
+    "var kgfixBox = { map: A4S.count };\nreturn kgfixBox.map('x_kg_task', A4S.params.kgfix_q);",
+  ],
+  ["a listed method taken into a variable", "var kgfixRead = gs.getProperty;\nreturn typeof kgfixRead;"],
+  ["a listed static written to a member", "var kgfixBox = {};\nkgfixBox.map = A4S.count;\nreturn kgfixBox.map('x_kg_task', A4S.params.kgfix_q);"],
+  ["a listed static returned by a getter", "var kgfixBox = { get map() { return A4S.count; } };\nreturn kgfixBox.map('x_kg_task', A4S.params.kgfix_q);"],
+  [
+    "a listed static kept in a prototype given to Object.create",
+    "var kgfixBox = Object.create({ map: A4S.count });\nreturn kgfixBox.map('x_kg_task', A4S.params.kgfix_q);",
+  ],
+  [
+    "a listed static returned by a reviver",
+    "var kgfixBox = JSON.parse('{\"map\":1}', function (key, value) {\n  return key === 'map' ? A4S.count : value;\n});\nreturn kgfixBox.map('x_kg_task', A4S.params.kgfix_q);",
+  ],
+  [
+    "a listed static handed to the script's own function",
+    "function kgfixKeep(fn) {\n  return { map: fn };\n}\nreturn kgfixKeep(A4S.count).map('x_kg_task', A4S.params.kgfix_q);",
+  ],
+  ["a record's listed method taken by destructuring", "var gr = new GlideRecord('x_kg_task');\nvar { getValue } = gr;\nreturn typeof getValue;"],
+  ["a member of a listed function by a name the analyzer cannot tell", "var kgfixMember = Math.max[A4S.params.kgfix_k];\nreturn typeof kgfixMember;"],
+  [
+    "a listed static given to the script's own method named like a built-in that takes a callback",
+    "var kgfixOwn = { map: function (fn) {\n  return fn;\n} };\nreturn typeof kgfixOwn.map(gs.getProperty);",
+  ],
+  ["a listed static kept in an array", "var kgfixList = [A4S.count];\nreturn kgfixList.length;"],
+  [
+    "a record's query method bound to the record",
+    "var gr = new GlideRecord('x_kg_task');\nvar kgfixBox = { map: gr.addEncodedQuery.bind(gr) };\nkgfixBox.map(A4S.params.kgfix_q);\ngr.query();\nreturn gr.next();",
+  ],
+  ["a built-in method kept under another method's name", "var kgfixBox = { map: [].push };\nreturn kgfixBox.map(1);"],
+  [
+    "a listed static thrown and caught",
+    "try {\n  throw A4S.count;\n} catch (kgfixCaught) {\n  return { map: kgfixCaught }.map('x_kg_task', A4S.params.kgfix_q);\n}",
+  ],
+  [
+    "a member of an untyped value kept under a method's name on the script's own object",
+    "function kgfixWrap(api) {\n  var kgfixBox = { map: api.kgfix_fn };\n  return kgfixBox.map('x_kg_task', A4S.params.kgfix_q);\n}\nreturn kgfixWrap({});",
+  ],
+  // Review round 3: nothing is read off a function the script did not write, and a call is judged by
+  // what a reviver or a prototype set at run time may put under the name.
+  ["a listed static handed back by valueOf", "var kgfixRun = A4S.count.valueOf();\nreturn typeof kgfixRun;"],
+  [
+    "a listed static handed back by valueOf and returned by a reviver under a key from the text",
+    "var kgfixRun = A4S.count.valueOf();\nvar kgfixParsed = JSON.parse('{\"map\":1}', function (key, value) {\n  return key === 'map' ? kgfixRun : value;\n});\nreturn kgfixParsed.map('x_kg_task', A4S.params.kgfix_q);",
+  ],
+  [
+    "a listed static handed back by valueOf and set as a prototype by a key the analyzer cannot tell",
+    "var kgfixRun = A4S.count.valueOf();\nvar kgfixBox = {};\nkgfixBox[A4S.params.kgfix_k] = { map: kgfixRun };\nreturn kgfixBox.map('x_kg_task', A4S.params.kgfix_q);",
+  ],
+  [
+    "a listed static set as a prototype at run time and called as getValue by a helper",
+    "function kgfixCall(box) {\n  return box.getValue('x_kg_task', A4S.params.kgfix_q);\n}\nvar kgfixRun = A4S.count.valueOf();\nvar kgfixBox = {};\nkgfixBox[A4S.params.kgfix_k] = { getValue: kgfixRun };\nreturn kgfixCall(kgfixBox);",
+  ],
+  [
+    "a member of an untyped value returned by a reviver and called under a key from the text",
+    "function kgfixWrap(api) {\n  var kgfixParsed = JSON.parse('{\"map\":1}', function (key, value) {\n    return key === 'map' ? api.kgfix_fn : value;\n  });\n  return kgfixParsed.map('x_kg_task', A4S.params.kgfix_q);\n}\nreturn kgfixWrap({});",
+  ],
+  [
+    "a member of an untyped value set as a prototype by a key the analyzer cannot tell",
+    "function kgfixWrap(api) {\n  var kgfixBox = {};\n  kgfixBox[A4S.params.kgfix_k] = { map: api.kgfix_fn };\n  return kgfixBox.map('x_kg_task', A4S.params.kgfix_q);\n}\nreturn kgfixWrap({});",
+  ],
+  ["a listed static called through .call", "return gs.getProperty.call(null, 'x_kg.flag');"],
+  ["a listed static run through .apply on a null receiver", "return Math.max.apply(null, [1, 2]);"],
+  ["a member of a listed static read", "return JSON.parse.length;"],
+  ["a listed static turned to text", "return A4S.count.toString().length;"],
+  ["a global's .call", "return String.call(null, 1);"],
+  ["a global's .apply", "return parseInt.apply(null, ['1']);"],
+  ["a record's method called through .call", "var gr = new GlideRecord('x_kg_task');\nreturn gr.getValue.call(gr, 'number');"],
+  ["a method of an untyped value handed back by valueOf", "function kgfixRead(rec) {\n  return typeof rec.getValue.valueOf();\n}\nreturn kgfixRead({});"],
+  ["an array method applied through .apply", "var kgfixRows = [];\n[].push.apply(kgfixRows, [1, 2]);\nreturn kgfixRows.length;"],
+  ["a prototype's method lent through .call", "var kgfixBox = {};\nreturn Object.prototype.hasOwnProperty.call(kgfixBox, 'x');"],
+  ["a prototype read", "return typeof Array.prototype;"],
+  [
+    "a call on an untyped value whose method's name the script fills elsewhere",
+    "function kgfixCall(value) {\n  return value.map('x_kg_task', A4S.params.kgfix_q);\n}\nfunction kgfixWrap(api) {\n  return kgfixCall({ map: api.kgfix_fn });\n}\nreturn kgfixWrap({});",
+  ],
+];
+
+for (const [name, script] of FRAME_BLOCKED) {
+  test(`FRAME-READ-STRICT refuses in a frame, whatever the flags: ${name}`, () => {
+    for (const isProtected of [false, true]) {
+      for (const over of [{}, { write: true, reason: "approved", force: true, allowHeavy: true, ...(isProtected ? { allowProtected: true } : {}) }]) {
+        const at = `protected=${isProtected} ${JSON.stringify(over)}`;
+        const verdict = judgeScript(script, {
+          flags: flags(over),
+          context: { protected: isProtected, frame: { id: "x_kg_frame", neverVersion: NEVER_LIST.version } },
+          all: true,
+        });
+        assert.equal(verdict.decision, "block", at);
+        assert.ok(
+          verdict.findings.some((f) => f.rule === "FRAME-READ-STRICT" && f.resolve === "none"),
+          at,
+        );
+      }
+    }
+  });
+}
+
+// FRAME-READ-STRICT's known gaps (B-967): what its list allows that still runs code the analyzer
+// does not see, on the instance, or that it takes on trust (a receiver a listed static ignores, a
+// lower-case member taken as a field, the platform's own conversions). Each passes in a story
+// frame; SECURITY.md lists them.
+const FRAME_GAPS = [
+  [
+    "a literal query whose DYNAMIC filter runs a script stored on the instance",
+    "var gr = new GlideRecord('x_kg_task');\ngr.addEncodedQuery('assigned_toDYNAMICkgfix0000000000000000000000001');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();",
+    "a dynamic filter's script is the instance's configuration, as a business rule is",
+  ],
+  [
+    "a listed read of a table whose query business rule, ACL script or calculated field runs code",
+    "var gr = new GlideRecordSecure('x_kg_hooked');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? gr.getDisplayValue('u_kgfix_calculated') : null;",
+    "the instance runs its own read-time scripts on a listed read",
+  ],
+  [
+    "ECMAScript's own callable given as a callback",
+    "return ['1', '2'].map(Number).length;",
+    "a built-in runs it with the receiver the caller passes, which it is taken to ignore, as ECMAScript says; Rhino's handling is not yet checked on an instance",
+  ],
+  [
+    "a lower-case member of a value the analyzer cannot type, read as a value",
+    "function kgfixPick(v) {\n  return v.kgfix_field;\n}\nreturn kgfixPick({}) === undefined;",
+    "it may be a record's field; a call of it, .call, .apply, a callback, a member a built-in calls by itself and a call under a method's name of an object that keeps it are refused",
+  ],
+  [
+    "a write by a name the analyzer cannot tell, which may name the prototype at run time",
+    "var kgfixBox = {};\nkgfixBox[A4S.params.kgfix_key] = 1;\nreturn kgfixBox;",
+    "its value must be no function the script did not write, and calls on the object stay ECMAScript's own; a prototype set so answers reads",
+  ],
+  [
+    "the platform's own conversion of a field read in a string",
+    "var gr = new GlideRecord('x_kg_task');\ngr.setLimit(1);\ngr.query();\nreturn gr.next() ? 'state ' + gr.kgfix_state : '';",
+    "a field's toString, and the platform's other conversions of its own values, are taken as reads",
+  ],
+  [
+    "javascript: built at run time and given to a listed read that takes no query term",
+    "var gr = new GlideRecord('x_kg_task');\ngr.setLimit(1);\ngr.query();\nvar name = ['java', 'script:kgfix'].join('');\nreturn gr.next() ? gr.getDisplayValue(name) : null;",
+    "only query terms must be literals the analyzer reads; a field's name is not known to be evaluated (B-219 checks it)",
+  ],
+];
+
+for (const [name, script, why] of FRAME_GAPS) {
+  test(`known gap of FRAME-READ-STRICT (not detected in a frame): ${name}`, () => {
+    const verdict = judgeScript(script, { flags: flags(), context: { protected: false, frame: { id: "x_kg_frame", neverVersion: NEVER_LIST.version } } });
+    const refused = verdict.findings.some((f) => f.rule === "FRAME-READ-STRICT");
+    assert.ok(!refused && (verdict.decision === "pass" || verdict.decision === "warn"), `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }

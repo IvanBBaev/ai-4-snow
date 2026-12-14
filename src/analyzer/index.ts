@@ -10,6 +10,7 @@ import { correctnessRule } from "./rules/correctness.js";
 import { dangerousRule } from "./rules/dangerous.js";
 import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
+import { frameRule, frameUnparsedFinding } from "./rules/frame.js";
 import { hiddenCharFindings } from "./rules/hidden.js";
 import { kbRule } from "./rules/kb.js";
 import { neverRule } from "./rules/never.js";
@@ -59,12 +60,15 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               kbRule(options.knowledge, { raw: options.raw }),
               correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),
               perfRule(hooks),
+              ...(options.frame ? [frameRule()] : []),
             ],
             { source },
           ).findings
         : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw })],
     };
   });
+  // In a frame, a script the analyzer could not read through is refused whole (B-967).
+  if (options.frame && !analysis.parsed) analysis.findings.push(frameUnparsedFinding());
   // Outside the fail-closed path: a parse error or an analyzer failure never skips it. A loop, not
   // a spread: the arguments of one call are bounded.
   for (const finding of hiddenCharFindings(source)) analysis.findings.push(finding);

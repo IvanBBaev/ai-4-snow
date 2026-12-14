@@ -720,6 +720,30 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   letter case and by an 8.3 short name. Each refusal names its class of path, and its hint says to
   copy the script or file into the project, for example into `.ai4snow/`, or after a change to run
   the command again (FIX-025).
+- Inside a story frame an agent's script passes only with FRAME-READ-STRICT's positive list of
+  read APIs (`src/analyzer/data/frame-read-strict.v1.json`, version 1, a source per row):
+  GlideRecord, GlideRecordSecure and GlideAggregate reads with literal queries, a field's reads,
+  GlideDateTime, `gs.getProperty`, JSON, `A4S.table`, `A4S.count`, `A4S.params` and ECMAScript's
+  own objects. Anything else the analyzer sees in the script's text (a class off the list, the
+  top level's `arguments`, a write method, an evaluator, `gs.include`, a script include,
+  `Packages`, printing, a write to anything but the script's own literals, a method that changes
+  a value the script does not own, `Object.create` with property descriptors, a function it did
+  not write as a value (kept in a variable, a literal, a member, an argument, a return, or anything
+  read off it, `.call`, `.apply`, `.bind` and `.valueOf` included) instead of called where it is
+  named, a call on its own value or an untyped one under a name where such a function may stand
+  (a reviver's return and a prototype set at run time included), a function it did not write
+  under a member a built-in calls by itself, a reflective member,
+  `__a4s`, `javascript:` in a string it writes or the analyzer resolves, a query term that is
+  not a literal, a script that does not parse) is
+  refused on every profile with `resolve: "none"`: no flag or comment lifts it,
+  `--allow FRAME-READ-STRICT` exits 64, and `next` lists the allowed APIs. A string built at run
+  time, the platform's own conversions and listed statics' receivers are among its limits
+  (SECURITY.md). It applies once a command opens frames (B-908, B-948); without a frame no verdict
+  changes. The evidence POSTs register their golden templates in
+  `src/story/evidence-templates.ts`, where a property test fails a generator that reads its
+  parameters other than by handing them to `wrapScript` whole, once, and keeps 10,000 hostile
+  parameter sets, filled at every parameter each generator declares, inside `A4S.params`, and a
+  committed report counts the rule's refusals over the corpus's read scripts (B-967).
 
 ## [0.1.0] - 2026-12-12
 

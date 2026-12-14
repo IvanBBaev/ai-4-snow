@@ -16,7 +16,8 @@ const CORPUS = new URL("test/analyzer/corpus/", ROOT);
 const FIXTURES = new URL("test/analyzer/fixtures/", ROOT);
 /** The knowledge-backed rule fixtures (B-315): same format, judged against test/analyzer/kb-mini/extracted.json. */
 export const KB_FIXTURES = new URL("test/analyzer/kb-mini/", ROOT);
-const OPTIONS = new Set(["rollback", "raw"]);
+/** Analyzer options a fixture may set; `frame` judges it as a script inside a story frame (B-967). */
+const OPTIONS = new Set(["rollback", "raw", "frame"]);
 
 /** The rule fixture folders, by rule ID. */
 export function fixtureFolders(root = FIXTURES) {

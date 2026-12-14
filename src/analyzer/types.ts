@@ -84,6 +84,8 @@ export interface AnalyzeOptions {
   knowledge?: AnalyzerKnowledge;
   /** The target is a scoped application (CORR-GS-PRINT-SCOPED); the CLI runs in global only. */
   scoped?: boolean;
+  /** The script runs inside a story frame: FRAME-READ-STRICT judges it (B-967). */
+  frame?: boolean;
 }
 
 export interface Analysis {

@@ -9,6 +9,7 @@ import { groupFindings } from "./group.js";
 import { analyzeWithComments } from "./index.js";
 import {
   decidePrerun,
+  FRAME_RULE,
   POLICY_PROPERTY_RULE,
   type AppliedSuppression,
   type Decision,
@@ -23,6 +24,7 @@ import { CORRECTNESS_RULES } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES, REDACTION_NOTE } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
+import { FRAME_RULE_DEFS, frameNext } from "./rules/frame.js";
 import { HIDDEN_CHAR_RULES } from "./rules/hidden.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
 import { NEVER_RULE_DEFS } from "./rules/never.js";
@@ -45,6 +47,7 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
     ...FALLBACK_RULES,
     ...SUPPRESS_RULES,
     ...HIDDEN_CHAR_RULES,
+    ...FRAME_RULE_DEFS,
   ].map((rule) => [rule.id, rule]),
 );
 
@@ -68,6 +71,8 @@ export interface Verdict {
   writeRefused?: true;
   /** A finding of the never list blocks (B-019): no flag unlocks the script, on any profile, so nothing asks for consent. */
   neverBlocked?: true;
+  /** In a story frame, FRAME-READ-STRICT blocks (B-967): no flag unlocks the script, on any profile, so nothing asks for consent. */
+  frameBlocked?: true;
   /** Findings lowered by an inline suppression comment (§7.2). */
   suppressed: AppliedSuppression[];
   usage: string[];
@@ -171,12 +176,16 @@ export function nextStep(
   if (decision !== "block" && decision !== "protected") return undefined;
   // The never list comes first, on every profile: nothing else the agent could do sends the script.
   const never = findings.filter((f) => f.never && f.action === "block");
-  if (never.length > 0) {
-    return neverNext(
+  const neverWords = (): string =>
+    neverNext(
       never.map((f) => f.rule),
       { coarse: never.some((f) => f.confidence === "medium"), unparsed, failed: findings.some((f) => f.rule === ANALYZER_INTERNAL) },
     );
+  // In a frame, FRAME-READ-STRICT's words list what the script may use (B-967), and the never list's follow.
+  if (findings.some((f) => f.rule === FRAME_RULE && f.action === "block")) {
+    return frameNext({ unparsed, ...(never.length > 0 ? { never: neverWords() } : {}) });
   }
+  if (never.length > 0) return neverWords();
   if (writeRefused) return readOnlyNext(refused);
   // Counted as the agent sees them: one entry per rule and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
@@ -256,6 +265,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     ...(options.rollback ? { rollback: true } : {}),
     ...(knowledge ? { knowledge } : {}),
     ...(target ? { es: target.es, scope: target.scope } : {}),
+    ...(options.context.frame ? { frame: true } : {}),
   });
   const inline = parseSuppressions(comments, source, RULE_CATALOG, { protected: options.context.protected });
   const policy = decidePrerun({
@@ -274,11 +284,13 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
   const mode = analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
-  // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one.
+  // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
+  // FRAME-READ-STRICT's next (B-967).
   const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, ...finding }) => finding)).sort(
     (a, b) =>
       (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) ||
       Number(b.never === true) - Number(a.never === true) ||
+      Number(b.rule === FRAME_RULE) - Number(a.rule === FRAME_RULE) ||
       a.line - b.line ||
       a.column - b.column,
   );
@@ -299,6 +311,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     refused: policy.refused,
     ...(policy.writeRefused ? { writeRefused: true as const } : {}),
     ...(policy.neverBlocked ? { neverBlocked: true as const } : {}),
+    ...(policy.frameBlocked ? { frameBlocked: true as const } : {}),
     suppressed: policy.suppressed,
     usage: policy.usage,
     ...(next ? { next } : {}),

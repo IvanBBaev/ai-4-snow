@@ -6,7 +6,7 @@
 //      // expect: RULE@+1 [RULE@+N …]   findings on the line N below this comment
 //      // expect-none                   the folder's rule does not fire
 //      // target: es5|es2021 global|scoped  the target ES level and scope (header)
-//      // options: rollback raw         analyzer options (header)
+//      // options: rollback raw frame   analyzer options (header); frame: inside a story frame (B-967)
 //    The rules compared are the folder's rule plus every rule named in an expectation.
 // 2. Negative corpus (test/support/analyzer-corpus.mjs): no block of any kind, on a normal or
 //    a protected instance, and at most 1 warning per 200 lines.

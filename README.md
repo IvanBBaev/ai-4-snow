@@ -478,6 +478,20 @@ stop the run; they come back in `analysis`.
   visible; a script that only the text scan judges is refused when it writes and its code or
   strings name a listed table or property. It is an accident guard: a table name built at run
   time, a property name the analyzer cannot resolve and code in a string are not seen.
+- Story frames ([SECURITY.md](SECURITY.md#strict-reads-in-a-story-frame-frame-read-strict),
+  B-967): inside a story frame an agent's script passes only with FRAME-READ-STRICT's positive
+  list of read APIs (GlideRecord, GlideRecordSecure and GlideAggregate reads, a field's reads,
+  GlideDateTime, `gs.getProperty`, JSON, `A4S.table`, `A4S.count`, `A4S.params` and ECMAScript's
+  own objects) and literal queries. Anything else the analyzer sees in the script's text is
+  refused on every profile: printing, a write method, a write to anything but the script's own
+  literals, a function it did not write as a value (kept, handed on, or anything read off it,
+  `.call`, `.apply` and `.valueOf` included) instead of called where it is named, a call under a
+  method's name where such a function may stand, and `javascript:` in a string it writes or the
+  analyzer resolves. No flag or comment lifts it,
+  `--allow FRAME-READ-STRICT` exits 64, and `next` lists the allowed APIs. It is an accident
+  guard: a string built at run time, the platform's own conversions and the instance's read-time
+  scripts are among its limits. No command opens a frame yet (B-908, B-948); without one nothing
+  changes.
 - Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
   instance; ai-4-snow never creates or edits it. The analyzer refuses the literal forms on every
   profile, with `WRITE-POLICY-PROPERTY`, the never list's first row (`gs.setProperty` with the

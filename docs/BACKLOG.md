@@ -18942,6 +18942,143 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      each case.
 - **Tests to add:** none beyond the change.
 
+### FIX-062 — NEVER-CONTROL also names the configuration tables of the Scripting Governance, audit and MFA controls, so no flag unlocks a write that turns one off
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-019 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-019's security review, round 1: its `never-control-tables` draft (OD-57). B-019's
+  spec asks for "the Scripting Governance, audit, MFA and IP-restriction properties and tables",
+  but NEVER-CONTROL lists the Scripting Governance, audit and MFA controls by their system
+  properties only, with `ip_access` as its one table: no table name of those controls was
+  confirmed. A script that turns one of them off through its configuration records gets
+  WRITE-SECURITY-TABLE or WRITE-DML, and flags unlock both. B-259 keeps such tables at
+  WRITE-SECURITY-TABLE, and B-140 observes Scripting Governance's behaviour, not the tables' names.
+- **Files:** `src/never/never-v1.json` (the NEVER-CONTROL row; version 2),
+  `test/never-list.test.js`, `test/analyzer/bypass.test.js`, the version pins in
+  `test/cli/never-list.test.js` and `test/analyzer/golden/`, SECURITY.md (the control table).
+- **What to do:** add the tables that the platform's documentation names for the Scripting
+  Governance, audit and MFA controls as NEVER-CONTROL `tables` matchers (insert, update, delete),
+  each with its source and `verified: false`, and bump the list to version 2. Each table gets a
+  refused case and a read neighbour per registered place. A later PDI run, as in B-140, sets
+  `verified`; this item needs no PDI.
+- **Acceptance criteria:** a write to each added table is refused as NEVER-CONTROL on every profile
+  under every flag, with zero requests; a read of it passes; `analysis.neverList.version` is 2.
+- **Tests to add:** the refused case and the read neighbour per added table and place; a bypass case
+  per table.
+
+### FIX-063 — `GlideProperties.set` is a system property write, WRITE-PROPERTY (X) like `gs.setProperty`, never an update-set switch
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-019 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-019's security review: its `glideproperties-catalogue` draft (OD-57). The effect
+  catalogue has no `GlideProperties`: the name is only in the `platform-internal` group of
+  `src/analyzer/data/server-globals.json`. So `GlideProperties.set('x_acme.flag', 'v')` falls to the
+  bare-method lookup, whose only `set` is `GlideUpdateSet.set`: WRITE-UPDATESET, tier W, "switches
+  the user's current update set". `--write` alone then sends a system property change that
+  `gs.setProperty` holds for `--allow WRITE-PROPERTY` (tier X). The never rule matches the call
+  only for the listed properties. B-026 and FIX-048 do not cover it, and B-259 changes the
+  `GlideUpdateSet.set` row, not this call.
+- **Files:** `src/analyzer/data/glide-api.json` (the `GlideProperties` class and its `set` row),
+  `test/analyzer/catalogue-fixtures.json`, `test/analyzer/fixtures/WRITE-PROPERTY/`,
+  `test/analyzer/bypass.test.js`.
+- **What to do:** catalogue `GlideProperties` as a class whose `set` is WRITE-PROPERTY ("changes a
+  system property for the whole instance", `verified: false` until a PDI confirms it) and whose
+  other methods are reads, so no bare match reaches `GlideUpdateSet.set` from it. `never.ts` keeps
+  its own case. Add a fixture per form (plain, aliased, `global.`) and a bypass case.
+- **Acceptance criteria:** `GlideProperties.set('x_acme.flag', 'v')` blocks as WRITE-PROPERTY under
+  `--write` alone, is refused on a protected profile and never gives WRITE-UPDATESET;
+  `GlideProperties.get` stays R.
+- **Tests to add:** the three fixtures and the bypass case.
+
+### FIX-064 — A never-list table named only in a `--file` is refused like one the script names: the never rule counts each parameter's text as a string of the script
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-019 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-019's security review: its `never-file-params` draft (OD-57); the limit row of
+  SECURITY.md (:450). `run` gives `judgeScript` the script only, and the `--file` texts go to the
+  wrapper as `A4S.params`. So a never-list table named only in a `--file`
+  (`new GlideRecord(A4S.params.t)`) is an unresolved write that `--write` alone sends;
+  `test/analyzer/bypass.test.js` pins it as an inert GAPS row. FIX-048 takes the property half.
+  B-036's never guard stays off until B-261 has measured it, and B-249, which gives the analyzer
+  the parameters, is 0.9-preview: a cut item cannot wait for either.
+- **Files:** `src/analyzer/verdict.ts` (a `files` input, which B-249 extends),
+  `src/analyzer/rules/never.ts`, `src/cli.ts` (its one small change: `run` and its dry run pass
+  each `--file` parameter's text to `judgeScript`), `test/never-list.test.js`,
+  `test/cli/never-list.test.js`, `test/analyzer/bypass.test.js`, SECURITY.md (:450).
+- **What to do:** `run` and its dry run give `judgeScript` each `--file` parameter's text, and
+  B-019's fail-closed check counts it as a string of the script: a write on a table the analyzer
+  cannot resolve gets that row's refusal (confidence medium) when a parameter's text names a listed
+  table as a whole word, in any case. The GAPS pin moves to BLOCKED. `check` follows with B-249.
+- **Acceptance criteria:** a delete through `new GlideRecord(A4S.params.t)` with a file holding
+  `sys_audit` exits 3 NEVER-EVIDENCE on every profile, with zero requests; a file naming `incident`
+  changes nothing.
+- **Tests to add:** the BLOCKED case in place of the GAPS pin; the CLI cases of the criteria.
+
+### FIX-065 — A table-argument variable that grows keeps its known parts in every position: a suffix after an unknown start, a prepend and a self-growing template are refused, on the text-scan path too
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-019 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-019's security review, round 6: its `never-growth-forms` draft (OD-57). The growth
+  pass of the never rule follows a growing table-argument variable only as an earlier value
+  followed by an unknown part. So three forms of a split listed name are not refused: a known
+  suffix added by `+=` after an unknown start, a prepend (`t = s + t`) and a template that grows
+  itself. On the text-scan path a variable changed by a compound assignment stays unknown. None of
+  them is pinned or listed: SECURITY.md (:281-282) states only the forms followed today, against
+  review rule 3.
+- **Files:** `src/analyzer/rules/never.ts` (the growth pass of `tableNames`),
+  `src/analyzer/fallback.ts` (the scan's spelling of variables), `test/never-list.test.js`,
+  `test/analyzer/bypass.test.js`, `test/analyzer/fallback.test.js`, SECURITY.md (:281-282).
+- **What to do:** follow `t += s` also as an unknown start followed by `s`, and evaluate a
+  self-referencing `+` or template (`t = s + t`, `` t = `${t}_x` ``) with each earlier value of `t`
+  in its place. The text scan spells such a variable the same way, within its limits. Each form
+  gets a BLOCKED case per path, and SECURITY.md (:281-282) names the forms followed.
+- **Acceptance criteria:** each of the three forms of a split listed name is refused as its row on
+  every profile, on both paths; the neighbours `n + 'px'` and `id + '_done'` keep their verdicts.
+- **Tests to add:** the BLOCKED cases per form and path; the two neighbours.
+
+### FIX-066 — A `--reason` is cleaned of B-021's hidden set, and a reason that is empty once cleaned meets no reason requirement
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-021 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-021's security review, round 1: its `reason-hidden-chars` draft (OD-57). The lane
+  is B-276's, which cleans `--reason` and `--ticket` for the trailer and the journal.
+  `sanitiseReason` (`src/protocol.ts`) strips `\p{Cf}`, which misses the unassigned tags U+E0000
+  and U+E0002–U+E001F, so a `--reason` of only those characters passes `requireReason` with
+  `--allow-protected` on a protected profile. The `--write` check (`usageErrors`) tests the raw
+  reason with `trim()`, so any invisible reason, such as U+200B, passes it. The trailer and the
+  journal then keep an empty reason. B-276 redacts secrets in `--reason` and `--ticket`; it neither
+  strips the set nor touches the requirement.
+- **Files:** `src/protocol.ts` (`sanitiseReason`), `src/cli.ts` (its one small change:
+  `policyFlagsOf` passes the cleaned reason, which `requireReason` tests),
+  `src/analyzer/policy/prerun.ts` (`usageErrors`), `test/protocol.test.js`,
+  `test/cli/attribution.test.js`, `test/cli/protected.test.js`.
+- **What to do:** `sanitiseReason` also strips the shared set of `src/untrusted.ts` (all of
+  U+E0000–U+E007F). Both reason requirements, `--write`'s (`usageErrors`) and the protected
+  confirmation's (`requireReason`), test the cleaned reason, so a reason of invisible characters
+  only exits 64 before any request. The ticket and the waiver keep their ID check.
+- **Acceptance criteria:** a `--reason` of only U+200B, U+E0000 or U+E0002–U+E001F exits 64 with
+  `--write` and with `--allow-protected`, with zero requests; no trailer or journal line holds a
+  character of the set.
+- **Tests to add:** the three reasons under both flags; `sanitiseReason`'s case for the tags.
+
+### FIX-067 — META-HIDDEN-CHAR refuses the invisible and direction characters that B-021's set lacks (U+061C, U+00AD, the Hangul fillers, U+180E, U+034F, the variation selectors), as a recorded decision on the set places them
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-021 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-021's security review: its `hidden-set-gaps` draft (OD-57); the limit row of
+  SECURITY.md (:445). B-021's set (`src/untrusted.ts`) leaves out U+061C, U+00AD, the Hangul
+  fillers (U+3164, U+FFA0, U+115F, U+1160), U+180E, U+034F and the variation selectors, so
+  META-HIDDEN-CHAR passes them. U+3164 is a valid, invisible variable name.
+  `test/analyzer/hidden.test.js` pins three of them as known gaps. Widening the set widens the
+  output escaping, so the set needs a decision first. B-912 escapes the card with the same set, and
+  no item widens it.
+- **Files:** `src/untrusted.ts`, `src/analyzer/rules/hidden.ts`, `src/script-input.ts` (the `--file`
+  warning), `test/analyzer/hidden.test.js`, `test/untrusted.test.js`, the negative corpus
+  (`test/analyzer/corpus/`), SECURITY.md (:445).
+- **What to do:** first record in this item whether these code points join B-021's one set, so the
+  output escaping widens with it, or META-HIDDEN-CHAR checks a superset the output does not escape,
+  which amends B-021's item 2; and whether a variation selector after a pictograph stays allowed.
+  The rule and the `--file` warning follow, the known-gap pins turn refused, and SECURITY.md
+  (:445) follows.
+- **Acceptance criteria:** a raw U+3164 as a variable name (`var <U+3164> = 1; return <U+3164>;`)
+  and each added code point are refused on every profile under every flag; the every-code-point
+  check agrees; the negative corpus keeps 0 blocks.
+- **Tests to add:** a refused case per added code point; the three known-gap pins turned refused.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

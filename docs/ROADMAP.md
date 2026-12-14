@@ -44,11 +44,11 @@ each with files, context, acceptance criteria and tests.
 | | |
 |---|---|
 | Release target | `0.9-internal` milestone (current version `0.1.0`) |
-| Progress | **50 %** — 181.5 h of 363 h earned |
-| Remaining | **181.5 h** Opus 5.5 (180 h workable now, 1.5 h blocked) |
-| Blocked by | B-514 (owner: the hashed-list CI secret and variable) |
+| Progress | **50.8 %** — 186 h of 366 h earned |
+| Remaining | **180 h** Opus 5.5 (180 h workable now, 0 h blocked) |
+| Blocked by | nothing: B-514's owner part is done (its outcome) |
 | Calibration | 1.5 h per backlog item, flat: clean single-session items (B-902, B-287, B-278, B-254, B-256, B-232) took 0.5–2 h from first commit to `mark done`, plus spec reading; parked items (6) are out of scope |
-| Updated | 2026-12-14 at `081fec7` |
+| Updated | 2026-12-14 at `5ae9984` |
 
 | ID | Item | Source | Status | Est h |
 |---|---|---|---|---|
@@ -61,25 +61,26 @@ each with files, context, acceptance criteria and tests.
 | D-W9 | Wave W9 done (3 items) | docs/backlog/*.md, wave W9 | `done` | 4.5 |
 | D-FIX | FIX items done (9 items) | docs/backlog/FIX-*.md | `done` | 13.5 |
 | D-1214 | Done 2026-12-14: B-990, B-153, B-125 | docs/backlog/B-990.md, B-153.md, B-125.md | `done` | 4.5 |
+| D-1214b | Done 2026-12-14: B-279, B-904, FIX-052 | docs/backlog/B-279.md, B-904.md, FIX-052.md | `done` | 4.5 |
 | AGENT-1 | AGENT lane, P1 (16 items) | backlog lane AGENT | `open` | 24 |
 | AGENT-2 | AGENT lane, P2 kept for P1 work (2 items) | backlog lane AGENT; OD-67 | `open` | 3 |
 | ANALYZER-1 | ANALYZER lane, P1 (23 items) | backlog lane ANALYZER | `open` | 34.5 |
 | CORE-1 | CORE lane, P1 (16 items) | backlog lane CORE | `open` | 24 |
-| DATA-1 | DATA lane, P1 (11 items) | backlog lane DATA | `open` | 16.5 |
-| DATA-2 | DATA lane, P2 kept for P1 work (6 items) | backlog lane DATA; OD-67 | `open` | 9 |
-| DOCS | DOCS lane, P1 (3 items) | backlog lane DOCS | `open` | 4.5 |
+| DATA-1 | DATA lane, P1 (13 items) | backlog lane DATA | `open` | 19.5 |
+| DATA-2 | DATA lane, P2 kept for P1 work (4 items) | backlog lane DATA; OD-67 | `open` | 6 |
+| DOCS | DOCS lane, P1 (4 items, B-514 included) | backlog lane DOCS | `open` | 6 |
 | INFRA | INFRA lane, P1 (6 items) | backlog lane INFRA | `open` | 9 |
-| KNOWLEDGE-1 | KNOWLEDGE lane, P1 (10 items) | backlog lane KNOWLEDGE | `open` | 15 |
-| KNOWLEDGE-2 | KNOWLEDGE lane, P2 kept for P1 work (6 items) | backlog lane KNOWLEDGE; OD-67 | `open` | 9 |
+| KNOWLEDGE-1 | KNOWLEDGE lane, P1 (12 items) | backlog lane KNOWLEDGE | `open` | 18 |
+| KNOWLEDGE-2 | KNOWLEDGE lane, P2 kept for P1 work (4 items) | backlog lane KNOWLEDGE; OD-67 | `open` | 6 |
 | PDI | PDI lane (1 item) | backlog lane PDI | `open` | 1.5 |
 | PLAN | PLAN lane, P1 (2 items) | backlog lane PLAN | `open` | 3 |
-| STORY | STORY lane, P1 (7 items) | backlog lane STORY | `open` | 10.5 |
+| STORY | STORY lane, P1 (6 items) | backlog lane STORY | `open` | 9 |
 | WRAPPER | WRAPPER lane, P1 (11 items) | backlog lane WRAPPER | `open` | 16.5 |
-| BLOCKED | B-514 (owner: CI secret and variable) | docs/backlog/B-514.md | `blocked-owner` | 1.5 |
 
 ### History
 - 2026-12-14 `b4034c7` — 36.2 %, 312 h left (first run; scope = 0.9-internal: 118 done, 206 todo, 2 blocked-owner)
 - 2026-12-14 `081fec7` — 50 %, 181.5 h left (+13.8 pp, −130.5 h; scope cut by OD-67: 84 open P2/P3 items moved to 0.9-preview, rows ANALYZER-2 and CORE-2 removed, other P2 rows cut to the 14 items P1 work depends on; B-990, B-153 and B-125 done, so row D-1214 is new and BLOCKED is B-514 alone, 3→1.5 h)
+- 2026-12-14 `5ae9984` — 50.8 %, 180 h left (+0.8 pp, −1.5 h; B-279, B-904 and FIX-052 done, row D-1214b; scope +2 items: FIX-052 and one new WRAPPER item, 3 h; row BLOCKED removed, B-514 is `todo` in DOCS after its owner part; B-244, B-294, B-303 and B-318 moved P2→P1, so DATA-1/2 and KNOWLEDGE-1/2 shift by 2 items each)
 <!-- release-progress:end -->
 
 ## Work items (claimable)

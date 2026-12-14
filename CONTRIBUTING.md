@@ -33,6 +33,17 @@ reviewed or planned a piece of the work.
 - **A trace already in the repository.** Report it to the owner, who removes it. Never fix it
   with a new commit that mentions it, and never rewrite history for it yourself.
 
+## Open questions
+
+Every open question goes into [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) on the day it
+arises: one for the owner, one for a decision epoch, or one that changes a spec. Nothing stays
+only in a conversation (the owner's rule).
+- **Each entry has:** an ID `Q-nnn` (or `A-nnn` for an action only the owner can take), its
+  source, the options, who decides and by when.
+- **When it is settled,** it moves to the Settled section and names the entry or item that
+  settles it.
+- **An item's own design questions** stay in its spec, as **Open points**.
+
 ## Never put instance data in issues, pull requests or commits
 
 ai-4-snow runs with admin rights on real instances. Before you post or commit anything, remove:

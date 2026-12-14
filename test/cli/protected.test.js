@@ -7,7 +7,7 @@ import { readHistory } from "../../build/history.js";
 import { DATASETS } from "../../build/knowledge/extract.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
-import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
+import { bodyOf, keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -161,7 +161,7 @@ function answering() {
     scriptsBackground((call) => {
       const script = call.body.get("script");
       if (script.includes("glide.sys.default.tz")) return scriptResult(KNOWLEDGE.info)(call);
-      const page = /var T = "/.test(script) ? DATASETS.find((d) => d.table === pageRequest(script).table) : undefined;
+      const page = /var T = "/.test(bodyOf(script)) ? DATASETS.find((d) => d.table === pageRequest(script).table) : undefined;
       return scriptResult(page ? keysetPage(KNOWLEDGE.datasets[page.file] ?? [], script) : 1)(call);
     }),
   );

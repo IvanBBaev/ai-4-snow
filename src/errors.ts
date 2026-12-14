@@ -23,6 +23,39 @@ export const EXIT = {
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT];
 
+/**
+ * What a `precondition` names: a check that failed before the script's first line (B-279, OD-32).
+ * `schema` is the wrapper's check of the names the knowledge could not confirm (exit 1: edit the
+ * script and run again); every other kind is a decision for the user or the story (exit 3).
+ * The kinds after `schema` are reserved here, one row each in OUTCOME_TABLE naming the item that
+ * fills it (the implementation plan's §3.1): no other item adds one of them in W1-W4.
+ */
+export const PRECONDITION_KINDS = [
+  "schema",
+  "update-set",
+  "scope",
+  "policy",
+  "production",
+  "production-unknown",
+  "table-access",
+  "plan",
+  "frame",
+  "approval",
+  "id-collision",
+  "not-built",
+  "horizon-unknown",
+  "never",
+  "atf-runner",
+  "smtp",
+] as const;
+
+export type PreconditionKind = (typeof PRECONDITION_KINDS)[number];
+
+/** The exit code of a proven precondition: 1 for `schema`, else 3 (the user or the story decides). */
+export function preconditionExit(kind: PreconditionKind): ExitCode {
+  return kind === "schema" ? EXIT.script : EXIT.notSent;
+}
+
 export type LocalFailure = "usage" | "input" | "config" | "knowledge" | "internal";
 
 export class CliError extends Error {
@@ -147,3 +180,200 @@ export function toEnvelope(command: string, error: unknown): { exit: ExitCode; e
 export function isBrokenPipe(error: unknown): boolean {
   return (error as { code?: unknown } | null)?.code === "EPIPE";
 }
+
+/** Whether a row's `ran` is proven by the run's nonce, or not a run's at all (`absent`: nothing was sent). */
+type RowRan = "yes" | "no" | "unknown" | "absent";
+
+/**
+ * One outcome of a run (QM-5): failure × `ran` × exit × `next` × `writesMayHaveCommitted` ×
+ * `needsUserConfirmation`, as data. README, `--help`, the schemas and the SKILL note follow it;
+ * test/cli/contract.test.js reaches every `built` row by its `scenario` (a fake-fetch scenario of
+ * that file) and checks the document against the row. A `reserved` row belongs to the item it
+ * names: that item fills it (its scenario and its wording) and edits no other file for the value.
+ */
+export interface OutcomeRow {
+  /** `ok` for a script that ran and returned. */
+  failure: string;
+  /** `precondition.kind`, `error.kind` or the reason that tells rows of one failure apart. */
+  kind?: string;
+  ran: RowRan;
+  exit: ExitCode;
+  /** What `next` tells the agent, in short; `-` when the document has none. */
+  next: string;
+  /** `write-mode`: set when the run was in write mode (and only then). */
+  writesMayHaveCommitted: "never" | "write-mode";
+  needsUserConfirmation: boolean | null;
+  status: "built" | "reserved";
+  /** The item that built the row, or that fills a reserved one. */
+  item: string;
+  /** The fake-fetch scenario of test/cli/contract.test.js that reaches a built row. */
+  scenario?: string;
+}
+
+const built = (item: string, scenario: string, row: Omit<OutcomeRow, "status" | "item" | "scenario">): OutcomeRow => ({
+  ...row,
+  status: "built",
+  item,
+  scenario,
+});
+const reserved = (
+  item: string,
+  row: Omit<OutcomeRow, "status" | "item" | "scenario" | "writesMayHaveCommitted" | "needsUserConfirmation"> &
+    Partial<Pick<OutcomeRow, "needsUserConfirmation">>,
+): OutcomeRow => ({
+  writesMayHaveCommitted: "never",
+  needsUserConfirmation: null,
+  ...row,
+  status: "reserved",
+  item,
+});
+
+const refusal = (item: string, kind: PreconditionKind): OutcomeRow =>
+  reserved(item, { failure: "precondition", kind, ran: "no", exit: EXIT.notSent, next: "the check's own instruction", needsUserConfirmation: false });
+
+export const OUTCOME_TABLE: readonly OutcomeRow[] = [
+  built("B-279", "read-returns", { failure: "ok", ran: "yes", exit: EXIT.ok, next: "-", writesMayHaveCommitted: "never", needsUserConfirmation: null }),
+  built("B-255", "script-throws", {
+    failure: "script",
+    ran: "yes",
+    exit: EXIT.script,
+    next: "write mode: do not re-run, check the effects, then run only the remaining rows",
+    writesMayHaveCommitted: "write-mode",
+    needsUserConfirmation: null,
+  }),
+  built("B-279", "compile-proven", {
+    failure: "script",
+    kind: "compile",
+    ran: "no",
+    exit: EXIT.script,
+    next: "fix the script and run it again: nothing ran",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-279", "schema-before-line-1", {
+    failure: "precondition",
+    kind: "schema",
+    ran: "no",
+    exit: EXIT.script,
+    next: "fix the names in precondition.missing and run it again: nothing ran",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: false,
+  }),
+  built("B-232", "no-marker", {
+    failure: "unknown",
+    ran: "unknown",
+    exit: EXIT.unknown,
+    next: "write mode: do not re-run, check the effects with a read-only script",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-279", "compile-unproven", {
+    failure: "unknown",
+    kind: "compile",
+    ran: "unknown",
+    exit: EXIT.unknown,
+    next: "write mode: do not re-run, check the effects with a read-only script",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-232", "timeout-after-post", {
+    failure: "timeout",
+    ran: "unknown",
+    exit: EXIT.unknown,
+    next: "write mode: do not re-run, check the effects with a read-only script",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-232", "interrupted-after-post", {
+    failure: "interrupted",
+    ran: "unknown",
+    exit: EXIT.unknown,
+    next: "write mode: do not re-run, check the effects with a read-only script",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-279", "auth-refused", { failure: "auth", ran: "no", exit: EXIT.notRun, next: "-", writesMayHaveCommitted: "never", needsUserConfirmation: null }),
+  built("B-279", "instance-hibernating", {
+    failure: "instance",
+    ran: "no",
+    exit: EXIT.notRun,
+    next: "-",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-279", "csrf-rejected", { failure: "csrf", ran: "no", exit: EXIT.notRun, next: "-", writesMayHaveCommitted: "never", needsUserConfirmation: null }),
+  built("B-279", "transport-before-post", {
+    failure: "transport",
+    ran: "no",
+    exit: EXIT.notRun,
+    next: "-",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-279", "blocked-by-analyzer", {
+    failure: "blocked",
+    ran: "no",
+    exit: EXIT.notSent,
+    next: "edit the script, or ask the user when the finding says so",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-227", "protected-read-only", {
+    failure: "protected",
+    ran: "no",
+    exit: EXIT.notSent,
+    next: "no flag unlocks a write on a protected instance",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: false,
+  }),
+  built("B-279", "usage-error", { failure: "usage", ran: "absent", exit: EXIT.usage, next: "-", writesMayHaveCommitted: "never", needsUserConfirmation: null }),
+  built("B-279", "input-missing", {
+    failure: "input",
+    ran: "absent",
+    exit: EXIT.usage,
+    next: "-",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  built("B-279", "config-missing", {
+    failure: "config",
+    ran: "absent",
+    exit: EXIT.usage,
+    next: "-",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
+  refusal("B-265", "update-set"),
+  refusal("B-220", "scope"),
+  refusal("B-966", "policy"),
+  refusal("B-268", "production"),
+  refusal("B-969", "production-unknown"),
+  refusal("B-917", "table-access"),
+  refusal("B-916", "plan"),
+  refusal("B-917", "frame"),
+  refusal("B-914", "approval"),
+  refusal("B-911", "id-collision"),
+  refusal("B-948", "not-built"),
+  refusal("B-915", "horizon-unknown"),
+  refusal("B-034", "never"),
+  refusal("B-027", "atf-runner"),
+  refusal("B-027", "smtp"),
+  reserved("B-024", { failure: "io", ran: "no", exit: EXIT.notRun, next: "the journal's folder must be writable" }),
+  reserved("B-922", { failure: "budget", ran: "no", exit: EXIT.notSent, next: "the story's budget is spent" }),
+  reserved("B-034", { failure: "never", ran: "no", exit: EXIT.notSent, next: "the never list refuses the target" }),
+  reserved("B-920", { failure: "stopped", ran: "no", exit: EXIT.notSent, next: "the story was stopped" }),
+  reserved("B-908", { failure: "frame", ran: "no", exit: EXIT.notSent, next: "the frame's reason says what to do (env-role among them)" }),
+  reserved("B-023", { failure: "unresolved", ran: "no", exit: EXIT.notSent, next: "history resolve <runId>" }),
+  reserved("B-023, B-922", {
+    failure: "busy",
+    kind: "inFlight",
+    ran: "no",
+    exit: EXIT.notRun,
+    next: "wait for the run in flight; never start the script again",
+  }),
+  reserved("B-912", { failure: "input", kind: "card-too-large", ran: "absent", exit: EXIT.usage, next: "split the change set" }),
+  reserved("B-280", { failure: "suspect", ran: "yes", exit: EXIT.script, next: "never re-run a write" }),
+  reserved("B-280", { failure: "setup", ran: "absent", exit: EXIT.notRun, next: "tell the user what to fix" }),
+  reserved("B-271", { failure: "class", ran: "no", exit: EXIT.notSent, next: "the data class does not allow the command" }),
+  reserved("B-230", { failure: "mandate", ran: "no", exit: EXIT.notSent, next: "the authorisation record is missing or expired" }),
+];

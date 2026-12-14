@@ -14,7 +14,7 @@ import type { HistoryRecord } from "./history.js";
 import type { DomainRef } from "./knowledge/domains.js";
 import type { InstanceIdentity, Staleness } from "./knowledge/identity.js";
 import type { NetworkCause } from "./net-errors.js";
-import type { CaptureContext, LiveIdentity, PlatformMessages, ScriptError } from "./protocol.js";
+import type { CaptureContext, LiveIdentity, PlatformMessages, Precondition, ScriptError } from "./protocol.js";
 import type { FailureDetail, Ran } from "./runner.js";
 
 export const OUTPUT_VERSION = 1;
@@ -108,6 +108,11 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   /** Secrets replaced by "[REDACTED:secret]" in `result`, `logs` and `platformLog` (B-216); absent when none. */
   redactions?: number;
   error?: ScriptError;
+  /** `failure: "precondition"`: the check before the script's first line that failed; nothing ran (B-279). */
+  precondition?: Precondition;
+  /** A proven precondition other than `schema` is a decision: no confirmation changes it, and a retry repeats it (B-279). */
+  needsUserConfirmation?: false;
+  stopRetrying?: true;
   /** The platform's error line; the failure only when no wrapper marker came back (compile error, escaped exception, --raw). */
   platformError?: string;
   /** B-255: with a wrapper marker, the platform's own error lines (e.g. a business rule's); never the outcome. */
@@ -460,6 +465,7 @@ export const KEY_ORDER = [
   "next",
   "writesMayHaveCommitted",
   "stopRetrying",
+  "needsUserConfirmation",
   "repeat",
   "attempt",
   "cause",
@@ -478,6 +484,7 @@ export const KEY_ORDER = [
   "result",
   "redactions",
   "error",
+  "precondition",
   "analysis",
   "platformError",
   "platformLog",

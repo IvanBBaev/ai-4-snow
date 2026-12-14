@@ -28,8 +28,8 @@ function setup(options = {}) {
 /** The scripts POSTed to Scripts - Background, in order. */
 const postedScripts = (instance) => instance.calls.filter((c) => c.key === "POST sys.scripts.do").map((c) => c.body.get("script"));
 
-/** `body` and then `trailer` as the wrapper holds them: the trailer right after the script's last line, so its line numbers stay. */
-const followedBy = (body, trailer) => `(function () {${body}\n${trailer}\n})();`;
+/** The page carries `body` as a string of the run's literal (B-279) and `trailer` as a comment line of its own after the call. */
+const carries = (posted, body, trailer) => posted.includes(JSON.stringify(body).slice(1, -1)) && posted.includes(`\n${trailer}\n`);
 
 test("the posted script ends with the attribution trailer and keeps line 1", async () => {
   const { env, script } = setup();
@@ -41,11 +41,11 @@ test("the posted script ends with the attribution trailer and keeps line 1", asy
   assert.equal(exit, 0);
   const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
   const lines = posted.split("\n");
-  assert.ok(lines[0].endsWith("var n = 1;"), "the user's line 1 is still on line 1");
+  assert.ok(posted.includes('"body":"var n = 1;\\n'), "the script travels whole, so its line 1 is line 1 of its text");
   const [{ started }] = readHistory("dev", dataDir(env));
   const trailer = lines.find((line) => line.startsWith("// ai-4-snow "));
   assert.equal(trailer, `// ai-4-snow ${version} run ${started.id} reason: count for INC1 * / evil ticket: CHG0001`);
-  assert.equal(lines.indexOf(trailer), lines.indexOf("return n;") + 1);
+  assert.equal(lines.indexOf(trailer), 1);
   assert.equal(started.reason, "count for INC1 * / evil");
   assert.equal(started.ticket, "CHG0001");
   for (const call of instance.calls) assert.match(call.userAgent, VERSION, call.key);
@@ -112,7 +112,7 @@ test("every script a discover posts carries the trailer: its history id, what it
     ];
     const posted = postedScripts(instance);
     assert.equal(posted.length, expected.length);
-    expected.forEach(([body, trailer], i) => assert.ok(posted[i].includes(followedBy(body, trailer)), trailer));
+    expected.forEach(([body, trailer], i) => assert.ok(carries(posted[i], body, trailer), trailer));
   }
 });
 
@@ -123,7 +123,7 @@ test("probe --capabilities posts its compile test with the trailer (B-257)", asy
   assert.equal(exit, 0);
   const [{ started }] = readHistory("dev", dataDir(env));
   const [posted] = postedScripts(instance);
-  assert.ok(posted.includes(followedBy(ES_PROBE_SCRIPT, `// ai-4-snow ${version} probe ${started.id} capabilities reason: can global take ES2021?`)));
+  assert.ok(carries(posted, ES_PROBE_SCRIPT, `// ai-4-snow ${version} probe ${started.id} capabilities reason: can global take ES2021?`));
 });
 
 /**

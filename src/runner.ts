@@ -30,6 +30,7 @@ import {
   type CaptureContext,
   type LiveIdentity,
   type PlatformMessages,
+  type Precondition,
   type ScriptError,
   type WrapHooks,
 } from "./protocol.js";
@@ -38,9 +39,10 @@ import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure
 /**
  * Why a run did not produce a script result. "script" means it ran and failed;
  * "unknown" means the POST was sent and no parseable answer came back, or a completed page
- * carried no marker of the wrapper (B-232).
+ * carried no marker of the wrapper (B-232). "precondition" means the wrapper's check before the
+ * script's first line failed and said so with the run's nonce: nothing ran (B-279).
  */
-export type FailureKind = "auth" | "instance" | "csrf" | "transport" | "timeout" | "script" | "unknown" | "interrupted";
+export type FailureKind = "auth" | "instance" | "csrf" | "transport" | "timeout" | "script" | "unknown" | "interrupted" | "precondition";
 
 /**
  * What lies behind an `auth` or `instance` failure. "backoff": refused locally after a recent
@@ -93,6 +95,15 @@ export { causeCodes } from "./net-errors.js";
 
 export const NOT_RUN = "the script did not run";
 export const MAY_HAVE_RUN = "the script may have run (partially); check its effects before re-running a write";
+
+/**
+ * B-279: the platform refused to compile the wrapped page and no marker of the wrapper came back, so
+ * nothing proves that the script did not run: the body is compiled by the wrapper's `before()`, whose
+ * `P` marker is the proof of a syntax error. exit 4, like a page without markers.
+ */
+const COMPILE_UNPROVEN =
+  "The platform reported a compile error for the page without the wrapper's marker, so nothing proves that the script did not run; " +
+  "it may have run partly. Check its effects before re-running a write";
 
 /** B-232 (OD-32): a completed page of a wrapped run that carries no marker of the wrapper. */
 const UNFINISHED =
@@ -168,6 +179,8 @@ export interface ExecResult extends FailureDetail {
   /** The result was longer than the cap and stayed on the instance (B-613). */
   capped?: CappedResult;
   error?: ScriptError;
+  /** `failure: "precondition"`: the check before the script's first line that failed (B-279). */
+  precondition?: Precondition;
   /** The platform's error line; the failure only when no wrapper marker came back (B-255). */
   platformError?: string;
   /** With a wrapper marker: the platform's own error lines (e.g. a business rule's); never the outcome (B-255). */
@@ -323,16 +336,52 @@ async function postScript(
   }
   const compiled = page.platformError ? compileError(page.platformError) : undefined;
   const parsed = parseOutput(page.output, nonce, { printedOnly: Boolean(compiled) });
+  // B-279: a failed check of `before()` ends it with the `P` marker, which proves the script never
+  // started: the only proof of `ran: "no"` after a POST besides the CSRF rejection and the login page.
+  const refusal = options.raw ? undefined : parsed.refusal;
+  if (refusal) {
+    const wrapper = {
+      ran: "no" as const,
+      scope: page.scope,
+      logs: parsed.logs,
+      ...(parsed.warnings ? { warnings: parsed.warnings } : {}),
+      ...(parsed.platformMessages ? { platformMessages: parsed.platformMessages } : {}),
+      ...(parsed.build ? { build: parsed.build } : {}),
+      ...(parsed.live ? { live: parsed.live } : {}),
+      ...(page.historyId ? { historyId: page.historyId } : {}),
+    };
+    if (refusal.kind === "compile") {
+      return {
+        ok: false,
+        failure: "script",
+        ...wrapper,
+        error: {
+          kind: "compile",
+          message: refusal.message,
+          ...(refusal.line !== undefined ? { line: refusal.line, source: sourceAround(script, refusal.line) } : {}),
+        },
+      };
+    }
+    const { kind, message, missing, detail } = refusal;
+    return {
+      ok: false,
+      failure: "precondition",
+      message,
+      ...wrapper,
+      precondition: { kind, message, ...(missing ? { missing } : {}), ...(detail ? { detail } : {}) },
+    };
+  }
   // B-232 (OD-32, I2-PLAT-01): the wrapper prints a marker once the script returned or threw, so a
   // completed page of a wrapped run with no marker, no platform error line and no compile error
   // (a cancelled transaction, output cut short) means the wrapper did not finish: exit 4. The page
   // is complete, so the transaction has ended and no cancel follows (OD-32). --raw has no markers.
-  if (!options.raw && !parsed.marked && !page.platformError) {
+  if (!options.raw && !parsed.marked && (!page.platformError || compiled)) {
     return {
       ok: false,
       failure: "unknown",
       ran: "unknown",
-      message: UNFINISHED,
+      message: compiled ? COMPILE_UNPROVEN : UNFINISHED,
+      ...(compiled && page.platformError ? { platformError: page.platformError } : {}),
       scope: page.scope,
       logs: parsed.logs,
       ...(page.historyId ? { historyId: page.historyId } : {}),

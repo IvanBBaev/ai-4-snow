@@ -325,8 +325,8 @@ test("a condition on an unknown field is dropped, as on the platform, with a war
 test("ES2015+ syntax does not compile and ES2015+ built-ins are missing, as in Rhino's ES5 mode", async () => {
   for (const script of ["let a = 1;\nreturn a;", "return [1].map((x) => x);", "return `t`;", "return { class: 1 };"]) {
     const run = shared.run(wrapScript(script, NONCE));
-    assert.ok(run.compileError, script);
-    assert.deepEqual(run.lines, []);
+    // B-279: the wrapper compiles the script itself, so the refusal is its P marker and no S marker follows.
+    assert.ok(!run.compileError && run.lines.some((line) => /:P@@/.test(line)) && !run.lines.some((line) => /:S@@/.test(line)), script);
   }
   assert.deepEqual(result("return { 'class': 1 };"), { class: 1 });
   for (const call of ["[1].includes(1)", "'abc'.startsWith('a')", "Object.assign({}, {})", "new Map()", "Number.isInteger(1)"]) {

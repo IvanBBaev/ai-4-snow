@@ -108,22 +108,6 @@ const NOISE_TABLE = [
   ["a compile-error line after a result", (m) => [`${m.result}1`, platformLine(COMPILE)], true, [COMPILE], undefined, undefined],
   ["a thrown error", (m) => [platformLine(NOISE), `${m.error}{"message":"boom","line":3}`], false, [NOISE], undefined, { message: "boom", line: 3 }],
   ["no marker: an escaped exception", () => ["before", platformLine(NOISE)], false, undefined, NOISE, undefined],
-  [
-    "no marker: a compile error",
-    () => [platformLine(COMPILE), platformLine("return 1;")],
-    false,
-    undefined,
-    undefined,
-    { kind: "compile", message: COMPILE, line: 1, source: ["return 1;"] },
-  ],
-  [
-    "no marker: a compile error in the other wording",
-    () => [platformLine(JS_COMPILE), platformLine("return 1;")],
-    false,
-    undefined,
-    undefined,
-    { kind: "compile", message: JS_COMPILE, line: 1, source: ["return 1;"] },
-  ],
 ];
 
 for (const [label, lines, ok, platformLog, platformError, error] of NOISE_TABLE) {
@@ -136,6 +120,31 @@ for (const [label, lines, ok, platformLog, platformError, error] of NOISE_TABLE)
     assert.equal(warned, Boolean(platformLog));
   });
 }
+
+// B-279: the wrapper compiles the script itself, so the platform's compile error of the page proves nothing
+// about the script: exit 4, never "script ran". The wrapper's own P marker is the proof that it did not run.
+for (const [label, line] of [
+  ["", COMPILE],
+  [" in the other wording", JS_COMPILE],
+]) {
+  test(`platform noise with no marker: a compile error${label} is unknown, with its line kept in platformError`, async () => {
+    const result = await runScript(profile, "return 1;", {
+      fetchImpl: fakeFetch(scriptsBackground(scriptOutput(() => [platformLine(line), platformLine("return 1;")]))).fetchImpl,
+    });
+    assert.deepEqual([result.ok, result.failure, result.ran, result.error, result.platformError], [false, "unknown", "unknown", undefined, line]);
+    assert.match(result.message, /nothing proves that the script did not run/);
+    const page = { body: `Script completed in scope global: script<PRE>${line}<BR/>return 1;<BR/></PRE>` };
+    const raw = await runScript(profile, "return 1;", { raw: true, fetchImpl: fakeFetch(scriptsBackground(page)).fetchImpl });
+    assert.deepEqual([raw.failure, raw.ran, raw.error?.kind], ["script", "yes", "compile"]);
+  });
+}
+
+test("a P marker of the run before any S proves that the script did not run: compile, with its line (B-279)", async () => {
+  const post = scriptOutput((m) => [`${m.precondition}{"kind":"compile","detail":{"message":"syntax error","line":2}}`, `${m.meta}{"capture":{}}`]);
+  const result = await runScript(profile, "var a = 1;\nvar b = ;\nreturn b;", { fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
+  assert.deepEqual([result.ok, result.failure, result.ran], [false, "script", "no"]);
+  assert.deepEqual(result.error, { kind: "compile", message: "syntax error", line: 2, source: ["var a = 1;", "var b = ;", "return b;"] });
+});
 
 test("a rollback link in the status header counts only for a run that asked for rollback recording (B-255)", async () => {
   const id = "2".repeat(32);

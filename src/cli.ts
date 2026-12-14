@@ -27,7 +27,18 @@ import {
 import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { runDoctor, type DoctorProbeStop } from "./doctor.js";
-import { BlockedError, ConfigError, EXIT, InputError, KnowledgeError, ProtectedError, UsageError, isBrokenPipe, toEnvelope } from "./errors.js";
+import {
+  BlockedError,
+  ConfigError,
+  EXIT,
+  InputError,
+  KnowledgeError,
+  ProtectedError,
+  UsageError,
+  isBrokenPipe,
+  preconditionExit,
+  toEnvelope,
+} from "./errors.js";
 import {
   appendHistory,
   historyFile,
@@ -122,7 +133,7 @@ import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type T
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
 import { markdownBlock, markUntrusted } from "./untrusted.js";
-import type { LiveIdentity, SchemaMiss, ScriptError } from "./protocol.js";
+import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
 import { packageVersion } from "./version.js";
 import { readParamFiles, readScript, type Script } from "./script-input.js";
 import type { FileGuardOptions } from "./local-file.js";
@@ -374,6 +385,10 @@ Output options (every JSON command):
 The script runs inside a function: "return" a JSON-serialisable value to get it
 back as "result". Thrown errors come back as "error" with the line number.
 
+Exit: 0 ok; 1 the script threw, or the run's nonce proved a compile or schema refusal (ran "no");
+2 not run, proven before the POST; 3 not sent or refused (blocked, protected, precondition);
+4 outcome unknown (ran "unknown": check the effects before any re-run); 64 usage, config, input.
+
 Instances live in ${instancesDir(env)}/<name>.env; data in ${dataHome(env)}`;
 }
 
@@ -391,10 +406,11 @@ function print(ctx: Context, output: Output): void {
 }
 
 /** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
-function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?: string; ran?: string }): number {
+function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?: string; ran?: string; precondition?: Precondition }): number {
   if (result.ok) return EXIT.ok;
   write(ctx.io.stderr, `ai-4-snow: ${result.failure ?? "failed"}: ${result.message ?? ""}\n`);
   if (result.failure === "script") return EXIT.script;
+  if (result.failure === "precondition" && result.precondition) return preconditionExit(result.precondition.kind);
   return result.ran === "unknown" ? EXIT.unknown : EXIT.notRun;
 }
 
@@ -802,7 +818,7 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
 }
 
 /** Run fields whose text comes from the instance (B-214). */
-const RUN_UNTRUSTED = ["result", "error", "platformError", "platformLog", "platformMessages", "logs", "domain"] as const;
+const RUN_UNTRUSTED = ["result", "error", "precondition", "platformError", "platformLog", "platformMessages", "logs", "domain"] as const;
 
 /**
  * B-255: what to do after a run in write mode failed (exit 1). Its writes before the failure
@@ -826,6 +842,20 @@ function writeUnknownNext(rollbackContext: string | undefined, recorded: boolean
     ? `Check their effects with a read-only script, or ask the user to roll the run back (rollbackContext ${rollbackContext})`
     : `Check their effects with a read-only script (${recorded ? "no rollback context came back for this run" : "no rollback context was recorded"})`;
   return `Do not re-run this script: it may have run, partly or wholly, and its writes may have committed. ${check}; then run it only on the remaining rows.`;
+}
+
+/**
+ * B-279: what to do after a failure the wrapper proved before the script's first line (`ran: "no"`):
+ * nothing was written, so nothing needs checking. A syntax error or a missing name is fixed and the
+ * run repeated; any other precondition is a decision that editing the script does not change.
+ */
+function notStartedNext(result: { precondition?: Precondition }): string {
+  const { precondition } = result;
+  if (!precondition) return "Fix the syntax error named in error, then run the script again: nothing ran, so nothing was written.";
+  if (precondition.kind === "schema") {
+    return "Fix the names in precondition.missing (suggestions say what the instance has), then run the script again: nothing ran, so nothing was written.";
+  }
+  return `Nothing ran: the check ${precondition.kind} refused the run before the script's first line. Do not retry it unchanged.`;
 }
 
 const DEFAULT_MAX_STDOUT = 16_384;
@@ -1360,25 +1390,24 @@ function analysisOutput(verdict: Verdict, target: Target, script: Script): Recor
 const schemaName = (miss: SchemaMiss): string => (miss.field === undefined ? miss.table : `${miss.table}.${miss.field}`);
 
 /**
- * B-253: the A4S_SCHEMA error of the wrapper's check before the first line, with the knowledge's
- * did-you-mean per missing name (`missing[].suggestions`, and in the message). Only names this
- * run asserted are kept; without one the error is reported as an ordinary script error.
+ * B-253, B-279: the schema precondition of the wrapper's check before the first line, with the
+ * knowledge's did-you-mean per missing name (`missing[].suggestions`, and in the message). Only
+ * names this run asserted are kept; the check reports nothing else.
  */
-function explainSchemaError(error: ScriptError, verdict: Verdict): ScriptError {
-  if (error.kind !== "schema") return error;
+function explainSchema(precondition: Precondition, verdict: Verdict): Precondition {
+  if (precondition.kind !== "schema") return precondition;
   const asserted = new Set(Object.entries(verdict.schemaAssertions ?? {}).flatMap(([table, fields]) => [table, ...fields.map((field) => `${table}.${field}`)]));
-  const missing = (error.missing ?? [])
+  const missing = (precondition.missing ?? [])
     .filter((miss) => asserted.has(schemaName(miss)))
     .map((miss) => {
       const suggestions = verdict.schemaSuggestions?.[schemaName(miss)];
       return suggestions?.length ? { ...miss, suggestions } : miss;
     });
-  const { kind: _kind, missing: _missing, message, ...rest } = error;
-  if (!missing.length) return { message, ...rest };
+  const { missing: _missing, message, ...rest } = precondition;
   const hints = missing.flatMap((miss) =>
     miss.suggestions ? [`${miss.suggestions.join(" or ")}${missing.length > 1 ? ` for ${schemaName(miss)}` : ""}`] : [],
   );
-  return { kind: "schema", message: `${message}${hints.length ? `. Did you mean ${hints.join("; ")}?` : ""}`, ...rest, missing };
+  return { ...rest, message: `${message}${hints.length ? `. Did you mean ${hints.join("; ")}?` : ""}`, missing };
 }
 
 /**
@@ -2447,7 +2476,7 @@ const COMMANDS: readonly Command[] = [
         ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
         ...authBackoff(ctx),
       });
-      if (result.error) result.error = explainSchemaError(result.error, verdict);
+      if (result.precondition) result.precondition = explainSchema(result.precondition, verdict);
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
       const returned = result.result !== undefined;
@@ -2467,7 +2496,8 @@ const COMMANDS: readonly Command[] = [
       // B-255: a failed run in write mode (--write, or the analyzer found a W/X write) may have
       // committed writes before it failed; it must never be re-run as it is.
       const writeMode = policyFlags.write || verdict.mode === "write";
-      const writeFailed = result.failure === "script" && writeMode;
+      // B-279: only after the script started; a failure proven before its first line wrote nothing.
+      const writeFailed = result.failure === "script" && writeMode && result.ran === "yes";
       // B-232: nor may a run in write mode whose outcome is unknown (exit 4).
       const writeUnknown = result.ran === "unknown" && writeMode;
       const output: RunOutput = {
@@ -2488,6 +2518,13 @@ const COMMANDS: readonly Command[] = [
             }),
         ...(writeFailed ? { writesMayHaveCommitted: true as const, next: writeFailureNext(result.rollbackContext, rollback) } : {}),
         ...(writeUnknown ? { next: writeUnknownNext(result.rollbackContext, rollback) } : {}),
+        ...(result.ran === "no" && (result.failure === "precondition" || result.error?.kind === "compile")
+          ? {
+              next: notStartedNext(result),
+              ...(result.precondition ? { needsUserConfirmation: false as const } : {}),
+              ...(result.precondition && result.precondition.kind !== "schema" ? { stopRetrying: true as const } : {}),
+            }
+          : {}),
         ...(domain ? { domain } : {}),
         returned,
         ...(knowledge ? { knowledge } : {}),

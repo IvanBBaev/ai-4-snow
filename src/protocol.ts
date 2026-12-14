@@ -18,10 +18,19 @@
 // whose JSON is longer than `maxResult` is replaced by a capped marker with its shape, so the
 // data never crosses the wire) and a schema assertion (tables and fields the knowledge could
 // not confirm, checked before the script's first line: a missing one throws A4S_SCHEMA, which
-// comes back as `error.kind: "schema"` with the `missing` names, B-253).
+// comes back as `precondition.kind: "schema"` with the `missing` names, B-253).
+//
+// CONTRACT-V2 (B-279): `before()` ends with one marker. It first compiles the script's body (the
+// body travels as a string, so a syntax error is the wrapper's to report), then runs the prelude
+// registry's checks (src/prelude/), then prints `S` just before the script's first line. A check
+// that fails prints `P` {kind, detail} instead and ends `before()`: the script never started,
+// and only this marker proves it (`ran: "no"`). A `P` after an `S` is not read; neither marker
+// decides an outcome under B-255's rule.
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { PRECONDITION_KINDS, type PreconditionKind } from "./errors.js";
 import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
+import { preludeParts, type PreludeParams, type PreludeSlot, type SlotName } from "./prelude/index.js";
 import { packageVersion } from "./version.js";
 
 /** A table (or one of its fields) the wrapper's check before line 1 did not find (B-253). */
@@ -33,20 +42,33 @@ export interface SchemaMiss {
 }
 
 export interface ScriptError {
-  /**
-   * "compile": the platform refused to compile the script (no line of it ran). "schema": the
-   * wrapper reports that its check before the script's first line found tables or fields
-   * missing (`missing`), so none of the script's lines ran; instance output like the rest of
-   * the error, since the script can print one itself (B-253).
-   */
-  kind?: "compile" | "schema";
+  /** "compile": the script did not compile (no line of it ran; `ran: "no"` when the wrapper proved it, B-279). */
+  kind?: "compile";
   message: string;
   line?: number;
   stack?: string;
   /** Compile errors: the script lines around `line` (at most 5). */
   source?: string[];
-  /** Schema errors: the names the instance does not have. */
+}
+
+/**
+ * A check before the script's first line failed (B-279): the wrapper's `P` marker, read only
+ * before any `S`. `compile` is the body's own syntax error, which the CLI reports as
+ * `error.kind: "compile"`; every other kind is a `precondition`.
+ */
+export interface PreludeRefusal extends Omit<Precondition, "kind"> {
+  kind: PreconditionKind | "compile";
+  line?: number;
+}
+
+/** A proven precondition failure (B-279): the run did not start. Instance output, like the rest of a run's report. */
+export interface Precondition {
+  kind: PreconditionKind;
+  message: string;
+  /** `schema`: the names the instance does not have. */
   missing?: SchemaMiss[];
+  /** The rest of the check's detail, from its slot. */
+  detail?: Record<string, unknown>;
 }
 
 /** A record named by sys_id, with its name when it could be read. */
@@ -95,6 +117,8 @@ export interface ParsedOutput {
    * decides it (B-255).
    */
   marked?: true;
+  /** The wrapper's `P` marker was read before any `S` (B-279): nothing of the script ran. */
+  refusal?: PreludeRefusal;
   /** Value the script returned, when it returned one. */
   result?: unknown;
   /** The script returned a value longer than the cap; it stayed on the instance. */
@@ -113,6 +137,8 @@ export interface ParsedOutput {
   live?: LiveIdentity;
   capture?: CaptureContext;
   platformMessages?: PlatformMessages;
+  /** The instance's time as the meta marker read it; reserved for the `clock` slot (B-350). */
+  instanceTime?: Record<string, unknown>;
 }
 
 export interface Markers {
@@ -120,6 +146,10 @@ export interface Markers {
   error: string;
   meta: string;
   capped: string;
+  /** `before()` finished: the script's first line comes next (B-279). */
+  start: string;
+  /** A check of `before()` failed (B-279). */
+  precondition: string;
 }
 
 /** A 128-bit random nonce, hex-encoded. One per run. */
@@ -128,7 +158,14 @@ export function newNonce(): string {
 }
 
 export function markersFor(nonce: string): Markers {
-  return { result: `@@A4S:${nonce}:R@@`, error: `@@A4S:${nonce}:E@@`, meta: `@@A4S:${nonce}:M@@`, capped: `@@A4S:${nonce}:T@@` };
+  return {
+    result: `@@A4S:${nonce}:R@@`,
+    error: `@@A4S:${nonce}:E@@`,
+    meta: `@@A4S:${nonce}:M@@`,
+    capped: `@@A4S:${nonce}:T@@`,
+    start: `@@A4S:${nonce}:S@@`,
+    precondition: `@@A4S:${nonce}:P@@`,
+  };
 }
 
 /** Results longer than this (UTF-16 code units, 500 KB) are printed as numbered chunks. */
@@ -145,6 +182,8 @@ export interface WrapHooks {
   schema?: Record<string, string[]>;
   /** The instance is protected, so read-only (OD-11, B-227): `A4S` has no write helpers. */
   readOnly?: boolean;
+  /** Replaces prelude slots (tests of the registry, B-279). */
+  slots?: Partial<Record<SlotName, PreludeSlot>>;
 }
 
 /**
@@ -182,7 +221,7 @@ export function scriptLiteral(value: unknown): string {
 // applies to it. verify with B-219: Function.prototype.bind in the global scope (without it,
 // the uncurried calls fall back to .call) and bound Java methods.
 const PRELUDE_START = [
-  "(function (P) {",
+  "(function (P, COMPILER) {",
   "var NONCE = P.nonce, CHUNK = P.chunk, MAX = P.max, converted = 0;",
   "var STRINGIFY = JSON.stringify, STRING = String, BIND = Function.prototype.bind, CALL = Function.prototype.call;",
   "function uncurry(f) { if (typeof BIND === 'function') { return BIND.call(CALL, f); } return function (t, a, b) { return CALL.call(f, t, a, b); }; }",
@@ -229,6 +268,12 @@ const PRELUDE_START = [
   "while (i < s.length) { i = cut(s, i); total++; }",
   "for (i = 0; i < s.length; i = end) { end = cut(s, i); n++; PRINT(marker(kind, '#' + n + '/' + total) + SUBSTRING(s, i, end)); }",
   "}",
+  "var HALT = {}, BODY = null, API = null;",
+  "function refuse(kind, detail) { out('P', '{\"kind\":' + q(kind) + ',\"detail\":' + detail + '}'); throw HALT; }",
+  "function compileBody() {",
+  "try { new Function('A4S', P.body); BODY = COMPILER('(function (A4S) {' + P.body + '\\n})'); }",
+  "catch (e) { var d = '{\"message\":' + q((e && e.message) || e), l = e && e.lineNumber; if (typeof l === 'number' && l > 0 && l !== 1 / 0) { d = d + ',\"line\":' + l; } refuse('compile', d + '}'); }",
+  "}",
   "function emit(kind, value) {",
   "if (kind !== 'R') { if (typeof value === 'string') { out(kind, value); } return; }",
   "var s;",
@@ -239,7 +284,7 @@ const PRELUDE_START = [
   "}",
   "function strings(a) { var o = '', i; for (i = 0; i < a.length; i++) { o = o + (i ? ',' : '') + q(a[i]); } return '[' + o + ']'; }",
   "function err(e) {",
-  'if (e && e === failedBefore) { return \'{"kind":"schema","message":\' + q(e.message) + \',"missing":\' + strings(e.a4sMissing) + \'}\'; }',
+  "if (e === HALT) { return null; }",
   "if (e && e.a4sSchema) { return '{\"message\":' + q(e.message) + '}'; }",
   "var line = e && e.lineNumber, o = '{\"message\":' + q((e && e.message) || e);",
   "if (typeof line === 'number' && line === line && line !== 1 / 0 && line !== -1 / 0) { o = o + ',\"line\":' + line; }",
@@ -309,7 +354,6 @@ const PRELUDE_WRITE_HELPERS = [
   "return new Error(what + ' ' + tableOf(gr) + ' failed' + (m.length ? ': ' + m.join('; ') : ' (no platform message; a business rule, data policy or ACL may have stopped it)'));",
   "}",
   "function mustInsert(gr) { var id = gr.insert(); if (!id) { throw failed(gr, 'insert into'); } return str(id); }",
-  "function mustUpdate(gr) { var id = gr.update(); if (!id) { throw failed(gr, 'update of'); } return str(id); }",
 ];
 
 const PRELUDE_READ_HELPERS = [
@@ -334,47 +378,80 @@ const PRELUDE_READ_HELPERS = [
   "}",
   "function schemaError(missing, note) { var e = new Error('A4S_SCHEMA: ' + missing.join(', ') + (missing.length > 1 ? ' do' : ' does') + ' not exist on this instance' + note); e.a4sSchema = true; return e; }",
   "function assertSchema(spec) { var m = missingSchema(spec); if (m.length) { throw schemaError(m, ''); } }",
-  "var failedBefore = null;",
-  "function before() { if (P.schema) { var m = missingSchema(P.schema); if (m.length) { failedBefore = schemaError(m, ' (checked before the first line of the script, so none of it ran)'); failedBefore.a4sMissing = m; throw failedBefore; } } }",
 ];
 
-/** The prelude: with the write helpers, or (`readOnly`, a protected instance) without them. */
-function prelude(readOnly: boolean): string {
-  const writes = readOnly ? "" : "mustInsert: mustInsert, mustUpdate: mustUpdate, ";
+const META_ANCHOR = "if (converted) { o = field(o, 'converted', '' + converted); }";
+
+/**
+ * The prelude of one run, built from the core and the registry's slots (src/prelude/): with the
+ * write helpers, or (`readOnly`, a protected instance) without them.
+ */
+function prelude(params: PreludeParams, slots?: WrapHooks["slots"]): string {
+  const part = preludeParts(params, slots);
+  const start = [...PRELUDE_START];
+  start.splice(start.indexOf(META_ANCHOR) + 1, 0, ...part.meta);
+  const api = [
+    "version: 2",
+    "params: P.params",
+    ...(params.readOnly ? [] : ["mustInsert: mustInsert"]),
+    ...part.api,
+    "table: table",
+    "count: count",
+    "assertSchema: assertSchema",
+  ];
   return [
-    ...PRELUDE_START,
-    ...(readOnly ? [] : PRELUDE_WRITE_HELPERS),
+    ...start,
+    ...(params.readOnly ? [] : PRELUDE_WRITE_HELPERS),
+    ...part.helpers,
     ...PRELUDE_READ_HELPERS,
-    `return { emit: emit, err: err, meta: meta, before: before, api: { version: 2, params: P.params, ${writes}table: table, count: count, assertSchema: assertSchema } };`,
+    "function before() { compileBody();",
+    ...part.before,
+    "out('S', ''); }",
+    `API = { ${api.join(", ")} };`,
+    `function run() { ${part.line1.join(" ")} return BODY(API); }`,
+    "return { emit: emit, err: err, meta: meta, before: before, run: run, api: API };",
     "})",
   ].join(" ");
 }
 
-const PRELUDE = prelude(false);
-const READ_ONLY_PRELUDE = prelude(true);
-
-// The user's script sits between WRAPPER_INNER and the epilogue, inside its own
-// function: a `var A4S` or `__a4s` in the script cannot reach the epilogue's copy.
+// The user's script travels as a string in the run's literal (P.body) and is compiled by
+// `before()` with the global Function (a syntax check that cannot break out of the wrapper) and
+// then with eval in this function's scope, so its line numbers are its own; the platform's
+// first sight of it is the wrapper's, not a compile error of the page. verify with B-219:
+// Function and eval in the global scope, and the lineNumber of a SyntaxError and of a thrown
+// error from eval'd code.
 const WRAPPER_START = "(function () { var __a4s = ";
-const WRAPPER_INNER = "; var A4S = __a4s.api; try { __a4s.before(); var __ai4snowResult = (function () {";
-const WRAPPER_SUFFIX_START = "})(); if (typeof __ai4snowResult !== 'undefined')";
+const WRAPPER_COMPILER = "function (s) { return eval(s); }";
+const WRAPPER_INNER = "; var A4S = __a4s.api; try { __a4s.before(); var __ai4snowResult = __a4s.run();";
+const WRAPPER_SUFFIX_START = "if (typeof __ai4snowResult !== 'undefined')";
 const WRAPPER_SUFFIX =
   WRAPPER_SUFFIX_START +
   " { __a4s.emit('R', __ai4snowResult); } } catch (e) { __a4s.emit('E', __a4s.err(e)); } try { __a4s.emit('M', __a4s.meta()); } catch (e) {} })();";
 
 /**
- * Wraps a script for the global scope (wrapper v2). ES5 on purpose: the global
- * scope evaluates in ES5 mode ("Script ES Level: 0"). Line 1 holds the prelude
- * and then the script's own first line. The epilogue prints the result (or the
+ * Wraps a script for the global scope (wrapper v2, CONTRACT-V2). ES5 on purpose: the global
+ * scope evaluates in ES5 mode ("Script ES Level: 0"). The epilogue prints the result (or the
  * error), then a meta marker: build tag, instance identity (instance_name,
  * instance_id, session domain), capture context (current update set and
  * application, read after the script ran) and platform messages. `params` reaches
- * the script as `A4S.params`, through one JSON literal.
+ * the script as `A4S.params`, through one JSON literal; so does the script itself, compiled by
+ * `before()` (B-279), and the attribution trailer stays a comment of the posted script.
  */
 export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}, trailer?: string, hooks: WrapHooks = {}): string {
   const schema = hooks.schema && Object.keys(hooks.schema).length ? hooks.schema : undefined;
-  const literal = scriptLiteral({ nonce, chunk: CHUNK_SIZE, ...(hooks.maxResult ? { max: hooks.maxResult } : {}), ...(schema ? { schema } : {}), params });
-  return `${WRAPPER_START}${hooks.readOnly ? READ_ONLY_PRELUDE : PRELUDE}(${literal})${WRAPPER_INNER}${withTrailer(script, trailer)}\n${WRAPPER_SUFFIX}`;
+  const literal = scriptLiteral({
+    nonce,
+    chunk: CHUNK_SIZE,
+    ...(hooks.maxResult ? { max: hooks.maxResult } : {}),
+    ...(schema ? { schema } : {}),
+    params,
+    body: script,
+  });
+  const built = prelude(
+    { readOnly: Boolean(hooks.readOnly), ...(schema ? { schema } : {}), ...(hooks.maxResult ? { maxResult: hooks.maxResult } : {}), params },
+    hooks.slots,
+  );
+  return `${WRAPPER_START}${built}(${literal}, ${WRAPPER_COMPILER})${WRAPPER_INNER}${trailer ? `\n${trailer}` : ""}\n${WRAPPER_SUFFIX}`;
 }
 
 /** Appends the attribution comment on its own line after the script, so line numbers stay. */
@@ -434,19 +511,13 @@ export function attributionTrailer(attribution: Attribution, ...detail: string[]
   return parts.join(" ");
 }
 
-/**
- * Strips the platform's "*** Script: " prefix from a printed line, and the
- * wrapper prelude from the source the platform echoes on a compilation error.
- */
+/** Strips the platform's "*** Script: " prefix from a printed line. */
 function cleanLine(line: string): string {
-  const printed = line.startsWith(PRINT_PREFIX) ? line.slice(PRINT_PREFIX.length) : line;
-  if (!printed.startsWith(WRAPPER_START)) return printed;
-  const inner = printed.indexOf(WRAPPER_INNER);
-  return inner === -1 ? printed : printed.slice(inner + WRAPPER_INNER.length);
+  return line.startsWith(PRINT_PREFIX) ? line.slice(PRINT_PREFIX.length) : line;
 }
 
-type Kind = "result" | "error" | "meta" | "capped";
-const KINDS: Record<string, Kind> = { R: "result", E: "error", M: "meta", T: "capped" };
+type Kind = "result" | "error" | "meta" | "capped" | "start" | "refusal";
+const KINDS: Record<string, Kind> = { R: "result", E: "error", M: "meta", T: "capped", S: "start", P: "refusal" };
 
 /** An accepted marker: its JSON value, the raw text when it is not JSON, or why its chunks did not add up. */
 type Marked = { kind: Kind; value?: unknown; bad?: string; incomplete?: string };
@@ -459,7 +530,7 @@ type Marked = { kind: Kind; value?: unknown; bad?: string; incomplete?: string }
 function readMarker(line: string, nonce: string): { kind: Kind; part?: [number, number]; payload: string } | null {
   const start = `${PRINT_PREFIX}@@A4S:${nonce}:`;
   if (!line.startsWith(start)) return null;
-  const head = /^([REMT])(?:#(\d{1,6})\/(\d{1,6}))?@@/.exec(line.slice(start.length));
+  const head = /^([REMTSP])(?:#(\d{1,6})\/(\d{1,6}))?@@/.exec(line.slice(start.length));
   const kind = head?.[1] ? KINDS[head[1]] : undefined;
   if (!head || !kind) return null;
   const payload = line.slice(start.length + head[0].length);
@@ -548,15 +619,31 @@ function applyMarked(parsed: ParsedOutput, marked: Marked): void {
     }
     return;
   }
-  const value = marked.value as (Omit<Partial<ScriptError>, "missing"> & { missing?: unknown }) | undefined;
+  const value = marked.value as Partial<ScriptError> | undefined;
   const line = errorLine(value);
-  const missing = value?.kind === "schema" ? schemaMisses(value.missing) : undefined;
   parsed.error = {
-    ...(missing ? { kind: "schema" as const } : {}),
     message: typeof value?.message === "string" ? value.message : String(marked.bad ?? "unknown error"),
     ...(line ? { line } : {}),
     ...(value?.stack ? { stack: value.stack } : {}),
-    ...(missing ? { missing } : {}),
+  };
+}
+
+const PRELUDE_KINDS: ReadonlySet<string> = new Set<string>([...PRECONDITION_KINDS, "compile"]);
+
+/** The refusal a `P` marker reports; undefined when its kind or shape is not one a slot can report. */
+function readRefusal(marked: Marked): PreludeRefusal | undefined {
+  const value = marked.value;
+  if (!isObject(value) || typeof value.kind !== "string" || !PRELUDE_KINDS.has(value.kind) || !isObject(value.detail)) return undefined;
+  const { message, line, missing, ...rest } = value.detail;
+  const kind = value.kind as PreludeRefusal["kind"];
+  const misses = kind === "schema" ? schemaMisses(missing) : undefined;
+  if (kind === "schema" && !misses) return undefined;
+  return {
+    kind,
+    message: typeof message === "string" ? message : `${kind}: a check before the script's first line failed`,
+    ...(typeof line === "number" && Number.isInteger(line) && line > 0 ? { line } : {}),
+    ...(misses ? { missing: misses } : {}),
+    ...(Object.keys(rest).length ? { detail: rest } : {}),
   };
 }
 
@@ -614,6 +701,7 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
     const info = stringList(value.messages.info);
     if (error.length || info.length) parsed.platformMessages = { ...(error.length ? { error } : {}), ...(info.length ? { info } : {}) };
   }
+  if (isObject(value.instanceTime)) parsed.instanceTime = value.instanceTime;
   if (typeof value.converted === "number" && value.converted > 0) {
     parsed.warnings = [
       ...(parsed.warnings ?? []),
@@ -635,10 +723,18 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
 export function parseOutput(output: string, nonce: string, options: { printedOnly?: boolean } = {}): ParsedOutput {
   const parsed: ParsedOutput = { logs: [] };
   const { marked, rest } = collectMarkers(output.split("\n"), nonce);
-  if (marked.length > 0) parsed.marked = true;
+  // An `S` or `P` is the wrapper's progress, not an outcome (B-279). Only a `P` before any `S` counts: the
+  // script cannot have printed it, and one after an `S` is the script's own (or noise).
+  const started = marked.findIndex((item) => item.kind === "start");
+  const refusal = marked.slice(0, started === -1 ? undefined : started).find((item) => item.kind === "refusal");
+  const refused = refusal ? readRefusal(refusal) : undefined;
+  const outcome = marked.filter((item) => item.kind !== "meta" && item.kind !== "start" && item.kind !== "refusal");
+  const meta = marked.filter((item) => item.kind === "meta");
+  if (refused && outcome.length === 0) parsed.refusal = refused;
+  if (outcome.length > 0 || meta.length > 0) parsed.marked = true;
   for (const raw of rest) {
     // The echoed wrapper (the platform may truncate it) is not the script's output.
-    if (raw.startsWith(WRAPPER_SUFFIX_START.slice(0, 30))) continue;
+    if (raw.startsWith(WRAPPER_SUFFIX_START.slice(0, 30)) || cleanLine(raw).startsWith(WRAPPER_START)) continue;
     // After a compile error everything not printed is the platform's echo of the script.
     if (options.printedOnly && !parsed.marked && !raw.startsWith(PRINT_PREFIX)) continue;
     if (parsed.marked && isPlatformErrorLine(raw)) {
@@ -647,8 +743,6 @@ export function parseOutput(output: string, nonce: string, options: { printedOnl
     }
     if (raw.trim().length > 0) parsed.logs.push(cleanLine(raw));
   }
-  const outcome = marked.filter((item) => item.kind !== "meta");
-  const meta = marked.filter((item) => item.kind === "meta");
   const accepted = outcome.at(-1);
   if (accepted) applyMarked(parsed, accepted);
   const extra = outcome.length - 1 + Math.max(0, meta.length - 1);

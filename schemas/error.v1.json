@@ -22,7 +22,18 @@
         "knowledge",
         "internal",
         "protected",
-        "blocked"
+        "blocked",
+        "io",
+        "never",
+        "budget",
+        "stopped",
+        "frame",
+        "unresolved",
+        "busy",
+        "suspect",
+        "setup",
+        "class",
+        "mandate"
       ]
     },
     "message": {
@@ -60,6 +71,13 @@
     },
     "analysis": {
       "$ref": "#/$defs/analysis"
+    },
+    "kind": {
+      "enum": [
+        "card-too-large",
+        "inFlight"
+      ],
+      "description": "Reserved (B-912, B-922): tells rows of one failure apart."
     }
   },
   "required": [

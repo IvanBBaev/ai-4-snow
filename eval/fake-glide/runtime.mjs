@@ -26,11 +26,11 @@ export function loadSeed(file = DEFAULT_SEED_FILE) {
 // Runs once in each fresh context, before the script. ES5 itself, so it runs
 // before the built-ins it removes are gone. Stacks keep only the script's frames
 // ("at script:<line>"), so no host path leaks into a result and runs stay identical.
-const SETUP = `(function (global, now, es5Only) {
+const SETUP = `(function (global, now, es5Only, check) {
   Error.prepareStackTrace = function (error, frames) {
     var out = [String(error)];
     for (var i = 0; i < frames.length; i++) {
-      if (frames[i].getFileName() === 'script') { out.push('    at script:' + frames[i].getLineNumber()); }
+      if (frames[i].getFileName() === 'script' || frames[i].isEval()) { out.push('    at script:' + frames[i].getLineNumber()); }
     }
     return out.join('\\n');
   };
@@ -38,6 +38,21 @@ const SETUP = `(function (global, now, es5Only) {
     var m = /\\bscript:(\\d+)/.exec(String(this.stack || ''));
     return m ? Number(m[1]) : 0;
   } });
+  // The wrapper compiles the script's text (B-279): its syntax is checked as Rhino's global scope
+  // would, with the line the platform reports. The wrapper's eval stays the real one.
+  var RealFunction = Function;
+  var CheckedFunction = function Function() {
+    var body = arguments.length ? String(arguments[arguments.length - 1]) : '';
+    var problem = check(body);
+    if (problem) {
+      var error = new SyntaxError(problem.message);
+      Object.defineProperty(error, 'lineNumber', { value: problem.line, configurable: true });
+      throw error;
+    }
+    return RealFunction.apply(this, arguments);
+  };
+  CheckedFunction.prototype = RealFunction.prototype;
+  global.Function = CheckedFunction;
   var seed = 42;
   Math.random = function () { seed = seed * 16807 % 2147483647; return (seed - 1) / 2147483646; };
   var RealDate = Date, construct = Reflect.construct;
@@ -98,7 +113,15 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
       return finish();
     }
     const context = vm.createContext({});
-    vm.runInContext(SETUP, context)(vm.runInContext("this", context), now, es5Builtins);
+    const check = (body) => {
+      try {
+        parse(`(function (A4S) {${body}\n})`, { ecmaVersion, allowReserved: ecmaVersion === 5 ? "never" : true, sourceType: "script", locations: true });
+        return null;
+      } catch (error) {
+        return { message: String(error.message).replace(/ \(\d+:\d+\)$/, ""), line: error.loc?.line ?? 1 };
+      }
+    };
+    vm.runInContext(SETUP, context)(vm.runInContext("this", context), now, es5Builtins, check);
     const realm = vm.runInContext("({ Error: Error, TypeError: TypeError })", context);
     const api = createGlideApi({ db, realm, warnings: result.warnings, print: (text) => result.lines.push(PRINT_PREFIX + text) });
     Object.assign(context, api);

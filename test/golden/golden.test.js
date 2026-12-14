@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "../../vendor/acorn/acorn.mjs";
-import { GOLDEN_NONCE, goldenFiles, parseEs5, postedScripts, walk, walkOwn } from "../support/server-scripts.mjs";
+import { GOLDEN_NONCE, bodyOfPage, goldenFiles, parseEs5, postedScripts, walk, walkOwn } from "../support/server-scripts.mjs";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
 import { wrapScript } from "../../build/protocol.js";
 import { isGolden } from "./update.mjs";
@@ -50,7 +50,8 @@ test("the golden wrapper adds no database query: properties and session reads on
     if (node.type === "NewExpression" && node.callee.name !== "Error") created.push(`${node.callee.name}(${node.arguments.map((a) => a.value ?? "").join(",")})`);
     if (node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "prop") props.push(node.arguments[0]?.value);
   });
-  assert.deepEqual(created.sort(), ["GlideRecord(incident)", "GlideRecord(sys_scope)", "GlideRecord(sys_update_set)", "GlideUpdateSet()"]);
+  // The sample body's own query is a string of the wrapper (B-279); the wrapper compiles it with Function.
+  assert.deepEqual(created.sort(), ["Function(A4S,)", "GlideRecord(sys_scope)", "GlideRecord(sys_update_set)", "GlideUpdateSet()"]);
   assert.deepEqual(props, ["glide.buildtag", "instance_name", "instance_id"]);
   assert.doesNotMatch(text, /sys_dictionary/);
   assert.equal(text.match(/GlideAggregate/g)?.length, 1, "only A4S.count aggregates");
@@ -100,8 +101,11 @@ test("every posted aggregate on a field is on a record that calls setGroup(false
   const scripts = { ...postedScripts(), "probe --capabilities": ES_PROBE_SCRIPT };
   const checked = new Set();
   for (const [name, text] of Object.entries(scripts)) {
-    const program = parse(text, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true });
-    for (const [key, calls] of callsByRecord(program)) {
+    const body = bodyOfPage(text);
+    const programs = [text, ...(body === undefined ? [] : [`(function (A4S) {${body}\n})`])].map((source) =>
+      parse(source, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true }),
+    );
+    for (const [key, calls] of programs.flatMap((program) => [...callsByRecord(program)])) {
       const onField = calls.some((c) => c.method === "addAggregate" && c.args[1] && !(c.args[1].type === "Literal" && c.args[1].value === null));
       if (!onField) continue;
       checked.add(name);
@@ -122,7 +126,7 @@ test("the wrapper of a protected instance has no A4S write helpers and nothing e
     assert.ok(full.includes(name), `the full wrapper has ${name}`);
     assert.ok(!readOnly.includes(name), `the read-only wrapper has no ${name}`);
   }
-  const api = (text) => /api: \{([^}]*)\}/.exec(text)?.[1];
+  const api = (text) => /API = \{([^}]*)\}/.exec(text)?.[1];
   assert.equal(api(readOnly), " version: 2, params: P.params, table: table, count: count, assertSchema: assertSchema ");
   const helpers = /function tableOf\(gr\) \{[\s\S]*?function mustUpdate\(gr\) \{[^\n]*?return str\(id\); \} /.exec(full)?.[0];
   assert.ok(helpers, "the full wrapper's write helpers are one block");

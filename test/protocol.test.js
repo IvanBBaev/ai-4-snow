@@ -30,8 +30,17 @@ test("a thrown error comes back as error", () => {
   assert.equal(parsed.result, undefined);
 });
 
-test("the script keeps its first line on line 1", () => {
-  assert.ok(wrapScript("var a = 1;", NONCE).split("\n")[0].endsWith("var a = 1;"));
+test("the script travels as a string and keeps its first line on line 1 of its own text (B-279)", () => {
+  const wrapped = wrapScript("var a = 1;\nreturn a;", NONCE);
+  assert.ok(!wrapped.split("\n").some((line) => line === "var a = 1;"));
+  assert.ok(wrapped.includes('"body":"var a = 1;\\nreturn a;"'));
+  assert.equal(parseOutput(evaluate("var a = 1;\nreturn a;"), NONCE).result, 1);
+});
+
+test("a syntax error is the wrapper's refusal before the script starts, not a platform echo (B-279)", () => {
+  const parsed = parseOutput(evaluate("var a = ;\nreturn a;"), NONCE);
+  assert.equal(parsed.refusal?.kind, "compile");
+  assert.equal(parsed.result, undefined);
 });
 
 test("a script ending in a line comment still closes the wrapper", () => {
@@ -74,16 +83,17 @@ test("only one marker is accepted; extras are ignored with a warning", () => {
 });
 
 test("the source echoed on a compilation error is not read as a marker", () => {
-  const echo = wrapScript("var a = ;\nreturn a;", NONCE).split("\n");
+  const echo = wrapScript("var a = ;\nreturn a;", NONCE, {}, "// trailer").split("\n");
   const output = ["Script compilation error: syntax error (null.null.script; line 1)", ...echo].join("\n");
   const parsed = parseOutput(output, NONCE);
   assert.equal(parsed.error, undefined);
   assert.equal(parsed.result, undefined);
-  assert.deepEqual(parsed.logs.slice(1), ["var a = ;", "return a;"]);
+  assert.equal(parsed.refusal, undefined);
+  assert.deepEqual(parsed.logs.slice(1), ["// trailer"]);
 });
 
 test("a truncated wrapper echo is hidden from logs", () => {
-  assert.deepEqual(parseOutput("var a = ;\n})(); if (typeof __ai4snowResult ...", NONCE).logs, ["var a = ;"]);
+  assert.deepEqual(parseOutput("var a = ;\nif (typeof __ai4snowResult !== 'undefined') { gs.pr ...", NONCE).logs, ["var a = ;"]);
 });
 
 test("after a marker, the platform's own error lines go to platformLog, never logs or error (B-255)", () => {
@@ -358,17 +368,16 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   const schema = { incident: ["short_description", "u_missing"], no_such_table: [] };
   const wrapped = wrapScript("gs.print('ran');\nA4S.mustInsert(A4S.table('incident'));", NONCE, {}, undefined, { schema });
   assert.doesNotThrow(() => parseEs5(wrapped));
-  assert.ok(wrapped.split("\n")[0].endsWith("gs.print('ran');"));
   const before = helperRuntime.writes.length;
   const out = helperRuntime.run(wrapped);
   const parsed = parseOutput(out.output, NONCE);
   assert.equal(
-    parsed.error.message,
+    parsed.refusal.message,
     "A4S_SCHEMA: incident.u_missing, no_such_table do not exist on this instance (checked before the first line of the script, so none of it ran)",
   );
-  assert.equal(parsed.error.kind, "schema");
-  assert.deepEqual(parsed.error.missing, [{ table: "incident", field: "u_missing" }, { table: "no_such_table" }]);
-  assert.equal(parsed.error.line, undefined);
+  assert.equal(parsed.refusal.kind, "schema");
+  assert.deepEqual(parsed.refusal.missing, [{ table: "incident", field: "u_missing" }, { table: "no_such_table" }]);
+  assert.equal(parsed.error, undefined);
   assert.deepEqual(parsed.logs, []);
   assert.equal(helperRuntime.writes.length, before);
   // Every name exists: the script runs, and its own error keeps its own line.
@@ -382,14 +391,14 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   assert.deepEqual([own.message, own.kind], ["A4S_SCHEMA: incident.u_nope does not exist on this instance", undefined]);
   const forged = runHelpers("var e = new Error('A4S_SCHEMA: x'); e.a4sSchema = true; e.a4sMissing = ['x']; throw e;").error;
   assert.deepEqual([forged.kind, forged.missing], [undefined, undefined]);
-  // But the script can print a schema error through the wrapper's own emitter, after a write: the
-  // kind is the instance's report, untrusted like the rest of `error`, never proof that nothing ran.
+  // But the script can print a schema error through the wrapper's own emitter, after a write: it
+  // is an error like any other, never a precondition and never proof that nothing ran.
   // (The analyzer blocks such a script before it is sent: META-WRAPPER-INTERNAL, B-227. The
   // emitter prints an error or meta marker only from the JSON text its epilogue builds.)
   const writes = helperRuntime.writes.length;
   const emitted = runHelpers(
     'var gr = A4S.table(\'incident\');\ngr.initialize();\ngr.insert();\n__a4s.emit(\'E\', \'{"kind":"schema","message":"A4S_SCHEMA: incident.x","missing":["incident.x"]}\');\nreturn;',
   );
-  assert.deepEqual([emitted.error.kind, emitted.error.missing], ["schema", [{ table: "incident", field: "x" }]]);
+  assert.deepEqual([emitted.error.kind, emitted.error.missing], [undefined, undefined]);
   assert.equal(helperRuntime.writes.length, writes + 1);
 });

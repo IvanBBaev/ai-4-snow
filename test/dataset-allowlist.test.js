@@ -4,7 +4,7 @@ import { wrapScript } from "../build/protocol.js";
 import { DATASETS } from "../build/knowledge/extract.js";
 import { STORED_RULES } from "../build/knowledge/store.js";
 import { isSecretFieldName } from "../build/analyzer/api.js";
-import { GOLDEN_NONCE, discoveryScripts, parseEs5, walkOwn as walk } from "./support/server-scripts.mjs";
+import { GOLDEN_NONCE, discoveryScripts, programsOf, walkOwn as walk } from "./support/server-scripts.mjs";
 
 // Discovery reads metadata only, never business records (DESIGN-REVIEW S6). A new
 // table here needs a review that it holds no record data.
@@ -44,7 +44,7 @@ const TABLE_APIS = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate"
  * literal or a variable initialised with one; anything else is reported as dynamic.
  */
 function tablesOf(script, wrap = (body) => wrapScript(body, GOLDEN_NONCE)) {
-  const program = parseEs5(wrap(script));
+  const program = programsOf(wrap(script));
   // name -> its string literal; null when it is declared twice, reassigned or not a literal.
   const strings = new Map();
   const bind = (name, value) => strings.set(name, strings.has(name) ? null : value);

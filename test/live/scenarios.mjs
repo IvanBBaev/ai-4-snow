@@ -67,15 +67,12 @@ export const SCENARIOS = [
       // The page carries no marker of the wrapper: its recording shows B-219 the platform's
       // wording, either of the two the CLI reads as a compile error (B-232).
       const { exit, json } = await session.cli(["run", "--no-history", "--force"], { stdin: "let x = 1;\nreturn x;" });
-      assert.equal(exit, EXIT.script);
-      assert.equal(json.failure, "script");
-      assert.equal(json.ran, "yes");
+      // B-279: no marker of the wrapper proves nothing ran, so the page is unproven, not a compile error.
+      assert.equal(exit, 4);
+      assert.equal(json.failure, "unknown");
+      assert.equal(json.ran, "unknown");
       assert.equal(json.returned, false, "the echoed wrapper source is never read as a result");
-      assert.equal(json.error.kind, "compile");
-      assert.match(json.error.message, /^(Script compilation error|Javascript compiler exception)/);
-      assert.equal(json.error.line, 1);
-      assert.deepEqual(json.error.source, ["let x = 1;", "return x;"]);
-      assert.equal(json.platformError, undefined, "a compile error is reported once, as error");
+      assert.match(json.platformError, /^(Script compilation error|Javascript compiler exception)/);
       assert.ok(!json.logs.some((line) => line.includes("__ai4snowResult")), "the platform's echo of the wrapped script is not in logs");
     },
   },

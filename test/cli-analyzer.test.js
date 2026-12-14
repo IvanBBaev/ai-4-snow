@@ -347,7 +347,7 @@ test("A4S.count('sys_audit') is blocked like new GlideAggregate('sys_audit'): PE
   assert.equal(runtime.runs.length, 0, "nothing was sent");
 });
 
-test("--file passes a local file as A4S.params.<name>, intact, keeping line 1", async () => {
+test("--file passes a local file as A4S.params.<name>, intact, the script whole", async () => {
   const { env, file } = setup("var d = A4S.params.data;\nreturn d;");
   const data = path.join(path.dirname(file), "data.csv");
   const content = "name,note\n\"a\",'x' */ \u2028 \u0436\u00e9\n";
@@ -356,10 +356,8 @@ test("--file passes a local file as A4S.params.<name>, intact, keeping line 1", 
   const { exit, json } = await runCli(["run", file, "-i", "dev", "--file", `data=${data}`], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 0, JSON.stringify(json));
   const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
-  const [line1] = posted.split("\n");
-  assert.ok(line1.endsWith("var d = A4S.params.data;"));
-  const literal = /__a4s = \(function \(P\).*?\}\)\((\{.*?\})\); var A4S/.exec(line1);
-  assert.equal(JSON.parse(literal[1]).params.data, content);
+  const literal = /\((\{"nonce".*?\}), function \(s\) \{ return eval\(s\); \}\)/.exec(posted.split("\n")[0]);
+  assert.deepEqual([JSON.parse(literal[1]).params.data, JSON.parse(literal[1]).body], [content, "var d = A4S.params.data;\nreturn d;"]);
   const [started] = readHistory("dev", dataDir(env));
   assert.deepEqual(
     started.started.flags.files.map((f) => f.name),

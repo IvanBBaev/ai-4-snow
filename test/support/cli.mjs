@@ -5,6 +5,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { main } from "../../build/cli.js";
 import { dataHome } from "../../build/config.js";
+import { readHistory } from "../../build/history.js";
+import { assertOutcome } from "./outcome-invariants.mjs";
 import { assertSchema } from "./schema.mjs";
 import { tempDir } from "./tmp.mjs";
 
@@ -59,8 +61,23 @@ export async function runCli(
     validate = true,
     cwd,
     execArgv,
+    invariants = true,
   } = {},
 ) {
+  // B-279: the POSTs of sys.scripts.do and their answers, for the outcome invariants.
+  const posts = [];
+  const inner = fetchImpl ?? ((...args) => fetch(...args));
+  const recording = async (url, init = {}) => {
+    const isScript = (init.method ?? "GET") === "POST" && new URL(url).pathname.endsWith("/sys.scripts.do");
+    const post = isScript ? { script: init.body ? (new URLSearchParams(init.body).get("script") ?? undefined) : undefined, text: "" } : undefined;
+    if (post) posts.push(post);
+    const response = await inner(url, init);
+    if (post) {
+      post.status = response.status;
+      post.text = await response.clone().text();
+    }
+    return response;
+  };
   let stdout = "";
   let stderr = "";
   const io = {
@@ -73,7 +90,7 @@ export async function runCli(
     stderrIsTTY,
   };
   // execArgv: node's own flags as bin.ts passes them; none unless a test gives some (never the runner's).
-  const deps = { fetchImpl: fetchImpl ?? ((...args) => fetch(...args)), now, env, platform, ...(cwd ? { cwd } : {}), ...(execArgv ? { execArgv } : {}) };
+  const deps = { fetchImpl: recording, now, env, platform, ...(cwd ? { cwd } : {}), ...(execArgv ? { execArgv } : {}) };
   const exit = await main(argv, io, deps);
   let json;
   try {
@@ -83,5 +100,13 @@ export async function runCli(
   }
   // Contract: every JSON document validates against its schema (B-003).
   if (json !== undefined && validate) assertSchema(json, exit);
+  if (json !== undefined && invariants) {
+    let journal;
+    if (json.command === "run" && json.historyFile && json.instance) {
+      const finished = readHistory(json.instance, dataDir(env)).at(-1)?.finished;
+      if (finished) journal = finished.outcome;
+    }
+    assertOutcome({ argv, exit, json, posts, journal });
+  }
   return { exit, stdout, stderr, json, env };
 }

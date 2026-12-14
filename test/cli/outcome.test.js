@@ -97,10 +97,11 @@ test("with no marker the platform's error line is redacted in platformError, and
   assert.deepEqual([escaped.json.failure, escaped.json.platformError, escaped.json.logs, escaped.json.redactions], ["script", masked, [masked], 2]);
   const compileLine = "Script compilation error: token = 'hunter2' (null.null.script; line 1)";
   const compile = await run(scriptsBackground(scriptOutput(() => [platformLine(compileLine), platformLine("return 1;")])));
-  assert.equal(compile.exit, 1, compile.stderr);
+  // B-279: the platform's compile error of the wrapped page proves nothing about the script (exit 4).
+  assert.equal(compile.exit, 4, compile.stderr);
   assert.deepEqual(
-    [compile.json.error.kind, compile.json.error.message, compile.json.redactions],
-    ["compile", "Script compilation error: token = '[REDACTED:secret]' (null.null.script; line 1)", 1],
+    [compile.json.failure, compile.json.ran, compile.json.platformError, compile.json.redactions],
+    ["unknown", "unknown", "Script compilation error: token = '[REDACTED:secret]' (null.null.script; line 1)", 1],
   );
   for (const { json } of [escaped, compile]) assert.doesNotMatch(JSON.stringify(json), /hunter2/);
 });
@@ -275,10 +276,9 @@ test("every exit 4 in write mode says not to re-run; writesMayHaveCommitted stay
   assert.match(unrecorded.json.next, /\(no rollback context was recorded\); then run it only on the remaining rows\.$/);
 });
 
-test("a compile error in the platform's other wording exits 1 with error.kind compile and its line (B-232)", async () => {
+test("a compile error in the platform's other wording, with no marker of the wrapper, is unknown: exit 4 (B-232, B-279)", async () => {
   const line = "Javascript compiler exception: missing ; before statement (null.null.script; line 1) in:";
   const { exit, json } = await run(scriptsBackground(scriptOutput(() => [platformLine(line), platformLine("return 1;")])));
-  assert.equal(exit, 1);
-  assert.deepEqual([json.failure, json.ran, json.platformError, json.logs], ["script", "yes", undefined, []]);
-  assert.deepEqual(json.error, { kind: "compile", message: line, line: 1, source: ["return 1;"] });
+  assert.equal(exit, 4);
+  assert.deepEqual([json.failure, json.ran, json.platformError, json.error], ["unknown", "unknown", line, undefined]);
 });

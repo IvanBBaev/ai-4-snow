@@ -24,8 +24,20 @@
         "extract",
         "unknown",
         "interrupted",
-        "io"
-      ]
+        "io",
+        "precondition",
+        "never",
+        "budget",
+        "stopped",
+        "frame",
+        "unresolved",
+        "busy",
+        "suspect",
+        "setup",
+        "class",
+        "mandate"
+      ],
+      "description": "precondition (B-279): a check of the wrapper's before() failed with this run's nonce, so none of the script ran (see precondition). never, budget, stopped, frame, unresolved, busy, suspect, setup, class and mandate are reserved for the items that build them (docs/backlog), so the story's values need no change of this contract."
     },
     "reason": {
       "enum": [
@@ -83,7 +95,7 @@
         "yes",
         "unknown"
       ],
-      "description": "no: proven not to have run; yes: it ran; unknown: the POST was sent and no result came back, or the page came back complete without any marker of the wrapper (B-232: the wrapper did not finish; it may have run partly)."
+      "description": "no: proven not to have run (the CSRF rejection, the login page, or the wrapper's own P marker with this run's nonce); yes: it ran; unknown: the POST was sent and no result came back, or the page came back without any marker of the wrapper (B-232), or the platform's compile error came without one (B-279): it may have run partly."
     },
     "cancel": {
       "enum": [
@@ -152,10 +164,9 @@
       "properties": {
         "kind": {
           "enum": [
-            "compile",
-            "schema"
+            "compile"
           ],
-          "description": "compile: the platform refused to compile the script (no line of it ran; its line reads Script compilation error or Javascript compiler exception). schema (B-253): the instance ran the posted script, and its wrapper reports that the check before your first line found tables or fields the instance does not have (missing), so none of your lines ran. That report is instance output like the rest of error (untrusted: the script itself can print one), so in write mode the run still carries writesMayHaveCommitted and the do-not-re-run next (B-255)."
+          "description": "compile: the script did not compile. With ran no (exit 1) the wrapper's before() compiled it and proved that no line of it ran; with --raw the platform refused it (no wrapper marker, ran yes). Without the wrapper's marker the platform's compile error alone is failure unknown (exit 4): nothing proves that the script did not run."
         },
         "message": {
           "type": "string"
@@ -172,31 +183,6 @@
             "type": "string"
           },
           "maxItems": 5
-        },
-        "missing": {
-          "type": "array",
-          "description": "kind schema: each table, or table and field, the instance does not have, with what the instance's knowledge has instead (table or table.field names).",
-          "items": {
-            "type": "object",
-            "properties": {
-              "table": {
-                "type": "string"
-              },
-              "field": {
-                "type": "string"
-              },
-              "suggestions": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "table"
-            ],
-            "additionalProperties": false
-          }
         }
       },
       "required": [
@@ -418,11 +404,83 @@
     },
     "writesMayHaveCommitted": {
       "const": true,
-      "description": "B-255: the run was in write mode (--write, or the analyzer found a write or a tier-X operation) and failed with exit 1. A background script has no transaction, so writes before the failure may have committed: never re-run it as it is; follow next (rollbackContext names the rollback when this run recorded one)."
+      "description": "B-255: the script started (ran yes) in write mode (--write, or the analyzer found a write or a tier-X operation) and failed with exit 1. A background script has no transaction, so writes before the failure may have committed: never re-run it as it is; follow next (rollbackContext names the rollback when this run recorded one). Never set when ran is no: a failure proven before the first line wrote nothing (B-279)."
     },
     "rollbackContext": {
       "type": "string",
       "description": "The sys_rollback_context of this run: only when it asked for rollback recording (--write unless --no-rollback, or --rollback) and the page's own status header links one; a link in the script's output never counts (B-255; provisional until B-219). A spilled summary keeps it."
+    },
+    "precondition": {
+      "type": "object",
+      "description": "B-279: the check of the wrapper's before() that failed, proven by the run's nonce: none of the script ran (ran no), nothing was written, so no writesMayHaveCommitted. Instance output, untrusted like error.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "schema",
+            "update-set",
+            "scope",
+            "policy",
+            "production",
+            "production-unknown",
+            "table-access",
+            "plan",
+            "frame",
+            "approval",
+            "id-collision",
+            "not-built",
+            "horizon-unknown",
+            "never",
+            "atf-runner",
+            "smtp"
+          ],
+          "description": "schema: names the instance does not have (exit 1, fix the script and run again). Every other kind is a decision, exit 3, with stopRetrying; all but schema are reserved for the item that builds them."
+        },
+        "message": {
+          "type": "string"
+        },
+        "missing": {
+          "type": "array",
+          "description": "kind schema: each table, or table and field, the instance does not have, with what the instance's knowledge has instead.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "table": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "suggestions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "table"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "detail": {
+          "type": "object",
+          "description": "The rest of the check's report, from its slot."
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "needsUserConfirmation": {
+      "const": false,
+      "description": "A precondition other than schema is a decision no confirmation changes."
+    },
+    "stopRetrying": {
+      "const": true,
+      "description": "A retry repeats the refusal (precondition other than schema)."
     }
   },
   "required": [

@@ -271,13 +271,12 @@ the prelude checks them **before the script's first line** (`isValid()` / `isVal
 a record that may be on several tables (a variable written with more than one), a name none of
 them has is checked on every one; a name one of them has is not reported, since a variable
 reused for another table reads that way. A missing name fails the run (exit 1) with no line
-number and `error: {kind: "schema", message: "A4S_SCHEMA: … (checked before the first line of
+number and `failure: "precondition"`, `precondition: {kind: "schema", message: "A4S_SCHEMA: … (checked before the first line of
 the script, so none of it ran). Did you mean …?", missing: [{table, field, suggestions}]}`,
-where `suggestions` are what the knowledge has instead. That is the wrapper's report, instance
-output like the rest of `error` (a script can print one itself), so it changes nothing else: in
-write mode the run still carries `writesMayHaveCommitted: true` and the `next` that says not to
-re-run it (exit codes below); check the effects first, fix the name, then run only on the
-remaining rows. The names are listed in `analysis.asserted`. A name that exists on the instance
+where `suggestions` are what the knowledge has instead. The wrapper proves it with the run's own
+nonce, so it is `ran: "no"`: nothing ran, even in write mode, and there is no
+`writesMayHaveCommitted`; `next` says to fix the names and run it again. A script cannot forge it
+(a look-alike it prints after its first line is the script's own output). The names are listed in `analysis.asserted`. A name that exists on the instance
 passes, and the script runs. A table the script checks itself (`isValid()`, `gs.tableExists()`)
 is neither reported nor asserted, but its fields still are; a field it checks with
 `isValidField()` is neither, on that record's table only. `--raw` posts no wrapper and so asserts
@@ -370,11 +369,11 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | Exit | Meaning |
 |---|---|
 | 0 | ok |
-| 1 | the script ran and threw, or did not compile, or the wrapper reported a table or field it names missing before its first line (`failure: "script"`); the only source of 1: fix the script |
+| 1 | the script ran and threw (`failure: "script"`, `ran: "yes"`), or the wrapper proved with the run's nonce that it did not compile (`error.kind: "compile"`) or names a table or field the instance lacks (`failure: "precondition"`, `precondition.kind: "schema"`), both `ran: "no"`: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `ran: "no"` |
-| 3 | not sent: the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
-| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`); `ran: "unknown"`. Never re-run a write before checking its effects; in write mode `next` says so |
+| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
+| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write before checking its effects; in write mode `next` says so |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 

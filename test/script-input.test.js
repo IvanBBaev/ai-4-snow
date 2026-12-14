@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
-import { markersFor, parseOutput, wrapScript } from "../build/protocol.js";
+import { parseOutput, wrapScript } from "../build/protocol.js";
+import { createRuntime } from "../eval/fake-glide/index.mjs";
 import { NODE_GUARD_FS, readLocalFile, RefusedFileError } from "../build/local-file.js";
 import { decodeScript, readStdin } from "../build/script-input.js";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -52,12 +52,9 @@ test("CRLF is normalised and a throw on line 3 reports line 3", () => {
   const script = decodeScript(Buffer.from("var a = 1;\r\nvar b = 2;\r\nthrow new Error('boom');\r\n"));
   assert.ok(!script.includes("\r"));
   const nonce = "0123456789abcdef0123456789abcdef";
-  const printed = [];
-  const gs = { print: (text) => printed.push(`*** Script: ${text}`) };
-  // Evaluated under the file name "script", so the stack frames read "script:<line>" as on the instance.
-  vm.runInNewContext(wrapScript(script, nonce), { gs }, { filename: "script" });
-  assert.ok(printed.some((line) => line.includes(markersFor(nonce).error)));
-  const parsed = parseOutput(printed.join("\n"), nonce);
+  // The fake instance evaluates it under the file name "script", so the stack frames read "script:<line>" as on the instance.
+  const printed = createRuntime().run(wrapScript(script, nonce)).output;
+  const parsed = parseOutput(printed, nonce);
   assert.equal(parsed.error?.message, "boom");
   assert.equal(parsed.error?.line, 3);
 });
@@ -81,7 +78,7 @@ test("a piped UTF-16LE CRLF script given as - runs through main decoded", async 
   assert.equal(exit, 0);
   assert.equal(json.result, 1);
   const posted = instance.calls[2].body.get("script");
-  assert.ok(posted.includes("var n = 1;\nreturn 'Иван';\n"));
+  assert.ok(posted.includes('"body":"var n = 1;\\nreturn \'Иван\';\\n"'));
   assert.ok(!posted.includes("\r"));
 });
 

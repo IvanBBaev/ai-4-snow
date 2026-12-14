@@ -76,9 +76,23 @@ export function goldenFiles() {
   return files;
 }
 
-/** Parses as Rhino's ES5 mode does: no ES2015+ syntax, no reserved words even as property names. */
+const ES5 = { ecmaVersion: 5, allowReserved: "never", sourceType: "script" };
+
+/** The script's own text inside a posted page (B-279: it travels as a string of the run's literal); undefined for text that is no page. */
+export function bodyOfPage(posted) {
+  const literal = /,"body":("(?:[^"\\]|\\.)*")\}/.exec(posted);
+  return literal ? JSON.parse(literal[1]) : undefined;
+}
+
+/** The programs of a posted page: the wrapper and, when it carries one, the script it compiles in before() as a function body. */
+export function programsOf(script) {
+  const body = bodyOfPage(script);
+  return [parse(script, ES5), ...(body === undefined ? [] : [parse(`(function (A4S) {${body}\n})`, ES5)])];
+}
+
+/** Parses as Rhino's ES5 mode does: no ES2015+ syntax, no reserved words even as property names; a page's own script too. */
 export function parseEs5(script) {
-  return parse(script, { ecmaVersion: 5, allowReserved: "never", sourceType: "script" });
+  return programsOf(script)[0];
 }
 
 /**

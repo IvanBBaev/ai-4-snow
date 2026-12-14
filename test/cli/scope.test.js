@@ -7,7 +7,7 @@ import { recordLive } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, platformLine, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { knowledgeFixture } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -104,8 +104,10 @@ test("probe --capabilities reads the other compile wording as es5; a page withou
       env,
       fetchImpl: fakeFetch(scriptsBackground(post, { "GET cancel_my_transaction.do": { body: "" } })).fetchImpl,
     });
-  const line = "Javascript compiler exception: syntax error (null.null.script; line 1) in:";
-  const compiled = await probe(scriptOutput(() => [platformLine(line)]));
+  // The wrapper compiles the test itself (B-279): its P marker is a compile error, proven before any line ran.
+  const compiled = await probe(
+    scriptOutput((m) => [`${m.precondition}{"kind":"compile","detail":{"message":"syntax error","line":1}}`, `${m.meta}{"capture":{}}`]),
+  );
   assert.equal(compiled.exit, 0, compiled.stdout);
   assert.deepEqual([compiled.json.ran, compiled.json.capabilities.globalEs, compiled.json.capabilities.recorded], ["no", "es5", true]);
   const unfinished = await probe(scriptOutput(() => []));

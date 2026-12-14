@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "n
 import path from "node:path";
 import { resultShape } from "../../build/output.js";
 import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const BIG = { rows: Array.from({ length: 2000 }, (_, i) => ({ number: `INC${String(i).padStart(7, "0")}`, state: i % 7, short_description: "x".repeat(60) })) };
@@ -107,20 +107,16 @@ test("a compile error: kind compile, at most 5 source lines, no script echo in l
   // Parses for the analyzer (so it is sent); the fake platform answers with a compile error on line 3.
   const lines = ["var a = 1;", "var b = 2;", "var c = a + b;", "var d = 4;", "var e = 5;", "var f = 6;", "return a;"];
   writeFileSync(ctx.script, lines.join("\n"));
-  const echo = [
-    "(function () { try { var __ai4snowResult = (function () {var a = 1;",
-    ...lines.slice(1),
-    "})(); if (typeof __ai4snowResult !== 'undefined') { gs.print('x'); } } catch (e) {} })();",
-  ];
-  const body = `Script completed in scope global: script<PRE>Script compilation error: syntax error (null.null.script; line 3)<BR/>${echo.join("<BR/>")}<BR/></PRE>`;
+  const post = scriptOutput((m) => [`${m.precondition}{"kind":"compile","detail":{"message":"syntax error","line":3}}`, `${m.meta}{"capture":{}}`]);
   const { exit, json } = await runCli(["run", ctx.script, "-i", "dev", "--no-history"], {
     env: ctx.env,
-    fetchImpl: fakeFetch(scriptsBackground({ body })).fetchImpl,
+    fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl,
   });
   assert.equal(exit, 1);
+  assert.equal(json.ran, "no");
   assert.deepEqual(json.error, {
     kind: "compile",
-    message: "Script compilation error: syntax error (null.null.script; line 3)",
+    message: "syntax error",
     line: 3,
     source: lines.slice(0, 5),
   });

@@ -222,8 +222,9 @@ test("the run asserts the names the knowledge does not know before the script's 
     const { runtime, fetchImpl } = await fakeInstance();
     const { exit, json } = await runCli(["run", "-", "-i", "dev", "--no-history"], { env, stdin: READ, fetchImpl, now: later });
     assert.equal(exit, 1);
-    assert.deepEqual([json.failure, json.returned], ["script", false]);
-    assert.deepEqual(json.error, {
+    assert.deepEqual([json.failure, json.returned, json.ran, json.error], ["precondition", false, "no", undefined]);
+    assert.equal(json.writesMayHaveCommitted, undefined);
+    assert.deepEqual(json.precondition, {
       kind: "schema",
       message:
         "A4S_SCHEMA: incident.u_missing does not exist on this instance (checked before the first line of the script, so none of it ran). " +
@@ -251,10 +252,10 @@ test("current knowledge: a typo in a read query stops the run before its first l
   // The platform drops a condition on an unknown field: unchecked, this returns every P1 (4), not the active ones (3).
   const typo = await run(count("activ=true^priority=1"));
   assert.equal(typo.exit, 1);
-  assert.deepEqual([typo.json.ok, typo.json.failure, typo.json.returned, typo.json.logs], [false, "script", false, []]);
-  assert.equal(typo.json.error.kind, "schema");
+  assert.deepEqual([typo.json.ok, typo.json.failure, typo.json.returned, typo.json.logs], [false, "precondition", false, []]);
+  assert.deepEqual([typo.json.ran, typo.json.precondition.kind], ["no", "schema"]);
   assert.match(
-    typo.json.error.message,
+    typo.json.precondition.message,
     /^A4S_SCHEMA: incident\.activ does not exist on this instance \(.*so none of it ran\)\. Did you mean incident\.active\?$/,
   );
   const finding = kbFinding(typo.json);
@@ -282,10 +283,10 @@ test("a write forced past the unknown-field block is still checked on the instan
   assert.equal(forced.exit, 1);
   assert.deepEqual(forced.json.analysis.forced, ["KB-UNKNOWN-FIELD"]);
   assert.deepEqual(forced.json.analysis.asserted, ["incident.actve"]);
-  assert.deepEqual(forced.json.error.missing, [{ table: "incident", field: "actve", suggestions: ["incident.active"] }]);
-  // The kind is the instance's report, so a write that stops at the check is still never re-run as is (B-255).
-  assert.equal(forced.json.writesMayHaveCommitted, true);
-  assert.match(forced.json.next, /^Do not re-run this script: its writes before the failure may have committed\./);
+  assert.deepEqual(forced.json.precondition.missing, [{ table: "incident", field: "actve", suggestions: ["incident.active"] }]);
+  // The check ended before the script's first line, with the run's nonce: nothing was written, so no do-not-re-run (B-279).
+  assert.deepEqual([forced.json.ran, forced.json.writesMayHaveCommitted], ["no", undefined]);
+  assert.match(forced.json.next, /^Fix the names in precondition\.missing/);
   // --raw posts no wrapper, so nothing could check the name: --force does not lift it there.
   const raw = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER", "--raw"]);
   assert.deepEqual([raw.exit, raw.json.failure, raw.json.analysis.forced], [3, "blocked", undefined]);
@@ -409,7 +410,7 @@ test("a name no table the record may be on has is checked on every one; a variab
   // Checking incident alone passed, and the count of every user (the condition dropped) came back with exit 0.
   assert.equal(exit, 1);
   assert.deepEqual(
-    json.error.missing.map(({ table, field }) => `${table}.${field}`),
+    json.precondition.missing.map(({ table, field }) => `${table}.${field}`),
     ["sys_user.u_xx"],
   );
   assert.deepEqual(json.logs, []);
@@ -454,11 +455,11 @@ test("A4S.count is checked as the GlideAggregate it runs: its table and the fiel
   const { exit, json } = await runCli(["run", file, "-i", "dev", "--no-history"], { env, cwd, fetchImpl, now: () => TAKEN + DAY });
   assert.equal(exit, 1);
   assert.equal(
-    json.error.message,
+    json.precondition.message,
     "A4S_SCHEMA: incident.activ, incidnet do not exist on this instance (checked before the first line of the script, so none of it ran). " +
       "Did you mean incident.active for incident.activ; incident for incidnet?",
   );
-  assert.deepEqual(json.error.missing, [
+  assert.deepEqual(json.precondition.missing, [
     { table: "incident", field: "activ", suggestions: ["incident.active"] },
     { table: "incidnet", suggestions: ["incident"] },
   ]);

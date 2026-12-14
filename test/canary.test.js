@@ -6,7 +6,7 @@ import path from "node:path";
 import { EXIT } from "../build/errors.js";
 import { runCli, testEnv, writeInstance, dataDir } from "./support/cli.mjs";
 import { fakeFetch, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { keysetPage, plausible } from "./support/knowledge.mjs";
+import { bodyOf, keysetPage, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
 // A credential canary (QA-18): the password must reach login.do and nothing else,
@@ -33,7 +33,7 @@ function discoveryAnswer({ info = INFO, malformed } = {}) {
   return (call) => {
     const script = call.body.get("script");
     if (script.includes("glide.sys.default.tz")) return scriptResult(info)(call);
-    const table = /var T = "([^"]+)"/.exec(script)[1];
+    const table = /var T = "([^"]+)"/.exec(bodyOf(script))[1];
     if (table === malformed) return scriptResult({ rows: "nope" })(call);
     const file = { sys_db_object: "tables", sys_dictionary: "fields" }[table];
     return scriptResult(keysetPage(KNOWLEDGE.datasets[file] ?? [], script))(call);
@@ -68,12 +68,20 @@ const CASES = [
   },
   { name: "run: the script threw", argv: run(), answers: scriptsBackground(scriptError({ message: "boom", line: 1, stack: "script:1" })), exit: EXIT.script },
   {
-    name: "run: compilation error",
+    name: "run: compilation error, proven by the wrapper",
+    argv: run(),
+    answers: scriptsBackground(
+      scriptOutput((m) => [`${m.precondition}{"kind":"compile","detail":{"message":"missing ; before statement","line":1}}`, `${m.meta}{"capture":{}}`]),
+    ),
+    exit: EXIT.script,
+  },
+  {
+    name: "run: compilation error of the page, unproven",
     argv: run(),
     answers: scriptsBackground(() => ({
       body: "Script completed in scope global: script<PRE>Script compilation error: missing ; before statement (line 1)<BR/></PRE>",
     })),
-    exit: EXIT.script,
+    exit: EXIT.unknown,
   },
   { name: "run: no result after the POST", argv: run(), answers: scriptsBackground({ status: 502, body: "<html>Bad gateway</html>" }), exit: EXIT.unknown },
   { name: "run: connection reset during the POST", argv: run(), answers: scriptsBackground(fails("ECONNRESET")), exit: EXIT.unknown },

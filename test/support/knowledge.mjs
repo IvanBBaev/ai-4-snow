@@ -22,8 +22,15 @@ export function plausible(extracted) {
 /** sys_id of a fake instance's row i: zero-padded hex, so code-point order is row order. */
 export const fakeSysId = (i) => i.toString(16).padStart(32, "0");
 
+/** The script's own text from a posted page: the wrapper carries it as a string in the run's literal (B-279). */
+export function bodyOf(posted) {
+  const literal = /,"body":("(?:[^"\\]|\\.)*")\}/.exec(posted);
+  return literal ? JSON.parse(literal[1]) : posted;
+}
+
 /** The table and the keyset cursor (sys_id after which to start, "" for the first page) of a page script. */
-export function pageRequest(script) {
+export function pageRequest(posted) {
+  const script = bodyOf(posted);
   return {
     table: /var T = "([^"]+)"/.exec(script)[1],
     after: JSON.parse(/ A = ("(?:[^"\\]|\\.)*")/.exec(script)[1]),
@@ -38,7 +45,8 @@ export function pageRequest(script) {
  * With `updated` (B-802), the first page reports it as the latest sys_updated_on, and every
  * sys_id column holds the row's sys_id, as on an instance (merges go by that column).
  */
-export function keysetPage(rows, script, { updated } = {}) {
+export function keysetPage(rows, posted, { updated } = {}) {
+  const script = bodyOf(posted);
   const { after, size } = pageRequest(script);
   const fields = JSON.parse(/^var F = (\[.*\]);$/m.exec(script)?.[1] ?? "[]");
   const arity = fields.length;

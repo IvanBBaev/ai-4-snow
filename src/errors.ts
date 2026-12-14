@@ -154,6 +154,9 @@ export interface ErrorEnvelope {
   repeat?: true;
   attempt?: number;
   analysis?: Record<string, unknown>;
+  /** `analysis`, when the KB rules judged the refused script against the instance's knowledge; added as it is printed (FIX-011). */
+  untrusted?: string[];
+  warnings?: string[];
 }
 
 /** Maps anything thrown to its envelope and exit code; unknown errors are internal (70). */

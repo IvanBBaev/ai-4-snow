@@ -497,6 +497,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- The analyzer's findings quote the instance's knowledge when the KB rules run (choice labels and
+  values, table and field names, the build tag), and are now marked as instance data: `check`,
+  `run`, its dry run and their refusals with exit 3 (`blocked`, and `protected` for a write)
+  list `analysis` in `untrusted`, and the warning "instance data contains instruction-like text
+  in analysis" comes when what of the instance the findings print looks like instructions to an
+  agent; the rules' own words and the script never raise it. Before, a choice label planted with
+  an instruction reached the agent in a finding's `fix` with neither, also in `check`, which an
+  agent may run without asking (FIX-011).
 - `run --kb` no longer reads a build that an older masking version masked while it is kept for
   readers in flight. Until the first command that asks an hour after the replacement deletes it
   (FIX-032), `run --kb <id>` of it was accepted, and the analyzer, the run's domain and its

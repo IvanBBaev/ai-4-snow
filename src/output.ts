@@ -4,7 +4,7 @@
 // removing, renaming or retyping a field, or changing an exit code's meaning,
 // bumps it (README "Output contract").
 
-import { escapeHiddenInJson } from "./untrusted.js";
+import { escapeHiddenInJson, markAnalysis } from "./untrusted.js";
 import type { AgentOutput } from "./agent-install.js";
 import type { RecipeOutput } from "./agent-recipe.js";
 import type { DoctorOutput } from "./doctor.js";
@@ -366,6 +366,9 @@ export interface CheckOutput {
   scriptHash: string;
   next?: string;
   analysis: Record<string, unknown>;
+  /** `analysis`, when the KB rules judged the script against the instance's knowledge (FIX-011). */
+  untrusted?: string[];
+  warnings?: string[];
 }
 
 export interface MigrateOutput {
@@ -558,10 +561,13 @@ export function toAscii(json: string): string {
   return json.replace(/[\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
-/** Serialises one output document: compact by default, indented with `pretty`, pure ASCII with `ascii`. */
+/**
+ * Serialises one output document: compact by default, indented with `pretty`, pure ASCII with `ascii`. A knowledge-judged
+ * `analysis` is listed in `untrusted` and scanned (markAnalysis, FIX-011).
+ */
 export function render(output: Output, options: { pretty?: boolean; verbose?: boolean; ascii?: boolean } = {}): string {
   // Hidden characters (bidi, zero-width, tags) are always escaped; the parsed string is unchanged.
-  const json = escapeHiddenInJson(JSON.stringify(ordered(output, Boolean(options.verbose)), null, options.pretty ? 2 : undefined));
+  const json = escapeHiddenInJson(JSON.stringify(ordered(markAnalysis(output), Boolean(options.verbose)), null, options.pretty ? 2 : undefined));
   return `${options.ascii ? toAscii(json) : json}\n`;
 }
 

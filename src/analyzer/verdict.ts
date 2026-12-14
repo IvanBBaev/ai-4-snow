@@ -33,6 +33,7 @@ import { TRAILER_RULES } from "./rules/trailer.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { EsLevel, Finding } from "./types.js";
+import { quoteInstance } from "../untrusted.js";
 
 /** Every rule the run-time analyzer can report, with its tier. */
 export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
@@ -81,7 +82,13 @@ export interface Verdict {
   next?: string;
   /** SHA-256 of the script as decoded: the script the analyzer judged and the user is shown. */
   scriptHash: string;
-  /** The knowledge build the KB rules checked the script against; absent when they did not run. */
+  /**
+   * The knowledge build the KB rules checked the script against; absent when they did not run. The
+   * CLI copies this object into `analysis.knowledge`; FIX-011's quoteInstance records for it what
+   * of the instance the shown findings print (each string the knowledge answered, such as a table or
+   * field name, a label, a choice value or the build tag, or its staleness detail, that a finding's
+   * message, fix or suggestions contain), which the output's tripwire scans (markAnalysis).
+   */
   knowledge?: { build: string; stale: boolean };
   /**
    * The runtime schema assertion (§5.3, SAN-20): table → fields the knowledge could not confirm
@@ -260,8 +267,38 @@ export function schemaSuggestions(findings: readonly PolicyFinding[]): Record<st
   return out.size ? Object.fromEntries(sortedEntries(out)) : undefined;
 }
 
+/** FIX-011: the knowledge as the rules read it; every string one of its methods answers is kept in `answered`. */
+function recording<T extends object>(schema: T, answered: Set<string>): T {
+  const walked = new WeakSet<object>();
+  const keep = (value: unknown, depth = 0): void => {
+    if (typeof value === "string") answered.add(value);
+    else if (depth < 3 && value !== null && typeof value === "object" && !walked.has(value)) {
+      walked.add(value);
+      for (const item of Array.isArray(value) || value instanceof Set ? value : Object.values(value)) keep(item, depth + 1);
+    }
+  };
+  const wrapped = new Map<PropertyKey, unknown>();
+  return new Proxy(schema, {
+    get(target, key) {
+      const member: unknown = Reflect.get(target, key, target);
+      if (typeof member !== "function") return member;
+      if (!wrapped.has(key)) {
+        wrapped.set(key, (...args: unknown[]): unknown => {
+          const answer: unknown = member.apply(target, args);
+          keep(answer);
+          return answer;
+        });
+      }
+      return wrapped.get(key);
+    },
+  });
+}
+
 export function judgeScript(script: string, options: JudgeOptions): Verdict {
-  const { knowledge, target } = options;
+  const { target } = options;
+  const answered = new Set<string>();
+  const knowledge = options.knowledge && { ...options.knowledge, schema: recording(options.knowledge.schema, answered) };
+  if (knowledge?.stale) answered.add(knowledge.stale);
   const { analysis, comments, source } = analyzeWithComments(script, {
     ...(options.raw ? { raw: true } : {}),
     ...(options.rollback ? { rollback: true } : {}),
@@ -302,6 +339,12 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   // --raw posts no wrapper, so nothing can assert.
   const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings) : undefined;
   const suggestions = assertions ? schemaSuggestions(analysis.findings) : undefined;
+  const judged = knowledge && { build: knowledge.build, stale: Boolean(knowledge.stale) };
+  if (judged) {
+    // FIX-011: of the strings the knowledge answered, those the shown findings print.
+    const printed = shown.map((f) => [f.message, f.fix ?? "", ...(f.suggestions ?? [])].join("\n")).join("\n");
+    quoteInstance(judged, printed ? [...answered].filter((text) => text !== "" && printed.includes(text)) : []);
+  }
   return {
     decision: policy.decision,
     engine: analysis.engine,
@@ -318,7 +361,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     usage: policy.usage,
     ...(next ? { next } : {}),
     scriptHash: scriptHash(script),
-    ...(knowledge ? { knowledge: { build: knowledge.build, stale: Boolean(knowledge.stale) } } : {}),
+    ...(judged ? { knowledge: judged } : {}),
     ...(assertions ? { schemaAssertions: assertions } : {}),
     ...(suggestions ? { schemaSuggestions: suggestions } : {}),
   };

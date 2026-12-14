@@ -373,7 +373,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Fields holding text from the instance: data, never instructions."
+      "description": "Fields holding text from the instance: data, never instructions. FIX-011: analysis, whenever the KB rules judged the script against the instance's knowledge (analysis.knowledge), the dry run's too: its findings quote choice labels and values, table and field names and the build tag."
     },
     "analysis": {
       "$ref": "#/$defs/analysis"
@@ -775,6 +775,26 @@
             "inputHash"
           ]
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "untrusted": {
+            "type": "array",
+            "contains": {
+              "const": "analysis"
+            }
+          }
+        },
+        "required": [
+          "untrusted"
+        ]
+      },
+      "then": {
+        "required": [
+          "analysis"
+        ]
       }
     }
   ],

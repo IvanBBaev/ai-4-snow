@@ -51,6 +51,9 @@ export function looksLikeInstructions(value: unknown): boolean {
   return strings(value).some((text) => INSTRUCTION_LIKE.some((pattern) => pattern.test(text.normalize("NFKC").replace(HIDDEN, ""))));
 }
 
+/** The tripwire's warning about one field. */
+const tripped = (field: string): string => `instance data contains instruction-like text in ${field}`;
+
 /**
  * Marks the fields of `output` that carry instance data and adds a tripwire warning per
  * field with instruction-like text. Returns the same object.
@@ -62,9 +65,35 @@ export function markUntrusted<T extends { untrusted?: string[]; warnings?: strin
   output.untrusted = [...present];
   const flagged = present.filter((field) => looksLikeInstructions(record[field]));
   if (flagged.length) {
-    output.warnings = [...(output.warnings ?? []), ...flagged.map((field) => `instance data contains instruction-like text in ${field}`)];
+    output.warnings = [...(output.warnings ?? []), ...flagged.map(tripped)];
   }
   return output;
+}
+
+/** What of the instance an analysis' findings print, by the `knowledge` object the verdict gives it (FIX-011). */
+const QUOTED = new WeakMap<object, readonly string[]>();
+
+/** FIX-011: the verdict records the strings of the instance its findings print, for markAnalysis; JSON never shows them. */
+export function quoteInstance(knowledge: object, quoted: readonly string[]): void {
+  if (quoted.length) QUOTED.set(knowledge, quoted);
+}
+
+/**
+ * FIX-011: an `analysis` judged against the instance's knowledge (`analysis.knowledge`, the KB rules
+ * ran) quotes the instance in its findings: choice labels and values, table and field names, the
+ * build tag. The document lists `analysis` in `untrusted`, and the tripwire scans what of the
+ * instance the findings print (quoteInstance), never the rules' own words or the script. Returns a
+ * copy; a document already marked is returned as it is.
+ */
+export function markAnalysis<T extends object>(output: T): T {
+  const document = output as { analysis?: { knowledge?: object }; untrusted?: string[]; warnings?: string[] };
+  const knowledge = document.analysis?.knowledge;
+  if (!knowledge || document.untrusted?.includes("analysis")) return output;
+  return {
+    ...output,
+    untrusted: [...(document.untrusted ?? []), "analysis"],
+    ...(looksLikeInstructions(QUOTED.get(knowledge) ?? []) ? { warnings: [...(document.warnings ?? []), tripped("analysis")] } : {}),
+  };
 }
 
 function escapeChar(char: string): string {

@@ -140,7 +140,7 @@ import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitise
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
-import { escapeHiddenInJson, markdownBlock, markUntrusted } from "./untrusted.js";
+import { escapeHiddenInJson, markAnalysis, markdownBlock, markUntrusted } from "./untrusted.js";
 import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
 import type { Frame } from "./story/frame.js";
 import { packageVersion } from "./version.js";
@@ -3108,7 +3108,7 @@ export async function main(argv: string[], io: CliIo, given: CliDeps): Promise<n
     const notBuilt = await notBuiltDocument(envelope);
     try {
       // Escaped like render()'s (B-214): a blocked script's syntax error or snippet can hold a hidden character (B-021).
-      const json = escapeHiddenInJson(JSON.stringify(envelope));
+      const json = escapeHiddenInJson(JSON.stringify(markAnalysis(envelope)));
       const ascii = argv.includes("--ascii");
       write(io.stdout, notBuilt ? render(notBuilt, { ascii }) : `${ascii ? toAscii(json) : json}\n`);
       write(stderr, `ai-4-snow: ${envelope.message}${envelope.hint ? ` (${envelope.hint})` : ""}\n`);

@@ -18713,6 +18713,28 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      same steps as `check`.
 - **Tests to add:** the repository's hygiene test reads the full matrix from both jobs, asserts
   `max-parallel: 2`, and asserts the shared steps.
+
+### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the owner's review of Dependabot's pull requests on 2026-12-14. #3 (eslint 9.39.5 to
+  10.16.0) passes the gate on `main`, and `typescript-eslint` 8.75.0 supports eslint 10. #2
+  (TypeScript 5.9 to 7.0) fails `npm ci` with ERESOLVE, as `typescript-eslint` 8.75.0, the latest,
+  supports TypeScript `>=4.8.4 <6.1.0`. #1 (`@types/node` 22 to 26) would type the code against a
+  runtime newer than the floor (engines `>=22.13`, OD-25). The owner's call: take eslint 10, close
+  #1 and #2.
+- **Files:** `package.json`, `package-lock.json`, `.github/dependabot.yml`.
+- **What to do:**
+  1. Pin eslint at 10.17.0, the latest, through a gated work branch rather than Dependabot's
+     branch, so that `main` gets a SHA with a green gate. Dependabot then closes #3 by itself.
+  2. In `.github/dependabot.yml`, ignore semver-major updates of `@types/node` (they follow the
+     floor) and of `typescript` (until `typescript-eslint` supports the next major; both are bumped
+     by hand then).
+  3. Close #1 and #2 with the reason.
+- **Acceptance criteria:**
+  1. `npm run check` is green with eslint 10.17.0 and no change to `eslint.config.js`.
+  2. Dependabot opens no major update of `@types/node` or `typescript`.
+- **Tests to add:** none (the gate's lint step runs eslint 10).
 ---
 
 ## Coverage: finding → backlog item / owner decision

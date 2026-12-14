@@ -48,7 +48,7 @@
     "@types/node": "^22.20.8",
     "acorn": "8.19.2",
     "ajv": "8.20.0",
-    "eslint": "9.39.5",
+    "eslint": "10.17.0",
     "mermaid": "12.4.1",
     "prettier": "3.10.2",
     "typescript": "^5.9.3",

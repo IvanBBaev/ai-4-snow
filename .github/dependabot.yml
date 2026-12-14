@@ -4,6 +4,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # The Node types follow the oldest supported Node (engines >=22.13, OD-25): types from a newer
+      # major would let the code use an API that fails on the floor (CHORE-001).
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # typescript-eslint supports TypeScript only below 6.1, so a TypeScript major waits until it
+      # does; bump both by hand then (CHORE-001).
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

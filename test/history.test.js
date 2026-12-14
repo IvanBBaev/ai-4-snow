@@ -273,14 +273,16 @@ function oldLines() {
 }
 
 // A finished line cut short in its value (a full disk, a power loss), with the next write glued on.
-const BROKEN = `{"v":2,"kind":"finished","id":"r3","at":"2026-01-05T00:00:01.000Z","outcome":{"ok":true,"ran":"yes"},"result":{"returned":true,"bytes":9,"value":{"${NAME}":3,${JSON.stringify(started("r4", "2026-01-06T00:00:00.000Z"))}`;
+const BROKEN_R3 = `{"v":2,"kind":"finished","id":"r3","at":"2026-01-05T00:00:01.000Z","outcome":{"ok":true,"ran":"yes"},"result":{"returned":true,"bytes":9,"value":{"${NAME}":3,`;
+const GLUED_R4 = JSON.stringify(started("r4", "2026-01-06T00:00:00.000Z"));
+const BROKEN = `${BROKEN_R3}${GLUED_R4}`;
 const SCRUBBED_BROKEN = {
   v: 2,
   kind: "finished",
   id: "r3",
   at: "2026-01-05T00:00:01.000Z",
   outcome: { ok: true, ran: "yes" },
-  result: { unreadable: Buffer.byteLength(BROKEN) },
+  result: { unreadable: Buffer.byteLength(BROKEN_R3) },
 };
 
 function writeOld(file) {
@@ -309,13 +311,14 @@ test("the first history read rewrites old lines once: values, plain hashes and k
   for (const canary of PERSONAL) assert.ok(!text.includes(canary), canary);
   const [marker, ...rest] = text.trim().split("\n");
   assert.deepEqual(JSON.parse(marker), { v: 2, kind: "scrubbed", at: "2026-01-02T03:04:05.000Z", scrub: 1 });
-  assert.equal(rest.length, old.length, "every entry kept");
+  assert.equal(rest.length, old.length + 1, "every entry kept, the one glued onto the broken line on a line of its own (FIX-022)");
   assert.deepEqual(
     [rest[1], rest[3], rest[5], rest[6]],
     [old[1], old[3], old[5], old[6]],
     "started and blocked lines, and a line that is no history line, unchanged",
   );
   assert.deepEqual(JSON.parse(rest[7]), SCRUBBED_BROKEN, "a broken finished line keeps only what its start holds");
+  assert.equal(rest[8], GLUED_R4, "the line glued onto it keeps its exact text");
   assert.deepEqual(
     [rest[0], rest[2], rest[4]].map((line) => JSON.parse(line).result),
     [SCRUBBED_LEGACY, SCRUBBED_R1, SCRUBBED_R2],
@@ -343,7 +346,7 @@ test("the sweep scrubs every history file, an instance nobody uses again and the
     const text = readFileSync(file, "utf8");
     for (const canary of PERSONAL) assert.ok(!text.includes(canary), `${file} holds ${canary}`);
     assert.equal(lines(file)[0].kind, "scrubbed");
-    assert.equal(lines(file).length, oldLines().length + 1);
+    assert.equal(lines(file).length, oldLines().length + 2, "the marker, and the line glued onto the broken one on its own (FIX-022)");
   }
   // The old layout's folder, which ai-4-snow no longer writes, is swept until one sweep completes.
   assert.equal(JSON.parse(readFileSync(path.join(dataDir(env), "history", ".legacy-scrubbed"), "utf8")).scrub, 1);
@@ -383,12 +386,13 @@ test("history purge --before keeps the newer entries, scrubbed", async () => {
   const file = historyFile("dev", dataDir(env));
   writeOld(file);
   const purge = await runCli(["history", "purge", "-i", "dev", "--before", "2026-01-03"], { env, stdinIsTTY: true });
-  assert.deepEqual([purge.json.removed, purge.json.kept], [3, 5]);
+  // r4, glued onto the broken r3 line, is an entry of its own (FIX-022).
+  assert.deepEqual([purge.json.removed, purge.json.kept], [3, 6]);
   const text = readFileSync(file, "utf8");
   for (const canary of PERSONAL) assert.ok(!text.includes(canary), canary);
   assert.deepEqual(
     lines(file).map((line) => line.kind ?? line),
-    ["scrubbed", "started", "finished", "blocked", "not json {", "finished"],
+    ["scrubbed", "started", "finished", "blocked", "not json {", "finished", "started"],
   );
 });
 
@@ -576,4 +580,415 @@ for (let i = 0; i < 25; i++) appendHistory("dev", { ...${JSON.stringify(base)}, 
       .sort(),
     [0, 1, 2, 3].flatMap((n) => Array.from({ length: 25 }, (_, i) => `w${n}-${i}`)).sort(),
   );
+});
+
+// FIX-022: an entry appended to a line without its final newline was glued onto it.
+const finishedLine = (id, at, result = { returned: true, shape: "number", bytes: 1 }) => ({
+  v: 2,
+  kind: "finished",
+  id,
+  at,
+  outcome: { ok: true, ran: "yes" },
+  result,
+});
+const blockedLine = (id, at) => ({
+  v: 2,
+  kind: "blocked",
+  id,
+  at,
+  command: "run",
+  instance: "dev",
+  decision: "blocked",
+  failure: "protected",
+  message: "m",
+  flags: {},
+});
+// A result kept before B-252: its value, a plain hash and key names taken from the data.
+const OLD_RESULT = { returned: true, shape: { [EMAIL]: "number", [NAME]: "number" }, bytes: 9, sha256: sha256("old"), value: { [EMAIL]: 1, [NAME]: 2 } };
+const SCRUBBED_OLD_RESULT = { returned: true, shape: { "<map>": "number", size: 2 }, bytes: 9 };
+const MARKER = JSON.stringify({ v: 2, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 1 });
+const glue = (...entries) => entries.map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry))).join("");
+const runs = (home, options) => readHistory("dev", home, options).map((record) => [record.id, record.status]);
+
+function journal(text) {
+  const home = tempDir("ai4snow-hglue-");
+  const file = historyFile("dev", home);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return { home, file };
+}
+
+test("FIX-022: a journal saved without its final newline keeps the next run's entry visible in history list", async () => {
+  const { env, script } = setup();
+  const file = historyFile("dev", dataDir(env));
+  appendHistory("dev", started("edited", "2026-01-02T00:00:00.000Z"), dataDir(env));
+  // A person edits the journal, and the editor saves it without the final newline.
+  writeFileSync(file, readFileSync(file, "utf8").trimEnd());
+  assert.equal((await runCli(["run", script, "-i", "dev"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl })).exit, 0);
+  const { json } = await runCli(["history", "list", "-i", "dev"], { env });
+  assert.deepEqual(
+    json.entries.map((entry) => [entry.id === "edited", entry.status, entry.ran]),
+    [
+      [false, "finished", "yes"],
+      [true, "incomplete", "unknown"],
+    ],
+  );
+  assert.deepEqual(
+    readFileSync(file, "utf8")
+      .split("\n")
+      .map((line) => line && JSON.parse(line).kind),
+    ["scrubbed", "started", "started", "finished", ""],
+    "the run's lines start on lines of their own",
+  );
+});
+
+test("FIX-022: after an append cut short the next one starts on a line of its own; the torn line is judged as before", () => {
+  const home = tempDir("ai4snow-htorn-");
+  const file = historyFile("dev", home);
+  appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), home);
+  // r1's finished line, cut short in its result by a full disk or a power loss.
+  const whole = JSON.stringify(finishedLine("r1", "2026-01-02T00:00:01.000Z"));
+  const torn = whole.slice(0, whole.indexOf('"shape"'));
+  nodeFs.appendFileSync(file, torn);
+  appendHistory("dev", started("r2", "2026-01-03T00:00:00.000Z"), home);
+  assert.deepEqual(readFileSync(file, "utf8").split("\n").slice(2), [torn, JSON.stringify(started("r2", "2026-01-03T00:00:00.000Z")), ""]);
+  assert.deepEqual(
+    readHistory("dev", home).map((record) => [record.id, record.status, record.ok, record.ran]),
+    [
+      ["r1", "finished", true, "yes"],
+      ["r2", "incomplete", undefined, "unknown"],
+    ],
+  );
+});
+
+test("FIX-022: a glued line of two entries and one of three lose none in history list, show and purge --before", async () => {
+  const { env } = setup();
+  const file = historyFile("dev", dataDir(env));
+  mkdirSync(path.dirname(file), { recursive: true });
+  // A file already scrubbed, with lines an older version glued; the flags of `a` are an object that starts with {"v": too.
+  const a = { ...started("a", "2026-01-01T00:00:00.000Z"), flags: { v: 1 } };
+  const three = glue(
+    started("b", "2026-01-03T00:00:00.000Z"),
+    finishedLine("b", "2026-01-03T00:00:01.000Z", OLD_RESULT),
+    blockedLine("c", "2026-01-04T00:00:00.000Z"),
+  );
+  writeFileSync(file, `${MARKER}\n${glue(a, finishedLine("a", "2026-01-01T00:00:01.000Z"))}\n${three}\n`);
+  const list = await runCli(["history", "list", "-i", "dev"], { env });
+  assert.deepEqual(
+    list.json.entries.map((entry) => [entry.id, entry.status]),
+    [
+      ["c", "blocked"],
+      ["b", "finished"],
+      ["a", "finished"],
+    ],
+  );
+  const shown = await runCli(["history", "show", "b", "-i", "dev"], { env });
+  assert.deepEqual(shown.json.entry.finished.result, SCRUBBED_OLD_RESULT);
+  for (const canary of PERSONAL) assert.ok(!shown.stdout.includes(canary), canary);
+  const purge = await runCli(["history", "purge", "-i", "dev", "--before", "2026-01-02"], { env, stdinIsTTY: true });
+  assert.deepEqual([purge.json.removed, purge.json.kept], [2, 3]);
+  assert.deepEqual(
+    lines(file).map((line) => [line.kind, line.id]),
+    [
+      ["scrubbed", undefined],
+      ["started", "b"],
+      ["finished", "b"],
+      ["blocked", "c"],
+    ],
+  );
+  assert.deepEqual(lines(file)[2].result, SCRUBBED_OLD_RESULT);
+  for (const canary of PERSONAL) assert.ok(!readFileSync(file, "utf8").includes(canary), canary);
+});
+
+test("FIX-022: the sweep puts each entry of a glued line on a line of its own: none lost, no old value kept", async () => {
+  const { env } = setup();
+  // A finished line written before B-252, with the next run's started line glued on: B-252's scrub kept only the finished one.
+  const y = started("y", "2026-01-02T00:00:00.000Z");
+  const other = historyFile("gone", dataDir(env));
+  mkdirSync(path.dirname(other), { recursive: true });
+  writeFileSync(other, `${glue(finishedLine("x", "2026-01-01T00:00:01.000Z", OLD_RESULT), y)}\n`);
+  assert.equal((await runCli(["history", "list", "-i", "dev"], { env })).exit, 0);
+  const after = lines(other);
+  assert.deepEqual(
+    after.map((line) => [line.kind, line.id]),
+    [
+      ["scrubbed", undefined],
+      ["finished", "x"],
+      ["started", "y"],
+    ],
+  );
+  assert.deepEqual(after[1].result, SCRUBBED_OLD_RESULT);
+  assert.equal(readFileSync(other, "utf8").split("\n")[2], JSON.stringify(y));
+  for (const canary of PERSONAL) assert.ok(!readFileSync(other, "utf8").includes(canary), canary);
+});
+
+test("FIX-022: a piece that stays unparseable is kept, or reduced to what its start holds, as such a line was; no row of an old value becomes an entry", async () => {
+  const { env } = setup();
+  const startedText = JSON.stringify({ ...started("t", "2026-01-05T00:00:00.000Z"), script: "return 1;" });
+  // A started line cut short in its script, and a 0.1 line whose result rows start with {"v":, whole and cut short in its rows.
+  const tornStarted = startedText.slice(0, startedText.indexOf("return") + 3);
+  const rows = [
+    { v: 1, name: NAME },
+    { v: 2, mail: EMAIL },
+  ];
+  const legacy = JSON.stringify({ at: "2025-12-31T00:00:00.000Z", options: { scope: "global" }, script: "return rows();", result: { ok: true, result: rows } });
+  const tornLegacy = legacy.slice(0, legacy.indexOf(EMAIL) + 3);
+  const [u, w, z, p, q] = ["06", "07", "08", "09", "10"].map((day, i) => started("uwzpq"[i], `2026-01-${day}T00:00:00.000Z`));
+  // A whole entry an editor left without its newline, an append cut short before its kind, then the next append.
+  const tornEarly = '{"v":2,"ki';
+  const glued = [glue(tornStarted, u), glue(legacy, w), glue(tornLegacy, z), glue(p, tornEarly, q)];
+  const head = { at: "2025-12-31T00:00:00.000Z", options: { scope: "global" }, script: "return rows();" };
+  const legacyScrubbed = { ...head, result: { ok: true, returned: true, shape: "array(2) of object", bytes: Buffer.byteLength(JSON.stringify(rows)) } };
+  const legacyPlaceholder = { ...head, result: { unreadable: Buffer.byteLength(tornLegacy) } };
+  // The sweep, on a file not scrubbed yet.
+  const other = historyFile("gone", dataDir(env));
+  mkdirSync(path.dirname(other), { recursive: true });
+  writeFileSync(other, `${glued.join("\n")}\n`);
+  assert.equal((await runCli(["history", "list", "-i", "dev"], { env })).exit, 0);
+  assert.deepEqual(
+    readFileSync(other, "utf8").split("\n").slice(1, -1),
+    [tornStarted, u, legacyScrubbed, w, legacyPlaceholder, z, p, tornEarly, q].map((line) => (typeof line === "string" ? line : JSON.stringify(line))),
+  );
+  // Readers and the purge, on a file already scrubbed.
+  const { home, file } = journal(`${MARKER}\n${glued.join("\n")}\n`);
+  assert.deepEqual(runs(home), [
+    ["u", "incomplete"],
+    ["legacy-2", "legacy"],
+    ["w", "incomplete"],
+    ["legacy-4", "legacy"],
+    ["z", "incomplete"],
+    ["p", "incomplete"],
+    ["q", "incomplete"],
+  ]);
+  assert.deepEqual(purgeHistory("dev", home, Date.parse("2026-01-01")), { removed: 2, kept: 7 });
+  assert.deepEqual(readFileSync(file, "utf8").split("\n"), [
+    MARKER,
+    tornStarted,
+    ...[u, w, z, p].map((line) => JSON.stringify(line)),
+    tornEarly,
+    JSON.stringify(q),
+    "",
+  ]);
+  for (const text of [readFileSync(other, "utf8"), readFileSync(file, "utf8")]) for (const canary of PERSONAL) assert.ok(!text.includes(canary), canary);
+});
+
+test("FIX-022: an append to a journal a person emptied, to nothing or to its marker line without a final newline, glues nothing", () => {
+  const line = started("n", "2026-01-02T00:00:00.000Z");
+  for (const left of ["", MARKER]) {
+    const { home, file } = journal(left);
+    appendHistory("dev", line, home, { now: Date.parse("2026-01-01T00:00:00Z") });
+    assert.deepEqual(readFileSync(file, "utf8").split("\n"), [MARKER, JSON.stringify(line), ""], `left: ${JSON.stringify(left)}`);
+    assert.deepEqual(runs(home), [["n", "incomplete"]]);
+  }
+});
+
+test("FIX-022: Windows line ends: an append after a last line without its CRLF starts a line of its own, and a glued line is cut", () => {
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((id, i) => started(id, `2026-01-0${i + 1}T00:00:00.000Z`));
+  // Saved with CRLF line ends and without the last one; a and b glued by an older version.
+  const { home, file } = journal(`${MARKER}\r\n${glue(a, b)}\r\n${JSON.stringify(c)}`);
+  appendHistory("dev", d, home);
+  assert.ok(readFileSync(file, "utf8").endsWith(`\r\n${JSON.stringify(c)}\n${JSON.stringify(d)}\n`));
+  assert.deepEqual(
+    runs(home).map(([id]) => id),
+    ["a", "b", "c", "d"],
+  );
+  assert.deepEqual(purgeHistory("dev", home, Date.parse("2026-01-02")), { removed: 1, kept: 3 });
+  assert.deepEqual(
+    runs(home).map(([id]) => id),
+    ["b", "c", "d"],
+  );
+});
+
+// An old finished line (B-211 kept values) whose value holds objects shaped like the lines this CLI appends.
+const oldValue = (id, at, value) => JSON.stringify(finishedLine(id, at, { returned: true, shape: "array", bytes: 9, sha256: sha256(id), value }));
+const tornInScript = (id, at) => {
+  const text = JSON.stringify({ ...started(id, at), script: "return rows();" });
+  return text.slice(0, text.indexOf("return") + 3);
+};
+
+test('FIX-022: a {"v": inside a value kept before B-252 is never cut off: the sweep, the readers and purge --before keep and show none of it', async () => {
+  const { env } = setup();
+  const rows = [{ v: 2, kind: "started", id: "row1" }, { name: NAME, email: EMAIL }, { n: 1 }];
+  const r1 = oldValue("r1", "2026-01-02T00:00:00.000Z", rows);
+  // r1 cut short in its value after the e-mail, then s2 glued on; r1b whole, then s3 glued on.
+  const torn = r1.slice(0, r1.indexOf('{"n":1') + 6);
+  const r1b = oldValue("r1b", "2026-01-02T00:00:00.000Z", rows);
+  const [s2, s3] = ["s2", "s3"].map((id) => started(id, "2026-01-03T00:00:00.000Z"));
+  // r1c whole, then s4 cut short where a value starts, with an old finished line glued on there: before FIX-022 that line
+  // was r1c's placeholder, so what follows r1c and is not JSON is left out (s4's flags could not be told from a value).
+  const r1c = oldValue("r1c", "2026-01-02T00:00:00.000Z", [{ email: EMAIL }]);
+  const s4 = JSON.stringify(started("s4", "2026-01-03T00:00:00.000Z"));
+  const glued = [
+    glue(torn, s2),
+    glue(r1b, s3),
+    glue(r1c, s4.slice(0, s4.indexOf('"flags":') + 8), oldValue("f5", "2026-01-03T00:00:01.000Z", [{ name: NAME }])),
+  ];
+  const scrubbedResult = { returned: true, shape: "array(3) of object", bytes: 9 };
+  const expected = [
+    { ...finishedLine("r1", "2026-01-02T00:00:00.000Z"), result: { unreadable: Buffer.byteLength(torn) } },
+    s2,
+    finishedLine("r1b", "2026-01-02T00:00:00.000Z", scrubbedResult),
+    s3,
+    finishedLine("r1c", "2026-01-02T00:00:00.000Z", { returned: true, shape: "array(1) of object", bytes: 9 }),
+  ].map((line) => JSON.stringify(line));
+  // The sweep, on a file not scrubbed yet.
+  const other = historyFile("gone", dataDir(env));
+  mkdirSync(path.dirname(other), { recursive: true });
+  writeFileSync(other, `${glued.join("\n")}\n`);
+  assert.equal((await runCli(["history", "list", "-i", "dev"], { env })).exit, 0);
+  assert.deepEqual(readFileSync(other, "utf8").split("\n").slice(1, -1), expected);
+  // Readers and the purge, on a file already scrubbed.
+  const { home, file } = journal(`${MARKER}\n${glued.join("\n")}\n`);
+  const records = readHistory("dev", home);
+  assert.deepEqual(
+    records.map((record) => record.id),
+    ["s2", "s3"],
+  );
+  assert.deepEqual(purgeHistory("dev", home, Date.parse("2026-01-01")), { removed: 0, kept: 5 });
+  assert.deepEqual(readFileSync(file, "utf8").split("\n"), [MARKER, ...expected, ""]);
+  for (const text of [readFileSync(other, "utf8"), JSON.stringify(records), readFileSync(file, "utf8")])
+    for (const canary of [NAME, EMAIL]) assert.ok(!text.includes(canary), canary);
+});
+
+test("FIX-022: an old finished line whose value holds a finished line of another run changes no run: s0 keeps its own outcome", async () => {
+  const { env } = setup();
+  const fake = { v: 2, kind: "finished", id: "s0", at: "2026-01-04T00:00:02.000Z", outcome: { ok: false, failure: EMAIL } };
+  // s0's started line on its own, then t cut short in its script with s0's old finished line glued on; and u cut short
+  // in its script with its own old finished line glued on, both values holding a finished s0 that failed.
+  const text = [
+    JSON.stringify(started("s0", "2026-01-04T00:00:00.000Z")),
+    glue(tornInScript("t", "2026-01-04T00:00:00.000Z"), oldValue("s0", "2026-01-04T00:00:01.000Z", [fake, { name: NAME }])),
+    glue(tornInScript("u", "2026-01-05T00:00:00.000Z"), oldValue("u", "2026-01-05T00:00:01.000Z", [fake, { name: NAME }])),
+  ].join("\n");
+  const file = historyFile("dev", dataDir(env));
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${MARKER}\n${text}\n`);
+  const shown = await runCli(["history", "show", "s0", "-i", "dev"], { env });
+  assert.deepEqual([shown.json.entry.status, shown.json.entry.ok, shown.json.entry.ran, shown.json.entry.failure], ["finished", true, "yes", undefined]);
+  const list = await runCli(["history", "list", "-i", "dev"], { env });
+  assert.deepEqual(
+    list.json.entries.map((entry) => [entry.id, entry.status]),
+    [["s0", "finished"]],
+  );
+  const purge = await runCli(["history", "purge", "-i", "dev", "--before", "2026-01-01"], { env, stdinIsTTY: true });
+  assert.deepEqual([purge.json.removed, purge.json.kept], [0, 5]);
+  // The sweep, on the same lines in a file not scrubbed yet.
+  const other = historyFile("gone", dataDir(env));
+  writeFileSync(other, `${text}\n`);
+  await runCli(["history", "list", "-i", "dev"], { env });
+  for (const output of [shown.stdout, list.stdout, readFileSync(file, "utf8"), readFileSync(other, "utf8")])
+    for (const canary of [NAME, EMAIL]) assert.ok(!output.includes(canary), canary);
+});
+
+test("FIX-022: a line that would be cut into more than maxPieces pieces is not cut: it is judged whole, as before", () => {
+  const entry = (i) => JSON.stringify(started(`s${i}`, `2026-01-0${i}T00:00:00.000Z`));
+  const atBound = journal(`${MARKER}\n${[1, 2, 3].map(entry).join("")}\n`);
+  assert.deepEqual(
+    runs(atBound.home, { maxPieces: 3 }).map(([id]) => id),
+    ["s1", "s2", "s3"],
+  );
+  const over = journal(`${MARKER}\n${[1, 2, 3, 4].map(entry).join("")}\n`);
+  assert.deepEqual(
+    runs(over.home).map(([id]) => id),
+    ["s1", "s2", "s3", "s4"],
+    "the default bound is far above",
+  );
+  assert.deepEqual(runs(over.home, { maxPieces: 3 }), [], "one piece that is not JSON and starts with a started line: readers skip it");
+  assert.deepEqual(purgeHistory("dev", over.home, Date.parse("2026-01-01"), { maxPieces: 3 }), { removed: 0, kept: 1 });
+  assert.deepEqual(readFileSync(over.file, "utf8").split("\n"), [MARKER, [1, 2, 3, 4].map(entry).join(""), ""], "kept as it was");
+});
+
+test("FIX-022: past the bound, an old finished line cut short in a value whose rows look like this CLI's lines becomes its placeholder, as before", () => {
+  const entry = (i) => JSON.stringify(started(`s${i}`, `2026-01-0${i}T00:00:00.000Z`));
+  const r1 = oldValue("r1", "2026-01-01T00:00:00.000Z", [
+    { v: 2, kind: "started", id: "row1" },
+    { v: 2, kind: "started", id: "row2" },
+    { email: EMAIL },
+    { n: 1 },
+  ]);
+  const line = glue(r1.slice(0, r1.indexOf('{"n":1') + 6), ...[2, 3, 4].map(entry));
+  const capped = journal(`${line}\n`);
+  readHistory("dev", capped.home, { maxPieces: 3, now: Date.parse("2026-01-01T00:00:00Z") });
+  assert.ok(!readFileSync(capped.file, "utf8").includes(EMAIL), "no part of the value is kept");
+  assert.deepEqual(readFileSync(capped.file, "utf8").split("\n"), [
+    MARKER,
+    JSON.stringify({ ...finishedLine("r1", "2026-01-01T00:00:00.000Z"), result: { unreadable: Buffer.byteLength(line) } }),
+    "",
+  ]);
+});
+
+test("FIX-022: the cut follows objects and arrays 512 levels deep; a line nested deeper is not cut", () => {
+  const nested = (arrays) =>
+    JSON.stringify({ ...started("deep", "2026-01-01T00:00:00.000Z"), flags: JSON.parse(`${"[".repeat(arrays)}${"]".repeat(arrays)}`) });
+  const s2 = JSON.stringify(started("s2", "2026-01-02T00:00:00.000Z"));
+  // The line's object and 511 arrays in it: 512 levels.
+  assert.deepEqual(
+    runs(journal(`${MARKER}\n${nested(511)}${s2}\n`).home).map(([id]) => id),
+    ["deep", "s2"],
+  );
+  assert.deepEqual(runs(journal(`${MARKER}\n${nested(512)}${s2}\n`).home), [], "one level more: judged whole, as before");
+});
+
+/** A line as this CLI writes it, cut short just where the value of `member` starts. */
+const cutAfter = (line, member) => {
+  const text = JSON.stringify(line);
+  return text.slice(0, text.indexOf(`"${member}":`) + member.length + 3);
+};
+
+test("FIX-022: a placeholder keeps a member only with the type this CLI writes: a line glued on where an outcome starts is never that outcome", async () => {
+  const { env } = setup();
+  const cutB = (id) => cutAfter(finishedLine(id, "2026-01-02T00:00:01.000Z"), "outcome");
+  const rC = (id) => oldValue(id, "2026-01-03T00:00:00.000Z", [{ email: EMAIL }]);
+  // rB's finished line cut short where its outcome starts, with rC's old finished line glued on: after a whole
+  // finished line, after rB's own started line, and as the line's start (rB's started line on a line of its own).
+  const lines = [
+    JSON.stringify(started("rB1", "2026-01-02T00:00:00.000Z")),
+    glue(finishedLine("rA", "2026-01-01T00:00:00.000Z"), cutB("rB1"), rC("rC1")),
+    glue(started("rB2", "2026-01-02T00:00:00.000Z"), cutB("rB2"), rC("rC2")),
+    JSON.stringify(started("rB3", "2026-01-02T00:00:00.000Z")),
+    glue(cutB("rB3"), rC("rC3")),
+  ];
+  const file = historyFile("dev", dataDir(env));
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${MARKER}\n${lines.join("\n")}\n`);
+  const shown = await Promise.all(["rB1", "rB2", "rB3"].map((id) => runCli(["history", "show", id, "-i", "dev"], { env })));
+  for (const { json } of shown)
+    assert.deepEqual([json.entry.status, json.entry.ran, json.entry.finished.outcome], ["finished", "unknown", undefined], json.entry.id);
+  const list = await runCli(["history", "list", "-i", "dev"], { env });
+  // The scrub, on the same lines in a file not scrubbed yet.
+  const other = historyFile("gone", dataDir(env));
+  writeFileSync(other, `${lines.join("\n")}\n`);
+  await runCli(["history", "list", "-i", "dev"], { env });
+  for (const text of [...shown.map(({ stdout }) => stdout), list.stdout, JSON.stringify(readHistory("dev", dataDir(env))), readFileSync(other, "utf8")])
+    assert.ok(!text.includes(EMAIL), "no part of rC's value");
+});
+
+test("FIX-022: the start of the whole line, as B-252 read it, also decides what follows a line that can hold a result", async () => {
+  const { env } = setup();
+  // A 0.1 line cut short in its time, rD's started line cut short where its flags start, then rD's old finished line.
+  const line = glue(
+    '{"at":"2025-',
+    cutAfter(started("rD", "2026-01-04T00:00:00.000Z"), "flags"),
+    oldValue("rD", "2026-01-04T00:00:01.000Z", [{ email: EMAIL }]),
+  );
+  const other = historyFile("gone", dataDir(env));
+  mkdirSync(path.dirname(other), { recursive: true });
+  writeFileSync(other, `${line}\n`);
+  assert.equal((await runCli(["history", "list", "-i", "dev"], { env })).exit, 0);
+  assert.deepEqual(
+    readFileSync(other, "utf8").split("\n").slice(1),
+    ['{"at":"2025-', ""],
+    "what follows the 0.1 line is left out, as its placeholder left it out",
+  );
+  const { home } = journal(`${MARKER}\n${line}\n`);
+  assert.ok(!JSON.stringify(readHistory("dev", home)).includes(EMAIL));
+});
+
+test("FIX-022: of a line over the limit that holds no result, readers show only members that are scalars or objects of scalars", () => {
+  // rE's started line cut short where its flags start, with an old finished line glued on there.
+  const line = glue(cutAfter(started("rE", "2026-01-05T00:00:00.000Z"), "flags"), oldValue("rF", "2026-01-05T00:00:01.000Z", [{ email: EMAIL }]));
+  assert.ok(Buffer.byteLength(line) > 300);
+  const [record] = readHistory("dev", journal(`${MARKER}\n${line}\n`).home, { maxLine: 300 });
+  assert.deepEqual([record.id, record.status, "flags" in record.started, record.started.command], ["rE", "incomplete", false, "run"]);
+  assert.ok(!JSON.stringify(record).includes(EMAIL));
 });

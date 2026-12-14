@@ -749,6 +749,17 @@ its id, time and outcome, every entry stays, and the file then starts with a
 `{"kind":"scrubbed"}` line (a file that cannot be scrubbed yet gives a warning and is tried
 again next time); `history show` never prints an old value either. Files are read in chunks and
 rewritten through a flushed temporary file, so neither their size nor a crash costs an entry.
+An append starts on a new line when the file does not end in one (an append cut short, or an
+editor that saved the file without its final newline), and a line that holds several entries
+glued together, as earlier versions could leave one, is read, scrubbed and purged entry by entry
+(FIX-022). It is cut only where the JSON shows that another line begins, never where a value may
+start, so no part of a stored result is cut out as an entry; and what readers keep of a line they
+cannot read whole (a placeholder's id, time and outcome, or the leading members of a line over
+64 MiB) holds only plain values or objects of plain values, so a line glued on where one of them
+starts is never shown as it. A line glued on just where a value would start stays part of the
+line before it; after text that is not JSON, or 512 levels deep, nothing more of the line is cut;
+and a line over 64 MiB, or one that would be cut into more than 1,024 pieces, is not cut at all:
+those parts still count as one unreadable line.
 The history is a journal: it keeps
 every entry until a person changes or purges it, with no expiry by age or size (OD-15); it is
 not tamper-evident, and not an audit log. `ai-4-snow history list -i

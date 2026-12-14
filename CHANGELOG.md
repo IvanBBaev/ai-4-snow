@@ -432,6 +432,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   warning), unless the script also declares a capitalised name of those letters; a lower-case case
   slip (`sysID` for `sysId`), a case slip of a capitalised name the script declares (`KG` for
   `Kg`), a misspelling and a counted name (`Count++`) are still the typo that blocks (FIX-007).
+- An entry appended to a history file whose last line had no final newline (an append cut short,
+  or an editor that saved the file without it) was glued onto that line: `history list` and
+  `history show` hid both entries, and `history purge --before` or the scrub of an older file
+  could delete the newer one. An append now starts on a new line when the file does not end in
+  one, and a line of entries glued together is read, scrubbed and purged entry by entry. It is
+  cut only where the JSON shows that another line begins, never inside a stored result, and a
+  line that would need more than 1,024 pieces is not cut, so entries that earlier versions glued
+  come back wherever the line shows where they begin (FIX-022).
 
 ### Security
 

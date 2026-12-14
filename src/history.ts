@@ -12,14 +12,18 @@
 // key names, every entry otherwise kept, behind a `scrubbed` marker line. Files are streamed in
 // chunks, never read whole; a rewrite is flushed to disk before it replaces the file. Readers
 // scrub every old line they return.
+//
+// Glued lines (FIX-022): an append starts with a newline when the file does not end in one (an
+// editor saved it without, or an append was cut short). A line that is not JSON, such as one an
+// older version glued, is cut only where the JSON grammar shows that another line begins, and
+// readers, the scrub and the purge judge each piece on its own.
 
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
-  appendFileSync,
-  chmodSync,
   closeSync,
   existsSync,
   fchmodSync,
+  fstatSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -154,6 +158,8 @@ export interface HistoryOptions {
   lock?: LockOptions;
   /** A line longer than this many bytes is never built as a string. */
   maxLine?: number;
+  /** A line that is not JSON is cut into at most this many pieces; one that would need more is not cut (FIX-022). */
+  maxPieces?: number;
   /** Gets a warning for each file the sweep could not scrub (it is tried again later). */
   warn?: (message: string) => void;
 }
@@ -174,6 +180,15 @@ const CHUNK_BYTES = 64 * 1024;
 export const MAX_LINE_BYTES = 64 * 1024 * 1024;
 /** What an oversized line keeps of its start, to say what it was. */
 const HEAD_BYTES = 64 * 1024;
+/** A line that is not JSON is cut into at most this many pieces; one that would need more is not cut (FIX-022). */
+const MAX_LINE_PIECES = 1024;
+/** The cut follows a piece's objects and arrays this deep; past that it cuts nothing more of the line (FIX-022). */
+const MAX_NESTING = 512;
+/** Where a glued line may be cut: before each `{"v":`. */
+const PIECE_START = '{"v":';
+/** How every line this CLI appends starts: JSON.stringify writes `v` and `kind` first. */
+const ENTRY_HEAD = `{"v":${HISTORY_VERSION},"kind":"`;
+const ENTRY_KINDS = ["started", "finished", "blocked", "scrubbed"].map((kind) => `${kind}"`);
 
 export function historyFile(instance: string, home: string = dataHome()): string {
   return path.join(home, "history", `${instance}.jsonl`);
@@ -448,19 +463,44 @@ function leadingMembers(head: string): Record<string, unknown> {
 
 /**
  * What B-252 keeps of a line it cannot read as a whole: one too long to build (MAX_LINE_BYTES),
- * or one that is not JSON (a write cut short by a crash or a full disk, perhaps with the next
- * line glued on). A finished line or a 0.1 line, which can hold a whole result, becomes the
+ * or one that is not JSON (a write cut short by a crash or a full disk; a line glued onto it is
+ * cut off first, FIX-022). A finished line or a 0.1 line, which can hold a whole result, becomes the
  * members its first 64 KiB hold completely (a finished line's id, time and outcome; a 0.1 line's
- * time, options and script) with `result: {"oversized" | "unreadable": <bytes of the line>}`.
- * Any other line holds no result: undefined.
+ * time, options and script) with `result: {"oversized" | "unreadable": <bytes of the line>}`,
+ * each only when it has the type this CLI writes there (PLACEHOLDER_TYPES). Any other line holds
+ * no result: undefined.
  */
 function placeholderLine(head: string, bytes: number, why: "oversized" | "unreadable"): Record<string, unknown> | undefined {
   const members = leadingMembers(head);
   const keep = (names: string[]): Record<string, unknown> =>
-    Object.fromEntries(names.filter((name) => Object.hasOwn(members, name)).map((name) => [name, members[name]]));
-  if (members.v === HISTORY_VERSION && members.kind === "finished") return { ...keep(["v", "kind", "id", "at", "outcome"]), result: { [why]: bytes } };
-  if (members.v === undefined && typeof members.at === "string") return { ...keep(["at", "options", "script"]), result: { [why]: bytes } };
-  return undefined;
+    Object.fromEntries(names.filter((name) => Object.hasOwn(members, name) && PLACEHOLDER_TYPES[name]?.(members[name])).map((name) => [name, members[name]]));
+  if (!holdsResult(members)) return undefined;
+  if (members.v === HISTORY_VERSION) return { ...keep(["v", "kind", "id", "at", "outcome"]), result: { [why]: bytes } };
+  return { ...keep(["at", "options", "script"]), result: { [why]: bytes } };
+}
+
+const isString = (value: unknown): boolean => typeof value === "string";
+const isScalar = (value: unknown): boolean => value === null || ["string", "number", "boolean"].includes(typeof value);
+/** An object whose members are all scalars, as this CLI writes an outcome and 0.1 wrote its options. */
+const isFlat = (value: unknown): boolean => isRecord(value) && Object.values(value).every(isScalar);
+/**
+ * The type of each member a placeholder keeps, as this CLI writes it (`v` and `kind` are checked
+ * by holdsResult). A line cut short just where such a value starts reads the line glued on there
+ * as that member (FIX-022): a member of another type is left out.
+ */
+const PLACEHOLDER_TYPES: Record<string, (value: unknown) => boolean> = {
+  v: () => true,
+  kind: () => true,
+  id: isString,
+  at: isString,
+  script: isString,
+  outcome: isFlat,
+  options: isFlat,
+};
+
+/** True when a line's leading members make it a finished line or a 0.1 line, the kinds that can hold a whole result. */
+function holdsResult(members: Record<string, unknown>): boolean {
+  return (members.v === HISTORY_VERSION && members.kind === "finished") || (members.v === undefined && typeof members.at === "string");
 }
 
 /** A line of a history file: its text, or the start of a line longer than the limit. */
@@ -503,6 +543,128 @@ function* fileLines(fd: number, maxLine: number): Generator<FileLine> {
   }
   const done = bytes ? line() : undefined;
   if (done) yield done;
+}
+
+/** True when a line as this CLI appends it starts at `at`. */
+function startsEntry(text: string, at: number): boolean {
+  return text.startsWith(ENTRY_HEAD, at) && ENTRY_KINDS.some((kind) => text.startsWith(kind, at + ENTRY_HEAD.length));
+}
+
+/** What the JSON grammar lets come next after the text of a piece so far. */
+type Expect = "value" | "value-or-close" | "key-or-close" | "key" | "colon" | "comma-or-close" | "end";
+const OBJECT = 1;
+const ARRAY = 2;
+const LITERAL = /^(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
+const LITERAL_CHAR = /[\w.+-]/;
+
+/**
+ * A line that is not JSON, cut where a line was glued onto it (FIX-022). The text since a piece
+ * began is read by the JSON grammar, and a `{"v":` is a cut only where it cannot go on with that
+ * text: after one whole JSON value; or, when a line as this CLI appends one starts there, inside
+ * a string, a number or a literal, or where a key, a `:`, a `,` or a closing bracket must come.
+ * Where a value may start (after `:`, `[` or a `,` in an array) it may be an object inside a
+ * value, such as a row of a result kept before B-252, so the line is never cut there; nor after
+ * text that is not JSON, or deeper than MAX_NESTING. A line that would be cut into more than
+ * `maxPieces` pieces is not cut at all. One pass: each character is read once.
+ */
+function gluedPieces(text: string, maxPieces: number): string[] {
+  const cuts = [0];
+  const stack = new Uint8Array(MAX_NESTING);
+  let depth = 0;
+  let expect: Expect = "value";
+  let inString = false;
+  let key = false;
+  let escaped = false;
+  let literal = -1;
+  for (let i = 0, next = text.indexOf(PIECE_START, 1); next > 0; i++) {
+    if (i === next) {
+      const whole = expect === "end";
+      const cannotGoOn = inString || literal >= 0 || expect === "key-or-close" || expect === "key" || expect === "colon" || expect === "comma-or-close";
+      if (whole || (cannotGoOn && startsEntry(text, i))) {
+        if (!(cuts.length < maxPieces)) return [text];
+        cuts.push(i);
+        [depth, expect, inString, escaped, literal] = [0, "value", false, false, -1];
+      }
+      next = text.indexOf(PIECE_START, i + 1);
+    }
+    const c = text[i] ?? "";
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') [inString, expect] = [false, key ? "colon" : depth ? "comma-or-close" : "end"];
+      continue;
+    }
+    if (literal >= 0) {
+      if (LITERAL_CHAR.test(c)) continue;
+      if (!LITERAL.test(text.slice(literal, i))) break;
+      [literal, expect] = [-1, depth ? "comma-or-close" : "end"];
+    }
+    // Anything the grammar does not allow ends the cut: no later `{"v":` of this line is cut.
+    const valueMayStart: boolean = expect === "value" || expect === "value-or-close";
+    if (c === " " || c === "\t" || c === "\r") continue;
+    if (c === "{" || c === "[") {
+      if (!valueMayStart || depth === MAX_NESTING) break;
+      stack[depth++] = c === "{" ? OBJECT : ARRAY;
+      expect = c === "{" ? "key-or-close" : "value-or-close";
+    } else if (c === "}" || c === "]") {
+      const open = c === "}" ? OBJECT : ARRAY;
+      if (stack[depth - 1] !== open || !(expect === "comma-or-close" || expect === (open === OBJECT ? "key-or-close" : "value-or-close"))) break;
+      expect = --depth ? "comma-or-close" : "end";
+    } else if (c === ",") {
+      if (expect !== "comma-or-close") break;
+      expect = stack[depth - 1] === ARRAY ? "value" : "key";
+    } else if (c === ":") {
+      if (expect !== "colon") break;
+      expect = "value";
+    } else if (c === '"') {
+      if (!valueMayStart && expect !== "key" && expect !== "key-or-close") break;
+      [inString, key] = [true, !valueMayStart];
+    } else if (valueMayStart && LITERAL_CHAR.test(c)) {
+      literal = i;
+    } else {
+      break;
+    }
+  }
+  return cuts.map((at, index) => text.slice(at, cuts[index + 1]));
+}
+
+/** A line, or a piece of a glued one: its text and value (undefined when it is not JSON), or the head of a line over the limit. */
+type Piece = { text: string; parsed: unknown; bytes: number } | { head: string; bytes: number };
+
+/**
+ * The pieces of a line: the line itself when it is JSON or too long to build, else its glued
+ * pieces. When the line's start as B-252 read it, or its first piece, can hold a result (a
+ * finished or 0.1 line), which made the whole line its placeholder before FIX-022, a later piece
+ * that is not JSON and holds no result is left out as it was then: it may hold the rest of that
+ * result.
+ */
+function linePieces(line: FileLine, maxPieces: number): Piece[] {
+  if (!("text" in line)) return [line];
+  const parsed = parseOne(line.text);
+  const texts = parsed === undefined ? gluedPieces(line.text, maxPieces) : [];
+  if (texts.length < 2) return [{ text: line.text, parsed, bytes: line.bytes }];
+  const pieces = texts.map((text) => ({ text, parsed: parseOne(text), bytes: Buffer.byteLength(text) }));
+  const [first] = pieces;
+  if (!first || !(holdsResult(leadingMembers(pieceHead(first))) || holdsResult(leadingMembers(line.text.slice(0, HEAD_BYTES))))) return pieces;
+  return pieces.filter((piece) => piece === first || piece.parsed !== undefined || holdsResult(leadingMembers(pieceHead(piece))));
+}
+
+/** The start of a piece, for the members it holds completely. */
+function pieceHead(piece: Piece): string {
+  return "text" in piece ? piece.text.slice(0, HEAD_BYTES) : piece.head;
+}
+
+/**
+ * A piece as readers take it: its value, else what B-252 keeps of an unreadable or oversized line
+ * (undefined: nothing). Of an oversized line that holds no result, only the members that are
+ * scalars or objects of scalars are shown: a line glued on where a value starts is never one.
+ */
+function pieceValue(piece: Piece): unknown {
+  if (!("text" in piece)) {
+    const shown = Object.entries(leadingMembers(piece.head)).filter(([, value]) => isScalar(value) || isFlat(value));
+    return placeholderLine(piece.head, piece.bytes, "oversized") ?? { ...Object.fromEntries(shown), oversized: piece.bytes };
+  }
+  return piece.parsed ?? placeholderLine(pieceHead(piece), piece.bytes, "unreadable");
 }
 
 function writeAll(fd: number, data: Buffer): void {
@@ -592,21 +754,38 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
   syncFolder(path.dirname(file));
 }
 
-/** One line scrubbed for the rewrite; an unchanged line keeps its exact text. */
-function scrubFileLine(line: FileLine, parsed: unknown = "text" in line ? parseOne(line.text) : undefined): string | null | typeof COPY {
-  if (!("text" in line)) {
-    const placeholder = placeholderLine(line.head, line.bytes, "oversized");
+/** One piece scrubbed for the rewrite: its new text (unchanged, its exact text), null for the marker, COPY for an oversized line kept as it is. */
+function scrubPiece(piece: Piece): string | null | typeof COPY {
+  if (!("text" in piece)) {
+    const placeholder = placeholderLine(piece.head, piece.bytes, "oversized");
     return placeholder ? JSON.stringify(placeholder) : COPY;
   }
+  const { text, parsed } = piece;
   if (parsed === undefined) {
-    const placeholder = placeholderLine(line.text.slice(0, HEAD_BYTES), line.bytes, "unreadable");
-    return placeholder ? JSON.stringify(placeholder) : line.text;
+    const placeholder = placeholderLine(pieceHead(piece), piece.bytes, "unreadable");
+    return placeholder ? JSON.stringify(placeholder) : text;
   }
   if (isMarker(parsed)) return null;
   const scrubbed = scrubLine(parsed);
-  if (scrubbed === parsed) return line.text;
-  const text = JSON.stringify(scrubbed);
-  return text === JSON.stringify(parsed) ? line.text : text;
+  if (scrubbed === parsed) return text;
+  const json = JSON.stringify(scrubbed);
+  return json === JSON.stringify(parsed) ? text : json;
+}
+
+/**
+ * One line scrubbed for the rewrite, piece by piece, each piece of a glued line on a line of its
+ * own (FIX-022); `keep` picks the pieces to write. Null when nothing is left of it.
+ */
+function scrubFileLine(line: FileLine, maxPieces: number, keep: (piece: Piece) => boolean = () => true): string | null | typeof COPY {
+  const texts: string[] = [];
+  for (const piece of linePieces(line, maxPieces)) {
+    if (!keep(piece)) continue;
+    const text = scrubPiece(piece);
+    // Only a line over the limit is copied, and it is never cut.
+    if (text === COPY) return COPY;
+    if (text !== null) texts.push(text);
+  }
+  return texts.length ? texts.join("\n") : null;
 }
 
 function markerLine(now: number): string {
@@ -683,7 +862,13 @@ function scrubFile(file: string, options: HistoryOptions): void {
   const lock = lockHistory(file, options);
   try {
     if (isScrubbed(file)) return;
-    rewriteFile(file, markerLine(options.now ?? Date.now()), (line) => scrubFileLine(line), options.maxLine ?? MAX_LINE_BYTES, lock);
+    rewriteFile(
+      file,
+      markerLine(options.now ?? Date.now()),
+      (line) => scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES),
+      options.maxLine ?? MAX_LINE_BYTES,
+      lock,
+    );
   } finally {
     lock.release();
   }
@@ -746,10 +931,27 @@ export function sweepHistory(home: string, options: HistoryOptions = {}, except?
   }
 }
 
+/**
+ * Appends one line, after a newline when the file's last byte is not one (an editor saved the
+ * file without it, or an append was cut short), so the line is not glued onto the one before it
+ * (FIX-022). Only that byte is read, through the descriptor the line is written to; an empty or
+ * new file gets none. An append of another process cut short between that read and the write
+ * can still glue the two, which readers cut again (B-024 takes the journal lock for appends). Not
+ * fsynced, as before (B-024 makes appends durable).
+ */
 function appendLine(file: string, line: HistoryLine): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  appendFileSync(file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
-  if (process.platform !== "win32") chmodSync(file, 0o600);
+  const fd = openSync(file, "a+", 0o600);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw Object.assign(new Error("not a file"), { code: "EISDIR" });
+    const last = Buffer.alloc(1);
+    const ended = stat.size === 0 || (readSync(fd, last, 0, 1, stat.size - 1) === 1 && last[0] === 0x0a);
+    writeAll(fd, Buffer.from(`${ended ? "" : "\n"}${JSON.stringify(line)}\n`, "utf8"));
+    if (process.platform !== "win32") fchmodSync(fd, 0o600);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Appends one line to the instance's history (after the sweep, and the file's own scrub) and returns the file. */
@@ -772,14 +974,14 @@ export function readHistory(instance: string, home: string = dataHome(), options
   const file = historyFile(instance, home);
   if (!existsSync(file)) return [];
   const lines: unknown[] = [];
+  const maxPieces = options.maxPieces ?? MAX_LINE_PIECES;
   const fd = openSync(file, "r");
   try {
     for (const line of fileLines(fd, options.maxLine ?? MAX_LINE_BYTES)) {
-      const parsed =
-        "text" in line
-          ? (parseOne(line.text) ?? placeholderLine(line.text.slice(0, HEAD_BYTES), line.bytes, "unreadable"))
-          : (placeholderLine(line.head, line.bytes, "oversized") ?? { ...leadingMembers(line.head), oversized: line.bytes });
-      if (parsed !== undefined && !isMarker(parsed)) lines.push(scrubLine(parsed));
+      for (const piece of linePieces(line, maxPieces)) {
+        const value = pieceValue(piece);
+        if (value !== undefined && !isMarker(value)) lines.push(scrubLine(value));
+      }
     }
   } finally {
     closeSync(fd);
@@ -889,16 +1091,18 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
     rewriteFile(
       file,
       isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
-      (line) => {
-        const parsed = "text" in line ? parseOne(line.text) : undefined;
-        if (isMarker(parsed)) return null;
-        if (lineTime(parsed ?? leadingMembers("text" in line ? line.text.slice(0, HEAD_BYTES) : line.head)) < before) {
-          removed++;
-          return null;
-        }
-        kept++;
-        return scrubFileLine(line, parsed);
-      },
+      // Each piece of a glued line by its own time (FIX-022).
+      (line) =>
+        scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES, (piece) => {
+          const parsed = "text" in piece ? piece.parsed : undefined;
+          if (isMarker(parsed)) return false;
+          if (lineTime(parsed ?? leadingMembers(pieceHead(piece))) < before) {
+            removed++;
+            return false;
+          }
+          kept++;
+          return true;
+        }),
       options.maxLine ?? MAX_LINE_BYTES,
       lock,
     );

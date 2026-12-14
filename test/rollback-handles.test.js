@@ -25,7 +25,7 @@ async function write(runtime, { extra = [], now = () => FIXED_NOW, script = INSE
   writeInstance(env, "dev");
   const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
   const argv = ["run", "-", "-i", "dev", "--write", "--reason", "add the order", ...extra];
-  const out = await runCli(argv, { env, stdin: script, fetchImpl: fake.fetchImpl, now });
+  const out = await runCli(argv, { env, stdin: script, fetchImpl: fake.fetchImpl, now, approve: true });
   return { ...out, env, log: fake.log?.() ?? [] };
 }
 

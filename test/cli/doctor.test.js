@@ -2,7 +2,7 @@
 // default: fake fetch records every request, and a doctor without --online makes none.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   caCheck,
@@ -15,7 +15,7 @@ import {
   foldersCheck,
   transportCheck,
 } from "../../build/doctor.js";
-import { writeKnowledge } from "../../build/knowledge/store.js";
+import { BUILDS_DIR, CURRENT_FILE, knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { readHistory } from "../../build/history.js";
 import { recordAuthFailure } from "../../build/session.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -50,13 +50,15 @@ const one = (json, check, instance) => {
   return found[0];
 };
 
-/** Every file under the folders with its bytes, to prove doctor wrote nothing. */
+/** Every folder and file under the folders, each file with its bytes and modification time, to prove doctor wrote nothing. */
 function snapshot(...dirs) {
   return dirs.map((dir) =>
     existsSync(dir)
       ? readdirSync(dir, { recursive: true, withFileTypes: true })
-          .filter((entry) => entry.isFile())
-          .map((entry) => [path.join(entry.parentPath, entry.name), readFileSync(path.join(entry.parentPath, entry.name), "utf8")])
+          .map((entry) => {
+            const file = path.join(entry.parentPath, entry.name);
+            return entry.isFile() ? [file, statSync(file).mtimeMs, readFileSync(file).toString("base64")] : [file, entry.isDirectory() ? "folder" : "other"];
+          })
           .sort()
       : [],
   );
@@ -656,6 +658,136 @@ test("knowledge: a fresh or merely old build passes; a contradicted one warns wi
   assert.equal(moved.status, "warn");
   assert.match(moved.detail, /stale \(build\)/);
   assert.match(moved.hint, /ai-4-snow discover -i dev/);
+});
+
+/** Knowledge of `name` taken on the platform build `build`, as a discover writes it; returns its build id. */
+function knowledgeOf(env, name, build) {
+  const extracted = plausible({
+    info: {
+      instanceName: `${name}1`,
+      instanceId: "",
+      build,
+      war: "",
+      timeZone: "UTC",
+      dateFormat: "",
+      timeFormat: "",
+      dictCount: -1,
+      dictUpdated: "",
+      domainSeparated: false,
+      sessionDomain: "",
+    },
+    warnings: [],
+    datasets: {
+      tables: [["t1", "incident", "Incident", "", "global", "0"]],
+      fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]],
+    },
+  });
+  return writeKnowledge(name, `${name}1.service-now.com`, extracted, 1, dataDir(env)).buildId;
+}
+
+/**
+ * The knowledge of `name` in the flat layout of the versions before builds (B-107): the files in the
+ * instance's folder. `leftover` adds what a failed conversion into a build leaves: an empty builds/
+ * ("empty"), or one holding only its staging folder ("staging").
+ */
+function flatLayout(env, name, leftover) {
+  const id = knowledgeOf(env, name, "glide-x");
+  const root = knowledgeDir(name, dataDir(env));
+  const builds = path.join(root, BUILDS_DIR);
+  for (const file of readdirSync(path.join(builds, id)))
+    if (/^(meta\.json|INDEX\.md|[a-z_]+\.tsv)$/.test(file)) copyFileSync(path.join(builds, id, file), path.join(root, file));
+  rmSync(builds, { recursive: true });
+  rmSync(path.join(root, CURRENT_FILE));
+  if (leftover === "empty") mkdirSync(builds);
+  if (leftover === "staging") {
+    mkdirSync(path.join(builds, `${id}.staging-1`), { recursive: true });
+    copyFileSync(path.join(root, "tables.tsv"), path.join(builds, `${id}.staging-1`, "tables.tsv"));
+  }
+  return root;
+}
+
+test("-i: a path or .. exits 64 (config) before anything is read and moves nothing; a name without a profile gets the profile check only (FIX-023)", async () => {
+  // The data folder three levels below `outside`: -i ../../../x would name outside/x as the profile's state and knowledge folder.
+  const outside = tempDir("ai4snow-outside-");
+  const ctx = setup({ AI4SNOW_HOME: path.join(outside, "home") });
+  const x = path.join(outside, "x");
+  assert.equal(knowledgeDir("../../../x", dataDir(ctx.env)), x);
+  // What the knowledge check would convert there (a flat layout with an empty builds/), and a failed sign-in the auth check would read.
+  mkdirSync(path.join(x, BUILDS_DIR), { recursive: true });
+  writeFileSync(path.join(x, "meta.json"), "{}\n");
+  writeFileSync(path.join(x, "notes.tsv"), "id\n1\n");
+  recordAuthFailure(dataDir(ctx.env), "../../../x", "credentials", () => FIXED_NOW - 60_000);
+  assert.ok(existsSync(path.join(x, "auth-fail.json")));
+  const before = snapshot(outside);
+  for (const name of ["../../../x", "..", "dev/..", "dev\\..", x]) {
+    for (const mode of ["--offline", "--online"]) {
+      const { exit, json, calls } = await doctor(ctx, [mode, "-i", name]);
+      assert.deepEqual([exit, json.command, json.ok, json.failure], [64, "doctor", false, "config"], `-i ${name} ${mode}`);
+      assert.equal(json.message, `Invalid instance name "${name}" (letters, digits, - and _ only)`);
+      assert.equal(json.checks, undefined, "no check ran");
+      assert.deepEqual(calls, []);
+      assert.deepEqual(snapshot(outside), before, `-i ${name} ${mode} wrote and moved nothing`);
+    }
+  }
+
+  // A profile removed: its knowledge, left by a failed conversion, and its failed sign-in stay unread.
+  flatLayout(ctx.env, "ghost", "empty");
+  recordAuthFailure(dataDir(ctx.env), "ghost", "credentials", () => FIXED_NOW - 60_000);
+  const kept = snapshot(outside);
+  const { exit, json } = await doctor(ctx, ["--offline", "-i", "ghost"]);
+  assert.equal(exit, 64);
+  assert.deepEqual(
+    json.checks.filter((c) => c.instance === "ghost").map((c) => [c.check, c.status]),
+    [["profile", "fail"]],
+  );
+  assert.deepEqual(snapshot(outside), kept);
+});
+
+test("knowledge: an old flat layout, also one a failed conversion left with an empty builds/ or its staging folder, is reported and left as it was (FIX-023)", async () => {
+  for (const leftover of [undefined, "empty", "staging"]) {
+    const ctx = setup();
+    flatLayout(ctx.env, "dev", leftover);
+    const before = snapshot(ctx.env.AI4SNOW_HOME);
+    for (const args of [["--offline"], ["--offline", "-i", "dev"]]) {
+      const check = one((await doctor(ctx, args)).json, "knowledge", "dev");
+      assert.deepEqual(
+        [check.status, check.detail, check.hint],
+        ["warn", "knowledge in the old flat layout", "ai-4-snow kb status -i dev converts it"],
+        `${leftover ?? "flat"}: ${args.join(" ")}`,
+      );
+      assert.deepEqual(snapshot(ctx.env.AI4SNOW_HOME), before, `${leftover ?? "flat"}: ${args.join(" ")} wrote nothing`);
+    }
+  }
+});
+
+test("knowledge: doctor --offline deletes, records and locks nothing while a replaced build is due for deletion, and converts no old layout beside it (FIX-023)", async () => {
+  const ctx = setup();
+  writeInstance(ctx.env, "qa", { password: PASSWORD });
+  // dev: a build an older masking version masked (masking 1, as before B-250 recorded one), replaced 61 minutes ago by the
+  // CLI's clock, which an asking command deletes and records at its start (FIX-032).
+  const older = knowledgeOf(ctx.env, "dev", "glide-old");
+  const meta = path.join(knowledgeDir("dev", dataDir(ctx.env)), BUILDS_DIR, older, "meta.json");
+  const { masking: _masking, ...unstamped } = JSON.parse(readFileSync(meta, "utf8"));
+  writeFileSync(meta, JSON.stringify(unstamped));
+  const current = knowledgeOf(ctx.env, "dev", "glide-new");
+  const published = new Date(FIXED_NOW - 61 * 60_000);
+  utimesSync(path.join(knowledgeDir("dev", dataDir(ctx.env)), CURRENT_FILE), published, published);
+  // qa: an old flat layout that a failed conversion left with an empty builds/.
+  flatLayout(ctx.env, "qa", "empty");
+  const before = snapshot(ctx.env.AI4SNOW_HOME);
+  for (const args of [["--offline"], ["--offline", "-i", "dev"], ["--offline", "-i", "qa"]]) {
+    const { json } = await doctor(ctx, args);
+    if (!args.includes("qa"))
+      assert.match(
+        one(json, "knowledge", "dev").detail,
+        new RegExp(
+          `^build ${current}, .*; 1 replaced build of an older masking version is due for deletion by the next command that asks \\(run, probe, discover\\)$`,
+        ),
+      );
+    if (!args.includes("dev")) assert.equal(one(json, "knowledge", "qa").detail, "knowledge in the old flat layout");
+    assert.deepEqual(snapshot(ctx.env.AI4SNOW_HOME), before, `${args.join(" ")} wrote nothing`);
+  }
+  assert.ok(existsSync(path.join(knowledgeDir("dev", dataDir(ctx.env)), BUILDS_DIR, older)), "the replaced build waits for a command that asks");
 });
 
 test("probe: --online -i signs in and runs nothing; a rejected sign-in fails; --online needs -i", async () => {

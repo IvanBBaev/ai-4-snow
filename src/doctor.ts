@@ -33,6 +33,7 @@ import {
   pathsFor,
   permissionWarnings,
   readInstanceFile,
+  resolveInstanceName,
   ticketWaiverOf,
   type AclReader,
   type Env,
@@ -41,7 +42,7 @@ import {
 import { CliError } from "./errors.js";
 import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
-import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
+import { knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import type { IoDetail } from "./output.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
@@ -655,12 +656,11 @@ function authCheck(name: string, home: string, now: () => number): DoctorCheck {
 function knowledgeCheck(name: string, host: string | undefined, env: Env, home: string, now: () => number): DoctorCheck {
   const at = { instance: name };
   try {
-    // Resolving the current build would convert a pre-generations flat layout; doctor only reads.
+    // Read where it is, never converted (R-09, FIX-023): an old flat layout, also one a failed
+    // conversion left without a complete build (an empty builds/), resolves to "legacy".
+    const current = readCurrent(name, home, { migrate: false });
+    if (current?.build.id === "legacy") return warn("knowledge", "knowledge in the old flat layout", `ai-4-snow kb status -i ${name} converts it`, at);
     const root = knowledgeDir(name, home);
-    if (!existsSync(path.join(root, BUILDS_DIR)) && existsSync(path.join(root, "meta.json"))) {
-      return warn("knowledge", "knowledge in the old flat layout", `ai-4-snow kb status -i ${name} converts it`, at);
-    }
-    const current = readCurrent(name, home);
     const build = current?.build;
     const meta = current?.meta;
     if (!build || !meta) return ok("knowledge", "no knowledge yet (discover builds it, with the user's consent)", at);
@@ -720,6 +720,8 @@ async function probeCheck(inputs: DoctorInputs, name: string, profileOk: boolean
 /** Runs every check; `probe` (with `instance`) adds the online one. */
 export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
   const { env, platform, cwd, nodeVersion, now, home } = inputs;
+  // -i names a profile, by the rule every command applies (no path, no ".."), before anything is read: else exit 64 (FIX-023).
+  if (inputs.instance !== undefined) resolveInstanceName(inputs.instance, env);
   const tls = tlsCheck(env);
   const checks: DoctorCheck[] = [
     nodeCheck(nodeVersion, platform),
@@ -735,12 +737,15 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     ...skillChecks(env, platform, cwd),
     defaultCheck(env),
   ];
-  const names = inputs.instance !== undefined ? [inputs.instance] : listInstanceNames(env);
+  const known = listInstanceNames(env);
+  const names = inputs.instance !== undefined ? [inputs.instance] : known;
   if (!names.length) checks.push(warn("profile", "no instances configured", "the user creates one: ai-4-snow add <name> --host <host> --user <user>"));
   let profileOk = false;
   for (const name of names) {
     const profile = profileCheck(name, env);
-    checks.push(profile.check, authCheck(name, home, now), knowledgeCheck(name, profile.host, env, home, now));
+    checks.push(profile.check);
+    // A name without a profile: its sign-in record and knowledge are not read (FIX-023).
+    if (known.includes(name)) checks.push(authCheck(name, home, now), knowledgeCheck(name, profile.host, env, home, now));
     profileOk = profile.check.status === "ok";
   }
   if (inputs.probe && inputs.instance !== undefined) checks.push(await probeCheck(inputs, inputs.instance, profileOk, tls.status !== "fail"));

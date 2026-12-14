@@ -11,8 +11,9 @@ contract({
   fake,
   cases: {
     "an opened frame is unsigned until the person signs it": async (api) => {
-      const { v: _v, signature: _s, reserved: _r, keyFp: _k, prevFrameId: _p, revision: _n, ...request } = frame;
-      return (await api.open({}, request)).signature === undefined;
+      const { story, class: dataClass, envRole, application, updateSet, kinds, signing, planHash, profile, account } = frame;
+      const request = { story, class: dataClass, envRole, application, updateSet, kinds, signing, planHash, profile, account };
+      return !("signature" in (await api.open({}, request)));
     },
   },
 });

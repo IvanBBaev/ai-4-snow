@@ -11,6 +11,6 @@ contract({
   fake,
   cases: {
     "a frame past its life is refused as expired": (api) => api.check(frame, Date.parse(frame.expiresAt) + 1) === "expired",
-    "a frame inside its life holds": (api) => api.check(frame, Date.parse(frame.issuedAt)) === null,
+    "a frame inside its life holds": (api) => api.check(frame, Date.parse(frame.openedAt)) === null,
   },
 });

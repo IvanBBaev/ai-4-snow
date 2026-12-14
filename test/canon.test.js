@@ -44,3 +44,8 @@ test("the type name and the structure are validated", () => {
   for (let i = 0; i < 70; i++) deep = [deep];
   assert.throws(() => canon(deep), InputError);
 });
+
+test("a truncated insert id (first 32 hex) matches independent known answers", () => {
+  assert.equal(H("insert-id", ["s", "incident", "r1"]).slice(0, 32), "2716acf962f5119cd14b31ff94a20f11");
+  assert.equal(H("insert-id", ["story-uid-0123456789", "sys_choice", "row/\u00fc 7"]).slice(0, 32), "cc978255c1ae09dbc16178c7efa7e861");
+});

@@ -249,3 +249,47 @@ test("the spine's files are in the pack list", () => {
   }
   for (const name of Object.keys(SCHEMAS)) assert.ok(listed.has(`schemas/${name}.v1.json`), name);
 });
+
+test("frame.v1 is complete: signature required, kinds a per-kind map, x- the one extension slot", () => {
+  const { signature: _signature, ...unsigned } = examples.frame;
+  invalid("frame", unsigned, "a frame without its signature");
+  invalid("frame", { ...examples.frame, kinds: ["data"], tables: ["incident"] }, "flat kinds and tables lists");
+  invalid("frame", { ...examples.frame, kinds: { nonsense: ["incident"] } }, "an unknown kind");
+  invalid("frame", { ...examples.frame, channels: { data: "email" } }, "a channel other than signature");
+  invalid("frame", { ...examples.frame, application: "nope" }, "an application that is not a sys_id");
+  invalid("frame", { ...examples.frame, platform: { historyExpires: { value: null, source: "property" } } }, "a platform without rollbackUntil");
+  invalid("frame", { ...examples.frame, unknown: 1 }, "an unknown top-level field");
+  invalid("frame", { ...examples.frame, "x-big": { a: 1 } }, "a non-scalar extension");
+  invalid("frame", { ...examples.frame, reserved: { delivery: null } }, "reserved without extension");
+  valid("frame", { ...examples.frame, "x-other": 3 });
+  valid("frame", { ...examples.frame, authId: "00112233445566778899aabbccddeeff", provider: "demo", ticketDigest: "a".repeat(64) });
+});
+
+test("every instanceKey output satisfies the frame's instance.key pattern", () => {
+  const hosts = ["Demo-One.example.test", "a", "x".repeat(80), "con", "NUL", "aux.example.test", "com1", "lpt9", "prn", "demo-two.example.test"];
+  const keys = hosts.map((h) => leafKey(h));
+  assert.ok(
+    keys.some((k) => k.startsWith("_")),
+    "a device name yields a leading _",
+  );
+  assert.ok(
+    keys.some((k) => k.includes("--")),
+    "a long host yields a --hash6 suffix",
+  );
+  for (const key of keys) valid("frame", { ...examples.frame, instance: { ...examples.frame.instance, key } });
+});
+
+test("NotBuiltError envelope vs error.v1.json", { todo: "B-279: error.v1.json does not yet allow failure 'precondition' with reason, notBuilt" }, () => {
+  const e = new NotBuiltError("B-908");
+  const envelope = { v: 1, command: "story", ok: false, failure: e.failure, message: e.message, ran: "no", reason: "not-built", notBuilt: "B-908" };
+  assert.ok(SCHEMAS["error"](envelope), JSON.stringify(SCHEMAS["error"].errors));
+});
+
+test("a skill stub stays out of the installer only while it is a stub (B-906/B-907 remove the skip)", () => {
+  const skip = /NOT_INSTALLED = new Set\(\[([^\]]*)\]\)/.exec(read("src/agent-install.ts"));
+  assert.ok(skip, "NOT_INSTALLED found");
+  for (const name of ["story.md", "app.md"]) {
+    if (!skip[1].includes(`"${name}"`)) continue;
+    assert.match(read(`skills/ai-4-snow/${name}`), /not available yet/i, `${name} is real now: remove it from NOT_INSTALLED in src/agent-install.ts`);
+  }
+});

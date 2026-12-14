@@ -2,70 +2,83 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/frame.v1.json",
   "title": "frame.v1",
-  "description": "The signed record of what an agent may attempt: classes, kinds, tables, budget and life. Delivery and extension are reserved and null.",
+  "description": "The signed record of what an agent may attempt, checked before every POST (story-v1 §6). frameId = H(\"frame\", the record without its signature): the signature, and so the id, cover every other field, `reserved`, the Gate B fields and the `x-` slots included. Delivery, extension, authId, provider and ticketDigest are reserved: null in v1, and a non-null value is refused by checkFrame as `frame: reserved`. Closed object, with `x-` as the one extension slot, so that the checks of B-908 need no schema change.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "v",
     "story",
-    "instance",
+    "storyUid",
     "revision",
     "prevFrameId",
-    "issuedAt",
+    "instance",
+    "profile",
+    "account",
+    "user",
+    "class",
+    "envRole",
+    "application",
+    "updateSet",
+    "kinds",
+    "channels",
+    "budget",
+    "cadence",
+    "signing",
+    "openedAt",
     "expiresAt",
     "storyExpiresAt",
-    "classes",
-    "env",
-    "account",
-    "kinds",
-    "tables",
-    "cadence",
-    "channel",
-    "signing",
-    "budget",
+    "neverVersion",
     "keyFp",
-    "reserved"
+    "policyHash",
+    "planHash",
+    "platform",
+    "authId",
+    "provider",
+    "ticketDigest",
+    "reserved",
+    "signature"
   ],
   "properties": {
     "v": { "const": 1 },
-    "story": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
-    "instance": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "story": { "$ref": "#/$defs/storyId" },
+    "storyUid": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,64}$" },
     "revision": { "type": "integer", "minimum": 1 },
-    "prevFrameId": { "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{64}$" }, { "type": "null" }] },
-    "issuedAt": { "$ref": "#/$defs/time" },
-    "expiresAt": { "$ref": "#/$defs/time" },
-    "storyExpiresAt": { "$ref": "#/$defs/time" },
-    "classes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["synthetic", "internal", "confidential"] } },
-    "env": { "enum": ["pdi", "dev", "test", "uat", "staging", "clone"] },
-    "account": { "enum": ["own", "agent"] },
-    "kinds": {
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {
-        "enum": [
-          "data",
-          "config",
-          "schema:add-field",
-          "logic",
-          "tests",
-          "code",
-          "schema",
-          "security-config",
-          "baseline",
-          "data-to-promote",
-          "integration",
-          "executors",
-          "exercise-scoped",
-          "tests:run",
-          "raw"
-        ]
+    "prevFrameId": { "oneOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }] },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "host", "instanceId", "build"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^_?[a-z0-9][a-z0-9-]{0,39}$",
+          "description": "What instanceKey returns: a leading _ marks a Windows device name, --hash6 a long host."
+        },
+        "host": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,252}$" },
+        "instanceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "build": { "type": "string", "pattern": "^[A-Za-z0-9._ -]{1,80}$" }
       }
     },
-    "tables": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,79}$" } },
-    "cadence": { "const": "step" },
-    "channel": { "const": "signature" },
-    "signing": { "enum": ["observe-then-sign", "sitting"] },
+    "profile": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "account": { "enum": ["own", "agent"] },
+    "user": { "type": "string", "pattern": "^[A-Za-z0-9._@-]{1,100}$" },
+    "class": { "enum": ["synthetic", "internal", "confidential"] },
+    "envRole": { "enum": ["pdi", "dev", "test", "uat", "staging", "clone"] },
+    "application": { "$ref": "#/$defs/sysId" },
+    "updateSet": { "$ref": "#/$defs/sysId" },
+    "kinds": {
+      "description": "kind → the tables the frame names for it.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/kind" },
+      "additionalProperties": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } }
+    },
+    "channels": {
+      "description": "The channel per kind; v1 knows the person's signature only.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/kind" },
+      "additionalProperties": { "const": "signature" }
+    },
     "budget": {
       "type": "object",
       "additionalProperties": false,
@@ -76,8 +89,49 @@
         "scriptPosts": { "type": "integer", "minimum": 0, "maximum": 80 }
       }
     },
+    "cadence": { "const": "step" },
+    "signing": { "enum": ["observe-then-sign", "sitting"] },
+    "openedAt": { "$ref": "#/$defs/time" },
+    "expiresAt": { "$ref": "#/$defs/time" },
+    "storyExpiresAt": { "$ref": "#/$defs/time" },
+    "neverVersion": { "type": "integer", "minimum": 0 },
     "keyFp": { "type": "string", "pattern": "^[A-Za-z0-9:+/=_-]{8,128}$" },
+    "policyHash": { "$ref": "#/$defs/sha" },
+    "planHash": { "$ref": "#/$defs/sha" },
+    "platform": {
+      "description": "B-915's opening facts; the two horizon properties are required, each with its value and its source.",
+      "type": "object",
+      "required": ["historyExpires", "rollbackUntil"],
+      "additionalProperties": { "$ref": "#/$defs/fact" },
+      "properties": {
+        "historyExpires": { "$ref": "#/$defs/fact" },
+        "rollbackUntil": { "$ref": "#/$defs/fact" }
+      }
+    },
+    "info": {
+      "description": "Informational; never decides.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": { "^x-[a-z0-9-]{1,40}$": { "$ref": "#/$defs/extension" } },
+      "properties": {
+        "git": { "type": "string", "maxLength": 200 },
+        "ticket": { "type": "string", "maxLength": 100 },
+        "approver": { "type": "string", "maxLength": 100 },
+        "harness": { "type": "string", "maxLength": 100 },
+        "model": { "type": "string", "maxLength": 100 },
+        "refreshMode": { "type": "string", "maxLength": 40 },
+        "rowCap": { "type": "integer", "minimum": 0 },
+        "attestation": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "authId": { "description": "Reserved (Gate B): null in v1.", "oneOf": [{ "$ref": "#/$defs/sysId" }, { "type": "null" }] },
+    "provider": {
+      "description": "Reserved (Gate B): null in v1.",
+      "oneOf": [{ "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" }, { "type": "null" }]
+    },
+    "ticketDigest": { "description": "Reserved (Gate B): null in v1.", "oneOf": [{ "$ref": "#/$defs/sha" }, { "type": "null" }] },
     "reserved": {
+      "description": "Covered by the signature. Both are null in v1; extensions return in 1.x under the same horizon.",
       "type": "object",
       "additionalProperties": false,
       "required": ["delivery", "extension"],
@@ -88,7 +142,41 @@
     },
     "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]+={0,2}$", "maxLength": 512 }
   },
+  "patternProperties": { "^x-[a-z0-9-]{1,40}$": { "$ref": "#/$defs/extension" } },
   "$defs": {
-    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" }
+    "storyId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "sha": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sysId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,79}$" },
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" },
+    "kind": {
+      "enum": [
+        "data",
+        "config",
+        "schema:add-field",
+        "logic",
+        "tests",
+        "code",
+        "schema",
+        "security-config",
+        "baseline",
+        "data-to-promote",
+        "integration",
+        "executors",
+        "exercise-scoped",
+        "tests:run",
+        "raw"
+      ]
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "source"],
+      "properties": {
+        "value": { "oneOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }] },
+        "source": { "enum": ["property", "default"] }
+      }
+    },
+    "extension": { "oneOf": [{ "type": "string", "maxLength": 200 }, { "type": "integer" }, { "type": "boolean" }, { "type": "null" }] }
   }
 }

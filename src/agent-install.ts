@@ -280,7 +280,8 @@ export function userHome(env: Env, platform: NodeJS.Platform): string {
   return home;
 }
 
-/** The story and app skills are "not available yet" stubs (B-902): packaged, but not installed until their items fill them. */
+/** The story and app skills are "not available yet" stubs (B-902): packaged, but not installed until their items fill them.
+ * B-906/B-907 remove this skip when they write the real skills; test/story/spine.test.js fails if a name stays here after its skill is real. */
 const NOT_INSTALLED = new Set(["story.md", "app.md"]);
 
 /** The packaged skill: every Markdown file under skills/ai-4-snow/ that is installed, by relative path. */

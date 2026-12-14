@@ -222,6 +222,7 @@ function statedName(node: MemberExpression): string | undefined {
 const UNTRACKED_NAMES = new Set([
   "callee",
   "caller",
+  "constructor",
   "__proto__",
   "__defineGetter__",
   "__defineSetter__",
@@ -351,15 +352,39 @@ function thisIsGlobal(chain: readonly AnyNode[], ctx: WalkContext, trace: Escape
   return true;
 }
 
-/** The object a member function is assigned to is never the global object: a prototype, a fresh object or an instance. */
-function freshReceiver(object: AnyNode, outer: readonly AnyNode[], ctx: WalkContext, trace: EscapeTrace): boolean {
-  if (object.type === "ThisExpression") return !thisIsGlobal(outer, ctx, trace);
-  if (object.type === "MemberExpression")
-    return statedName(object) === "prototype" && object.object.type === "Identifier" && !GLOBAL_OBJECTS.has(object.object.name);
+/**
+ * A function or class of the script whose `prototype` stays its own: one definition, and no use
+ * but `new X(…)` and `X.prototype.name`, so nothing assigns, aliases or hands out the prototype.
+ */
+function ownsPrototype(object: AnyNode, ctx: WalkContext, trace: EscapeTrace): boolean {
   if (object.type !== "Identifier") return false;
   const binding = ctx.scopes.resolve(object);
   const only = binding?.definitions.length === 1 ? binding.definitions[0] : undefined;
-  return only?.kind === "init" && (only.value?.type === "ObjectExpression" || only.value?.type === "NewExpression");
+  const declared = only?.kind === "function" || only?.kind === "class" || (only?.kind === "init" && only.value?.type === "FunctionExpression");
+  if (!binding || !declared) return false;
+  return binding.references.every((id) => {
+    if (binding.declarations.includes(id)) return true;
+    const parent = trace.parents.get(id);
+    if (parent?.type === "NewExpression" && parent.callee === id) return true;
+    if (parent?.type !== "MemberExpression" || parent.object !== id || statedName(parent) !== "prototype") return false;
+    const outer = trace.parents.get(parent);
+    return outer?.type === "MemberExpression" && outer.object === parent;
+  });
+}
+
+/**
+ * The object a member function is assigned to is never the global object: the prototype of a
+ * function of the script that keeps it, an object literal no other write replaces, or the
+ * instance a relaxed function builds. A `new` result is not fresh (a constructor can return the
+ * global object), and neither is any other receiver.
+ */
+function freshReceiver(object: AnyNode, outer: readonly AnyNode[], ctx: WalkContext, trace: EscapeTrace): boolean {
+  if (object.type === "ThisExpression") return !thisIsGlobal(outer, ctx, trace);
+  if (object.type === "MemberExpression") return statedName(object) === "prototype" && ownsPrototype(object.object, ctx, trace);
+  if (object.type !== "Identifier") return false;
+  const binding = ctx.scopes.resolve(object);
+  const only = binding?.definitions.length === 1 ? binding.definitions[0] : undefined;
+  return only?.kind === "init" && only.value?.type === "ObjectExpression";
 }
 
 const isEcmaScriptGlobal = (name: string): boolean => serverGlobal(name)?.id === "ecmascript";

@@ -225,8 +225,10 @@ These known gaps are **not** detected, and pass once the visible part of the scr
 `this` is taken as the global object at the top level and in any function that may be called
 plainly, so `this[k]` and `this.eval` there block. It is an ordinary member only in a function the
 script provably never lets escape: an object-literal, prototype or `initialize` member whose name
-is used only as `obj.name(…)` (or assigned a function to a fresh object, a prototype or an
-instance), or a function used only as `new F(…)`. Taking it as a value, passing it, aliasing it,
+is used only as `obj.name(…)` (or assigned a function on the `prototype` of a function of the script that nothing else
+assigns, aliases or reads, on an object literal no other write replaces, or on the `this` of
+another such function; a `new` result is never trusted, as a constructor can return the global
+object), or a function used only as `new F(…)`. Taking it as a value, passing it, aliasing it,
 `.call`/`.apply`/`.bind`, a plain call, destructuring it, or a named function expression that
 uses its own name keeps the block (`Base.prototype.initialize.call(this)` therefore blocks every
 `initialize`). The names are tracked script-wide, not per object, and deliberately conservatively:
@@ -235,7 +237,7 @@ reach a member by a name the analyzer cannot follow gets no relaxation at all: a
 whose key is not a literal string or number (so a read `this[k]` blocks, a write
 `this[k] = v` and the copy `this[k] = opts[k]` do not), `Reflect`, `Proxy`, `Object.values` /
 `entries` / `defineProperty` / `assign` / `setPrototypeOf` and the like, `arguments.callee`,
-`__proto__`, an object rest or spread, and `with`. A plain
+`.constructor`, `__proto__`, an object rest or spread, and `with`. A plain
 `global.X` is judged as `X` (`global.eval` is `EXEC-DYNAMIC`); only a computed `global[…]` blocks.
 
 | Gap                                                                                                                                                                              | Why it passes                                                                                                                                                                                                                                                         |

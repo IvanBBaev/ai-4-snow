@@ -603,15 +603,16 @@ stop the run; they come back in `analysis`.
   window; only `--allow-heavy` sends the full scan (as a warning), never on a protected instance.
   `--force` and suppression comments do not.
 - `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
-  given. Every write run prints its `historyId` (the page's own status header links it; a link in
-  the script's output never counts), and the CLI then posts one read-only follow-up script in the
+  given. A write run that started and came back with a history id prints its `historyId` (the page's own
+  status header links it; a link in the script's output never counts), and the CLI then posts one read-only follow-up script in the
   same session that reads the history row's `rollback_context` and the two retention properties
   (`glide.rollback.expiration_days_scripts_bg` and the execution history's retention). The output
   carries `rollbackContext`, `reversible` (`run`, `none`, or `unknown` when the row could not be
   read), `rollbackUntil` and `historyExpires`, each date with its source (`property`, or
   `family-default` from `src/horizon-defaults.json`, which stays unverified until B-145 observes
   it); an unreadable property, or an absent one with no default, gives `"unknown"`. A page link
-  that differs from the history row warns, and the row wins. The documented path is a user's
+  that differs from the history row warns, and the row wins; when the row cannot be read, the page's
+  link supplies `rollbackContext` and `reversible` is `unknown`. The documented path is a user's
   action in the instance's UI, never a command: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it.
 - Inline suppressions lower a read-tier finding for one line, the next line or the file (the
   file form only in the first 10 lines), and always need a reason after ` -- `:

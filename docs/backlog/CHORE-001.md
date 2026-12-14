@@ -1,7 +1,7 @@
 ---
 id: CHORE-001
 title: "eslint 10; Dependabot skips the majors of `@types/node` and `typescript`"
-status: todo
+status: done 0e79ebc
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal

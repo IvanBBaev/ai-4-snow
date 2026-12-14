@@ -135,7 +135,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   the instance (`resultCapped` shows its shape): return less, do not rerun a write.
 - Before an unfamiliar Glide API, encoded query or date filter, run `ai-4-snow guide glide`
   ([glide-reference.md](glide-reference.md)): GlideRecord, GlideAggregate, GlideDateTime, ES5 traps.
-- `A4S` is the wrapper's object; never define it, nor use `__a4s`, `.__parent__`, `.__proto__` or `.caller`. `A4S.count(table, encodedQuery)` counts;
+- `A4S` is the wrapper's object; never define it, nor use `__a4s`, `.__parent__`, `.__proto__` or `.caller`. `o[name]` with a name built at run time blocks when `o` is a parameter, parsed JSON, `A4S.params`, a function or `this`: use a literal name (`A4S.params.kind`), a number, `var p = A4S.params; for (var k in p) p[k]`, or copy into your own `{}` that way first. `A4S.count(table, encodedQuery)` counts;
   `A4S.table(name)` is a GlideRecord that throws on an unknown table; for approved writes use
   `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` (they throw with the platform's messages). `update()`/`deleteRecord()` only on a record you loaded (`if (!gr.get(id)) { return 'not found'; }`); `A4S.mustUpdate` refuses an unloaded or new record.
   `--file name=path` passes a local text file (≤ 1 MB in total) as `A4S.params.name`.

@@ -110,8 +110,22 @@ export const SCOPE_MEMBERS: ReadonlyMap<string, string> = new Map([
   ["caller", "the calling function"],
 ]);
 
-/** META-WRAPPER-INTERNAL for one of {@link SCOPE_MEMBERS}: a certain block, like a named internal. */
-export function scopeMemberFinding(name: string, position: Position, snippet: string): PolicyFinding {
+/**
+ * What lets a script forge the type the analyzer gives a value (FIX-041), for the message of a read
+ * that the type no longer vouches for.
+ */
+const FORGERY =
+  "it replaces or defines what the type rests on, sets a prototype, reads a property descriptor, copies into or writes by a " +
+  "computed name on a value the analyzer cannot type, uses its own top-level arguments or a variable named arguments, or uses with, Proxy or Reflect";
+const FORGERY_FIX =
+  "or remove what lets the script forge the value's type: Object.defineProperty and the like, a __proto__ key, a copy into or a write by a " +
+  "computed name on this, a parameter or a global, a replaced A4S.table, the script's own top-level arguments, with, Proxy, Reflect.";
+
+/**
+ * META-WRAPPER-INTERNAL for one of {@link SCOPE_MEMBERS}: a certain block, like a named internal.
+ * `forged`: a `caller` read from a value the analyzer types, in a script that may forge the type (FIX-041).
+ */
+export function scopeMemberFinding(name: string, position: Position, snippet: string, forged = false): PolicyFinding {
   return {
     rule: "META-WRAPPER-INTERNAL",
     action: "block",
@@ -121,13 +135,49 @@ export function scopeMemberFinding(name: string, position: Position, snippet: st
     snippet,
     message:
       `.${name} reaches ${SCOPE_MEMBERS.get(name) ?? "past the script"} in Rhino, and through it the run's wrapper: a script could ` +
-      "print the wrapper's own result and meta markers, which the CLI trusts, so nothing sends a script that uses it.",
+      "print the wrapper's own result and meta markers, which the CLI trusts, so nothing sends a script that uses it." +
+      (forged ? ` The analyzer types the value it reads from, but the script may have forged that type: ${FORGERY}.` : ""),
     fix:
       name === "caller"
-        ? "Pass what the function needs as an argument; for a property of your own data, use another name (row.callerName)."
+        ? "Pass what the function needs as an argument; for a property of your own data, use another name (row.callerName)" +
+          (forged ? `, ${FORGERY_FIX}` : ".")
         : name === "__proto__"
           ? "Use Object.create() or Object.getPrototypeOf() instead."
           : "Remove it: a script needs no scope object.",
+    certain: true,
+  };
+}
+
+/**
+ * META-WRAPPER-INTERNAL for a member read by a computed name the analyzer cannot resolve to known
+ * strings (FIX-041), on a value that may be a function, `arguments` or `this`: the name may be one
+ * of {@link SCOPE_MEMBERS}. A certain block, like the name itself. Why the value may be one:
+ * `untyped`, the analyzer cannot type it; `forged`, it types it but the script may forge the type;
+ * `scanned`, only the text scan judged the script, which cannot tell such a value from data.
+ */
+export function computedMemberFinding(position: Position, snippet: string, basis: "untyped" | "forged" | "scanned" = "untyped"): PolicyFinding {
+  return {
+    rule: "META-WRAPPER-INTERNAL",
+    action: "block",
+    resolve: "fix",
+    line: position.line,
+    column: position.column,
+    snippet,
+    message:
+      (basis === "scanned"
+        ? "This reads a member by a computed name, and only a text scan judged the script (it does not parse), which cannot tell the name or what it reads from. "
+        : basis === "forged"
+          ? `This reads a member by a name computed at run time, from a value whose type the script may have forged (${FORGERY}), so it may be a function, arguments or this. `
+          : "This reads a member by a name computed at run time, from a value that may be a function, arguments or this (the analyzer cannot type it). ") +
+      "The name may be Rhino's __parent__, __proto__ or caller, which reach the run's wrapper: a script could print the wrapper's own result " +
+      "and meta markers, which the CLI trusts, so nothing sends it.",
+    fix:
+      basis === "scanned"
+        ? "Fix the syntax (Rhino-only syntax included) so the analyzer can resolve the name, or use a literal name (obj.name or obj['name'])."
+        : basis === "forged"
+          ? `Use a literal name (obj.name or obj['name']), ${FORGERY_FIX}`
+          : "Use a literal name (obj.name or obj['name']). For data looked up by key, keep it in an object or array literal of the script's own " +
+            "(var byKey = {}; byKey[key]), or read the keys of the same object in a loop (for (var k in row) { row[k]; }).",
     certain: true,
   };
 }
@@ -302,6 +352,28 @@ const MAX_VALUE_DEPTH = 32;
 
 /** The aliases `ownersOf` follows before it answers every owner of a print-path member or of a define function. */
 const MAX_OWNER_CHAIN = 256;
+/**
+ * Members that define or re-parent another object's members, so a scope member may become an
+ * enumerable key and no type holds (FIX-041), and the descriptor reads that hand out such a
+ * function, or a copy function, without naming it.
+ */
+const MEMBER_DEFINERS: ReadonlySet<string> = new Set([
+  "defineProperty",
+  "defineProperties",
+  "setPrototypeOf",
+  "__defineGetter__",
+  "__defineSetter__",
+  "getOwnPropertyDescriptor",
+  "getOwnPropertyDescriptors",
+  "__lookupGetter__",
+  "__lookupSetter__",
+]);
+/** Members that copy members into their first argument (FIX-041): into a global, `gs` or `A4S`, they replace what a type rests on. */
+const MEMBER_COPIERS: ReadonlySet<string> = new Set(["assign", "extend", "extendsObject"]);
+/** The record classes `new` types as a GlideRecord (values.ts). */
+const RECORD_CLASSES: readonly string[] = ["GlideRecord", "GlideRecordSecure", "GlideAggregate"];
+/** The wrapper's own members (`API` in src/protocol.ts): any other use of A4S may re-point them (FIX-041). */
+const A4S_MEMBERS: ReadonlySet<string> = new Set(["version", "params", "table", "count", "assertSchema", "mustInsert", "mustUpdate"]);
 const PRINT_PATH_OWNERS: string[] = [
   "this",
   "JSON",
@@ -452,18 +524,265 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     return key.type === "Literal" && typeof key.value === "string" ? [key.value] : [];
   };
 
+  // FIX-041: what the reads of a member by a name the analyzer cannot resolve (and B-227's
+  // `caller` reads) rely on, known only once the walk is over; such a read waits for `finish`
+  // unless its receiver is untyped and no for-in loop vouches for its key.
+  // - The types the analyzer gives a receiver rest on the platform's names (`new GlideRecord`,
+  //   `A4S.table`) and on its literals' prototypes. `writtenMembers` holds every member name the
+  //   script writes on a value whose type does not vouch (A4S, gs, a global, a prototype, a
+  //   parameter, `new Object(A4S)`); `definer` says it defines members or prototypes
+  //   (`Object.defineProperty`, `setPrototypeOf`, a `__proto__` key) or reads a descriptor, which
+  //   hands out such a function unnamed; `copiesInto` that it copies members into such a value
+  //   (`Object.assign`); `opaqueWrite` that it writes a member by a name it cannot resolve on one
+  //   (`this[k] = v`, which may be the global object); `wrapperArguments` that it uses its own
+  //   top-level `arguments`, through which it can re-point the wrapper's `A4S` parameter, and
+  //   `a4sTable` that it may call `A4S.table`, whose records the analyzer types.
+  // - `argumentsEscape`: an `arguments` object (whose `caller` is a scope member) may reach a value
+  //   other than `arguments[…]` itself; `argumentsWritten`: a write of `arguments[i]` may re-point
+  //   a parameter; `enumerable`: a scope member may become an enumerable key (written by its name).
+  const writtenMembers = new Set<string>();
+  let definer = false;
+  let copiesInto = false;
+  let opaqueWrite = false;
+  let wrapperArguments = false;
+  let a4sTable = false;
+  let a4sEscapes = false;
+  let argumentsEscape = false;
+  let argumentsWritten = false;
+  let enumerable = false;
+  let sawWith = false;
+  let sawReflection = false;
+  interface PendingRead {
+    /** The finding, saying whether the receiver's type is one the script may have forged. */
+    finding: (forged: boolean) => PolicyFinding;
+    /** The names the receiver's type rests on; undefined when it is untyped. */
+    typedBy: readonly string[] | undefined;
+    /** The for-in loop that vouches for the key: an A4S member's link, and whether its object is a parameter. */
+    forIn?: { links: readonly string[]; param: boolean };
+  }
+  const pendingReads: PendingRead[] = [];
+
+  /**
+   * The names a receiver's type rests on (FIX-041, reviews rounds 1 and 2): a script that replaces
+   * one of them, or a prototype, may hand a function or `arguments` behind that type. Only a record,
+   * a record's field (the platform's Java objects), an array or object literal and a string vouch;
+   * the last two rest on no name, as only a define call can change their built-in prototypes.
+   * Undefined when the receiver may be a function or `arguments` whatever the script does: absent
+   * (a parameter's pattern), untyped (a function, `arguments`, `this`, a parameter, a call's
+   * result), or of a kind no legitimate computed read needs and the script can reach into: a
+   * GlideQuery, a user, a session, any other class's instance (a script include, `new Object(x)`).
+   */
+  const typeBasis = (receiver: AnyNode | undefined, ctx: WalkContext): string[] | undefined => {
+    if (!receiver) return undefined;
+    const names = new Set<string>();
+    for (const v of ctx.valueOf(receiver)) {
+      if (v.kind === "Str" || v.kind === "Plain") continue;
+      // A record comes from its class, A4S.table or a field's getRefRecord, a field from a record by
+      // its path or getElement; a constructor's `prototype` becomes its instances' prototype.
+      if (v.kind === "GR") for (const n of [v.class, "table", "getRefRecord", "prototype"]) names.add(n);
+      else if (v.kind === "Element") for (const n of [...RECORD_CLASSES, "table", "getRefRecord", "getElement", "prototype", ...v.path]) names.add(n);
+      else return undefined;
+    }
+    return [...names];
+  };
+
   /**
    * META-WRAPPER-INTERNAL for a scope member (B-227) at `key`. `caller` only on a read from a
-   * value that may be a function or `arguments` (unknown or absent `receiver`): a property of
-   * an object literal is data (`row.caller`).
+   * value that may be a function or `arguments`: one the analyzer cannot type, or one whose type
+   * the script may have forged (FIX-041, `finish` decides); a property of an object literal is
+   * data (`row.caller`).
    */
   const scopeMember = (key: AnyNode, computed: boolean, receiver: AnyNode | undefined, written: boolean, ctx: WalkContext): void => {
-    const name = keyNames(key, computed, ctx).find(
-      (n) => SCOPE_MEMBERS.has(n) && (n !== "caller" || (!written && (!receiver || ctx.valueOf(receiver).some((v) => v.kind === "Unknown")))),
-    );
-    if (name === undefined) return;
+    const names = keyNames(key, computed, ctx).filter((n) => SCOPE_MEMBERS.has(n) && (n !== "caller" || !written));
+    if (names.length === 0) return;
+    const name = names.find((n) => n !== "caller") ?? "caller";
     const at = positionOf(key);
-    reportInternal(ctx, scopeMemberFinding(name, at, ctx.source?.snippet(at.line, at.column) ?? ""));
+    const finding = (forged: boolean): PolicyFinding => scopeMemberFinding(name, at, ctx.source?.snippet(at.line, at.column) ?? "", forged);
+    const typedBy = name === "caller" ? typeBasis(receiver, ctx) : undefined;
+    if (typedBy === undefined) reportInternal(ctx, finding(false));
+    else pendingReads.push({ finding, typedBy });
+  };
+
+  /**
+   * True when `expr` is always a number, a boolean, null or undefined, so no member's name (FIX-041):
+   * a literal, arithmetic, a comparison, and a variable every write of which is one (a loop counter).
+   * Past {@link MAX_VALUE_DEPTH} operators or {@link MAX_OWNER_CHAIN} variables it is not (fail closed).
+   */
+  const numeric = (expr: AnyNode, ctx: WalkContext, seen: Set<Binding> = new Set(), depth = 0): boolean => {
+    const e = unwrap(expr);
+    if (depth >= MAX_VALUE_DEPTH) return false;
+    const of = (part: AnyNode): boolean => numeric(part, ctx, seen, depth + 1);
+    switch (e.type) {
+      case "Literal":
+        return e.regex === undefined && (e.bigint !== undefined || e.value === null || typeof e.value === "number" || typeof e.value === "boolean");
+      case "UnaryExpression":
+        return e.operator !== "typeof";
+      case "UpdateExpression":
+        return true;
+      case "BinaryExpression":
+        return e.operator !== "+" || (of(e.left) && of(e.right));
+      case "LogicalExpression":
+        return of(e.left) && of(e.right);
+      case "ConditionalExpression":
+        return of(e.consequent) && of(e.alternate);
+      case "SequenceExpression":
+        return of(e.expressions[e.expressions.length - 1]!);
+      case "AssignmentExpression":
+        if (e.operator === "=") return of(e.right);
+        return !["+=", "||=", "&&=", "??="].includes(e.operator) || (of(e.left) && of(e.right));
+      case "Identifier": {
+        const binding = ctx.binding(e);
+        // A global may be set through the global object (`this.i = …`): never a counter.
+        if (!binding || binding.kind === "implicit") return false;
+        // A variable that reaches itself (`i = i + 1`) is a number on that path when its other writes are.
+        if (seen.has(binding)) return true;
+        if (seen.size >= MAX_OWNER_CHAIN) return false;
+        seen.add(binding);
+        return binding.definitions.every((d) => {
+          if (d.kind === "update") return true;
+          if (d.kind === "compound") return d.operator !== "+=" || (d.node.type === "AssignmentExpression" && of(d.node.right));
+          return (d.kind === "init" || d.kind === "assign") && d.value !== undefined && of(d.value);
+        });
+      }
+      default:
+        return false;
+    }
+  };
+
+  /** A key whose value the code fixes: a literal, or a template with no `${…}`. */
+  const fixedKey = (key: AnyNode): boolean => key.type === "Literal" || (key.type === "TemplateLiteral" && key.expressions.length === 0);
+
+  /** A computed key that names no member FIX-041 looks for: fixed, folded to strings (B-227 judges those), or a number. */
+  const resolvedKey = (key: AnyNode, ctx: WalkContext): boolean => fixedKey(key) || ctx.valueOf(key).every((v) => v.kind === "Str") || numeric(key, ctx);
+
+  /**
+   * Whether `a` and `b` name the same object at every point of a for-in loop over `a` (FIX-041):
+   * "param" or "variable" for a variable written at most once (never a global, which the global
+   * object can re-point, nor `arguments`, declared or not), "frame" for `this` (the same only in
+   * one function), the link of a member of the wrapper's A4S (`A4S.params`: the same unless the
+   * script writes that member or lets A4S itself escape; `finish` checks), and `false` otherwise.
+   */
+  const sameObject = (a: AnyNode, b: AnyNode, ctx: WalkContext): "param" | "variable" | "frame" | string[] | false => {
+    const x = unwrap(a);
+    const y = unwrap(b);
+    if (x.type === "ThisExpression" && y.type === "ThisExpression") return "frame";
+    if (x.type === "Identifier" && y.type === "Identifier" && x.name === y.name && x.name !== "arguments") {
+      const binding = ctx.binding(x);
+      if (!binding && !ctx.binding(y)) return x.name === "A4S" ? [] : false;
+      if (!binding || binding !== ctx.binding(y) || binding.kind === "implicit" || binding.definitions.length > 1) return false;
+      return binding.kind === "param" ? "param" : "variable";
+    }
+    if (x.type !== "MemberExpression" || y.type !== "MemberExpression") return false;
+    const name = staticPropertyName(x);
+    const [rx, ry] = [unwrap(x.object), unwrap(y.object)];
+    const wrapper = (r: AnyNode): boolean => r.type === "Identifier" && r.name === "A4S" && !ctx.binding(r);
+    return name !== undefined && name === staticPropertyName(y) && wrapper(rx) && wrapper(ry) ? [name] : false;
+  };
+
+  /** The walk is in `loop`'s body, in the loop's own function: `this` is the loop's. */
+  const inLoopFrame = (loop: AnyNode & { body: AnyNode }, ctx: WalkContext): boolean => {
+    const at = ctx.ancestors.indexOf(loop);
+    if (at < 0 || ctx.ancestors[at + 1] !== loop.body) return false;
+    return !ctx.ancestors
+      .slice(at + 1)
+      .some((a) => (isFunction(a) && a.type !== "ArrowFunctionExpression") || a.type === "PropertyDefinition" || a.type === "StaticBlock");
+  };
+
+  /**
+   * The key of a for-in loop over the object `receiver` names (FIX-041): such a loop enumerates
+   * keys, and none of {@link SCOPE_MEMBERS} is enumerable unless the script makes it so, so the
+   * read names none of them (`finish` checks what the script does). Every write of the key is
+   * such a loop's head; the links of an A4S member, and whether the object is a parameter (a
+   * write of `arguments[i]` may re-point it), or undefined when the key is not one.
+   */
+  const forInKey = (key: AnyNode, receiver: AnyNode, ctx: WalkContext): PendingRead["forIn"] => {
+    const binding = key.type === "Identifier" ? ctx.binding(key) : undefined;
+    if (!binding || binding.kind === "implicit" || binding.definitions.length === 0) return undefined;
+    const links = new Set<string>();
+    let param = false;
+    for (const d of binding.definitions) {
+      const loop = d.node;
+      if (d.kind !== "iterate" || loop.type !== "ForInStatement") return undefined;
+      const head = loop.left.type === "VariableDeclaration" ? loop.left.declarations.length === 1 && loop.left.declarations[0]!.id : loop.left;
+      if (head !== d.target) return undefined;
+      const same = sameObject(loop.right, receiver, ctx);
+      if (same === false) return undefined;
+      if (same === "frame" && (binding.definitions.length !== 1 || !inLoopFrame(loop, ctx))) return undefined;
+      if (same === "param") param = true;
+      if (Array.isArray(same)) for (const link of same) links.add(link);
+    }
+    return { links: [...links], param };
+  };
+
+  /**
+   * META-WRAPPER-INTERNAL for a member read by a computed name (FIX-041) that does not fold to
+   * strings, from a value that may be a function, `arguments` or `this` (an absent `receiver` is
+   * a parameter's pattern): the name may be one of {@link SCOPE_MEMBERS}. A number and the for-in
+   * key of the same object read none, and a typed value none unless the script may have forged its
+   * type (`finish` decides both). Inside `with`, any name may be the object's member, so only a
+   * fixed key holds there.
+   */
+  const computedRead = (key: AnyNode, receiver: AnyNode | undefined, ctx: WalkContext): void => {
+    const at = positionOf(key);
+    const finding = (forged: boolean): PolicyFinding => computedMemberFinding(at, ctx.source?.snippet(at.line, at.column) ?? "", forged ? "forged" : "untyped");
+    if (ctx.ancestors.some((a) => a.type === "WithStatement")) {
+      if (!fixedKey(key)) reportInternal(ctx, finding(false));
+      return;
+    }
+    if (resolvedKey(key, ctx)) return;
+    const typedBy = typeBasis(receiver, ctx);
+    const forIn = receiver ? forInKey(key, receiver, ctx) : undefined;
+    if (typedBy === undefined && !forIn) reportInternal(ctx, finding(false));
+    else pendingReads.push({ finding, typedBy, ...(forIn ? { forIn } : {}) });
+  };
+
+  /**
+   * FIX-041: what lets a for-in loop's object or keys, or a type, change. A4S used other than as
+   * one of its own members (passed, aliased, a computed member, `A4S.__defineGetter__`,
+   * `A4S.valueOf()`) may re-point `A4S.params`; the script's own top-level `arguments` (whose
+   * first element is the wrapper's non-strict `A4S` parameter) may re-point A4S itself, and with it
+   * `A4S.params` and what `A4S.table` returns; `arguments`, declared or not, used other than as
+   * `arguments[…]` or `arguments.name` (passed, aliased, or the `this` of `arguments[i]()`) may put
+   * an `arguments` object behind a loop; Proxy and Reflect may enumerate any key.
+   */
+  const wrapperReach = (node: Identifier, ctx: WalkContext): void => {
+    const parent = ctx.parent;
+    if (node.name === "A4S") {
+      const member = parent?.type === "MemberExpression" && parent.object === node ? parent : undefined;
+      const name = member && (!member.computed || fixedKey(member.property)) ? staticPropertyName(member) : undefined;
+      if (name === undefined || !A4S_MEMBERS.has(name)) a4sEscapes = true;
+      if (name === undefined || name === "table") a4sTable = true;
+    } else if (node.name === "arguments") {
+      if (!ctx.ancestors.some((a) => isFunction(a) && a.type !== "ArrowFunctionExpression")) a4sEscapes = wrapperArguments = true;
+      const member = parent?.type === "MemberExpression" && parent.object === node ? parent : undefined;
+      const outer = ctx.ancestors[ctx.ancestors.length - 2];
+      const called = (outer?.type === "CallExpression" && outer.callee === member) || (outer?.type === "TaggedTemplateExpression" && outer.tag === member);
+      if (!member || called) argumentsEscape = true;
+    } else if (node.name === "Proxy" || node.name === "Reflect") {
+      sawReflection = true;
+    }
+  };
+
+  /** A member the node only stores into or deletes (FIX-041): `o[k] = v`, a pattern's or a for-in head's target, `delete o[k]`. */
+  const storedOnly = (node: AnyNode, ctx: WalkContext): boolean => {
+    const parent = ctx.parent;
+    switch (parent?.type) {
+      case "AssignmentExpression":
+        return parent.left === node && parent.operator === "=";
+      case "AssignmentPattern":
+      case "ForInStatement":
+      case "ForOfStatement":
+        return parent.left === node;
+      case "ArrayPattern":
+      case "RestElement":
+        return true;
+      case "Property":
+        return parent.value === node && ctx.ancestors[ctx.ancestors.length - 2]?.type === "ObjectPattern";
+      case "UnaryExpression":
+        return parent.operator === "delete";
+      default:
+        return false;
+    }
   };
 
   /**
@@ -602,7 +921,10 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     });
 
   const visitIdentifier = (node: AnyNode & { type: "Identifier" }, ctx: WalkContext): void => {
-    if (!isVariableName(ctx.parent, ctx.key) || ctx.binding(node)) return;
+    if (!isVariableName(ctx.parent, ctx.key)) return;
+    // A declared `arguments` keeps the arguments object (FIX-041, review round 1).
+    if (!options.raw && (node.name === "arguments" || !ctx.binding(node))) wrapperReach(node, ctx);
+    if (ctx.binding(node)) return;
     const parent = ctx.parent;
     if (parent?.type === "UnaryExpression" && parent.operator === "typeof") {
       guarded.add(node.name);
@@ -701,6 +1023,11 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     const method = staticPropertyName(callee);
     if (method === undefined) return;
     if (!options.raw) definePrintPath(node, callee, method, ctx);
+    // FIX-041: copying members into a value whose type does not vouch (a global, gs, A4S, `new Object(A4S)`) may replace what a type rests on.
+    if (!options.raw && MEMBER_COPIERS.has(method)) {
+      const target = node.arguments[0];
+      if (!target || target.type === "SpreadElement" || typeBasis(target, ctx) === undefined) copiesInto = true;
+    }
     const receiver = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
     if (receiver === "gs" && OUTPUT_CALLS.has(method)) output = true;
     if (options.scoped && receiver === "gs" && GLOBAL_ONLY_GS.has(method)) {
@@ -827,6 +1154,25 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       const written = parent?.type === "AssignmentExpression" && parent.left === node && parent.operator === "=";
       scopeMember(node.property, node.computed, node.object, written, ctx);
       if (isWritten(node, ctx)) printPath(node.object, keyNames(node.property, node.computed, ctx), node.property, ctx);
+      // FIX-041: a member the script writes on a value whose type does not vouch (A4S, gs, a global,
+      // a prototype, `new Object(A4S)`) may re-point `A4S.params` while a for-in loop reads it, or
+      // replace a name a type rests on; on a record, a field, a literal or a string (`out.table = …`)
+      // it replaces neither. One named like a scope member, or a define call, may make that name
+      // enumerable; a write by a name the analyzer cannot resolve, on a value whose type does not
+      // vouch (`this[k] = v`), may be any of them.
+      const names = keyNames(node.property, node.computed, ctx);
+      if (isWritten(node, ctx) || (parent?.type === "UnaryExpression" && parent.operator === "delete")) {
+        const untyped = typeBasis(node.object, ctx) === undefined;
+        if (untyped) for (const name of names) writtenMembers.add(name);
+        if (names.some((name) => SCOPE_MEMBERS.has(name))) enumerable = true;
+        if (names.includes("__proto__")) definer = true;
+        if (node.computed && !resolvedKey(node.property, ctx) && untyped) opaqueWrite = true;
+        const object = unwrap(node.object);
+        if (object.type === "Identifier" && object.name === "arguments") argumentsWritten = true;
+      } else if (names.includes("arguments")) argumentsEscape = true;
+      if (names.some((name) => MEMBER_DEFINERS.has(name))) definer = true;
+      if (names.some((name) => MEMBER_COPIERS.has(name)) && !(parent?.type === "CallExpression" && parent.callee === node)) copiesInto = true;
+      if (node.computed && !storedOnly(node, ctx)) computedRead(node.property, node.object, ctx);
     }
     if (!options.walkPath) return;
     if (parent?.type === "MemberExpression" && parent.object === node) return;
@@ -852,6 +1198,35 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
   const finish = (ctx: FinishContext): void => {
     if (!options.raw) {
+      // FIX-041: a read waits here when its receiver is typed or a for-in loop vouches for its key.
+      // A typed value vouches only while the script cannot have forged its type: it defines no
+      // member or prototype and reads no descriptor, copies nothing into a value the analyzer
+      // cannot type, writes on such a value no member by a name it cannot resolve (which may be
+      // the global object, gs or A4S) and none named like what the type rests on (a constructor's
+      // `prototype` too) or like a global the script assigns, has no binding named `arguments`
+      // (which may hold an arguments object whatever its definitions say), and has no `with`, Proxy
+      // or Reflect; a record (which may come from `A4S.table`) also while the script does not both
+      // reach `A4S.table` and use its own top-level `arguments`, which can re-point the wrapper's
+      // `A4S` parameter. A for-in key reads only the loop's object while nothing changes it: a
+      // `with` may stand for the loop's object or its key, a Proxy (or Reflect, which can build
+      // one's traps) may enumerate any key, and a define call may make a scope member enumerable.
+      // `A4S.params`, a plain object, stays the wrapper's while the script writes no member of that
+      // name and A4S reaches nothing but its own members (not through the script's own top-level
+      // `arguments` either). Any other object may hold a scope member unless no `arguments` object
+      // reaches it, no scope member becomes enumerable, and, for a parameter, no write of
+      // `arguments[i]` re-points it.
+      const assigned = ctx.scopes.bindings.some((b) => (b.kind === "implicit" && writtenMembers.has(b.name)) || b.name === "arguments");
+      const forged = definer || copiesInto || opaqueWrite || sawWith || sawReflection || assigned;
+      const voided = (name: string): boolean => writtenMembers.has(name) || (name === "table" && wrapperArguments && a4sTable);
+      const loopHolds = ({ links, param }: NonNullable<PendingRead["forIn"]>): boolean =>
+        !sawWith &&
+        !sawReflection &&
+        !definer &&
+        (links.length > 0 ? !a4sEscapes && !links.some((link) => writtenMembers.has(link)) : !argumentsEscape && !enumerable && !(param && argumentsWritten));
+      for (const read of pendingReads) {
+        const typed = read.typedBy !== undefined && !forged && !read.typedBy.some(voided);
+        if (!typed && !(read.forIn && loopHolds(read.forIn))) reportInternal(ctx, read.finding(read.typedBy !== undefined));
+      }
       // Every use of the internals, declared, assigned or only read (B-227).
       const internals = [
         ...ctx.scopes.bindings.filter((b) => WRAPPER_INTERNALS.includes(b.name)).flatMap((b) => b.references),
@@ -1021,6 +1396,27 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
               ? parent.right
               : undefined;
         for (const p of node.properties) if (p.type === "Property") scopeMember(p.key, p.computed, source, false, ctx);
+        // `var { [n]: v } = f` reads f[n] (FIX-041); `var { arguments: a } = f` reads f.arguments,
+        // and a define or copy function taken out of Object may change what a type rests on.
+        for (const p of node.properties) {
+          if (p.type !== "Property") continue;
+          if (p.computed) computedRead(p.key, source, ctx);
+          const names = keyNames(p.key, p.computed, ctx);
+          if (names.includes("arguments")) argumentsEscape = true;
+          if (names.some((name) => MEMBER_DEFINERS.has(name))) definer = true;
+          if (names.some((name) => MEMBER_COPIERS.has(name))) copiesInto = true;
+        }
+      },
+      ObjectExpression(node) {
+        // `{ __proto__: x }` sets the literal's prototype (FIX-041): its type no longer vouches.
+        for (const p of node.properties) {
+          if (p.type !== "Property" || p.computed) continue;
+          const key = p.key.type === "Identifier" ? p.key.name : p.key.type === "Literal" ? p.key.value : undefined;
+          if (key === "__proto__") definer = true;
+        }
+      },
+      WithStatement() {
+        sawWith = true;
       },
       Program(node) {
         lastStatement = node.body[node.body.length - 1];

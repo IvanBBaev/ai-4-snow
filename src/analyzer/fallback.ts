@@ -50,7 +50,15 @@ import {
 } from "../never/index.js";
 import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "./policy/prerun.js";
 import { hugeTableTextFinding } from "./rules/perf.js";
-import { printPathFinding, printPathMember, SCOPE_MEMBERS, scopeMemberFinding, WRAPPER_INTERNALS, wrapperInternalFinding } from "./rules/correctness.js";
+import {
+  computedMemberFinding,
+  printPathFinding,
+  printPathMember,
+  SCOPE_MEMBERS,
+  scopeMemberFinding,
+  WRAPPER_INTERNALS,
+  wrapperInternalFinding,
+} from "./rules/correctness.js";
 import {
   NEVER_DML_METHODS,
   neverGlobalOps,
@@ -151,6 +159,10 @@ export interface MaskedSource {
 // Masking
 
 const REGEX_KEYWORDS = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+/** Words after which `[` opens an array literal or a pattern, not a member (FIX-041). */
+const ARRAY_AFTER: ReadonlySet<string> = new Set([...REGEX_KEYWORDS, "var", "let", "const"]);
+/** A computed key that is a number literal (`[0]`, `[-1]`, `[1e3]`): no member's name (FIX-041). */
+const NUMBER_KEY = /^[-+]?\.?\d[\w.]*$/;
 const isLineBreak = (c: string | undefined): boolean => c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
 const isSpace = (c: string | undefined): boolean => c !== undefined && /\s/.test(c);
 const isWordChar = (c: string): boolean => /[\w$\\]/.test(c) || (c.charCodeAt(0) >= 0x80 && !/\s/.test(c));
@@ -683,9 +695,12 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
   // The wrapper's internals, named anywhere outside comments and literals, and the Rhino members
   // that reach them (`.__parent__`, `.__proto__`, a read of `.caller`) (B-227): a certain block.
   const internals: PolicyFinding[] = [];
+  const internalLines = new Set<number>();
   const internal = (offset: number, finding: (position: { line: number; column: number }, snippet: string) => PolicyFinding): void => {
     const { line, column } = source.positionAt(offset);
-    if (!internals.some((f) => f.line === line)) internals.push(finding({ line, column }, source.snippet(line, column)));
+    if (internalLines.has(line)) return;
+    internalLines.add(line);
+    internals.push(finding({ line, column }, source.snippet(line, column)));
   };
   const assigned = (end: number): boolean => m[skip(end)] === "=" && m[skip(end) + 1] !== "=";
 
@@ -841,6 +856,59 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
   // A call whose method the scan cannot name (`gr[m]()`, `gr['delete' + 'Multiple']()`): any write, every op.
   for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
     if (!literalKeys.has(close) && callAfter(close + 1)) writes.push({ offset: close, what: "a computed call", ops: NEVER_OPS });
+  }
+  if (!options.raw) computedNames();
+
+  /**
+   * A member read by a computed name other than one string literal (FIX-041): `x[k]`, `x?.[k]`, and
+   * a computed key `{ [k]: v }`, which may destructure. A name the scan spells (literals joined by
+   * `+`, a variable it spells) blocks as a scope member does by name; any other name blocks
+   * whatever the receiver, since the scan cannot tell a function, `arguments` or `this` from an
+   * array or a record. A number literal is no name, and a member only assigned is not read.
+   */
+  function computedNames(): void {
+    const closeOf = new Map<number, number>();
+    const open: number[] = [];
+    for (let k = 0; k < m.length; k++) {
+      if (m[k] === "[") open.push(k);
+      else if (m[k] === "]" && open.length > 0) closeOf.set(open.pop()!, k);
+    }
+    for (const [at, close] of closeOf) {
+      const key = skip(at + 1);
+      const literal = stringAt.get(key);
+      if (key >= close || (literal && skip(literal.end) === close) || NUMBER_KEY.test(m.slice(key, close).trim())) continue;
+      const before = back(at - 1);
+      const member = memberBracket(before);
+      if (!member && !((m[before] === "{" || m[before] === ",") && m[skip(close + 1)] === ":")) continue;
+      const read = !member || !assigned(close + 1);
+      const spelled = spellExpression(key, 0);
+      const names =
+        skip(spelled.end) === close && spelled.spellings.every((sp) => sp.every((part) => part !== null))
+          ? spelled.spellings.map((sp) => sp.join(""))
+          : undefined;
+      if (names === undefined) {
+        if (read) internal(key, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
+        continue;
+      }
+      const name = names.find((n) => SCOPE_MEMBERS.has(n) && (n !== "caller" || read));
+      if (name !== undefined) internal(key, (where, snippet) => scopeMemberFinding(name, where, snippet));
+    }
+  }
+
+  /**
+   * Whether the `[` after offset `before` opens a member access: after a name, `)`, `]`, `}` (a
+   * function, object or class literal; a block's end is taken as one too, fail closed), a literal
+   * or `?.`, not after a keyword.
+   */
+  function memberBracket(before: number): boolean {
+    const c = m[before];
+    if (c === undefined) return false;
+    if (c === ")" || c === "]" || c === "}" || c === "'" || c === '"' || c === "`") return true;
+    if (c === ".") return m[before - 1] === "?";
+    if (!isWordChar(c)) return false;
+    let start = before;
+    while (start > 0 && isWordChar(m[start - 1]!)) start--;
+    return !ARRAY_AFTER.has(m.slice(start, before + 1));
   }
 
   // A sys_properties write in a script whose strings name a listed property (B-287's check, B-019).

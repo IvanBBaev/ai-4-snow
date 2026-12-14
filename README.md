@@ -362,13 +362,27 @@ GlideAggregate. The wrapper of a protected instance has neither write helper: it
 A script that names the wrapper's internals, `__a4s` or `__ai4snowResult` (outside comments,
 strings and property names), or reaches them through Rhino's `.__parent__`, `.__proto__` or a
 read of `.caller` (on a function, `arguments` or a parameter; `row.caller` on an object literal
-is data), or changes what the wrapper prints its markers with (`JSON`, `JSON.stringify`,
-`gs.print`, a `toJSON` on a built-in's prototype, `Function.prototype.call` or `apply`; a
-polyfill of another method is fine), is blocked on every profile with `META-WRAPPER-INTERNAL`,
-which neither `--force`, a comment nor any flag lowers: through them a script could write past
-the analyzer or print the wrapper's own result, error, capped and meta markers. The wrapper
-itself captures its print path before the script's first line and writes its error, capped and
-meta markers by hand, so a change reaches at most the script's own result.
+is data), or reads a member of a value that may be a function, `arguments` or `this` (one the
+analyzer cannot type, such as a parameter, `JSON.parse(text)` or `A4S.params`) by a computed
+name it cannot resolve (`f[name]` with a name built by `join`, FIX-041; a number such as
+`list[i]`, `obj[key]` inside `for (key in obj)`, and a computed name on an array or object
+literal or a record such as `gr[field]` are data; a script that does not parse blocks on any
+computed name its text scan cannot spell), or changes what the wrapper prints its markers with
+(`JSON`, `JSON.stringify`, `gs.print`, a `toJSON` on a built-in's prototype,
+`Function.prototype.call` or `apply`; a polyfill of another method is fine), is blocked on every
+profile with `META-WRAPPER-INTERNAL`, which neither `--force`, a comment nor any flag lowers:
+through them a script could write past the analyzer or print the wrapper's own result, error,
+capped and meta markers. Only a record, a record's field, an array or object literal and a
+string count as data, for `.caller` too (not a GlideQuery, a user or another class's instance:
+`new Object(x)` returns `x`), and only while the script cannot forge the type: a replaced
+`A4S.table` or record class, a re-assigned constructor `prototype`, the script's own top-level
+`arguments` (which can re-point the wrapper's `A4S`), a variable named `arguments`, a prototype
+the script sets, a member it defines or a property descriptor it reads (`Object.defineProperty`),
+a member it writes by a name the analyzer cannot resolve on a value whose type does not vouch
+(`this[k] = v`, the copy `this[k] = opts[k]` too), `with`, `Proxy` and `Reflect` all void it. A
+read through a reflective call or a bare name inside `with` is a known gap (SECURITY.md, Analyzer
+limits). The wrapper itself captures its print path before the script's first line and writes its
+error, capped and meta markers by hand, so a change reaches at most the script's own result.
 
 The script comes from a file, or from stdin when the file is omitted or is `-` (piped, at most
 5 MB; with no file and a terminal on stdin, `run` exits 64 instead of waiting for input). UTF-8,

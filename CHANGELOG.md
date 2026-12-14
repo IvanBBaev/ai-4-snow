@@ -604,6 +604,37 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `SN_INSTANCE` (or `--host`) as the problem and show at most the parsed host name, only when it
   is a plain dotted DNS name (a value that is itself one shows); `instances` shows such a host
   empty, with the `problem`, as protected and not ready (FIX-014).
+- `META-WRAPPER-INTERNAL` also refuses a member read by a computed name the analyzer cannot
+  resolve, from a value that may be a function, `arguments` or `this`: one it cannot type (a
+  function, `arguments`, `this`, a parameter, a global, a call's result), or one whose type the
+  script may have forged. The name may be Rhino's `__parent__`, `__proto__` or `caller`, through
+  which a script could reach the run's wrapper and print forged markers, and a name built by
+  `join`, grown by `+=` or decoded by `String.fromCharCode` passed (`(function () {})[name]`,
+  `arguments[name]`, `A4S.table[name]`); so did one a `with` block can change, and a computed key
+  that destructures. Only a record, a record's field, an array or object literal and a string
+  vouch for a value, here and for B-227's read of `.caller` alike, which passed on a forged value
+  before (a GlideQuery, a user, a session and another class's instance never do: `new Object(x)`
+  returns `x`), and only while the script cannot forge the type: a record's lapses in a script
+  that writes a member named like what it rests on (`A4S.table`, its class, a constructor's
+  `prototype`) on a value whose type does not vouch, or that reaches `A4S.table` and uses its own
+  top-level `arguments`, which can re-point the wrapper's `A4S` parameter; every type lapses in a
+  script that defines members, sets a prototype or reads a property descriptor
+  (`Object.defineProperty`, `setPrototypeOf`, a `__proto__` key, `getOwnPropertyDescriptor`),
+  copies members into a value whose type does not vouch, writes one by a name it cannot resolve
+  on such a value, has a variable named `arguments`, or uses `with`, `Proxy` or `Reflect`; a
+  member written on a record or a literal of the script's own (`out.table = …`) forges nothing.
+  It is a certain block on every profile: neither `--force`, a comment nor any flag lowers it,
+  and its fix says to use a literal name; the message says when the type is one the script may
+  have forged. A number (a loop counter, `list[i - 1]`), the `for … in` key of the same object
+  (`for (var k in row) row[k]`, `A4S.params` too, while nothing can re-point the object or make
+  a scope member an enumerable key), a name that folds to a string, a write (`this[k] = v`, and
+  the copy `this[k] = opts[k]` inside `for (k in opts)`) and a computed name on an array or
+  object literal, a string, a record or a field stay data, so `list[i]` and `gr[field]` pass as
+  before; a read such as `row[key]` on a parameter, `JSON.parse(text)[key]` or `A4S.params[name]`
+  outside a loop over it now blocks, and `this[k]`, which `--allow EXEC-DYNAMIC-MEMBER` sent, no
+  longer runs. In a script that does not parse, the text scan, which cannot type a value, refuses
+  any computed name it cannot spell (right after a `}` too), and now reads a scope member's name
+  joined from literals (`['__par' + 'ent__']`) or held in a variable it spells (FIX-041).
 - `run --kb` no longer reads a build that an older masking version masked while it is kept for
   readers in flight. Until the first command that asks an hour after the replacement deletes it
   (FIX-032), `run --kb <id>` of it was accepted, and the analyzer, the run's domain and its

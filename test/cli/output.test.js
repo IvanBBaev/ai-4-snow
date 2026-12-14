@@ -177,7 +177,7 @@ test("a capped result's keys are clipped to 64 characters and the shape stays wi
   assert.doesNotMatch(capped.stdout, /a{70}/);
 
   const nested = await runCapped(
-    "var o = {}, i, j;\nfor (i = 0; i < 30; i++) { o['k' + i] = {}; for (j = 0; j < 30; j++) { o['k' + i]['f' + j + new Array(100).join('y')] = 1; } }\nreturn o;\n",
+    "var o = {}, i, j, inner;\nfor (i = 0; i < 30; i++) { inner = o['k' + i] = {}; for (j = 0; j < 30; j++) { inner['f' + j + new Array(100).join('y')] = 1; } }\nreturn o;\n",
   );
   assert.equal(nested.json.resultCapped.shape, "unknown");
   assert.doesNotMatch(nested.stdout, /y{70}/);

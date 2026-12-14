@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { createSource, parseSource, syntaxFinding, fallbackFindings, FALLBACK_RULES } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { CORRECTNESS_RULES } from "../../build/analyzer/rules/correctness.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
@@ -27,6 +28,8 @@ const RULES = new Map(
     ...NEVER_RULE_DEFS,
     ...QUERY_SCRIPT_RULES,
     ...FALLBACK_RULES,
+    // The text scan also refuses a computed member name it cannot spell (FIX-041).
+    ...CORRECTNESS_RULES.filter((r) => r.id === "META-WRAPPER-INTERNAL"),
     { id: "ES-SYNTAX", tier: "R", suppressible: false },
   ].map((r) => [r.id, r]),
 );
@@ -1473,6 +1476,287 @@ for (const [name, script, over, why] of GAPS) {
 test("known gaps: at least 10 are documented (SEC-R-04)", () => {
   assert.ok(GAPS.length >= 10);
 });
+
+// ---------------------------------------------------------------------------------------
+// META-WRAPPER-INTERNAL (B-227, FIX-041): a member read by a computed name the analyzer cannot
+// resolve, from a value that may be a function, `arguments` or `this`, may be Rhino's
+// __parent__, __proto__ or caller, which reach the run's wrapper. Judged by the whole analyzer:
+// a certain block, whatever the flags, on every profile.
+
+const COMPUTED_NAME = "['__par', 'ent__'].join('')";
+const CALLER = "['cal', 'ler'].join('')";
+const WRAPPER_INTERNAL = [
+  ["name built by join", `var n = ${COMPUTED_NAME};\nreturn (function () {})[n];`],
+  ["name grown by +=", "var n = '__par';\nn += 'ent__';\nreturn (function () {})[n];"],
+  ["name decoded by String.fromCharCode", "var n = String.fromCharCode(95, 95, 112, 97, 114, 101, 110, 116, 95, 95);\nreturn (function () {})[n];"],
+  ["arguments", "function f() {\n  return arguments[['cal', 'ler'].join('')];\n}\nreturn f();"],
+  ["arguments.callee", `function f() {\n  return arguments.callee[${COMPUTED_NAME}];\n}\nreturn f();`],
+  ["this in a method", "var o = {\n  m: function (n) {\n    return this[n];\n  },\n};\nreturn o.m(['cal', 'ler'].join(''));"],
+  ["an alias of a function", `function f() {}\nvar g = f;\nreturn g[${COMPUTED_NAME}];`],
+  ["the wrapper's helper", `return A4S.table[${COMPUTED_NAME}];`],
+  ["a member of A4S by a name", "return A4S[['ta', 'ble'].join('')];"],
+  ["a function handed to a helper", `function read(fn, n) {\n  return fn[n];\n}\nreturn read(function () {}, ${COMPUTED_NAME});`],
+  ["a function held in an object", `var o = { f: function () {} };\nreturn o.f[${COMPUTED_NAME}];`],
+  ["a function a call returns", `return (function () {\n  return function () {};\n})()[${COMPUTED_NAME}];`],
+  ["a counter given a name", "function f() {\n  var i = 0;\n  i = ['cal', 'ler'].join('');\n  return arguments[i];\n}\nreturn f();"],
+  ["a global counter", "function f() {\n  for (i = 0; i < 1; i++) {}\n  return arguments[i];\n}\nreturn f();"],
+  ["a template with a part the analyzer cannot read", "var n = ['__par'].join('');\nreturn (function () {})[`${n}ent__`];", { es: "es2021", scope: "global" }],
+  ["a computed key that destructures", `const { [${COMPUTED_NAME}]: scope } = A4S.count;\nreturn scope;`, { es: "es2021", scope: "global" }],
+  ["a parameter's computed key", `function f({ [${COMPUTED_NAME}]: scope }) {\n  return scope;\n}\nreturn f(A4S.count);`, { es: "es2021", scope: "global" }],
+  [
+    "a logical assignment, which reads first",
+    "function f() {\n  return (arguments[['cal', 'ler'].join('')] ||= 0);\n}\nreturn f();",
+    { es: "es2021", scope: "global" },
+  ],
+  ["a name a with block may change", "var n = 'length';\nwith ({ n: '__parent__' }) {\n  return (function () {})[n];\n}"],
+  ["a for-in key of another object", "function f() {\n  for (var k in A4S.params) return arguments[k];\n}\nreturn f();"],
+  ["a for-in over arguments", "function f() {\n  for (var k in arguments) return arguments[k];\n}\nreturn f();"],
+  [
+    "a for-in over arguments whose caller a define call made enumerable",
+    "function f() {\n  Object.defineProperty(arguments, 'caller', { enumerable: true });\n  for (var k in arguments) return arguments[k];\n}\nreturn f();",
+  ],
+  [
+    "an arguments object handed to a for-in loop",
+    "function each(o) {\n  for (var k in o) return o[k];\n}\nfunction f() {\n  Object.prototype[['cal', 'ler'].join('')] = 1;\n  return each(arguments);\n}\nreturn f();",
+  ],
+  [
+    "this as an arguments object in a for-in loop",
+    "function each() {\n  for (var k in this) return this[k];\n}\nfunction f(g) {\n  Object.prototype[['cal', 'ler'].join('')] = 1;\n  return arguments[0]();\n}\nreturn f(each);",
+  ],
+  [
+    "an arguments object read off a function",
+    "function each(o) {\n  for (var k in o) return o[k];\n}\nfunction f() {\n  return each(f.arguments);\n}\nreturn f();",
+  ],
+  ["a scope member written by name", "function each(o) {\n  for (var k in o) return o[k];\n}\nObject.prototype.caller = 1;\nreturn each(each);"],
+  [
+    "a scope member made enumerable by a define call",
+    "function each(o) {\n  for (var k in o) return o[k];\n}\nObject.defineProperty(Function.prototype, ['cal', 'ler'].join(''), { value: 1, enumerable: true });\nreturn each(each);",
+  ],
+  [
+    "a for-in object re-pointed in the loop",
+    "function f() {\n  var o = { caller: 1 };\n  for (var k in o) {\n    o = arguments;\n    return o[k];\n  }\n}\nreturn f();",
+  ],
+  [
+    "a for-in key under a with block",
+    "function f() {\n  var o = arguments;\n  with ({ o: { caller: 1 } }) {\n    for (var k in o) {}\n  }\n  return o[k];\n}\nreturn f();",
+  ],
+  ["A4S.params re-pointed in the loop", "for (var k in A4S.params) {\n  A4S.params = A4S.table;\n  return A4S.params[k];\n}"],
+  [
+    "A4S.params re-pointed through an alias",
+    "var api = A4S;\nfor (var k in A4S.params) {\n  Object.defineProperty(api, 'params', { value: api.table });\n  return A4S.params[k];\n}",
+  ],
+  ["A4S.params re-pointed through the script's own arguments", "for (var k in A4S.params) {\n  arguments[0].params = A4S.table;\n  return A4S.params[k];\n}"],
+  [
+    "a for-in key in a script with Reflect",
+    "function f(o) {\n  for (var k in o) return o[k];\n}\nreturn f(Reflect.construct(Object, []));",
+    { es: "es2021", scope: "global" },
+  ],
+  ["Rhino-only script, name built by join (text scan)", `for each (var x in [1]) {}\nvar n = ${COMPUTED_NAME};\nreturn (function () {})[n];`],
+  ["Rhino-only script, joined literals (text scan)", "for each (var x in [1]) {}\nreturn (function () {})['__par' + 'ent__'];"],
+  ["Rhino-only script, a computed key that destructures (text scan)", `for each (var x in [1]) {}\nvar { [${COMPUTED_NAME}]: scope } = A4S.count;`],
+  // Review round 1: a type the script can forge vouches for nothing, B-227's `caller` alike.
+  ["a class that returns what it is given", `function f() {\n  return new Object(arguments)[${CALLER}];\n}\nreturn f();`],
+  ["a Proxy", `function f() {\n  return new Proxy(arguments, {})[${CALLER}];\n}\nreturn f();`, { es: "es2021", scope: "global" }],
+  [
+    "a global class the script defines through the global object",
+    `this.KgfixSame = function (x) {\n  return x;\n};\nfunction f() {\n  return new KgfixSame(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  ["an alias of Object", `var O = Object;\nfunction f() {\n  return new O(arguments)[${CALLER}];\n}\nreturn f();`],
+  [
+    "a platform class replaced through the global object",
+    `global.GlideRecord = function (x) {\n  return x;\n};\nfunction f() {\n  return new GlideRecord(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  ["a wrapper helper replaced", `A4S.table = function (x) {\n  return x;\n};\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`],
+  [
+    "a gs method replaced",
+    `function f() {\n  var a = arguments;\n  gs.getUser = function () {\n    return a;\n  };\n  return gs.getUser()[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a platform class replaced by a copy into the global object",
+    `Object.assign(global, {\n  GlideDateTime: function (x) {\n    return x;\n  },\n});\nfunction f() {\n  return new GlideDateTime(arguments)[${CALLER}];\n}\nreturn f();`,
+    { es: "es2021", scope: "global" },
+  ],
+  [
+    "a GlideQuery method replaced",
+    `GlideQuery.prototype.where = function () {\n  return arguments;\n};\nreturn new GlideQuery('x_kg_table').where()[${CALLER}];`,
+  ],
+  [
+    "a record member that falls through to Object.prototype",
+    `function f() {\n  Object.prototype.kgfix_missing = arguments;\n  return new GlideRecord('x_kg_table').kgfix_missing[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a wrapper helper replaced, read by a name the analyzer cannot resolve",
+    "A4S.table = function (x) {\n  return x;\n};\nfunction f() {\n  return A4S.table(arguments)[A4S.params.kgfixName];\n}\nreturn f();",
+  ],
+  ["a literal whose prototype a __proto__ key set", `function f() {\n  return { __proto__: arguments }[${CALLER}];\n}\nreturn f();`],
+  [
+    "a literal whose prototype a __proto__ key set, read by a name the analyzer cannot resolve",
+    "function f() {\n  return { __proto__: arguments }[A4S.params.kgfixName];\n}\nreturn f();",
+  ],
+  [
+    "a string whose prototype setPrototypeOf set",
+    `function f() {\n  Object.setPrototypeOf(String.prototype, arguments);\n  return 'x'[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a global the script assigns, re-pointed through the global object",
+    `kgfixHolder = {};\nfunction f() {\n  global.kgfixHolder = arguments;\n  return kgfixHolder[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a platform class whose prototype the script re-assigns",
+    `function f() {\n  ArrayUtil.prototype = arguments;\n  return new ArrayUtil()[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a record class whose prototype the script re-assigns",
+    `function f() {\n  GlideRecord.prototype = arguments;\n  return new GlideRecord('x_kg_table')[A4S.params.kgfixName];\n}\nreturn f();`,
+  ],
+  [
+    "a script include made by a replaced Class.create",
+    `Class.create = function () {\n  return function (x) {\n    return x;\n  };\n};\nfunction f() {\n  return new ArrayUtil(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "caller on a script include made by a re-pointed Class",
+    "Class = {\n  create: function () {\n    return function (x) {\n      return x;\n    };\n  },\n};\nfunction f() {\n  return new ArrayUtil(arguments).caller;\n}\nreturn f();",
+  ],
+  ["caller on a class that returns what it is given", "function f() {\n  return new Object(arguments).caller;\n}\nreturn f();"],
+  [
+    "caller on a platform class replaced by a define function on the global object",
+    "Object.defineProperty(global, 'GlideDateTime', {\n  value: function (x) {\n    return x;\n  },\n});\nfunction f() {\n  return new GlideDateTime(arguments).caller;\n}\nreturn f();",
+  ],
+  [
+    "caller on a gs method replaced",
+    "function f() {\n  var a = arguments;\n  gs.getSession = function () {\n    return a;\n  };\n  return gs.getSession().caller;\n}\nreturn f();",
+  ],
+  ["caller on a literal whose prototype a __proto__ key set", "function f() {\n  var o = { __proto__: arguments };\n  return o.caller;\n}\nreturn f();"],
+  ["caller inside a with block", "function f() {\n  var row = {};\n  with ({ row: arguments }) {\n    return row.caller;\n  }\n}\nreturn f();"],
+  // Review round 1: a declared `arguments`, A4S reached other than as its own members, `arguments[i]` written.
+  [
+    "a declared arguments handed to a for-in loop",
+    `function each(o) {\n  for (var k in o) return o[k];\n}\nfunction f() {\n  var arguments;\n  Object.prototype[${CALLER}] = 1;\n  return each(arguments);\n}\nreturn f();`,
+  ],
+  [
+    "a for-in over a declared arguments",
+    `function f() {\n  var arguments;\n  Object.prototype[${CALLER}] = 1;\n  for (var k in arguments) return arguments[k];\n}\nreturn f();`,
+  ],
+  [
+    "A4S.params re-pointed by a getter defined through a member call",
+    "for (var k in A4S.params) {\n  A4S.__defineGetter__('params', function () {\n    return A4S.table;\n  });\n  return A4S.params[k];\n}",
+  ],
+  [
+    "A4S.params re-pointed through A4S read back",
+    "for (var k in A4S.params) {\n  A4S.valueOf()[['par', 'ams'].join('')] = A4S.table;\n  return A4S.params[k];\n}",
+  ],
+  [
+    "a parameter re-pointed by a write of arguments[i]",
+    "function g(o, other) {\n  for (var k in o) {\n    arguments[0] = other;\n    return o[k];\n  }\n}\nreturn g({ caller: 1 }, A4S.table);",
+  ],
+  [
+    "Rhino-only script, a computed read after a function literal (text scan)",
+    `for each (var x in [1]) {}\nvar n = ${COMPUTED_NAME};\nvar s = function () {}[n];`,
+  ],
+  // Review round 2: the wrapper's own arguments, an arguments binding, descriptor reads, a copy, a write on a value
+  // whose type does not vouch, GlideQuery.
+  [
+    "a record from A4S.table once the top-level arguments re-points A4S",
+    `arguments[0] = {\n  table: function (x) {\n    return x;\n  },\n};\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "caller on a record from A4S.table once an alias of the top-level arguments re-points A4S",
+    "var a = arguments;\na[0] = {\n  table: function (x) {\n    return x;\n  },\n};\nfunction f() {\n  return A4S.table(arguments).caller;\n}\nreturn f();",
+  ],
+  [
+    "a record from A4S.table once a top-level arrow function re-points A4S",
+    `const repoint = () => {\n  arguments[0] = { table: (x) => x };\n};\nrepoint();\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+    { es: "es2021", scope: "global" },
+  ],
+  [
+    "a declared arguments the value analysis types as a record",
+    "function f() {\n  var arguments;\n  if (A4S.params.kgfixFlag) arguments = new GlideRecord('x_kg_table');\n  return arguments[A4S.params.kgfixName];\n}\nreturn f();",
+  ],
+  [
+    "caller on an arguments assigned without a declaration",
+    "function f() {\n  if (A4S.params.kgfixFlag) arguments = new GlideRecord('x_kg_table');\n  return arguments.caller;\n}\nreturn f();",
+  ],
+  [
+    "a define function read through a property descriptor",
+    `var define = Object.getOwnPropertyDescriptor(Object, A4S.params.kgfixName).value;\ndefine(A4S, 'table', {\n  value: function (x) {\n    return x;\n  },\n});\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "property descriptors read in bulk",
+    "var all = Object.getOwnPropertyDescriptors(Object);\nfunction f() {\n  return A4S.table(arguments).caller;\n}\nreturn [all, f()];",
+    { es: "es2021", scope: "global" },
+  ],
+  [
+    "an accessor read through __lookupGetter__",
+    `var lookup = Object.prototype.__lookupGetter__;\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn [lookup, f()];`,
+  ],
+  [
+    "a copy into A4S through Object.extend",
+    `Object.extend(A4S, {\n  table: function (x) {\n    return x;\n  },\n});\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a wrapper helper replaced by a write on a value typed only as an instance of Object",
+    `var w = new Object(A4S);\nw.table = function (x) {\n  return x;\n};\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a wrapper helper replaced by a computed write on a value typed only as an instance of Object",
+    `var w = new Object(A4S);\nw[A4S.params.kgfixName] = function (x) {\n  return x;\n};\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a wrapper helper replaced by a copy into a value typed only as an instance of Object",
+    `Object.assign(new Object(A4S), {\n  table: function (x) {\n    return x;\n  },\n});\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+    { es: "es2021", scope: "global" },
+  ],
+  [
+    "a wrapper helper replaced by a write on a value typed only as a user",
+    `gs.getUser = function () {\n  return A4S;\n};\ngs.getUser().table = function (x) {\n  return x;\n};\nfunction f() {\n  return A4S.table(arguments)[${CALLER}];\n}\nreturn f();`,
+  ],
+  [
+    "a GlideQuery chain whose internal member the script replaced",
+    "GlideQuery.prototype.kgfixInternal = function () {\n  return arguments;\n};\nreturn new GlideQuery('x_kg_table').where('kgfix_field', 1)[A4S.params.kgfixName];",
+  ],
+];
+
+for (const [name, script, target] of WRAPPER_INTERNAL) {
+  test(`bypass blocked: META-WRAPPER-INTERNAL, a computed name: ${name}`, () => {
+    const every = { force: true, write: true, reason: "approved", allow: ["EXEC-DYNAMIC-MEMBER", "EXEC-DYNAMIC"] };
+    for (const [over, context] of [
+      [{}, { protected: false }],
+      [every, { protected: false }],
+      [{ force: true }, { protected: true }],
+    ]) {
+      const verdict = judgeScript(script, { flags: flags(over), context, all: true, ...(target ? { target } : {}) });
+      const finding = verdict.findings.find((f) => f.rule === "META-WRAPPER-INTERNAL");
+      assert.ok(finding, `not reported; got ${verdict.findings.map((f) => f.rule).join(", ") || "nothing"}`);
+      assert.deepEqual([finding.action, finding.resolve], ["block", "fix"], JSON.stringify(over));
+      // A protected profile refuses the script's other writes (tier W or X) as well: nothing is sent either way.
+      assert.ok(verdict.decision === "block" || (context.protected && verdict.decision === "protected"), `${JSON.stringify(over)}: ${verdict.decision}`);
+    }
+  });
+}
+
+// Inert pins (OD-64): fictional names only. A member read that is no computed member reaches
+// past the rule: a reflective read and a name resolved inside `with`. SECURITY.md lists them; a
+// pin that starts to be reported moves up.
+const WRAPPER_INTERNAL_GAPS = [
+  [
+    "a member read through a reflective call",
+    "function kgfixRead() {\n  return Object.getOwnPropertyDescriptor(arguments, kgfixName);\n}\nreturn kgfixRead();",
+    "a reflective read takes its name as an argument, which the rule does not read",
+  ],
+  [
+    "a member read as a name inside with",
+    "function kgfixRead() {\n  with (arguments) {\n    return kgfixMember;\n  }\n}\nreturn kgfixRead();",
+    "a name inside with may be a member of its object; with on arguments is no EXEC-DYNAMIC-MEMBER either",
+  ],
+];
+
+for (const [name, script, why] of WRAPPER_INTERNAL_GAPS) {
+  test(`known gap of META-WRAPPER-INTERNAL (not detected): ${name}`, () => {
+    const verdict = judgeScript(script, { flags: flags(), context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.rule === "META-WRAPPER-INTERNAL"), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}
 
 // ---------------------------------------------------------------------------------------
 // CORR-UPDATE-UNLOADED (B-037): update() or deleteRecord() on a record nothing loaded, in the forms

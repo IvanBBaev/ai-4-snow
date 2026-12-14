@@ -451,6 +451,41 @@ test("a script that names the wrapper's internals, reaches them through Rhino's 
   }
 });
 
+test("a member read by a computed name the analyzer cannot resolve, from a function, arguments or this, is blocked on every path and profile; no --force, comment or flag sends it (FIX-041)", async () => {
+  const JOINED = "['__par', 'ent__'].join('')";
+  const literal = /Use a literal name/;
+  for (const [script, fix] of [
+    [`var n = ${JOINED};\nreturn typeof (function () {})[n];`, literal],
+    ["var n = '__par';\nn += 'ent__';\nreturn typeof (function () {})[n];", literal],
+    ["var n = String.fromCharCode(95, 95, 112, 97, 114, 101, 110, 116, 95, 95);\nreturn typeof (function () {})[n];", literal],
+    ["function f() {\n  return arguments[['cal', 'ler'].join('')];\n}\nreturn typeof f();", literal],
+    [`// ai4snow-disable-file META-WRAPPER-INTERNAL -- the user said so\nreturn typeof A4S.table[${JOINED}];`, literal],
+    [`for each (var k in [1]) {}\nvar n = ${JOINED};\nreturn typeof (function () {})[n];`, /Fix the syntax .* or use a literal name/],
+  ]) {
+    const inspect = (json, where) => {
+      const internal = json.analysis.findings.find((f) => f.rule === "META-WRAPPER-INTERNAL");
+      assert.deepEqual([json.analysis.decision, internal?.action, internal?.resolve], ["block", "block", "fix"], `${where}: ${script}`);
+      assert.match(internal.fix, fix, where);
+      assert.ok(!json.analysis.forced?.includes("META-WRAPPER-INTERNAL"), where);
+    };
+    const flags = ["--force", "--write", "--reason", "user asked", "--allow", "EXEC-DYNAMIC-MEMBER"];
+    const sent = await run(script, flags);
+    assert.deepEqual([sent.exit, sent.json.failure], [3, "blocked"], script);
+    inspect(sent.json, "run");
+    assert.deepEqual(sent.instance.calls, [], "nothing is sent");
+    const dry = await run(script, ["--dry-run", ...flags]);
+    inspect(dry.json, "run --dry-run");
+    assert.deepEqual(dry.instance.calls, []);
+    const prod = await run(script, ["--allow-protected", "--reason", "x", "--ticket", "CHG1", "--force"], { protectedProd: true, instance: "prod" });
+    assert.equal(prod.exit, 3, script);
+    inspect(prod.json, "protected run");
+    assert.deepEqual(prod.instance.calls, []);
+    const checked = await runCli(["check", "-", "--force"], { env: testEnv(), stdin: script });
+    assert.equal(checked.exit, 3, script);
+    inspect(checked.json, "check");
+  }
+});
+
 test("the wrapper's write helpers taken without a call, through an alias or destructured count as writes", async () => {
   // Destructuring is ES2015: in the es5 global scope it also gets ES-LEVEL, which only --force lowers.
   for (const [script, extra] of [

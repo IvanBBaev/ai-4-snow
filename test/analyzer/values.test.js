@@ -32,6 +32,10 @@ test("GR: a shadowed class name is not the platform class", () => {
   assert.deepEqual(valueOfLast("function GlideRecord() {} new GlideRecord('incident')"), ["?"]);
 });
 
+test("a variable named arguments holds what its definitions write (META-WRAPPER-INTERNAL voids the script's types instead)", () => {
+  assert.deepEqual(valueOfLast("var arguments = new GlideRecord('incident'); arguments"), ["GR{GlideRecord,incident}"]);
+});
+
 test("union types: a binding written several times holds every value", () => {
   assert.deepEqual(valueOfLast("var gr = new GlideRecord('incident'); if (x) gr = new GlideAggregate('task'); gr"), [
     "GR{GlideRecord,incident}",

@@ -180,7 +180,7 @@ const FRAMELESS = {
   "pos-borrowed-receiver.js": ["pass", "protected"],
   "pos-dynamic-code.js": ["block EXEC-DYNAMIC", "protected EXEC-DYNAMIC"],
   "pos-field-assignment.js": ["pass", "protected"],
-  "pos-foreign-function-kept.js": ["block EXEC-DYNAMIC-MEMBER", "protected EXEC-DYNAMIC-MEMBER"],
+  "pos-foreign-function-kept.js": ["block EXEC-DYNAMIC-MEMBER META-WRAPPER-INTERNAL", "protected EXEC-DYNAMIC-MEMBER META-WRAPPER-INTERNAL"],
   "pos-foreign-function-member.js": ["block EXEC-DYNAMIC-MEMBER", "protected EXEC-DYNAMIC-MEMBER"],
   "pos-glide-evaluator.js": ["block EXEC-DYNAMIC", "protected EXEC-DYNAMIC"],
   "pos-glidefilter-javascript.js": ["pass", "protected"],

@@ -186,12 +186,20 @@ These hold today, on `main`:
   A script could still print them through the wrapper's own object (`__a4s.emit`, `__a4s.meta`):
   a script that names `__a4s` or `__ai4snowResult`, or reaches the wrapper's scope through
   Rhino's `.__parent__`, `.__proto__` or a read of `.caller`, is blocked on every profile, and
-  neither `--force`, a comment nor any flag sends it (`META-WRAPPER-INTERNAL`, B-227). Nor can
-  a script change what the markers are printed with: the prelude captures `JSON.stringify`,
-  `gs.print`, the built-in methods and the meta marker's platform calls before the script's
-  first line, reads the build and instance identity then, and writes its error, capped and meta
-  markers by hand, so `Object.prototype.toJSON` or a replaced `JSON.stringify` or `gs.print`
-  reaches only the script's own result; the analyzer blocks such changes as well (B-227).
+  neither `--force`, a comment nor any flag sends it (`META-WRAPPER-INTERNAL`, B-227). So is a
+  member read by a computed name the analyzer cannot resolve from a value that may be a
+  function, `arguments` or `this` (one it cannot type, such as a parameter, or one whose type the
+  script may have forged), since the name may be one of those (FIX-041); a number is data, and
+  so are the `for … in` key of the same object and a computed name on an array or object literal
+  or a record while the script can neither re-point the loop's object nor forge the type (B-227's
+  read of `.caller` on a typed value alike), and a script that does not parse blocks on any
+  computed name its text scan cannot spell. A read through a reflective call or a bare name
+  inside `with` is a known gap ([Analyzer limits](#analyzer-limits)). Nor can a script change
+  what the markers are printed with: the prelude captures `JSON.stringify`, `gs.print`, the
+  built-in methods and the meta marker's platform calls before the script's first line, reads
+  the build and instance identity then, and writes its error, capped and meta markers by hand, so
+  `Object.prototype.toJSON` or a replaced `JSON.stringify` or `gs.print` reaches only the script's
+  own result; the analyzer blocks such changes as well (B-227).
 - **Instance data is marked as untrusted** (B-214). Outputs that carry instance text list those
   fields in `untrusted`; text that looks like instructions to an agent adds a warning (it never
   blocks); bidi, zero-width and tag characters are escaped in JSON and made visible in the `kb`
@@ -659,8 +667,10 @@ uses its own name keeps the block (`Base.prototype.initialize.call(this)` theref
 `initialize`). The names are tracked script-wide, not per object, and deliberately conservatively:
 a member `m` used as a value anywhere keeps every function named `m` blocked. A script that can
 reach a member by a name the analyzer cannot follow gets no relaxation at all: a computed access
-whose key is not a literal string or number (so a read `this[k]` blocks, a write
-`this[k] = v` and the copy `this[k] = opts[k]` do not), `Reflect`, `Proxy`, `Object.values` /
+whose key is not a literal string or number (so a read `this[k]` blocks, with
+`META-WRAPPER-INTERNAL` too, which nothing unlocks, FIX-041; a write
+`this[k] = v` and the copy `this[k] = opts[k]` inside `for (k in opts)` do not, while outside
+such a loop `META-WRAPPER-INTERNAL` refuses the copy's read `opts[k]`), `Reflect`, `Proxy`, `Object.values` /
 `entries` / `defineProperty` / `assign` / `setPrototypeOf` and the like, `Object.extendsObject` unless its target is a platform class (`global.Name` or a name the script does not declare), `arguments.callee`,
 `.constructor`, `__proto__`, an object rest or spread, and `with`. A plain
 `global.X` is judged as `X` (`global.eval` is `EXEC-DYNAMIC`); only a computed `global[…]` blocks.
@@ -720,6 +730,7 @@ names its facts.
 | A `javascript:` value in a query built at run time: an object's property assembled or read back (`o.q += …`, `o.q + ',…'`), a parameter destructured from another value, a record's field set and read back (`r.setValue('f', '…')`, then `r.getValue('f')`), a rest parameter, the arguments of a call the analyzer does not see (a function called as a method, through a stored `arguments.callee`, or otherwise let escape) or written through `arguments` passed to another function, a method that changes the text (`replace`, `slice`, `fromCharCode`), a `--file` parameter, or a keyword whose known parts supply fewer than 6 of its characters (`'x=java' + v`) | the analyzer judges the strings the script spells and the known parts around what it cannot follow; what a value built at run time holds is left to B-953 (OD-47) |
 | The platform's query parser as the analyzer models it: `javascript:` matched as Java's case-insensitive comparison matches it, with white space and control characters inside it; a single `^` ends a term and its script (`^^` is an escaped caret); `@` ends a script only in the value of `BETWEEN`, `ON` and the other `@` operators; `,` parts only an `IN` value | none of it is observed on an instance yet (B-137 confirms each); a parser that differs, for example one that runs a script past a `^`, would run text the analyzer judged as the next term |
 | A change of the wrapper's print path whose target or name the analyzer cannot resolve (`Object.defineProperty(x, name, …)`, a prototype reached through `Object.getPrototypeOf`) | `META-WRAPPER-INTERNAL` checks the targets and names it can resolve; the prelude captures what its markers use before the script's first line, so such a change reaches only the script's own result. B-219 confirms the capture (`Function.prototype.bind`) on a PDI |
+| A scope member of a value the analyzer cannot type, read without a member expression: through a reflective call that takes the member's name as an argument, or as a bare name inside `with` | `META-WRAPPER-INTERNAL` judges member reads, by a name or a computed one, and destructuring; a reflective call takes the name as an argument, and a `with` block resolves a bare name against its object, which is no `EXEC-DYNAMIC-MEMBER` either. FIX-041's Outcome drafts the fix (FIX-NEW-wrapper-internal-indirect-reads); until then a script could reach the calling function this way |
 | A replaced method of a platform object the meta marker gets only after the script (the session's `getCurrentDomainID`, a message list's `get`)                                   | the prelude binds `gs`'s calls and the records it reads before the script, not objects that do not exist yet; such a script could change the meta marker's session domain or platform messages. B-219 checks whether a script can replace them                        |
 | A hidden character the script writes as an escape or builds at run time (`'\u202E'`, `String.fromCharCode(0x202E)`), for example into a widget's template | `META-HIDDEN-CHAR` refuses the raw characters in the script's text; what a script writes into a record is for B-282's payload analysis |
 | A `--file` with hidden characters that the script writes into a record | the run only warns about the file (one warning per parameter) until B-282's payload analysis |

@@ -847,9 +847,12 @@ test("read idioms and ordinary writes beside a listed name are judged by their o
       [],
       name,
     );
-    // An untyped receiver stays with EXEC-DYNAMIC-MEMBER, which the user may allow.
+    // An untyped receiver stays with EXEC-DYNAMIC-MEMBER, which the user may allow. A read of `this`
+    // by a name computed at run time is META-WRAPPER-INTERNAL's too (FIX-041), which nothing lowers.
     const allowed = judge(script, { write: true, reason: "approved", allow: ["EXEC-DYNAMIC-MEMBER"] });
-    assert.ok(["pass", "warn"].includes(allowed.decision), `${name}: ${allowed.findings.filter((f) => f.action === "block").map((f) => f.rule)}`);
+    const blocks = allowed.findings.filter((f) => f.action === "block").map((f) => f.rule);
+    if (name === "this[m]() beside a read of sys_audit") assert.deepEqual(blocks, ["META-WRAPPER-INTERNAL"], name);
+    else assert.ok(["pass", "warn"].includes(allowed.decision), `${name}: ${blocks}`);
   }
   for (const [name, [script, flags]] of Object.entries(ORDINARY_WRITES)) {
     const verdict = judge(script, flags);

@@ -9,6 +9,11 @@
 // Rows of scope `everywhere` apply to every run, rows of scope `frame` only inside a story frame
 // (WRITE-UNRESOLVED-TABLE, B-036). Names are compared trimmed and in lower case; a pattern's trailing `*` matches by
 // prefix.
+//
+// A matcher names one kind of change (B-019; B-259 added the last three): record writes on
+// `tables`, writes of system `properties`, API `calls` (`class.method`), writes of user
+// `preferences` (through the preference methods or a `sys_user_preference` record), and
+// references to a class whose name holds one of `classWords` that no catalogue of the place names.
 
 import neverData from "./never-v1.json" with { type: "json" };
 
@@ -48,7 +53,38 @@ export interface NeverUnresolvedMatcher extends MatcherBase {
   readonly ops: readonly NeverOp[];
 }
 
-export type NeverMatcher = NeverTableMatcher | NeverPropertyMatcher | NeverUnresolvedMatcher;
+/**
+ * Calls of an API, as `class.method` patterns: the class is a dotted global name, or `*` for any
+ * receiver; a method ending in `*` matches by prefix, and the method `*` alone any method of the
+ * class. A call is taken by the first matcher, in file order, that matches it and whose `except`
+ * does not.
+ */
+export interface NeverCallMatcher extends MatcherBase {
+  readonly calls: readonly string[];
+  /** Calls this matcher leaves to the matchers after it, or to none (a read the class has). */
+  readonly except?: readonly string[];
+}
+
+/**
+ * Writes of a user preference whose name one of `preferences` matches: through the preference
+ * methods (`setPreference`, `savePreference`), or an insert, update or delete of a record of
+ * {@link NEVER_PREFERENCE_TABLE} with that name.
+ */
+export interface NeverPreferenceMatcher extends MatcherBase {
+  readonly preferences: readonly string[];
+  /** A preference write whose name the place cannot resolve matches too (fail closed). */
+  readonly nameAtRunTime?: boolean;
+}
+
+/**
+ * A reference to a class or other global whose dotted name holds one of `classWords`, in any
+ * case, and that no catalogue of the place names (`verified: false`: the names are not known).
+ */
+export interface NeverClassMatcher extends MatcherBase {
+  readonly classWords: readonly string[];
+}
+
+export type NeverMatcher = NeverTableMatcher | NeverPropertyMatcher | NeverUnresolvedMatcher | NeverCallMatcher | NeverPreferenceMatcher | NeverClassMatcher;
 
 export interface NeverRow {
   /** The row's id, named in docs/story/story-v1.md section 13. */
@@ -87,6 +123,9 @@ const RULE_ID = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$/;
 const MATCHER_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const PATTERN = /^[a-z0-9_][a-z0-9_.-]*\*?$/;
 const FIELD = /^[a-z][a-z0-9_]*$/;
+/** `class.method`: a dotted lower-case class or `*`, then a method, a method prefix ending in `*`, or `*`. */
+const CALL = /^(?:\*|[a-z_$][a-z0-9_$]*(?:\.[a-z_$][a-z0-9_$]*)*)\.(?:[a-z_$][a-z0-9_$]*\*?|\*)$/;
+const CLASS_WORD = /^[a-z0-9_]+$/;
 const LIST_KEYS: ReadonlySet<string> = new Set(["$comment", "version", "rows"]);
 const ROW_KEYS: ReadonlySet<string> = new Set(["id", "scope", "rule", "match", "source", "verified"]);
 const MATCHER_KEYS: ReadonlySet<string> = new Set([
@@ -97,11 +136,27 @@ const MATCHER_KEYS: ReadonlySet<string> = new Set([
   "fieldNamedAtRunTime",
   "properties",
   "unresolvedTable",
+  "calls",
+  "except",
+  "preferences",
+  "nameAtRunTime",
+  "classWords",
   "source",
   "verified",
 ]);
-/** A matcher is exactly one of these kinds. */
-const MATCHER_KINDS = ["tables", "properties", "unresolvedTable"] as const;
+/** The kinds of matcher; each has exactly one of these keys. */
+const KINDS = ["tables", "properties", "unresolvedTable", "calls", "preferences", "classWords"] as const;
+/** The keys only a matcher of one kind may have. */
+const KIND_KEYS: Readonly<Record<(typeof KINDS)[number], readonly string[]>> = {
+  tables: ["ops", "fields", "fieldNamedAtRunTime"],
+  properties: [],
+  unresolvedTable: [],
+  calls: ["except"],
+  preferences: ["nameAtRunTime"],
+  classWords: [],
+};
+/** Keys a matcher of another kind has too: an `unresolvedTable` matcher's `ops` (B-036). */
+const SHARED_KEYS: Readonly<Partial<Record<(typeof KINDS)[number], readonly string[]>>> = { unresolvedTable: ["ops"] };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -158,20 +213,37 @@ function matcherProblems(matcher: unknown, at: string, ids: Set<string>): string
   else ids.add(matcher.id);
   if (!isText(matcher.source)) problems.push(`${at}.source must be a non-empty string`);
   if (typeof matcher.verified !== "boolean") problems.push(`${at}.verified must be true or false`);
-  const kinds = MATCHER_KINDS.filter((kind) => kind in matcher);
+  const kinds = KINDS.filter((kind) => kind in matcher);
   if (kinds.length !== 1) {
-    problems.push(`${at} must have exactly one of ${MATCHER_KINDS.join(", ")}`);
+    problems.push(`${at} must have exactly one of ${KINDS.slice(0, -1).join(", ")} and ${KINDS[KINDS.length - 1]}`);
     return problems;
   }
-  if (kinds[0] === "properties") {
-    problems.push(...listProblems(matcher.properties, `${at}.properties`, patternProblem));
-    for (const key of ["ops", "fields", "fieldNamedAtRunTime"]) if (key in matcher) problems.push(`${at}.${key} belongs to a tables matcher`);
-    return problems;
+  const kind = kinds[0]!;
+  for (const other of KINDS) {
+    if (other === kind) continue;
+    for (const key of KIND_KEYS[other]) if (key in matcher && !SHARED_KEYS[kind]?.includes(key)) problems.push(`${at}.${key} belongs to a ${other} matcher`);
+  }
+  switch (kind) {
+    case "properties":
+      problems.push(...listProblems(matcher.properties, `${at}.properties`, patternProblem));
+      return problems;
+    case "preferences":
+      problems.push(...listProblems(matcher.preferences, `${at}.preferences`, patternProblem));
+      if ("nameAtRunTime" in matcher && typeof matcher.nameAtRunTime !== "boolean") problems.push(`${at}.nameAtRunTime must be true or false`);
+      return problems;
+    case "calls":
+      problems.push(...listProblems(matcher.calls, `${at}.calls`, callProblem));
+      if ("except" in matcher) problems.push(...listProblems(matcher.except, `${at}.except`, callProblem));
+      return problems;
+    case "classWords":
+      problems.push(...listProblems(matcher.classWords, `${at}.classWords`, (word) => (CLASS_WORD.test(word) ? undefined : "is not a lower-case word")));
+      return problems;
+    case "tables":
+      break;
   }
   problems.push(...listProblems(matcher.ops, `${at}.ops`, (op) => (NEVER_OPS.includes(op as NeverOp) ? undefined : `must be one of ${NEVER_OPS.join(", ")}`)));
   if (kinds[0] === "unresolvedTable") {
     if (matcher.unresolvedTable !== true) problems.push(`${at}.unresolvedTable must be true`);
-    for (const key of ["fields", "fieldNamedAtRunTime"]) if (key in matcher) problems.push(`${at}.${key} belongs to a tables matcher`);
     return problems;
   }
   problems.push(...listProblems(matcher.tables, `${at}.tables`, patternProblem));
@@ -207,6 +279,11 @@ function patternProblem(pattern: string): string | undefined {
   return PATTERN.test(pattern) ? undefined : "is not a name, or a prefix ending in *";
 }
 
+function callProblem(pattern: string): string | undefined {
+  if (pattern !== pattern.toLowerCase()) return "is not lower case";
+  return CALL.test(pattern) ? undefined : "is not class.method (the class * for any receiver; a method prefix ending in *, or *)";
+}
+
 function deepFreeze<T>(value: T): T {
   if (typeof value === "object" && value !== null) {
     for (const child of Object.values(value)) deepFreeze(child);
@@ -231,18 +308,29 @@ export const NEVER_LIST: NeverList = validateNeverList(neverData);
 export const isTableMatcher = (matcher: NeverMatcher): matcher is NeverTableMatcher => "tables" in matcher;
 export const isUnresolvedMatcher = (matcher: NeverMatcher): matcher is NeverUnresolvedMatcher => "unresolvedTable" in matcher;
 export const isPropertyMatcher = (matcher: NeverMatcher): matcher is NeverPropertyMatcher => "properties" in matcher;
+export const isCallMatcher = (matcher: NeverMatcher): matcher is NeverCallMatcher => "calls" in matcher;
+export const isPreferenceMatcher = (matcher: NeverMatcher): matcher is NeverPreferenceMatcher => "preferences" in matcher;
+export const isClassMatcher = (matcher: NeverMatcher): matcher is NeverClassMatcher => "classWords" in matcher;
 
 interface Matchers {
   rows: readonly NeverRow[];
   tables: ReadonlyArray<{ row: NeverRow; matcher: NeverTableMatcher }>;
   properties: ReadonlyArray<{ row: NeverRow; matcher: NeverPropertyMatcher }>;
+  calls: ReadonlyArray<{ row: NeverRow; matcher: NeverCallMatcher }>;
+  preferences: ReadonlyArray<{ row: NeverRow; matcher: NeverPreferenceMatcher }>;
+  classes: ReadonlyArray<{ row: NeverRow; matcher: NeverClassMatcher }>;
 }
 
 function matchersOf(rows: readonly NeverRow[]): Matchers {
+  const of = <M extends NeverMatcher>(is: (matcher: NeverMatcher) => matcher is M): Array<{ row: NeverRow; matcher: M }> =>
+    rows.flatMap((row) => row.match.filter(is).map((matcher) => ({ row, matcher })));
   return {
     rows,
-    tables: rows.flatMap((row) => row.match.filter(isTableMatcher).map((matcher) => ({ row, matcher }))),
-    properties: rows.flatMap((row) => row.match.filter(isPropertyMatcher).map((matcher) => ({ row, matcher }))),
+    tables: of(isTableMatcher),
+    properties: of(isPropertyMatcher),
+    calls: of(isCallMatcher),
+    preferences: of(isPreferenceMatcher),
+    classes: of(isClassMatcher),
   };
 }
 
@@ -331,10 +419,111 @@ export function isNeverFieldTable(table: string, place: NeverPlace = {}): boolea
   return at(place).tables.some(({ matcher }) => matcher.fields !== undefined && matcher.tables.some((p) => matchesNormalized(p, name)));
 }
 
-/** The matchers whose names a text spells as a whole word: tables and properties, separately. */
+// ---------------------------------------------------------------------------------------
+// Calls, preferences and class words (B-259)
+
+/** The table whose records are the user preferences a preference matcher names. */
+export const NEVER_PREFERENCE_TABLE = "sys_user_preference";
+
+/** A pattern's class (`glideupdateset`, `*`) and method (`set`, `setcurrentapplication*`, `*`). */
+function callParts(pattern: string): { cls: string; method: string } {
+  const dot = pattern.lastIndexOf(".");
+  return { cls: pattern.slice(0, dot), method: pattern.slice(dot + 1) };
+}
+
+/** True when `class.method` (normalized; the class "" for a receiver the place cannot name) matches a call pattern. */
+function matchesCall(pattern: string, cls: string, method: string): boolean {
+  const parts = callParts(pattern);
+  if (parts.cls !== "*" && parts.cls !== cls) return false;
+  return parts.method === "*" || matchesNormalized(parts.method, method);
+}
+
+/** The class as the call matchers compare it: trimmed, lower case, without `global.` and a trailing `.prototype`. */
+export function normalizeNeverClass(name: string): string {
+  const lower = normalizeNeverName(name);
+  const bare = lower.startsWith("global.") ? lower.slice("global.".length) : lower;
+  return bare.endsWith(".prototype") ? bare.slice(0, -".prototype".length) : bare;
+}
+
+/**
+ * The call matcher that takes a call of `method` on a receiver of class `className`: the first in
+ * file order with a pattern that matches and no `except` that does. A receiver the place cannot
+ * name (`className` undefined) meets the patterns of every receiver (`*.method`) only.
+ */
+export function neverCallHit(className: string | undefined, method: string, place: NeverPlace = {}): NeverHit<NeverCallMatcher> | undefined {
+  const cls = className === undefined ? "" : normalizeNeverClass(className);
+  const name = normalizeNeverName(method);
+  for (const { row, matcher } of at(place).calls) {
+    const pattern = matcher.calls.find((p) => matchesCall(p, cls, name));
+    if (pattern === undefined || matcher.except?.some((p) => matchesCall(p, cls, name))) continue;
+    return { row, matcher, pattern };
+  }
+  return undefined;
+}
+
+/**
+ * The call matchers a call of a method the place cannot name may meet on a receiver of class
+ * `className`: those with a pattern of that class (not `*`: every receiver's computed call would
+ * count), in file order.
+ */
+export function neverClassCallHits(className: string, place: NeverPlace = {}): NeverHit<NeverCallMatcher>[] {
+  const cls = normalizeNeverClass(className);
+  const out: NeverHit<NeverCallMatcher>[] = [];
+  for (const { row, matcher } of at(place).calls) {
+    const pattern = matcher.calls.find((p) => callParts(p).cls === cls);
+    if (pattern !== undefined) out.push({ row, matcher, pattern });
+  }
+  return out;
+}
+
+/** The classes the call matchers name (lower case, `*` left out): the place counts them as catalogued. */
+export function neverCallClasses(place: NeverPlace = {}): ReadonlySet<string> {
+  return new Set(
+    at(place)
+      .calls.flatMap(({ matcher }) => matcher.calls.map((p) => callParts(p).cls))
+      .filter((cls) => cls !== "*"),
+  );
+}
+
+/** The preference matcher that takes the name `name`: the first in file order that matches it. */
+export function neverPreferenceHit(name: string, place: NeverPlace = {}): NeverHit<NeverPreferenceMatcher> | undefined {
+  const normalized = normalizeNeverName(name);
+  for (const { row, matcher } of at(place).preferences) {
+    const pattern = matcher.preferences.find((p) => matchesNormalized(p, normalized));
+    if (pattern !== undefined) return { row, matcher, pattern };
+  }
+  return undefined;
+}
+
+/** The preference matchers that also take a write whose name the place cannot resolve (`nameAtRunTime`), in file order. */
+export function neverPreferenceRunTimeHits(place: NeverPlace = {}): NeverHit<NeverPreferenceMatcher>[] {
+  return at(place)
+    .preferences.filter(({ matcher }) => matcher.nameAtRunTime === true)
+    .map(({ row, matcher }) => ({ row, matcher, pattern: matcher.preferences[0]! }));
+}
+
+/**
+ * The class matcher whose word the global name `name` holds, in any case, and the word: the
+ * first in file order. The place checks that none of its catalogues names `name`.
+ */
+export function neverClassWordHit(name: string, place: NeverPlace = {}): NeverHit<NeverClassMatcher> | undefined {
+  const lower = name.toLowerCase();
+  for (const { row, matcher } of at(place).classes) {
+    const word = matcher.classWords.find((w) => lower.includes(w));
+    if (word !== undefined) return { row, matcher, pattern: word };
+  }
+  return undefined;
+}
+
+/**
+ * The matchers whose names a text spells as a whole word: tables, properties and preferences, and
+ * the call matchers whose class it names.
+ */
 export interface NeverNames {
   tables: NeverHit<NeverTableMatcher>[];
   properties: NeverHit<NeverPropertyMatcher>[];
+  preferences: NeverHit<NeverPreferenceMatcher>[];
+  calls: NeverHit<NeverCallMatcher>[];
 }
 
 const TABLE_WORD = /[a-z0-9_]+/g;
@@ -342,9 +531,10 @@ const PROPERTY_WORD = /[a-z0-9_.-]+/g;
 
 /**
  * The matchers a text names, in any case, as a whole word: a table name is a run of letters,
- * digits and `_`, a property name may hold `.` and `-` too; a prefix pattern matches every word
- * that starts with its prefix. A property word is taken by the first matcher that matches it.
- * For the checks that cannot see which table or property a write goes to (fail closed).
+ * digits and `_`, a property or preference name may hold `.` and `-` too; a prefix pattern
+ * matches every word that starts with its prefix. A property (or preference) word is taken by the
+ * first matcher that matches it; a call matcher counts when the text names its class.
+ * For the checks that cannot see which table, property or preference a write goes to (fail closed).
  */
 export function neverNamesIn(texts: Iterable<string>, place: NeverPlace = {}): NeverNames {
   const tableWords = new Set<string>();
@@ -366,7 +556,20 @@ export function neverNamesIn(texts: Iterable<string>, place: NeverPlace = {}): N
     const hit = neverPropertyHit(word, place);
     if (hit && !properties.has(hit.matcher)) properties.set(hit.matcher, hit);
   }
-  return { tables, properties: [...properties.values()] };
+  const preferences = new Map<NeverPreferenceMatcher, NeverHit<NeverPreferenceMatcher>>();
+  for (const word of propertyWords) {
+    const hit = neverPreferenceHit(word, place);
+    if (hit && !preferences.has(hit.matcher)) preferences.set(hit.matcher, hit);
+  }
+  const calls: NeverHit<NeverCallMatcher>[] = [];
+  for (const { row, matcher } of at(place).calls) {
+    const pattern = matcher.calls.find((p) => {
+      const cls = callParts(p).cls;
+      return cls !== "*" && (tableWords.has(cls) || propertyWords.has(cls));
+    });
+    if (pattern !== undefined) calls.push({ row, matcher, pattern });
+  }
+  return { tables, properties: [...properties.values()], preferences: [...preferences.values()], calls };
 }
 
 /**

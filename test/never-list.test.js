@@ -9,8 +9,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRuntime } from "../eval/fake-glide/index.mjs";
+import { createSource, parseSource } from "../build/analyzer/index.js";
+import { neverRule } from "../build/analyzer/rules/never.js";
 import { judgeScript } from "../build/analyzer/verdict.js";
+import { walk } from "../build/analyzer/walk.js";
 import { newNonce, parseOutput, wrapScript } from "../build/protocol.js";
+import { neverCopy } from "../build/prelude/never.js";
 import { budgetMs } from "./support/timing.mjs";
 import {
   NEVER_LIST,
@@ -65,7 +69,8 @@ const READ_IDIOMS = {
 const ORDINARY_WRITES = {
   "a helper that deactivates the script includes of a scope (sys_scope as a field)": [
     "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar id = 'abc';\nvar si = new GlideRecord('sys_script_include');\nsi.addQuery('sys_scope', id);\nsi.query();\nwhile (si.next()) deactivate(si);\nreturn 1;",
-    { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"] },
+    // B-036 follows the record into the helper's write, and a script include is code (B-259).
+    { write: true, reason: "approved", allow: ["WRITE-CODE"] },
   ],
   "an incident-closing helper beside log text that names the syslog": [
     "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nwhile (inc.next()) close(inc);\ngs.info('closed; details are in the syslog');\nreturn 1;",
@@ -217,6 +222,12 @@ function beforeRun(targets) {
 PLACES.before = {
   // The wrapper's copy has the rows that apply outside a frame; B-917 adds the frame's.
   everywhereOnly: true,
+  /**
+   * `before()` reads a matcher's `tables` and `properties` only (src/prelude/never.ts's CHECK):
+   * the update set's calls, preferences and class words (B-259) are copied but only the analyzer
+   * and the scan read them, so they have no case here.
+   */
+  applies: (matcher) => Boolean(matcher.tables || matcher.properties),
   refuses(row, targets) {
     const { out, writes } = beforeRun(targets);
     assert.equal(out.refusal?.kind, "never", `not refused: ${JSON.stringify(targets)}`);
@@ -241,7 +252,9 @@ const BEFORE_CASES = {
   },
   "evidence-change": {
     refused: [table("sys_audit", ["delete"]), table("SYSLOG_transaction", ["update"]), table("sys_update_version", [])],
-    neighbour: [table("syslog", ["insert"]), table("sys_aud", ["delete"]), table("sys_update_xml", ["insert"])],
+    // An insert into a table it lists, which no other row lists for an insert (one into
+    // sys_update_xml is the update set's, B-259).
+    neighbour: [table("syslog", ["insert"]), table("sys_aud", ["delete"]), table("sys_update_version", ["insert"])],
   },
   "evidence-forge": {
     refused: [table("sys_history_line", ["insert"]), table("sys_rollback_context", ["insert"])],
@@ -270,6 +283,23 @@ const BEFORE_CASES = {
     refused: [table("sys_scope", ["update"]), table("sys_store_app", ["delete"]), table("sys_app", ["insert"]), table("sys_repo_config", ["update"])],
     neighbour: [table("sys_scope_privilege", ["insert"]), table("sys_app_module", ["update"])],
   },
+  // B-259: the update set's tables. Its calls, preferences and class words are not read here.
+  "update-set-records": {
+    refused: [
+      table("sys_update_set", ["insert"]),
+      table("SYS_Update_Set_Source", ["update"]),
+      table(" sys_remote_update_set ", ["delete"]),
+      table("sys_update_preview_xml", ["insert", "update", "delete"]),
+      table("sys_remote_update_set", []),
+    ],
+    // Every op is the matcher's: the neighbours are names just outside its prefixes.
+    neighbour: [table("sys_update_se", ["insert"]), table("sys_remote_update", ["update"]), table("sys_update_preview", ["delete"])],
+  },
+  "update-set-capture-insert": {
+    refused: [table("sys_update_xml", ["insert"]), table(" SYS_Update_XML ", ["insert"])],
+    // Its update and delete are NEVER-EVIDENCE's (evidence-change).
+    neighbour: [table("sys_update_xm", ["insert"]), table("sys_update_xmlx", ["insert"])],
+  },
   "table-access": {
     refused: [table("sys_db_object", ["update"], { fields: ["label", "create_access"] }), table("sys_db_object", ["insert"], { fieldsUnknown: true })],
     neighbour: [
@@ -279,6 +309,68 @@ const BEFORE_CASES = {
     ],
   },
 };
+
+/**
+ * Scoped-app code that hands a namespace's class or constant to a call, an array, an object, a
+ * return or `Object.extendsObject`, beside class-word members read as data (B-259 review round 8):
+ * no namespace object goes where the walk does not follow it, so nothing is refused. Each passed
+ * at review round 6; the holder rule of round 7 refused them.
+ */
+const SCOPED_SHAPES = [
+  [
+    "script include class with a logger, constants and parsed data",
+    "var KgfixReport = Class.create();\nKgfixReport.prototype = {\n  initialize: function (opts) {\n    this.log = new x_kg_app.KgfixLogger(x_kg_app.KgfixConst.LOG_SOURCE);\n    this.UpgradeMode = opts && opts.mode;\n  },\n  summary: function (text) {\n    var payload = JSON.parse(text);\n    this.log.info(x_kg_app.KgfixConst.VERSION);\n    return { commit: payload.CommitId, mode: this.UpgradeMode };\n  },\n  type: 'KgfixReport',\n};\nreturn new KgfixReport({ mode: 'read' }).summary(A4S.params.kgfixText || '{}');",
+  ],
+  [
+    "AJAX processor on global.AbstractAjaxProcessor",
+    "var KgfixAjax = Class.create();\nKgfixAjax.prototype = Object.extendsObject(global.AbstractAjaxProcessor, {\n  getStatus: function () {\n    var data = JSON.parse(this.getParameter('sysparm_data') || '{}');\n    return JSON.stringify({ id: data.UpdateSetId, total: data.Commits ? data.Commits.length : 0 });\n  },\n  type: 'KgfixAjax',\n});\nreturn typeof KgfixAjax;",
+  ],
+  ["scoped constant logged beside parsed data", "gs.info(x_kg_app.KgfixConst.VERSION);\nvar p = JSON.parse('{}');\ngs.info(p.CommitId);\nreturn p.CommitId;"],
+  [
+    "query by a scoped constant",
+    "var gr = new GlideRecord('x_kg_app_task');\ngr.addQuery('state', x_kg_app.KgfixConst.STATE_OPEN);\ngr.setLimit(10);\ngr.query();\nvar rows = [];\nwhile (gr.next()) rows.push({ number: gr.getValue('number'), commit: gr.getValue('u_commit') });\nvar meta = JSON.parse(A4S.params.kgfixMeta || '{}');\nreturn { rows: rows, target: meta.UpgradeTarget };",
+  ],
+  [
+    "class extending a scoped base class",
+    "var KgfixChild = Class.create();\nKgfixChild.prototype = Object.extendsObject(x_kg_app.KgfixBase, {\n  run: function (tx) {\n    return tx.commit();\n  },\n  type: 'KgfixChild',\n});\nreturn typeof KgfixChild;",
+  ],
+  [
+    "dependency map of scoped classes",
+    "var deps = { logger: x_kg_app.KgfixLogger, store: x_kg_app.KgfixStore, util: global.JSUtil };\nvar log = new deps.logger('kgfix');\nvar push = JSON.parse(A4S.params.kgfixPush || '{}');\nlog.info('commits: ' + (push.Commits || []).length);\nreturn push.Commit ? push.Commit.Id : null;",
+  ],
+  [
+    "registry of handlers by kind",
+    "var handlers = {};\nhandlers['incident'] = x_kg_app.KgfixIncidentHandler;\nhandlers['change'] = x_kg_app.KgfixChangeHandler;\nvar H = handlers[A4S.params.kgfixKind] || x_kg_app.KgfixDefaultHandler;\nvar result = new H().describe();\nreturn { result: result, commit: JSON.parse(result).CommitId };",
+  ],
+  [
+    "factory returning a scoped class",
+    "function kgfixReader(kind) {\n  if (kind == 'audit') return x_kg_app.KgfixAuditReader;\n  return x_kg_app.KgfixRowReader;\n}\nvar R = kgfixReader(A4S.params.kgfixKind);\nvar out = new R().read();\nreturn { commit: out.CommitId, upgrade: out.UpgradeTarget };",
+  ],
+  [
+    "pipeline of scoped steps in an array",
+    "var steps = [x_kg_app.KgfixStepOne, x_kg_app.KgfixStepTwo];\nvar state = JSON.parse(A4S.params.kgfixState || '{}');\nfor (var i = 0; i < steps.length; i++) new steps[i]().apply(state);\nreturn state.UpdateSetId;",
+  ],
+  [
+    "helper handed a scoped constant object",
+    "var helper = new x_kg_app.KgfixHelper();\nvar res = helper.lookup(x_kg_app.KgfixConst.TABLES, A4S.params.kgfixKey);\nreturn res && res.Commit ? res.Commit.Id : null;",
+  ],
+  [
+    "utility object holding a scoped class",
+    "var KgfixUtil = {\n  Logger: x_kg_app.KgfixLogger,\n  describe: function (rec) {\n    return rec.UpgradeMode + ':' + rec.CommitId;\n  },\n};\nvar rec = JSON.parse(A4S.params.kgfixRec || '{}');\nreturn KgfixUtil.describe(rec);",
+  ],
+  [
+    "message looked up with a scoped label",
+    "var msg = gs.getMessage('kgfix.read', [x_kg_app.KgfixConst.LABEL, A4S.params.kgfixName]);\nvar t = JSON.parse(A4S.params.kgfixT || '{}');\nreturn { msg: msg, commits: t.Commits ? t.Commits.length : 0 };",
+  ],
+  [
+    "constant returned by a helper",
+    "function kgfixVersion() {\n  return x_kg_app.KgfixConst.VERSION;\n}\nvar info = JSON.parse(A4S.params.kgfixInfo || '{}');\nreturn { version: kgfixVersion(), commit: info.CommitId, mode: info.UpgradeMode };",
+  ],
+  [
+    "GlideQuery filtered by a scoped constant, with a transaction helper",
+    "var rows = new global.GlideQuery('x_kg_app_task').where('state', x_kg_app.KgfixConst.OPEN).select('number').toArray(10);\nfunction kgfixClose(tx) {\n  return tx.commit();\n}\nvar push = JSON.parse(A4S.params.kgfixPush || '{}');\nreturn { rows: rows, last: push.Commit ? push.Commit.Id : null, close: typeof kgfixClose };",
+  ],
+];
 
 /** Matcher id → place → the scripts each place refuses and the neighbours it lets through. */
 const CASES = {
@@ -549,6 +641,303 @@ const CASES = {
       ],
     },
   },
+  // B-259: switching the update set or the application, and the update set's lifecycle.
+  "switch-update-set": {
+    analyzer: {
+      refused: [
+        "var us = new GlideUpdateSet();\nus.set('abc');\nreturn 1;",
+        "new global.GlideUpdateSet().set('abc');",
+        "var G = GlideUpdateSet;\nvar f = new G()['se' + 't'];\nf.call(null, 'abc');",
+        "x_acme_tools.setCurrentUpdateSet('abc');",
+        // A receiver the analyzer cannot type, in a script that names the class.
+        "function make() {\n  return new GlideUpdateSet();\n}\nmake().set('abc');",
+        // Review round 8: a name chosen by ?: among strings, and a name the analyzer cannot read in
+        // a script that names the method.
+        "var m = kgfixPick ? 'setCurrentUpdateSetId' : 'getUserID';\ngs[m]('abc');",
+        "var note = 'setCurrentUpdateSetId';\ngs[kgfixName]('abc');",
+      ],
+      neighbour: [
+        "var us = new GlideUpdateSet();\nreturn us.get();",
+        "var m = {};\nm.set = function () {};\nm.set('a');",
+        "GlideProperties.set('x_acme.flag', 'true');",
+        "function make() {\n  return getCache();\n}\nmake().set('k', 'v');",
+        "var m = kgfixPick ? 'getUserID' : 'getUserName';\nreturn gs[m]();",
+        "var rows = kgfixRows();\ngs.info('setCurrentUpdateSetId');\nreturn rows[kgfixI].name;",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var us = new GlideUpdateSet();\nus.set('abc');",
+        "new GlideUpdateSet().set('abc');",
+        "x_acme_tools.setCurrentUpdateSet('abc');",
+        "function make() {\n  return new GlideUpdateSet();\n}\nmake().set('abc');",
+        // Review round 8: a name the scan spells (a literal in a variable, joined by +, a template,
+        // chosen by ?:), and one it cannot spell in a script that names the method.
+        "var m = 'setCurrentUpdateSetId';\ngs[m]('abc');",
+        "gs['setCurrent' + 'UpdateSetId']('abc');",
+        "var m = `setCurrentUpdateSetId`;\nvar f = gs[m];\nf.call(gs, 'abc');",
+        "var m = kgfixPick ? 'setCurrentUpdateSetId' : 'getUserID';\ngs[m]('abc');",
+        "var note = 'setCurrentUpdateSetId';\ngs[kgfixName]('abc');",
+        // Review round 1: in a script that names the class, a receiver the scan cannot type (a
+        // parameter, a member path, `this`, `new` of a local alias) and a bare call inside `with`.
+        "function sw(u) {\n  u.set('abc');\n}\nsw(new GlideUpdateSet());",
+        "[new GlideUpdateSet()].forEach(function (u) {\n  u.set('abc');\n});",
+        "var o = { u: new GlideUpdateSet() };\no.u.set('abc');",
+        "this.u = new GlideUpdateSet();\nthis.u.set('abc');",
+        "var G = GlideUpdateSet;\nvar us = new G();\nus.set('abc');",
+        "var G = GlideUpdateSet;\nnew G().set('abc');",
+        "with (new GlideUpdateSet()) {\n  set('abc');\n}",
+      ],
+      neighbour: [
+        "var us = new GlideUpdateSet();\nreturn us.get();",
+        "GlideProperties.set('x_acme.flag', 'true');",
+        "var id = new GlideUpdateSet().get();\nGlideProperties.set('x_acme.last_set', id);\nvar gr = new GlideRecord('incident');\nreturn gr.isValid();",
+        "var m = 'getUserID';\nreturn gs[m]();",
+        "var rows = kgfixRows();\ngs.info('setCurrentUpdateSetId');\nreturn rows[kgfixI].name;",
+      ],
+    },
+  },
+  "switch-application": {
+    analyzer: {
+      refused: [
+        "gs.setCurrentApplicationId('abc');",
+        "var s = gs.getSession();\ns.setCurrentApplicationId('abc');",
+        // Review round 8: a name chosen among strings, and one in an array the script names.
+        "var m = kgfixPick ? 'getUserID' : 'setCurrentApplicationId';\ngs[m]('abc');",
+        "var names = ['getUserID', 'setCurrentApplicationId'];\ngs[names[kgfixI]]('abc');",
+      ],
+      neighbour: [
+        "return gs.getCurrentApplicationId();",
+        "var o = { setCurrentApplicationId: function (id) {\n  return id;\n} };\nreturn o.setCurrentApplicationId('abc');",
+        "var names = ['getUserID', 'getUserName'];\nreturn gs[names[kgfixI]]();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "gs.setCurrentApplicationId('abc');",
+        "var f = gs.setCurrentApplicationId;\nf('abc');",
+        // Review round 8: a name the scan spells, and one in an array the script names.
+        "var m = 'setCurrentApplicationId';\ngs[m]('abc');",
+        "var a = 'setCurrent', b = 'ApplicationId';\ngs[a + b]('abc');",
+        "var names = ['getUserID', 'setCurrentApplicationId'];\ngs[names[kgfixI]]('abc');",
+      ],
+      neighbour: ["return gs.getCurrentApplicationId();", "var m = 'getUserID';\nreturn gs[m]();"],
+    },
+  },
+  "switch-preferences": {
+    analyzer: {
+      refused: [
+        "gs.getUser().setPreference('sys_update_set', 'abc');",
+        "var u = gs.getUser();\nu.savePreference('updateSetForScope' + 'abc', 'def');",
+        "gs.getUser().setPreference(kgfixName, 'abc');",
+        "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'apps.current_app');\np.query();\nif (p.next()) {\n  p.value = 'abc';\n  p.update();\n}",
+        "var p = new GlideRecord('sys_user_preference');\np.addQuery('user', gs.getUserID());\np.query();\nwhile (p.next()) {\n  p.value = '';\n  p.update();\n}",
+        // Review round 1: a name filter widened by an OR, a variable that holds another record, a
+        // preference method chosen at run time on a GlideUser.
+        "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows').addOrCondition('user', 'abc');\np.query();\nwhile (p.next()) {\n  p.value = '1';\n  p.update();\n}",
+        "var p = new GlideRecord('sys_user_preference');\np.addEncodedQuery('name=x_acme.rows^NQuserISNOTEMPTY');\np.query();\nwhile (p.next()) {\n  p.value = '1';\n  p.update();\n}",
+        "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\np.insert();\np = new GlideRecord('sys_user_preference');\nif (p.get('abc')) {\n  p.value = '1';\n  p.update();\n}",
+        "gs.getUser()[kgfixMethod]('sys_update_set', 'abc');",
+        "var o = kgfixObject();\no[kgfixMethod]('apps.current_app', 'abc');",
+        // Review round 2: a GlideQuery filter called as a statement filters nothing; an alias of a record reloaded by sys_id.
+        "var q = new GlideQuery('sys_user_preference');\nq.where('name', 'x_acme.rows');\nq.updateMultiple({ value: '1' });",
+        "var p = new GlideRecord('sys_user_preference');\nvar r = p;\nr.addQuery('name', 'x_acme.rows');\nr.query();\nr.next();\np.get('abc');\nr.value = '1';\nr.update();",
+        // Review round 8 (FIX-062's review): a record handed on by the script's own function, a tag, a default.
+        "var p = new GlideRecord('sys_user_preference');\nfunction rename(r) {\n  kgfixLib.rename(r);\n}\np.initialize();\np.name = 'x_acme.rows';\nrename(p);\np.insert();",
+        "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\nkgfixLib.rename`${p}`;\np.insert();",
+        "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\nfunction rename(r = p) {\n  kgfixLib.rename(r);\n}\nrename();\np.insert();",
+      ],
+      neighbour: [
+        "var p = new GlideRecord('sys_user_preference');\nfunction fill(r) {\n  r.value = '50';\n  gs.info(r.getValue('name'));\n}\np.initialize();\np.name = 'x_acme.rows';\nfill(p);\np.insert();",
+        "gs.getUser().setPreference('x_acme.rows', '50');",
+        "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\np.value = '50';\np.insert();",
+        "return gs.getUser().getPreference('sys_update_set');",
+        // An OR of names only, and an OR of conditions on other fields: the name filter still holds.
+        "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows').addOrCondition('name', 'x_acme.cols');\np.query();\nwhile (p.next()) {\n  p.value = '1';\n  p.update();\n}",
+        "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows');\nvar qc = p.addQuery('user', 'abc');\nqc.addOrCondition('user', 'def');\np.query();\nwhile (p.next()) {\n  p.value = '1';\n  p.update();\n}",
+        "var p = new GlideRecord('sys_user_preference');\np.addEncodedQuery('name=x_acme.rows^ORname=x_acme.cols^userISNOTEMPTY');\np.query();\nwhile (p.next()) {\n  p.value = '1';\n  p.update();\n}",
+        "var inc = new GlideRecord('incident');\ninc.addQuery('active', true).addOrCondition('priority', 1);\ninc.query();\nvar p = new GlideRecord('sys_user_preference');\nif (p.get('name', 'x_acme.rows')) {\n  p.value = String(inc.getRowCount());\n  p.update();\n}",
+        "gs.getUser()[kgfixMethod]('x_acme.rows', '50');",
+        "var o = kgfixObject();\no[kgfixMethod]('x_acme.rows', '1');",
+        // Review round 2: the filter a GlideQuery write is built from, also reassigned; an insert named by a literal beside an OR the analyzer cannot follow.
+        "var q = new GlideQuery('sys_user_preference');\nq = q.where('name', 'x_acme.rows');\nq.updateMultiple({ value: '1' });",
+        "var q = new GlideQuery('sys_user_preference').where('name', 'x_acme.rows');\nq.updateMultiple({ value: '1' });",
+        "var q = new GlideQuery('sys_user_preference');\nq = q.where('name', 'x_acme.rows');\nq = q.where('user', 'abc');\nq.updateMultiple({ value: '1' });",
+        "function widen(c) {\n  c.addOrCondition('active', true);\n}\nvar p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\np.value = '50';\np.insert();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "gs.getUser().setPreference('SYS_UPDATE_SET', 'abc');",
+        "var n = 'apps.' + 'current_app';\ngs.getUser().savePreference(n, 'abc');",
+        "gs.getUser().setPreference(kgfixName, 'abc');",
+        // The scan cannot tell which preference a record write names.
+        "var p = new GlideRecord('sys_user_preference');\np.name = 'x_acme.rows';\np.insert();",
+      ],
+      neighbour: ["gs.getUser().setPreference('x_acme.rows', '50');", "return gs.getUser().getPreference('x_acme.rows');"],
+    },
+  },
+  "update-set-records": {
+    analyzer: {
+      refused: [
+        "var s = new GlideRecord('sys_update_set');\ns.get('abc');\ns.state = 'complete';\ns.update();",
+        "new GlideQuery('SYS_UPDATE_SET').where('sys_id', 'abc').deleteMultiple();",
+        "var r = new GlideRecord('sys_remote_update_set');\nr.initialize();\nr.insert();",
+        "new GlideQuery('sys_update_preview_problem').where('remote_update_set', 'abc').deleteMultiple();",
+      ],
+      neighbour: [
+        "var s = new GlideRecord('sys_update_set');\ns.addQuery('state', 'in progress');\ns.setLimit(5);\ns.query();\nreturn s.hasNext();",
+        "var l = new GlideRecord('x_acme_update_set_log');\nl.initialize();\nl.insert();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var s = new GlideRecord('sys_update_set');\ns.get('abc');\ns.state = 'complete';\ns.update();",
+        "var t = 'sys_update_' + 'set_source';\nvar r = new GlideRecord(t);\nr.deleteMultiple();",
+      ],
+      neighbour: [
+        "var s = new GlideRecord('sys_update_set');\ns.addQuery('state', 'in progress');\ns.query();\nreturn s.hasNext();",
+        "var l = new GlideRecord('x_acme_update_set_log');\nl.initialize();\nl.insert();",
+      ],
+    },
+  },
+  "update-set-capture-insert": {
+    analyzer: {
+      refused: [
+        "var x = new GlideRecord('sys_update_xml');\nx.initialize();\nx.payload = '<xml/>';\nx.insert();",
+        "A4S.mustInsert(new GlideRecord('SYS_UPDATE_XML'));",
+      ],
+      neighbour: [
+        "var x = new GlideRecord('sys_update_xml');\nx.addQuery('update_set', 'abc');\nx.setLimit(1);\nx.query();\nreturn x.hasNext();",
+        "var v = new GlideRecord('sys_update_version');\nv.initialize();\nv.insert();",
+      ],
+    },
+    fallback: {
+      refused: ["var x = new GlideRecord('sys_update_xml');\nx.initialize();\nx.insert();"],
+      neighbour: ["var x = new GlideRecord('sys_update_xml');\nx.addQuery('update_set', 'abc');\nx.query();\nreturn x.hasNext();"],
+    },
+  },
+  "update-set-api": {
+    analyzer: {
+      refused: [
+        "var id = new GlideUpdateSet().create('x_acme fix');\nreturn id;",
+        "var us = new GlideUpdateSet();\nus.complete('abc');",
+        "var us = new GlideUpdateSet();\nus[kgfixMethod]('abc');",
+      ],
+      neighbour: ["return new GlideUpdateSet().get();", "var us = new GlideUpdateSet();\nvar id = us.get();\nreturn id;"],
+    },
+    fallback: {
+      refused: ["var us = new GlideUpdateSet();\nus.create('x');", "new GlideUpdateSet().complete('abc');"],
+      neighbour: ["return new GlideUpdateSet().get();"],
+    },
+  },
+  "update-set-classes": {
+    analyzer: {
+      refused: [
+        "new SncBackoutHelper().backout('abc');",
+        "var w = new GlideUpdateSetWorker();\nw.start();",
+        "x_acme_tools.UpgradeRunner.run();",
+        "var c = global['Commit' + 'Helper'];\nreturn c;",
+        // Review round 1: a member of SNC, also through an alias, and a capitalised member of another known global.
+        "new SNC.UpdateSetMover().move('abc');",
+        "var S = SNC;\nnew S.BackoutRunner().run('abc');",
+        "new JSUtil.UpgradeRunner().run();",
+        // Review round 2: a namespace taken as a value (destructured, chosen by ?:, held in an object), and `this`.
+        "var { UpdateSetMover: M } = SNC;\nnew M().move('abc');",
+        "var ns = kgfixPick ? SNC : x_acme_tools;\nnew ns.UpdateSetMover().move('abc');",
+        "var ns = { s: SNC };\nnew ns.s.BackoutRunner().run('abc');",
+        "new this.UpdateSetMover().move('abc');",
+        // Review round 3: a class-word member used as a class, also through a nested or a parameter's
+        // pattern and Reflect.construct; a namespace through a spread or a lowercase name chosen by ?:.
+        "var { tools: { UpdateSetMover: M } } = kgfixConfig();\nnew M().move('abc');",
+        "function run({ BackoutRunner: B }) {\n  new B().run('abc');\n}\nrun(kgfixTools());",
+        "Reflect.construct(kgfixTools().UpdateSetMover, ['abc']);",
+        "var o = { ...SNC };\nnew o.UpdateSetMover().move('abc');",
+        "var ns = kgfixPick ? SNC : x_acme_tools;\nnew ns.updateSetMover().move('abc');",
+        // A rest element of a namespace and a parameter's namespace default count on any use.
+        "var { ...rest } = SNC;\nreturn rest.UpdateSetMover;",
+        "function pick({ BackoutRunner: B } = SNC) {\n  return B;\n}\nreturn pick();",
+        // Review round 6: a namespace followed along any number of aliases, and the global object
+        // the walk reaches after its use.
+        `var a0 = SNC;\n${Array.from({ length: 20 }, (_, i) => `var a${i + 1} = a${i};`).join("\n")}\nreturn a20.UpdateSetMover;`,
+        "function go() {\n  return a.UpdateSetMover;\n}\nvar a = this;\nreturn go();",
+        // Review round 7: a namespace stored where the walk does not follow it.
+        "var [{ UpdateSetMover: M }] = [SNC];\nreturn M;",
+        // Review round 8: a namespace object (a local of one, a lower-case member) handed on.
+        "var s = SNC;\nkgfixStore([s]);\nreturn kgfixLoad()[0].UpdateSetMover;",
+        "kgfixStore(x_acme_tools.sets);\nreturn kgfixLoad().UpdateSetMover;",
+      ],
+      neighbour: [
+        // Review round 8: a namespace's class or constant handed on is no namespace object, and a
+        // lower-case class word is a method's name; realistic scoped-app shapes pass whole.
+        "gs.info(x_acme_tools.KgfixConst.VERSION);\nvar p = JSON.parse('{}');\ngs.info(p.CommitId);\nreturn p.CommitId;",
+        "kgfixStore(SNC);\nreturn kgfixTx().commit();",
+        "var K = Object.extendsObject(x_acme_tools.kgfixBase, {\n  run: function (tx) {\n    return tx.commit();\n  },\n});\nreturn JSON.parse(kgfixText).CommitId;",
+        ...SCOPED_SHAPES.map(([, script]) => script),
+        // Review round 6: the same aliases of a value that is no namespace, and a cycle through a literal's key.
+        `var a0 = JSON.parse(kgfixText);\n${Array.from({ length: 20 }, (_, i) => `var a${i + 1} = a${i};`).join("\n")}\nreturn a20.UpdateSetMover;`,
+        "var o = { k: o.k };\nreturn o.k.UpdateSetMover;",
+        // Review round 7: an array of values that are no namespace, and a namespace's members stored
+        // in an array with no class word read.
+        "var rows = [JSON.parse(kgfixText)];\nreturn rows[0].UpdateSetId;",
+        "var steps = [x_acme_tools.StepOne, x_acme_tools.StepTwo];\nreturn steps.length;",
+        "var o = { CommitCount: 0 };\no.CommitCount++;\nreturn o.CommitCount;",
+        // Review round 3: class-word members read as data, never used as classes.
+        "var t = JSON.parse(kgfixText);\nreturn t.CommitId;",
+        "function show(c) {\n  return c.Commit + '';\n}\nreturn show(kgfixPayload);",
+        "return A4S.params.UpgradeTarget;",
+        "var push = kgfixPayload();\npush.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn [push.Commit.Id, push.Commits.length];",
+        "var updateSetCount = 0;\nvar commit = { upgrade: true };\nreturn updateSetCount + (commit.upgrade ? 1 : 0);",
+        "return gs.getMessage('Upgrade done');",
+        "var us = new GlideUpdateSet();\nreturn us.get();",
+        "var Commit = Class.create();\nCommit.prototype = { run: function () {} };\nreturn new Commit().run();",
+        "var u = new SNC.KgfixRecordHelper();\nreturn u.run(JSUtil.notNil(gs.getProperty('x_acme.upgrade_note')));",
+      ],
+    },
+    fallback: {
+      refused: [
+        "new SncBackoutHelper().backout('abc');",
+        "var w = new GlideUpdateSetWorker();\nw.start();",
+        "new SNC.UpdateSetMover().move('abc');",
+        "new JSUtil.UpgradeRunner().run();",
+        // Review round 2: a local alias of a namespace, and a class destructured from one.
+        "var s = SNC;\nnew s.UpdateSetMover().move('abc');",
+        "var { UpdateSetMover: M } = SNC;\nnew M().move('abc');",
+        // Review round 3: a nested pattern, a destructuring assignment, a class use of a call's member.
+        "var { a: { UpdateSetMover: M } } = { a: SNC };\nnew M().move('abc');",
+        "var M;\n({ UpdateSetMover: M } = SNC);\nnew M().move('abc');",
+        "new (kgfixTools().UpdateSetMover)('abc');",
+        // `this` outside a function, a lowercase name inside `with (SNC)`, a namespace's default.
+        "return this.UpdateSetMover;",
+        "with (SNC) {\n  var m = updatesetmover;\n}\nreturn m;",
+        "function pick({ T } = SNC) {\n  return T.BackoutRunner;\n}\nreturn pick();",
+        "var s = SNC;\nvar t = s;\nreturn t.UpdateSetMover;",
+        // Review round 6: a member past the chain the scan reads, and a pattern longer than it reads.
+        "return SNC.a.b.c.d.e.f.g.h.i.UpdateSetMover;",
+        `var { /*${"x".repeat(2100)}*/ UpdateSetMover: M } = SNC;\nreturn M;`,
+        // Review round 7: a literal key of an operand that spells a namespace, and an operand longer
+        // than the look back.
+        "return SNC['k']['UpdateSetMover'];",
+        `return SNC${Array.from({ length: 20 }, (_, i) => `['k${i}']`).join("")}.UpdateSetMover;`,
+        // Review round 8: a value, a `with` object and a pattern's computed key read whole, however long.
+        `var t = '${"x".repeat(2100)}' || SNC;\nreturn t.UpdateSetMover;`,
+        `with ('${"x".repeat(2100)}' && SNC) {\n  var m = updatesetmover;\n}\nreturn m;`,
+        `var { ['${"x".repeat(2100)}' + kgfixK]: X } = SNC;\nreturn X.UpdateSetMover;`,
+      ],
+      neighbour: [
+        `var t = '${"x".repeat(2100)}' || kgfixObject();\nreturn t.Commits.length;`,
+        "return kgfixObject().a.b.c.d.e.f.g.h.i.length;",
+        `var { /*${"x".repeat(2100)}*/ rows: r } = kgfixObject();\nreturn r.length;`,
+        "var data = JSON.parse(kgfixText);\nreturn data.UpdateSetId;",
+        "return A4S.params.UpgradeTarget;",
+        "var push = JSON.parse(kgfixText);\npush.Commits.forEach(function (c) {\n  gs.info(c.id);\n});\nreturn push.Commits.length;",
+        "var R = Class.create();\nR.prototype = {\n  initialize: function (m) {\n    this.UpgradeMode = m;\n  },\n};\nreturn R;",
+        "var updateSetCount = 0;\nvar commit = { upgrade: true };\nreturn updateSetCount;",
+        "return gs.getMessage('Upgrade done');",
+        "var u = new SNC.KgfixRecordHelper();\nreturn u.run('abc');",
+      ],
+    },
+  },
 };
 
 CASES["unresolved-table"] = {
@@ -585,9 +974,14 @@ function missingCases(list, cases, places) {
   for (const row of list.rows) {
     for (const matcher of row.match) {
       ids.add(matcher.id);
-      for (const [place, { everywhereOnly }] of Object.entries(places)) {
-        if (everywhereOnly && row.scope === "frame") continue;
+      for (const [place, check] of Object.entries(places)) {
+        if (check.everywhereOnly && row.scope === "frame") continue;
         const at = cases[matcher.id]?.[place];
+        // A place that does not read the matcher needs no case, and one there would never run.
+        if (check.applies && !check.applies(matcher)) {
+          if (at) problems.push(`${row.id} ${matcher.id} × ${place}: cases at a place that does not read it`);
+          continue;
+        }
         if (!at?.refused?.length) problems.push(`${row.id} ${matcher.id} × ${place}: no refused case`);
         if (!at?.neighbour?.length) problems.push(`${row.id} ${matcher.id} × ${place}: no neighbour`);
       }
@@ -599,7 +993,16 @@ function missingCases(list, cases, places) {
 
 test("every row × every registered place has a refused case and a passing neighbour; a missing one fails", () => {
   assert.deepEqual(missingCases(NEVER_LIST, CASES, PLACES), []);
-  const planted = { ...NEVER_LIST, rows: [...NEVER_LIST.rows, { id: "NEVER-PLANTED", rule: "NEVER-PLANTED", match: [{ id: "planted" }] }] };
+  // A table matcher needs a case at every place; a call-only one (B-259) none at before().
+  const plantedRow = {
+    id: "NEVER-PLANTED",
+    rule: "NEVER-PLANTED",
+    match: [
+      { id: "planted", tables: ["x_kg_planted"], ops: ["insert"] },
+      { id: "planted-call", calls: ["x_kg_planted.run"] },
+    ],
+  };
+  const planted = { ...NEVER_LIST, rows: [...NEVER_LIST.rows, plantedRow] };
   assert.deepEqual(missingCases(planted, CASES, PLACES), [
     "NEVER-PLANTED planted × analyzer: no refused case",
     "NEVER-PLANTED planted × analyzer: no neighbour",
@@ -607,6 +1010,15 @@ test("every row × every registered place has a refused case and a passing neigh
     "NEVER-PLANTED planted × fallback: no neighbour",
     "NEVER-PLANTED planted × before: no refused case",
     "NEVER-PLANTED planted × before: no neighbour",
+    "NEVER-PLANTED planted-call × analyzer: no refused case",
+    "NEVER-PLANTED planted-call × analyzer: no neighbour",
+    "NEVER-PLANTED planted-call × fallback: no refused case",
+    "NEVER-PLANTED planted-call × fallback: no neighbour",
+  ]);
+  // A case at before() for a matcher it does not read would never run: it fails the check too.
+  const deadCases = { refused: [table("sys_update_set", ["insert"])], neighbour: [table("x_kg_rows", ["insert"])] };
+  assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, "switch-update-set": { ...CASES["switch-update-set"], before: deadCases } }, PLACES), [
+    "WRITE-UPDATESET-SWITCH switch-update-set × before: cases at a place that does not read it",
   ]);
   const { "table-access": _dropped, ...fewer } = CASES;
   assert.deepEqual(missingCases(NEVER_LIST, fewer, PLACES), [
@@ -636,6 +1048,7 @@ for (const row of NEVER_LIST.rows) {
   for (const matcher of row.match) {
     for (const [place, check] of Object.entries(PLACES)) {
       if (check.everywhereOnly && row.scope === "frame") continue;
+      if (check.applies && !check.applies(matcher)) continue;
       test(`${row.id} (${matcher.id}) at the ${place}: refused, and its neighbour passes`, () => {
         const cases = CASES[matcher.id][place];
         for (const script of cases.refused) check.refuses(row, script);
@@ -645,13 +1058,61 @@ for (const row of NEVER_LIST.rows) {
   }
 }
 
+test("realistic scoped-app shapes are no never refusal and run read-only: a namespace's class or constant handed on (B-259 review round 8)", () => {
+  assert.equal(SCOPED_SHAPES.length, 14);
+  for (const [name, script] of SCOPED_SHAPES) {
+    for (const context of [{ protected: false }, { protected: true }]) {
+      const verdict = judge(script, {}, context);
+      assert.deepEqual(
+        verdict.findings.filter((f) => f.never).map((f) => `${f.rule}@${f.line}`),
+        [],
+        `${name} (${context.protected ? "protected" : "unprotected"})`,
+      );
+      if (!context.protected) assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${name}: ${verdict.decision}`);
+    }
+  }
+});
+
+// B-259 at B-034's seam: before() reads no matcher without tables or properties. The copy carries
+// each, and a run whose targets name what they cover, beside every neighbour of the place, runs.
+test("before() leaves every matcher without tables or properties alone: the copy carries it, and the run runs", () => {
+  const everywhere = NEVER_LIST.rows.filter((row) => row.scope === "everywhere");
+  const alone = everywhere.flatMap((row) => row.match.filter((matcher) => !PLACES.before.applies(matcher)).map((matcher) => ({ row, matcher })));
+  assert.deepEqual(
+    alone.map(({ matcher }) => matcher.id),
+    ["switch-update-set", "switch-application", "switch-preferences", "update-set-api", "update-set-classes"],
+  );
+  const copied = new Map(neverCopy().rows.map((row) => [row.id, row.match]));
+  for (const { row, matcher } of alone) {
+    const { source: _source, verified: _verified, ...held } = matcher;
+    assert.deepEqual(
+      copied.get(row.id)?.find((m) => m.id === matcher.id),
+      held,
+      `the copy carries ${matcher.id}`,
+    );
+  }
+  const neighbours = Object.values(BEFORE_CASES).flatMap((cases) => cases.neighbour);
+  PLACES.before.passes(undefined, {
+    tables: [...neighbours.flatMap((t) => t.tables), { table: "sys_user_preference", ops: ["insert", "update", "delete"] }],
+    properties: [...neighbours.flatMap((t) => t.properties), "sys_update_set", "apps.current_app", "updateSetForScope.x_kg_app"],
+  });
+});
+
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 2, frozen, and its rows are the six the story spec names: five everywhere, one inside a frame", () => {
+test("the shipped list is valid, at version 3, frozen, and its rows are the eight the story spec names: seven everywhere, one inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 2);
-  const ids = ["WRITE-POLICY-PROPERTY", "NEVER-EVIDENCE", "NEVER-CONTROL", "NEVER-PLATFORM-APP", "NEVER-TABLE-ACCESS"];
+  assert.equal(NEVER_LIST.version, 3);
+  const ids = [
+    "WRITE-POLICY-PROPERTY",
+    "NEVER-EVIDENCE",
+    "NEVER-CONTROL",
+    "NEVER-PLATFORM-APP",
+    "NEVER-TABLE-ACCESS",
+    "WRITE-UPDATESET-SWITCH",
+    "WRITE-UPDATESET-LIFECYCLE",
+  ];
   assert.deepEqual(
     NEVER_LIST.rows.map((row) => `${row.scope} ${row.id}`),
     [...ids.map((id) => `everywhere ${id}`), "frame WRITE-UNRESOLVED-TABLE"],
@@ -669,7 +1130,10 @@ test("the shipped list is valid, at version 2, frozen, and its rows are the six 
   assert.ok(Object.isFrozen(NEVER_LIST) && Object.isFrozen(NEVER_LIST.rows));
   for (const row of NEVER_LIST.rows) {
     assert.ok(Object.isFrozen(row) && Object.isFrozen(row.match), row.id);
-    for (const matcher of row.match) assert.ok(Object.isFrozen(matcher) && Object.isFrozen(matcher.tables ?? matcher.properties ?? matcher.ops), matcher.id);
+    for (const matcher of row.match) {
+      const names = matcher.tables ?? matcher.properties ?? matcher.calls ?? matcher.preferences ?? matcher.classWords ?? matcher.ops;
+      assert.ok(Array.isArray(names) && Object.isFrozen(matcher) && Object.isFrozen(names), matcher.id);
+    }
   }
   assert.throws(() => {
     NEVER_LIST.rows[1].match[0].tables.push("x");
@@ -711,14 +1175,38 @@ test("an invalid list is refused whole, and each problem is named", () => {
     [(l) => (l.rows[1].match[0].tables[0] = "sys_*_audit"), /tables\[0\] "sys_\*_audit" is not a name, or a prefix ending in \*/],
     [(l) => (l.rows[2].match[0].properties = ["*"]), /properties\[0\] "\*" is not a name, or a prefix ending in \*/],
     [(l) => l.rows[2].match[0].properties.push("Glide.X"), /"Glide\.X" is not lower case/],
-    [(l) => (l.rows[2].match[0].tables = ["ip_access"]), /rows\[2\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable/],
-    [(l) => delete l.rows[3].match[0].tables, /rows\[3\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable/],
+    [
+      (l) => (l.rows[2].match[0].tables = ["ip_access"]),
+      /rows\[2\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
+    ],
+    [
+      (l) => delete l.rows[3].match[0].tables,
+      /rows\[3\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
+    ],
+    // B-259's kinds: calls, preferences and class words.
+    [(l) => (l.rows[5].match[0].calls = ["GlideUpdateSet.set"]), /calls\[0\] "GlideUpdateSet\.set" is not lower case/],
+    [(l) => (l.rows[5].match[0].calls = ["glideupdateset"]), /calls\[0\] "glideupdateset" is not class\.method/],
+    [(l) => (l.rows[5].match[0].calls = ["glideupdateset.set", "glideupdateset.set"]), /calls\[1\] "glideupdateset\.set" is a duplicate/],
+    [(l) => (l.rows[6].match[2].except = ["*"]), /except\[0\] "\*" is not class\.method/],
+    [(l) => (l.rows[1].match[0].except = ["glideupdateset.get"]), /rows\[1\]\.match\[0\]\.except belongs to a calls matcher/],
+    [(l) => (l.rows[5].match[2].nameAtRunTime = "yes"), /rows\[5\]\.match\[2\]\.nameAtRunTime must be true or false/],
+    [(l) => (l.rows[5].match[2].preferences = ["Sys_Update_Set"]), /preferences\[0\] "Sys_Update_Set" is not lower case/],
+    [(l) => (l.rows[5].match[2].ops = ["update"]), /rows\[5\]\.match\[2\]\.ops belongs to a tables matcher/],
+    [(l) => (l.rows[6].match[3].classWords = ["Update Set"]), /classWords\[0\] "Update Set" is not a lower-case word/],
+    [(l) => (l.rows[6].match[3].classWords = []), /classWords must be a non-empty array/],
+    [
+      (l) => (l.rows[6].match[3].properties = ["x"]),
+      /rows\[6\]\.match\[3\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
+    ],
     [(l) => (l.rows[0].match[0].ops = ["insert"]), /rows\[0\]\.match\[0\]\.ops belongs to a tables matcher/],
     // The third kind (B-036): `unresolvedTable`, true, with ops, and nothing of the other two.
-    [(l) => (l.rows[5].match[0].unresolvedTable = false), /rows\[5\]\.match\[0\]\.unresolvedTable must be true/],
-    [(l) => (l.rows[5].match[0].tables = ["x_acme"]), /rows\[5\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable/],
-    [(l) => delete l.rows[5].match[0].ops, /rows\[5\]\.match\[0\]\.ops must be a non-empty array/],
-    [(l) => (l.rows[5].match[0].fields = ["access"]), /rows\[5\]\.match\[0\]\.fields belongs to a tables matcher/],
+    [(l) => (l.rows[7].match[0].unresolvedTable = false), /rows\[7\]\.match\[0\]\.unresolvedTable must be true/],
+    [
+      (l) => (l.rows[7].match[0].tables = ["x_acme"]),
+      /rows\[7\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences and classWords/,
+    ],
+    [(l) => delete l.rows[7].match[0].ops, /rows\[7\]\.match\[0\]\.ops must be a non-empty array/],
+    [(l) => (l.rows[7].match[0].fields = ["access"]), /rows\[7\]\.match\[0\]\.fields belongs to a tables matcher/],
     [(l) => (l.rows[3].match[0].fieldNamedAtRunTime = true), /fieldNamedAtRunTime needs fields/],
     [(l) => (l.rows[4].match[0].fields = ["Create_Access"]), /fields\[0\] "Create_Access" is not a lower-case field name/],
   ];
@@ -726,7 +1214,7 @@ test("an invalid list is refused whole, and each problem is named", () => {
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 2);
+  assert.equal(validateNeverList(good).version, 3);
 });
 
 test("names are matched trimmed and in any case; a property is taken by the first matcher that names it", () => {
@@ -738,7 +1226,15 @@ test("names are matched trimmed and in any case; a property is taken by the firs
     neverTableHits("sys_audit_delete", "insert").map((hit) => `${hit.matcher.id}:${hit.pattern}`),
     ["evidence-forge:sys_audit*"],
   );
-  assert.deepEqual(neverTableHits("sys_update_xml", "insert"), []);
+  // B-259: an insert into sys_update_xml forges capture (WRITE-UPDATESET-LIFECYCLE); its updates and deletes are evidence.
+  assert.deepEqual(
+    neverTableHits("sys_update_xml", "insert").map((hit) => hit.matcher.id),
+    ["update-set-capture-insert"],
+  );
+  assert.deepEqual(
+    neverTableHits("sys_update_xml", "delete").map((hit) => hit.matcher.id),
+    ["evidence-change"],
+  );
   assert.deepEqual(neverTableHits("sys_scope_privilege", "update"), [], "the platform's application tables are exact names");
   assert.deepEqual(neverTableHits("x_acme_sys_audit", "delete"), []);
   assert.equal(neverPropertyHit(" AI4SNOW.Policy ").row.rule, "WRITE-POLICY-PROPERTY");
@@ -781,6 +1277,9 @@ const BODY = {
 /** The scripts of a matcher: every form for its first name, the literal for the others, per op. */
 function scriptsOf(matcher) {
   const scripts = [];
+  if (matcher.calls) return callScripts(matcher);
+  if (matcher.preferences) return preferenceScripts(matcher);
+  if (matcher.classWords) return classScripts(matcher);
   if (matcher.tables) {
     const set = matcher.fields ? `gr.${matcher.fields[0]} = 'x';\n` : "";
     matcher.tables.forEach((pattern, i) => {
@@ -815,6 +1314,69 @@ function scriptsOf(matcher) {
     });
   }
   return scripts;
+}
+
+/**
+ * The forms of a call pattern (B-259): the call, a computed key, the class through an alias and
+ * `global.`, the method taken without a call, and `.call`. A class is written as the list has it
+ * (lower case: the match ignores case); `*` is any receiver (`gs`), a method `*` or a prefix gets a
+ * fictional tail.
+ */
+function callScripts(matcher) {
+  const scripts = [];
+  matcher.calls.forEach((pattern, i) => {
+    const dot = pattern.lastIndexOf(".");
+    const cls = pattern.slice(0, dot);
+    const method = pattern.slice(dot + 1);
+    const name = method === "*" ? "kgfixAction" : method.endsWith("*") ? `${method.slice(0, -1)}kgfix` : method;
+    const object = cls === "*" ? "gs" : `new ${cls}()`;
+    scripts.push(`var o = ${object};\no.${name}('abc');\nreturn 1;`);
+    if (i > 0) return;
+    scripts.push(`var o = ${object};\no['${name}']('abc');\nreturn 1;`);
+    scripts.push(`var f = ${object}.${name};\nf('abc');\nreturn 1;`);
+    scripts.push(`var o = ${object};\no.${name}.call(o, 'abc');\nreturn 1;`);
+    if (cls !== "*") {
+      scripts.push(`var C = ${cls};\nnew C().${name}('abc');\nreturn 1;`);
+      scripts.push(`new global.${cls}().${name}('abc');\nreturn 1;`);
+    }
+  });
+  return scripts;
+}
+
+/** The forms of a preference name (B-259): each spelling through both methods, a record filtered by it, and a name known only at run time. */
+function preferenceScripts(matcher) {
+  const scripts = [];
+  matcher.preferences.forEach((pattern, i) => {
+    for (const [form, spell] of Object.entries(FORMS)) {
+      if (i > 0 && form !== "literal") continue;
+      const { prelude, expr } = spell(nameOf(pattern));
+      scripts.push(`${prelude}gs.getUser().setPreference(${expr}, 'abc');\nreturn 1;`);
+    }
+    scripts.push(`var u = gs.getUser();\nu.savePreference('${nameOf(pattern)}', 'abc');\nreturn 1;`);
+    if (i === 0) {
+      scripts.push(
+        `var p = new global.GlideRecord('sys_user_preference');\np.addQuery('name', '${nameOf(pattern)}');\np.query();\nif (p.next()) {\n  p.value = 'x';\n  p.update();\n}\nreturn 1;`,
+      );
+    }
+  });
+  if (matcher.nameAtRunTime) scripts.push("gs.getUser().setPreference(kgfixName, 'abc');\nreturn 1;");
+  return scripts;
+}
+
+/** The forms of a class word (B-259): a fictional class that holds it, through `new`, a static call, an alias, `global.` and a namespace. */
+function classScripts(matcher) {
+  return matcher.classWords.flatMap((word, i) => {
+    const name = `Kgfix_${word}_Tool`;
+    const forms = [`new ${name}().run('abc');\nreturn 1;`];
+    if (i === 0)
+      forms.push(
+        `${name}.run('abc');\nreturn 1;`,
+        `var C = ${name};\nnew C().run('abc');\nreturn 1;`,
+        `new global.${name}().run();\nreturn 1;`,
+        `x_kg_tools.${name}.run();\nreturn 1;`,
+      );
+    return forms;
+  });
 }
 
 /** Every subset of the consent a user or an agent can give. */
@@ -931,6 +1493,67 @@ test("the string checks read each + chain once: 2,000 joined terms take well und
   assert.ok(!verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL"), "the rules ran");
   assert.equal(verdict.findings.find((f) => f.rule === "NEVER-CONTROL")?.never, true);
   assert.ok(ms < budgetMs(1000), `${Math.round(ms)} ms`);
+});
+
+test("the never rule stays linear on a variable written and read thousands of times (B-259, the rebase over FIX-006)", () => {
+  // Each read walked back over the statements, and each statement over the variable's
+  // definitions; each check of a preference record read every definition reaching it again, an
+  // OR condition followed every path through a variable written from itself, and a load by sys_id
+  // marked a group of aliases once per load: cubic, exponential or quadratic before.
+  const n = 3000;
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i)).join("\n");
+  const cases = [
+    [
+      "a GlideQuery written in thousands of ifs, then read (FIX-006's shape)",
+      `var q;\n${lines(n, () => "if (A4S.params.a) q = make();")}\nq = new GlideQuery('syslog');\nreturn q.select('message').toArray(5);`,
+      {},
+    ],
+    [
+      "a preference GlideQuery narrowed in thousands of ifs and read after each, then updated",
+      `var q = new GlideQuery('sys_user_preference').where('name', 'x_kg.rows');\n${lines(n, () => "if (A4S.params.a) q = q.where('value', 'x');\nq.select('name').toArray(1);")}\nq.updateMultiple({ value: '1' });`,
+      { "WRITE-UPDATESET-SWITCH": 1 },
+    ],
+    [
+      "an OR condition written from itself thousands of times on a preference record",
+      `var r = new GlideRecord('sys_user_preference');\nvar c = r.addQuery('name', 'x_kg.rows');\n${lines(n, (i) => `c = c.addOrCondition('user', ${i});`)}\nr.query();\nr.next();\nr.value = 'v';\nr.update();`,
+      { "WRITE-UPDATESET-SWITCH": 1 },
+    ],
+    [
+      "thousands of aliases of a preference record, each loaded by sys_id",
+      `var a0 = new GlideRecord('sys_user_preference');\na0.addQuery('name', 'x_kg.rows');\n${lines(n, (i) => `var a${i + 1} = a${i};`)}\n${lines(n, (i) => `a${i + 1}.get(kgfixId);`)}\na0.value = 'v';\na0.update();`,
+      { "WRITE-UPDATESET-SWITCH": 1 },
+    ],
+    [
+      // Review round 7: one variable written in 10,000 blocks, its definitions grouped by block once.
+      "a GlideQuery written in 10,000 blocks, then read",
+      `var q;\n${lines(10_000, () => "if (A4S.params.a) { q = make(); }")}\nq = new GlideQuery('syslog');\nreturn q.select('message').toArray(5);`,
+      {},
+    ],
+    [
+      "an object literal written thousands of times, a class word read from it after each",
+      `var o = { k: x_kg_app };\n${lines(n, () => "o = { k: kgfixObject() };")}\n${lines(n, (i) => `var x${i} = o.k.CommitId;`)}`,
+      { "WRITE-UPDATESET-LIFECYCLE": n },
+    ],
+    [
+      // Review round 8: a preference record followed through thousands of the script's functions,
+      // written last to first, each variable once, to the one that hands it on.
+      "a preference record handed through thousands of the script's functions",
+      `var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_kg.rows';\n${lines(n, (i) => `function f${n - i}(r) { f${n - i + 1}(r); }`)}\nfunction f${n + 1}(r) { kgfixLib.rename(r); }\nf1(p);\np.insert();`,
+      { "WRITE-UPDATESET-SWITCH": 1 },
+    ],
+  ];
+  for (const [name, script, expected] of cases) {
+    const source = createSource(script);
+    const parsed = parseSource(source, { es: "es2021" });
+    assert.ok(parsed.ok, name);
+    const started = performance.now();
+    const { findings } = walk(parsed.program, [neverRule()], { source });
+    const ms = performance.now() - started;
+    const counts = {};
+    for (const finding of findings) counts[finding.rule] = (counts[finding.rule] ?? 0) + 1;
+    assert.deepEqual(counts, expected, name);
+    assert.ok(ms < budgetMs(1500), `${name}: ${Math.round(ms)} ms`);
+  }
 });
 
 test("a property message names the list's pattern, never the name the script built", () => {
@@ -1064,6 +1687,25 @@ test("a coarse refusal's next says how to let the analyzer see the table; a scan
   assert.ok(!scanned.next.includes("--"), scanned.next);
   const exact = judge("var gr = new GlideRecord('sys_audit');\ngr.deleteMultiple();");
   assert.doesNotMatch(exact.next, /inline the helper|fix the syntax/);
+});
+
+test("B-259: a preference written through a helper is refused, and next says to write the record where it is created, or to inline the helper", () => {
+  const helper = judge(
+    "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows');\np.query();\nfunction save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.next()) save(p);",
+  );
+  assert.equal(helper.findings.find((f) => f.rule === "WRITE-UPDATESET-SWITCH")?.confidence, "medium");
+  assert.match(helper.next, /write the record where it is created, or inline the helper, so it can check it\. .*No flag unlocks this\./);
+  assert.doesNotMatch(judge("gs.getUser().setPreference('sys_update_set', 'abc');").next, /inline the helper/);
+});
+
+test("B-259 review round 2: inside a story frame the never words give no hint to restructure a write", () => {
+  const script =
+    "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows');\np.query();\nfunction save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.next()) save(p);\nreturn 1;";
+  const frame = { id: "x_acme_frame_0001", neverVersion: NEVER_LIST.version };
+  const framed = judge(script, {}, { protected: false, frame });
+  assert.ok(framed.next.includes("WRITE-UPDATESET-SWITCH") && framed.next.includes("No flag unlocks this"), framed.next);
+  assert.doesNotMatch(framed.next, /inline the helper|name the table where the record is created|write the record where it is created/, framed.next);
+  assert.match(judge(script).next, /write the record where it is created, or inline the helper/);
 });
 
 /** A test of the patterns against the names `names` spell: `null` is a part no check can read, an array a join. */
@@ -1380,7 +2022,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 2). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 3). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -1389,7 +2031,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 2). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 3). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],

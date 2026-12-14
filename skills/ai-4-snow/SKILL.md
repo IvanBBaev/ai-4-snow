@@ -176,11 +176,11 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
 - With `--write`, `--no-rollback`, `--no-history` and `--raw` exit 64. Every write run prints `historyId`, `rollbackContext`, `reversible`
   and `rollbackUntil` (`"unknown"` when the date could not be read). A rollback is the user's action, not a
   command: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it. Say so first.
-- `--allow RULE[,RULE]` unlocks a tier-X operation (outbound call, system property, a write on a table not named as a literal, …) only
+- `--allow RULE[,RULE]` unlocks a tier-X operation (outbound call, system property, a write on a table not named as a literal, code `WRITE-CODE`, MID queue `EXEC-REMOTE-MID`, …) only
   when `next` names it and the user approved that operation.
 - Report the affected count; only `insert()` / `update()` return values prove a write. After
   `platformMessages.error` or `platformLog` (a business rule's error), even with `ok: true`, check
-  the records. `capture: {updateSet, application}`: where metadata writes went; tell the user.
+  the records. `capture: {updateSet, application}`: where metadata writes went; tell the user. Never switch the update set or application, or change a set, in a script (`WRITE-UPDATESET-SWITCH`/`-LIFECYCLE`, no flag unlocks them): the user selects the set in the instance.
 
 ## Command reference
 

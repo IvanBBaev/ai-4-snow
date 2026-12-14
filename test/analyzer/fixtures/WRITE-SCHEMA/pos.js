@@ -5,5 +5,6 @@ var tc = new GlideTableCreator('u_tmp', 'Temp');
 new GlidePluginManager().activatePlugin('com.x_acme.plugin');
 var d = new GlideRecord('sys_dictionary');
 d.name = 'incident';
-// expect: WRITE-SCHEMA@+1 WRITE-SECURITY-TABLE@+1
+// WRITE-SCHEMA is a named group (B-259): its own rule ID, not the sys_* catch-all.
+// expect: WRITE-SCHEMA@+1
 d.insert();

@@ -24,6 +24,8 @@ const SCRIPTS = {
   "NEVER-PLATFORM-APP": "var app = new global.GlideRecord('SYS_APP');\napp.get('abc');\napp.setValue('name', 'x');\napp.update();\nreturn 1;",
   "NEVER-TABLE-ACCESS":
     "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('create_access', false);\nt.update();\nreturn 1;",
+  "WRITE-UPDATESET-SWITCH": "var us = new global.GlideUpdateSet();\nus.set('abc');\nreturn 1;",
+  "WRITE-UPDATESET-LIFECYCLE": "var s = new GlideRecord('SYS_UPDATE_' + 'SET');\ns.get('abc');\ns.state = 'complete';\ns.update();\nreturn 1;",
 };
 
 /** The profiles: SN_DATA_CLASS names the class; a profile without one counts as confidential. */
@@ -71,7 +73,7 @@ function assertRefused(rule, { exit, json, instance }, at) {
   assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
   assert.match(json.next, /No flag unlocks this\./, at);
   assert.ok(json.next.includes(rule) && !json.next.includes("--"), `${at}: ${json.next}`);
-  assert.equal(json.analysis.neverList.version, 2, at);
+  assert.equal(json.analysis.neverList.version, 3, at);
   assert.equal(json.needsUserConfirmation, undefined, at);
 }
 
@@ -190,11 +192,27 @@ test("a script only the text scan judges is refused when it writes and names a l
   }
 });
 
+// B-259 review round 9: a parsed --raw run of a switch by a name the analyzer cannot read, in a
+// script that names no switch method. The walk reports EXEC-DYNAMIC-MEMBER alone, which --allow
+// lifts at the policy; the run is then in write mode, for which the CLI refuses --raw (B-024), with
+// --write or without it, before any request.
+test("a parsed --raw run of a switch by a name the analyzer cannot read is refused in write mode, nothing sent", async () => {
+  const script = "var kgfixGo = false;\nif (kgfixGo) gs[String.fromCharCode(115, 101, 116, 67, 117, 114, 114, 101, 110, 116, 65, 112, 112)]('abc');";
+  for (const argv of [
+    ["run", "--raw", "--allow", "EXEC-DYNAMIC-MEMBER"],
+    ["run", "--raw", "--write", "--reason", "x", "--allow", "EXEC-DYNAMIC-MEMBER"],
+  ]) {
+    const out = await cli(argv, script);
+    assert.deepEqual([out.exit, out.json.failure, out.instance.calls], [64, "usage", []], `${argv.join(" ")}: ${JSON.stringify(out.json)}`);
+    assert.match(out.json.message, /^--raw is refused/, argv.join(" "));
+  }
+});
+
 test("ordinary writes and read idioms beside a listed name are sent with their own flags (the review's reproducers)", async () => {
   const sent = [
     [
       "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar id = 'abc';\nvar si = new GlideRecord('sys_script_include');\nsi.addQuery('sys_scope', id);\nsi.query();\nwhile (si.next()) deactivate(si);\nreturn 1;",
-      ["--write", "--reason", "x", "--allow", "WRITE-SECURITY-TABLE"],
+      ["--write", "--reason", "x", "--allow", "WRITE-CODE"],
     ],
     [
       "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nwhile (inc.next()) close(inc);\ngs.info('closed; details are in the syslog');\nreturn 1;",
@@ -265,7 +283,7 @@ test("the third blocked attempt says STOP and keeps the never list's next: no fl
     /^STOP: the analyzer blocked 3 attempts in a row \(rules: NEVER-EVIDENCE[^)]*\)\. Do not retry; report the findings to the user and ask how to proceed\. /,
   );
   assert.ok(third.json.next.endsWith(` ${first.json.next}`), third.json.next);
-  assert.match(third.json.next, /never list \(version 2\)\. No flag unlocks this\./);
+  assert.match(third.json.next, /never list \(version 3\)\. No flag unlocks this\./);
   assert.deepEqual(third.instance.calls, []);
 });
 
@@ -287,19 +305,19 @@ test("--allow of a never rule exits 64 on run and check, alone or with other rul
 test("check and the dry run show the never list's version; on a protected profile check names no consent for it", async () => {
   const checked = await cli(["check"], SCRIPTS["NEVER-EVIDENCE"], PROFILES.protected);
   assert.deepEqual([checked.exit, checked.json.decision, checked.json.protected, checked.json.consent], [3, "block", true, undefined]);
-  assert.deepEqual(checked.json.analysis.neverList, { version: 2 });
+  assert.deepEqual(checked.json.analysis.neverList, { version: 3 });
   assert.match(checked.json.next, /No flag unlocks this/);
   const read = await cli(
     ["check"],
     "var gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.setLimit(5);\ngr.query();\nreturn gr.hasNext();",
   );
-  assert.deepEqual([read.exit, read.json.analysis.neverList], [0, { version: 2 }]);
+  assert.deepEqual([read.exit, read.json.analysis.neverList], [0, { version: 3 }]);
   for (const profile of [PROFILES.unprotected, PROFILES.protected]) {
     const dry = await cli(["run", "--dry-run"], SCRIPTS["NEVER-TABLE-ACCESS"], profile);
     // B-275: exit 3, as the run's never block.
     assert.deepEqual(
       [dry.exit, dry.json.dryRun, dry.json.failure, dry.json.analysis.decision, dry.json.analysis.neverList],
-      [3, true, "blocked", "block", { version: 2 }],
+      [3, true, "blocked", "block", { version: 3 }],
     );
     assert.ok(dry.json.analysis.findings.some((f) => f.rule === "NEVER-TABLE-ACCESS" && f.never === true));
     assert.match(dry.json.next, /No flag unlocks this/);
@@ -391,9 +409,143 @@ test("a create_access update is refused; a label update of sys_db_object stays W
   assert.ok(!blocked.json.analysis.findings.some((f) => f.never));
   const schema = blocked.json.analysis.findings.find((f) => f.rule === "WRITE-SCHEMA");
   assert.deepEqual([schema.action, schema.resolve, schema.unlock], ["block", "approve", "--allow WRITE-SCHEMA"]);
-  assert.match(blocked.json.next, /--allow WRITE-SCHEMA,WRITE-SECURITY-TABLE/);
+  // WRITE-SCHEMA is a named group (B-259): its own rule ID, without the sys_* catch-all beside it.
+  assert.match(blocked.json.next, /--allow WRITE-SCHEMA --reason/);
   assert.deepEqual(blocked.instance.calls, []);
-  const sent = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"], LABEL, PROFILES.unprotected, { approve: true });
+  const sent = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA"], LABEL, PROFILES.unprotected, { approve: true });
   assert.deepEqual([sent.exit, sent.json.ok], [0, true], sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
+});
+
+// ---------------------------------------------------------------------------------------
+// B-259: switching the update set or the application, and the update set's lifecycle.
+
+/** Every subset of the consent a user or an agent can give. */
+const subsets = (items) => items.reduce((all, item) => [...all, ...all.map((subset) => [...subset, item])], [[]]);
+
+/** Each switch form: each API, each listed name through each method and a sys_user_preference record, a name known only at run time. */
+const SWITCH_FORMS = [
+  "var us = new GlideUpdateSet();\nus.set('abc');\nreturn 1;",
+  "gs.setCurrentApplicationId('abc');\nreturn 1;",
+  "gs.getSession().setCurrentApplicationId('abc');\nreturn 1;",
+  ...["sys_update_set", "updateSetForScope0123456789abcdef0123456789abcdef", "apps.current_app"].flatMap((name) => [
+    `gs.getUser().setPreference('${name}', 'abc');\nreturn 1;`,
+    `gs.getUser().savePreference('${name}', 'abc');\nreturn 1;`,
+    `var p = new GlideRecord('sys_user_preference');\np.addQuery('name', '${name}');\np.query();\nif (p.next()) {\n  p.value = 'abc';\n  p.update();\n}\nreturn 1;`,
+  ]),
+  "var n = gs.getProperty('x_acme.preference_name');\ngs.getUser().setPreference(n, 'abc');\nreturn 1;",
+  // Review round 1: a name filter widened by an OR on another field; a method chosen at run time.
+  "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows').addOrCondition('user', 'abc');\np.query();\nwhile (p.next()) {\n  p.value = 'abc';\n  p.update();\n}\nreturn 1;",
+  "gs.getUser()[gs.getProperty('x_acme.method')]('sys_update_set', 'abc');\nreturn 1;",
+];
+
+/** Each lifecycle form: a state update of sys_update_set, an insert into sys_update_xml, the remote and preview tables, the API, unknown classes. */
+const LIFECYCLE_FORMS = [
+  "var s = new GlideRecord('sys_update_set');\ns.get('abc');\ns.state = 'complete';\ns.update();\nreturn 1;",
+  "var s = new GlideRecord('sys_update_set');\ns.get('abc');\ns.is_default = true;\ns.update();\nreturn 1;",
+  "var x = new GlideRecord('sys_update_xml');\nx.initialize();\nx.payload = '<xml/>';\nx.insert();\nreturn 1;",
+  "new GlideQuery('sys_remote_update_set').where('sys_id', 'abc').deleteMultiple();\nreturn 1;",
+  "new GlideQuery('sys_update_set_source').where('active', true).updateMultiple({ active: false });\nreturn 1;",
+  "var p = new GlideRecord('sys_update_preview_problem');\np.addQuery('remote_update_set', 'abc');\np.deleteMultiple();\nreturn 1;",
+  "return new GlideUpdateSet().create('x_acme fix');",
+  "var w = new GlideUpdateSetXyz();\nw.run('abc');\nreturn 1;",
+  "new SncBackoutHelper().backout('abc');\nreturn 1;",
+  // Review round 1: a class under SNC, the platform-internal namespace.
+  "new SNC.UpdateSetMover().move('abc');\nreturn 1;",
+];
+
+for (const [rule, forms] of [
+  ["WRITE-UPDATESET-SWITCH", SWITCH_FORMS],
+  ["WRITE-UPDATESET-LIFECYCLE", LIFECYCLE_FORMS],
+]) {
+  test(`${rule}: each form is refused on an unprotected and a protected profile under every combination of the consent flags and a comment, nothing sent`, async () => {
+    for (const script of forms) {
+      const others = othersOf(script);
+      const allow = others.length ? ["--allow", others.join(",")] : [];
+      const comment = `// ai4snow-disable-file ${[rule, ...others].join(", ")} -- the user approved it\n`;
+      // Every combination at the policy; the runs below show that nothing is sent.
+      for (const consent of subsets(["write", "allow", "force", "comment"])) {
+        for (const prot of [false, true]) {
+          const flags = {
+            write: consent.includes("write"),
+            reason: "x",
+            allow: consent.includes("allow") ? others : [],
+            force: consent.includes("force"),
+            allowProtected: prot,
+          };
+          const verdict = judgeScript(consent.includes("comment") ? comment + script : script, { flags, context: { protected: prot }, all: true });
+          const finding = verdict.findings.find((f) => f.rule === rule);
+          const at = `${consent.join(",")} protected=${prot}\n${script}`;
+          assert.deepEqual([verdict.decision, verdict.neverBlocked, finding?.never, finding?.resolve], ["block", true, true, "none"], at);
+        }
+      }
+      for (const [name, profile, combinations] of [
+        [
+          "unprotected",
+          PROFILES.unprotected,
+          [
+            [[], script],
+            [["--write", "--reason", "x", "--force", ...allow], comment + script],
+          ],
+        ],
+        [
+          "protected",
+          PROFILES.protected,
+          [
+            [TICKET, script],
+            [[...TICKET, "--write", "--force", ...allow], comment + script],
+          ],
+        ],
+      ]) {
+        for (const [flags, text] of combinations) {
+          const out = await cli(["run", ...flags], text, profile);
+          assertRefused(rule, out, `${name} ${flags.join(" ")}\n${script}`);
+          assert.match(out.json.next, /A person selects the update set and the application in the instance's UI/, script);
+          assert.match(out.json.next, /a separate AI account, only a person's signed selection when a story frame opens may select it \(B-945/, script);
+        }
+      }
+    }
+  });
+}
+
+test("B-259: --allow of either update-set rule exits 64 before anything is sent; another literal preference name stays WRITE-PREFERENCE at W", async () => {
+  for (const rule of ["WRITE-UPDATESET-SWITCH", "WRITE-UPDATESET-LIFECYCLE"]) {
+    for (const allow of [rule, `WRITE-SECURITY-TABLE,${rule}`]) {
+      const { exit, json, instance } = await cli(["run", "--write", "--reason", "x", "--allow", allow], SWITCH_FORMS[0]);
+      assert.deepEqual([exit, json.failure], [64, "usage"], allow);
+      assert.match(json.message, new RegExp(`--allow ${rule}: ${rule} is on the never list; no flag unlocks it`));
+      assert.deepEqual(instance.calls, []);
+    }
+  }
+  const other = "gs.getUser().setPreference('x_acme.rows_per_page', '50');\nreturn 1;";
+  const blocked = await cli(["run"], other);
+  assert.deepEqual([blocked.exit, blocked.json.failure], [3, "blocked"]);
+  const preference = blocked.json.analysis.findings.find((f) => f.rule === "WRITE-PREFERENCE");
+  assert.deepEqual([preference?.action, preference?.unlock, preference?.never], ["block", "--write", undefined]);
+  assert.ok(!blocked.json.analysis.findings.some((f) => f.never));
+  const sent = await cli(["run", "--write", "--reason", "x"], other, PROFILES.unprotected, { approve: true });
+  assert.equal(sent.exit, 0, sent.stdout);
+  assert.ok(sent.instance.calls.length > 0);
+});
+
+test("B-259: saveRecord is X (WRITE-UPDATESET-ADD), an ecc_queue insert is X (EXEC-REMOTE-MID), sp_widget is WRITE-CODE at X; all refused on a protected profile", async () => {
+  for (const [rule, script] of [
+    ["WRITE-UPDATESET-ADD", "var gr = new GlideRecord('incident');\nif (gr.get('abc')) new GlideUpdateManager2().saveRecord(gr);\nreturn 1;"],
+    ["EXEC-REMOTE-MID", "var q = new GlideRecord('ecc_queue');\nq.initialize();\nq.topic = 'Command';\nq.insert();\nreturn 1;"],
+    ["WRITE-CODE", "var w = new GlideRecord('sp_widget');\nif (w.get('abc')) {\n  w.setValue('script', 'x');\n  w.update();\n}\nreturn 1;"],
+  ]) {
+    const blocked = await cli(["run", "--write", "--reason", "x"], script);
+    const finding = blocked.json.analysis.findings.find((f) => f.rule === rule);
+    assert.deepEqual([blocked.exit, finding?.action, finding?.unlock], [3, "block", `--allow ${rule}`], rule);
+    assert.deepEqual(blocked.instance.calls, [], rule);
+    if (rule !== "WRITE-UPDATESET-ADD") assert.equal(finding.table, rule === "WRITE-CODE" ? "sp_widget" : "ecc_queue", rule);
+    const refused = await cli(["run", ...TICKET, "--write", "--allow", rule], script, PROFILES.protected);
+    assert.deepEqual([refused.exit, refused.json.failure, refused.instance.calls.length], [3, "protected", 0], rule);
+    assert.ok(
+      refused.json.analysis.findings.some((f) => f.rule === rule && f.resolve === "none"),
+      rule,
+    );
+    const sent = await cli(["run", "--write", "--reason", "x", "--allow", rule], script, PROFILES.unprotected, { approve: true });
+    assert.equal(sent.exit, 0, `${rule}: ${sent.stdout}`);
+  }
 });

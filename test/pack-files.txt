@@ -9,6 +9,7 @@ build/agent-recipe.js
 build/analyzer/api.js
 build/analyzer/ast.js
 build/analyzer/attempts.js
+build/analyzer/data/code-tables.json
 build/analyzer/data/dangerous.json
 build/analyzer/data/es-features.json
 build/analyzer/data/frame-read-strict.v1.json

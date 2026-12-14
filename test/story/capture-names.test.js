@@ -97,3 +97,71 @@ test("resolveTables names the table behind a name; a name no row explains is unk
     ["sys_choice", "sys_documentation", "sys_dictionary", "sys_ui_policy_action", "x_acme_story_tracked", "unknown", "unknown"],
   );
 });
+
+test("two records that give one name are reported as a collision, never dropped", () => {
+  const op = (name, element) => ({ op: "insert", table: "sys_dictionary", sysId: ID, fields: { name, element } });
+  const r = expectedNames([op("a_b", "c"), op("a", "b_c")], []);
+  assert.equal(r.expected.length, 2);
+  assert.deepEqual(
+    r.collisions.map((c) => c.name),
+    ["sys_dictionary_a_b_c", "sys_documentation_a_b_c_en"],
+  );
+  assert.equal(expectedNames([op("a_b", "c"), op("a_b", "c")], []).collisions.length, 0);
+});
+
+test("a bad sys_id or name field never reaches a name", () => {
+  const bad = [
+    { op: "insert", table: "sys_properties", sysId: "../etc" },
+    { op: "insert", table: "sys_properties", sysId: ID.toUpperCase() },
+    { op: "insert", table: "sys_dictionary", sysId: ID, fields: { name: "a/b", element: "c" } },
+    { op: "insert", table: "sys_dictionary", sysId: ID, fields: { name: "a..", element: "c d" } },
+    { op: "insert", table: "sys_dictionary", sysId: ID, fields: { name: "a", element: "c\n" } },
+  ];
+  const r = expectedNames(bad, []);
+  assert.equal(r.expected.length, 0);
+  assert.equal(r.unknown.length, bad.length);
+});
+
+test("resolveTables is anchored: an override or a choice-set id is unknown, whatever the row order", () => {
+  const names = [
+    `sys_dictionary_override_${ID}`,
+    `sys_choice_set_${ID}`,
+    `sys_dictionary_x_${ID}`,
+    `sys_documentation_extra_${ID}`,
+    `sys_properties_${ID}x`,
+    `x/${ID}`,
+  ];
+  const expected = names.map(() => "unknown");
+  const map = validateNameMap(data());
+  assert.deepEqual(
+    resolveTables(names, map).map((x) => x.result),
+    expected,
+  );
+  const flipped = validateNameMap({ ...data(), rows: [...data().rows].reverse() });
+  assert.deepEqual(
+    resolveTables(names, flipped).map((x) => x.result),
+    expected,
+  );
+  assert.equal(resolveTables([`sys_properties_${ID}`], flipped)[0].table, "sys_properties");
+});
+
+test("a duplicate row, a row also unmapped, a non-string name and a fields mismatch are refused", () => {
+  const dup = data();
+  dup.rows.push({ ...dup.rows[3] });
+  assert.throws(() => validateNameMap(dup), /duplicate/);
+  const both = data();
+  both.unmapped.push({ ...both.unmapped[0], table: "sys_choice" });
+  assert.throws(() => validateNameMap(both), /both a row and unmapped/);
+  const nm = data();
+  nm.rows[0].name = 7;
+  assert.throws(() => validateNameMap(nm), /name template/);
+  const nt = data();
+  nt.rows[0].table = { x: 1 };
+  assert.throws(() => validateNameMap(nt), /identifier/);
+  const mismatch = data();
+  mismatch.rows[0].fields = ["name"];
+  assert.throws(() => validateNameMap(mismatch), /fields differ/);
+  const extra = data();
+  extra.rows[3].fields = ["name"];
+  assert.throws(() => validateNameMap(extra), /fields differ/);
+});

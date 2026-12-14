@@ -21,6 +21,7 @@ const RULES = new Map(
     ["WRITE-NO-ROLLBACK", "R", false],
     ["SEC-IMPERSONATE", "X", false],
     ["WRITE-PROPERTY", "X", false],
+    ["NEVER-EVIDENCE", "X", false],
   ].map(([id, tier, suppressible]) => [id, { id, tier, suppressible }]),
 );
 
@@ -42,6 +43,8 @@ const DEFAULTS = {
   "WRITE-NO-ROLLBACK": ["warn", "fix"],
   "SEC-IMPERSONATE": ["block", "approve"],
   "WRITE-PROPERTY": ["block", "approve"],
+  // As a rule that forgot the list would report it: the policy makes it a never finding.
+  "NEVER-EVIDENCE": ["block", "approve"],
 };
 
 let nextLine = 1;
@@ -474,4 +477,57 @@ test("the input findings are not mutated", () => {
 
 test("a finding for an unregistered rule is an internal error, never silently tier R", () => {
   assert.throws(() => decide({ findings: [{ ...finding("WRITE-DML"), rule: "WRITE-MYSTERY" }], flags: {} }), /unregistered rule WRITE-MYSTERY/);
+});
+
+// --- B-019: the never list ----------------------------------------------------------------
+
+test("a never finding blocks on every profile under every flag, comment and stale knowledge; the profile does not refuse it, and nothing names a flag", () => {
+  const flagSets = [
+    {},
+    { write: true },
+    { allow: ["WRITE-PROPERTY"] },
+    { force: true },
+    { allowHeavy: true },
+    { write: true, allow: ["WRITE-PROPERTY", "SEC-IMPERSONATE"], force: true, allowHeavy: true },
+  ];
+  const contexts = [
+    { protected: false },
+    { protected: false, knowledgeStale: true, kbUnverified: true },
+    { protected: true },
+    { protected: true, confirmationLater: true },
+  ];
+  for (const context of contexts) {
+    for (const flags of flagSets) {
+      const r = decide({
+        findings: [finding("NEVER-EVIDENCE", { unlock: "--allow NEVER-EVIDENCE" }), finding("WRITE-PROPERTY")],
+        flags: { reason: "r", ...(context.protected ? { allowProtected: true } : {}), ...flags },
+        context,
+        suppressions: [{ rule: "NEVER-EVIDENCE", reason: "approved" }],
+      });
+      const at = JSON.stringify({ context, flags });
+      assert.deepEqual([r.decision, r.neverBlocked, r.writeRefused, r.usage], ["block", true, false, []], at);
+      const never = byRule(r, "NEVER-EVIDENCE");
+      assert.deepEqual([never.action, never.resolve, never.unlock, never.never], ["block", "none", undefined, true], at);
+      assert.ok(!r.refused.includes("NEVER-EVIDENCE") && !r.forced.includes("NEVER-EVIDENCE"), at);
+      assert.deepEqual(r.suppressed, [], at);
+      // The other X finding keeps its own treatment: refused on a protected profile, unlocked by --allow elsewhere.
+      assert.deepEqual(r.refused, context.protected ? ["WRITE-PROPERTY"] : [], at);
+      assert.ok(!r.findings.some((f) => f.rule === "META-WRITE-REFUSED"), at);
+    }
+  }
+});
+
+test("--allow of a never rule is a usage error, alone or with other rules", () => {
+  for (const allow of [["NEVER-EVIDENCE"], ["WRITE-PROPERTY", "NEVER-EVIDENCE"]]) {
+    const r = decide({ findings: [finding("WRITE-PROPERTY")], flags: { allow } });
+    assert.equal(r.decision, "usage");
+    assert.deepEqual(r.usage, ["--allow NEVER-EVIDENCE: NEVER-EVIDENCE is on the never list; no flag unlocks it"]);
+  }
+});
+
+test("without a never finding a protected write is still refused as protected, and a never finding outranks it", () => {
+  const write = decide({ findings: [finding("WRITE-PROPERTY")], flags: { write: true }, context: { protected: true } });
+  assert.deepEqual([write.decision, write.writeRefused, write.neverBlocked], ["protected", true, false]);
+  const both = decide({ findings: [finding("WRITE-PROPERTY"), finding("NEVER-EVIDENCE")], flags: { write: true }, context: { protected: true } });
+  assert.deepEqual([both.decision, both.writeRefused, both.neverBlocked], ["block", false, true]);
 });

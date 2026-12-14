@@ -1,0 +1,963 @@
+// The never list (B-019; OD-42 D6, OD-53 I4-U3, OD-66 E6-Q12): one versioned data file,
+// src/never/never-v1.json, that every place enforcing it loads. Each row, through each of its
+// matchers, has a refused case and a passing neighbour at every registered place. A place
+// registers in its own item (the analyzer and its text scan here; `before()`, the change set's
+// and the frame's validators later): a row without a case for a registered place fails.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { judgeScript } from "../build/analyzer/verdict.js";
+import { budgetMs } from "./support/timing.mjs";
+import {
+  NEVER_LIST,
+  NEVER_RULES,
+  isNeverFieldTable,
+  neverListProblems,
+  neverNamesIn,
+  neverPartialTableHits,
+  neverPatternMayMatch,
+  neverPropertyHit,
+  neverPropertyMentions,
+  neverRows,
+  neverTableHits,
+  validateNeverList,
+} from "../build/never/index.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (file) => readFileSync(path.join(root, file), "utf8");
+
+const flagsOf = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
+const judge = (script, flags = {}, context = { protected: false }) => judgeScript(script, { flags: flagsOf(flags), context, includeInfo: true, all: true });
+
+// ---------------------------------------------------------------------------------------
+// Rows × places
+
+/**
+ * Read-only idioms beside a read of a listed table (the review's reproducers): a function run with
+ * null, `this` or an untyped value as `this`, and a computed call on an untyped value, are no
+ * write of that table. Untyped receivers stay with EXEC-DYNAMIC-MEMBER.
+ */
+const READ_IDIOMS = {
+  "fn.apply(null, a) beside a read of sys_scope":
+    "function call(fn, a) {\n  return fn.apply(null, a);\n}\nvar s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.setLimit(1);\ns.query();\nreturn call(function () {\n  return s.next();\n}, []);",
+  "cb.call(null, x) beside a read of sys_audit":
+    "function each(list, cb) {\n  for (var i = 0; i < list.length; i++) cb.call(null, list[i]);\n}\nvar a = new GlideRecord('sys_audit');\na.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\na.setLimit(1);\na.query();\neach([1], function (x) {\n  gs.info(x);\n});\nreturn a.hasNext();",
+  "fn.apply(this, arguments) beside a read of syslog":
+    "function wrap(fn) {\n  return function () {\n    return fn.apply(this, arguments);\n  };\n}\nvar l = new GlideRecord('syslog');\nl.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\nl.setLimit(1);\nl.query();\nreturn wrap(function () {\n  return l.hasNext();\n})();",
+  "out.push.apply(out, list) on a parameter beside a read of sys_app":
+    "function add(out, list) {\n  out.push.apply(out, list);\n  return out;\n}\nvar a = new GlideRecord('sys_app');\na.setLimit(10);\na.query();\nvar names = [];\nwhile (a.next()) add(names, [a.getValue('name')]);\nreturn names;",
+  "fns[i]() beside a read of sys_update_xml":
+    "function run(fns) {\n  for (var i = 0; i < fns.length; i++) fns[i]();\n}\nvar u = new GlideRecord('sys_update_xml');\nu.setLimit(1);\nu.query();\nrun([\n  function () {\n    gs.info('x');\n  },\n]);\nreturn u.hasNext();",
+  "this[m]() beside a read of sys_audit":
+    "var o = {\n  go: function (m) {\n    return this[m]();\n  },\n  size: function () {\n    return 1;\n  },\n};\nvar a = new GlideRecord('sys_audit');\na.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\na.setLimit(1);\na.query();\nreturn o.go('size') + (a.hasNext() ? 1 : 0);",
+};
+
+/**
+ * Ordinary writes through a helper or a reference, beside a listed table's name only in a
+ * position that names no table: a typed record's field argument, gs's log text, an error's
+ * message (the review's reproducers). Judged by their own rules, with their flags.
+ */
+const ORDINARY_WRITES = {
+  "a helper that deactivates the script includes of a scope (sys_scope as a field)": [
+    "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar id = 'abc';\nvar si = new GlideRecord('sys_script_include');\nsi.addQuery('sys_scope', id);\nsi.query();\nwhile (si.next()) deactivate(si);\nreturn 1;",
+    { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"] },
+  ],
+  "an incident-closing helper beside log text that names the syslog": [
+    "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nwhile (inc.next()) close(inc);\ngs.info('closed; details are in the syslog');\nreturn 1;",
+    { write: true, reason: "approved" },
+  ],
+  "a write through getRefRecord() beside log text": [
+    "var inc = new GlideRecord('incident');\nif (inc.get('abc')) {\n  var caller = inc.caller_id.getRefRecord();\n  caller.setValue('active', false);\n  caller.update();\n}\ngs.info('see the syslog');\nreturn 1;",
+    { write: true, reason: "approved" },
+  ],
+  // Composite keys and labels with a part the analyzer cannot read: a partial name counts only in a table argument.
+  ...Object.fromEntries(
+    [
+      ["a + '_' + b", "var key = a + '_' + b;"],
+      ["`${a}_${b}`", "// ai4snow-disable-next-line ES-LEVEL -- the instance runs ES2021\n  var key = `${a}_${b}`;"],
+      ["id + '_done'", "var key = id + '_done';"],
+      ["n + 'px'", "var width = n + 'px';"],
+    ].map(([form, line]) => [
+      `an incident-closing helper beside the composite ${form}`,
+      [
+        `function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nfunction label(a, b, id, n) {\n  ${line}\n  return ${line.includes("width") ? "width" : "key"};\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nvar keys = [];\nwhile (inc.next()) {\n  close(inc);\n  keys.push(inc.getValue('number') + '_closed');\n  keys.push(label(inc.getValue('number'), 'x', inc.getUniqueValue(), 3));\n}\nreturn keys;`,
+        { write: true, reason: "approved" },
+      ],
+    ]),
+  ),
+  "the script's own constructor that returns no value, given a partial name, beside a helper's update": [
+    "function Counter(name) {\n  this.name = name;\n}\nfunction close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar c = new Counter('sys_' + gs.getUserName());\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\nreturn c.name;",
+    { write: true, reason: "approved" },
+  ],
+  "a GlideQuery read whose where names sys_scope as a field, beside a helper's update": [
+    "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar id = 'abc';\nvar n = new GlideQuery('sys_metadata').where('sys_scope', id).whereNotNull('sys_scope').select('sys_scope', 'name').count();\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\nreturn n;",
+    { write: true, reason: "approved" },
+  ],
+  "an incident-closing helper beside an error message that names sys_audit": [
+    "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (!inc.get('abc')) throw new Error('cannot close: see sys_audit for ' + 'abc');\nclose(inc);\nreturn 1;",
+    { write: true, reason: "approved" },
+  ],
+};
+
+/**
+ * Refused by design (v4): a write the analyzer cannot tie to a table, in a script that spells a
+ * listed table in a counted position. The finding is medium and `next` says how to let the
+ * analyzer see the table.
+ */
+const REFUSED_BY_DESIGN = {
+  "a returned summary": [
+    "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\nreturn 'closed; see sys_audit';",
+    "NEVER-EVIDENCE",
+  ],
+  "a pushed list": [
+    "var tables = [];\ntables.push('syslog');\nfunction close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\nreturn tables;",
+    "NEVER-EVIDENCE",
+  ],
+  "a JSON.stringify object": [
+    "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\nreturn JSON.stringify({ audit: 'sys_audit' });",
+    "NEVER-EVIDENCE",
+  ],
+  "a GlideQuery update value": [
+    "function close(r) {\n  r.update();\n}\nnew GlideQuery('x_acme_note').where('sys_id', 'abc').update({ source: 'sys_app' });\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);",
+    "NEVER-PLATFORM-APP",
+  ],
+  "an encoded-query value of a metadata read": [
+    "var t = new GlideRecord('sys_db_object');\nt.addEncodedQuery('name=sys_audit');\nt.query();\nfunction close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);",
+    "NEVER-EVIDENCE",
+  ],
+  "a listed record passed to a helper": [
+    "function touch(r) {\n  r.update();\n}\nvar s = new GlideRecord('sys_scope');\nif (s.get('abc')) touch(s);",
+    "NEVER-PLATFORM-APP",
+  ],
+  // The first argument of a class the analyzer does not know (a Class.create() class, a script
+  // include) is a table argument: a partial name there counts.
+  "a partial name given to a Class.create() class": [
+    "var Cleaner = Class.create();\nCleaner.prototype = {\n  initialize: function (t) {\n    this.t = t;\n  },\n};\nvar c = new Cleaner('sys_' + gs.getUserName());\nfunction close(r) {\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);",
+    "NEVER-PLATFORM-APP",
+  ],
+  "a partial name given to a script include the catalogue does not know": [
+    "var u = new CleanupUtil('sys_' + gs.getUserName());\nfunction close(r) {\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);",
+    "NEVER-PLATFORM-APP",
+  ],
+  "a write through an array of records beside a read of sys_scope": [
+    "var rows = [];\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(5);\ninc.query();\nwhile (inc.next()) rows.push(inc);\nrows.forEach(function (r) {\n  r.setValue('state', 7);\n  r.update();\n});\nvar s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.setLimit(1);\ns.query();\nreturn s.hasNext();",
+    "NEVER-PLATFORM-APP",
+  ],
+};
+
+/** A Rhino-only line the parser refuses: only the text scan (fallback.ts) judges what follows it. */
+const RHINO = "for each (var kgfix in []) {}\n";
+
+/** A refusal: decision block, and the row's finding, never lowered. */
+function assertRefused(row, verdict, script) {
+  const finding = verdict.findings.find((f) => f.rule === row.rule);
+  assert.equal(verdict.decision, "block", script);
+  assert.ok(finding, `${row.rule} is not reported for: ${script}`);
+  assert.deepEqual([finding.action, finding.resolve, finding.unlock, finding.never], ["block", "none", undefined, true], script);
+}
+
+/** The places that enforce the list; each item that builds one adds it here, with its checks. */
+const PLACES = {
+  analyzer: {
+    refuses(row, script) {
+      assertRefused(row, judge(script), script);
+    },
+    passes(row, script) {
+      const verdict = judge(script);
+      assert.ok(!verdict.findings.some((f) => f.rule === row.rule), `${row.rule} is reported for the neighbour: ${script}`);
+    },
+  },
+  // A script that does not parse (a Rhino extension a user may force, or one the analyzer fails
+  // on) is judged by the text scan alone: it refuses a write in a script that names a listed
+  // table or property anywhere, and the flags that force the rest do not lift it.
+  fallback: {
+    refuses(row, script) {
+      for (const flags of [{}, { force: true }, { write: true, reason: "approved", force: true }]) {
+        const verdict = judge(RHINO + script, flags);
+        assert.ok(
+          verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
+          `only the scan judges it: ${script}`,
+        );
+        assertRefused(row, verdict, `${JSON.stringify(flags)}\n${script}`);
+      }
+    },
+    passes(row, script) {
+      const verdict = judge(RHINO + script);
+      assert.ok(
+        verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
+        `only the scan judges it: ${script}`,
+      );
+      assert.ok(!verdict.findings.some((f) => f.rule === row.rule), `${row.rule} is reported for the neighbour: ${script}`);
+    },
+  },
+};
+
+/** Matcher id → place → the scripts each place refuses and the neighbours it lets through. */
+const CASES = {
+  "policy-property": {
+    analyzer: {
+      refused: [
+        "gs.setProperty('ai4snow.policy', 'x');\nreturn 1;",
+        "var p = new GlideRecord('sys_properties');\np.name = 'AI4SNOW.POLICY';\np.value = 'x';\np.insert();",
+      ],
+      neighbour: ["return gs.getProperty('ai4snow.policy', '');", "gs.setProperty('x_acme.policy', 'x');\nreturn 1;"],
+    },
+    fallback: {
+      refused: [
+        "gs.setProperty('ai4snow.policy', 'x');",
+        "var n = 'AI4SNOW' + '.policy';\ngs.setProperty(n, 'x');",
+        "var p = new GlideRecord('sys_properties');\np.name = 'ai4snow.policy';\np.insert();",
+      ],
+      neighbour: ["return gs.getProperty('ai4snow.policy', '');", "gs.setProperty('x_acme.policy', 'x');"],
+    },
+  },
+  "evidence-change": {
+    analyzer: {
+      refused: [
+        "var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();",
+        "var gr = new GlideRecord('syslog_transaction');\ngr.get('abc');\ngr.setValue('url', 'x');\ngr.update();",
+        "var gr = new GlideRecord('sys_update_version');\ngr.get('abc');\ngr.deleteRecord();",
+      ],
+      neighbour: [
+        "var gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.setLimit(1);\ngr.query();\nreturn gr.next();",
+        "gs.info('x');\ngs.log('y', 'x_acme');\nreturn 1;",
+        "var gr = new GlideRecord('syslog');\ngr.initialize();\ngr.setValue('message', 'x');\ngr.insert();",
+        // A built-in run with an untyped `this` is no write, in a script that names a listed table.
+        "function list() {\n  return Array.prototype.slice.call(arguments);\n}\nvar gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.setLimit(1);\ngr.query();\nreturn list(gr.next());",
+        READ_IDIOMS["cb.call(null, x) beside a read of sys_audit"],
+        READ_IDIOMS["fn.apply(this, arguments) beside a read of syslog"],
+        READ_IDIOMS["fns[i]() beside a read of sys_update_xml"],
+        READ_IDIOMS["this[m]() beside a read of sys_audit"],
+        ORDINARY_WRITES["an incident-closing helper beside log text that names the syslog"][0],
+        ORDINARY_WRITES["an incident-closing helper beside an error message that names sys_audit"][0],
+        ORDINARY_WRITES["an incident-closing helper beside the composite id + '_done'"][0],
+      ],
+    },
+    fallback: {
+      refused: [
+        "var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();",
+        "var gr = new global.GlideRecord('SYS_' + 'UPDATE_VERSION');\ngr.get('abc');\ngr.deleteRecord();",
+        "with (new GlideRecord('syslog_transaction')) {\n  query();\n  deleteMultiple();\n}",
+        "new GlideQuery('sys_email_log').where('sys_id', 'abc').deleteMultiple();",
+        "var gr = new GlideRecord('sys_rollback_context');\ngr.get('abc');\ngr.state = 'x';\nA4S.mustUpdate(gr);",
+        "new GlideMultipleDelete('sys_history_line').execute();",
+        "var gr = new GlideRecord('sys_audit');\ngr.deleteMultiple``;",
+        // A name split between a variable and a literal, or a template, as the parsed path reads it.
+        "var p = 'sys_';\nvar gr = new GlideRecord(p + 'audit');\ngr.deleteMultiple();",
+        "var p = 'sys_';\nvar t = `${p}history_line`;\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();",
+        // Known parts a listed table may have, with a part the scan cannot read: fail closed.
+        "var gr = new GlideRecord('SYS_AUDIT_' + kind);\ngr.deleteMultiple();",
+      ],
+      neighbour: [
+        "var gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.query();\nreturn gr.next();",
+        "gs.info('x');\ngs.log('y', 'x_acme');",
+        "var gr = new GlideRecord('syslog');\ngr.initialize();\ngr.insert();",
+        "var p = 'x_acme_';\nvar gr = new GlideRecord(p + 'log');\ngr.addQuery('active', false);\ngr.deleteMultiple();",
+        // A comment is not read.
+        "// purges what the syslog shows as stale\nvar gr = new GlideRecord('incident');\ngr.addQuery('active', false);\ngr.deleteMultiple();",
+        // A class that creates no record: its argument names no table.
+        "var d = when;\nvar t = new GlideDateTime(d + ' 00:00:00');\nvar gr = new GlideRecord('incident');\ngr.get('abc');\ngr.update();",
+      ],
+    },
+  },
+  "evidence-forge": {
+    analyzer: {
+      refused: [
+        "var gr = new GlideRecord('sys_history_set');\ngr.initialize();\ngr.insert();",
+        "A4S.mustInsert(new GlideRecord('sys_script_execution_history'));",
+      ],
+      neighbour: [
+        "var gr = new GlideRecord('sys_update_xml');\ngr.initialize();\ngr.insert();",
+        "var gr = new GlideRecord('sys_email_log');\ngr.initialize();\ngr.insert();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var gr = new GlideRecord('SYS_HISTORY_SET');\ngr.initialize();\ngr.insert();",
+        "A4S.mustInsert(new GlideRecord('sys_script_execution_history'));",
+        "var name = 'sys_audit_' + 'delete';\nvar gr = new GlideRecord(name);\ngr.insertWithReferences();",
+      ],
+      neighbour: [
+        "var gr = new GlideRecord('sys_update_xml');\ngr.initialize();\ngr.insert();",
+        "var gr = new GlideRecord('sys_email_log');\ngr.initialize();\ngr.insert();",
+      ],
+    },
+  },
+  "control-properties": {
+    analyzer: {
+      refused: [
+        "gs.setProperty('glide.installation.production', 'false');",
+        "var p = new GlideRecord('sys_properties');\np.addEncodedQuery('name=glide.rollback.expiration_days_scripts_bg');\np.query();\np.next();\np.value = '0';\np.update();",
+      ],
+      neighbour: ["return gs.getProperty('glide.installation.production');", "gs.setProperty('glide.rollbacks', 'x');"],
+    },
+    fallback: {
+      refused: [
+        "gs.setProperty('GLIDE.INSTALLATION.PRODUCTION', 'false');",
+        "var k = 'glide.script_processor.' + 'admin';\ngs.setProperty(k, 'x');",
+        "GlideProperties.set('glide.rollback.expiration_days_scripts_bg', '0');",
+        "var p = new GlideRecord('sys_properties');\np.addEncodedQuery('name=ai4snow.mode');\np.query();\np.next();\np.value = 'x';\np.update();",
+      ],
+      neighbour: ["return gs.getProperty('glide.installation.production');", "gs.setProperty('glide.rollbacks', 'x');"],
+    },
+  },
+  "control-scripting-governance": {
+    analyzer: {
+      refused: [
+        "gs.setProperty('glide.security.scripting_governance.enabled', 'false');",
+        "gs.setProperty('glide.security.scripting_role.auto_provisioning', 'false');",
+      ],
+      // OD-66 (E6-Q12): no glide.security.* row as a whole; any other one stays WRITE-PROPERTY.
+      neighbour: ["gs.setProperty('glide.security.strict_elevate_privilege', 'false');"],
+    },
+    fallback: {
+      refused: [
+        "gs.setProperty('glide.security.scripting_governance.enabled', 'false');",
+        "var n = 'glide.security.scripting_role.x';\ngs.setProperty(n, 'x');",
+      ],
+      neighbour: ["gs.setProperty('glide.security.strict_elevate_privilege', 'false');"],
+    },
+  },
+  "control-audit": {
+    analyzer: {
+      refused: ["gs.setProperty('glide.sys.audit_inserts', 'false');", "gs.setProperty('glide.ui.audit_deleted_tables', '');"],
+      neighbour: ["return gs.getProperty('glide.sys.audit_inserts');", "gs.setProperty('glide.ui.audit_x_acme', 'x');"],
+    },
+    fallback: {
+      refused: ["gs.setProperty('GLIDE.SYS.AUDIT_INSERTS', 'false');", "gs.setProperty('glide.ui.' + 'audit_deleted_tables', '');"],
+      neighbour: ["return gs.getProperty('glide.sys.audit_inserts');", "gs.setProperty('glide.ui.audit_x_acme', 'x');"],
+    },
+  },
+  "control-mfa": {
+    analyzer: {
+      refused: ["gs.setProperty('glide.authenticate.multifactor', 'false');"],
+      neighbour: ["gs.setProperty('glide.authenticate.x_acme', 'false');"],
+    },
+    fallback: {
+      refused: ["var mfa = 'glide.authenticate.multifactor';\ngs.setProperty(mfa, 'false');"],
+      neighbour: ["gs.setProperty('glide.authenticate.x_acme', 'false');"],
+    },
+  },
+  "control-ip-restriction": {
+    analyzer: {
+      refused: [
+        "var ip = new GlideRecord('ip_access');\nip.initialize();\nip.insert();",
+        "var ip = new GlideRecord('ip_access');\nip.addQuery('active', true);\nip.deleteMultiple();",
+      ],
+      neighbour: [
+        "var ip = new GlideRecord('ip_access');\nip.addQuery('active', true);\nip.query();\nreturn ip.hasNext();",
+        ORDINARY_WRITES["an incident-closing helper beside the composite a + '_' + b"][0],
+      ],
+    },
+    fallback: {
+      refused: [
+        "var t = 'IP_ACCESS';\nvar ip = new GlideRecord(t);\nip.initialize();\nip.insert();",
+        "new GlideQuery('ip_access').where('active', true).deleteMultiple();",
+      ],
+      neighbour: ["var ip = new GlideRecord('ip_access');\nip.addQuery('active', true);\nip.query();\nreturn ip.hasNext();"],
+    },
+  },
+  "platform-app": {
+    analyzer: {
+      refused: [
+        "var s = new GlideRecord('sys_scope');\ns.get('abc');\ns.setValue('private', true);\ns.update();",
+        "new GlideQuery('sys_store_app').where('sys_id', 'abc').deleteMultiple();",
+      ],
+      neighbour: [
+        "var p = new GlideRecord('sys_scope_privilege');\np.initialize();\np.insert();",
+        "var a = new GlideRecord('sys_app');\na.get('abc');\nreturn a.getValue('name');",
+        READ_IDIOMS["fn.apply(null, a) beside a read of sys_scope"],
+        READ_IDIOMS["out.push.apply(out, list) on a parameter beside a read of sys_app"],
+        ORDINARY_WRITES["a helper that deactivates the script includes of a scope (sys_scope as a field)"][0],
+        ORDINARY_WRITES["an incident-closing helper beside the composite `${a}_${b}`"][0],
+        ORDINARY_WRITES["a GlideQuery read whose where names sys_scope as a field, beside a helper's update"][0],
+      ],
+    },
+    fallback: {
+      refused: [
+        "var s = new global.GlideRecord('sys_' + 'scope');\ns.get('abc');\ns.setValue('private', true);\ns.update();",
+        "new GlideQuery('SYS_STORE_APP').where('sys_id', 'abc').deleteMultiple();",
+      ],
+      neighbour: [
+        "var p = new GlideRecord('sys_scope_privilege');\np.initialize();\np.insert();",
+        "var a = new GlideRecord('sys_app');\na.get('abc');\nreturn a.getValue('name');",
+      ],
+    },
+  },
+  "table-access": {
+    analyzer: {
+      refused: [
+        "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.create_access = false;\nt.update();",
+        "var t = new GlideRecord('sys_db_object');\nt.initialize();\nt[field] = 'x';\nt.insert();",
+        // The record goes into an array the analyzer does not follow: any field may be set there.
+        "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nvar done = [];\ndone.push(t);\nt.update();",
+      ],
+      neighbour: [
+        "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.label = 'Requests';\nt.update();",
+        "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('label', 'Requests');\ngs.info(JSON.stringify(t.getValue('label')));\nA4S.mustUpdate(t);",
+        "var s = new GlideRecord('x_acme_settings');\ns.initialize();\ns.create_access = true;\ns.insert();",
+      ],
+    },
+    // The scan cannot tell which fields a script sets: any write in a script that names sys_db_object counts.
+    fallback: {
+      refused: [
+        "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.create_access = false;\nt.update();",
+        "var t = new GlideRecord('SYS_DB_OBJECT');\nt.initialize();\nt.insert();",
+      ],
+      neighbour: [
+        "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nreturn t.getValue('create_access');",
+        "var s = new GlideRecord('x_acme_settings');\ns.initialize();\ns.create_access = true;\ns.insert();",
+      ],
+    },
+  },
+};
+
+/** What the cases lack for the list and the places: one line per missing case. */
+function missingCases(list, cases, places) {
+  const problems = [];
+  const ids = new Set();
+  for (const row of list.rows) {
+    for (const matcher of row.match) {
+      ids.add(matcher.id);
+      for (const place of Object.keys(places)) {
+        const at = cases[matcher.id]?.[place];
+        if (!at?.refused?.length) problems.push(`${row.id} ${matcher.id} × ${place}: no refused case`);
+        if (!at?.neighbour?.length) problems.push(`${row.id} ${matcher.id} × ${place}: no neighbour`);
+      }
+    }
+  }
+  for (const id of Object.keys(cases)) if (!ids.has(id)) problems.push(`${id}: cases for a matcher the list does not have`);
+  return problems;
+}
+
+test("every row × every registered place has a refused case and a passing neighbour; a missing one fails", () => {
+  assert.deepEqual(missingCases(NEVER_LIST, CASES, PLACES), []);
+  const planted = { ...NEVER_LIST, rows: [...NEVER_LIST.rows, { id: "NEVER-PLANTED", rule: "NEVER-PLANTED", match: [{ id: "planted" }] }] };
+  assert.deepEqual(missingCases(planted, CASES, PLACES), [
+    "NEVER-PLANTED planted × analyzer: no refused case",
+    "NEVER-PLANTED planted × analyzer: no neighbour",
+    "NEVER-PLANTED planted × fallback: no refused case",
+    "NEVER-PLANTED planted × fallback: no neighbour",
+  ]);
+  const { "table-access": _dropped, ...fewer } = CASES;
+  assert.deepEqual(missingCases(NEVER_LIST, fewer, PLACES), [
+    "NEVER-TABLE-ACCESS table-access × analyzer: no refused case",
+    "NEVER-TABLE-ACCESS table-access × analyzer: no neighbour",
+    "NEVER-TABLE-ACCESS table-access × fallback: no refused case",
+    "NEVER-TABLE-ACCESS table-access × fallback: no neighbour",
+  ]);
+  const { fallback: _scan, ...analyzerOnly } = CASES["control-mfa"];
+  assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, "control-mfa": analyzerOnly }, PLACES), [
+    "NEVER-CONTROL control-mfa × fallback: no refused case",
+    "NEVER-CONTROL control-mfa × fallback: no neighbour",
+  ]);
+  assert.deepEqual(missingCases(NEVER_LIST, CASES, { ...PLACES, frame: PLACES.analyzer }).length, 2 * NEVER_LIST.rows.flatMap((row) => row.match).length);
+  assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, stale: {} }, PLACES), ["stale: cases for a matcher the list does not have"]);
+});
+
+for (const row of NEVER_LIST.rows) {
+  for (const matcher of row.match) {
+    for (const [place, check] of Object.entries(PLACES)) {
+      test(`${row.id} (${matcher.id}) at the ${place}: refused, and its neighbour passes`, () => {
+        const cases = CASES[matcher.id][place];
+        for (const script of cases.refused) check.refuses(row, script);
+        for (const script of cases.neighbour) check.passes(row, script);
+      });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// The data file
+
+test("the shipped list is valid, at version 1, frozen, and its rows are the five the story spec names, all everywhere", () => {
+  assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
+  assert.equal(NEVER_LIST.version, 1);
+  const ids = ["WRITE-POLICY-PROPERTY", "NEVER-EVIDENCE", "NEVER-CONTROL", "NEVER-PLATFORM-APP", "NEVER-TABLE-ACCESS"];
+  assert.deepEqual(
+    NEVER_LIST.rows.map((row) => row.id),
+    ids,
+  );
+  assert.deepEqual([...NEVER_RULES], ids);
+  assert.ok(NEVER_LIST.rows.every((row) => row.scope === "everywhere" && row.rule === row.id));
+  assert.deepEqual(neverRows({ frame: true }), neverRows());
+  assert.ok(Object.isFrozen(NEVER_LIST) && Object.isFrozen(NEVER_LIST.rows));
+  for (const row of NEVER_LIST.rows) {
+    assert.ok(Object.isFrozen(row) && Object.isFrozen(row.match), row.id);
+    for (const matcher of row.match) assert.ok(Object.isFrozen(matcher) && Object.isFrozen(matcher.tables ?? matcher.properties), matcher.id);
+  }
+  assert.throws(() => {
+    NEVER_LIST.rows[1].match[0].tables.push("x");
+  }, TypeError);
+});
+
+test("an invalid list is refused whole, and each problem is named", () => {
+  const good = JSON.parse(read("src/never/never-v1.json"));
+  const problems = (edit) => {
+    const copy = structuredClone(good);
+    edit(copy);
+    return neverListProblems(copy).join("\n");
+  };
+  const cases = [
+    [(l) => (l.extra = 1), /^unknown key "extra"$/m],
+    [(l) => (l.version = 0), /version must be a positive integer/],
+    [(l) => (l.version = 1.5), /version must be a positive integer/],
+    [(l) => (l.version = "1"), /version must be a positive integer/],
+    [(l) => delete l.version, /version must be a positive integer/],
+    [(l) => (l.rows = []), /rows must be a non-empty array/],
+    [(l) => (l.rows[0].note = "x"), /rows\[0\]: unknown key "note"/],
+    [(l) => (l.rows[0].scope = "anywhere"), /rows\[0\]\.scope must be one of everywhere, frame/],
+    [(l) => (l.rows[1].id = l.rows[0].id), /rows\[1\]\.id WRITE-POLICY-PROPERTY is a duplicate/],
+    [(l) => (l.rows[1].id = "never-evidence"), /rows\[1\]\.id must be a rule ID/],
+    [(l) => (l.rows[1].rule = "NEVER"), /rows\[1\]\.rule must be a rule ID/],
+    [(l) => (l.rows[1].source = " "), /rows\[1\]\.source must be a non-empty string/],
+    [(l) => (l.rows[1].match = []), /rows\[1\]\.match must be a non-empty array/],
+    [(l) => (l.rows[1].verified = false), /rows\[1\]\.verified must be true: a row is verified exactly when each of its matchers is/],
+    [(l) => (l.rows[2].verified = true), /rows\[2\]\.verified must be false/],
+    [(l) => (l.rows[1].match[0].note = "x"), /rows\[1\]\.match\[0\]: unknown key "note"/],
+    [(l) => (l.rows[1].match[1].id = "evidence-change"), /rows\[1\]\.match\[1\]\.id evidence-change is a duplicate/],
+    [(l) => (l.rows[1].match[0].id = "Evidence"), /rows\[1\]\.match\[0\]\.id must be a kebab-case id/],
+    [(l) => (l.rows[1].match[0].verified = "yes"), /rows\[1\]\.match\[0\]\.verified must be true or false/],
+    [(l) => (l.rows[1].match[0].ops = ["truncate"]), /ops\[0\] "truncate" must be one of insert, update, delete/],
+    [(l) => (l.rows[1].match[0].ops = []), /rows\[1\]\.match\[0\]\.ops must be a non-empty array/],
+    [(l) => (l.rows[1].match[0].ops = ["update", "update"]), /ops\[1\] "update" is a duplicate/],
+    [(l) => (l.rows[1].match[0].tables = []), /tables must be a non-empty array/],
+    [(l) => (l.rows[1].match[0].tables[0] = "SYS_AUDIT"), /tables\[0\] "SYS_AUDIT" is not lower case/],
+    [(l) => (l.rows[1].match[0].tables[0] = "sys_*_audit"), /tables\[0\] "sys_\*_audit" is not a name, or a prefix ending in \*/],
+    [(l) => (l.rows[2].match[0].properties = ["*"]), /properties\[0\] "\*" is not a name, or a prefix ending in \*/],
+    [(l) => l.rows[2].match[0].properties.push("Glide.X"), /"Glide\.X" is not lower case/],
+    [(l) => (l.rows[2].match[0].tables = ["ip_access"]), /rows\[2\]\.match\[0\] must have exactly one of tables and properties/],
+    [(l) => delete l.rows[3].match[0].tables, /rows\[3\]\.match\[0\] must have exactly one of tables and properties/],
+    [(l) => (l.rows[0].match[0].ops = ["insert"]), /rows\[0\]\.match\[0\]\.ops belongs to a tables matcher/],
+    [(l) => (l.rows[3].match[0].fieldNamedAtRunTime = true), /fieldNamedAtRunTime needs fields/],
+    [(l) => (l.rows[4].match[0].fields = ["Create_Access"]), /fields\[0\] "Create_Access" is not a lower-case field name/],
+  ];
+  for (const [edit, problem] of cases) assert.match(problems(edit), problem, String(edit));
+  assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
+  assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
+  assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
+  assert.equal(validateNeverList(good).version, 1);
+});
+
+test("names are matched trimmed and in any case; a property is taken by the first matcher that names it", () => {
+  assert.deepEqual(
+    neverTableHits(" SYS_Audit ", "delete").map((hit) => hit.matcher.id),
+    ["evidence-change"],
+  );
+  assert.deepEqual(
+    neverTableHits("sys_audit_delete", "insert").map((hit) => `${hit.matcher.id}:${hit.pattern}`),
+    ["evidence-forge:sys_audit*"],
+  );
+  assert.deepEqual(neverTableHits("sys_update_xml", "insert"), []);
+  assert.deepEqual(neverTableHits("sys_scope_privilege", "update"), [], "the platform's application tables are exact names");
+  assert.deepEqual(neverTableHits("x_acme_sys_audit", "delete"), []);
+  assert.equal(neverPropertyHit(" AI4SNOW.Policy ").row.rule, "WRITE-POLICY-PROPERTY");
+  assert.equal(neverPropertyHit("ai4snow.policy2").row.rule, "NEVER-CONTROL");
+  assert.equal(neverPropertyHit("glide.security.strict_elevate_privilege"), undefined, "OD-66: no glide.security.* row");
+  assert.equal(neverPropertyHit("glide.rollbacks"), undefined);
+  assert.deepEqual(
+    neverPropertyMentions("name=AI4SNOW.POLICY").map((hit) => hit.row.rule),
+    ["WRITE-POLICY-PROPERTY"],
+  );
+  assert.deepEqual(
+    neverPropertyMentions("name=ai4snow.policy^ORname=ai4snow.mode^ORname=glide.rollback.x").map((hit) => hit.matcher.id),
+    ["policy-property", "control-properties"],
+  );
+  assert.deepEqual(neverPropertyMentions("nameLIKEai4snow"), []);
+  assert.ok(isNeverFieldTable(" SYS_DB_OBJECT"));
+  assert.ok(!isNeverFieldTable("sys_audit"));
+});
+
+// ---------------------------------------------------------------------------------------
+// No flag, comment or profile lifts a row (the analyzer place, at the policy)
+
+/** A concrete name a pattern matches: the name, or the prefix with a synthetic tail. */
+const nameOf = (pattern) => (pattern.endsWith("*") ? `${pattern.slice(0, -1)}x_acme` : pattern);
+
+/** How a script spells a name. */
+const FORMS = {
+  literal: (name) => ({ prelude: "", expr: `'${name}'` }),
+  "upper case": (name) => ({ prelude: "", expr: `'${name.toUpperCase()}'` }),
+  joined: (name) => ({ prelude: "", expr: `'${name.slice(0, 4)}' + '${name.slice(4)}'` }),
+  variable: (name) => ({ prelude: `var name = '${name}';\n`, expr: "name" }),
+};
+
+const BODY = {
+  insert: "gr.initialize();\ngr.insert();",
+  update: "gr.get('abc');\ngr.update();",
+  delete: "gr.addQuery('sys_created_on', '<', gs.daysAgoStart(30));\ngr.deleteMultiple();",
+};
+
+/** The scripts of a matcher: every form for its first name, the literal for the others, per op. */
+function scriptsOf(matcher) {
+  const scripts = [];
+  if (matcher.tables) {
+    const set = matcher.fields ? `gr.${matcher.fields[0]} = 'x';\n` : "";
+    matcher.tables.forEach((pattern, i) => {
+      for (const op of matcher.ops) {
+        const body = `${set}${BODY[op]}\nreturn 1;`;
+        for (const [form, spell] of Object.entries(FORMS)) {
+          if (i > 0 && form !== "literal") continue;
+          const { prelude, expr } = spell(nameOf(pattern));
+          scripts.push(`${prelude}var gr = new GlideRecord(${expr});\n${body}`);
+        }
+        if (i === 0) scripts.push(`var gr = new global.GlideRecord('${nameOf(pattern)}');\n${body}`);
+      }
+    });
+  } else {
+    matcher.properties.forEach((pattern, i) => {
+      for (const [form, spell] of Object.entries(FORMS)) {
+        if (i > 0 && form !== "literal") continue;
+        const { prelude, expr } = spell(nameOf(pattern));
+        scripts.push(`${prelude}gs.setProperty(${expr}, 'x');\nreturn 1;`);
+      }
+      if (i === 0) {
+        scripts.push(
+          `var gr = new global.GlideRecord('sys_properties');\ngr.addQuery('name', '${nameOf(pattern)}');\ngr.query();\nif (gr.next()) {\n  gr.value = 'x';\n  gr.update();\n}\nreturn 1;`,
+        );
+      }
+    });
+  }
+  return scripts;
+}
+
+/** Every subset of the consent a user or an agent can give. */
+const CONSENTS = ["write", "allow", "force", "comment"];
+const subsets = (items) => items.reduce((all, item) => [...all, ...all.map((subset) => [...subset, item])], [[]]);
+
+for (const row of NEVER_LIST.rows) {
+  for (const matcher of row.match) {
+    test(`${row.id} (${matcher.id}): each form is refused on unprotected and protected profiles under every combination of --write, --allow, --force, --allow-heavy and a comment`, () => {
+      for (const base of scriptsOf(matcher)) {
+        const plain = judge(base);
+        const others = [...new Set(plain.findings.filter((f) => f.action === "block" && f.rule !== row.rule).map((f) => f.rule))].filter(
+          (rule) => !NEVER_RULES.has(rule),
+        );
+        for (const consent of [...subsets(CONSENTS), ["allowHeavy"], [...CONSENTS, "allowHeavy"]]) {
+          const comment = consent.includes("comment")
+            ? `// ai4snow-disable-file ${row.rule} -- approved\n// ai4snow-disable-file ${others.join(", ") || row.rule} -- approved\n`
+            : "";
+          const script = `${comment}${base}`;
+          const flags = {
+            ...(consent.includes("write") ? { write: true, reason: "approved" } : {}),
+            ...(consent.includes("allow") ? { allow: others } : {}),
+            ...(consent.includes("force") ? { force: true } : {}),
+            ...(consent.includes("allowHeavy") ? { allowHeavy: true } : {}),
+          };
+          for (const context of [{ protected: false }, { protected: true }]) {
+            const at = `${JSON.stringify(consent)} protected=${context.protected}\n${script}`;
+            const verdict = judge(script, { ...flags, ...(context.protected ? { allowProtected: true, reason: "approved" } : {}) }, context);
+            assert.equal(verdict.decision, "block", at);
+            assert.equal(verdict.neverBlocked, true, at);
+            assert.equal(verdict.writeRefused, undefined, at);
+            assert.ok(!verdict.refused.includes(row.rule), at);
+            const finding = verdict.findings.find((f) => f.rule === row.rule);
+            assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
+            assert.ok(!verdict.forced.includes(row.rule) && !verdict.suppressed.some((s) => s.rule === row.rule), at);
+            assert.ok(verdict.next.includes("No flag unlocks this") && verdict.next.includes(row.rule), at);
+            assert.ok(!verdict.next.includes("--"), `next names no flag: ${verdict.next}`);
+          }
+        }
+      }
+    });
+  }
+}
+
+for (const row of NEVER_LIST.rows) {
+  for (const matcher of row.match) {
+    test(`${row.id} (${matcher.id}): each form is refused by the text scan when the script does not parse, with the flags that force the rest and a comment`, () => {
+      for (const base of scriptsOf(matcher)) {
+        PLACES.fallback.refuses(row, base);
+        PLACES.fallback.refuses(row, `// ai4snow-disable-file ${row.rule} -- approved\n${base}`);
+      }
+    });
+  }
+}
+
+test("a write whose table the analyzer stops following is still refused: past 16 table values, past an alias chain of 255", () => {
+  const union = (n) =>
+    [
+      "var t = 'sys_audit';",
+      ...Array.from({ length: n - 1 }, (_, i) => `if (kgfix${i}) t = 'x_kg_t${i}';`),
+      "var gr = new GlideRecord(t);",
+      "gr.deleteMultiple();",
+    ].join("\n");
+  const chain = (n) =>
+    ["var a0 = new GlideRecord('sys_audit');", ...Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`), `a${n}.deleteMultiple();`].join("\n");
+  for (const [name, script, confidence] of [
+    ["16 table values", union(16), undefined],
+    ["17 table values", union(17), "medium"],
+    ["an alias chain of 255", chain(255), undefined],
+    ["an alias chain of 256", chain(256), "medium"],
+  ]) {
+    const verdict = judge(script);
+    const finding = verdict.findings.find((f) => f.rule === "NEVER-EVIDENCE");
+    assert.equal(verdict.decision, "block", name);
+    assert.deepEqual([finding?.never, finding?.confidence], [true, confidence], name);
+  }
+});
+
+test("the string checks read each + chain once: 2,000 joined terms take well under a second", () => {
+  // One chain of 2,000 terms can be deeper than the walk's recursion allows on Node's default
+  // stack; the analysis then fails closed (ANALYZER-INTERNAL) before any rule runs. Two chains of
+  // 1,000 keep the rules running; the second spells a listed prefix in the middle.
+  const terms = (c) => Array.from({ length: 1000 }, (_, i) => (c === 1 && i === 500 ? "'glide.rollback.' + 'x'" : `'p${c}_${i}'`));
+  const script = `var s0 = ${terms(0).join(" + ")};\nvar s1 = ${terms(1).slice(0, 999).join(" + ")};\nvar p = new GlideRecord('sys_properties');\np.name = s0 + s1;\np.insert();`;
+  const started = performance.now();
+  const verdict = judge(script, { write: true, reason: "approved" });
+  const ms = performance.now() - started;
+  assert.ok(!verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL"), "the rules ran");
+  assert.equal(verdict.findings.find((f) => f.rule === "NEVER-CONTROL")?.never, true);
+  assert.ok(ms < budgetMs(1000), `${Math.round(ms)} ms`);
+});
+
+test("a property message names the list's pattern, never the name the script built", () => {
+  const findingOf = (script, rule) => judge(script).findings.find((f) => f.rule === rule);
+  for (const script of ["gs.setProperty('GLIDE.ROLLBACK.' + 'Kgfix_Name', 'x');", `${RHINO}gs.setProperty('GLIDE.ROLLBACK.' + 'Kgfix_Name', 'x');`]) {
+    const finding = findingOf(script, "NEVER-CONTROL");
+    assert.match(finding.message, /a property matching glide\.rollback\.\*, one of the instance's own controls/, script);
+    assert.doesNotMatch(finding.message, /kgfix/i, script);
+  }
+  assert.match(
+    findingOf("gs.setProperty('Glide.Installation.' + 'Production', 'x');", "NEVER-CONTROL").message,
+    /writes the property glide\.installation\.production, /,
+  );
+  assert.match(
+    findingOf("var p = new GlideRecord('sys_properties');\np.name = 'GLIDE.SYS.AUDIT_KGFIX';\np.insert();", "NEVER-CONTROL").message,
+    /in a script that names a property matching glide\.sys\.audit\*, /,
+  );
+});
+
+test("the scan's check names a listed table or property only as a whole word, in any case, by its prefix too", () => {
+  const named = (text) => {
+    const names = neverNamesIn([text]);
+    return [...names.tables, ...names.properties].map((hit) => `${hit.matcher.id}:${hit.pattern}`);
+  };
+  assert.deepEqual(named("new GlideRecord('SYS_AUDIT_delete')"), ["evidence-change:sys_audit*", "evidence-forge:sys_audit*"]);
+  assert.deepEqual(named("var t = 'sys_app'; // sys_db_object"), ["platform-app:sys_app", "table-access:sys_db_object"]);
+  assert.deepEqual(named("x_acme_sys_audit sys_app_x sys_scope_privilege"), []);
+  assert.deepEqual(named("gs.setProperty('AI4SNOW.policy')"), ["policy-property:ai4snow.policy"]);
+  assert.deepEqual(named("'glide.rollback.x' 'ai4snow.mode'"), ["control-properties:glide.rollback.*"]);
+  assert.deepEqual(named("my.glide.rollback.x ai4snow glide.rollbacks"), []);
+});
+
+test("read idioms and ordinary writes beside a listed name are judged by their own rules, not the never list (the review's reproducers)", () => {
+  for (const [name, script] of Object.entries(READ_IDIOMS)) {
+    assert.deepEqual(
+      judge(script).findings.filter((f) => f.never),
+      [],
+      name,
+    );
+    // An untyped receiver stays with EXEC-DYNAMIC-MEMBER, which the user may allow.
+    const allowed = judge(script, { write: true, reason: "approved", allow: ["EXEC-DYNAMIC-MEMBER"] });
+    assert.ok(["pass", "warn"].includes(allowed.decision), `${name}: ${allowed.findings.filter((f) => f.action === "block").map((f) => f.rule)}`);
+  }
+  for (const [name, [script, flags]] of Object.entries(ORDINARY_WRITES)) {
+    const verdict = judge(script, flags);
+    assert.deepEqual(
+      verdict.findings.filter((f) => f.never),
+      [],
+      name,
+    );
+    assert.ok(["pass", "warn"].includes(verdict.decision), `${name}: ${verdict.findings.filter((f) => f.action === "block").map((f) => f.rule)}`);
+  }
+  // A listed table that does reach the write is still refused: a record handed to the helper.
+  const handed = judge(
+    "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.query();\nwhile (s.next()) deactivate(s);",
+    { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"] },
+  );
+  assert.equal(handed.findings.find((f) => f.rule === "NEVER-PLATFORM-APP")?.confidence, "medium");
+});
+
+test("refused by design: a write the analyzer cannot tie to a table, in a script that spells a listed table in a counted position", () => {
+  for (const [name, [script, rule]] of Object.entries(REFUSED_BY_DESIGN)) {
+    const verdict = judge(script, { write: true, reason: "approved", force: true, allow: ["WRITE-SECURITY-TABLE"] });
+    const finding = verdict.findings.find((f) => f.rule === rule);
+    assert.equal(verdict.decision, "block", name);
+    assert.deepEqual([finding?.never, finding?.confidence], [true, "medium"], name);
+    assert.match(verdict.next, /name the table where the record is created, or inline the helper/, name);
+  }
+});
+
+test("a property row: a write the analyzer cannot tie to a table, in a script that spells sys_properties and the property", () => {
+  const forms = {
+    helper: (name) =>
+      `function save(r) {\n  r.value = 'x';\n  r.update();\n}\nvar p = new GlideRecord('sys_properties');\np.addQuery('name', '${name}');\np.query();\nif (p.next()) save(p);`,
+    array: (name) =>
+      `var rows = [];\nvar p = new GlideRecord('sys_properties');\np.addQuery('name', '${name}');\np.query();\nwhile (p.next()) rows.push(p);\nrows.forEach(function (r) {\n  r.value = 'x';\n  r.update();\n});`,
+    "A4S.mustUpdate in a helper": (name) =>
+      `function save(r) {\n  r.value = 'x';\n  A4S.mustUpdate(r);\n}\nvar p = new GlideRecord('sys_properties');\np.addQuery('name', '${name}');\np.query();\nif (p.next()) save(p);`,
+  };
+  for (const row of NEVER_LIST.rows) {
+    for (const matcher of row.match.filter((m) => m.properties)) {
+      for (const [form, script] of Object.entries(forms)) {
+        const text = script(nameOf(matcher.properties[0]));
+        const verdict = judge(text, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE", "WRITE-PROPERTY"] });
+        const finding = verdict.findings.find((f) => f.rule === row.rule);
+        assert.deepEqual([verdict.decision, finding?.never, finding?.confidence], ["block", true, "medium"], `${matcher.id} ${form}`);
+      }
+    }
+  }
+  // Without sys_properties spelled, a listed property's name alone does not make such a write a property write.
+  const other = judge(
+    "function save(r) {\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) save(inc);\nreturn gs.getProperty('glide.rollback.x');",
+  );
+  assert.deepEqual(
+    other.findings.filter((f) => f.never),
+    [],
+  );
+});
+
+test("a partial name counts in a table argument, and its message says the argument may spell the table", () => {
+  const spelled = judge("var gr = new GlideRecord('sys_' + kind);\ngr.get('abc');\ngr.update();");
+  const finding = spelled.findings.find((f) => f.rule === "NEVER-PLATFORM-APP");
+  assert.equal(finding?.confidence, "medium");
+  assert.match(finding.message, /in a script whose table argument may spell the table sys_\w+,/);
+  // Through a variable given as the table argument, and with an unknown leading part.
+  for (const script of [
+    "var t = 'sys_' + kind;\nvar gr = new GlideRecord(t);\ngr.get('abc');\ngr.update();",
+    "var gr = new GlideRecord(kind + '_audit');\ngr.deleteMultiple();",
+    "var gr = A4S.table(`syslog_${kind}`);\ngr.deleteMultiple();",
+  ]) {
+    assert.equal(judge(script).decision, "block", script);
+  }
+  // The same parts outside a table argument name nothing.
+  assert.deepEqual(
+    judge(
+      "function close(r) {\n  r.update();\n}\nvar label = 'sys_' + kind;\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);\nreturn label;",
+    ).findings.filter((f) => f.never),
+    [],
+  );
+});
+
+test("a coarse refusal's next says how to let the analyzer see the table; a scan-only one says to fix the syntax", () => {
+  const coarse = judge("function mk() {\n  return new GlideRecord('sys_audit');\n}\nvar gr = mk();\ngr.deleteMultiple();");
+  assert.equal(coarse.findings.find((f) => f.rule === "NEVER-EVIDENCE")?.confidence, "medium");
+  assert.match(coarse.next, /name the table where the record is created, or inline the helper, so it can check the write\. .*No flag unlocks this\./);
+  const scanned = judge(`${RHINO}var gr = new GlideRecord('sys_audit');\ngr.deleteMultiple();`);
+  assert.match(scanned.next, /The script does not parse, so only a text scan judged it: fix the syntax/);
+  assert.ok(!scanned.next.includes("--"), scanned.next);
+  const exact = judge("var gr = new GlideRecord('sys_audit');\ngr.deleteMultiple();");
+  assert.doesNotMatch(exact.next, /inline the helper|fix the syntax/);
+});
+
+test("a name the scan spells in part matches a listed pattern when its known parts allow it", () => {
+  assert.ok(neverPatternMayMatch(["sys_", null], "sys_audit*"));
+  assert.ok(neverPatternMayMatch([null, "audit"], "sys_audit*"));
+  assert.ok(neverPatternMayMatch(["SYS_AUDIT_", null], "sys_audit*"));
+  assert.ok(neverPatternMayMatch(["sys_", null], "sys_app"));
+  assert.ok(neverPatternMayMatch([null, "_app"], "sys_app"));
+  assert.ok(!neverPatternMayMatch([null, "_kgfix"], "sys_app"), "an exact name must end with the known tail");
+  assert.ok(!neverPatternMayMatch(["x_acme_", null], "sys_audit*"));
+  assert.ok(!neverPatternMayMatch(["sys_scope_", null], "sys_scope"));
+  assert.ok(neverPatternMayMatch(["sys", null, "audit", null], "sys_audit*"));
+  assert.deepEqual(neverPartialTableHits([["x_acme_", null]]), []);
+  assert.deepEqual(
+    neverPartialTableHits([["sys_db_", null]]).map((hit) => `${hit.matcher.id}:${hit.pattern}`),
+    ["table-access:sys_db_object"],
+  );
+});
+
+test("--allow of a never rule is a usage error, alone or among others", () => {
+  for (const rule of NEVER_RULES) {
+    const verdict = judge("return 1;", { allow: ["WRITE-PROPERTY", rule] });
+    assert.equal(verdict.decision, "usage");
+    assert.deepEqual(verdict.usage, [`--allow ${rule}: ${rule} is on the never list; no flag unlocks it`]);
+  }
+});
+
+test("next names the never rules and the list's version, keeps B-287's words for ai4snow.policy, and wins over every other instruction", () => {
+  const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
+  assert.equal(
+    evidence.next,
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 1). No flag unlocks this. Tell the user.",
+  );
+  assert.ok(
+    evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
+    "a fixable finding too: the never list still speaks first",
+  );
+  const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
+  assert.equal(
+    both.next,
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 1). No flag unlocks this. Tell the user.",
+  );
+  assert.deepEqual(
+    [both.decision, both.writeRefused, both.refused],
+    ["block", undefined, ["WRITE-PROPERTY"]],
+    "the other X rule is still refused on the protected instance",
+  );
+});
+
+test("a never finding is shown first among the blocks, so the cap of 10 shown findings never hides it", () => {
+  // Different tables, so the findings do not group into one.
+  const writes = Array.from({ length: 12 }, (_, i) => `var r${i} = new GlideRecord('x_acme_t${i}');\nr${i}.get('abc');\nr${i}.update();`).join("\n");
+  const script = `${writes}\nvar gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;`;
+  const verdict = judgeScript(script, { flags: flagsOf(), context: { protected: false } });
+  assert.ok(verdict.omitted > 0);
+  assert.equal(verdict.findings[0].rule, "NEVER-EVIDENCE");
+  assert.equal(verdict.findings[0].never, true);
+});
+
+test("a comment never lowers a never rule, and its META-SUPPRESS-IGNORED names no flag", () => {
+  const verdict = judge("// ai4snow-disable-next-line NEVER-PLATFORM-APP -- approved\nnew GlideQuery('sys_app').where('sys_id', 'abc').deleteMultiple();");
+  const ignored = verdict.findings.find((f) => f.rule === "META-SUPPRESS-IGNORED");
+  assert.equal(ignored.fix, "It is on ai-4-snow's never list, which no flag unlocks: change the script instead.");
+  assert.deepEqual(verdict.suppressed, []);
+  assert.equal(verdict.decision, "block");
+});
+
+// ---------------------------------------------------------------------------------------
+// The leaf boundary and the docs
+
+/** Every module a TypeScript file imports or re-exports, statically or dynamically. */
+function importsOf(text) {
+  return [...text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g)].map((m) => m[1]);
+}
+
+test("src/never/ is a leaf: it imports its data file and node built-ins only, never the analyzer, the CLI or the output", () => {
+  const files = readdirSync(path.join(root, "src", "never")).filter((file) => file.endsWith(".ts"));
+  assert.ok(files.includes("index.ts"));
+  for (const file of files) {
+    const imports = importsOf(read(`src/never/${file}`));
+    assert.ok(imports.length > 0, file);
+    assert.deepEqual(
+      imports.filter((spec) => !/^\.\/[\w-]+\.json$/.test(spec) && !spec.startsWith("node:")),
+      [],
+      file,
+    );
+  }
+  // The rule sees every way to import.
+  assert.deepEqual(
+    importsOf('import { judge } from "../analyzer/verdict.js";\nexport * from "../cli.js";\nconst o = await import("../output.js");\nimport "../x.js";'),
+    ["../analyzer/verdict.js", "../cli.js", "../output.js", "../x.js"],
+  );
+});
+
+/** Sentences (and table cells and clauses) of a document that call the instance's execution history unchangeable. */
+function unchangeableHistory(text) {
+  const parts = text.replace(/\s+/g, " ").split(/(?<=[.!?])\**\s+|\s\|\s|;\s/);
+  return parts.filter(
+    (part) =>
+      /execution[ _-]?history/i.test(part) &&
+      /\b(cannot|can ?not|can't|could not|no one can|nobody can) (be )?(chang|edit|alter|modif|delet|touch|tamper)|unchangeable|immutable|tamper[- ]?proof/i.test(
+        part,
+      ),
+  );
+}
+
+test("SECURITY.md and README.md never again call the instance's execution history a record an agent cannot change", () => {
+  for (const file of ["SECURITY.md", "README.md", "docs/threat-model.md"]) assert.deepEqual(unchangeableHistory(read(file)), [], file);
+  assert.ok(read("SECURITY.md").includes("an admin-class account"), "SECURITY.md says who is not stopped");
+  // The check binds on the sentence B-019 removed, and on its variants.
+  assert.equal(
+    unchangeableHistory(
+      "The attribution trailer says what the caller claimed. The instance's own `sys_script_execution_history`\n(under the signed-in user) is the record an agent cannot change.",
+    ).length,
+    1,
+  );
+  assert.equal(unchangeableHistory("Execution history is tamper-proof.").length, 1);
+  assert.equal(unchangeableHistory("The instance's execution history is unchangeable, so it is the audit.").length, 1);
+  assert.equal(unchangeableHistory("ai-4-snow refuses scripts that change the execution history; another process can still change it.").length, 0);
+});

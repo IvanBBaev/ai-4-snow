@@ -7,9 +7,10 @@
 // The reason is mandatory. Tier W/X rules, DATA-SECRET-* and ES-SYNTAX are never lowered by a
 // comment: the agent writes the file and the user sees only the command line, so consent is a
 // flag, never a comment. On a protected instance no message names a flag: none unlocks anything
-// there (OD-11, B-227).
+// there (OD-11, B-227); nor for a rule of the never list, on any profile (B-019).
 
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
+import { NEVER_RULES } from "../never/index.js";
 import { HEAVY_RULE, isSuppressible, type AppliedSuppression, type RuleCatalog, type RuleDef, type Suppression } from "./policy/prerun.js";
 import type { Source } from "./source.js";
 import type { Finding } from "./types.js";
@@ -95,12 +96,18 @@ export function parseSuppressions(comments: readonly Comment[], source: Source, 
         continue;
       }
       if (!isSuppressible(def, { protected: isProtected })) {
-        const flag = isProtected ? "" : def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : rule === HEAVY_RULE ? "--allow-heavy" : "";
+        const never = NEVER_RULES.has(rule);
+        const flag =
+          isProtected || never ? "" : def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : rule === HEAVY_RULE ? "--allow-heavy" : "";
         meta(
           "META-SUPPRESS-IGNORED",
           "warn",
           `${rule} cannot be suppressed by a comment; it was not applied.`,
-          flag ? `Only the user unlocks it, on the command line (${flag}).` : "Change the script instead.",
+          never
+            ? "It is on ai-4-snow's never list, which no flag unlocks: change the script instead."
+            : flag
+              ? `Only the user unlocks it, on the command line (${flag}).`
+              : "Change the script instead.",
         );
         continue;
       }

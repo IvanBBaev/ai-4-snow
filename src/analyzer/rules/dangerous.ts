@@ -18,7 +18,7 @@
 // What stays invisible (script includes, business rules, flows) is listed by
 // test/analyzer/bypass.test.js; CALL-SCRIPT-INCLUDE names the script-include calls as info.
 
-import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../../vendor/acorn/acorn.mjs";
+import type { AnyNode, CallExpression, MemberExpression, NewExpression, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
 import {
   CATALOGUE,
   effectsAt,
@@ -35,7 +35,7 @@ import {
 import { childrenOf, isFunction, isVariableName, staticPropertyName, valueFlow } from "../ast.js";
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
-import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
+import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding, ScopeAnalysis } from "../scope.js";
 import type { Confidence, Position } from "../types.js";
 import { globalName, type AbstractValue } from "../values.js";
@@ -47,8 +47,6 @@ export const DANGEROUS_RULES: readonly RuleDef[] = [
   { id: "WRITE-UNFILTERED-BULK", tier: "X", suppressible: false },
   { id: "WRITE-SECURITY-TABLE", tier: "X", suppressible: false },
   { id: "WRITE-PROPERTY", tier: "X", suppressible: false },
-  // Reserved for the instance owner (OD-31): refused on every profile, no flag unlocks it (prerun.ts).
-  { id: POLICY_PROPERTY_RULE, tier: "X", suppressible: false },
   { id: "WRITE-SCHEMA", tier: "X", suppressible: false },
   { id: "SIDE-OUTBOUND", tier: "X", suppressible: false },
   { id: "SIDE-EMAIL", tier: "X", suppressible: false },
@@ -521,24 +519,11 @@ interface StoredRead {
   message: string;
 }
 
-const POLICY_PROPERTY = "ai4snow.policy";
-
-/** The reserved property name, in any case, spelled out in a string value. */
-const isPolicyName = (v: AbstractValue): boolean => v.kind === "Str" && v.value.trim().toLowerCase() === POLICY_PROPERTY;
-const mentionsPolicyName = (v: AbstractValue): boolean => v.kind === "Str" && v.value.toLowerCase().includes(POLICY_PROPERTY);
-
-interface PolicySite {
-  position: Position;
-  what: string;
-}
-
 /** The tier-X safety rules, EXEC-DYNAMIC-MEMBER and CALL-SCRIPT-INCLUDE, as one rule of the shared walk. */
 export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   const reported = new Set<string>();
   const bulkSites: BulkSite[] = [];
   const storedReads: StoredRead[] = [];
-  const policySites: PolicySite[] = [];
-  let policyNameSeen = false;
   let trace: EscapeTrace = EMPTY_TRACE;
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
@@ -548,18 +533,17 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     if (reported.has(key)) return;
     reported.add(key);
     const tierX = TIER_X.has(r.rule);
-    const reserved = r.rule === POLICY_PROPERTY_RULE;
     const finding: PolicyFinding = {
       rule: r.rule,
       action: tierX ? "block" : "info",
-      resolve: reserved ? "none" : tierX ? "approve" : "fix",
+      resolve: tierX ? "approve" : "fix",
       line,
       column,
       snippet: ctx.source?.snippet(line, column) ?? "",
       message: r.message,
     };
     if (r.fix) finding.fix = r.fix;
-    if (tierX && !reserved) finding.unlock = `--allow ${r.rule}`;
+    if (tierX) finding.unlock = `--allow ${r.rule}`;
     if (r.confidence) finding.confidence = r.confidence;
     if (r.binding !== undefined) finding.binding = r.binding;
     ctx.report(finding);
@@ -579,21 +563,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
         const byRule = new Map<string, TableEntry>();
         for (const entry of tableEffects(table)) for (const r of entry.rules) if (TIER_X.has(r) && !byRule.has(r)) byRule.set(r, entry);
         for (const [r, entry] of byRule) report(ctx, { rule: r, message: tableMessage(what, table, entry), position });
-        if (table.toLowerCase() === "sys_properties") policySites.push({ position, what });
       }
     }
-  };
-
-  const policyMessage = (what: string): string =>
-    `${what} writes the property ${POLICY_PROPERTY}, which is reserved for the instance owner: ai-4-snow never creates or edits it, and no flag unlocks that.`;
-
-  /** `gs.setProperty('ai4snow.policy', …)`, whatever the case or how the literals are joined. */
-  const policySetProperty = (node: CallExpression, matches: readonly EffectMatch[], ctx: WalkContext, position: Position, name: string): void => {
-    const arg = node.arguments[0];
-    if (!arg || arg.type === "SpreadElement") return;
-    const setter = matches.find((m) => m.entry.rule === "WRITE-PROPERTY" && m.entry.kind === "method");
-    if (!setter || !ctx.values.valueOf(arg).some(isPolicyName)) return;
-    report(ctx, { rule: POLICY_PROPERTY_RULE, message: policyMessage(`${setter.receiver ?? "gs"}.${name || "setProperty"}()`), position });
   };
 
   const scriptInclude = (node: CallExpression | NewExpression, ctx: WalkContext): void => {
@@ -622,9 +593,9 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     }
   };
 
-  /** `obj[key]()` and `new obj[key]()` with a key that is not a known string. */
-  const computedCallee = (node: CallExpression | NewExpression, ctx: WalkContext): void => {
-    const callee = unwrap(node.callee);
+  /** `obj[key]()`, `new obj[key]()` and `obj[key]` as the tag of a template, with a key that is not a known string. */
+  const computedCallee = (node: CallExpression | NewExpression | TaggedTemplateExpression, ctx: WalkContext): void => {
+    const callee = unwrap(node.type === "TaggedTemplateExpression" ? node.tag : node.callee);
     if (callee.type !== "MemberExpression" || !callee.computed || memberName(callee, ctx) !== undefined) return;
     if (!isDynamicReceiver(callee.object, ctx)) return;
     dynamicMember(
@@ -671,7 +642,6 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     const name = member ? (memberName(member, ctx) ?? "") : "";
     const matches = effectsAt(node, ctx);
     reportMatches(ctx, matches, position, name);
-    policySetProperty(node, matches, ctx, position, name);
 
     for (const match of matches) {
       const entry = match.entry;
@@ -731,11 +701,6 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     if (parent?.type === "BinaryExpression" && parent.operator === "instanceof" && parent.right === node) return;
     const matches = effectsAt(node, ctx).filter((m) => m.via === "global");
     if (matches.length > 0) reportMatches(ctx, matches, positionOf(node), sourceName(node));
-  };
-
-  /** A string that is, or is joined from literals into, the reserved name; used by the sys_properties write check. */
-  const noteString = (node: AnyNode, ctx: WalkContext): void => {
-    if (!policyNameSeen && ctx.values.valueOf(node).some(mentionsPolicyName)) policyNameSeen = true;
   };
 
   const visitMember = (node: MemberExpression, ctx: WalkContext): void => {
@@ -837,10 +802,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
         computedCallee(node, ctx);
         scriptInclude(node, ctx);
       },
+      TaggedTemplateExpression: computedCallee,
       Identifier: visitGlobalReference,
-      Literal: noteString,
-      TemplateLiteral: noteString,
-      BinaryExpression: noteString,
       MemberExpression: visitMember,
       WithStatement(node, ctx) {
         const object = node.object;
@@ -858,9 +821,6 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       for (const read of storedReads) {
         if (ctx.facts(read.binding, CALLED_FACT).length === 0) continue;
         report(ctx, { rule: "EXEC-DYNAMIC-MEMBER", message: read.message, position: read.position, confidence: "medium" });
-      }
-      if (policyNameSeen) {
-        for (const site of policySites) report(ctx, { rule: POLICY_PROPERTY_RULE, message: policyMessage(site.what), position: site.position });
       }
       if (bulkSites.length === 0) return;
       const groups = aliasGroups(ctx.scopes);

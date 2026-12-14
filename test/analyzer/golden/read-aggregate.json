@@ -7,6 +7,9 @@
     "analysis": {
       "decision": "pass",
       "engine": "0.1.0",
+      "neverList": {
+        "version": 1
+      },
       "target": {
         "scope": "global",
         "es": "es5"

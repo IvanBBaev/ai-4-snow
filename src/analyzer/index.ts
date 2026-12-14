@@ -12,6 +12,7 @@ import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
 import { hiddenCharFindings } from "./rules/hidden.js";
 import { kbRule } from "./rules/kb.js";
+import { neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
 import { knowledgeHooks } from "./rules/records.js";
 import { writeRule } from "./rules/write.js";
@@ -53,6 +54,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               esRule({ es, source, global: options.scope === "global" }),
               writeRule({ rollback: options.rollback, ...hooks }),
               dangerousRule(),
+              neverRule(),
               dataRule(),
               kbRule(options.knowledge, { raw: options.raw }),
               correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),

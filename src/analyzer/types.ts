@@ -11,7 +11,7 @@ export type Action = "block" | "warn" | "info";
 
 /**
  * `fix`: the agent rewrites the script. `approve`: only the user can unlock it (see `unlock`).
- * `none`: nothing unlocks it (a write refused on a protected instance, B-227).
+ * `none`: nothing unlocks it (a write refused on a protected instance, B-227; the never list, B-019).
  */
 export type Resolve = "fix" | "approve" | "none";
 
@@ -56,6 +56,11 @@ export interface Finding {
   edits?: Edit[];
   /** The flag that unlocks an `approve` finding, e.g. `--write`. */
   unlock?: string;
+  /**
+   * The finding is on the never list (B-019, src/never/): it blocks on every profile, and no flag
+   * or comment unlocks it (`resolve: "none"`, no `unlock`).
+   */
+  never?: true;
   suggestions?: string[];
   /** How sure the rule is; absent means high. The fallback scan of an unparseable script reports `medium`. */
   confidence?: Confidence;

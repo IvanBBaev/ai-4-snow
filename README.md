@@ -401,21 +401,36 @@ stop the run; they come back in `analysis`.
 
 - Writes (`insert`, `update`, `deleteRecord`, `setWorkflow(false)`, …) need
   `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need
-  `--allow RULE` as well. A protected instance is read-only: `--write` and every W or X
-  finding are refused there whatever the flags (exit 3, `failure: "protected"`,
-  `needsUserConfirmation: false`), before the protected confirmation is asked for. `--write`
-  alone, for a script with no W or X finding, is refused with a finding of its own,
-  `META-WRITE-REFUSED` (line 0), so no block comes without a finding. There no finding waits
+  `--allow RULE` as well, except the never list's rules below, which no flag unlocks. A protected
+  instance is read-only: `--write` and every W or X finding are refused there whatever the flags
+  (exit 3, `failure: "protected"`, `needsUserConfirmation: false`; a never-list finding is
+  `failure: "blocked"` there too, as on every profile), before the protected confirmation is
+  asked for. `--write` alone, for a script with no W or X finding, is refused with a finding of
+  its own, `META-WRITE-REFUSED` (line 0), so no block comes without a finding. There no finding waits
   for an approval: the refused ones carry `resolve: "none"` (nothing unlocks them), not
   `"approve"`.
+- The never list ([SECURITY.md](SECURITY.md#the-never-list), B-019): a script that changes or
+  deletes the instance's evidence (execution history, rollback, update, audit, history and log
+  records), writes one of its controls (`ai4snow.*`, `glide.rollback.*`, Scripting Governance,
+  audit, MFA, IP restrictions, …), any record of the platform's application tables or the access
+  fields of `sys_db_object` is refused on every profile (exit 3, `failure: "blocked"`): the
+  finding has `never: true` and no `unlock`, `next` says "No flag unlocks this", no flag or
+  comment lifts it, and `--allow` of its rule exits 64. Reads, `gs.info` and `gs.log` run, and
+  `analysis.neverList.version` names the list's version. A write whose table the analyzer cannot
+  see is refused when any string of the script names a listed table (outside a record's field
+  arguments, `gs`'s log text and an error's message), and `next` says how to make the table
+  visible; a script that only the text scan judges is refused when it writes and its code or
+  strings name a listed table or property. It is an accident guard: a table name built at run
+  time, a property name the analyzer cannot resolve and code in a string are not seen.
 - Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
   instance; ai-4-snow never creates or edits it. The analyzer refuses the literal forms on every
-  profile, with `WRITE-POLICY-PROPERTY` (`gs.setProperty` with the name spelled out, or an insert
-  or update of a `sys_properties` record in a script that spells it, in any case): no `--allow`,
-  `--force`, `--write` or comment lifts it. This is an accident guard, not a guarantee: a name
-  built at run time (`join`, `fromCharCode`, `substring`, a destructured `setProperty`), or a
-  `sys_properties` write filtered by a prefix or by `sys_id`, stays `WRITE-PROPERTY` and
-  `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until the never list closes it (FIX-048).
+  profile, with `WRITE-POLICY-PROPERTY`, the never list's first row (`gs.setProperty` with the
+  name spelled out, or an insert or update of a `sys_properties` record in a script that spells
+  it, in any case): no `--allow`, `--force`, `--write` or comment lifts it. This is an accident
+  guard, not a guarantee: a name built at run time (`join`, `fromCharCode`, `substring`, a
+  destructured `setProperty`), or a `sys_properties` write filtered by `LIKE` or by `sys_id`,
+  stays `WRITE-PROPERTY` and `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until FIX-048 adds
+  those forms to the never list.
 - Hidden characters (Trojan Source, B-021): bidi embeddings, overrides and isolates
   (U+202A–U+202E, U+2066–U+2069), zero-width and invisible format characters (U+200B–U+200F,
   U+2060–U+2064, U+FEFF) and Unicode tags (U+E0000–U+E007F) make the code a person reads differ
@@ -725,7 +740,9 @@ not tamper-evident, and not an audit log. `ai-4-snow history list -i
 person at a terminal. The instance keeps every script it ran, and its result, in
 `sys_script_execution_history`; the journal keeps the script of a `run` or `probe --capabilities`,
 never `discover`'s pages, and never a result's values, and `history purge` never reaches the
-instance's copy.
+instance's copy. ai-4-snow refuses scripts that change or delete
+that record (the never list); the same account in another process, or an admin-class account,
+can still change it.
 
 Every script the CLI posts ends with one attribution comment after the script, so its line
 numbers are unchanged:

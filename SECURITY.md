@@ -89,7 +89,8 @@ These hold today, on `main`:
 - **Protected instances are read-only** (OD-11, B-227). On a protected profile `--write`, and
   every write (tier W) or tier-X finding, is refused whatever the flags: exit 3
   (`failure: "protected"`, `needsUserConfirmation: false`) with a `next` that names no flag, before
-  the user is asked to confirm anything. Reads are enforced by the CLI's analysis, a guard
+  the user is asked to confirm anything; a finding of [the never list](#the-never-list) is refused
+  as `failure: "blocked"` instead, as on every profile. Reads are enforced by the CLI's analysis, a guard
   (R-04), until server-side read-only (OD-07, B-221); calls with unknown effects pass as reads
   until B-274. `--no-history`, `--raw` and `--allow-heavy` exit 64 there, and so do
   `AI4SNOW_ALLOW_INSECURE_TLS` and risky node flags, in `NODE_OPTIONS` or on node's own command
@@ -111,14 +112,16 @@ These hold today, on `main`:
 - **No accidental write.** Every `run` is analysed before anything is sent (B-210): writes
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
   properties, security tables, impersonation, decryption, dynamic evaluation, Java access,
-  scheduled jobs, unfiltered bulk writes, …) also need `--allow RULE`. Tiers W and X are refused
-  on a protected instance whatever the flags. The property `ai4snow.policy` is reserved for the
-  instance owner and ai-4-snow never creates or edits it (OD-31). The analyzer refuses the literal
-  forms (`WRITE-POLICY-PROPERTY`: `setProperty` with the name spelled out, or a `sys_properties`
-  write in a script that spells it) on every profile, and no flag unlocks that. It is an accident
-  guard (R-10), not a guarantee: a computed name, a prefix or `sys_id` filter, or a destructured
+  scheduled jobs, unfiltered bulk writes, …) also need `--allow RULE`, except the rules of
+  [the never list](#the-never-list), which no flag unlocks (`--allow` of one exits 64). Tiers W
+  and X are refused on a protected instance whatever the flags. The property `ai4snow.policy` is
+  reserved for the instance owner and ai-4-snow never creates or edits it (OD-31). The analyzer
+  refuses the literal forms (`WRITE-POLICY-PROPERTY`, the never list's first row: `setProperty`
+  with the name spelled out, or a `sys_properties` write in a script that spells it) on every
+  profile, and no flag unlocks that. It is an accident guard (R-10), not a guarantee: a computed
+  name, a filter that does not spell `ai4snow.` (a `LIKE` or `sys_id` filter), or a destructured
   `setProperty` stays `WRITE-PROPERTY` and `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until
-  the never list closes it (FIX-048). A blocked script exits 3 (`failure: "blocked"`) and
+  FIX-048 adds those forms to the never list. A blocked script exits 3 (`failure: "blocked"`) and
   nothing is sent. `--force` turns only fixable findings into warnings; it never unlocks a W or
   X tier or a syntax error. A write needs explicit write flags in a command the harness shows;
   where the harness asks before it runs a command, the person approving it sees them there.
@@ -235,6 +238,89 @@ These hold today, on `main`:
 - **Supply chain.** Zero runtime dependencies; the parser (acorn) is vendored and hash-pinned;
   `.npmrc` sets `ignore-scripts=true`; CI runs `npm ci --ignore-scripts` and
   `npm audit signatures`, with actions pinned to commit SHAs (B-101, B-201).
+- **The never list** (B-019; OD-42 D6, OD-53 I4-U3). A short list of changes no script sent
+  through ai-4-snow makes, on any profile, whatever the flags: the table below.
+
+### The never list
+
+One versioned data file, `src/never/never-v1.json`, names what never runs (version 1; `check`,
+the dry run and a run's `blocked` or `protected` refusal show it as `analysis.neverList.version`).
+Today the analyzer is its one place; `before()`, the change set's and the frame's validators load
+the same file in their own items (B-034, B-909, B-908). Its rows, each refused on every profile,
+protected, unprotected and `confidential`, under any `--write`, `--allow`, `--force`,
+`--allow-heavy`, ticket or suppression comment:
+
+| Row | What never runs | Names confirmed |
+|---|---|---|
+| `WRITE-POLICY-PROPERTY` | A write of the property `ai4snow.policy`: the instance owner sets it, in the instance (OD-31, B-287) | yes |
+| `NEVER-EVIDENCE` | An update or delete of `sys_script_execution_history`, `sys_rollback_context*`, `sys_update_xml`, `sys_update_version`, `sys_audit*`, `sys_history_*`, `sys_email_log` and `syslog*`, and an insert into `sys_audit*`, `sys_history_*`, `sys_script_execution_history` and `sys_rollback_context*`. Reads of them, `gs.info` and `gs.log` run | yes |
+| `NEVER-CONTROL` | A write of the properties `ai4snow.*`, `glide.installation.production`, `glide.script_processor.*`, `glide.rollback.*`, of Scripting Governance (`glide.security.scripting_governance.*`, `glide.security.scripting_role.*`), of audit (`glide.sys.audit*`, `glide.ui.audit_deleted_tables`) and of MFA (`glide.authenticate.multifactor*`), and any write of the IP restrictions (`ip_access`). Other `glide.security.*` properties stay `WRITE-PROPERTY`, refused on protected profiles (OD-66) | the audit, MFA and IP restriction names not yet (`verified: false`) |
+| `NEVER-PLATFORM-APP` | Any write of `sys_scope`, `sys_app`, `sys_store_app` and `sys_repo_config` | yes |
+| `NEVER-TABLE-ACCESS` | An insert or update of `sys_db_object` that sets `access`, `read_access`, `create_access`, `update_access`, `delete_access`, `ws_access`, `caller_access` or `configuration_access`, or a field the analyzer cannot name. Other `sys_db_object` writes stay `WRITE-SCHEMA` | not yet (B-904, PDI-7) |
+
+A finding of a row carries `never: true`, `resolve: "none"` and no `unlock`; the run exits 3 with
+`failure: "blocked"` before anything is sent, and `next` names the rows and says that no flag
+unlocks this, after the STOP of a third blocked attempt too. `--allow` of a row's rule exits 64,
+and a comment, `--force` or stale knowledge never lowers it. The analyzer matches the names in
+any case, joined from literals, through a variable or an alias, `global.GlideRecord`,
+GlideRecordSecure, GlideAggregate, GlideQuery, GlideMultipleUpdate and GlideMultipleDelete,
+`with`, a write method taken without a call, destructured or used as the tag of a template
+literal, and the wrapper's `A4S.mustInsert` and `A4S.mustUpdate`. On a record typed to a listed
+table, a method it cannot name (`gr[m]()`) or a function run with the record as `this`
+(`f.call(gr)`) counts as every write; on a value it cannot type (a parameter, `this`, `null`) it
+counts as none, and stays with `EXEC-DYNAMIC-MEMBER` where that applies. A `sys_db_object`
+record handed to code the analyzer does not follow, or put into an array, an object, a member or
+a return value, counts as setting a field it cannot name. Where it loses the table it fails
+closed: a record write whose table it cannot resolve (a record returned by a function, a
+parameter, a caught value, `arguments[0]`, a class reached by a computed member, more table
+values or a longer alias chain than it follows) counts as a write of a listed table when any
+string of the script names that table: a whole word in any case (a word that starts with a
+prefix row's stem counts, such as `sys_history_`), or a value the analyzer resolves. In a table
+argument only (the first argument of a class that may create a record, a GlideRecord-like,
+GlideQuery, GlideMultipleUpdate or GlideMultipleDelete, `A4S.table` or a class the analyzer does
+not know, and a plain variable given as one: its definitions and `+`/`+=` assignments, where a
+`+=` or `t = t + s` keeps its earlier value followed by an unknown part), a `+` or a template
+with a part the analyzer cannot read also counts when its known parts are table-name characters
+and may spell that table; the finding then says the argument may spell it. Elsewhere such a
+composite (`a + '_' + b`, `id + '_done'`) names only its whole words. By design, the first
+argument of a `Class.create()` class or of a script include the catalogue does not know is a
+table argument, so a partial name given to one beside such a write is refused; the script's own
+constructor counts only when it returns a value (one that returns none builds its own object). Strings in three positions only do
+not count: a field argument of a field or query method of a typed record, aggregate, element or
+GlideQuery (the first argument of `addQuery`, `addOrCondition`, `addNullQuery`, `addNotNullQuery`,
+`isValidField`, a two-argument `get`, and GlideQuery's `where`, `orWhere`, `whereNull` and
+`whereNotNull`; the field argument of `setValue`, `setDisplayValue`, `getValue`,
+`getDisplayValue`, `getElement`, `orderBy`, `orderByDesc`, `groupBy`, `addAggregate` and
+`getAggregate`; every argument of `select` and `selectOne`; the fields of an encoded query, whose
+values count), the text of `gs`'s logging and message methods (`info`, `log`, `print`, `debug`,
+`warn`, `error`, `addInfoMessage`, `addErrorMessage`), and the message of an ECMAScript error
+(`new Error(…)` and the like). A method of those names on a value the analyzer cannot type, or
+on the script's own object, excludes nothing. In a script whose strings also name
+`sys_properties` that way, such a write counts as a write of each listed property the script
+spells. A script that spells a listed table in a counted position (a returned summary, a pushed
+list, an object, a GlideQuery update value, an encoded query's value, a listed record handed to a
+helper) and also writes through a value the analyzer cannot type is refused by design; the
+refusal's `next` says to name the table where the record is created, or to inline the helper. A
+property is matched in `setProperty` and `GlideProperties.set` with a name the analyzer resolves,
+and in any `sys_properties` write of a script that spells its name. A script the analyzer cannot
+parse (a Rhino extension) or fails on is judged by a text scan alone, which fails closed as well:
+any write it sees (a write method named anywhere, called or not, `setProperty`, a GlideMultiple*
+global, a call whose method it cannot name, `.call`, `.apply` or `.bind`) in a script whose code
+or strings (not its comments) name a listed table or property as a whole word, in any case, is
+refused for the ops of that write. The scan also spells the first argument of a class that may
+create a record (a GlideRecord-like, GlideQuery, GlideMultipleUpdate or GlideMultipleDelete,
+`A4S.table`, or a class it does not know), split between variables, literals and templates
+(`var p = 'sys_'; new GlideRecord(p + 'audit')`), and refuses one whose known parts, all
+table-name characters, a listed table may have when a part stays unknown. It stops at a
+comparison: a `?:` whose test is a bare comparison (`a == b ? 'sys_' + x : y`) leaves the whole
+argument unknown, so a name spelled in part in its branches is not refused. Its `next` says to fix
+the syntax, or, when the analyzer failed on a script that parses, to simplify the script and
+report the failure as a bug. It is an accident guard (R-10), like the rest of the analyzer: a
+table name the script spells neither whole nor in part (built by `join`, decoded from character
+codes, an object key), a property name the analyzer cannot resolve, code in a string (`eval`, an
+evaluator, `new Function`), Java, and anything done outside a script sent through ai-4-snow are
+not stopped ([Analyzer limits](#analyzer-limits)). The owner's policy may only add rows (OD-42 D6); every row
+added or changed bumps the version.
 
 ## What it does not protect against
 
@@ -293,8 +379,13 @@ These hold today, on `main`:
 - **Tamper-proof audit.** The local history is a plain file the agent can edit, and
   `--no-history` skips it (refused on a protected instance, B-227). The attribution trailer,
   `--reason` and `--ticket` are written by the CLI from what the caller passed: they say what the
-  caller claimed, not who the human was. The instance's own `sys_script_execution_history`
-  (under the signed-in user) is the record an agent cannot change.
+  caller claimed, not who the human was. The instance keeps its own evidence of each run:
+  `sys_script_execution_history` (under the signed-in user), the audit, history and rollback
+  records and the logs. ai-4-snow refuses every script that changes or deletes that evidence, or
+  forges audit, history or execution-history rows, on every profile
+  ([the never list](#the-never-list), B-019). That stops scripts sent through ai-4-snow, nothing
+  else: the same account in another process (Scripts - Background in a browser, another tool), or
+  an admin-class account, can still change those records.
 
 ### "Protected" is a guard, not a boundary
 
@@ -353,6 +444,15 @@ whose key is not a literal string or number (so a read `this[k]` blocks, a write
 | A `--file` with hidden characters that the script writes into a record | the run only warns about the file (one warning per parameter) until B-282's payload analysis |
 | An invisible or direction character outside B-021's set: U+061C ARABIC LETTER MARK, the soft hyphen U+00AD, a Hangul filler (U+3164) as an invisible variable name; look-alike letters (homoglyphs) | `META-HIDDEN-CHAR` checks the set the output escapes (U+202A–U+202E, U+2066–U+2069, U+200B–U+200F, U+2060–U+2064, U+FEFF, U+E0000–U+E007F) |
 | U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, outside the set: an editor may show no line break where the parser starts a new line, so code after `// a comment` can look like part of it | they are line breaks, not hidden characters; the analyzer still judges the code after them (a write there blocks as a write) |
+| A table of [the never list](#the-never-list) whose name the script spells neither whole nor in part: built by `join` or decoded from character codes (`new GlideRecord(['sys', 'audit', 'kgfix'].join('_'))`), an object key iterated by `for … in` | the analyzer cannot resolve the table and no string names it, so only the generic write rules apply (`WRITE-DML`, `WRITE-BULK`), which flags unlock. B-036 closes it |
+| A table of the never list named at run time with a part the analyzer cannot read, whose known part reaches the table argument other than directly or through a plain variable's definitions and `+`/`+=` assignments: a function's return value, an object member, `this.<prop>`, a parameter of the script's own helper, an array element, `toLowerCase()`, `String()`, `concat`, a `gs.getProperty` default | such a name is refused only when its known part reaches the table argument directly or through a plain variable's definitions and `+`/`+=` assignments; otherwise only the generic write rules apply. B-036 closes run-time table names |
+| On the text-scan path (a script that does not parse), a table argument holding a `?:` whose test is a bare comparison (`new GlideRecord(a == b ? 'sys_' + x : y)`) | the scan's spelling stops at the comparison and leaves the whole argument unknown, so a name spelled in part in a branch is not refused; a whole name in the script still is |
+| A table of the never list named only in a `--file` parameter (`new GlideRecord(A4S.params.table)`) | the parameters do not reach the analyzer until B-249; only the generic write rules apply |
+| A record of a never-list table given to a function as a value the analyzer cannot type, then written by a method chosen at run time (`r[m]()`) or by code run with it as `this` (`fn.call(r)`) | on an untyped value these count as no write (a callback idiom such as `fn.apply(null, a)` must stay a read); only `EXEC-DYNAMIC-MEMBER` applies where the analyzer sees one |
+| A table changed after the record is created (`gr.setTableName(…)`, if the platform allows it) | the record keeps the table it was created with; the API is not in the catalogue |
+| A table of the never list put in a position that names no table and read back: an error's `.message` (`new Error('…')`), an element's name (`gr.getElement('…').getName()`) | those positions are not counted, and the analyzer does not resolve the name read back; only the generic write rules apply |
+| A property of the never list whose name the analyzer cannot resolve: built by `join` (`gs.setProperty(['ai4snow', 'kgfix'].join('.'), v)`), in a spread argument or an array given to `.apply`, bound by `.bind` from a value it cannot resolve, a `setProperty` bound without its name or taken into a variable or destructured, `Reflect.apply(gs.setProperty, …)`, or `GlideProperties.set` reached through `.call` | only `WRITE-PROPERTY` or `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks. FIX-048 closes it |
+| A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages` | only `EXEC-DYNAMIC` or `EXEC-JAVA` applies, which `--allow` unlocks |
 
 Further limits:
 

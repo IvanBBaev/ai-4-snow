@@ -597,6 +597,28 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   their count, in the run's and the dry run's `warnings`. The error document of a failed command
   (exit 3, 64 or 70, a blocked `run` among them) now escapes these characters as every other JSON
   document does: a syntax error's message or a quoted snippet carried them raw (B-021).
+- The never list v1 (`src/never/never-v1.json`): a script that changes or deletes the instance's
+  evidence or forges audit and history rows (`NEVER-EVIDENCE`), writes one of its controls
+  (`NEVER-CONTROL`), writes the platform's application tables (`NEVER-PLATFORM-APP`) or the access
+  fields of `sys_db_object` (`NEVER-TABLE-ACCESS`), or writes `ai4snow.policy`
+  (`WRITE-POLICY-PROPERTY`), is refused on every profile with `failure: "blocked"`, whatever the
+  flags or comments. The finding carries `never: true`, `analysis.neverList.version` names the
+  list, and `--allow` of a never rule exits 64; on a protected profile `ai4snow.policy` is now
+  refused as `blocked`, not `protected`. A write the analyzer cannot tie to a table counts as a
+  write of a listed table when any string of the script names it, outside a typed record's field
+  arguments, `gs`'s log text and an error's message, and as a write of each listed property the
+  script spells when it also spells `sys_properties`; `next` then says how to make the table
+  visible. A script only the text scan judges (a Rhino extension, or one the analyzer fails on) is
+  refused when it writes and its code or strings name a listed table or property, or the first
+  argument of a record class, split between variables and literals, may be one; `next` says to
+  fix the syntax, or to report an analyzer failure. It is an accident guard: a table name built at run time, a property name the
+  analyzer cannot resolve, code in a string and Java are not seen (SECURITY.md, Analyzer limits).
+  SECURITY.md no longer calls the instance's execution history a record an agent cannot change
+  (B-019).
+- A write method used as the tag of a template literal, or a method reached by a computed name
+  used as one, is `EXEC-DYNAMIC-MEMBER` (tier X), so it is refused on a protected profile and
+  needs `--allow` elsewhere: it was seen as a read, so a protected instance did not refuse a
+  tagged write (B-019).
 
 ## [0.1.0] - 2026-12-12
 

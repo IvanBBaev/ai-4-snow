@@ -27,6 +27,7 @@ build/analyzer/rules/data.js
 build/analyzer/rules/es.js
 build/analyzer/rules/hidden.js
 build/analyzer/rules/kb.js
+build/analyzer/rules/never.js
 build/analyzer/rules/perf.js
 build/analyzer/rules/records.js
 build/analyzer/rules/write.js
@@ -112,6 +113,8 @@ build/lock.js
 build/mask.js
 build/masking.json
 build/net-errors.js
+build/never/index.js
+build/never/never-v1.json
 build/node-guard.js
 build/output.js
 build/page.js

@@ -18,12 +18,14 @@ import {
   type RuleCatalog,
   type RuleDef,
 } from "./policy/prerun.js";
+import { NEVER_LIST } from "../never/index.js";
 import { CORRECTNESS_RULES } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES, REDACTION_NOTE } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
 import { HIDDEN_CHAR_RULES } from "./rules/hidden.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
+import { NEVER_RULE_DEFS } from "./rules/never.js";
 import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
@@ -35,6 +37,7 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
     ...ES_RULE_DEFS,
     ...WRITE_TIER_RULES,
     ...DANGEROUS_RULES,
+    ...NEVER_RULE_DEFS,
     ...DATA_RULES,
     ...KB_RULES,
     ...CORRECTNESS_RULES,
@@ -63,6 +66,8 @@ export interface Verdict {
   refused: string[];
   /** The protected instance is read-only and the script (or `--write`) would write: no flag unlocks it (OD-11, B-227). */
   writeRefused?: true;
+  /** A finding of the never list blocks (B-019): no flag unlocks the script, on any profile, so nothing asks for consent. */
+  neverBlocked?: true;
   /** Findings lowered by an inline suppression comment (§7.2). */
   suppressed: AppliedSuppression[];
   usage: string[];
@@ -113,17 +118,68 @@ export function readOnlyNext(refused: readonly string[]): string {
   return `${what} on a protected instance: it is read-only, and no flag unlocks that. Tell the user; use an unprotected development instance instead.`;
 }
 
-/** The `next` of a script that writes the reserved `ai4snow.policy` property (OD-31): no flag unlocks it. */
-const POLICY_PROPERTY_NEXT =
-  "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. No flag unlocks it. Tell the user.";
+/** Why a never finding may be coarse: the analyzer could not see the table, or only a text scan judged the script. */
+export interface NeverNextHints {
+  /** A finding has confidence medium: the analyzer could not see the table or field a write goes to. */
+  coarse?: boolean;
+  /** The script did not parse: only the text scan judged it. */
+  unparsed?: boolean;
+  /** The analyzer failed on the script (ANALYZER-INTERNAL): only the text scan judged it. */
+  failed?: boolean;
+}
+
+/**
+ * The `next` of a script the never list refuses (B-019), on every profile: it names the rules and
+ * the list's version, and no flag, since none unlocks them. The reserved `ai4snow.policy` (OD-31)
+ * keeps its own words. A coarse refusal says how to let the analyzer see the write.
+ */
+export function neverNext(rules: readonly string[], hints: NeverNextHints = {}): string {
+  const sorted = [...new Set(rules)].sort();
+  const others = sorted.filter((rule) => rule !== POLICY_PROPERTY_RULE);
+  const parts: string[] = [];
+  if (sorted.includes(POLICY_PROPERTY_RULE)) {
+    parts.push("Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance.");
+  }
+  if (others.length > 0) {
+    parts.push(
+      `Remove the writes ${others.join(", ")} found${others.length < sorted.length ? " too" : ""}; if such a change is needed, a person makes it in the instance.`,
+    );
+  }
+  if (hints.failed) {
+    parts.push("The analyzer failed on this script, so only a text scan judged it: simplify the script, and report the failure as a bug in ai-4-snow.");
+  } else if (hints.unparsed) {
+    parts.push("The script does not parse, so only a text scan judged it: fix the syntax, so the analyzer can check each write.");
+  } else if (hints.coarse) {
+    parts.push(
+      "Where the analyzer could not see the table or field a write goes to (confidence medium), name the table where the record is created, or inline the helper, so it can check the write.",
+    );
+  }
+  parts.push(
+    `${sorted.join(", ")} ${sorted.length > 1 ? "are" : "is"} on ai-4-snow's never list (version ${NEVER_LIST.version}). No flag unlocks this. Tell the user.`,
+  );
+  return parts.join(" ");
+}
 
 /** The one-sentence instruction for the agent (§8.2), or undefined when nothing blocks. */
-export function nextStep(findings: readonly Finding[], refused: readonly string[], decision: Decision, writeRefused = false): string | undefined {
+export function nextStep(
+  findings: readonly Finding[],
+  refused: readonly string[],
+  decision: Decision,
+  writeRefused = false,
+  unparsed = false,
+): string | undefined {
   if (decision !== "block" && decision !== "protected") return undefined;
+  // The never list comes first, on every profile: nothing else the agent could do sends the script.
+  const never = findings.filter((f) => f.never && f.action === "block");
+  if (never.length > 0) {
+    return neverNext(
+      never.map((f) => f.rule),
+      { coarse: never.some((f) => f.confidence === "medium"), unparsed, failed: findings.some((f) => f.rule === ANALYZER_INTERNAL) },
+    );
+  }
   if (writeRefused) return readOnlyNext(refused);
   // Counted as the agent sees them: one entry per rule and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
-  if (blocks.some((f) => f.rule === POLICY_PROPERTY_RULE)) return POLICY_PROPERTY_NEXT;
   const fix = blocks.filter((f) => f.resolve === "fix");
   // A script the analyzer failed on is sent unchecked only as an approved write (--force
   // --write): without a write finding, `next` names no flag, only the bug to report.
@@ -218,11 +274,16 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
   const mode = analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
+  // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one.
   const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, ...finding }) => finding)).sort(
-    (a, b) => (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) || a.line - b.line || a.column - b.column,
+    (a, b) =>
+      (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) ||
+      Number(b.never === true) - Number(a.never === true) ||
+      a.line - b.line ||
+      a.column - b.column,
   );
   const shown = options.all ? grouped : grouped.slice(0, MAX_SHOWN_FINDINGS);
-  const next = nextStep(policy.findings, policy.refused, policy.decision, policy.writeRefused);
+  const next = nextStep(policy.findings, policy.refused, policy.decision, policy.writeRefused, !analysis.parsed);
   // B-253: every name the knowledge flags is asserted, stale or not, forced, suppressed or not;
   // --raw posts no wrapper, so nothing can assert.
   const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings) : undefined;
@@ -237,6 +298,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     forced: policy.forced,
     refused: policy.refused,
     ...(policy.writeRefused ? { writeRefused: true as const } : {}),
+    ...(policy.neverBlocked ? { neverBlocked: true as const } : {}),
     suppressed: policy.suppressed,
     usage: policy.usage,
     ...(next ? { next } : {}),

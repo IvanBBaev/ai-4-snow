@@ -406,7 +406,7 @@
     },
     "next": {
       "type": "string",
-      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. With writesMayHaveCommitted: do not re-run; check the effects or have the user roll back, then run only on the remaining rows. On an unknown outcome (ran unknown, exit 4) in write mode, the same: do not re-run (B-232)."
+      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. For a finding of the never list (B-019) it names no flag: remove the write and tell the user, since no flag unlocks it. With writesMayHaveCommitted: do not re-run; check the effects or have the user roll back, then run only on the remaining rows. On an unknown outcome (ran unknown, exit 4) in write mode, the same: do not re-run (B-232)."
     },
     "writesMayHaveCommitted": {
       "const": true,
@@ -724,6 +724,20 @@
         "engine": {
           "type": "string"
         },
+        "neverList": {
+          "type": "object",
+          "description": "B-019: the never list the script was judged against (src/never/never-v1.json). What it lists never runs, on any profile and whatever the flags; its version goes up with every row added or changed.",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "version"
+          ],
+          "additionalProperties": false
+        },
         "target": {
           "type": "object",
           "properties": {
@@ -766,7 +780,7 @@
                   "approve",
                   "none"
                 ],
-                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227)."
+                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227; on every profile a finding of the never list, B-019)."
               },
               "line": {
                 "type": "integer",
@@ -802,6 +816,10 @@
               },
               "unlock": {
                 "type": "string"
+              },
+              "never": {
+                "const": true,
+                "description": "B-019: the finding is on ai-4-snow's never list. It blocks on every profile, protected or not, with resolve none and no unlock: no flag, --force or comment lowers it, and --allow of its rule exits 64. next names the list's rules and version."
               },
               "suggestions": {
                 "type": "array",
@@ -898,6 +916,7 @@
       "required": [
         "decision",
         "engine",
+        "neverList",
         "target",
         "findings",
         "omitted"

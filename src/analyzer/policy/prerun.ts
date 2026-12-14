@@ -6,6 +6,9 @@
 //
 // A protected instance is read-only (OD-11, B-227): `--write`, and every W or X finding, is
 // refused whatever the flags, no finding names a flag there, and `--allow-heavy` lifts nothing.
+// A finding of the never list (B-019, src/never/) blocks on every profile: no flag, comment or
+// downgrade lowers it, `--allow` of its rule is a usage error, and it is not counted as a write
+// the profile refused (the list refuses it), so its decision is `block`, never `protected`.
 // A script the analyzer could not parse is never forced onto a protected instance: only a text
 // scan judged it, so neither the load guard nor the exact write rules ran. Its PERF escalations
 // stay forceable and suppressible until PERF-PRECISION (OD-30).
@@ -13,6 +16,7 @@
 // The policy runs on ungrouped findings, one per occurrence; grouping into `lines` is
 // done later by the output layer.
 
+import { NEVER_RULES } from "../../never/index.js";
 import type { Finding, Resolve } from "../types.js";
 
 /** Safety tier: R is allowed by default, W needs `--write`, X needs `--allow <RULE>`. */
@@ -112,9 +116,12 @@ export interface PolicyResult {
   refused: string[];
   /**
    * The protected instance is read-only (OD-11, B-227): `--write`, or a W or X finding, refused
-   * the script, and no flag unlocks it. `decision` is then `protected`.
+   * the script, and no flag unlocks it. `decision` is then `protected`. False when a never
+   * finding blocks: the never list refuses the script on every profile.
    */
   writeRefused: boolean;
+  /** A finding of the never list (B-019) blocks: nothing unlocks the script on any profile; `decision` is `block`. */
+  neverBlocked: boolean;
   suppressed: AppliedSuppression[];
   /** Command-line errors; non-empty exactly when `decision` is `usage`. */
   usage: string[];
@@ -154,6 +161,7 @@ export const HEAVY_RULE = "PERF-HUGE-TABLE";
 /**
  * The property `ai4snow.policy` is reserved for the instance owner (OD-31): a script that writes
  * it is refused on every profile, and no `--allow`, `--force`, `--write` or comment lifts that.
+ * It is the never list's first row (B-019).
  */
 export const POLICY_PROPERTY_RULE = "WRITE-POLICY-PROPERTY";
 
@@ -173,8 +181,10 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   const usage = usageErrors(flags, rules, context);
 
   // 1. Default actions come from the rules, for the context they ran in. No write runs on a
-  // protected instance, so whether it could be rolled back does not matter there.
+  // protected instance, so whether it could be rolled back does not matter there. A never
+  // finding blocks, whatever the rule that reported it said.
   let findings: PolicyFinding[] = input.findings.filter((f) => !(context.protected && f.rule === "WRITE-NO-ROLLBACK")).map((f) => ({ ...f }));
+  for (const f of findings) if (NEVER_RULES.has(f.rule)) holdNever(f);
   const hasWriteTier = findings.some((f) => tierOf(f.rule) !== "R");
 
   // 2. Escalations.
@@ -189,7 +199,7 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // 3. Downgrades: knowledge findings that cannot be trusted become information (B-315),
   // never on a protected instance, never a certain one, nor a --raw write refusal (B-253).
   if ((context.knowledgeStale || context.kbUnverified) && !context.protected) {
-    for (const f of findings) if (f.rule.startsWith("KB-") && !f.certain && !rawRefusal(f, context)) f.action = "info";
+    for (const f of findings) if (f.rule.startsWith("KB-") && !f.certain && !f.never && !rawRefusal(f, context)) f.action = "info";
   }
 
   // 4. Inline suppressions, only for suppressible tier-R rules: never a certain finding or a
@@ -197,28 +207,27 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   const suppressed: AppliedSuppression[] = [];
   findings = findings.filter((f) => {
     const s = input.suppressions?.find((s) => s.rule === f.rule && (s.line === undefined || s.line === f.line));
-    if (!s || !isSuppressible(rules.get(f.rule), context) || f.certain || rawRefusal(f, context)) return true;
+    if (!s || !isSuppressible(rules.get(f.rule), context) || f.certain || f.never || rawRefusal(f, context)) return true;
     suppressed.push({ rule: f.rule, line: f.line, reason: s.reason });
     return false;
   });
 
   // 5. Tier unlocks. A flag on the command line is the only consent; --force never unlocks.
   // A protected instance is read-only (OD-11): every W and X finding is refused, whatever the
-  // flags, so nothing resolves it there (`resolve: "none"`, like META-WRITE-REFUSED).
+  // flags, so nothing resolves it there (`resolve: "none"`, like META-WRITE-REFUSED). A never
+  // finding is refused by the list on every profile, not by the profile: it stays out of `refused`.
   const refused = new Set<string>();
   for (const f of findings) {
     const tier = tierOf(f.rule);
+    if (f.never) {
+      holdNever(f);
+      continue;
+    }
     if (tier === "R") continue;
     if (context.protected) {
       f.action = "block";
       f.resolve = "none";
       refused.add(f.rule);
-      continue;
-    }
-    if (f.rule === POLICY_PROPERTY_RULE) {
-      f.action = "block";
-      f.resolve = "none";
-      delete f.unlock;
       continue;
     }
     f.resolve = "approve";
@@ -237,7 +246,7 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
 
   // The full scan the user accepted with --allow-heavy runs, with a warning; never on a
   // protected instance (OD-11), where the CLI refuses the flag.
-  if (flags.allowHeavy && !context.protected) for (const f of findings) if (f.rule === HEAVY_RULE && f.action === "block") f.action = "warn";
+  if (flags.allowHeavy && !context.protected) for (const f of findings) if (f.rule === HEAVY_RULE && f.action === "block" && !f.never) f.action = "warn";
 
   // 6. --force: blocks the agent could fix become warnings, within the limits of §7.3.
   const forced = new Set<string>();
@@ -253,19 +262,30 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // No flag unlocks anything on a protected instance, so there is nothing to report as unused.
   if (!context.protected) findings.push(...unusedFlagFindings(findings, flags, tierOf, rules));
 
-  // 7. Decide. A refused write comes first: no flag and no fix of another finding sends it. A
-  // block comes before the protected confirmation, so the user confirms the script that runs.
-  const writeRefused = context.protected && (flags.write || refused.size > 0);
+  // 7. Decide. A never finding comes first: the script never runs, on any profile. Then a refused
+  // write: no flag and no fix of another finding sends it. A block comes before the protected
+  // confirmation, so the user confirms the script that runs.
+  const neverBlocked = findings.some((f) => f.never && f.action === "block");
+  const writeRefused = !neverBlocked && context.protected && (flags.write || refused.size > 0);
   // OD-30 (U16): no block without a finding. --write alone, refused, gets one of its own.
   if (writeRefused && refused.size === 0) findings.push(writeRefusedFinding());
   let decision: Decision = "pass";
   if (usage.length > 0) decision = "usage";
+  else if (neverBlocked) decision = "block";
   else if (writeRefused) decision = "protected";
   else if (findings.some((f) => f.action === "block")) decision = "block";
   else if (context.protected && !flags.allowProtected && !context.confirmationLater) decision = "protected";
   else if (findings.some((f) => f.action === "warn")) decision = "warn";
 
-  return { decision, findings, forced: [...forced], refused: [...refused], writeRefused, suppressed, usage };
+  return { decision, findings, forced: [...forced], refused: [...refused], writeRefused, neverBlocked, suppressed, usage };
+}
+
+/** A finding of the never list: a block nothing resolves, with no flag to name (B-019). */
+function holdNever(f: PolicyFinding): void {
+  f.never = true;
+  f.action = "block";
+  f.resolve = "none";
+  delete f.unlock;
 }
 
 function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, context: PolicyContext): string[] {
@@ -275,7 +295,8 @@ function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, co
   if (flags.write && !hasReason && !context.protected) errors.push('--write needs --reason "<why the change is made>"');
   if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
   for (const id of flags.allow) {
-    if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
+    if (NEVER_RULES.has(id)) errors.push(`--allow ${id}: ${id} is on the never list; no flag unlocks it`);
+    else if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
   }
   return errors;
 }
@@ -294,7 +315,7 @@ const UNPARSED_RULES: ReadonlySet<string> = new Set(["ES-SYNTAX", "ES-RHINO-EXT"
  * not parse (B-227).
  */
 export function isSuppressible(def: RuleDef | undefined, context: Pick<PolicyContext, "protected">): boolean {
-  if (!def || !def.suppressible || def.tier !== "R") return false;
+  if (!def || !def.suppressible || def.tier !== "R" || NEVER_RULES.has(def.id)) return false;
   if (context.protected && UNPARSED_RULES.has(def.id)) return false;
   return def.id !== "ES-SYNTAX" && !def.id.startsWith("DATA-SECRET-");
 }
@@ -308,6 +329,7 @@ function rawRefusal(f: PolicyFinding, context: PolicyContext): boolean {
 }
 
 function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContext): boolean {
+  if (f.never) return false;
   // A protected instance never takes a script that was not fully parsed (B-227).
   if (context.protected && (context.unparsed || UNPARSED_RULES.has(f.rule))) return false;
   // An unchecked script is sent only as an approved write.

@@ -1,0 +1,117 @@
+{
+  "$comment": [
+    "NEVER-LIST v1 (B-019; OD-42 D6, OD-53 I4-U3): what ai-4-snow never sends, on every profile, whatever the flags or comments. No flag unlocks a row; the owner's policy only adds to the list, and a frame cannot change it.",
+    "Loaded and validated by src/never/index.ts (a leaf: it imports nothing of the analyzer, the CLI or the output). Every row added or changed bumps `version`, and every row id is named in docs/story/story-v1.md section 13.",
+    "A row: `id` (the never rule), `scope` (`everywhere`: every run; `frame`: inside a story frame only), `rule` (the rule ID its findings carry), `match` (one or more matchers), `source`, and `verified` (true only when every matcher is).",
+    "A matcher: its own `id`, `source` and `verified`, and exactly one kind: `tables` with `ops` (insert, update, delete), optionally narrowed to a write that sets one of `fields` (or, with `fieldNamedAtRunTime`, a field the analyzer cannot name); or `properties` (a write of a system property by that name).",
+    "Patterns are lower case; a trailing `*` matches by prefix. Names are compared trimmed and in lower case. A property name is taken by the first matcher, in file order, that matches it: `ai4snow.policy` is WRITE-POLICY-PROPERTY, not NEVER-CONTROL.",
+    "OD-66 (E6-Q12): no `glide.security.*` row as a whole; only the Scripting Governance prefixes below. verified: false marks names no family has confirmed yet (NEVER-TABLE-ACCESS until B-904's descriptor and PDI-7)."
+  ],
+  "version": 1,
+  "rows": [
+    {
+      "id": "WRITE-POLICY-PROPERTY",
+      "scope": "everywhere",
+      "rule": "WRITE-POLICY-PROPERTY",
+      "match": [{ "id": "policy-property", "properties": ["ai4snow.policy"], "source": "OD-31 (C13-3), B-287", "verified": true }],
+      "source": "OD-31 (C13-3), B-287",
+      "verified": true
+    },
+    {
+      "id": "NEVER-EVIDENCE",
+      "scope": "everywhere",
+      "rule": "NEVER-EVIDENCE",
+      "match": [
+        {
+          "id": "evidence-change",
+          "tables": [
+            "sys_script_execution_history",
+            "sys_rollback_context*",
+            "sys_update_xml",
+            "sys_update_version",
+            "sys_audit*",
+            "sys_history_*",
+            "sys_email_log",
+            "syslog*"
+          ],
+          "ops": ["update", "delete"],
+          "source": "OD-42 (D6) 3, OD-53 (I4-U3)",
+          "verified": true
+        },
+        {
+          "id": "evidence-forge",
+          "tables": ["sys_audit*", "sys_history_*", "sys_script_execution_history", "sys_rollback_context*"],
+          "ops": ["insert"],
+          "source": "OD-42 (D6) 3, OD-53 (I4-U3)",
+          "verified": true
+        }
+      ],
+      "source": "OD-42 (D6) 3, OD-53 (I4-U3)",
+      "verified": true
+    },
+    {
+      "id": "NEVER-CONTROL",
+      "scope": "everywhere",
+      "rule": "NEVER-CONTROL",
+      "match": [
+        {
+          "id": "control-properties",
+          "properties": ["ai4snow.*", "glide.installation.production", "glide.script_processor.*", "glide.rollback.*"],
+          "source": "OD-53 (I4-U3, PLAT); PF-a-12, PF-a-20",
+          "verified": true
+        },
+        {
+          "id": "control-scripting-governance",
+          "properties": ["glide.security.scripting_governance.*", "glide.security.scripting_role.*"],
+          "source": "OD-42 (D6) 4; PF-a-17, PF-a-18 (docs/verification/platform-facts.md)",
+          "verified": true
+        },
+        { "id": "control-audit", "properties": ["glide.sys.audit*", "glide.ui.audit_deleted_tables"], "source": "OD-42 (D6) 4", "verified": false },
+        { "id": "control-mfa", "properties": ["glide.authenticate.multifactor*"], "source": "OD-42 (D6) 4; reviews/01 ARCH-01", "verified": false },
+        {
+          "id": "control-ip-restriction",
+          "tables": ["ip_access"],
+          "ops": ["insert", "update", "delete"],
+          "source": "OD-42 (D6) 4; reviews/01 ARCH-01",
+          "verified": false
+        }
+      ],
+      "source": "OD-42 (D6) 4, OD-53 (I4-U3), OD-66 (E6-Q12)",
+      "verified": false
+    },
+    {
+      "id": "NEVER-PLATFORM-APP",
+      "scope": "everywhere",
+      "rule": "NEVER-PLATFORM-APP",
+      "match": [
+        {
+          "id": "platform-app",
+          "tables": ["sys_scope", "sys_app", "sys_store_app", "sys_repo_config"],
+          "ops": ["insert", "update", "delete"],
+          "source": "OD-53 (I4-U3, PLAT)",
+          "verified": true
+        }
+      ],
+      "source": "OD-53 (I4-U3, PLAT)",
+      "verified": true
+    },
+    {
+      "id": "NEVER-TABLE-ACCESS",
+      "scope": "everywhere",
+      "rule": "NEVER-TABLE-ACCESS",
+      "match": [
+        {
+          "id": "table-access",
+          "tables": ["sys_db_object"],
+          "ops": ["insert", "update"],
+          "fields": ["access", "read_access", "create_access", "update_access", "delete_access", "ws_access", "caller_access", "configuration_access"],
+          "fieldNamedAtRunTime": true,
+          "source": "OD-53 (I4-U3, SEC)",
+          "verified": false
+        }
+      ],
+      "source": "OD-53 (I4-U3, SEC)",
+      "verified": false
+    }
+  ]
+}

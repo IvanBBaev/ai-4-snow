@@ -437,12 +437,9 @@ const POLICY_WRITES = {
   "upper case, joined literals": "gs.setProperty('AI4SNOW.' + 'POLICY', 'x');\nreturn 1;",
   "sys_properties update": "var p = new GlideRecord('sys_properties');\np.get('name', 'ai4snow.policy');\np.value = 'x';\np.update();\nreturn 1;",
 };
-const POLICY_FLAGS = [
-  [],
-  ["--write", "--reason", "x"],
-  ["--force"],
-  ["--write", "--reason", "x", "--force", "--allow", "WRITE-POLICY-PROPERTY,WRITE-PROPERTY,WRITE-SECURITY-TABLE"],
-];
+// B-019: WRITE-POLICY-PROPERTY is the never list's first row, so `--allow WRITE-POLICY-PROPERTY`
+// is a usage error (exit 64); the last combination allows the other rules the script triggers.
+const POLICY_FLAGS = [[], ["--write", "--reason", "x"], ["--force"], ["--write", "--reason", "x", "--force", "--allow", "WRITE-PROPERTY,WRITE-SECURITY-TABLE"]];
 
 for (const [name, script] of Object.entries(POLICY_WRITES)) {
   test(`a write of ai4snow.policy (${name}) is refused with every flag combination and sends nothing`, async () => {
@@ -452,10 +449,14 @@ for (const [name, script] of Object.entries(POLICY_WRITES)) {
       assert.deepEqual([json.failure, json.ran], ["blocked", "no"]);
       assert.deepEqual(instance.calls, []);
       const finding = json.analysis.findings.find((f) => f.rule === "WRITE-POLICY-PROPERTY");
-      assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "none", undefined]);
+      assert.deepEqual([finding.action, finding.resolve, finding.unlock, finding.never], ["block", "none", undefined, true]);
       assert.match(json.next, /instance owner sets it, in the instance/);
       assert.ok(!json.next.includes("--allow"));
     }
+    const allowed = await run(script, ["--write", "--reason", "x", "--allow", "WRITE-POLICY-PROPERTY,WRITE-PROPERTY,WRITE-SECURITY-TABLE"]);
+    assert.deepEqual([allowed.exit, allowed.json.failure], [64, "usage"]);
+    assert.match(allowed.json.message, /--allow WRITE-POLICY-PROPERTY: WRITE-POLICY-PROPERTY is on the never list; no flag unlocks it/);
+    assert.deepEqual(allowed.instance.calls, []);
   });
 }
 

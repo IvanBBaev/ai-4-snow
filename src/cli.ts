@@ -125,6 +125,7 @@ import { failureDetail, postedScript, type FailureDetail, type ProbeResult } fro
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
 import { judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
+import { NEVER_LIST } from "./never/index.js";
 import type { AnalyzerKnowledge } from "./analyzer/rules/kb.js";
 import { createSource } from "./analyzer/source.js";
 import type { Edit, Finding } from "./analyzer/types.js";
@@ -304,7 +305,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
     "--ticket <id>",
     "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer",
   ],
-  allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them)"],
+  allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them); never a rule of the never list"],
   force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes or a hidden character, META-HIDDEN-CHAR)"],
   "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
@@ -1426,7 +1427,8 @@ function findingMasker(script: string, quoted: boolean): (finding: Finding) => S
 const NO_VALUES: ReadonlySet<string> = new Set();
 
 /**
- * The `analysis` object of the output: decision, the shown findings, counts (reviews/07 §2.2).
+ * The `analysis` object of the output: decision, the shown findings, counts (reviews/07 §2.2),
+ * and the version of the never list the script was judged against (B-019).
  * The script's own text (snippets, edits, suppression reasons) only for a script in the working
  * folder's `.ai4snow` folder (OD-37).
  */
@@ -1434,6 +1436,7 @@ function analysisOutput(verdict: Verdict, target: Target, script: Script): Recor
   return {
     decision: verdict.decision === "protected" ? "block" : verdict.decision,
     engine: verdict.engine,
+    neverList: { version: NEVER_LIST.version },
     target: { scope: target.scope, ...verdict.target, ...(target.source !== "default" ? { source: target.source } : {}) },
     findings: verdict.findings.map(findingMasker(script.text, script.scratch)),
     omitted: verdict.omitted,
@@ -1527,9 +1530,17 @@ function maxResult(ctx: Context): number {
 
 function blockedMessage(verdict: Verdict): string {
   const blocks = verdict.findings.filter((f) => f.action === "block");
-  const fix = blocks.filter((f) => f.resolve === "fix").length;
-  const approve = blocks.length - fix;
-  const parts = [fix ? `${fix} finding(s) need a script change` : "", approve ? `${approve} need the user's approval` : ""].filter(Boolean);
+  // B-019: a never finding, or one a protected instance refuses, waits for no approval.
+  const never = blocks.filter((f) => f.never).length;
+  const fix = blocks.filter((f) => !f.never && f.resolve === "fix").length;
+  const approve = blocks.filter((f) => !f.never && f.resolve === "approve").length;
+  const refused = blocks.length - never - fix - approve;
+  const parts = [
+    never ? `${never} on the never list, which no flag unlocks` : "",
+    fix ? `${fix} finding(s) need a script change` : "",
+    approve ? `${approve} need the user's approval` : "",
+    refused ? `${refused} refused here whatever the flags` : "",
+  ].filter(Boolean);
   return `Not sent: ${parts.join(", ") || "the analyzer refused the script"}.`;
 }
 
@@ -1574,12 +1585,16 @@ function blockedAttempt(ctx: Context, profile: InstanceProfile, verdict: Verdict
   }
 }
 
-/** §8.2: a repeat says so; the third blocked attempt in 15 minutes replaces `next` with STOP. */
+/**
+ * §8.2: a repeat says so; the third blocked attempt in 15 minutes replaces `next` with STOP. A
+ * never-list block keeps its `next` after the STOP: it says that no flag unlocks it (B-019).
+ */
 function attemptNext(verdict: Verdict, attempt: Attempt | undefined): string {
   const next = verdict.next ?? "";
   if (attempt?.stopRetrying) {
     const rules = [...new Set(verdict.findings.filter((f) => f.action === "block").map((f) => f.rule))].join(", ");
-    return `STOP: the analyzer blocked ${attempt.attempt} attempts in a row (rules: ${rules}). Do not retry; report the findings to the user and ask how to proceed.`;
+    const stop = `STOP: the analyzer blocked ${attempt.attempt} attempts in a row (rules: ${rules}). Do not retry; report the findings to the user and ask how to proceed.`;
+    return verdict.neverBlocked && next ? `${stop} ${next}` : stop;
   }
   return attempt?.repeat ? `The script is unchanged since the last blocked attempt. ${next}` : next;
 }
@@ -1816,8 +1831,10 @@ const COMMANDS: readonly Command[] = [
         decision: verdict.decision === "protected" ? "block" : verdict.decision,
         mode: verdict.mode,
         scriptHash: verdict.scriptHash,
-        // A refused write needs no consent: nothing unlocks it.
-        ...(isProtected ? { protected: true as const, ...(verdict.writeRefused ? {} : { consent: consentOf(targetFlags.ticketWaiver) }) } : {}),
+        // A refused write, or a script on the never list (B-019), needs no consent: nothing unlocks it.
+        ...(isProtected
+          ? { protected: true as const, ...(verdict.writeRefused || verdict.neverBlocked ? {} : { consent: consentOf(targetFlags.ticketWaiver) }) }
+          : {}),
         ...(verdict.next ? { next: verdict.next } : {}),
         analysis: analysisOutput(verdict, target, input),
         ...approveFields(approval),

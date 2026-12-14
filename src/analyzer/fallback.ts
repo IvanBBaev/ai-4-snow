@@ -16,10 +16,44 @@
 // Receivers are typed only by `x = new Class(…)` assignments and by catalogued global
 // names; any other receiver is looked up by the bare method name, as in api.ts. ECMAScript
 // built-ins (`Object.create`, `JSON.parse`) have no effects.
+//
+// The never list (B-019) is matched too: a record write on a listed table whose receiver is
+// typed by such an assignment (a literal table, or literals joined by `+`), a `setProperty` with
+// such a name, a `GlideMultipleUpdate`/`GlideMultipleDelete` of such a table, and a write of
+// `sys_properties` in a script with a string that names a listed property. A row narrowed to
+// fields counts whatever fields the script sets: the scan cannot tell them. And since only this
+// scan judges such a script, it fails closed: when the text names a listed table or property
+// anywhere (a whole word, in any case, a prefix pattern too) and the scan sees any write, that row
+// is refused for the ops of the write. A write is the name of a record-write method anywhere
+// outside strings and comments, called or not (also as a literal key, `gr['deleteRecord']`),
+// `setProperty`, `GlideProperties.set`, a GlideMultiple* global, and a call whose method the scan
+// cannot name (`gr[m]()`) or that runs a function with another `this` (`.call`, `.apply`,
+// `.bind`), which counts as every op; a tagged template counts as a call.
 
 import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
+import {
+  NEVER_OPS,
+  NEVER_RULES,
+  neverNamesIn,
+  neverPartialTableHits,
+  neverPropertyHit,
+  neverPropertyMentions,
+  neverTableHits,
+  normalizeNeverName,
+  type NeverOp,
+  type NeverTableMatcher,
+} from "../never/index.js";
 import type { PolicyFinding, RuleDef } from "./policy/prerun.js";
 import { printPathFinding, printPathMember, SCOPE_MEMBERS, scopeMemberFinding, WRAPPER_INTERNALS, wrapperInternalFinding } from "./rules/correctness.js";
+import {
+  NEVER_DML_METHODS,
+  neverGlobalOps,
+  neverMentionEffect,
+  neverMethodOps,
+  neverNamedEffect,
+  neverPropertyEffect,
+  neverTableEffect,
+} from "./rules/never.js";
 import type { Source } from "./source.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
 
@@ -37,11 +71,25 @@ export interface StringLiteral {
   value: string;
 }
 
+/** A template literal's parts (B-019): its strings, and its `${…}` code as offsets into the text. */
+export interface TemplateParts {
+  /** Offset of the opening backtick. */
+  start: number;
+  /** Offset just past the closing backtick, or the end of its line when it does not close. */
+  end: number;
+  /** The literal parts with escapes decoded, in order: one more than `holes`. */
+  quasis: string[];
+  /** The code of each `${…}`: from just after `${` to its `}`. */
+  holes: Array<{ start: number; end: number }>;
+}
+
 export interface MaskedSource {
   /** As long as the input: comments and literal contents are spaces, line breaks are kept. */
   text: string;
   /** The terminated `'…'` and `"…"` literals, in source order. */
   strings: StringLiteral[];
+  /** The template literals, in the order they close. */
+  templates: TemplateParts[];
 }
 
 // ---------------------------------------------------------------------------------------
@@ -72,8 +120,10 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
     while (k < n && !isLineBreak(text[k])) k++;
     return k;
   };
-  // Open template literals; `depth` counts the braces inside the current `${…}`.
-  const templates: Array<{ start: number; depth: number }> = [];
+  // Open template literals; `depth` counts the braces inside the current `${…}`; `from` is where
+  // the current literal part (or `${…}`) starts.
+  const templates: Array<{ start: number; depth: number; from: number; quasis: string[]; holes: Array<{ start: number; end: number }> }> = [];
+  const parts: TemplateParts[] = [];
   let inTemplate = false;
   // The last significant token, for the regex-or-division choice: "" at the start, "w:<word>",
   // or a punctuator; a literal counts as ")".
@@ -87,10 +137,14 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       const top = templates[templates.length - 1]!;
       if (c === "`" || (isLineBreak(c) && top.start >= lineBoundFrom)) {
         templates.pop();
+        top.quasis.push(decodeEscapes(text.slice(top.from, i)));
+        parts.push({ start: top.start, end: c === "`" ? i + 1 : i, quasis: top.quasis, holes: top.holes });
         inTemplate = false;
         prev = ")";
         if (c === "`") i++;
       } else if (c === "$" && text[i + 1] === "{") {
+        top.quasis.push(decodeEscapes(text.slice(top.from, i)));
+        top.from = i + 2;
         top.depth = 0;
         inTemplate = false;
         prev = "{";
@@ -127,13 +181,16 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       prev = ")";
       i = closed ? k + 1 : Math.min(k, n);
     } else if (c === "`") {
-      templates.push({ start: i, depth: 0 });
+      templates.push({ start: i, depth: 0, from: i + 1, quasis: [], holes: [] });
       inTemplate = true;
       i++;
     } else if (c === "{" || c === "}") {
       const top = templates[templates.length - 1];
-      if (c === "}" && top && top.depth === 0) inTemplate = true;
-      else if (top) top.depth += c === "{" ? 1 : -1;
+      if (c === "}" && top && top.depth === 0) {
+        top.holes.push({ start: top.from, end: i });
+        top.from = i + 1;
+        inTemplate = true;
+      } else if (top) top.depth += c === "{" ? 1 : -1;
       prev = c;
       i++;
     } else if (isWordChar(c)) {
@@ -146,7 +203,7 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       i++;
     }
   }
-  return { text: out.join(""), strings, ...(templates.length > 0 ? { unterminatedTemplate: templates[0]!.start } : {}) };
+  return { text: out.join(""), strings, templates: parts, ...(templates.length > 0 ? { unterminatedTemplate: templates[0]!.start } : {}) };
 }
 
 function regexAllowed(prev: string): boolean {
@@ -189,6 +246,51 @@ function decodeEscapes(raw: string): string {
 const WORD = /(?:[\p{ID_Continue}$\u200c\u200d]|\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\}))+/gu;
 const WORD_AT = new RegExp(WORD.source, "uy");
 const ASSIGNMENT = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])\s*(?:new\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(\s*)?/g;
+/**
+ * Writes of a variable the scan cannot read (B-019): a compound assignment or `++`/`--`, and the
+ * parameters, catch and loop variables a value reaches from elsewhere. The names are in the groups.
+ */
+const OTHER_WRITES: readonly RegExp[] = [
+  /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])=(?!=)/g,
+  /(?:\+\+|--)\s*([A-Za-z_$][\w$]*)|(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:\+\+|--)/g,
+  /\bfunction\b[^(]{0,200}\(([^)]{0,2000})\)/g,
+  /\(([^()]{0,2000})\)\s*=>/g,
+  /([A-Za-z_$][\w$]*)\s*=>/g,
+  /\bcatch\s*\(([^)]{0,200})\)/g,
+  /\bfor\s*(?:each\s*)?\(\s*(?:var\s+|let\s+|const\s+)?([A-Za-z_$][\w$]*)\s+(?:in|of)\b/g,
+];
+const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
+/** `new` and the wrapper's `A4S.table(`: what may name the table of a record. */
+const NEW_AT = /(?<![\w$.])new\s+/g;
+const TABLE_HELPER = /(?<![\w$.])A4S\s*\.\s*table\s*\(/g;
+/** Ways one expression may spell kept at most; past it, the expression is unknown. */
+const MAX_SPELLINGS = 16;
+/** Variables followed inside one another at most. */
+const MAX_SPELL_DEPTH = 8;
+/** Characters of one operand the scan skips at most to find its end. */
+const MAX_OPERAND = 512;
+/** The classes whose first argument is a record's table. */
+const RECORD_CLASSES: ReadonlySet<string> = new Set([
+  "GlideRecord",
+  "GlideRecordSecure",
+  "GlideAggregate",
+  "GlideQuery",
+  "GlideMultipleUpdate",
+  "GlideMultipleDelete",
+]);
+/** The characters of a table name: a known part with any other cannot be part of one. */
+const TABLE_NAME_PART = /^[A-Za-z0-9_]*$/;
+
+/**
+ * True when `new <name>(…)` may create a record, so its first argument may name a table: a
+ * record class, or a class the scan does not know (the script's own, an alias, a computed one).
+ * A class the catalogue or ECMAScript knows otherwise (`GlideDateTime`, `Error`, `Date`) does not.
+ */
+function mayCreateRecord(name: string): boolean {
+  const bare = stripGlobal(name);
+  if (RECORD_CLASSES.has(bare)) return true;
+  return knownClass(bare) === undefined && serverGlobal(bare.split(".")[0]!) === undefined && !CATALOGUE.globals.some((entry) => entry.name === bare);
+}
 /** Longest member chain followed; longer chains are untyped receivers. */
 const MAX_CHAIN = 8;
 /** Distinct typed receivers kept per variable; past it the variable is also untyped. */
@@ -209,7 +311,8 @@ interface Hit {
 
 /** The safety findings of an unparseable script, in source order. */
 export function fallbackFindings(source: Source, options: { raw?: boolean } = {}): Finding[] {
-  const { text: m, strings } = maskSource(source.text);
+  const { text: m, strings, templates } = maskSource(source.text);
+  const templateAt = new Map(templates.map((t) => [t.start, t]));
   const stringAt = new Map(strings.map((s) => [s.start, s]));
   const skip = (k: number): number => {
     while (k < m.length && isSpace(m[k])) k++;
@@ -230,7 +333,7 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
   for (const match of m.matchAll(ASSIGNMENT)) {
     const receivers = variables.get(match[1]!) ?? new Map<string, Receiver>();
     const receiver: Receiver =
-      match[2] === undefined ? { table: null } : { name: stripGlobal(match[2].replace(/\s+/g, "")), table: literalArg(match.index + match[0].length) ?? null };
+      match[2] === undefined ? { table: null } : { name: stripGlobal(match[2].replace(/\s+/g, "")), table: literalsAt(match.index + match[0].length) ?? null };
     if (receivers.size < MAX_RECEIVERS) receivers.set(`${receiver.name ?? ""}|${receiver.table ?? ""}`, receiver);
     else receivers.set("|", { table: null });
     variables.set(match[1]!, receivers);
@@ -241,6 +344,182 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     const s = stringAt.get(k);
     const after = s && m[skip(s.end)];
     return after === "," || after === ")" ? s!.value : undefined;
+  }
+
+  /** The string value of the argument at `k` when it is literals joined by `+` (`'sys_' + 'audit'`), followed by `,` or `)`. */
+  function literalsAt(k: number): string | undefined {
+    let value = "";
+    for (let at = k; ;) {
+      const s = stringAt.get(at);
+      if (!s) return undefined;
+      value += s.value;
+      const next = skip(s.end);
+      if (m[next] === "," || m[next] === ")") return value;
+      if (m[next] !== "+") return undefined;
+      at = skip(next + 1);
+    }
+  }
+
+  // Names the scan can spell (B-019): a literal, a template, literals and variables joined by `+`,
+  // the branches of `?:`, `||`, `&&` and `??`, and a variable whose every assignment the scan can
+  // spell. Any other part is unknown (null).
+  type Spelling = Array<string | null>;
+  const UNKNOWN_SPELLING: Spelling[] = [[null]];
+  const assignedAt = new Map<string, number[]>();
+  for (const match of m.matchAll(ASSIGNMENT)) {
+    const name = match[1]!;
+    const sites = assignedAt.get(name) ?? [];
+    sites.push(skip(m.indexOf("=", match.index + name.length) + 1));
+    assignedAt.set(name, sites);
+  }
+  const writtenOtherwise = new Set<string>();
+  for (const pattern of OTHER_WRITES) {
+    for (const match of m.matchAll(pattern)) {
+      for (const group of match.slice(1)) for (const name of group?.match(IDENTIFIER) ?? []) writtenOtherwise.add(name);
+    }
+  }
+  const key = (spelling: Spelling): string => JSON.stringify(spelling);
+  const union = (a: readonly Spelling[], b: readonly Spelling[]): Spelling[] => {
+    const out = new Map<string, Spelling>();
+    for (const spelling of [...a, ...b]) out.set(key(spelling), spelling);
+    return out.size > MAX_SPELLINGS ? UNKNOWN_SPELLING : [...out.values()];
+  };
+  const joined = (a: Spelling, b: Spelling): Spelling => {
+    const out = [...a];
+    for (const part of b) {
+      const last = out[out.length - 1];
+      if (part !== null && typeof last === "string") out[out.length - 1] = last + part;
+      else if (part !== null || last !== null) out.push(part);
+    }
+    return out;
+  };
+  const product = (a: readonly Spelling[], b: readonly Spelling[]): Spelling[] =>
+    a.length * b.length > MAX_SPELLINGS
+      ? UNKNOWN_SPELLING
+      : union(
+          [],
+          a.flatMap((x) => b.map((y) => joined(x, y))),
+        );
+
+  /** The end of an operand the scan cannot spell: the next `+`, `,`, `?`, `:` or closing bracket outside brackets. */
+  function operandEnd(k: number): number {
+    let depth = 0;
+    for (let at = k; at < m.length && at < k + MAX_OPERAND; at++) {
+      const c = m[at]!;
+      const literal = stringAt.get(at) ?? templateAt.get(at);
+      if (literal) {
+        at = literal.end - 1;
+        continue;
+      }
+      if ("([{".includes(c)) depth++;
+      else if (")]}".includes(c)) {
+        if (depth === 0) return at;
+        depth--;
+      } else if (depth === 0 && (",;?:|&".includes(c) || (c === "+" && m[at + 1] !== "+" && m[at + 1] !== "=" && m[at - 1] !== "+"))) return at;
+    }
+    return Math.min(m.length, k + MAX_OPERAND);
+  }
+
+  const spelled = new Map<string, Spelling[]>();
+  const spelling = new Set<string>();
+  function variableSpellings(name: string, depth: number): Spelling[] {
+    const known = spelled.get(name);
+    if (known) return known;
+    const sites = assignedAt.get(name);
+    if (!sites || writtenOtherwise.has(name) || sites.length > MAX_SPELLINGS || spelling.has(name) || depth >= MAX_SPELL_DEPTH) return UNKNOWN_SPELLING;
+    spelling.add(name);
+    let out: Spelling[] = [];
+    for (const at of sites) out = union(out, spellExpression(at, depth + 1).spellings);
+    spelling.delete(name);
+    spelled.set(name, out);
+    return out;
+  }
+
+  function spellOperand(k: number, depth: number): { spellings: Spelling[]; end: number } {
+    const literal = stringAt.get(k);
+    if (literal) return { spellings: [[literal.value]], end: literal.end };
+    const template = templateAt.get(k);
+    if (template) {
+      let out: Spelling[] = [[template.quasis[0] ?? ""]];
+      template.holes.forEach((hole, i) => {
+        const inner = depth < MAX_SPELL_DEPTH ? spellExpression(skip(hole.start), depth + 1) : undefined;
+        const exact = inner !== undefined && skip(inner.end) >= hole.end;
+        out = product(product(out, exact ? inner.spellings : UNKNOWN_SPELLING), [[template.quasis[i + 1] ?? ""]]);
+      });
+      return { spellings: out, end: template.end };
+    }
+    if (m[k] === "(") {
+      const inner = spellExpression(skip(k + 1), depth);
+      const close = skip(inner.end);
+      return m[close] === ")" ? { spellings: inner.spellings, end: close + 1 } : { spellings: UNKNOWN_SPELLING, end: operandEnd(k) };
+    }
+    const word = wordAt(k);
+    if (word !== undefined && !/^\d/.test(word)) {
+      const after = m[skip(k + word.length)];
+      if (after !== "." && after !== "(" && after !== "[" && after !== "`")
+        return { spellings: variableSpellings(decodeEscapes(word), depth), end: k + word.length };
+    }
+    return { spellings: UNKNOWN_SPELLING, end: operandEnd(k) };
+  }
+
+  function spellSum(k: number, depth: number): { spellings: Spelling[]; end: number } {
+    let out: Spelling[] = [[]];
+    for (let at = k; ;) {
+      const operand = spellOperand(at, depth);
+      out = product(out, operand.spellings);
+      const next = skip(operand.end);
+      if (m[next] !== "+" || m[next + 1] === "+" || m[next + 1] === "=" || next <= at) return { spellings: out, end: operand.end };
+      at = skip(next + 1);
+    }
+  }
+
+  /** The ways the expression at `k` may spell, and where it ends. */
+  function spellExpression(k: number, depth: number): { spellings: Spelling[]; end: number } {
+    let { spellings: out, end } = spellSum(k, depth);
+    for (;;) {
+      const at = skip(end);
+      if (m[at] === "?" && m[at + 1] !== "?" && m[at + 1] !== ".") {
+        const consequent = spellExpression(skip(at + 1), depth);
+        const colon = skip(consequent.end);
+        if (m[colon] !== ":") return { spellings: UNKNOWN_SPELLING, end: colon };
+        const alternate = spellExpression(skip(colon + 1), depth);
+        return { spellings: union(consequent.spellings, alternate.spellings), end: alternate.end };
+      }
+      const pair = m.slice(at, at + 2);
+      if (pair !== "||" && pair !== "&&" && pair !== "??") return { spellings: out, end };
+      const right = spellSum(skip(at + 2), depth);
+      out = union(out, right.spellings);
+      end = right.end;
+    }
+  }
+
+  /** The ways the first argument of each `new …(` and `A4S.table(` may spell: the names a record's table may have. */
+  function tableSpellings(): Spelling[] {
+    const out: Spelling[] = [];
+    const argumentAt = (paren: number): void => {
+      if (m[paren] === "(") out.push(...spellExpression(skip(paren + 1), 0).spellings);
+    };
+    for (const match of m.matchAll(NEW_AT)) {
+      // The class: names, dots and computed members (`global['GlideRecord']`), then its `(`.
+      let at = match.index + match[0].length;
+      const names: string[] = [];
+      let computed = false;
+      for (let steps = 0; steps < MAX_CHAIN * 2; steps++) {
+        const word = wordAt(at);
+        if (word !== undefined) {
+          names.push(decodeEscapes(word));
+          at = skip(at + word.length);
+        } else if (m[at] === "[") {
+          computed = true;
+          at = skip(operandEnd(at + 1) + 1);
+        }
+        if (m[at] === ".") at = skip(at + 1);
+        else if (m[at] !== "[") break;
+      }
+      if (computed || mayCreateRecord(names.join("."))) argumentAt(at);
+    }
+    for (const match of m.matchAll(TABLE_HELPER)) argumentAt(match.index + match[0].length - 1);
+    return out;
   }
 
   /** The dotted name that ends just before offset `dot` (`sn_fd.FlowAPI` in `sn_fd.FlowAPI.startFlow`). */
@@ -287,6 +566,31 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     else if (!found.effects.includes(effect)) found.effects.push(effect);
   };
 
+  /** Writes of `sys_properties`, for the never list's property rows (B-019). */
+  const propertyWrites: Array<{ offset: number; what: string }> = [];
+  /** Every write the scan saw, for the never list's check of a script only the scan judges: `ops` absent for a property write. */
+  const writes: Array<{ offset: number; what: string; ops?: readonly NeverOp[] }> = [];
+
+  /** A property write: each name the scan can spell for it, against the property rows. */
+  function propertyWrite(offset: number, what: string, paren: number | undefined): void {
+    writes.push({ offset, what });
+    if (paren === undefined) return;
+    const { spellings, end } = spellExpression(skip(paren + 1), 0);
+    if (m[skip(end)] !== "," && m[skip(end)] !== ")") return;
+    for (const spelling of spellings) {
+      const listed = spelling.every((part) => part !== null) ? neverPropertyHit(spelling.join("")) : undefined;
+      if (listed) hit(offset, listed.row.rule, what, neverPropertyEffect(listed));
+    }
+  }
+
+  /** The never list's rows for a record write the scan found (B-019). */
+  function neverWrite(offset: number, what: string, ops: readonly NeverOp[], table: string): void {
+    for (const op of ops) {
+      for (const h of neverTableHits(table, op)) hit(offset, h.row.rule, what, neverTableEffect(ops, table, h.row.rule, h.matcher.fields !== undefined));
+    }
+    if (normalizeNeverName(table) === "sys_properties") propertyWrites.push({ offset, what });
+  }
+
   /** A call of `method` at `offset`; `paren` is its `(` when the arguments can be read. */
   function methodCall(offset: number, method: string, receiver: string | undefined, paren: number | undefined): void {
     for (const r of receiversOf(receiver)) {
@@ -295,16 +599,20 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       for (const entry of entries) {
         if (!holds(entry.when, paren)) continue;
         if (entry.rule) hit(offset, entry.rule, `${method}()`, entry.effect);
+        if (entry.rule === "WRITE-PROPERTY") propertyWrite(offset, `${method}()`, paren);
+        if (entry.dml) writes.push({ offset, what: `${method}()`, ops: neverMethodOps(entry.method) });
         if (!entry.dml || r.table === null) continue;
         for (const t of tableEffects(r.table)) for (const rule of t.rules) hit(offset, rule, `${method}() on ${r.table}`, t.effect);
+        neverWrite(offset, `${method}() on ${r.table}`, neverMethodOps(entry.method), r.table);
       }
     }
   }
 
-  /** The `(` of a call through `x.m(…)`, `x.m.call(…)` or `x.m.apply(…)`; undefined for no call. */
+  /** The `(` of a call through `x.m(…)`, `x.m.call(…)` or `x.m.apply(…)`; undefined for no call. A tag (`x.m``…```) is a call too. */
   function callAfter(end: number): { paren?: number } | undefined {
     const k = skip(end);
     if (m[k] === "(") return { paren: k };
+    if (m[k] === "`") return {};
     if (m[k] !== ".") return undefined;
     const w = skip(k + 1);
     const word = wordAt(w);
@@ -403,40 +711,136 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       internal(start, (at, snippet) => scopeMemberFinding(name, at, snippet));
     }
     if (!options.raw) printPathWrite(start, start + raw.length, name, isMember, before);
+    // A record-write method named anywhere, called or not (`var f = gr.deleteMultiple`, inside `with`).
+    if (NEVER_DML_METHODS.has(name)) {
+      writes.push({ offset: start, what: callAfter(start + raw.length) ? `${name}()` : name, ops: neverMethodOps(name) });
+    }
     if (isMember) {
       const call = callAfter(start + raw.length);
-      if (!call) continue;
+      if (!call) {
+        if (name === "setProperty") writes.push({ offset: start, what: name });
+        continue;
+      }
       const dot = m[before - 1] === "?" ? before - 1 : before;
-      methodCall(start, name, receiverBefore(dot), call.paren);
+      const receiver = receiverBefore(dot);
+      methodCall(start, name, receiver, call.paren);
+      // `GlideProperties.set(name, …)`: a property write the catalogue lacks.
+      if (name === "set" && stripGlobal(receiver ?? "") === "GlideProperties") propertyWrite(start, "GlideProperties.set()", call.paren);
+      // `f.call(gr)`: a function run with another `this` may call any of its methods.
+      if (name === "call" || name === "apply" || name === "bind") writes.push({ offset: start, what: `${name}()`, ops: NEVER_OPS });
       continue;
+    }
+    if (name === "setProperty") {
+      const call = callAfter(start + raw.length);
+      if (call) propertyWrite(start, `${name}()`, call.paren);
+      else writes.push({ offset: start, what: name });
     }
     // A global reference: every prefix of the member chain it starts (`Packages`, `sn_ws.RESTMessageV2`).
     const names = [name];
+    const ends = [start + raw.length];
     let k = skip(start + raw.length);
     while (names.length < MAX_CHAIN && m[k] === "." && m[k + 1] !== ".") {
       const w = skip(k + 1);
       const word = wordAt(w);
       if (word === undefined || /^\d/.test(word)) break;
       names.push(decodeEscapes(word));
+      ends.push(w + word.length);
       k = skip(w + word.length);
     }
     for (let len = 1; len <= names.length; len++) {
       const full = stripGlobal(names.slice(0, len).join("."));
-      for (const entry of CATALOGUE.globals) if (entry.name === full && entry.rule) hit(start, entry.rule, full, entry.effect);
+      for (const entry of CATALOGUE.globals) {
+        if (entry.name !== full) continue;
+        if (entry.rule) hit(start, entry.rule, full, entry.effect);
+        // `new GlideMultipleDelete('sys_audit')`: the never list's rows for its table (B-019).
+        if (entry.tableArg !== undefined) writes.push({ offset: start, what: full, ops: neverGlobalOps(full) });
+        const paren = entry.tableArg === 0 ? skip(ends[len - 1]!) : -1;
+        const table = paren >= 0 && m[paren] === "(" ? literalsAt(skip(paren + 1)) : undefined;
+        if (table !== undefined) neverWrite(start, `${full} on ${table}`, neverGlobalOps(full), table);
+      }
     }
   }
 
   // Computed calls with a literal name: `gr['deleteRecord']()`; a scope member by a literal name.
+  const literalKeys = new Set<number>();
   for (const s of strings) {
     const open = back(s.start - 1);
     const close = skip(s.end);
-    if (m[open] !== "[" || m[close] !== "]" || !/^[\w$]+$/.test(s.value)) continue;
+    if (m[open] !== "[" || m[close] !== "]") continue;
+    literalKeys.add(close);
+    if (!/^[\w$]+$/.test(s.value)) continue;
     if (!options.raw && SCOPE_MEMBERS.has(s.value)) internal(s.start, (at, snippet) => scopeMemberFinding(s.value, at, snippet));
     const owner = options.raw || !assigned(close + 1) ? undefined : ownerName(receiverBefore(open));
     const what = owner === undefined ? undefined : printPathMember(owner, s.value);
     if (what) internal(s.start, (at, snippet) => printPathFinding(what, at, snippet));
+    if (NEVER_DML_METHODS.has(s.value)) writes.push({ offset: s.start, what: s.value, ops: neverMethodOps(s.value) });
     const call = callAfter(close + 1);
     if (call) methodCall(s.start, s.value, receiverBefore(open), call.paren);
+  }
+  // A call whose method the scan cannot name (`gr[m]()`, `gr['delete' + 'Multiple']()`): any write, every op.
+  for (let close = m.indexOf("]"); close !== -1; close = m.indexOf("]", close + 1)) {
+    if (!literalKeys.has(close) && callAfter(close + 1)) writes.push({ offset: close, what: "a computed call", ops: NEVER_OPS });
+  }
+
+  // A sys_properties write in a script whose strings name a listed property (B-287's check, B-019).
+  if (propertyWrites.length > 0) {
+    const named = new Map<string, ReturnType<typeof neverPropertyMentions>[number]>();
+    for (const s of strings) for (const h of neverPropertyMentions(s.value)) if (!named.has(h.matcher.id)) named.set(h.matcher.id, h);
+    for (const write of propertyWrites) for (const h of named.values()) hit(write.offset, h.row.rule, write.what, neverMentionEffect(h));
+  }
+
+  // Only this scan judges the script, so it fails closed (B-019): a write anywhere in a script whose
+  // code or strings (not its comments) name a listed table or property counts as a write of it, for
+  // the ops of the write; so does a table name the scan spells in part (`p + 'audit'` with `p` not
+  // known) whose known parts a listed table may have. A property row counts for every write: a
+  // record write the scan cannot type may be one of `sys_properties`.
+  if (writes.length > 0) {
+    // Only a spelling whose known parts are table-name characters may be a table's name.
+    const spelledTables = tableSpellings().filter((sp) => sp.every((part) => part === null || TABLE_NAME_PART.test(part)));
+    const named = neverNamesIn([
+      m,
+      ...strings.map((s) => s.value),
+      ...templates.flatMap((t) => t.quasis),
+      ...joinedStrings(),
+      ...spelledTables.filter((sp) => sp.every((part) => part !== null)).map((sp) => sp.join("")),
+    ]);
+    const spelledInPart = new Set<NeverTableMatcher>();
+    for (const h of neverPartialTableHits(spelledTables.filter((sp) => sp.some((part) => part === null) && sp.some((part) => part)))) {
+      if (named.tables.some((known) => known.matcher === h.matcher)) continue;
+      named.tables.push(h);
+      spelledInPart.add(h.matcher);
+    }
+    // One finding per rule and line.
+    const lines = new Set([...hits.values()].map((h) => `${source.positionAt(h.offset).line}|${h.rule}`));
+    const coarse = (offset: number, rule: string, what: string, effect: string): void => {
+      const key = `${source.positionAt(offset).line}|${rule}`;
+      if (lines.has(key)) return;
+      lines.add(key);
+      hit(offset, rule, what, effect);
+    };
+    for (const write of writes) {
+      for (const h of named.tables) {
+        if (write.ops?.some((op) => h.matcher.ops.includes(op)))
+          coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h, spelledInPart.has(h.matcher)));
+      }
+      for (const h of named.properties) coarse(write.offset, h.row.rule, write.what, neverNamedEffect(h));
+    }
+  }
+
+  /** The values of string literals joined by `+` (`'sys_' + 'audit'`), wherever they stand. */
+  function joinedStrings(): string[] {
+    const out: string[] = [];
+    for (let i = 0; i < strings.length; i++) {
+      let value = strings[i]!.value;
+      let joined = false;
+      while (i + 1 < strings.length && m[skip(strings[i]!.end)] === "+" && skip(skip(strings[i]!.end) + 1) === strings[i + 1]!.start) {
+        i++;
+        value += strings[i]!.value;
+        joined = true;
+      }
+      if (joined) out.push(value);
+    }
+    return out;
   }
 
   return [
@@ -445,15 +849,17 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       .sort((a, b) => a.offset - b.offset)
       .map((h): Finding => {
         const { line, column } = source.positionAt(h.offset);
+        const never = NEVER_RULES.has(h.rule);
         return {
           rule: h.rule,
           action: "block",
-          resolve: "approve",
+          resolve: never ? "none" : "approve",
           line,
           column,
           snippet: source.snippet(line, column),
           message: `${h.what}: ${h.effects.join("; or ")}. The script does not parse, so a text scan found this; ` + "fix the syntax for an exact check.",
           confidence: "medium",
+          ...(never ? { never: true as const } : {}),
         };
       }),
   ];

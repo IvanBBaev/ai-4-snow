@@ -4,6 +4,7 @@ import { ANALYZER_INTERNAL, FALLBACK_RULES, analyzeFailClosed, analyzeScript, cr
 import { CATALOGUE } from "../../build/analyzer/api.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { RULE_CATALOG, nextStep } from "../../build/analyzer/verdict.js";
+import { NEVER_RULES } from "../../build/never/index.js";
 import { budgetMs } from "../support/timing.mjs";
 
 // Every script below ends in an unclosed `if (`, so acorn rejects it.
@@ -112,6 +113,88 @@ test("typed receivers, tables, argument conditions and plain built-ins", () => {
   assert.deepEqual(rulesAt("gr.setWorkflow(true); gr.setWorkflow(false); gr.setWorkflow(flag);"), ["WRITE-NO-WORKFLOW@1:26", "WRITE-NO-WORKFLOW@1:49"]);
   assert.deepEqual(rulesAt("gs.include('Fixed'); gs.include(name);"), ["EXEC-DYNAMIC@1:25"]);
   assert.deepEqual(rulesAt("gr.deleteRecord.call(gr); gr?.update(); gr.update"), ["WRITE-DML@1:4", "WRITE-DML@1:31"]);
+});
+
+test("the never list in an unparseable script: literal or joined names, any case; never findings carry never and resolve none (B-019)", () => {
+  assert.deepEqual(
+    rulesAt("var gr = new GlideRecord('SYS_' + 'AUDIT');\ngr.deleteMultiple();").filter((r) => r.startsWith("NEVER-")),
+    ["NEVER-EVIDENCE@2:4"],
+  );
+  assert.deepEqual(
+    rulesAt("var gr = new GlideRecord('sys_audit');\ngr.addQuery('x', 1);\ngr.query();").filter((r) => r.startsWith("NEVER-")),
+    [],
+  );
+  assert.deepEqual(
+    rulesAt("var md = new GlideMultipleDelete('syslog');").filter((r) => r.startsWith("NEVER-")),
+    ["NEVER-EVIDENCE@1:14"],
+  );
+  assert.deepEqual(
+    rulesAt("gs.setProperty('glide.rollback.' + 'x', 'y'); gs.setProperty('AI4SNOW.policy', 'y');").filter(
+      (r) => r.startsWith("NEVER-") || r.startsWith("WRITE-POLICY"),
+    ),
+    ["NEVER-CONTROL@1:4", "WRITE-POLICY-PROPERTY@1:50"],
+  );
+  // A sys_properties write in a script whose strings name a listed property; a read names none.
+  assert.deepEqual(
+    rulesAt("var p = new GlideRecord('sys_properties');\np.addQuery('name', 'glide.installation.production');\np.update();").filter((r) =>
+      r.startsWith("NEVER-"),
+    ),
+    ["NEVER-CONTROL@3:3"],
+  );
+  assert.deepEqual(
+    rulesAt("var v = gs.getProperty('glide.installation.production');").filter((r) => r.startsWith("NEVER-")),
+    [],
+  );
+  // The scan cannot tell which fields a sys_db_object write sets, so it counts (fail closed); a delete does not.
+  assert.deepEqual(
+    rulesAt("var t = new GlideRecord('sys_db_object');\nt.update();\nt.deleteRecord();").filter((r) => r.startsWith("NEVER-")),
+    ["NEVER-TABLE-ACCESS@2:3"],
+  );
+  const [never] = scan("var gr = new GlideRecord('sys_history_line');\ngr.update();").filter((f) => f.rule === "NEVER-EVIDENCE");
+  assert.deepEqual([never.action, never.resolve, never.never, never.unlock, never.confidence], ["block", "none", true, undefined, "medium"]);
+  assert.match(
+    never.message,
+    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 1\), and no flag unlocks it\. The script does not parse/,
+  );
+});
+
+test("a script only the scan judges fails closed on the never list: a write in a script whose text names a listed table or property (B-019)", () => {
+  const never = (text) => scan(text).filter((f) => NEVER_RULES.has(f.rule));
+  // A table the scan cannot type (a variable, a helper's parameter, a GlideQuery chain, `with`), a
+  // tag, a write method taken without a call, a method the scan cannot name, a function run with
+  // the record as `this`.
+  for (const text of [
+    "var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();",
+    "function purge(r) { r.deleteMultiple(); }\npurge(new GlideRecord('SYS_AUDIT'));",
+    "new GlideQuery('sys_audit').where('a', 1).deleteMultiple();",
+    "with (new GlideRecord('sys_audit')) { deleteMultiple(); }",
+    "var gr = new GlideRecord('sys_' + 'audit_delete');\ngr.deleteMultiple``;",
+    "var gr = new GlideRecord('sys_audit');\nvar f = gr.deleteMultiple;\nf.call(gr);",
+    "var gr = new GlideRecord('sys_audit');\nvar f = gr['deleteMultiple'];\nf.call(gr);",
+    "var gr = new GlideRecord('sys_audit');\ngr[m]();",
+    "var gr = new GlideRecord('sys_audit');\ngr['delete' + 'Multiple']();",
+    "var gr = new GlideRecord('sys_audit');\npurge.apply(gr, []);",
+  ]) {
+    const found = never(text);
+    assert.ok(found.length > 0, text);
+    for (const f of found) assert.deepEqual([f.rule, f.never, f.resolve, f.confidence], ["NEVER-EVIDENCE", true, "none", "medium"], text);
+    assert.equal(new Set(found.map((f) => f.line)).size, found.length, `one finding per line: ${text}`);
+  }
+  const [coarse] = never("var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();");
+  assert.match(
+    coarse.message,
+    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 1\)/,
+  );
+  // The ops of the write count: syslog's rows refuse an update or a delete, not an insert; a read is no write.
+  assert.deepEqual(never("var t = 'syslog';\nvar gr = new GlideRecord(t);\ngr.insert();"), []);
+  assert.deepEqual(never("var t = 'syslog';\nvar gr = new GlideRecord(t);\ngr.query();"), []);
+  // A property row counts for any write: a record the scan cannot type may be a sys_properties one.
+  assert.deepEqual(
+    never("var r = new GlideRecord(name);\nr.value = 'glide.rollback.x';\nr.update();").map((f) => f.rule),
+    ["NEVER-CONTROL"],
+  );
+  // A name is a whole word: a longer table name is another table.
+  assert.deepEqual(never("var t = 'x_acme_sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();"), []);
 });
 
 test("globals, escaped names and computed calls with a literal name are found", () => {

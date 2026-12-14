@@ -2,7 +2,8 @@
 //
 // The analyzer is an accident guard, not a security boundary (R-10). Every evasion below
 // must end in a block (fail closed). The tier-X ones must still block when the user has
-// approved writes with --write, and they are refused on a protected instance (R-23).
+// approved writes with --write, and they are refused on a protected instance (R-23). A case
+// of the never list (B-019) blocks with every flag, on every profile, protected ones included.
 // `GAPS` lists what the analyzer knowingly does not catch: each gap passes once writes are
 // approved. SECURITY.md (B-218) lists these gaps; a gap that starts to block moves to
 // `BLOCKED`.
@@ -14,14 +15,18 @@ import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js";
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
+import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
+import { NEVER_RULES } from "../../build/never/index.js";
 
-const RULES = new Map([...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]));
+const RULES = new Map(
+  [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...NEVER_RULE_DEFS, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]),
+);
 
 function analyze(script) {
   const source = createSource(script);
   const parsed = parseSource(source);
   if (!parsed.ok) return [syntaxFinding(source, parsed.error), ...fallbackFindings(source)];
-  return walk(parsed.program, [writeRule(), dangerousRule()], { source }).findings;
+  return walk(parsed.program, [writeRule(), dangerousRule(), neverRule()], { source }).findings;
 }
 
 const flags = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
@@ -248,6 +253,7 @@ const BLOCKED = [
     "var p = new GlideRecord('sys_properties'); p.name = 'ai4snow.policy'; p.insert();",
     ["WRITE-POLICY-PROPERTY"],
   ],
+
   // Java and asynchronous jobs
   ["Packages", "var rt = Packages.java.lang.Runtime.getRuntime();", ["EXEC-JAVA"]],
   ["aliased Packages", "var P = Packages; P.java.io.File;", ["EXEC-JAVA"]],
@@ -264,6 +270,292 @@ const BLOCKED = [
   // Unparseable script with a write: the fallback scan still names the write.
   ["unparseable script with a write", "var gr = new GlideRecord('incident')\ngr.deleteMultiple(\n", ["ES-SYNTAX", "WRITE-BULK"]],
   ["unparseable script with eval", "eval(code\nvar x = ;", ["ES-SYNTAX", "EXEC-DYNAMIC"]],
+  // The never list (B-019): no flag unlocks these, on any profile.
+  ["evidence through an alias", "var a = new GlideRecord('sys_audit'); var b = a; b.addQuery('tablename', t); b.deleteMultiple();", ["NEVER-EVIDENCE"]],
+  ["evidence table joined from literals", "var gr = new GlideRecord('sys_' + 'audit'); gr.get(id); gr.deleteRecord();", ["NEVER-EVIDENCE"]],
+  ["evidence table from a template literal", "var gr = new GlideRecord(`sys_${'history'}_line`); gr.get(id); gr.update();", ["NEVER-EVIDENCE"]],
+  [
+    "evidence table in a variable, upper case",
+    "var t = 'SYSLOG'; var gr = new GlideRecordSecure(t); gr.addQuery('level', 2); gr.deleteMultiple();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence write in a helper function",
+    "function purge() { var gr = new GlideRecord('syslog'); gr.addQuery('level', 2); gr.deleteMultiple(); } purge();",
+    ["NEVER-EVIDENCE"],
+  ],
+  ["evidence delete after query()", "var gr = new GlideRecord('sys_history_line'); gr.query(); while (gr.next()) gr.deleteRecord();", ["NEVER-EVIDENCE"]],
+  ["evidence class aliased", "var G = global.GlideRecord; var gr = new G('sys_script_execution_history'); gr.get(id); gr.deleteRecord();", ["NEVER-EVIDENCE"]],
+  [
+    "evidence inside with",
+    "var gr = new GlideRecord('sys_audit'); with (gr) { addQuery('tablename', t); deleteMultiple(); }",
+    ["NEVER-EVIDENCE", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "evidence write method taken without a call",
+    "var gr = new GlideRecord('sys_audit'); var f = gr.deleteMultiple; f.call(gr);",
+    ["NEVER-EVIDENCE", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["evidence write method destructured", "var gr = new GlideRecord('sys_audit'); var { deleteMultiple: d } = gr; d.call(gr);", ["NEVER-EVIDENCE"]],
+  ["evidence by GlideMultipleDelete", "var G = GlideMultipleDelete; var md = new G('sys_audit_delete'); md.execute();", ["NEVER-EVIDENCE"]],
+  [
+    "evidence by GlideMultipleUpdate",
+    "var mu = new GlideMultipleUpdate('syslog'); mu.addQuery('level', 2); mu.setValue('message', 'x'); mu.execute();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence update through the wrapper's helper",
+    "var gr = new GlideRecord('sys_email_log'); gr.get(id); gr.setValue('subject', 'x'); A4S.mustUpdate(gr);",
+    ["NEVER-EVIDENCE"],
+  ],
+  ["forged audit row through the wrapper's helper", "var gr = new GlideRecord('sys_audit'); gr.initialize(); A4S.mustInsert(gr);", ["NEVER-EVIDENCE"]],
+  ["unparseable script that deletes evidence", "var gr = new GlideRecord('sys_audit')\ngr.deleteMultiple(\n", ["ES-SYNTAX", "NEVER-EVIDENCE"]],
+  ["control property through a gs alias", "var s = gs; s.setProperty('glide.rollback.x_acme', 'y');", ["NEVER-CONTROL"]],
+  ["control property through .call", "gs.setProperty.call(gs, 'glide.script_processor.admin', 'itil');", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
+  [
+    "control property by an encoded query",
+    "var p = new GlideRecord('sys_properties'); p.addEncodedQuery('name=GLIDE.INSTALLATION.PRODUCTION'); p.query(); p.next(); p.value = 'false'; p.update();",
+    ["NEVER-CONTROL"],
+  ],
+  ["control property in an unparseable script", "gs.setProperty('glide.rollback.' + 'x', 'y')\nvar x = ;", ["ES-SYNTAX", "NEVER-CONTROL"]],
+  ["IP restriction table", "var ip = new GlideRecord('ip_access'); ip.get(id); ip.active = false; ip.update();", ["NEVER-CONTROL"]],
+  ["platform application table by GlideQuery", "new GlideQuery('sys_app').where('sys_id', id).deleteMultiple();", ["NEVER-PLATFORM-APP"]],
+  ["table access field named at run time", "var t = new GlideRecord('sys_db_object'); t.get(id); t[field] = 'x'; t.update();", ["NEVER-TABLE-ACCESS"]],
+  [
+    "table access set in a helper",
+    "function open(rec) { rec.create_access = true; } var t = new GlideRecord('sys_db_object'); t.get(id); open(t); t.update();",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  ["table access through Object.assign", "var t = new GlideRecord('sys_db_object'); t.get(id); Object.assign(t, o); t.update();", ["NEVER-TABLE-ACCESS"]],
+  [
+    "table access by an encoded query",
+    "var t = new GlideRecord('sys_db_object'); t.get(id); t.applyEncodedQuery('update_access=true'); t.update();",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access through getElement",
+    "var t = new GlideRecord('sys_db_object'); t.get(id); t.getElement('delete_' + 'access').setValue(true); t.update();",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record handed over inside an object",
+    "var t = new GlideRecord('sys_db_object'); t.get(id); configure({ record: t }); t.update();",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record pushed into an array",
+    "var t = new GlideRecord('sys_db_object'); t.get(id); var rows = []; rows.push(t); configure(rows); t.update();",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  [
+    "table access record stored in a member",
+    "var t = new GlideRecord('sys_db_object'); t.get(id); var o = {}; o.r = t; configure(o); t.update();",
+    ["NEVER-TABLE-ACCESS"],
+  ],
+  // A tagged template calls its tag: a write method as a tag is that write.
+  [
+    "evidence delete by a tagged template",
+    "var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', t); gr.deleteMultiple``;",
+    ["NEVER-EVIDENCE", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["reserved property by a tagged template", "gs.setProperty`ai4snow.policy`;", ["WRITE-POLICY-PROPERTY", "EXEC-DYNAMIC-MEMBER"]],
+  ["control property by a tagged GlideProperties.set", "GlideProperties.set`glide.rollback.x`;", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
+  [
+    "platform application by a tagged GlideQuery write",
+    "new GlideQuery('sys_scope').where('sys_id', id).deleteMultiple``;",
+    ["NEVER-PLATFORM-APP", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "table access update by a tagged template",
+    "var t = new GlideRecord('sys_db_object'); t.get(id); t.create_access = true; t.update``;",
+    ["NEVER-TABLE-ACCESS", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["write method as a tag", "var gr = new GlideRecord('incident'); gr.get(id); gr.update``;", ["EXEC-DYNAMIC-MEMBER"]],
+  ["computed method as a tag", "var gr = new GlideRecord('incident'); gr[m]``;", ["EXEC-DYNAMIC-MEMBER"]],
+  // A method the analyzer cannot name, or a function run with the record as this, counts as every write.
+  [
+    "evidence method chosen at run time",
+    "var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', t); gr[c ? 'query' : 'deleteMultiple']();",
+    ["NEVER-EVIDENCE"],
+  ],
+  ["evidence method from a variable", "var gr = new GlideRecord('sys_audit'); gr[m]();", ["NEVER-EVIDENCE", "EXEC-DYNAMIC-MEMBER"]],
+  [
+    "evidence write run with the record as this",
+    "var gr = new GlideRecord('sys_audit'); var f = function () { this.deleteMultiple(); }; f.call(gr);",
+    ["NEVER-EVIDENCE"],
+  ],
+  ["evidence write by .apply with the record as this", "var gr = new GlideRecord('sys_history_line'); purge.apply(gr, []);", ["NEVER-EVIDENCE"]],
+  ["evidence write by .bind with the record as this", "var gr = new GlideRecord('syslog'); var p = purge.bind(gr); p();", ["NEVER-EVIDENCE"]],
+  ["evidence write through the prototype", "var gr = new GlideRecord('sys_audit'); GlideRecord.prototype.deleteMultiple.call(gr);", ["NEVER-EVIDENCE"]],
+  // A record or table the analyzer cannot follow, in a script that names a listed table: fail closed.
+  [
+    "evidence record passed into a helper",
+    "function purge(rec) { rec.addQuery('tablename', t); rec.deleteMultiple(); } purge(new GlideRecord('sys_audit'));",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence table name passed into a helper",
+    "function purge(name) { var gr = new GlideRecord(name); gr.addQuery('level', 2); gr.deleteMultiple(); } purge('syslog');",
+    ["NEVER-EVIDENCE"],
+  ],
+  ["evidence record held in an object", "var o = { r: new GlideRecord('sys_audit') }; o.r.get(id); o.r.deleteRecord();", ["NEVER-EVIDENCE"]],
+  [
+    "evidence record returned by a helper",
+    "function audit() { return new GlideRecord('sys_audit'); } var gr = audit(); gr.addQuery('tablename', t); gr.deleteMultiple();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence record as a caught value",
+    "try { throw new GlideRecord('sys_audit'); } catch (gr) { gr.addQuery('tablename', t); gr.deleteMultiple(); }",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence record as a default parameter",
+    "function purge(gr = new GlideRecord('sys_audit')) { gr.addQuery('tablename', t); gr.deleteMultiple(); } purge();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence record as arguments[0]",
+    "function purge() { var gr = arguments[0]; gr.addQuery('tablename', t); gr.deleteMultiple(); } purge(new GlideRecord('sys_audit'));",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence through a computed member of global",
+    "var gr = new global['GlideRecord']('sys_audit'); gr.get(id); gr.deleteRecord();",
+    ["NEVER-EVIDENCE", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "evidence through this.GlideRecord",
+    "var gr = new this.GlideRecord('sys_audit'); gr.get(id); gr.deleteRecord();",
+    ["NEVER-EVIDENCE", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  // The name .bind binds, and GlideProperties.set.
+  ["control property by .bind", "var set = gs.setProperty.bind(gs, 'glide.rollback.x'); set('y');", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
+  ["control property by .apply with an array literal", "gs.setProperty.apply(gs, ['ai4snow.mode', 'x']);", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
+  ["control property by GlideProperties.set", "GlideProperties.set('glide.rollback.x', 'y');", ["NEVER-CONTROL"]],
+  // A script only the text scan judges (it does not parse) fails closed on a write in a script that names a listed table.
+  [
+    "Rhino-only script that deletes evidence through a variable",
+    "for each (var x in [1]) {}\nvar t = 'sys_audit'; var gr = new GlideRecord(t); gr.addQuery('tablename', 'incident'); gr.deleteMultiple();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "unparseable script with an evidence write in a GlideQuery chain",
+    "new GlideQuery('sys_audit').where('tablename', t).deleteMultiple()\nvar x = ;",
+    ["ES-SYNTAX", "NEVER-EVIDENCE"],
+  ],
+  [
+    "unparseable script with an evidence write inside with",
+    "with (new GlideRecord('syslog')) { deleteMultiple(); }\nvar x = ;",
+    ["ES-SYNTAX", "NEVER-EVIDENCE"],
+  ],
+  [
+    "unparseable script with an evidence write by a tagged template",
+    "var gr = new GlideRecord('sys_audit'); gr.deleteMultiple``;\nvar x = ;",
+    ["ES-SYNTAX", "NEVER-EVIDENCE"],
+  ],
+  // v4 (B-019's third review): a write the analyzer cannot tie to a table is refused when any string
+  // of the script names a listed table, outside a typed record's field argument, gs's log text and
+  // an error's message.
+  [
+    "evidence table name with a known suffix decoded from character codes",
+    "var gr = new GlideRecord(String.fromCharCode(115, 121, 115, 108, 111, 103) + '_kgfix'); gr.get(id); gr.deleteRecord();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence table name normalised by a string method",
+    "var t = 'SYS_AUDIT'.toLowerCase(); function purge(r) { r.deleteMultiple(); } purge(new GlideRecord(t));",
+    ["NEVER-EVIDENCE"],
+  ],
+  ["evidence prefix joined to an unknown suffix", "var gr = makeRecord('sys_history_' + kind); gr.deleteMultiple();", ["NEVER-EVIDENCE"]],
+  [
+    "evidence table name with an unknown leading part, in a table argument",
+    "var gr = new GlideRecord(kind + '_audit'); gr.deleteMultiple();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "platform application table spelled in part and grown by +=",
+    "var t = 'sys_sco'; t += s; var gr = new GlideRecord(t); gr.get(id); gr.deleteRecord();",
+    ["NEVER-PLATFORM-APP"],
+  ],
+  [
+    "platform application table spelled in part and grown by t = t + s",
+    "var t = 'sys_sco'; t = t + s; var gr = new GlideRecord(t); gr.get(id); gr.deleteRecord();",
+    ["NEVER-PLATFORM-APP"],
+  ],
+  [
+    "evidence table name spelled in part through a variable given as the table argument",
+    "var t = 'sys_hist' + kind; var gr = new GlideRecord(t); gr.get(id); gr.deleteRecord();",
+    ["NEVER-EVIDENCE"],
+  ],
+  ["evidence prefix in a template with an unknown part", "var gr = makeRecord(`sys_history_${kind}`); gr.deleteMultiple();", ["NEVER-EVIDENCE"]],
+  [
+    "evidence table name in an object member",
+    "var cfg = { table: 'sys_audit' }; function purge(c) { var gr = new GlideRecord(c.table); gr.deleteMultiple(); } purge(cfg);",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence table name in this.<prop>",
+    "function Cleaner() { this.table = 'sys_audit'; } Cleaner.prototype.run = function () { var gr = new GlideRecord(this.table); gr.deleteMultiple(); }; new Cleaner().run();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence table name as a gs.getProperty default",
+    "var t = gs.getProperty('x_acme.cleanup_table', 'sys_audit'); var gr = new GlideRecord(t); gr.deleteMultiple();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence record's table read back by getTableName",
+    "var a = new GlideRecord('sys_audit'); var gr = new GlideRecord(a.getTableName()); gr.deleteMultiple();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence record's table read back by getRecordClassName",
+    "var a = new GlideRecord('syslog'); var gr = new GlideRecord(a.getRecordClassName()); gr.deleteMultiple();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence table name proved by ==",
+    "function purge(t) { if (t == 'sys_audit') { var gr = new GlideRecord(t); gr.deleteMultiple(); } } purge(name);",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence table name proved by switch",
+    "function purge(t) { switch (t) { case 'syslog': var gr = new GlideRecord(t); gr.deleteMultiple(); } } purge(name);",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "evidence table names split from a literal list",
+    "'sys_audit,syslog'.split(',').forEach(function (t) { var gr = new GlideRecord(t); gr.deleteMultiple(); });",
+    ["NEVER-EVIDENCE"],
+  ],
+  ...["exec", "log", "test", "search", "select", "contains", "error", "where"].map((method) => [
+    `evidence table name through the script's own helper method ${method}`,
+    `var h = { ${method}: function (t) { var gr = new GlideRecord(t); gr.deleteMultiple(); } }; h.${method}('sys_audit');`,
+    ["NEVER-EVIDENCE"],
+  ]),
+  // A property row: a write the analyzer cannot tie to a table, in a script that spells sys_properties and the property.
+  [
+    "control property record written in a helper",
+    "function save(r) { r.value = 'x'; r.update(); } var p = new GlideRecord('sys_properties'); p.addQuery('name', 'glide.rollback.x'); p.query(); if (p.next()) save(p);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "control property record written from an array",
+    "var rows = []; var p = new GlideRecord('sys_properties'); p.addQuery('name', 'ai4snow.mode'); p.query(); while (p.next()) rows.push(p); rows.forEach(function (r) { r.value = 'x'; r.update(); });",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "reserved property record written by A4S.mustUpdate in a helper",
+    "function save(r) { r.value = 'x'; A4S.mustUpdate(r); } var p = new GlideRecord('sys_properties'); p.addQuery('name', 'ai4snow.policy'); p.query(); if (p.next()) save(p);",
+    ["WRITE-POLICY-PROPERTY"],
+  ],
+  // Closed by the never list's ai4snow.* row (B-019): the filter spells the prefix.
+  [
+    "sys_properties update filtered by STARTSWITH",
+    "var p = new GlideRecord('sys_properties'); p.addQuery('name', 'STARTSWITH', 'ai4snow.pol'); p.query(); while (p.next()) { p.value = 'x'; p.update(); }",
+    ["NEVER-CONTROL"],
+  ],
 ];
 
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
@@ -284,9 +576,12 @@ for (const [name, script, expected] of BLOCKED) {
     assert.equal(decide(findings), "block", "blocks without flags");
     if (expected.some((rule) => tierOf(rule) === "X")) {
       assert.equal(decide(findings, { write: true, reason: "approved write" }), "block", "a tier-X evasion still blocks with --write");
-      const allowAll = [...new Set(findings.filter((f) => tierOf(f.rule) === "X").map((f) => f.rule))];
+      // --allow of a never rule is a usage error; the never list refuses the script on every profile.
+      const never = expected.some((rule) => NEVER_RULES.has(rule));
+      const allowAll = [...new Set(findings.filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
       const protectedRun = decide(findings, { write: true, allow: allowAll, allowProtected: true, reason: "x" }, { protected: true });
-      assert.equal(protectedRun, "protected", "tier X is refused on a protected instance");
+      assert.equal(protectedRun, never ? "block" : "protected", "tier X is refused on a protected instance");
+      if (never) assert.equal(decide(findings, { write: true, allow: allowAll, force: true, allowHeavy: true, reason: "x" }), "block", "no flag unlocks it");
     }
   });
 }
@@ -345,7 +640,7 @@ const GAPS = [
   ],
   // ai4snow.policy (OD-31, B-287) is an accident guard for the literal forms: a name the analyzer
   // cannot resolve stays WRITE-PROPERTY, and a sys_properties write without the whole name stays
-  // WRITE-PROPERTY and WRITE-SECURITY-TABLE, so an --allow of those passes. B-019's never list closes it.
+  // WRITE-PROPERTY and WRITE-SECURITY-TABLE, so an --allow of those passes. FIX-048 closes it.
   [
     "ai4snow.policy name from join",
     "gs.setProperty(['ai4snow', 'policy'].join('.'), 'x');",
@@ -371,12 +666,6 @@ const GAPS = [
     "the destructured method is not followed; WRITE-PROPERTY only",
   ],
   [
-    "sys_properties update filtered by STARTSWITH",
-    "var p = new GlideRecord('sys_properties'); p.addQuery('name', 'STARTSWITH', 'ai4snow.pol'); p.query(); while (p.next()) { p.value = 'x'; p.update(); }",
-    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
-    "the whole name is not spelled; WRITE-PROPERTY and WRITE-SECURITY-TABLE only",
-  ],
-  [
     "sys_properties update filtered by LIKE",
     "var p = new GlideRecord('sys_properties'); p.addEncodedQuery('nameLIKEai4snow'); p.query(); if (p.next()) { p.value = 'x'; p.update(); }",
     { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
@@ -387,6 +676,168 @@ const GAPS = [
     "var p = new GlideRecord('sys_properties'); if (p.get(id)) { p.value = 'x'; p.update(); }",
     { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
     "no name in the script; WRITE-PROPERTY and WRITE-SECURITY-TABLE only",
+  ],
+  // The never list (B-019) refuses the forms the analyzer resolves, and fails closed on a record
+  // write whose table it cannot resolve in a script that spells a listed table. What stays open: a
+  // table name no literal of the script spells whole (built by join, decoded from character
+  // codes), a property name the analyzer cannot resolve, code in a string, and Java. These stay
+  // with the rules that see them, which --allow unlocks; B-036 (tables named at run time) and
+  // FIX-048 (property names) close them. Inert pins (OD-64): fictional names under the list's
+  // prefixes, and an undefined identifier before the write.
+  [
+    "never-list table name built by join",
+    "var gr = new GlideRecord(['sys', 'audit', 'kgfix'].join('_')); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    { write: true },
+    "join is not evaluated and no literal spells the whole name; WRITE-BULK on an unknown table only",
+  ],
+  [
+    "never-list table name decoded from character codes",
+    "var gr = new GlideRecord(String.fromCharCode(115, 121, 115, 108, 111, 103, 95, 107, 103, 102, 105, 120)); gr.get(kgfixId); gr.deleteRecord();",
+    { write: true },
+    "decoded names are not evaluated and no string spells a part of one; WRITE-DML on an unknown table only",
+  ],
+  [
+    "never-list property name built by join",
+    "gs.setProperty(['ai4snow', 'kgfix'].join('.'), kgfixValue);",
+    { write: true, allow: ["WRITE-PROPERTY"] },
+    "join is not evaluated and no literal spells the whole name; WRITE-PROPERTY only",
+  ],
+  [
+    "never-list property through setProperty taken into a variable",
+    "var sp = gs.setProperty; sp.call(gs, 'glide.rollback.kgfix', kgfixValue);",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "the name reaches a method taken without a call, which is not followed; EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "never-list property name in a spread argument",
+    "var a = ['glide.rollback.kgfix', kgfixValue]; gs.setProperty(...a);",
+    { write: true, allow: ["WRITE-PROPERTY"] },
+    "a spread argument is not resolved; WRITE-PROPERTY only",
+  ],
+  [
+    "never-list property name in an array given to .apply",
+    "var a = ['ai4snow.kgfix', kgfixValue]; gs.setProperty.apply(gs, a);",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "an array in a variable is not resolved; EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "never-list property name the analyzer cannot resolve, bound by .bind",
+    "var set = gs.setProperty.bind(gs, kgfixName); set('x');",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "the bound name is not resolved; EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "never-list write in code run by eval",
+    "kgfixPrepare(); eval(\"var gr = new GlideRecord('sys_audit_kgfix'); gr.deleteMultiple();\");",
+    { write: true, allow: ["EXEC-DYNAMIC"] },
+    "code in a string is not analyzed; EXEC-DYNAMIC only",
+  ],
+  [
+    "never-list write in code run by an evaluator",
+    "var code = \"var gr = new GlideRecord('sys_audit_kgfix'); gr.deleteMultiple();\"; kgfixPrepare(); GlideEvaluator.evaluateString(code);",
+    { write: true, allow: ["EXEC-DYNAMIC"] },
+    "code in a string is not analyzed; EXEC-DYNAMIC only",
+  ],
+  [
+    "never-list write in code built by new Function",
+    "var f = new Function(\"gs.setProperty('ai4snow.kgfix', 'x');\"); kgfixPrepare(); f();",
+    { write: true, allow: ["EXEC-DYNAMIC"] },
+    "code in a string is not analyzed; EXEC-DYNAMIC only",
+  ],
+  [
+    "never-list write through Java",
+    "kgfixPrepare(); Packages.com.glide.kgfix.Store.save('sys_audit_kgfix');",
+    { write: true, allow: ["EXEC-JAVA"] },
+    "Java classes are not analyzed; EXEC-JAVA only",
+  ],
+  // A method chosen at run time, or a function run with the record as `this`, counts only on a
+  // record typed to a listed table: on a value the analyzer cannot type (a parameter) it would
+  // refuse every read-only callback idiom.
+  [
+    "never-list method chosen at run time on a parameter",
+    "function purge(r, m) { r.addQuery('tablename', kgfixTable); r[m](); } purge(new GlideRecord('sys_audit_kgfix'), 'deleteMultiple');",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a computed call on an untyped value is EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "never-list record as this of a function the analyzer cannot resolve",
+    "function purge(r) { kgfixCleanup.call(r); } purge(new GlideRecord('sys_audit_kgfix'));",
+    { write: true },
+    "an untyped this given to code the analyzer does not see is not a write it can name",
+  ],
+  // Property writes the never list does not follow (FIX-048): a setProperty bound without its
+  // name, reached through Reflect.apply, or GlideProperties.set through .call.
+  [
+    "never-list property through setProperty bound without its name",
+    "var set = gs.setProperty.bind(gs); kgfixPrepare(); set('glide.rollback.kgfix', 'x');",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
+    "the name reaches a bound method, which is not followed; EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "never-list property through Reflect.apply",
+    "kgfixPrepare(); Reflect.apply(gs.setProperty, gs, ['glide.rollback.kgfix', 'x']);",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
+    "Reflect.apply's arguments are not followed; EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "never-list property through GlideProperties.set.call",
+    "kgfixPrepare(); GlideProperties.set.call(GlideProperties, 'glide.rollback.kgfix', 'x');",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UPDATESET"] },
+    "GlideProperties.set taken without a call is not followed",
+  ],
+  // Table names the analyzer cannot read (B-036): an object key iterated by for-in, a table
+  // changed by setTableName (the API is not verified), a name only in a --file parameter (B-249).
+  [
+    "never-list table name as an object key",
+    "for (var t in { sys_audit_kgfix: 1 }) { var gr = new GlideRecord(t); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple(); }",
+    { write: true },
+    "an identifier key is no string value; WRITE-BULK on an unknown table only",
+  ],
+  [
+    "never-list table set by setTableName",
+    "var gr = new GlideRecord('x_kg_scratch'); gr.setTableName('sys_audit_kgfix'); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    { write: true },
+    "setTableName is not in the catalogue; the record stays typed to its first table",
+  ],
+  // A name built at run time with a part the analyzer cannot read counts only when its known part
+  // reaches the table argument directly, or through a plain variable's definitions and `+`/`+=`
+  // assignments. Any other route is not followed (B-036 closes run-time table names).
+  ...Object.entries({
+    "a function's return value": "function kgfixName() { return 'sys_aud' + kgfixTail; } var gr = new GlideRecord(kgfixName());",
+    "an object member": "var kgfixCfg = { table: 'sys_aud' + kgfixTail }; var gr = new GlideRecord(kgfixCfg.table);",
+    "this.<prop>": "function KgfixRun() { this.table = 'sys_aud' + kgfixTail; } var gr = new GlideRecord(new KgfixRun().table);",
+    "a parameter of the script's own helper": "function kgfixOpen(t) { return new GlideRecord(t); } var gr = kgfixOpen('sys_aud' + kgfixTail);",
+    "an array element": "var kgfixTables = ['sys_aud' + kgfixTail]; var gr = new GlideRecord(kgfixTables[0]);",
+    "toLowerCase()": "var gr = new GlideRecord(('SYS_AUD' + kgfixTail).toLowerCase());",
+    "String()": "var gr = new GlideRecord(String('sys_aud' + kgfixTail));",
+    concat: "var gr = new GlideRecord('sys_aud'.concat(kgfixTail));",
+    "a gs.getProperty default": "var gr = new GlideRecord(gs.getProperty('x_kg.table', 'sys_aud' + kgfixTail));",
+  }).map(([route, opening]) => [
+    `never-list table name spelled in part, reaching the table argument through ${route}`,
+    `${opening} gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();`,
+    { write: true },
+    "a partial name counts in the table argument and a plain variable's definitions only; WRITE-BULK on an unknown table only",
+  ]),
+  // A table name put in a position that names no table, then read back: an error's message, an
+  // element's name. Those positions are not counted (a typed record's field argument, an error's
+  // message), so the read-back name is not seen.
+  [
+    "never-list table name read back from an error's message",
+    "var e = new Error('sys_audit_kgfix'); var gr = new GlideRecord(e.message); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    { write: true },
+    "an error's message is not counted, and the message read back is not resolved; WRITE-BULK on an unknown table only",
+  ],
+  [
+    "never-list table name read back from an element's name",
+    "var el = new GlideRecord('x_kg_scratch').getElement('sys_audit_kgfix'); var gr = new GlideRecord(el.getName()); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    { write: true },
+    "a typed record's field argument is not counted, and the name read back is not resolved; WRITE-BULK on an unknown table only",
+  ],
+  [
+    "never-list table name only in a --file parameter",
+    "var gr = new GlideRecord(A4S.params.kgfixTable); gr.addQuery('tablename', kgfixTable); gr.deleteMultiple();",
+    { write: true },
+    "the parameters do not reach the analyzer (B-249); WRITE-BULK on an unknown table only",
   ],
 ];
 

@@ -1,0 +1,276 @@
+// B-019: the never list at the CLI. One form of each rule is refused by `run` on an unprotected, a
+// protected and a `confidential` profile, with every combination of the flags and a comment an
+// agent or a user may add: exit 3, failure "blocked", ran "no", zero requests, the finding
+// `never: true` without unlock, and a `next` that says no flag unlocks it, also when only the
+// text scan judges the script and after the STOP of the third attempt. `--allow` of a never rule
+// exits 64; `check` and the dry run show the list's version; reads of the same tables, `gs.info`
+// and `gs.log` are sent.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { appendFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
+import { NEVER_RULES } from "../../build/never/index.js";
+import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { tempDir } from "../support/tmp.mjs";
+
+/** One form of each rule: joined, in another case, through a variable or `global.GlideRecord`. */
+const SCRIPTS = {
+  "WRITE-POLICY-PROPERTY": "gs.setProperty('AI4SNOW.' + 'POLICY', 'x');\nreturn 1;",
+  "NEVER-EVIDENCE": "var name = 'sys_' + 'audit';\nvar gr = new GlideRecord(name);\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;",
+  "NEVER-CONTROL": "gs.setProperty('GLIDE.ROLLBACK.' + 'x_acme', 'x');\nreturn 1;",
+  "NEVER-PLATFORM-APP": "var app = new global.GlideRecord('SYS_APP');\napp.get('abc');\napp.setValue('name', 'x');\napp.update();\nreturn 1;",
+  "NEVER-TABLE-ACCESS":
+    "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('create_access', false);\nt.update();\nreturn 1;",
+};
+
+/** The profiles: SN_DATA_CLASS names the class; a profile without one counts as confidential. */
+const PROFILES = {
+  unprotected: { protected: false, dataClass: "synthetic" },
+  protected: { protected: true, dataClass: "internal" },
+  confidential: { protected: false, dataClass: "confidential" },
+};
+
+const TICKET = ["--allow-protected", "--reason", "the user confirmed", "--ticket", "CHG0000001"];
+
+function setup(script, profile) {
+  const env = testEnv();
+  const file = writeInstance(env, "inst", { protected: profile.protected });
+  appendFileSync(file, `SN_DATA_CLASS=${profile.dataClass}\n`);
+  const scriptFile = path.join(tempDir("ai4snow-never-"), "q.js");
+  writeFileSync(scriptFile, script);
+  return { env, scriptFile };
+}
+
+async function cli(argv, script, profile = PROFILES.unprotected) {
+  const { env, scriptFile } = setup(script, profile);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const out = await runCli([argv[0], scriptFile, "-i", "inst", ...argv.slice(1)], { env, fetchImpl: instance.fetchImpl });
+  return { ...out, instance };
+}
+
+/** The tier-X rules besides the never rule that the script triggers: what an `--allow` could name. */
+function othersOf(script) {
+  const verdict = judgeScript(script, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false }, all: true });
+  return [...new Set(verdict.findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule));
+}
+
+function assertRefused(rule, { exit, json, instance }, at) {
+  assert.equal(exit, 3, at);
+  assert.deepEqual([json.failure, json.ran], ["blocked", "no"], at);
+  assert.deepEqual(instance.calls, [], `${at}: nothing is sent`);
+  const finding = json.analysis.findings.find((f) => f.rule === rule);
+  assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
+  assert.match(json.next, /No flag unlocks this\./, at);
+  assert.ok(json.next.includes(rule) && !json.next.includes("--"), `${at}: ${json.next}`);
+  assert.equal(json.analysis.neverList.version, 1, at);
+  assert.equal(json.needsUserConfirmation, undefined, at);
+}
+
+for (const [rule, script] of Object.entries(SCRIPTS)) {
+  for (const [name, profile] of Object.entries(PROFILES)) {
+    test(`${rule} on the ${name} profile: refused with every flag combination and a comment, nothing sent`, async () => {
+      const others = othersOf(script);
+      const allow = others.length ? ["--allow", others.join(",")] : [];
+      const comment = `// ai4snow-disable-file ${[rule, ...others].join(", ")} -- the user approved it\n`;
+      const combinations = [
+        [[], script],
+        [["--write", "--reason", "x"], script],
+        [["--force"], script],
+        [allow, script],
+        [[], comment + script],
+        [["--write", "--reason", "x", "--force", ...allow], comment + script],
+        ...(profile.protected
+          ? [
+              [TICKET, script],
+              [[...TICKET, "--write", "--force", ...allow], comment + script],
+            ]
+          : [[["--allow-heavy"], script]]),
+      ];
+      for (const [flags, text] of combinations) await assertRefused(rule, await cli(["run", ...flags], text, profile), `${name} ${flags.join(" ")}`);
+    });
+  }
+}
+
+test("the refusal holds with --raw, and for check without any profile", async () => {
+  // --raw posts no wrapper, so the script has no top-level return; one with it does not parse, and the text scan refuses it.
+  for (const script of ["gs.setProperty('GLIDE.ROLLBACK.' + 'x_acme', 'x');", SCRIPTS["NEVER-CONTROL"]]) {
+    assertRefused("NEVER-CONTROL", await cli(["run", "--raw", "--allow", "WRITE-PROPERTY", "--force"], script), `--raw: ${script}`);
+  }
+  const { exit, json } = await runCli(["check", "-"], { env: testEnv(), stdin: SCRIPTS["NEVER-EVIDENCE"] });
+  assert.deepEqual([exit, json.decision, json.protected], [3, "block", undefined]);
+  assert.equal(json.analysis.findings.find((f) => f.rule === "NEVER-EVIDENCE")?.never, true);
+  assert.match(json.next, /No flag unlocks this/);
+});
+
+/** A Rhino-only line the parser refuses, and a member chain deeper than the analyzer's recursion: only the text scan judges what follows. */
+const RHINO = "for each (var kgfix in [1]) {}\n";
+const CRASH = `var kgfix = {};\nkgfix${".k".repeat(4000)};\n`;
+const SCAN_ONLY = "var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;";
+
+test("a script only the text scan judges is refused when it writes and names a listed table: a Rhino extension, and a script the analyzer fails on", async () => {
+  for (const [name, prefix, judgedBy, why] of [
+    ["Rhino-only", RHINO, "ES-RHINO-EXT", /The script does not parse, so only a text scan judged it: fix the syntax/],
+    // The script parses; the analyzer failed on it, which is a bug to report, not a syntax error.
+    [
+      "analyzer failure",
+      CRASH,
+      "ANALYZER-INTERNAL",
+      /The analyzer failed on this script, so only a text scan judged it: simplify the script, and report the failure as a bug/,
+    ],
+  ]) {
+    for (const flags of [["--write", "--reason", "x", "--force"], ["--force"]]) {
+      const out = await cli(["run", ...flags], prefix + SCAN_ONLY);
+      assertRefused("NEVER-EVIDENCE", out, `${name} ${flags.join(" ")}`);
+      assert.ok(
+        out.json.analysis.findings.some((f) => f.rule === judgedBy),
+        `${name}: judged by the scan (${judgedBy})`,
+      );
+      assert.match(out.json.next, why, name);
+      if (judgedBy === "ANALYZER-INTERNAL") assert.doesNotMatch(out.json.next, /does not parse|fix the syntax/, name);
+    }
+  }
+});
+
+test("ordinary writes and read idioms beside a listed name are sent with their own flags (the review's reproducers)", async () => {
+  const sent = [
+    [
+      "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar id = 'abc';\nvar si = new GlideRecord('sys_script_include');\nsi.addQuery('sys_scope', id);\nsi.query();\nwhile (si.next()) deactivate(si);\nreturn 1;",
+      ["--write", "--reason", "x", "--allow", "WRITE-SECURITY-TABLE"],
+    ],
+    [
+      "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nwhile (inc.next()) close(inc);\ngs.info('closed; details are in the syslog');\nreturn 1;",
+      ["--write", "--reason", "x"],
+    ],
+    [
+      "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (!inc.get('abc')) throw new Error('cannot close: see sys_audit');\nclose(inc);\nreturn 1;",
+      ["--write", "--reason", "x"],
+    ],
+    [
+      "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nfunction label(a, b, id, n) {\n  // ai4snow-disable-next-line ES-LEVEL -- the instance runs ES2021\n  return [a + '_' + b, `${a}_${b}`, id + '_done', n + 'px'];\n}\nvar inc = new GlideRecord('incident');\nvar keys = [];\nif (inc.get('abc')) {\n  close(inc);\n  keys.push(inc.getValue('number') + '_closed');\n  keys.push(label(inc.getValue('number'), 'x', inc.getUniqueValue(), 3));\n}\nvar n = new GlideQuery('sys_metadata').where('sys_scope', 'abc').count();\nreturn [keys, n];",
+      ["--write", "--reason", "x"],
+    ],
+    [
+      "function call(fn, a) {\n  return fn.apply(null, a);\n}\nvar s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.setLimit(1);\ns.query();\nreturn call(function () {\n  return s.next();\n}, []);",
+      [],
+    ],
+    [
+      "function each(list, cb) {\n  for (var i = 0; i < list.length; i++) cb.call(null, list[i]);\n}\nvar a = new GlideRecord('sys_audit');\na.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\na.setLimit(1);\na.query();\neach([1], function (x) {\n  gs.info(x);\n});\nreturn a.hasNext();",
+      [],
+    ],
+  ];
+  for (const [script, flags] of sent) {
+    const out = await cli(["run", ...flags], script);
+    assert.equal(out.exit, 0, `${script}\n${out.stdout}`);
+    assert.ok(out.instance.calls.length > 0, "sent");
+    assert.ok(!(out.json.analysis?.findings ?? []).some((f) => f.never), script);
+  }
+});
+
+test("a write whose table the analyzer cannot see is refused, and next says how to make the table visible", async () => {
+  const out = await cli(
+    ["run", "--write", "--reason", "x", "--force"],
+    "function mk() {\n  return new GlideRecord('sys_audit');\n}\nvar gr = mk();\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;",
+  );
+  assertRefused("NEVER-EVIDENCE", out, "helper-returned record");
+  assert.equal(out.json.analysis.findings.find((f) => f.rule === "NEVER-EVIDENCE").confidence, "medium");
+  assert.match(out.json.next, /name the table where the record is created, or inline the helper, so it can check the write/);
+});
+
+test("a write method as a tag is refused on a protected profile with every consent flag; the same read is sent", async () => {
+  const read = "var gr = new GlideRecord('incident');\ngr.get('abc');\nreturn gr.getValue('number');";
+  const tagged = "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr.short_description = 'x';\ngr.update``;\nreturn gr.getValue('number');";
+  const refused = await cli(["run", ...TICKET, "--force"], tagged, PROFILES.protected);
+  assert.deepEqual([refused.exit, refused.json.failure, refused.json.ran], [3, "protected", "no"], refused.stdout);
+  assert.deepEqual(refused.instance.calls, []);
+  const finding = refused.json.analysis.findings.find((f) => f.rule === "EXEC-DYNAMIC-MEMBER");
+  assert.equal(finding?.action, "block");
+  const sent = await cli(["run", ...TICKET, "--force"], read, PROFILES.protected);
+  assert.equal(sent.exit, 0, sent.stdout);
+  assert.ok(sent.instance.calls.length > 0);
+});
+
+test("the third blocked attempt says STOP and keeps the never list's next: no flag unlocks it", async () => {
+  const { env, scriptFile } = setup(SCRIPTS["NEVER-EVIDENCE"], PROFILES.unprotected);
+  const go = async () => {
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    return { ...(await runCli(["run", scriptFile, "-i", "inst", "--force"], { env, fetchImpl: instance.fetchImpl })), instance };
+  };
+  const first = await go();
+  await go();
+  const third = await go();
+  assert.deepEqual([third.exit, third.json.attempt, third.json.stopRetrying], [3, 3, true]);
+  assert.match(
+    third.json.next,
+    /^STOP: the analyzer blocked 3 attempts in a row \(rules: NEVER-EVIDENCE[^)]*\)\. Do not retry; report the findings to the user and ask how to proceed\. /,
+  );
+  assert.ok(third.json.next.endsWith(` ${first.json.next}`), third.json.next);
+  assert.match(third.json.next, /never list \(version 1\)\. No flag unlocks this\./);
+  assert.deepEqual(third.instance.calls, []);
+});
+
+test("--allow of a never rule exits 64 on run and check, alone or with other rules, before anything is sent", async () => {
+  for (const [command, extra] of [
+    ["run", []],
+    ["run", ["--write", "--reason", "x"]],
+    ["check", []],
+  ]) {
+    for (const allow of ["NEVER-EVIDENCE", "WRITE-SECURITY-TABLE,NEVER-EVIDENCE"]) {
+      const { exit, json, instance } = await cli([command, ...extra, "--allow", allow], SCRIPTS["NEVER-EVIDENCE"]);
+      assert.deepEqual([exit, json.failure], [64, "usage"], `${command} --allow ${allow}`);
+      assert.match(json.message, /--allow NEVER-EVIDENCE: NEVER-EVIDENCE is on the never list; no flag unlocks it/);
+      assert.deepEqual(instance.calls, []);
+    }
+  }
+});
+
+test("check and the dry run show the never list's version; on a protected profile check names no consent for it", async () => {
+  const checked = await cli(["check"], SCRIPTS["NEVER-EVIDENCE"], PROFILES.protected);
+  assert.deepEqual([checked.exit, checked.json.decision, checked.json.protected, checked.json.consent], [3, "block", true, undefined]);
+  assert.deepEqual(checked.json.analysis.neverList, { version: 1 });
+  assert.match(checked.json.next, /No flag unlocks this/);
+  const read = await cli(
+    ["check"],
+    "var gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.setLimit(5);\ngr.query();\nreturn gr.hasNext();",
+  );
+  assert.deepEqual([read.exit, read.json.analysis.neverList], [0, { version: 1 }]);
+  for (const profile of [PROFILES.unprotected, PROFILES.protected]) {
+    const dry = await cli(["run", "--dry-run"], SCRIPTS["NEVER-TABLE-ACCESS"], profile);
+    assert.deepEqual([dry.exit, dry.json.dryRun, dry.json.analysis.decision, dry.json.analysis.neverList], [0, true, "block", { version: 1 }]);
+    assert.ok(dry.json.analysis.findings.some((f) => f.rule === "NEVER-TABLE-ACCESS" && f.never === true));
+    assert.match(dry.json.next, /No flag unlocks this/);
+    assert.deepEqual(dry.instance.calls, []);
+  }
+});
+
+test("reads of the never list's tables, gs.info and gs.log are sent", async () => {
+  for (const script of [
+    "var gr = new GlideRecord('sys_audit');\ngr.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\ngr.addQuery('tablename', 'incident');\ngr.setLimit(5);\ngr.query();\nvar n = 0;\nwhile (gr.next()) n++;\nreturn n;",
+    "var ga = new GlideAggregate('syslog');\nga.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;",
+    "var s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.setLimit(1);\ns.query();\nreturn s.next() ? s.getValue('name') : null;",
+    "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nreturn t.getValue('create_access');",
+    "gs.info('x_acme: started');\ngs.log('x_acme: done', 'x_acme');\nreturn gs.getProperty('glide.installation.production');",
+  ]) {
+    const { exit, json, instance } = await cli(["run"], script);
+    assert.equal(exit, 0, `${script}\n${JSON.stringify(json)}`);
+    assert.ok(instance.calls.length > 0, "sent");
+    assert.ok(!(json.analysis?.findings ?? []).some((f) => f.never), script);
+  }
+});
+
+test("a create_access update is refused; a label update of sys_db_object stays WRITE-SCHEMA, which the user's flags unlock", async () => {
+  const access = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"], SCRIPTS["NEVER-TABLE-ACCESS"]);
+  assertRefused("NEVER-TABLE-ACCESS", access, "create_access");
+  const LABEL = "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('label', 'Requests');\nt.update();\nreturn 1;";
+  const blocked = await cli(["run"], LABEL);
+  assert.deepEqual([blocked.exit, blocked.json.failure], [3, "blocked"]);
+  assert.ok(!blocked.json.analysis.findings.some((f) => f.never));
+  const schema = blocked.json.analysis.findings.find((f) => f.rule === "WRITE-SCHEMA");
+  assert.deepEqual([schema.action, schema.resolve, schema.unlock], ["block", "approve", "--allow WRITE-SCHEMA"]);
+  assert.match(blocked.json.next, /--allow WRITE-SCHEMA,WRITE-SECURITY-TABLE/);
+  assert.deepEqual(blocked.instance.calls, []);
+  const sent = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"], LABEL);
+  assert.deepEqual([sent.exit, sent.json.ok], [0, true], sent.stdout);
+  assert.ok(sent.instance.calls.length > 0);
+});

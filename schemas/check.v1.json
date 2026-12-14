@@ -36,7 +36,7 @@
     },
     "consent": {
       "type": "object",
-      "description": "What run needs on this protected instance besides the script: the user's confirmation in chat and, unless the profile waives it, the ticket the user names. Ask for both in one message; never invent a ticket. Absent when a write is refused: nothing unlocks it.",
+      "description": "What run needs on this protected instance besides the script: the user's confirmation in chat and, unless the profile waives it, the ticket the user names. Ask for both in one message; never invent a ticket. Absent when a write is refused, or when the never list refuses the script (B-019): nothing unlocks it.",
       "properties": {
         "confirmation": {
           "const": true
@@ -58,7 +58,7 @@
     },
     "next": {
       "type": "string",
-      "description": "One instruction: edit the script, or ask the user and rerun with the named flags."
+      "description": "One instruction: edit the script, or ask the user and rerun with the named flags. For a finding of the never list (B-019) it names no flag: remove the write and tell the user, since no flag unlocks it."
     },
     "analysis": {
       "$ref": "#/$defs/analysis"
@@ -88,6 +88,20 @@
         },
         "engine": {
           "type": "string"
+        },
+        "neverList": {
+          "type": "object",
+          "description": "B-019: the never list the script was judged against (src/never/never-v1.json). What it lists never runs, on any profile and whatever the flags; its version goes up with every row added or changed.",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "version"
+          ],
+          "additionalProperties": false
         },
         "target": {
           "type": "object",
@@ -131,7 +145,7 @@
                   "approve",
                   "none"
                 ],
-                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227)."
+                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227; on every profile a finding of the never list, B-019)."
               },
               "line": {
                 "type": "integer",
@@ -167,6 +181,10 @@
               },
               "unlock": {
                 "type": "string"
+              },
+              "never": {
+                "const": true,
+                "description": "B-019: the finding is on ai-4-snow's never list. It blocks on every profile, protected or not, with resolve none and no unlock: no flag, --force or comment lowers it, and --allow of its rule exits 64. next names the list's rules and version."
               },
               "suggestions": {
                 "type": "array",
@@ -263,6 +281,7 @@
       "required": [
         "decision",
         "engine",
+        "neverList",
         "target",
         "findings",
         "omitted"

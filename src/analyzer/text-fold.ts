@@ -13,7 +13,7 @@
 // Only where the language's specification fixes a fold's text exactly may it lower a part to known
 // text that holds no `javascript:`: char codes of numbers, the engine's three decoders, the string
 // methods with text and number arguments other than the trims. A text converted to a char code (an
-// older engine reads more forms), the platform's base64 decoders (a model of theirs, not observed),
+// older engine reads more forms), the platform's base64 decoders (a model of theirs, unobserved: B-139),
 // a replace by a pattern (the engines' case folding differs) and a trim (their white space differs)
 // only raise: their text counts where it holds `javascript:`, and is text built at run time
 // otherwise (`exact`, review round 3). Every fold takes the characters it reads from one budget a

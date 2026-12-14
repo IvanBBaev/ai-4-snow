@@ -10,7 +10,7 @@ import { UNKNOWN_DATE, type Reversible } from "./rollback-text.js";
 
 /** The rollback context's expiry, in days. */
 export const ROLLBACK_PROPERTY = "glide.rollback.expiration_days_scripts_bg";
-/** The execution history's retention, in days; B-145 names the platform's own property (provisional). */
+/** The execution history's retention, in days; unobserved: B-145 names the platform's own property. */
 export const HISTORY_PROPERTY = "glide.script_execution_history.retention_days";
 
 const DAY_MS = 86_400_000;

@@ -122,8 +122,8 @@ export function wrapperInternalFinding(name: string, position: Position, snippet
  * Rhino members that reach past the script (B-227): `__parent__` a function's scope (the
  * wrapper's and the prelude's, with the markers' emitter and nonce), `__proto__` an object's
  * prototype, which it can also rewire, and `caller` the calling function (on `arguments`, the
- * caller's arguments). Whether ServiceNow's Rhino exposes `__parent__` is for B-219 to
- * confirm; until then they block (fail closed). A Map: `__proto__` cannot key an object literal.
+ * caller's arguments). Whether ServiceNow's Rhino exposes `__parent__` is unobserved: B-139
+ * (FIX-041); until then they block (fail closed). A Map: `__proto__` cannot key an object literal.
  */
 export const SCOPE_MEMBERS: ReadonlyMap<string, string> = new Map([
   ["__parent__", "a function's scope"],

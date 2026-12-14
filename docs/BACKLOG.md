@@ -2945,7 +2945,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   2. The b-area facts that need recorded pages, which only the PDI may give (R-27): the form page
      and its fields, a script error, a page without the M marker where one can be produced, the
      large-result page and its capped marker, the `gs.print` newline rendering, the build tag,
-     every B-108 marker.
+     every B-108 marker, and what `src/prelude/clock.ts` marks unobserved (B-137).
   3. The live scenarios are right before the session: `large-result` expects the capped marker
      (B-137) and `compile-error` asserts B-279's `ran: "no"` with the nonce proof (I3-PLAT-09).
   4. The smoke: sign-in, one read, one write on a scratch record created and deleted in the same
@@ -3032,6 +3032,12 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
        `com`, `edu` and `net` and the top-level `getClass`, and whether `x.getClass()` on a Glide
        object returns a Java class (FIX-159). A name shown absent leaves FIX-159's set only by a
        recorded decision.
+     The batch also takes what the markers in `src/` leave to this item (B-137): the `javascript:`
+     date and user helpers of `src/analyzer/data/query-script.json`; the remote tables' definitions,
+     the flows' `trigger_inputs` and `addQuery`'s string comparison of a UTC time
+     (`src/knowledge/extract.ts`); whether sys_ids that hold capitals sort by code point or without
+     regard to letter case (`SysIdOrder`, FIX-259); and what the platform's base64 decoders give
+     (`src/analyzer/text-fold.ts`).
   2. Each result becomes a row by hand, "observed on one instance of family <family>", source
      `pdi` (B-153), with its date: it meets OD-39's 0.9-preview read criterion for that family
      (OD-61). Where B-219 observed the same fact on the validation instance, agreement makes it
@@ -3095,6 +3101,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      generated probe with its oracle and control (OD-28), which B-281's stage C waits for
      (OD-61). It runs after PDI-1…16 and gates neither S0 nor S1. Scoped runs (P10, PDI-20) are
      B-146's.
+     The step also observes, read-only, the tables and fields that `discover` reads for UI
+     policies, data policies and ACLs (`src/knowledge/extract.ts`, B-137).
   4. Cancel (P13, PDI-9: `cancel_my_transaction.do` on a 30 s sleep, through B-033); both compile
      wordings, sent with `--force` on the PDI only, and whether `before()` can compile the body
      itself (B-279, FIX-051). MFA stays B-223's. The rollback context (P6) is B-145's.

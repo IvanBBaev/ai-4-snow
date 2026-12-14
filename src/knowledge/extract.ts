@@ -6,8 +6,8 @@
 // staging files, see staging.ts), so memory stays bounded by one page. Every answer is
 // shape-checked, and paging is bounded by the table's row count and a check that each
 // page starts after the previous one. Only metadata is read: no business records.
-// Provisional: the platform's keyset behaviour (sys_id order and ">" on it) is unverified;
-// verify with B-219. Script bodies are not read (which code is fetched awaits the iteration-1
+// Provisional (verify: PF-c-37): the platform's keyset behaviour (sys_id order and ">" on it).
+// Script bodies are not read (which code is fetched awaits the iteration-1
 // decision panel, OD-17): code datasets hold metadata. Conditions, qualifiers and endpoints are
 // stored whole, with secret-like values masked before storage (OD-17; the rules of src/mask/,
 // B-250); no dataset reads a password2 or other encrypted field.
@@ -145,7 +145,7 @@ export const DATASETS: DatasetSpec[] = [
   {
     // Dictionary overrides (DESIGN-REVIEW C6): `name` is the table the override applies on,
     // `base_table` the table that defines the field. Each attribute is a *_override flag and
-    // its value. Provisional field names; verify with B-219.
+    // its value. Provisional field names (verify: PF-c-3).
     file: "overrides",
     table: "sys_dictionary_override",
     query: "",
@@ -403,8 +403,8 @@ export const DATASETS: DatasetSpec[] = [
     optional: true,
     kinds: { sys_id: "id", view: "id", table: "name", variable_prefix: "name", order: "number", where_clause: "text", left_join: "flag" },
   },
-  // Remote table definitions (ARCH-23). Provisional: the table and its `table` field are
-  // unverified; verify with B-219. A missing table only warns.
+  // Remote table definitions (ARCH-23). The table and its `table` field are unobserved: B-139.
+  // A missing table only warns.
   {
     file: "remote_tables",
     table: "sys_script_vtable",
@@ -416,8 +416,8 @@ export const DATASETS: DatasetSpec[] = [
   },
   // B-636 (KNOW-S1): UI policies and their actions, data policies and their rules, and ACLs:
   // names, targets and flags only, never a condition, a script or a message (the conditions are
-  // B-627's). Provisional: the tables and field names are unverified until B-140; a missing table
-  // only warns, and a field the table lacks is read as empty.
+  // B-627's). The tables and field names are unobserved: B-140. A missing table only warns, and a
+  // field the table lacks is read as empty.
   {
     file: "ui_policies",
     table: "sys_ui_policy",
@@ -480,8 +480,8 @@ export const DATASETS: DatasetSpec[] = [
 
 /**
  * Columns the process datasets gain on a domain-separated instance (ARCH-09): the record's
- * domain, the record it overrides in a parent domain, and its domain path. Provisional: the
- * columns and queryNoDomain() are unverified; verify with B-219.
+ * domain, the record it overrides in a parent domain, and its domain path. The columns and
+ * queryNoDomain() are unobserved: B-139.
  */
 export const DOMAIN_FIELDS = ["sys_domain", "sys_overrides", "sys_domain_path"];
 /** What DOMAIN_FIELDS hold (DatasetSpec.kinds). */
@@ -504,8 +504,8 @@ export const SESSION_ONLY = ["ui_policies", "ui_policy_actions", "data_policies"
 export const DOMAIN_POLICIES = ["ui_policies", "data_policies"];
 /**
  * The domains themselves (sys_domain), read only on a domain-separated instance, in the
- * discover's domain scope: by default only the domains the session sees. Provisional field
- * names; verify with B-219.
+ * discover's domain scope: by default only the domains the session sees. Field names
+ * unobserved: B-139.
  */
 export const DOMAINS_DATASET: DatasetSpec = {
   file: "domains",
@@ -570,8 +570,8 @@ const TRIGGER_INPUTS_MAX = 1 << 20;
 /**
  * The table and condition of a flow trigger from its trigger_inputs: JSON, possibly gzipped and
  * base64-encoded, either an object or a list of `{name, value}` inputs. The condition is whole,
- * its secrets masked as an encoded query (OD-17, B-250). Provisional: the stored format is unverified (analysis/07 §1;
- * verify with B-219); anything else gives empty values.
+ * its secrets masked as an encoded query (OD-17, B-250). The field is provisional (verify: PF-c-8),
+ * its stored format unobserved: B-139; anything else gives empty values.
  */
 export function triggerTarget(inputs: string, context: MaskContext = {}): { table: string; condition: string } {
   const none = { table: "", condition: "" };
@@ -627,7 +627,8 @@ const es5String = (value: string): string =>
  * them. Only a dataset read in every domain (`domains: "all"`, the recorded opt-in of B-340)
  * calls queryNoDomain(); every other script uses a plain query().
  * With `since`, only rows updated at or after it are read. Provisional: MAX on sys_updated_on
- * and the string comparison of addQuery are in UTC; verify with B-219.
+ * is the newest value, in UTC (verify: PF-c-35, PF-c-36); the string comparison of addQuery in
+ * UTC is unobserved: B-139 (fact-script page-since).
  */
 export function pageScript(spec: DatasetSpec, after: string): string {
   const first = after === "";
@@ -687,7 +688,7 @@ export function pageScript(spec: DatasetSpec, after: string): string {
 
 /**
  * ES5 instance info, read once per discover (R-11: the dictionary fingerprint is not read per
- * run). Provisional until B-219 verifies them on a PDI: the `instance_id` property, and the
+ * run). Provisional: the `instance_id` property (verify: PF-a-10). Unobserved: B-139 observes the
  * domain separation check (plugin `com.glide.domain.msp_extensions` or `com.glide.domain`
  * active, then the session's domain).
  */
@@ -735,7 +736,7 @@ export const INSTANCE_SCRIPT = [
 
 export interface InstanceInfo {
   instanceName: string;
-  /** The instance's sys_id (property instance_id; provisional, verify with B-219); "" when unset. */
+  /** The instance's sys_id (property instance_id; provisional, verify: PF-a-10); "" when unset. */
   instanceId: string;
   build: string;
   war: string;
@@ -746,7 +747,7 @@ export interface InstanceInfo {
   dictCount: number;
   /** Latest sys_updated_on in sys_dictionary; "" when unknown. */
   dictUpdated: string;
-  /** Domain separation is active; null when the check failed (detection provisional, verify with B-219). */
+  /** Domain separation is active; null when the check failed (detection unobserved: B-139). */
   domainSeparated: boolean | null;
   /** The discovering session's domain sys_id when domain separated, else "". */
   sessionDomain: string;
@@ -814,8 +815,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const INFO_KEYS = ["instanceName", "build", "war", "timeZone", "dateFormat", "timeFormat"] as const;
 
 /**
- * The B-305 fields: each is checked when present and defaults when absent (a provisional
- * property the platform does not answer must not fail the discover).
+ * The B-305 fields: each is checked when present and defaults when absent, so a property the
+ * platform does not answer fails no discover (`instance_id` provisional, verify: PF-a-10).
  */
 const INFO_EXTRA: { [K in Exclude<keyof InstanceInfo, (typeof INFO_KEYS)[number]>]: [(value: unknown) => boolean, InstanceInfo[K]] } = {
   instanceId: [(v) => typeof v === "string", ""],
@@ -918,8 +919,8 @@ interface Failure {
 }
 
 /**
- * How an instance orders sys_ids (FIX-259): by code point, or without regard to letter case. Provisional until a row of the
- * platform-facts register says which (B-219): both are taken, and the first page that only one fits fixes it for the
+ * How an instance orders sys_ids (FIX-259): by code point, or without regard to letter case. Which of the two is
+ * unobserved: B-139. So both are taken, and the first page that only one fits fixes it for the
  * rest of the dataset. Lower-case hex sys_ids sort alike in both; only one with capitals tells them apart.
  */
 export type SysIdOrder = "code" | "caseless";

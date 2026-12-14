@@ -100,6 +100,7 @@ the CLI does not start: run `npm run build`, not tsc alone.
 | `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)), and `cut <milestone> [--final]`, which checks a cut's checklist ([docs/verification/cut-0.9-internal.md](docs/verification/cut-0.9-internal.md)) and prints the cut SHA. The `check` also runs in `npm test` (`test/backlog.test.js`). |
 | `node scripts/decisions.mjs lint` | The amendment lint (B-154) over `docs/DECISIONS.md`: every entry an `Amends:` line names has "amended by <ID>" in its Status line, every entry a `Supersedes:` line names has "superseded by <ID>", and every Status pointer names an entry whose `Amends:` or `Supersedes:` line names it back. For amenders from OD-51 on, each label of the pointer has an inline `[amended by OD-xx (<label>)]` marker in the amended text, and each marker's label is in the amender's Decision. An older amendment without a marker is listed as `unmarked` until B-155's split writes its current text. Each failure is one line; it exits 1 on any. Also in `npm test` (`test/decisions.test.js`). |
 | `node scripts/review-gate.mjs <command>` | The review gate (B-120): `check [--branch <name>] [--base <rev>]` says whether the branch needs a review record and whether its record passes (CI's `review` job), `patch-id` prints the branch's patch-id for the record, `lint` lints every file in `docs/review-records/` (also in `npm test`, `test/review-gate.test.js`). |
+| `node scripts/fact-script.mjs <id>` | A platform fact's script, generated from the shipped code, with its sha256 (`check`'s `scriptHash`), its oracle and its control; `--script` prints the script alone, `--list` the entries. Contacts nothing; needs a build (see [Platform facts](#platform-facts)). |
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
 | `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
@@ -253,6 +254,22 @@ The format, the sanitizer and the guard are described in
   tokens, passwords, foreign email addresses, entries of the identifier gate's hashed deny-list
   and files over 2 MB. Names that must never be committed go into that list, outside the
   repository ([Identifier gate](#identifier-gate)).
+
+## Platform facts
+
+What the code, the guide and the fake Glide runtime assume about the platform is in
+[docs/verification/platform-facts.md](docs/verification/platform-facts.md), one row per fact; its
+rules are in [docs/verification/README.md](docs/verification/README.md) (OD-28, OD-39 C17).
+
+- Facts are written into the register by hand, in your own words and in register form, never
+  copied from result files: a run's output, a result file and a recording stay outside the
+  repository, like any other instance data.
+- A finding rests on a script that `node scripts/fact-script.mjs <id>` generates from the
+  shipped code, with the oracle and the control the entry fixes before the run, on a PDI of a
+  supported family (OD-06, E5-Q3). A hand-written probe never makes a row `observed`.
+- A comment in `src/` that says `provisional` names its row (`verify: PF-c-37`); a fact without a
+  row says `unobserved` and names the item that observes it (`unobserved: B-138`).
+  `test/platform-facts.test.js` checks the register, these markers and the kit.
 
 ## Identifier gate
 

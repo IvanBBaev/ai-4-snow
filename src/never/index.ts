@@ -153,7 +153,7 @@ export interface NeverPreferenceMatcher extends MatcherBase {
 
 /**
  * A reference to a class or other global whose dotted name holds one of `classWords`, in any
- * case, and that no catalogue of the place names (`verified: false`: the names are not known).
+ * case, and that no catalogue of the place names (unobserved: B-140; the names are not known).
  */
 export interface NeverClassMatcher extends MatcherBase {
   readonly classWords: readonly string[];

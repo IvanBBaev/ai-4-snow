@@ -21,7 +21,7 @@ export type TablePermission = (typeof TABLE_PERMISSIONS)[number];
 
 /**
  * Where the platform keeps them. The names, the values and their effect on a global run come from
- * the product's settings, not from an observation: `verified: false` until B-140's PDI-7/W4.
+ * the product's settings, not from an instance (unobserved: B-140, PDI-7/W4).
  */
 export const TABLE_ACCESS_FIELDS = {
   verified: false,

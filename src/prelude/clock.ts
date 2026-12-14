@@ -27,10 +27,10 @@ const HELPERS = [
 
 /**
  * The clock slot (B-350): two reads of the instance's clock, no query, no wait and no extra POST. A
- * read that fails or returns nothing leaves its field out; nothing is guessed. verify with B-219:
- * `new GlideDateTime().getValue()` in the global scope is UTC in this format, and whether
- * `GlideDateTime.prototype.getValue` is a function there (else the instance's own method is
- * called, which a script could replace on a host object that allows it). The CLI keeps only a
+ * read that fails or returns nothing leaves its field out; nothing is guessed. unobserved: B-138
+ * records that `new GlideDateTime().getValue()` in the global scope is UTC in this format, and
+ * whether `GlideDateTime.prototype.getValue` is a function there (else the instance's own method
+ * is called, which a script could replace on a host object that allows it). The CLI keeps only a
  * value of the format ({@link instanceTimeOf}).
  */
 export const slot: PreludeSlot = () => ({

@@ -8,7 +8,7 @@
     "Version 2 (B-036, OD-53 I4-Q13) added WRITE-UNRESOLVED-TABLE, the first row of scope `frame`: outside a frame `--allow WRITE-UNRESOLVED-TABLE` unlocks that rule.",
     "OD-66 (E6-Q12): no `glide.security.*` row as a whole; only the Scripting Governance prefixes below. verified: false marks names no family has confirmed yet (NEVER-TABLE-ACCESS until B-904's descriptor and PDI-7).",
     "Version 3 (B-259; OD-43, OD-42 D6 2): switching the update set or the application, and the update set's lifecycle. Three more kinds of matcher: `calls` (`class.method`, the class `*` for any receiver, a method prefix ending in `*` or `*` for any method; `except` leaves a call to the next matcher), `preferences` (a user preference by name, through setPreference, savePreference or a sys_user_preference record; with `nameAtRunTime`, a name the place cannot resolve too), and `classWords` (a reference to a class whose name holds the word, in any case, that no catalogue of the place names). A call or a preference is taken by the first matcher, in file order, that matches it.",
-    "Version 4 (FIX-114): every method of `GlideUpdateManager2` but `saveRecord` is the update set's lifecycle (`update-set-api`), until a PDI (B-219) shows that it reads, or only adds to the set.",
+    "Version 4 (FIX-114): every method of `GlideUpdateManager2` but `saveRecord` is the update set's lifecycle (`update-set-api`), until a PDI (B-140) shows that it reads, or only adds to the set.",
     "Version 5 (FIX-062; OD-42 D6 4): NEVER-CONTROL also names the configuration tables the platform's product documentation names for the audit and MFA controls, each source a page's title and section, verified: false until an instance run confirms them. The dictionary holds every table's and field's definition, so its matcher takes only an update of an entry that sets the Audit flag or the attributes, whatever their value, as NEVER-TABLE-ACCESS narrows sys_db_object; an insert creates a new table or field, so it turns off no audit that was on. A dictionary override's attributes replace a field's attributes on an extended table, an existing field's too, and the documentation does not give the element name of its Override attributes flag, so its matcher takes every write of the table. The documentation names no table of Scripting Governance's own: its properties above are its rows.",
     "Version 6 (B-035, OD-53 I4-U4) added NEVER-TABLEUTILS-DROP, a row of scope `frame` with a `calls` matcher (`tableutils.drop*`). No place applies it before B-947: the places apply the `calls` of the rows of scope `everywhere` only, so outside a frame a drop keeps its tier X (`WRITE-SCHEMA`). A call pattern's class never starts with `global.` and never ends in `.prototype`, which a place strips from the call it resolves.",
     "Version 7 (FIX-154; OD-42 D6 4, OD-53 I4-U3): NEVER-CONTROL covers the named control records, the tables the documentation does not name and more properties of the Scripting Governance, audit and MFA controls. A fourth kind of matcher, `records` with `recordTables` and `ops`: a record write of one of `ops` on a table `recordTables` matches, or a run of a scheduled job, in a script whose strings or `--file` texts hold one of `records` (lower case, matched in any case as a part of the text, white space as one space); for a group, an ACL or a job by its documented name in a table that also holds ordinary data, whose other records keep their own rules. A table matcher's `except` names the documented tables of other data a family's pattern matches: a family's pattern takes every other table, failing closed. A table pattern never starts with `x_` or `u_`, the customer's own tables. A TableUtils drop of a table a row lists counts as every write of it, every record and every field, on every profile: no flag unlocks it; `dropTableAndExtensions()` also of each table that extends it, from the knowledge, and of every listed table where neither the knowledge nor the customer's namespace shows that none does. A drop of another table keeps its tier X (WRITE-SCHEMA).",
@@ -266,7 +266,7 @@
           "id": "switch-preferences",
           "preferences": ["sys_update_set", "updatesetforscope*", "apps.current_app"],
           "nameAtRunTime": true,
-          "source": "OD-43 (D5), OD-42 (D6) 2, OD-53 (I4-U3, PLAT); the preferences' semantics wait for B-219d (P15)",
+          "source": "OD-43 (D5), OD-42 (D6) 2, OD-53 (I4-U3, PLAT); the preferences' semantics wait for B-140 (P15)",
           "verified": false
         }
       ],
@@ -290,7 +290,7 @@
           "id": "update-set-api",
           "calls": ["glideupdateset.create", "glideupdateset.*", "glideupdatemanager2.loadxml", "glideupdatemanager2.*"],
           "except": ["glideupdateset.get", "glideupdatemanager2.saverecord"],
-          "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2; FIX-114 (GlideUpdateManager2: until B-219 confirms its methods)",
+          "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2; FIX-114 (GlideUpdateManager2: until B-140 confirms its methods)",
           "verified": false
         },
         {

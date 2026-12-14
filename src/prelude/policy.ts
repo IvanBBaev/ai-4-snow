@@ -17,7 +17,7 @@ import type { PreludeSlot } from "./types.js";
 // The policy slot (B-966, POLICY-KEYS): `ai4snow.policy` read once per POST, before the script compiles, and parsed and
 // judged as src/instance-policy.ts does; test/prelude/policy.test.js holds the two to one table. A refusal is
 // `policy` with its `reason`. A property the platform reports as null or empty is a missing one; whether it reports
-// a missing property as null is `verified: false` until B-140. A read that throws, or an instance without
+// a missing property as null is unobserved: B-140. A read that throws, or an instance without
 // `gs.getProperty`, is unreadable and stops the run.
 //
 // The policy's text never leaves the instance: the meta marker gets only what PolicySeen lists. The digest is written

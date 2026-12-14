@@ -354,7 +354,7 @@ export interface ExecResult extends FailureDetail {
   historyId?: string;
   /**
    * sys_rollback_context of this run: only when it asked for rollback recording and the page's
-   * status header links one, never from the script's output (B-255; the link: verify with B-219).
+   * status header links one, never from the script's output (B-255; the link is unobserved: B-145).
    */
   rollbackContext?: string;
   /** The rollback link of the page's status header as it stands, whether or not the run asked for recording: a cross-check only (B-028). */

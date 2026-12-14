@@ -11,7 +11,7 @@
 // global a story frame refuses (rules/frame.ts);
 // test/analyzer/java-roots.test.js pins that the data files name the same set. `org`, `com`, `edu`,
 // `net`, `getClass`, `JavaAdapter`, `importClass` and `importPackage` are standard Rhino, not
-// observed in Scripts - Background yet (`verified: false`, Q-026). A member's `getClass` hands out
+// seen in Scripts - Background yet (unobserved: B-139, Q-026). A member's `getClass` hands out
 // a Java object's class, and with it Java reflection: it is EXEC-JAVA too (rules/dangerous.ts, the
 // text scan).
 

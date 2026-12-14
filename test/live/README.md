@@ -27,14 +27,15 @@ The scenarios:
 - a script error;
 - a compile error (reported as `error.kind: "compile"`, with the lines around it, and without
   the platform's echo of the script);
-- a 3 MB result (spilled to a file; stdout gets the summary);
+- a 3 MB result against the 1 MB `--max-result` cap: the wrapper prints its capped marker, so
+  the result stays on the instance and the run reports `resultCapped` (I2-PLAT-08);
 - a 30 s `gs.sleep` with `--timeout 5` (the CLI asks the instance to cancel the transaction,
   then signs out);
 - a discover dry run that only counts `sys_db_object` (no rows). `discover` has no dry-run mode
   yet, so this scenario runs a count-only script.
 
-They need no cleanup on the instance: they write nothing there. Every local file, the spill
-file included, goes to a throw-away config folder that is removed after the run.
+They need no cleanup on the instance: they write nothing there. Every local file goes to a
+throw-away config folder that is removed after the run.
 
 ## Running it
 
@@ -86,8 +87,8 @@ Recording works like this:
 
 Then review the files and the summary. Copy only the reviewed scenario folders to
 `test/fixtures/platform/<family>/<build>/<scenario>/` and fill in `family` and `buildTag`. Run
-`npm test`, then commit. A recording that exceeds the 2 MB fixture cap (the 3 MB result) stays
-out of the repository.
+`npm test`, then commit. The 3 MB result comes back as its capped marker, so its recording stays
+small; a recording that exceeds the 2 MB fixture cap stays out of the repository.
 
 ## CI
 

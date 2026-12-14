@@ -323,7 +323,8 @@ function outputLines(result, script) {
  * (src/page.ts) and the recorded fixtures have: the completion line and the execution
  * history link (the platform's status header), then the output in a <pre>, one line per
  * <BR/>. A compilation error is reported with the echoed script, as the platform does. The
- * platform's wording of compilation, runtime and timeout errors is provisional (B-219).
+ * platform's wording of compilation, runtime and timeout errors is unobserved: B-138 and B-140
+ * record it on a PDI.
  */
 export function renderScriptsPage(result, script) {
   const pre = outputLines(result, script)

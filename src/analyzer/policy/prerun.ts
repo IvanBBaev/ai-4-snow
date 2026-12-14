@@ -62,7 +62,7 @@ export interface PolicyFinding extends Finding {
   /**
    * KB-CHOICE-VALUE or KB-REFERENCE-LITERAL on a literal written as a field's stored value that the
    * knowledge proves wrong: a choice's label, or text that is no sys_id in a reference (B-029). In
-   * write mode, while the knowledge is neither stale nor unverified, it blocks before any request,
+   * write mode, while the knowledge is neither stale nor unconfirmed, it blocks before any request,
    * and nothing lowers it (it becomes `certain`); otherwise it stays a warning, also on stale knowledge.
    */
   writtenValue?: boolean;

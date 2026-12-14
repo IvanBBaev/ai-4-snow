@@ -4,7 +4,7 @@
     "A `javascript:` value passes only as one call of a helper listed here, written with its exact name and with literal arguments of the listed kinds: `number` (a number literal, also with a minus sign) or `string` (a string literal). `optionalArgs` (default 0): how many of the last arguments may be left out. Anything else is EXEC-QUERY-SCRIPT (tier X): it runs as server-side code on the instance when the query runs.",
     "kind: `date` for a read-only date helper, `user` for a read-only helper about the session's user.",
     "The list keeps every helper the CLI itself suggests or documents (OD-68): PERF-HUGE-TABLE's fix, the Glide reference and the negative corpus (test/analyzer/query-script.test.js checks them).",
-    "verified: false marks an entry taken from the product's API and the CLI's own examples, not observed on an instance; it stays false until B-137's register names its fact."
+    "verified: false marks an entry taken from the product's API and the CLI's own examples, not observed on an instance; it stays false until B-139 confirms it per family on a PDI."
   ],
   "version": 1,
   "helpers": [

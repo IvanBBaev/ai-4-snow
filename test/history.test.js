@@ -1029,7 +1029,12 @@ test("B-024 (AC 3): a child process appending while history purge --before rewri
   const code = `const { appendHistory } = await import(${JSON.stringify(module)});
 const { existsSync } = await import("node:fs");
 let n = 0;
-while (!existsSync(${JSON.stringify(stop)})) appendHistory("dev", { ...${JSON.stringify(base)}, id: "c" + n++ }, ${JSON.stringify(home)}, { lockWaitMs: 60000 });
+const pause = new Int32Array(new SharedArrayBuffer(4));
+while (!existsSync(${JSON.stringify(stop)})) {
+  appendHistory("dev", { ...${JSON.stringify(base)}, id: "c" + n++ }, ${JSON.stringify(home)}, { lockWaitMs: 60000 });
+  // A pause about one lock poll long: the lock is not fair, and an append loop with none can starve the purge on a fast runner.
+  Atomics.wait(pause, 0, 0, 25);
+}
 process.stdout.write(String(n));`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "";
@@ -1045,7 +1050,7 @@ process.stdout.write(String(n));`;
     while (!readFileSync(file, "utf8").includes('"id":"c0"')) await pause(10);
     for (let round = 0; round < 100; round++) {
       // Removes nothing, so every round streams the whole file into a new one and renames it over the old one.
-      assert.equal(purgeHistory("dev", home, Date.parse("2026-01-01T00:00:00.000Z")).removed, 0);
+      assert.equal(purgeHistory("dev", home, Date.parse("2026-01-01T00:00:00.000Z"), { lockWaitMs: 60_000 }).removed, 0);
       await pause(20);
     }
   } finally {

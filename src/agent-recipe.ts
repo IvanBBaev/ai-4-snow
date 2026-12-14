@@ -7,6 +7,12 @@
 // asks: it reads the file it is given. An auto-approved command makes no request, prints no
 // content of files outside `.ai4snow/` and writes nothing outside it (R-09 as OD-37 amends it).
 // `run` is never auto-approved until read-only is enforced by the server (OD-07, B-222).
+// The person's commands, `story frame`, `story approve` and `approval-key` (OD-52 I4-Q7), are
+// denied wherever the harness can deny, and a deny wins over every ask and allow rule (B-919);
+// the CLI refuses anything before those prefixes (exit 64), so no order of the arguments slips
+// past a prefix rule (npx, a path, another case of the name or shell quoting do: the GAPS of
+// parser-vectors.test.js). VS Code can only keep them from being auto-approved, Cursor cannot
+// deny at all, and Copilot CLI's two-word deny patterns are unverified: their limits say so.
 // OD-14 is decided: Copilot CLI and Claude Code gate 1.0, Codex and Copilot in VS Code get a smoke
 // test. No agent has passed those eval gates yet, so every recipe is "untested" until B-432 runs
 // them. docs/agents.md carries the same snippets.
@@ -40,6 +46,11 @@ const READ = ["kb", "instances", "guide"];
 const ASK = ["run", "probe", "discover", "history", "migrate", "agent"];
 /** Instance setup is for a person in their own terminal (R-02). */
 const DENY = ["add", "use"];
+/** The person's own commands (OD-52 I4-Q7): denied wherever the harness can deny (B-919). */
+const PERSON = ["story frame", "story approve", "approval-key"];
+const PERSON_MESSAGE = "A person runs this in their own terminal.";
+const personLimit = (agent: string, instead: string, unverified = false): string =>
+  `${agent} ${unverified ? "may not deny" : "cannot deny"} ai-4-snow story frame, story approve or approval-key: they are the person's commands, which the person runs in their own terminal; ${instead}.`;
 /**
  * Flags that make a command a write or override a guard (R-09). `--allow` also covers the
  * protected-instance flag, which no agent-facing text spells out.
@@ -85,7 +96,7 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
         "npx ai-4-snow *",
       ]),
       deny: [
-        ...rules(DENY.map((command) => `ai-4-snow ${command}*`)),
+        ...rules([...DENY, ...PERSON].map((command) => `ai-4-snow ${command}*`)),
         `Read(${SECRET_DIRS.posixConfig}/instances/**)`,
         `Read(${SECRET_DIRS.posixConfig}/history.key)`,
         `Edit(${SECRET_DIRS.posixConfig}/**)`,
@@ -120,6 +131,7 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       [`/^ai-4-snow(\\.cmd)? (${READ.join("|")})\\b/`]: true,
       [`/^ai-4-snow(\\.cmd)? check ${scratchPath("\\/")}(\\s|$)/`]: true,
       [`/^(npx )?ai-4-snow(\\.cmd)? (${[...ASK, ...DENY].join("|")})\\b/`]: false,
+      [`/^(npx )?ai-4-snow(\\.cmd)? (story (frame|approve)|approval-key)\\b/`]: false,
       [`/ --(${WRITE_FLAGS.join("|")})\\b/`]: { approve: false, matchCommandLine: true },
     },
   };
@@ -135,6 +147,7 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       "Rules apply to each sub-command of a command line; the write-flag rule checks the whole line, so check with a write flag asks.",
       CHECK_LIMIT,
       "VS Code cannot deny reads of single folders to the agent: the guide forbids reading the profiles, the history and the history key, and nothing enforces it.",
+      personLimit("VS Code", "the recipe only keeps them from being auto-approved"),
       "The terminal is a pty: always pass a script file to run, never stdin.",
       "Never turn on chat.tools.global.autoApprove: it approves run as well.",
     ],
@@ -143,7 +156,7 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
 
 function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   const allow = ["shell(ai-4-snow kb:*)", "shell(ai-4-snow instances)", "shell(ai-4-snow guide)", "shell(ai-4-snow guide glide)"];
-  const deny = DENY.map((command) => `shell(ai-4-snow ${command}:*)`);
+  const deny = [...DENY, ...PERSON].map((command) => `shell(ai-4-snow ${command}:*)`);
   const snippet = `copilot ${[...allow.map((rule) => `--allow-tool "${rule}"`), ...deny.map((rule) => `--deny-tool "${rule}"`)].join(" ")}\n`;
   return {
     name: "GitHub Copilot CLI",
@@ -157,6 +170,11 @@ function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       "Copilot CLI matches command prefixes and cannot exclude a flag, so check is not auto-approved (it accepts write flags) and run is never allowed.",
       "Whether sub-command patterns work for binaries other than git and gh is unverified; if kb still asks, approve per call rather than allowing all of ai-4-snow.",
       'Never save a "don\'t ask again" approval for ai-4-snow run, probe or discover (saved approvals live in ~/.copilot/permissions-config.json); deny rules win over saved approvals and --allow-all.',
+      personLimit(
+        "Copilot CLI",
+        'the snippet denies them, but whether a pattern of two words matches a binary other than git or gh is unverified, so they may only ask: never run copilot with --allow-all-tools or /yolo, and never save a "don\'t ask again" approval for ai-4-snow',
+        true,
+      ),
     ],
   };
 }
@@ -183,6 +201,8 @@ function codex(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     rule(["ai-4-snow", ["check", ...ASK]], "prompt", "Reaches a ServiceNow instance, changes local files or accepts write flags."),
     rule(["npx", "ai-4-snow"], "prompt", "Invoke ai-4-snow directly."),
     rule(["ai-4-snow", DENY], "forbidden", "A person sets up instance profiles in their own terminal."),
+    rule(["ai-4-snow", "story", ["frame", "approve"]], "forbidden", PERSON_MESSAGE),
+    rule(["ai-4-snow", "approval-key"], "forbidden", PERSON_MESSAGE),
     "",
   ].join("\n");
   return {
@@ -206,6 +226,7 @@ function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
     autoRun: {
       block_instructions: [
         `Any ai-4-snow command other than ${READ.map((command) => `ai-4-snow ${command}`).join(", ")}: it reaches a ServiceNow instance, changes local setup or carries a write flag.`,
+        `Never run ${PERSON.map((command) => `ai-4-snow ${command}`).join(", ")}: they are the person's commands, which the person runs in their own terminal.`,
       ],
     },
   };
@@ -221,6 +242,7 @@ function cursor(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       "terminalAllowlist in this file replaces the allowlist in the settings UI: copy your other entries into it.",
       "The allowlist matches prefixes and cannot exclude a flag, so check is not auto-approved and run is never allowed. The autoRun instructions only steer the Auto-review classifier; they are not enforcement.",
       "Cursor cannot deny reads of single folders to the agent: the guide forbids reading the profiles, the history and the history key, and nothing enforces it.",
+      personLimit("Cursor", "the allowlist never approves them, and the autoRun instructions only steer the classifier"),
     ],
   };
 }
@@ -260,6 +282,13 @@ function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
       ["decision", "deny"],
       ["priority", 300],
       ["denyMessage", "A person sets up instance profiles in their own terminal."],
+    ]),
+    "",
+    rule([
+      ["commandPrefix", PERSON.map((command) => `ai-4-snow ${command}`)],
+      ["decision", "deny"],
+      ["priority", 300],
+      ["denyMessage", PERSON_MESSAGE],
     ]),
     "",
   ].join("\n");

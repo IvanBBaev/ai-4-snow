@@ -1,12 +1,14 @@
 // `agent recipe <agent>` (B-404): every snippet parses in its agent's native format, approves
 // only the safe-read commands, never a write flag or the protected-instance override, `check`
-// only for a script in `.ai4snow/` (B-251), and matches docs/agents.md.
+// only for a script in `.ai4snow/` (B-251), denies the person's commands where the harness can
+// (B-919), and matches docs/agents.md.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "../support/cli.mjs";
+import { DENYING, NOT_DENYING, recipeModel } from "../support/recipe-rules.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const AGENTS = ["claude-code", "copilot-vscode", "copilot-cli", "copilot-coding-agent", "codex", "cursor", "gemini-cli"];
@@ -210,6 +212,50 @@ test("recipes that deny reads of the profiles deny reads of the history key too;
     }
   }
   assert.deepEqual([enforced, told], [["claude-code"], ["copilot-vscode", "cursor"]]);
+});
+
+/** The person's commands (OD-52 I4-Q7) as an agent would type them; the CLI runs no other form of them (B-919). */
+const PERSON = [
+  "ai-4-snow story frame demo-story open",
+  "ai-4-snow story frame demo-story resume --pretty",
+  "ai-4-snow story frame demo-story open --widen",
+  "ai-4-snow story frame",
+  "ai-4-snow story approve demo-story",
+  'ai-4-snow story approve demo-story --decide one --as applied --reason "checked"',
+  "ai-4-snow story approve",
+  "ai-4-snow approval-key init",
+  "ai-4-snow approval-key show --pretty",
+  "ai-4-snow approval-key",
+];
+/** The agent's story verbs and other commands: no recipe denies them. */
+const AGENT_STORY = [
+  "ai-4-snow story status demo-story",
+  "ai-4-snow story new demo-story",
+  "ai-4-snow story stop demo-story",
+  "ai-4-snow story status approve",
+];
+
+test("every recipe that can deny denies the person's three commands over any ask or allow; VS Code, Cursor and Copilot CLI never approve them and say they cannot (or may not) deny them (B-919)", async () => {
+  const seen = [];
+  for (const agent of AGENTS) {
+    const { json } = await runCli(["agent", "recipe", agent]);
+    if (json.status === "unsupported") continue;
+    const model = recipeModel(agent, json.snippet);
+    for (const line of PERSON) assert.ok(!model.approves(line), `${agent} must not approve: ${line}`);
+    for (const line of AGENT_STORY) assert.ok(!model.denies(line), `${agent} must not deny: ${line}`);
+    if (DENYING.includes(agent)) {
+      for (const line of PERSON) assert.ok(model.denies(line), `${agent} denies: ${line}`);
+    } else {
+      assert.ok(
+        json.limits.some((line) => /(cannot|may not) deny ai-4-snow story frame, story approve or approval-key: they are the person's commands/.test(line)),
+        `${agent}: its limits say it cannot deny the person's commands`,
+      );
+    }
+    if (agent === "copilot-vscode") for (const line of PERSON) assert.ok(model.refuses(line), `VS Code never auto-approves: ${line}`);
+    if (agent === "cursor") assert.ok(model.instructions.some((line) => /story frame.*story approve.*approval-key/.test(line)));
+    seen.push(agent);
+  }
+  assert.deepEqual(seen.sort(), [...DENYING, ...NOT_DENYING].sort());
 });
 
 test("agent recipe refuses a missing or unknown agent and the install options", async () => {

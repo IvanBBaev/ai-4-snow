@@ -51,6 +51,13 @@ build/config.js
 build/doctor.js
 build/environments.js
 build/errors.js
+build/flags/add.js
+build/flags/approve.js
+build/flags/build.js
+build/flags/not-built.js
+build/flags/out.js
+build/flags/timeout.js
+build/flags/write-ahead.js
 build/fs/append.js
 build/fs/atomic.js
 build/fs/dirs.js
@@ -199,6 +206,7 @@ schemas/kb-pages-build.v1.json
 schemas/kb-path.v1.json
 schemas/kb-status.v1.json
 schemas/migrate.v1.json
+schemas/not-built.v1.json
 schemas/probe.v1.json
 schemas/run.v1.json
 schemas/scratch.v1.json

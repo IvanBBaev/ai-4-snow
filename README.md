@@ -338,8 +338,9 @@ as you can still copy a secret elsewhere
 ([SECURITY.md](SECURITY.md#local-files-the-cli-reads) lists the limits).
 
 Options follow the command, and each command accepts only its own: `ai-4-snow <command> --help`
-lists them, and an unknown option or an extra argument exits 64. `ai-4-snow --version` prints
-the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
+lists them (`ai-4-snow help <command>` prints the same bytes, and `help` with an unknown command
+exits 64), and an unknown option or an extra argument exits 64. `ai-4-snow --version` prints
+the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z -->` line.
 
 | Option | |
 |---|---|
@@ -594,11 +595,12 @@ echo of the whole script in `logs`.
 
 ## Output contract
 
-Every invocation prints exactly one JSON document on stdout, except `--help`, `guide` and
-the Markdown views `kb table` / `kb page` / `kb search`. Each document starts with `"v": 1` and
+Every invocation prints exactly one JSON document on stdout, except `--help` (and `help`), `guide`,
+the Markdown views `kb table` / `kb page` / `kb search` and `story report --md`
+([Story commands](#story-commands-not-available-yet)). Each document starts with `"v": 1` and
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
-`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, `doctor`, and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
+`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, `doctor`, `not-built` for any document whose `reason` is `not-built`, whatever its command (a command, or a flag such as `run --approve`, that is not built yet; exit 3), and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, redactions, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
 `build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"
@@ -999,6 +1001,10 @@ workspace and pass the file path to `run`. The Glide reference
 [`skills/ai-4-snow/glide-reference.md`](skills/ai-4-snow/glide-reference.md) (GlideRecord,
 GlideAggregate, encoded queries, GlideDateTime, ES5 traps) is loaded on demand with
 `ai-4-snow guide glide`; `agent install` puts it next to `SKILL.md`, where SKILL's link finds it.
+Every other Markdown file next to `SKILL.md` is a topic too, printed with the same version line
+by `ai-4-snow guide <topic>`: `story` (`story.md`) and `app` (`app.md`), stubs until the story
+workflow ships, which `agent install` leaves out until then. A topic that names none of these
+files exits 64 and lists the topics.
 
 ### Installing the skill
 
@@ -1049,9 +1055,49 @@ and, where the harness can match the path and exclude write flags, `check` of a 
 `.ai4snow/` scratch folder; `check` of any other path, `run`, `probe` and `discover` always
 ask. An auto-approved command makes no requests, prints no content of files outside
 `.ai4snow/` and writes nothing outside `.ai4snow/` (R-09 as OD-37 amends it); `check` of a
-script in `.ai4snow/` keeps to it. Every recipe is marked untested until B-432 runs the release's
+script in `.ai4snow/` keeps to it. The Claude Code, Codex and Gemini CLI recipes deny the
+person's commands `story frame`, `story approve` and `approval-key`; Copilot CLI's snippet denies
+them too, but its two-word patterns are unverified; VS Code and Cursor cannot deny, and none of
+the recipes auto-approves them. Every recipe is marked untested until B-432 runs the release's
 eval gates: OD-14 decided that Copilot CLI and Claude Code gate 1.0, and that Codex and Copilot
 in VS Code get a smoke test.
+
+## Story commands (not available yet)
+
+Supervised stories (story-v1) make one signed change at a time. Their commands exist but are not
+built yet: each one refuses before anything is sent or written, with exit 3 and one document
+([`schemas/not-built.v1.json`](schemas/not-built.v1.json)) that names the item that builds it
+and says what to do next:
+
+```json
+{"v":1,"command":"story status","ok":false,"failure":"precondition","reason":"not-built","message":"not built yet: B-930 fills this module","next":"story status is not built yet (B-930): tell the user, and make one approved change at a time with ai-4-snow run","ran":"no","story":null,"notBuilt":"B-930","await":{"who":"person","command":null,"why":"not built yet: B-930 fills story status","until":null}}
+```
+
+- `story frame <id> open|resume|close`, `story approve <id>` and `approval-key init|show` are
+  the person's own commands, run in their own terminal; every agent recipe denies them where its
+  harness can. Nothing may come before them (`ai-4-snow --pretty story approve S1` exits 64), so
+  no order of the arguments slips past a recipe's prefix rule; `npx`, `ai-4-snow.cmd`, a path to
+  the binary, a variable before the command, another case of the name on a case-insensitive file
+  system and shell quoting still do ([docs/agents.md](docs/agents.md)).
+- Once built, `story new`, `story status`, `story report` and `story stop` make no request, and
+  `story preview`, `story apply` and `story verify` post one script each; `ai-4-snow scratch`
+  creates the `.ai4snow/` scratch folder, and `history resolve <runId>` settles an unknown
+  outcome (it first resolves the instance: without `-i` and a default instance it exits 64). `ai-4-snow story --help` lists the verbs with their tiers and the items that build
+  them.
+- The verb comes right after `story`. A removed verb exits 64 naming what to do instead: `audit`
+  → `story verify`; `rollback` → `story report --rollback`; `show` → `story status`; `resume` →
+  `story frame <id> resume`; `plan` → write the change set, then `story preview`; `extend`,
+  `narrow` and `widen` → `story frame <id> open --widen`; `wait` → end the turn, then
+  `story status`.
+- Every story output carries `next` and `await` (`who`, `command`, `why`, `until`). Until the
+  go for the first rung is recorded in code (B-930), every story verb refuses with
+  `"notBuilt": "B-930"`; only tests and the eval harness inject the story seam that reaches a
+  verb's own module, and no variable, flag or file does.
+- `story report --md` is a Markdown exception to the one-document rule, like the `kb` views:
+  Markdown on stdout whose last section, `## Next`, holds the JSON form's `next` and `await`, one
+  `key: value` line each (`next`, `who`, `command`, `why`, `until`). `--json`, the default, prints
+  the JSON document. With `--out <file>` stdout is the JSON document; the file is to be written
+  into `.ai4snow/` (B-955, B-238), and today nothing is written.
 
 ## Roadmap and design
 

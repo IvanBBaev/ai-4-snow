@@ -14,11 +14,33 @@ import { fileBase } from "./table.js";
 /** The sub-commands of `kb` served here. */
 export const DIAGRAM_COMMANDS = ["erd", "process", "logic"] as const;
 
-export interface DiagramViewOptions {
+/**
+ * The flags of the views served here, each with its type and help line. The `kb` row parses them
+ * from this table and hands their values on unread (B-919), so a view's flag (B-635's `--on` and
+ * `--detail`) needs no src/cli.ts edit.
+ */
+export const DIAGRAM_FLAGS = {
+  diagrams: { type: "boolean", help: ["--diagrams", "kb logic: add a flowchart per operation (for people)"] },
+} satisfies Record<string, { type: "string" | "boolean"; help: [string, string] }>;
+
+/** The parsed values of DIAGRAM_FLAGS: a boolean flag is true or absent, a string flag its text. */
+export type DiagramFlags = { [K in keyof typeof DIAGRAM_FLAGS]?: (typeof DIAGRAM_FLAGS)[K]["type"] extends "boolean" ? boolean : string };
+
+/** The usage line of each view served here: `kb`'s usage and its usage message are built from them (B-919). */
+export const DIAGRAM_USAGE: Readonly<Record<(typeof DIAGRAM_COMMANDS)[number], string>> = {
+  erd: "kb erd <table|scope>",
+  process: "kb process <table>[.<field>]",
+  logic: "kb logic <table>",
+};
+
+/** This module's flags among the values the `kb` row parsed. */
+export function diagramFlags(values: Readonly<Record<string, unknown>>): DiagramFlags {
+  return Object.fromEntries(Object.keys(DIAGRAM_FLAGS).flatMap((flag) => (values[flag] === undefined ? [] : [[flag, values[flag]]]))) as DiagramFlags;
+}
+
+export interface DiagramViewOptions extends DiagramFlags {
   /** `--part`: a cluster number of a scope ERD. */
   part?: string | undefined;
-  /** `--diagrams`: add the flowcharts to `kb logic`. */
-  diagrams?: boolean | undefined;
 }
 
 const SCOPE_PREFIX = "scope:";

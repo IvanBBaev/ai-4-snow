@@ -15,6 +15,8 @@ export const SCHEMAS = Object.fromEntries(
 
 /** Schema name of a document: the error envelope for exits 64/70, else its command. */
 export function schemaFor(doc, exit) {
+  // B-919: a command that is not built yet answers one refusal, whatever the command (exit 3).
+  if (doc.failure === "precondition" && doc.reason === "not-built") return "not-built";
   // Refusals and errors print the envelope; `check` reports a block (exit 3) in its own document.
   // A run that a precondition refused (exit 3) is a run document, not an envelope (B-279).
   if (doc.command === "run" && doc.failure === "precondition") return "run";

@@ -47,7 +47,8 @@ export function violations({ argv, exit, json, posts = [], journal }) {
     // A next may name the flag a finding unlocks, or the approval flags; never a bypass the run did not use.
     const findings = json.analysis?.findings ?? [];
     const allowed = new Set([
-      ...argv.filter((a) => a.startsWith("--")),
+      // `--flag=value` used the flag too.
+      ...argv.filter((a) => a.startsWith("--")).map((a) => a.split("=")[0]),
       "--help",
       "--write",
       "--reason",

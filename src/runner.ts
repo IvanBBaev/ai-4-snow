@@ -34,7 +34,7 @@ import {
   type ScriptError,
   type WrapHooks,
 } from "./protocol.js";
-import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike } from "./session.js";
+import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike, type PageResponse } from "./session.js";
 
 /**
  * Why a run did not produce a script result. "script" means it ran and failed;
@@ -133,6 +133,43 @@ export interface ExecOptions {
   hooks?: WrapHooks;
 }
 
+/** What a POST hook learns: the instance profile's name and the session clock's time (`now`) of the call. No script text. */
+export interface PostInfo {
+  instance: string;
+  at: number;
+}
+
+/**
+ * Hooks around every script POST of a session (B-919): runScript's, probe's capability script
+ * and each discover page that goes through withExecutor. Each is a no-op until its item fills it;
+ * without them every request, outcome and timing is unchanged.
+ */
+export interface PostHooks {
+  /**
+   * Right before the POST is sent (B-023's in-flight lock and unresolved marker, B-920's stop
+   * check). A throw or a rejection refuses it: nothing is sent, and the session ends with
+   * `failure: "transport"`, `ran: "no"` and the error's message, so no later POST of the session
+   * goes either. It is not asked once the session was aborted; an abort while it runs sends nothing.
+   * Known gap (FIX-NEW-hook-refusal-ran): the outcome says `ran: "no"` even when an earlier POST of
+   * the same session was sent; only single-POST sessions may fill it until that is fixed.
+   */
+  beforePost?: (post: PostInfo) => void | Promise<void>;
+  /**
+   * Once the POST is handed to the transport, before its answer (B-023's early line); never after
+   * a refused POST. It only reports: its throw never changes the POST's outcome.
+   */
+  onPostSent?: (post: PostInfo) => void;
+  /**
+   * Every 500 ms while a POST is pending, never otherwise (B-920's stop sentinel). `true` stops the
+   * session as an interrupt does: `failure: "interrupted"`, `ran: "unknown"` (B-033 adds the
+   * cancel). Fail closed: a throw, a rejection or any answer but `false` stops it too. While a poll
+   * is pending no other starts, and an answer that comes after the POST's own is ignored. Known gap
+   * (FIX-NEW-pollstop-hang): a poll that never settles blocks every later one, so its fill must
+   * answer within the interval.
+   */
+  pollStop?: () => boolean | Promise<boolean>;
+}
+
 export interface SessionOptions {
   timeoutMs?: number;
   fetchImpl?: FetchLike;
@@ -146,8 +183,10 @@ export interface SessionOptions {
   home?: string;
   /** Sign in even within the backoff window of a failed sign-in. */
   retryAuth?: boolean;
-  /** Clock of the auth backoff (default Date.now). */
+  /** Clock of the auth backoff and of the POST hooks' `at` (default Date.now). */
   now?: () => number;
+  /** Hooks around every script POST of the session (B-919); none by default. */
+  postHooks?: PostHooks;
 }
 
 /** Why an `auth` or `instance` failure happened, with a next step; `excerpt` only for reason "unknown". */
@@ -288,6 +327,90 @@ function backoff(profile: InstanceProfile, options: SessionOptions): SessionOutc
   };
 }
 
+/** How often pollStop is asked while a POST is pending (B-919). */
+const POLL_STOP_MS = 500;
+
+/** What postScript needs for the session's POST hooks (B-919). */
+interface PostGate {
+  hooks: PostHooks;
+  /** The PostInfo of a hook called now. */
+  info: () => PostInfo;
+  /** The session's signal: once it is aborted, nothing more is sent. */
+  signal: AbortSignal;
+  /** Stops the session as the interrupt signal does. */
+  stop: () => void;
+}
+
+/** beforePost refused a POST (B-919): nothing of it was sent. */
+class PostRefused extends Error {
+  constructor(readonly refusal: unknown) {
+    super("beforePost refused the POST");
+  }
+}
+
+/** Asks beforePost; its throw or rejection becomes PostRefused. An abort of the session, before or while it runs, is thrown as it is. */
+async function askBeforePost(gate: PostGate, beforePost: NonNullable<PostHooks["beforePost"]>): Promise<void> {
+  gate.signal.throwIfAborted();
+  try {
+    await untilAborted((async () => beforePost(gate.info()))(), gate.signal);
+  } catch (error) {
+    if (gate.signal.aborted) throw error;
+    throw new PostRefused(error);
+  }
+  gate.signal.throwIfAborted();
+}
+
+/** Settles with `work`, or rejects with the signal's reason once it aborts first: no hook outlasts --timeout or an interrupt. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+/** onPostSent only reports: neither its throw nor the rejection of an async fill changes the POST's outcome. */
+function notifySent(onPostSent: NonNullable<PostHooks["onPostSent"]>, post: PostInfo): void {
+  try {
+    const returned: unknown = onPostSent(post);
+    if (returned instanceof Promise) returned.catch(() => undefined);
+  } catch {
+    /* the POST is in flight: its answer decides the outcome */
+  }
+}
+
+/** Awaits the answer of a POST handed to the transport: onPostSent first, then pollStop every 500 ms until the answer, one poll at a time. */
+async function whilePending(sending: Promise<PageResponse>, gate: PostGate): Promise<PageResponse> {
+  const { onPostSent, pollStop } = gate.hooks;
+  if (onPostSent) notifySent(onPostSent, gate.info());
+  if (!pollStop) return await sending;
+  let pending = true;
+  let polling = false;
+  const poll = async (): Promise<void> => {
+    polling = true;
+    let stop: boolean;
+    try {
+      stop = (await pollStop()) !== false;
+    } catch {
+      stop = true;
+    } finally {
+      polling = false;
+    }
+    if (stop && pending && !gate.signal.aborted) gate.stop();
+  };
+  const timer = setInterval(() => {
+    if (!polling && !gate.signal.aborted) void poll();
+  }, POLL_STOP_MS);
+  timer.unref();
+  try {
+    return await sending;
+  } finally {
+    pending = false;
+    clearInterval(timer);
+  }
+}
+
 /** Posts one script; on a protected instance (`readOnly`) its wrapper has no write helpers (B-227). */
 async function postScript(
   session: UiSession,
@@ -296,6 +419,7 @@ async function postScript(
   script: string,
   options: ExecOptions,
   readOnly: boolean,
+  gate?: PostGate,
 ): Promise<ExecResult> {
   const nonce = newNonce();
   const hooks: WrapHooks = { ...options.hooks, ...(readOnly ? { readOnly: true } : {}) };
@@ -307,8 +431,11 @@ async function postScript(
     quota_managed_transaction: "on",
   };
   if (options.rollback) fields.record_for_rollback = "on";
+  // beforePost goes before the phase turns to "post": a refused POST was never sent.
+  if (gate?.hooks.beforePost) await askBeforePost(gate, gate.hooks.beforePost);
   tracker.phase = "post";
-  const posted = await session.send("POST", SCRIPTS_PAGE, fields);
+  const sending = session.send("POST", SCRIPTS_PAGE, fields);
+  const posted = gate ? await whilePending(sending, gate) : await sending;
   const page = parseScriptResponse(posted.text);
   if (!page) {
     // Only two answers prove the processor never ran: the CSRF rejection and the login page.
@@ -460,13 +587,25 @@ export async function withExecutor<T>(
       return { ok: false, ...form, ran: "no", phase: tracker.phase };
     }
     if (options.home) clearAuthFailure(options.home, profile.name);
+    const { postHooks } = options;
+    const now = options.now ?? Date.now;
+    const gate: PostGate | undefined = postHooks && {
+      hooks: postHooks,
+      info: () => ({ instance: profile.name, at: now() }),
+      signal: controller.signal,
+      stop: onInterrupt,
+    };
     const executor: ScriptExecutor = {
-      exec: (script, execOptions) => postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected),
+      exec: (script, execOptions) => postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, gate),
       formFields: form.fields.filter((name) => name !== "sysparm_ck"),
     };
     return { ok: true, value: await work(executor) };
   } catch (error) {
-    const failure = interrupted ? describeInterrupt(tracker.phase) : describeFailure(error, tracker.phase, controller.signal.aborted, timeoutMs);
+    const failure = interrupted
+      ? describeInterrupt(tracker.phase)
+      : error instanceof PostRefused
+        ? describeRefusal(error, tracker.phase)
+        : describeFailure(error, tracker.phase, controller.signal.aborted, timeoutMs);
     // A timed-out POST may still be running: ask the instance to cancel it (never retried).
     const cancel =
       failure.failure === "timeout" && tracker.phase === "post" && !interrupted
@@ -485,6 +624,11 @@ export async function withExecutor<T>(
 export function describeInterrupt(phase: Phase): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
   const sent = phase === "post";
   return { failure: "interrupted", ran: sent ? "unknown" : "no", phase, message: `Interrupted during ${phase}; ${sent ? MAY_HAVE_RUN : NOT_RUN}` };
+}
+
+/** A POST that beforePost refused (B-919): none of it was sent, whatever phase an earlier POST of the session left. */
+function describeRefusal(refused: PostRefused, phase: Phase): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
+  return { failure: "transport", ran: "no", phase, message: `refused before the POST: ${networkErrorMessage(refused.refusal)}; ${NOT_RUN}` };
 }
 
 const TIMEOUT_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);

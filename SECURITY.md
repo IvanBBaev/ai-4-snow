@@ -442,8 +442,11 @@ protected profile (R-24):
 - The Copilot cloud agent is not supported.
 - Keep CI credentials in a GitHub Environment with required reviewers, never in repository-wide
   secrets, and never for an instance with real data.
-- Do not let an agent harness auto-approve `run`, `probe`, `discover`, `add` or `use`, or reads
-  of the `instances/` and `history/` folders and of `history.key`. Safe to auto-approve: `kb`,
+- Do not let an agent harness auto-approve `run`, `probe`, `discover`, `add` or `use`, the
+  person's `story frame`, `story approve` and `approval-key` (the Claude Code, Codex and Gemini
+  CLI recipes deny these three; Copilot CLI's deny is unverified, and VS Code and Cursor cannot
+  deny them; B-919), or reads of the `instances/` and `history/` folders and of
+  `history.key`. Safe to auto-approve: `kb`,
   `instances`, `guide` and `check` of a script in the `.ai4snow/` scratch folder (R-09, narrowed
   by B-251 and OD-37: an auto-approved command makes no requests, prints no content of files
   outside `.ai4snow/` and writes nothing outside it); a test runs each of them with fetch and

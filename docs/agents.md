@@ -57,9 +57,20 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
 | `history`, `migrate`, `agent` | ask | They read the local journal or change local files. |
 | `add`, `use` | deny | Instance profiles are set up by a person in their own terminal. |
+| `story frame`, `story approve`, `approval-key` | deny where the harness can (Claude Code, Codex, Gemini CLI; Copilot CLI's deny patterns are in its snippet but unverified); never auto-approved in VS Code, Cursor and Copilot CLI | The person's own commands (OD-52), run in their own terminal; not available yet. The CLI refuses anything before them (exit 64), so no order of the arguments slips past a prefix rule (but see below). |
 | any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
 | reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
 | `npx ai-4-snow …`, `ai-4-snow.cmd …`, global flags before the command | ask (no rule matches) | Invoke exactly as `ai-4-snow <command>`. |
+
+The deny rules for the person's commands match the command as the agent writes it.
+`npx ai-4-snow …`, `ai-4-snow.cmd …`, a path to the binary, a variable before the command and,
+on a case-insensitive file system (macOS, Windows), another case of the name (`AI-4-SNOW`) or a
+letter the file system folds (`ai-4-ſnow`) escape every one of them; shell quoting such as
+`ai-4-snow "story" approve` or a second space escapes those that match text rather than words
+(all but Codex's), although the shell hands the CLI the same command. Such a form is treated
+like any command no rule matches: it asks, unless the harness runs it without asking. A guard in
+front of the CLI (B-142) and the approval key's terminal rule (B-913: the passphrase only from
+the controlling terminal) are to close that gap; neither is built yet.
 
 **`run` is never auto-approved.** The analyzer is an accident guard, not a security boundary
 ([SECURITY.md](../SECURITY.md#analyzer-limits)): an injected agent can write through a script
@@ -141,8 +152,14 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     "deny": [
       "Bash(ai-4-snow add*)",
       "Bash(ai-4-snow use*)",
+      "Bash(ai-4-snow story frame*)",
+      "Bash(ai-4-snow story approve*)",
+      "Bash(ai-4-snow approval-key*)",
       "PowerShell(ai-4-snow add*)",
       "PowerShell(ai-4-snow use*)",
+      "PowerShell(ai-4-snow story frame*)",
+      "PowerShell(ai-4-snow story approve*)",
+      "PowerShell(ai-4-snow approval-key*)",
       "Read(~/.config/ai-4-snow/instances/**)",
       "Read(~/.config/ai-4-snow/history.key)",
       "Edit(~/.config/ai-4-snow/**)",
@@ -183,6 +200,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     "/^ai-4-snow(\\.cmd)? (kb|instances|guide)\\b/": true,
     "/^ai-4-snow(\\.cmd)? check \\.ai4snow(\\/[\\w-][\\w.-]*)+(\\s|$)/": true,
     "/^(npx )?ai-4-snow(\\.cmd)? (run|probe|discover|history|migrate|agent|add|use)\\b/": false,
+    "/^(npx )?ai-4-snow(\\.cmd)? (story (frame|approve)|approval-key)\\b/": false,
     "/ --(write|force|allow)\\b/": {
       "approve": false,
       "matchCommandLine": true
@@ -198,6 +216,9 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
     with forward slashes; any other path asks.
   - VS Code cannot deny the agent reads of single folders: the guide forbids reading the
     profiles, the history and the history key, and nothing enforces it.
+  - VS Code cannot deny `ai-4-snow story frame`, `story approve` or `approval-key`: they are the
+    person's commands, which the person runs in their own terminal; the recipe only keeps them
+    from being auto-approved.
   - The terminal is a pty: always pass a script file to `run`, never stdin.
   - On Windows the default shell is PowerShell; if execution policy blocks the npm `.ps1` shim,
     the agent calls `ai-4-snow.cmd`, which the recipe also matches.
@@ -212,7 +233,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   for that session:
 
 ```sh
-copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)"
+copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)" --deny-tool "shell(ai-4-snow story frame:*)" --deny-tool "shell(ai-4-snow story approve:*)" --deny-tool "shell(ai-4-snow approval-key:*)"
 ```
 
 - **Limits:**
@@ -224,6 +245,10 @@ copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow insta
   - Never save a "don't ask again" approval for `run`, `probe` or `discover` (saved approvals
     live in `~/.copilot/permissions-config.json`). Deny rules win over saved approvals and
     `--allow-all`.
+  - The snippet denies `ai-4-snow story frame`, `story approve` and `approval-key`, the person's
+    commands, but whether a pattern of two words matches a binary other than `git` or `gh` is
+    unverified, so they may only ask: never run `copilot` with `--allow-all-tools` or `/yolo`,
+    and never save a "don't ask again" approval for `ai-4-snow`.
 
 ## GitHub Copilot coding agent (cloud) — `ai-4-snow agent recipe copilot-coding-agent`
 
@@ -250,6 +275,8 @@ prefix_rule(pattern = ["ai-4-snow", ["kb", "instances", "guide"]], decision = "a
 prefix_rule(pattern = ["ai-4-snow", ["check", "run", "probe", "discover", "history", "migrate", "agent"]], decision = "prompt", justification = "Reaches a ServiceNow instance, changes local files or accepts write flags.")
 prefix_rule(pattern = ["npx", "ai-4-snow"], decision = "prompt", justification = "Invoke ai-4-snow directly.")
 prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", justification = "A person sets up instance profiles in their own terminal.")
+prefix_rule(pattern = ["ai-4-snow", "story", ["frame", "approve"]], decision = "forbidden", justification = "A person runs this in their own terminal.")
+prefix_rule(pattern = ["ai-4-snow", "approval-key"], decision = "forbidden", justification = "A person runs this in their own terminal.")
 ```
 
 - **Limits:**
@@ -277,7 +304,8 @@ prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", jus
   ],
   "autoRun": {
     "block_instructions": [
-      "Any ai-4-snow command other than ai-4-snow kb, ai-4-snow instances, ai-4-snow guide: it reaches a ServiceNow instance, changes local setup or carries a write flag."
+      "Any ai-4-snow command other than ai-4-snow kb, ai-4-snow instances, ai-4-snow guide: it reaches a ServiceNow instance, changes local setup or carries a write flag.",
+      "Never run ai-4-snow story frame, ai-4-snow story approve, ai-4-snow approval-key: they are the person's commands, which the person runs in their own terminal."
     ]
   }
 }
@@ -291,6 +319,9 @@ prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", jus
     classifier; they are not enforcement.
   - Cursor cannot deny the agent reads of single folders: the guide forbids reading the
     profiles, the history and the history key, and nothing enforces it.
+  - Cursor cannot deny `ai-4-snow story frame`, `story approve` or `approval-key`: they are the
+    person's commands, which the person runs in their own terminal; the allowlist never approves
+    them, and the `autoRun` instructions only steer the classifier.
   - Forum reports mention lost output in the agent terminal on Windows PowerShell 5.1.
 
 ## Gemini CLI — `ai-4-snow agent recipe gemini-cli`
@@ -335,6 +366,13 @@ commandPrefix = ["ai-4-snow add", "ai-4-snow use"]
 decision = "deny"
 priority = 300
 denyMessage = "A person sets up instance profiles in their own terminal."
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["ai-4-snow story frame", "ai-4-snow story approve", "ai-4-snow approval-key"]
+decision = "deny"
+priority = 300
+denyMessage = "A person runs this in their own terminal."
 ```
 
 - **Limits:**
@@ -347,6 +385,7 @@ denyMessage = "A person sets up instance profiles in their own terminal."
 ## Other agents
 
 Windsurf, Cline, Roo Code and JetBrains Junie have no recipe yet. Apply the same tier by hand:
-allow only `ai-4-snow kb`, `ai-4-snow instances` and `ai-4-snow guide`; never allow `run`.
+allow only `ai-4-snow kb`, `ai-4-snow instances` and `ai-4-snow guide`; never allow `run`; deny
+`ai-4-snow story frame`, `ai-4-snow story approve` and `ai-4-snow approval-key` where you can.
 Cline lets the model decide which commands need approval, so only the guide's rules apply
 there.

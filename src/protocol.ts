@@ -483,12 +483,22 @@ export function sanitiseReason(reason: string): string {
 export interface Attribution {
   /** The CLI version. */
   version: string;
-  command: "run" | "discover" | "probe";
+  command: "run" | "discover" | "probe" | "story";
   /** The command's local history id. */
   id: string;
   reason?: string;
   ticket?: string;
 }
+
+/**
+ * The story fields of a `story` trailer (B-919; OD-56 I4-Q22), in this order at the end of the
+ * line, each `key=value` like B-020's `n=`. Reserved and empty until B-917 fills them in this
+ * order (the story, its frame, the step, the card's hash, the journal's head and the key's
+ * fingerprint); B-020 adds the tag `n=` that binds the trailer to the prelude's nonce. Known gap
+ * (FIX-NEW-trailer-field-forgery): the reason, the ticket and a detail can still hold `story=` …
+ * `kfp=` text, so a reader must trust only the fields after the nonce's tag.
+ */
+export const STORY_TRAILER_FIELDS = ["story", "frame", "step", "cp", "jh", "kfp"] as const;
 
 /** An attribution with an id of its own, for a caller that keeps no history line (tests and tools). */
 export function freshAttribution(command: Attribution["command"]): Attribution {
@@ -500,7 +510,9 @@ export function freshAttribution(command: Attribution["command"]): Attribution {
  * `// ai-4-snow <version> <command> <id> [<detail>…] reason: <text> ticket: <id>`, with reason
  * and ticket only when given. `detail` names the script within its command, such as a discover
  * page's `<dataset> p<n>`. Every part is flattened like the reason, so none can end the comment.
- * It carries no machine user name and no host (OD-04).
+ * It carries no machine user name and no host (OD-04). A `story` trailer ends with the story
+ * fields, after reason and ticket, so the CLI's own fields come after any free text and a reader
+ * finds them at the end of the line: `… story= frame= step= cp= jh= kfp=` (B-919, empty until B-917).
  */
 export function attributionTrailer(attribution: Attribution, ...detail: string[]): string {
   const { version, command, id, reason, ticket } = attribution;
@@ -509,6 +521,7 @@ export function attributionTrailer(attribution: Attribution, ...detail: string[]
   if (why) parts.push(`reason: ${why}`);
   const tag = ticket ? sanitiseReason(ticket) : "";
   if (tag) parts.push(`ticket: ${tag}`);
+  if (command === "story") parts.push(...STORY_TRAILER_FIELDS.map((field) => `${field}=`));
   return parts.join(" ");
 }
 

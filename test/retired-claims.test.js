@@ -15,7 +15,24 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...parts) => readFileSync(path.join(root, ...parts), "utf8");
 
 /** Every command, for its `--help`. */
-const COMMANDS = ["run", "check", "probe", "instances", "add", "use", "migrate", "doctor", "history", "guide", "agent", "discover", "kb"];
+const COMMANDS = [
+  "run",
+  "check",
+  "probe",
+  "instances",
+  "add",
+  "use",
+  "migrate",
+  "doctor",
+  "history",
+  "guide",
+  "agent",
+  "discover",
+  "kb",
+  "story",
+  "approval-key",
+  "scratch",
+];
 
 const items = loadItems(root);
 /** The status of an item's or a decision's status file; "B-409a" is a part of B-409. */
@@ -91,7 +108,7 @@ const cliText = async (argv) => {
 /** `--help` of the CLI and of every command; a command the CLI's help names is in COMMANDS. */
 async function helpText() {
   const [main, ...commands] = await Promise.all([["--help"], ...COMMANDS.map((command) => [command, "--help"])].map(cliText));
-  for (const [, name] of main.matchAll(/^ {2}ai-4-snow ([a-z]+)/gm)) assert.ok(COMMANDS.includes(name), `${name} is in COMMANDS`);
+  for (const [, name] of main.matchAll(/^ {2}ai-4-snow ([a-z][a-z-]*)/gm)) assert.ok(COMMANDS.includes(name), `${name} is in COMMANDS`);
   return [main, ...commands].join("\n");
 }
 

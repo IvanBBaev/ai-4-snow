@@ -3,12 +3,11 @@
 // exit prints one JSON document on stdout and one line on stderr.
 // The executable entry is bin.ts; importing this module has no side effects.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
-  addInstance,
   dataHome,
   defaultInstanceName,
   describeInstances,
@@ -27,30 +26,38 @@ import {
 import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { runDoctor, type DoctorProbeStop } from "./doctor.js";
+import { addCommand } from "./flags/add.js";
+import { approveFields, approveGate, refuseApprove, type ApproveInput } from "./flags/approve.js";
+import { notBuiltFlag } from "./flags/not-built.js";
+import {
+  checkBuild,
+  currentMeta,
+  domainBuild,
+  kbBuild,
+  kbBuildMeta,
+  kbCurrentBuild,
+  liveCheckedBuild,
+  liveKnowledge,
+  runBuild,
+  runBuildMeta,
+} from "./flags/build.js";
+import { maxStdout, writeRunFile } from "./flags/out.js";
+import { sendProbe, sendRun, timeoutSeconds } from "./flags/timeout.js";
+import { historyOptions, historyWrite, journalAhead, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
   BlockedError,
   ConfigError,
   EXIT,
   InputError,
   KnowledgeError,
+  OUTCOME_TABLE,
   ProtectedError,
   UsageError,
   isBrokenPipe,
   preconditionExit,
   toEnvelope,
 } from "./errors.js";
-import {
-  appendHistory,
-  historyFile,
-  historyKey,
-  newRunId,
-  purgeHistory,
-  readHistory,
-  recordResult,
-  sha256,
-  type HistoryCommand,
-  type HistoryOptions,
-} from "./history.js";
+import { appendHistory, historyKey, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import {
   agentStderr,
   preview,
@@ -62,7 +69,6 @@ import {
   type AgentStderr,
   type DiscoverOutput,
   type IdentityOutput,
-  type IoDetail,
   type KbCheck,
   type KbRef,
   type KnowledgeReport,
@@ -92,14 +98,11 @@ import {
 import {
   BUILD_ID,
   buildOwners,
-  currentBuild,
   deletedForMasking,
-  findBuild,
   knowledgeDir,
   metaHint,
   readCurrent,
   readIdentity,
-  readMeta,
   readTsv,
   type KnowledgeMeta,
   type Snapshot,
@@ -115,8 +118,8 @@ import { buildCoreSet, ENTRY_PAGE_ID_FORMS, parseEntryPageId, serveEntryPage } f
 import { serveObjectPage } from "./knowledge/pages/object-cache.js";
 import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objects.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
-import { DIAGRAM_COMMANDS, diagramPage, diagramView, isDiagramPageId } from "./knowledge/pages/diagram-views.js";
-import { DEFAULT_TIMEOUT_MS, failureDetail, probe, runScript, type FailureDetail, type ProbeResult } from "./runner.js";
+import { DIAGRAM_COMMANDS, DIAGRAM_FLAGS, DIAGRAM_USAGE, diagramFlags, diagramPage, diagramView, isDiagramPageId } from "./knowledge/pages/diagram-views.js";
+import { failureDetail, type FailureDetail, type ProbeResult } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
 import { judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
@@ -134,10 +137,12 @@ import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
 import { escapeHiddenInJson, markdownBlock, markUntrusted } from "./untrusted.js";
 import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
+import type { Frame } from "./story/frame.js";
 import { packageVersion } from "./version.js";
 import { readParamFiles, readScript, type Script } from "./script-input.js";
 import type { FileGuardOptions } from "./local-file.js";
 import type { FetchLike } from "./session.js";
+import type { StoryDeps } from "./story/types.js";
 
 export interface TextSink {
   write(chunk: string): unknown;
@@ -154,8 +159,11 @@ export interface CliIo {
 
 export interface CliDeps {
   fetchImpl: FetchLike;
-  /** Milliseconds since the epoch, like Date.now. */
-  now: () => number;
+  /**
+   * Milliseconds since the epoch, like Date.now; absent: Date.now, resolved once in main(). A test
+   * seam (a fake clock): bin.ts wires none, and no variable or option reaches it.
+   */
+  now?: () => number;
   env: Env;
   platform: NodeJS.Platform;
   /** Working folder for the ./.ai4snow/out fallback; defaults to process.cwd(). */
@@ -167,16 +175,44 @@ export interface CliDeps {
    * refuses the risky ones (OD-30). Absent: none, so a test runner's own flags never count.
    */
   execArgv?: readonly string[];
+  /** The story seam (B-919; OD-51 I4-Q4): set only by tests and the eval harness; no variable, flag or file reaches it. */
+  story?: StoryDeps;
+  /**
+   * The terminal reader (B-913: a passphrase from the controlling terminal, echo off): the one seam
+   * bin.ts wires, to src/approval/passphrase.js loaded on first use; tests replace it. No variable
+   * or option reaches it.
+   */
+  readSecret?: (prompt: string) => Promise<string>;
+  /** Waits `ms` milliseconds: a test seam (a fake clock's sleep) that no variable or option reaches. */
+  sleep?: (ms: number) => Promise<void>;
+  /** The file calls of CliFs (absent: node:fs's own): a test seam for injected faults that no variable or option reaches. */
+  fs?: CliFs;
+  /** Whether a process id is alive, as lock.ts asks (absent: its processAlive): a test seam no variable or option reaches. */
+  processAlive?: (pid: number) => boolean;
+  /**
+   * The approval key's folder (B-913): tests inject it; absent, B-913 takes the OS default under
+   * os.userInfo().homedir, which no AI4SNOW_* or XDG variable moves (OD-53 I4-U9). No variable or
+   * option reaches it.
+   */
+  approvalKeyDir?: string;
 }
+
+/**
+ * The file calls a test may replace through CliDeps.fs: node:fs's synchronous, descriptor-level
+ * ones that src/fs/ makes, and readSync for bounded reads; nothing else of node:fs.
+ */
+export type CliFs = Pick<
+  typeof import("node:fs"),
+  "openSync" | "readSync" | "writeSync" | "fsyncSync" | "closeSync" | "fstatSync" | "lstatSync" | "renameSync" | "unlinkSync" | "mkdirSync"
+>;
+
+/** CliDeps once main() has resolved the defaults: every handler and helper sees a clock. */
+type ResolvedDeps = CliDeps & { now: () => number };
 
 export { EXIT };
 
 /** `--max-result` upper bound in KB; larger results belong in an export, not a background script. */
 const MAX_RESULT_KB = 64 * 1024;
-
-/** `--timeout` bounds (R-13); the HTTP client gives up at 300 s whatever we ask (B-105 lifts this). */
-const MIN_TIMEOUT_SEC = 1;
-const MAX_TIMEOUT_SEC = 3600;
 
 const OPTIONS = {
   instance: { type: "string", short: "i" },
@@ -214,12 +250,13 @@ const OPTIONS = {
   force: { type: "boolean" },
   "dry-run": { type: "boolean" },
   "no-rollback": { type: "boolean" },
+  // B-931's (src/flags/approve.ts): parsed, refused until it lands, so no help line lists it.
+  approve: { type: "string" },
   limit: { type: "string" },
   in: { type: "string" },
   kind: { type: "string" },
   all: { type: "boolean" },
   part: { type: "string" },
-  diagrams: { type: "boolean" },
   max: { type: "string" },
   before: { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -248,7 +285,6 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
   all: ["--all", "kb table: every field with its detail and the full lists in one document; kb pages build: every table"],
   part: ["--part <part>[-<n>]", "kb table, kb page: one part of the card (fields, choices, refs-in, children, logic); kb erd: a cluster"],
-  diagrams: ["--diagrams", "kb logic: add a flowchart per operation (for people)"],
   in: ["--in <datasets>", "kb grep: only these datasets, e.g. fields,choices"],
   max: ["--max <n>", "kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
@@ -289,11 +325,13 @@ interface Context {
   args: string[];
   values: Values;
   io: CliIo;
-  deps: CliDeps;
+  deps: ResolvedDeps;
   /** The data folder: knowledge, history, spill files, locks (see paths.ts). */
   home: string;
   /** A progress line on stderr: a TTY only, never with --quiet. */
   progress: (line: string) => void;
+  /** The frame a run reads in: set by the run guard (runFrame, B-948's); absent outside a frame. */
+  frame?: Frame;
 }
 
 interface Command {
@@ -307,13 +345,23 @@ interface Command {
   maxArgs: number;
   /** Options of this command alone, parsed instead of an OPTIONS entry of the same name (agent's boolean --user). */
   ownOptions?: Record<string, { type: "string" | "boolean"; help: [string, string] }>;
-  handler: (ctx: Context) => Promise<number> | number;
+  /** `--help` lists ownOptions after `options` instead of first (kb: its page modules' flags after its own options). */
+  ownOptionsAfter?: boolean;
+  /**
+   * The row parses its own arguments (B-919: `story`, `approval-key`): no strict parse; `args` is everything after the
+   * command name but `-h`/`--help` and the print flags after the first argument, which the CLI takes (`rawArguments`).
+   */
+  raw?: true;
+  /** More help after the options, loaded at the point of use (the story verbs). */
+  moreHelp?: () => Promise<string>;
+  /** `called` names the command in the error envelope; a row refines it (`story <verb>`). */
+  handler: (ctx: Context, called: { command: string }) => Promise<number> | number;
 }
 
 function helpText(env: Env): string {
   return `ai-4-snow — human-controlled, instance-aware ServiceNow access for AI coding agents
 
-Usage (options follow the command; "ai-4-snow <command> --help" lists them):
+Usage (options follow the command; "ai-4-snow help <command>" lists them):
   ai-4-snow --version                Print the version
   ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
   ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
@@ -327,8 +375,9 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow doctor [-i name] [--online]
                                      Check the local setup (offline unless --online)
   ai-4-snow history list [-i name]   The local journal (also: show <id>, purge)
-  ai-4-snow guide [glide]            Print the guide for AI agents (Copilot, Claude, …);
-                                     glide: the Glide and ES5 reference
+  ai-4-snow guide [topic]            Print the guide for AI agents (Copilot, Claude, …);
+                                     a topic prints one of its topic files, e.g. glide:
+                                     the Glide and ES5 reference
   ai-4-snow agent install [--project <dir>] [--dry-run]
                                      Install the guide as a skill for coding agents
                                      (user level by default; also: agent uninstall)
@@ -364,6 +413,15 @@ Instance knowledge (metadata; built only by "discover", after the user agrees):
                                      Business rules in execution order per operation
   ai-4-snow kb search <term> [-i name]
                                      Tables and fields whose name or label contains <term>
+
+Stories (supervised changes; not available yet: each refuses, exit 3 and reason "not-built",
+once its arguments and instance are valid):
+  ai-4-snow story <verb> …           new, status, report, stop: no request; preview, apply,
+                                     verify: one POST each; frame, approve: the person's own,
+                                     in their own terminal ("story --help" lists the verbs)
+  ai-4-snow approval-key init|show   The person's approval key, in their own terminal
+  ai-4-snow scratch                  Create the .ai4snow/ scratch folder; no request
+  ai-4-snow history resolve <runId>  Settle an unknown outcome from the execution history
 
 Run options:
   -i, --instance <name>   Instance to use (default: the one set with "use")
@@ -429,6 +487,104 @@ function afterRun(ctx: Context, output: { warnings?: string[] }, what: string, s
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The story surface (B-919): lazy rows. Their modules (src/story/**, src/approval/**, src/scratch.ts,
+// src/history-resolve.ts) are imported at the point of use, so kb's import closure is unchanged.
+
+type StoryOutput = import("./story/types.js").StoryOutput;
+type Envelope = ReturnType<typeof toEnvelope>["envelope"];
+
+/** `story report`'s form (OD-56 I4-Q22): JSON by default; `--md` prints Markdown unless `--out` takes the report. */
+function reportInMarkdown(args: readonly string[]): boolean {
+  const end = args.indexOf("--");
+  const flags = end === -1 ? args : args.slice(0, end);
+  const markdown = flags.includes("--md");
+  if (markdown && flags.includes("--json")) throw new UsageError("--md and --json exclude each other", "ai-4-snow story --help");
+  return markdown && !flags.some((arg) => arg === "--out" || arg.startsWith("--out="));
+}
+
+/**
+ * `story report --md`, a Markdown exception to R-01 like kb's views: the verb's `markdown` body (a refusal gets a short
+ * document), then `## Next` with the same next and await as the JSON form.
+ */
+function storyMarkdown(output: StoryOutput, nextSection: (output: StoryOutput) => string): string {
+  const body = typeof output.markdown === "string" ? output.markdown : `# ${output.command}\n\n${String(output.message ?? "")}\n`;
+  return `${body.trimEnd()}\n\n${nextSection(output)}`;
+}
+
+/** `story <verb> …`: the raw arguments go to runStory; without `CliDeps.story` every verb refuses not-built B-930. */
+async function storyCommand(ctx: Context, called: { command: string }): Promise<number> {
+  const story = await import("./story/cli/index.js");
+  const verb = ctx.args[0];
+  if (story.VERBS.some((row) => row.verb === verb)) called.command = `story ${verb}`;
+  const markdown = verb === "report" && reportInMarkdown(ctx.args);
+  const output = await story.runStory(ctx.args, ctx.deps.cwd?.() ?? process.cwd(), ctx.deps.story ?? story.NO_STORY_SEAM);
+  if (markdown) write(ctx.io.stdout, storyMarkdown(output, story.nextSection));
+  else print(ctx, output as unknown as Output);
+  const exit = storyExit(output);
+  if (exit !== EXIT.ok) write(ctx.io.stderr, `ai-4-snow: ${String(output.message ?? output.failure)}\n`);
+  return exit;
+}
+
+/**
+ * The exit of a story verb's answer (B-919): as B-279's outcome table maps its failure, its `ran`
+ * (a row without one is `absent`: a local failure, which an answer saying `ran: "no"` also matches)
+ * and its kind (`precondition.kind`, `reason` or
+ * `kind`) where rows of one failure differ: 1 for a script that failed, 2 for a proven not-run
+ * (`io`, `busy`, …), 3 for a refusal, 4 for `ran: "unknown"`, 64 for usage. What the table does
+ * not list follows `run`'s outcome(): what ran exits 1 (never re-run it as it is); what did not
+ * run exits 1 for a `script` or a `schema` precondition, 3 for any other or no precondition kind
+ * and 2 otherwise. `ran: "unknown"` exits 4 whatever else the answer says; only `ok: true` without a
+ * failure exits 0. An `ok` that is not a boolean, `ok: true` with a failure, a failure without a
+ * name or named `ok`, or one that does not say whether it ran, is a bug (70).
+ */
+export function storyExit(output: { ok: unknown; failure?: unknown; ran?: unknown; reason?: unknown; kind?: unknown; precondition?: unknown }): number {
+  if (output.ran === "unknown") return EXIT.unknown;
+  if (typeof output.ok !== "boolean") return EXIT.internal;
+  if (output.ok) return output.failure === undefined ? EXIT.ok : EXIT.internal;
+  if (typeof output.failure !== "string" || output.failure === "ok") return EXIT.internal;
+  const ran = output.ran ?? "absent";
+  const precondition = output.precondition as { kind?: unknown } | undefined;
+  const kind = precondition?.kind ?? output.reason ?? output.kind;
+  const match = (wanted: unknown) => {
+    const rows = OUTCOME_TABLE.filter((row) => row.failure === output.failure && row.ran === wanted);
+    return rows.find((candidate) => candidate.kind === kind) ?? rows.find((candidate) => candidate.kind === undefined);
+  };
+  const row = match(ran) ?? (ran === "no" ? match("absent") : undefined);
+  if (row) return row.exit;
+  if (ran === "yes") return EXIT.script;
+  if (ran !== "no") return EXIT.internal;
+  if (output.failure === "script") return EXIT.script;
+  if (output.failure === "precondition") return kind === "schema" ? EXIT.script : EXIT.notSent;
+  return EXIT.notRun;
+}
+
+/** `history resolve <runId>` (B-921 fills it): its context has the injected story seam, else one whose every method refuses B-930. */
+async function historyResolve(ctx: Context, instance: string, runId: string): Promise<number> {
+  const [{ resolve }, { NO_STORY_SEAM }] = await Promise.all([import("./history-resolve.js"), import("./story/cli/index.js")]);
+  const result = await resolve({ instance, cwd: ctx.deps.cwd?.() ?? process.cwd(), storyId: null, deps: ctx.deps.story ?? NO_STORY_SEAM }, runId);
+  print(ctx, { ...result, command: "history resolve", ok: true, instance } as unknown as Output);
+  return EXIT.ok;
+}
+
+/**
+ * A not-built refusal thrown anywhere (a stub's NotBuiltError, a flag file's refusal) gets the `next` and `await` of the
+ * story CLI's envelope, so every command that is not built yet answers one document (not-built.v1); undefined for any
+ * other error.
+ */
+async function notBuiltDocument(envelope: Envelope): Promise<Output | undefined> {
+  const { subject, ...shown } = envelope as Envelope & { reason?: unknown; notBuilt?: unknown; subject?: unknown };
+  if (shown.reason !== "not-built" || typeof shown.notBuilt !== "string") return undefined;
+  try {
+    const { notBuiltEnvelope } = await import("./story/cli/index.js");
+    // A flag file names what is not built (`run --approve`); the field itself is not printed.
+    const { next, await: waiting } = notBuiltEnvelope(typeof subject === "string" ? subject : envelope.command, shown.notBuilt);
+    return { ...shown, next, await: waiting } as unknown as Output;
+  } catch {
+    return undefined;
+  }
+}
+
 function truthyEnv(value: string | undefined): boolean {
   return Boolean(value) && !/^(0|false|no)$/i.test(value ?? "");
 }
@@ -465,6 +621,17 @@ function authBackoff(ctx: Context): { home: string; now: () => number; retryAuth
 
 function selectInstance(ctx: Context): InstanceProfile {
   return loadInstance(resolveInstanceName(ctx.values.instance, ctx.deps.env), ctx.deps.env);
+}
+
+/**
+ * The run guard's call (B-919's seam; B-948 fills it from src/story/guard.ts, loaded on use): the
+ * frame a run reads in. Without the story seam it is undefined: no frame registry exists before
+ * B-908 and B-948, so no frame can be open, and every run is unchanged. With the seam the guard
+ * is not built yet, so the run is refused, fail-closed, before its script is read or anything is sent.
+ */
+async function runFrame(ctx: Context): Promise<Frame | undefined> {
+  if (!ctx.deps.story) return undefined;
+  return notBuiltFlag("B-948", "the frame guard of run");
 }
 
 interface KnowledgeBuild extends FailureDetail {
@@ -563,7 +730,7 @@ function runDomain(
 ): DomainRef | undefined {
   const id = result.live?.sessionDomain;
   if (meta?.domainSeparated !== true || !id || result.ran === "no") return undefined;
-  const build = kb ? findBuild(name, kb.check.checked, ctx.home) : currentBuild(name, ctx.home);
+  const build = domainBuild(ctx, name, kb);
   return domainRef(domainNames(build ? readTsv(name, "domains", ctx.home, build) : []), id);
 }
 
@@ -575,10 +742,10 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
   const name = profile.name;
   const hint = `pass the buildId that "ai-4-snow kb status -i ${name}" prints`;
   if (!BUILD_ID.test(id)) throw new UsageError(`--kb takes a knowledge build id such as 20260102T030405Z-3f9a1c, not "${id}"`, hint);
-  const build = findBuild(name, id, ctx.home);
+  const build = kbBuild(ctx, name, id);
   const masking = build ? undefined : deletedForMasking(name, id, ctx.home);
   if (masking !== undefined) {
-    const current = currentBuild(name, ctx.home);
+    const current = kbCurrentBuild(ctx, name);
     throw new KnowledgeError(
       `knowledge build ${id} of instance "${name}" was deleted because an older version of the masking masked it (masking ${masking}, now ${MASK_VERSION}). Nothing was sent: ` +
         (current ? `look the schema up in the current build and pass --kb ${current.id}` : `rebuild the knowledge: ai-4-snow discover -i ${name}`),
@@ -601,12 +768,12 @@ function checkKb(ctx: Context, profile: InstanceProfile, id: string): { check: K
       `ask the user whether to rebuild the knowledge: ai-4-snow discover -i ${name}`,
     );
   }
-  const meta = readMeta(name, ctx.home, build);
+  const meta = kbBuildMeta(ctx, name, build);
   const stale = meta ? staleness(ctx, name, build, meta) : false;
   if (stale && stale.reason === "identity") {
     throw new KnowledgeError(`knowledge build ${id} no longer matches instance "${name}": ${stale.detail}. Nothing was sent`, staleAdvice("identity", name));
   }
-  return { check: { checked: id, current: currentBuild(name, ctx.home)?.id === id }, meta };
+  return { check: { checked: id, current: kbCurrentBuild(ctx, name)?.id === id }, meta };
 }
 
 /**
@@ -673,7 +840,7 @@ function markLive(
   output: RunOutput,
 ): void {
   const name = profile.name;
-  const known = readCurrent(name, ctx.home);
+  const known = liveKnowledge(ctx, name);
   const current = known?.build;
   const meta = known?.meta;
   if (!current || !meta) return;
@@ -681,7 +848,7 @@ function markLive(
   const root = knowledgeDir(name, ctx.home);
   const observed = liveRecord(host, ctx.deps.now(), result.build, result.live);
   const live = observed ?? readLive(root);
-  const checked = kb ? findBuild(name, kb.check.checked, ctx.home) : undefined;
+  const checked = liveCheckedBuild(ctx, name, kb);
   const stale = kb && checked && kb.meta ? staleness(ctx, name, checked, kb.meta, live) : staleness(ctx, name, current, meta, live);
   output.kb = kb ? { ...kb.check, stale } : { build_id: current.id, stale };
   if (stale && stale.reason === "identity") {
@@ -724,7 +891,7 @@ function withKnowledge<T>(name: string, home: string, build: Snapshot, view: (kb
 
 /** Knowledge is built only by an explicit `discover` (R-05); run and probe just report it missing. */
 function knowledgeReport(ctx: Context, profile: InstanceProfile): KnowledgeReport | undefined {
-  if (readMeta(profile.name, ctx.home)) return undefined;
+  if (currentMeta(ctx, profile.name)) return undefined;
   return {
     status: "missing",
     hint: `Knowledge for ${profile.name} is missing. Ask the user whether to build it (about 2 minutes of read-only load): ai-4-snow discover -i ${profile.name}`,
@@ -858,35 +1025,6 @@ function notStartedNext(result: { precondition?: Precondition }): string {
   return `Nothing ran: the check ${precondition.kind} refused the run before the script's first line. Do not retry it unchanged.`;
 }
 
-const DEFAULT_MAX_STDOUT = 16_384;
-const MIN_MAX_STDOUT = 1_024;
-
-/** The stdout budget: --max-stdout, else AI4SNOW_MAX_STDOUT, else 16 KB. Checked before any request. */
-function maxStdout(ctx: Context): number {
-  const fromFlag = ctx.values["max-stdout"];
-  const raw = fromFlag ?? ctx.deps.env.AI4SNOW_MAX_STDOUT;
-  if (raw === undefined || raw === "") return DEFAULT_MAX_STDOUT;
-  const bytes = Number(raw);
-  if (Number.isInteger(bytes) && bytes >= MIN_MAX_STDOUT) return bytes;
-  const message = `${fromFlag !== undefined ? "--max-stdout" : "AI4SNOW_MAX_STDOUT"} must be a whole number of bytes, at least ${MIN_MAX_STDOUT}`;
-  throw fromFlag !== undefined ? new UsageError(message) : new ConfigError(message);
-}
-
-/** Writes `text` (mode 0600) to a new file in `dir` named after the instance and the time. */
-function writeSpill(dir: string, instance: string, at: number, text: string): string {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const stamp = new Date(at).toISOString().replace(/[:.]/g, "-");
-  for (let n = 0; ; n++) {
-    const file = path.join(dir, `${instance}-${stamp}${n ? `-${n}` : ""}.json`);
-    try {
-      writeFileSync(file, text, { mode: 0o600, flag: "wx" });
-      return file;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "EEXIST" || n > 100) throw error;
-    }
-  }
-}
-
 /**
  * Prints a run document, or spills it: above the stdout budget, or with --out, the full
  * document goes to a file and stdout gets a summary (shape, first items, path). The
@@ -897,33 +1035,7 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
   const bytes = Buffer.byteLength(render(output, { verbose }));
   if (!ctx.values.out && bytes <= limit) return print(ctx, output);
   const full = render(output, { verbose: true });
-  const warnings: string[] = [];
-  let file: string | undefined;
-  const at = ctx.deps.now();
-  if (ctx.values.out) {
-    try {
-      const target = path.resolve(ctx.deps.cwd?.() ?? process.cwd(), ctx.values.out);
-      mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-      writeFileSync(target, full, { mode: 0o600 });
-      file = target;
-    } catch (error) {
-      warnings.push(`--out not written: ${(error as { code?: string }).code ?? String(error)}`);
-    }
-  }
-  if (!file) {
-    const primary = path.join(ctx.home, "out");
-    try {
-      file = writeSpill(primary, output.instance, at, full);
-    } catch (error) {
-      const fallback = path.join(ctx.deps.cwd?.() ?? process.cwd(), ".ai4snow", "out");
-      warnings.push(`${primary} not writable (${(error as { code?: string }).code ?? "error"}); spilled to ${fallback}`);
-      try {
-        file = writeSpill(fallback, output.instance, at, full);
-      } catch (again) {
-        warnings.push(`spill not written: ${(again as { code?: string }).code ?? String(again)}`);
-      }
-    }
-  }
+  const { file, warnings } = writeRunFile(ctx, output.instance, full);
   if (!file) {
     output.warnings = [...(output.warnings ?? []), ...warnings];
     return print(ctx, output);
@@ -1000,70 +1112,6 @@ function legacyEntries(ctx: { deps: CliDeps }): Moved[] {
     if (from !== to && existsSync(from)) entries.push({ item, from, to });
   }
   return entries;
-}
-
-/**
- * The history module's options (B-252): the old layout's history folder for the one-time sweep,
- * the clock, and sweep warnings on stderr (and in `warnings`).
- */
-function historyOptions(ctx: Context, warnings?: string[]): HistoryOptions {
-  return {
-    legacy: path.join(pathsFor(ctx.deps.env, ctx.deps.platform).legacyDir, "history"),
-    now: ctx.deps.now(),
-    warn: (message) => {
-      warnings?.push(message);
-      write(ctx.io.stderr, `ai-4-snow: warning: ${message}\n`);
-    },
-  };
-}
-
-/** Writes one history line; a failure is a warning (stderr plus `warnings`), never the outcome. */
-function historyWrite(ctx: Context, profile: InstanceProfile, line: () => Parameters<typeof appendHistory>[1], warnings?: string[]): string | undefined {
-  try {
-    return appendHistory(profile.name, line(), ctx.home, historyOptions(ctx, warnings));
-  } catch (error) {
-    const code = (error as { code?: unknown }).code;
-    const warning = `history not written: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`;
-    warnings?.push(warning);
-    write(ctx.io.stderr, `ai-4-snow: warning: ${warning}\n`);
-    return undefined;
-  }
-}
-
-/** A `started` line a protected instance needs that could not be written (B-227): the command stops before the POST. */
-interface WriteAheadFailure {
-  message: string;
-  io: IoDetail;
-}
-
-/**
- * Writes the write-ahead `started` line before anything is sent. On a protected instance the
- * line must exist first (OD-11): a failure returns `failure` (errno and the history file below
- * the data folder) and the caller stops before the POST with exit 2. Elsewhere a failure stays
- * a warning, as for every other history line.
- */
-function writeAhead(
-  ctx: Context,
-  profile: InstanceProfile,
-  line: () => Parameters<typeof appendHistory>[1],
-  warnings?: string[],
-): { file?: string; failure?: WriteAheadFailure } {
-  if (!profile.protected) return { file: historyWrite(ctx, profile, line, warnings) };
-  try {
-    return { file: appendHistory(profile.name, line(), ctx.home, historyOptions(ctx, warnings)) };
-  } catch (error) {
-    const code = (error as { code?: unknown }).code;
-    const io: IoDetail = { ...(typeof code === "string" ? { code } : {}), path: path.relative(ctx.home, historyFile(profile.name, ctx.home)) };
-    const why = typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
-    return {
-      failure: {
-        io,
-        message:
-          `Not sent: the history line could not be written before the run (${why}: ${io.path} in the data folder), ` +
-          `and nothing runs on the protected instance "${profile.name}" without it. Tell the user; the data folder must be writable.`,
-      },
-    };
-  }
 }
 
 /** Runs the protected guard; a refusal is recorded as a blocked history line, then rethrown. */
@@ -1582,7 +1630,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   const host = new URL(profile.baseUrl).host;
   const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
   // Write-ahead; on a protected instance (where --no-history is refused) it must succeed (B-227).
-  const ahead = ctx.values["no-history"] ? {} : writeAhead(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT));
+  const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT), false);
   if (ahead.failure) {
     const refused: ProbeOutput = {
       v: 1,
@@ -1600,13 +1648,17 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
     print(ctx, refused);
     return outcome(ctx, refused);
   }
-  const { exec, ...result } = await probe(profile, {
-    script: ES_PROBE_SCRIPT,
-    trailer: attributionTrailer(attributionOf(ctx, profile, "probe", id), "capabilities"),
-    fetchImpl: ctx.deps.fetchImpl,
-    ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
-    ...authBackoff(ctx),
-  });
+  const { exec, ...result } = await sendProbe(
+    profile,
+    {
+      script: ES_PROBE_SCRIPT,
+      trailer: attributionTrailer(attributionOf(ctx, profile, "probe", id), "capabilities"),
+      fetchImpl: ctx.deps.fetchImpl,
+      ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
+      ...authBackoff(ctx),
+    },
+    { command: "probe", id, writeMode: false, stderr: ctx.io.stderr },
+  );
   const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...shown, host };
   if (exec && exec.failure && exec.failure !== "script") {
     // The POST itself failed (CSRF, signed out, no answer): the probe proved nothing.
@@ -1659,6 +1711,37 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
 export const KB_SUBCOMMANDS: readonly string[] = ["status", "path", "table", "page", "pages", "search", "grep", "find", "field", ...DIAGRAM_COMMANDS];
 /** The listed subcommands that look nothing up: `status` and `path` take no argument, `pages` takes `build`. */
 const KB_NO_LOOKUP: readonly string[] = ["status", "path", "pages"];
+/** `kb`'s usage: its own subcommands, then each view's line from its page module (B-919), so a view's flag needs no edit here. */
+const KB_USAGE = `${[
+  "kb status",
+  "kb path",
+  'kb find "<words>"',
+  "kb table <table> [--part <part>|--all]",
+  "kb page <page_id>",
+  "kb pages build [--all]",
+  "kb field <table>.<field>",
+  "kb search <term>",
+  "kb grep <regex>",
+  ...DIAGRAM_COMMANDS.map((command) => DIAGRAM_USAGE[command]),
+].join(" | ")}  [-i name]`;
+
+/** The guide: SKILL.md and, next to it, its topic files. */
+const GUIDE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skills", "ai-4-snow");
+/** Topics whose name is not their file's name without `.md`. */
+const GUIDE_TOPIC_NAMES = new Map([["glide-reference.md", "glide"]]);
+
+/**
+ * `guide <topic>`'s topics, by name, sorted: every Markdown file next to SKILL.md (B-919), so a
+ * new topic file (B-410's) needs no edit here. A topic is looked up among these names only and
+ * never joined to a path as typed.
+ */
+function guideTopics(): Map<string, string> {
+  const files = readdirSync(GUIDE_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md") && entry.name !== "SKILL.md")
+    .map((entry) => entry.name);
+  const topics = files.map((file): [string, string] => [GUIDE_TOPIC_NAMES.get(file) ?? file.slice(0, -".md".length), file]);
+  return new Map(topics.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
 
 /**
  * Flags that do not exist but that agents guess, keyed "<command> <flag>": the usage error names
@@ -1680,8 +1763,9 @@ const COMMANDS: readonly Command[] = [
     usage: "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>]",
     summary: "Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked",
     maxArgs: 1,
-    options: ["instance", "raw", "write", "allow", "allow-heavy", "force", "reason", "allow-protected", "all", "scope", "es"],
+    options: ["instance", "raw", "write", "allow", "allow-heavy", "force", "reason", "allow-protected", "all", "scope", "es", "approve"],
     handler: async (ctx) => {
+      refuseApprove(ctx.values, "check");
       const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
       const script = input.text;
       const targetFlags = checkTargetFlags(ctx);
@@ -1692,7 +1776,7 @@ const COMMANDS: readonly Command[] = [
       // `check -i <name>` (or the default instance): that instance's current knowledge, if any.
       // R-09 (OD-37): check may be auto-approved, so it writes nothing outside `.ai4snow/`: an old
       // layout is read where it is, not moved into a build, and no row index is written.
-      const build = name ? readCurrent(name, ctx.home, { migrate: false })?.build : undefined;
+      const build = checkBuild(ctx, name);
       const target = judgeTarget(ctx, name, host, build, READ_ONLY);
       const verdict = judgeWith(name && host ? analyzerKnowledge(ctx, name, host, build, READ_ONLY) : undefined, (knowledge) =>
         judgeScript(script, {
@@ -1708,6 +1792,8 @@ const COMMANDS: readonly Command[] = [
         }),
       );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
+      const approval: ApproveInput = { command: "check", values: ctx.values, script, verdict };
+      approveGate(approval);
       const sendable = verdict.decision === "pass" || verdict.decision === "warn";
       print(ctx, {
         v: 1,
@@ -1720,6 +1806,7 @@ const COMMANDS: readonly Command[] = [
         ...(isProtected ? { protected: true as const, ...(verdict.writeRefused ? {} : { consent: consentOf(targetFlags.ticketWaiver) }) } : {}),
         ...(verdict.next ? { next: verdict.next } : {}),
         analysis: analysisOutput(verdict, target, input),
+        ...approveFields(approval),
       });
       return sendable ? EXIT.ok : EXIT.notSent;
     },
@@ -1743,6 +1830,56 @@ const COMMANDS: readonly Command[] = [
         moved.push(entry);
       }
       print(ctx, { v: 1, command: "migrate", ok: true, configDir, dataDir, moved, skipped });
+      return EXIT.ok;
+    },
+  },
+  {
+    name: "story",
+    usage: "story <verb> [<id>] [options]",
+    summary: "Supervised stories (story-v1): not available yet; each verb refuses with exit 3 and sends nothing until its item builds it",
+    maxArgs: 0,
+    options: [],
+    raw: true,
+    moreHelp: async () => (await import("./story/cli/index.js")).STORY_HELP,
+    handler: storyCommand,
+  },
+  {
+    name: "approval-key",
+    usage: "approval-key init|show",
+    summary: "The person's approval key (not available yet): init creates it, show prints its fingerprint; only in the person's own terminal",
+    maxArgs: 0,
+    options: [],
+    raw: true,
+    handler: async (ctx) => {
+      const [action] = ctx.args;
+      if (action !== "init" && action !== "show") {
+        throw new UsageError("usage: approval-key init|show, run by the person in their own terminal", "ai-4-snow approval-key --help");
+      }
+      const { runApproval } = await import("./approval/cli.js");
+      const { readSecret, approvalKeyDir, now, env, platform } = ctx.deps;
+      return await runApproval(ctx.args, {
+        stdout: ctx.io.stdout,
+        stderr: ctx.io.stderr,
+        stdinIsTTY: ctx.io.stdinIsTTY,
+        print: (document) => print(ctx, document as unknown as Output),
+        env,
+        platform,
+        ...(readSecret ? { readSecret } : {}),
+        ...(approvalKeyDir !== undefined ? { approvalKeyDir } : {}),
+        now,
+      });
+    },
+  },
+  {
+    name: "scratch",
+    usage: "scratch [<id>]",
+    summary: "Create the .ai4snow/ scratch folder for scripts and change sets (not available yet); no request",
+    maxArgs: 1,
+    options: [],
+    handler: async (ctx) => {
+      const { scratch } = await import("./scratch.js");
+      const record = await scratch(ctx.deps.cwd?.() ?? process.cwd(), ctx.args[0] ?? "");
+      print(ctx, { ...record, command: "scratch", ok: true } as unknown as Output);
       return EXIT.ok;
     },
   },
@@ -1792,7 +1929,11 @@ const COMMANDS: readonly Command[] = [
                     hint: "tell the user; the data folder must be writable",
                   };
                 }
-                const result = await probe(profile, { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) });
+                const result = await sendProbe(
+                  profile,
+                  { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) },
+                  { command: "doctor", id, writeMode: false, stderr: ctx.io.stderr },
+                );
                 if (journal) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
                 return result;
               },
@@ -1829,16 +1970,20 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "guide",
-    usage: "guide [glide]",
-    summary: "Print the guide for AI agents (Copilot, Claude, …); glide: the Glide reference",
+    usage: "guide [topic]",
+    summary: "Print the guide for AI agents (Copilot, Claude, …); a topic prints one of its topic files (glide: the Glide reference)",
     maxArgs: 1,
     options: [],
     handler: (ctx) => {
       const topic = ctx.args[0];
-      if (topic !== undefined && topic !== "glide") throw new UsageError(`unknown guide topic "${topic}"`, "ai-4-snow guide [glide]");
-      const file = topic === "glide" ? "glide-reference.md" : "SKILL.md";
-      const guide = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skills", "ai-4-snow", file);
-      write(ctx.io.stdout, `<!-- ai-4-snow v${packageVersion()} -->\n${readFileSync(guide, "utf8")}`);
+      let file = "SKILL.md";
+      if (topic !== undefined) {
+        const topics = guideTopics();
+        const listed = topics.get(topic);
+        if (listed === undefined) throw new UsageError(`unknown guide topic "${topic}"`, `ai-4-snow guide [${[...topics.keys()].join("|")}]`);
+        file = listed;
+      }
+      write(ctx.io.stdout, `<!-- ai-4-snow v${packageVersion()} -->\n${readFileSync(path.join(GUIDE_DIR, file), "utf8")}`);
       return EXIT.ok;
     },
   },
@@ -1891,20 +2036,7 @@ const COMMANDS: readonly Command[] = [
     maxArgs: 1,
     options: ["host", "user", "protected", "unprotected", "custom-domain"],
     handler: (ctx) => {
-      const name = ctx.args[0]?.toLowerCase();
-      const { host, user } = ctx.values;
-      if (!name || !host || !user) throw new UsageError("usage: add <name> --host <host> --user <user> [--unprotected] [--custom-domain]");
-      if (ctx.values.protected && ctx.values.unprotected) throw new UsageError("--protected and --unprotected exclude each other");
-      // Protected unless the user explicitly opts out (R-08).
-      const file = addInstance(name, host, user, !ctx.values.unprotected, ctx.deps.env, { customDomain: Boolean(ctx.values["custom-domain"]) });
-      print(ctx, {
-        v: 1,
-        command: "add",
-        ok: true,
-        instance: name,
-        file,
-        next: `The user sets the password in their own terminal; never ask for it in chat. Then: ai-4-snow probe -i ${name}`,
-      });
+      print(ctx, addCommand(ctx));
       return EXIT.ok;
     },
   },
@@ -1959,7 +2091,11 @@ const COMMANDS: readonly Command[] = [
         print(ctx, refused);
         return outcome(ctx, refused);
       }
-      const result = await probe(profile, { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) });
+      const result = await sendProbe(
+        profile,
+        { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) },
+        { command: "probe", id, writeMode: false, stderr: ctx.io.stderr },
+      );
       if (journal) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
       const probed: ProbeOutput = {
@@ -2023,15 +2159,16 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "kb",
-    usage:
-      'kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]',
+    usage: KB_USAGE,
     summary: "Read the local knowledge base",
     maxArgs: 2,
-    options: ["instance", "in", "max", "limit", "kind", "all", "part", "diagrams"],
+    options: ["instance", "in", "max", "limit", "kind", "all", "part"],
+    // The views' own flags come from their page module (B-919), so a view's flag needs no edit here.
+    ownOptions: DIAGRAM_FLAGS,
+    ownOptionsAfter: true,
     handler: (ctx) => {
       const [sub = "", arg] = ctx.args;
-      const usage =
-        'usage: kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]';
+      const usage = `usage: ${KB_USAGE}`;
       // Only a listed subcommand runs (B-316), before anything is read.
       if (!KB_SUBCOMMANDS.includes(sub)) throw new UsageError(usage);
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
@@ -2165,7 +2302,7 @@ const COMMANDS: readonly Command[] = [
       const tag = (): string => tagLine(ctx, name, host, source, build, meta, stale);
       const diagram = DIAGRAM_COMMANDS.find((c) => c === sub);
       if (diagram) {
-        const view = diagramView(pageSource, diagram, arg, { part: ctx.values.part, diagrams: ctx.values.diagrams });
+        const view = diagramView(pageSource, diagram, arg, { part: ctx.values.part, ...diagramFlags(ctx.values) });
         write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(view))}`);
         return EXIT.ok;
       }
@@ -2273,13 +2410,14 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "history",
-    usage: "history list | history show <id> | history purge [--before <date>]  [-i name]",
-    summary: "The local journal of runs and discovers on an instance (JSON)",
+    usage: "history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]",
+    summary: "The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)",
     maxArgs: 2,
     options: ["instance", "limit", "before"],
     handler: (ctx) => {
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
+      if (sub === "resolve" && arg) return historyResolve(ctx, name, arg);
       if (sub === "list" && !arg) {
         const limit = ctx.values.limit === undefined ? 20 : Number(ctx.values.limit);
         if (!Number.isInteger(limit) || limit < 1) throw new UsageError("--limit must be a positive whole number");
@@ -2309,7 +2447,7 @@ const COMMANDS: readonly Command[] = [
         print(ctx, { v: 1, command: "history purge", ok: true, instance: name, removed, kept });
         return EXIT.ok;
       }
-      throw new UsageError("usage: history list | history show <id> | history purge [--before <date>]  [-i name]");
+      throw new UsageError("usage: history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]");
     },
   },
   {
@@ -2341,14 +2479,17 @@ const COMMANDS: readonly Command[] = [
       "max-stdout",
       "max-result",
       "es",
+      "approve",
     ],
     handler: async (ctx) => {
+      refuseApprove(ctx.values, "run");
       const { values } = ctx;
       if (values.scope && values.scope !== "global") {
         throw new UsageError("scoped runs are not supported yet (gs.print is not allowed in scoped apps); run in global");
       }
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      ctx.frame = await runFrame(ctx);
       refuseOnProtected(ctx, profile.protected);
       refuseInsecureTransport(ctx, profile);
       requireTicket(ctx, profile);
@@ -2367,10 +2508,7 @@ const COMMANDS: readonly Command[] = [
         ...(policyFlags.allowHeavy ? { allowHeavy: true } : {}),
         ...(values.timeout ? { timeout: values.timeout } : {}),
       };
-      const timeoutSec = values.timeout ? Number(values.timeout) : DEFAULT_TIMEOUT_MS / 1000;
-      if (!(timeoutSec >= MIN_TIMEOUT_SEC && timeoutSec <= MAX_TIMEOUT_SEC)) {
-        throw new UsageError(`--timeout must be between ${MIN_TIMEOUT_SEC} and ${MAX_TIMEOUT_SEC} seconds`);
-      }
+      const timeoutSec = timeoutSeconds(values);
       const kb = values.kb === undefined ? undefined : checkKb(ctx, profile, values.kb);
       const stdoutLimit = maxStdout(ctx);
       const resultLimit = maxResult(ctx);
@@ -2388,7 +2526,7 @@ const COMMANDS: readonly Command[] = [
         timeoutMs: timeoutSec * 1000,
         ...(fileParams ? { params: fileParams.params } : {}),
       };
-      const knowledgeBuild = kb ? findBuild(profile.name, kb.check.checked, ctx.home) : readCurrent(profile.name, ctx.home)?.build;
+      const knowledgeBuild = runBuild(ctx, profile.name, kb);
       const target = judgeTarget(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild);
       const verdict = judgeWith(analyzerKnowledge(ctx, profile.name, new URL(profile.baseUrl).host, knowledgeBuild), (schemaKnowledge) =>
         judgeScript(script, {
@@ -2403,6 +2541,10 @@ const COMMANDS: readonly Command[] = [
         }),
       );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
+      // B-255: write mode is --write, or a W/X write the analyzer found; a failed or unknown run in it is never re-run as it is.
+      const writeMode = policyFlags.write || verdict.mode === "write";
+      const approval: ApproveInput = { command: "run", values, script, verdict, profile };
+      approveGate(approval);
       // A protected instance gets the read-only wrapper, without A4S's write helpers (B-227); the dry run shows it too.
       const hooks: WrapHooks = {
         maxResult: resultLimit,
@@ -2410,16 +2552,16 @@ const COMMANDS: readonly Command[] = [
         ...(profile.protected ? { readOnly: true } : {}),
       };
       if (values["dry-run"]) {
-        print(
-          ctx,
-          dryRunOutput(profile, input, verdict, target, {
+        print(ctx, {
+          ...dryRunOutput(profile, input, verdict, target, {
             ...options,
             hooks,
             trailer: attributionTrailer(attributionOf(ctx, profile, "run", "<run id>")),
             ...(waiver ? { waiver } : {}),
             warnings: fileWarnings,
           }),
-        );
+          ...approveFields(approval),
+        });
         return EXIT.ok;
       }
       // OD-11 (B-227): a protected instance is read-only. No flag unlocks a write, so the user is
@@ -2457,7 +2599,7 @@ const COMMANDS: readonly Command[] = [
       // instance the run stops when it cannot be written (OD-11, B-227).
       const runId = newRunId();
       const historyWarnings: string[] = [];
-      const ahead = values["no-history"] ? {} : writeAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), historyWarnings);
+      const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), writeMode, historyWarnings);
       const shownTarget = waiver ? { target: runTarget(profile, target, verdict, rollback, waiver) } : {};
       if (ahead.failure) {
         const refused: RunOutput = {
@@ -2480,14 +2622,19 @@ const COMMANDS: readonly Command[] = [
       }
       const historyFile = ahead.file;
       const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId));
-      const result = await runScript(profile, script, {
-        ...options,
-        hooks,
-        trailer,
-        fetchImpl: ctx.deps.fetchImpl,
-        ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
-        ...authBackoff(ctx),
-      });
+      const result = await sendRun(
+        profile,
+        script,
+        {
+          ...options,
+          hooks,
+          trailer,
+          fetchImpl: ctx.deps.fetchImpl,
+          ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
+          ...authBackoff(ctx),
+        },
+        { command: "run", id: runId, writeMode, stderr: ctx.io.stderr },
+      );
       if (result.precondition) result.precondition = explainSchema(result.precondition, verdict);
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.
@@ -2502,12 +2649,11 @@ const COMMANDS: readonly Command[] = [
         platformMessages: result.platformMessages,
       });
       const showSecrets = secretsAllowed(policyFlags.allow, profile.protected);
-      const runMeta = kb ? kb.meta : readMeta(profile.name, ctx.home);
+      const runMeta = runBuildMeta(ctx, profile.name, kb);
       const domain = runDomain(ctx, profile.name, kb, runMeta, result);
       const { capped, ...answer } = result;
       // B-255: a failed run in write mode (--write, or the analyzer found a W/X write) may have
-      // committed writes before it failed; it must never be re-run as it is.
-      const writeMode = policyFlags.write || verdict.mode === "write";
+      // committed writes before it failed; it must never be re-run as it is (writeMode, above).
       // B-279: only after the script started; a failure proven before its first line wrote nothing.
       const writeFailed = result.failure === "script" && writeMode && result.ran === "yes";
       // B-232: nor may a run in write mode whose outcome is unknown (exit 4).
@@ -2599,9 +2745,11 @@ const COMMANDS: readonly Command[] = [
 
 function commandHelp(command: Command): string {
   const own = Object.values(command.ownOptions ?? {}).map(({ help }) => help);
-  const lines = [...own, ...[...command.options, ...COMMON_OPTIONS].flatMap((name) => (OPTION_HELP[name] ? [OPTION_HELP[name]] : []))].map(
-    (help) => `  ${help[0].padEnd(24)}${help[1]}`,
-  );
+  const listed = (names: readonly OptionName[]): [string, string][] => names.flatMap((name) => (OPTION_HELP[name] ? [OPTION_HELP[name]] : []));
+  const helps = command.ownOptionsAfter
+    ? [...listed(command.options), ...own, ...listed(COMMON_OPTIONS)]
+    : [...own, ...listed([...command.options, ...COMMON_OPTIONS])];
+  const lines = helps.map((help) => `  ${help[0].padEnd(24)}${help[1]}`);
   return `Usage: ai-4-snow ${command.usage}\n\n${command.summary}\n\nOptions:\n${lines.join("\n")}\n`;
 }
 
@@ -2641,6 +2789,49 @@ function parseCommand(command: Command, argv: string[]): { values: Values; args:
 
 const GLOBAL_FLAGS = new Set(["-h", "--help", "-v", "--version", "--pretty", "--verbose", "--ascii", "--quiet"]);
 
+/** The print flags a row that parses its own arguments leaves to the CLI (B-919). */
+const PRINT_FLAGS = new Map<string, "pretty" | "verbose" | "ascii" | "quiet">([
+  ["--pretty", "pretty"],
+  ["--verbose", "verbose"],
+  ["--ascii", "ascii"],
+  ["--quiet", "quiet"],
+]);
+
+/**
+ * The arguments of a row that parses its own (B-919): the global flags before the command, `-h`/`--help` anywhere and
+ * the print flags after the first argument become values; the rest stays as given. A print flag first (`story --pretty
+ * approve`) stays an argument, so it still meets the verb's own check.
+ */
+function rawArguments(before: readonly string[], rest: readonly string[]): { values: Values; args: string[] } {
+  const values: Values = {};
+  for (const flag of before) {
+    const printFlag = PRINT_FLAGS.get(flag);
+    if (printFlag) values[printFlag] = true;
+    else if (flag === "-h" || flag === "--help") values.help = true;
+  }
+  const end = rest.indexOf("--");
+  const args: string[] = [];
+  rest.forEach((arg, index) => {
+    const option = end === -1 || index < end;
+    const printFlag = option && index > 0 ? PRINT_FLAGS.get(arg) : undefined;
+    if (option && (arg === "-h" || arg === "--help")) values.help = true;
+    else if (printFlag) values[printFlag] = true;
+    else args.push(arg);
+  });
+  return { values, args };
+}
+
+/**
+ * The person's commands (OD-52 I4-Q7): `approval-key`, and `story` whose first argument is `frame` or `approve`. They
+ * accept only their canonical prefix form, so no order of the arguments slips past a recipe's prefix deny (B-919).
+ */
+function personCommand(argv: readonly string[], at: number): string | undefined {
+  const name = argv[at];
+  const verb = argv[at + 1];
+  if (name === "approval-key") return name;
+  return name === "story" && (verb === "frame" || verb === "approve") ? `story ${verb}` : undefined;
+}
+
 /** The selected profile's address for the proxy pre-check; undefined when it cannot be read (the command then reports why). */
 function selectedInstanceUrl(explicit: string | undefined, env: Env): URL | undefined {
   try {
@@ -2650,32 +2841,43 @@ function selectedInstanceUrl(explicit: string | undefined, env: Env): URL | unde
   }
 }
 
-async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
+async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
   // Only global flags may come before the command name; command options follow it.
   const at = argv.findIndex((arg) => !arg.startsWith("-") || arg === "-");
   const before = at === -1 ? argv : argv.slice(0, at);
   const unknown = before.find((arg) => !GLOBAL_FLAGS.has(arg));
   if (unknown) throw new UsageError(`unknown option "${unknown}" before the command`, "ai-4-snow --help");
+  const person = personCommand(argv, at);
+  if (person && before.length) {
+    called.command = person;
+    throw new UsageError(
+      `"${person}" is the person's command and takes nothing before it: the person runs exactly "ai-4-snow ${person} …" in their own terminal`,
+      `ai-4-snow ${person.split(" ")[0]} --help`,
+    );
+  }
   if (before.includes("--version") || before.includes("-v")) {
     write(io.stdout, `${packageVersion()}\n`);
     return EXIT.ok;
   }
   const name = at === -1 ? undefined : argv[at];
   if (!name || name === "help") {
+    // `help <command>` is `<command> --help`, the same path and bytes (B-919; B-422 gives it its texts); later words are ignored.
+    const asked = name && argv.slice(at + 1).find((arg) => !arg.startsWith("-"));
+    if (asked) return dispatch([...before, asked, "--help"], io, deps, called, stderr);
     write(io.stdout, `${helpText(deps.env)}\n`);
     return EXIT.ok;
   }
   called.command = name;
   const command = COMMANDS.find((c) => c.name === name);
   if (!command) throw new UsageError(`unknown command "${name}"`, "ai-4-snow --help");
-  const { values, args } = parseCommand(command, [...before, ...argv.slice(at + 1)]);
+  const { values, args } = command.raw ? rawArguments(before, argv.slice(at + 1)) : parseCommand(command, [...before, ...argv.slice(at + 1)]);
   if (values.help) {
-    write(io.stdout, commandHelp(command));
+    write(io.stdout, `${commandHelp(command)}${command.moreHelp ? await command.moreHelp() : ""}`);
     return EXIT.ok;
   }
   const SUBCOMMANDS: Record<string, readonly string[]> = {
     kb: KB_SUBCOMMANDS,
-    history: ["list", "show", "purge"],
+    history: ["list", "show", "purge", "resolve"],
     agent: ["install", "uninstall", "recipe"],
   };
   if (SUBCOMMANDS[name]?.includes(args[0] ?? ""))
@@ -2697,11 +2899,13 @@ async function dispatch(argv: string[], io: CliIo, deps: CliDeps, called: { comm
     }
   }
   const progress = values.quiet ? () => undefined : stderr.progress;
-  return command.handler({ args, values, io, deps, home: pathsFor(deps.env, deps.platform).dataDir, progress });
+  return command.handler({ args, values, io, deps, home: pathsFor(deps.env, deps.platform).dataDir, progress }, called);
 }
 
 /** Runs one CLI invocation and resolves to its exit code; never rejects. */
-export async function main(argv: string[], io: CliIo, deps: CliDeps): Promise<number> {
+export async function main(argv: string[], io: CliIo, given: CliDeps): Promise<number> {
+  // The clock is resolved once (bin.ts wires none), so every handler and helper sees a function.
+  const deps: ResolvedDeps = { ...given, now: given.now ?? Date.now };
   const called = { command: "cli" };
   // Stderr is for agents too: one prefixed plain line per message, progress on a TTY only.
   const stderr = agentStderr(io.stderr, io.stderrIsTTY);
@@ -2719,10 +2923,12 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps): Promise<nu
     return await dispatch(argv, agentIo, deps, called, stderr);
   } catch (error) {
     const { exit, envelope } = toEnvelope(called.command, error);
+    const notBuilt = await notBuiltDocument(envelope);
     try {
       // Escaped like render()'s (B-214): a blocked script's syntax error or snippet can hold a hidden character (B-021).
       const json = escapeHiddenInJson(JSON.stringify(envelope));
-      write(io.stdout, `${argv.includes("--ascii") ? toAscii(json) : json}\n`);
+      const ascii = argv.includes("--ascii");
+      write(io.stdout, notBuilt ? render(notBuilt, { ascii }) : `${ascii ? toAscii(json) : json}\n`);
       write(stderr, `ai-4-snow: ${envelope.message}${envelope.hint ? ` (${envelope.hint})` : ""}\n`);
     } catch {
       /* the streams are gone; the exit code still tells */

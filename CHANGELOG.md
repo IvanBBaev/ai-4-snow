@@ -202,6 +202,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   domain separation, the production property), the clone decision and a registry of every local
   store that raising the class and `forget` will sweep are in place, but no command follows them
   yet (B-229).
+- The story commands of the v1 surface (`story frame|approve|new|status|report|stop|preview|apply|verify`),
+  `approval-key`, `scratch` and `history resolve <runId>` exist and refuse before anything is sent or
+  written until the item that builds each lands: exit 3 and one document,
+  `schemas/not-built.v1.json`, that names the item and carries `next` and `await`. A removed story
+  verb (`audit`, `rollback`, `show`, `resume`, `plan`, `extend`, `narrow`, `widen`, `wait`) exits 64
+  naming what to use instead. `story report --md` ends with a `## Next` section that holds the JSON
+  form's `next` and `await` (B-919).
+- `ai-4-snow help <command>` prints `<command> --help`; `guide <topic>` prints a topic file of the
+  guide (`glide`, `story`, `app`; an unknown topic exits 64) (B-919).
 
 ### Changed
 
@@ -366,6 +375,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   before. `discover --incremental` reads everything when only one of the instance and the
   current build reports a name or id, instead of merging into that build. Before, a resume after
   a clone published the rows of both instances under the second one (FIX-021).
+- The person's commands `story frame`, `story approve` and `approval-key` accept nothing before
+  them (`ai-4-snow --pretty story approve S1` exits 64), and the Claude Code, Codex and Gemini CLI
+  recipes deny the three; Copilot CLI's snippet denies them too, but its two-word patterns are
+  unverified; VS Code and Cursor cannot deny one. None of these recipes approves them, and each
+  that cannot be relied on says so. `run` and `check` refuse
+  `--approve` as not built yet (B-931) before the script or any `--file` is read and before any
+  request (B-919).
 - Through an `HTTPS_PROXY` tunnel, the certificate of an instance addressed by IP is checked
   against that IP address; it was checked against the proxy's host name, so a proxy with a valid
   certificate for its own name received the sign-in. An `https://` proxy setting, which received

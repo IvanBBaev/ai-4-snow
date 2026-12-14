@@ -62,6 +62,8 @@ export async function runCli(
     cwd,
     execArgv,
     invariants = true,
+    story,
+    seams = {},
   } = {},
 ) {
   // B-279: the POSTs of sys.scripts.do and their answers, for the outcome invariants.
@@ -90,7 +92,8 @@ export async function runCli(
     stderrIsTTY,
   };
   // execArgv: node's own flags as bin.ts passes them; none unless a test gives some (never the runner's).
-  const deps = { fetchImpl: recording, now, env, platform, ...(cwd ? { cwd } : {}), ...(execArgv ? { execArgv } : {}) };
+  // story and seams: the CliDeps seams only tests inject (B-919), e.g. { story: { transport, signer, person, clock } }.
+  const deps = { fetchImpl: recording, now, env, platform, ...(cwd ? { cwd } : {}), ...(execArgv ? { execArgv } : {}), ...(story ? { story } : {}), ...seams };
   const exit = await main(argv, io, deps);
   let json;
   try {

@@ -74,11 +74,12 @@ if (tooOld) {
       },
       {
         fetchImpl: process.env.AI4SNOW_TRANSPORT === "fetch" ? (...args) => fetch(...args) : createTransport({ env: process.env }),
-        now: Date.now,
         env: process.env,
         platform: process.platform,
         signal: interrupt.signal,
         execArgv: process.execArgv,
+        // The terminal reader (B-913's; its stub refuses not-built until B-913 fills it), loaded on first use, never at start-up.
+        readSecret: (prompt) => import("./approval/passphrase.js").then(({ readPassphrase }) => readPassphrase(prompt)),
       },
     ).then((code) => {
       process.exitCode = code;

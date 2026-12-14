@@ -164,4 +164,8 @@ test("a duplicate row, a row also unmapped, a non-string name and a fields misma
   const extra = data();
   extra.rows[3].fields = ["name"];
   assert.throws(() => validateNameMap(extra), /fields differ/);
+  const repeated = data();
+  const two = repeated.rows.find((r) => r.fields.length === 2);
+  two.fields = [two.fields[0], two.fields[0]];
+  assert.throws(() => validateNameMap(repeated), /fields differ/);
 });

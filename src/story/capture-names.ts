@@ -108,7 +108,7 @@ export function validateNameMap(map: unknown): NameMap {
     template(`row ${t}`, row.name);
     if (!Array.isArray(row.fields) || row.fields.some((f) => typeof f !== "string")) throw new Error(`capture names: row ${t} has invalid fields`);
     const want = new Set(placeholders(row.name).filter((k) => !TOKENS.has(k)));
-    if (want.size !== row.fields.length || row.fields.some((f) => !want.has(f)))
+    if (want.size !== row.fields.length || new Set(row.fields).size !== row.fields.length || row.fields.some((f) => !want.has(f)))
       throw new Error(`capture names: row ${t} fields differ from its name's placeholders`);
     for (const c of row.companions ?? []) {
       check(`companion ${String(c?.table)} of ${t}`, c);

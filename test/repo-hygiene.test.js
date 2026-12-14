@@ -110,15 +110,23 @@ test("the legs of each tier: ci.yml takes its matrices and floor from the plan a
   assert.match(ciJobs.get("test"), /^ {6}- run: npm run \$\{\{ matrix\.script \}\}$/m);
   assert.match(ciJobs.get("pack-smoke"), /^ {6}- run: npm run pack:smoke -- --shells '\$\{\{ matrix\.shells \}\}'$/m);
 
-  // nightly.yml: the full tier's legs, every one running `npm run check`.
-  const matrix = (key) =>
+  // nightly.yml: the full tier's legs, every one running `npm run check`. The macOS legs are a job
+  // of their own, at most two at a time, with check's environment and steps (FIX-052).
+  const matrix = (job, key) =>
     new RegExp(`^ {8}${key}: \\[(.+)\\]$`, "m")
-      .exec(nightlyJobs.get("check"))?.[1]
+      .exec(nightlyJobs.get(job))?.[1]
       .split(", ")
       .map((value) => value.replace(/^'|'$/g, ""));
-  assert.deepEqual(matrix("os").sort(), [...OSES].sort());
-  assert.deepEqual(matrix("node"), NODES);
+  assert.deepEqual([...matrix("check", "os"), ...matrix("check-macos", "os")].sort(), [...OSES].sort());
+  assert.deepEqual(matrix("check-macos", "os"), ["macos-latest"]);
+  assert.deepEqual(matrix("check", "node"), NODES);
+  assert.deepEqual(matrix("check-macos", "node"), NODES);
+  assert.match(nightlyJobs.get("check"), /^ {4}env: &check-env\n/m);
+  assert.match(nightlyJobs.get("check"), /^ {4}steps: &check-steps\n/m);
   assert.match(nightlyJobs.get("check"), /^ {6}- run: npm run check\n/m);
+  assert.match(nightlyJobs.get("check-macos"), /^ {6}max-parallel: 2$/m);
+  assert.match(nightlyJobs.get("check-macos"), /^ {4}env: \*check-env\n {4}steps: \*check-steps\n?$/m);
+  assert.equal(jobField(nightlyJobs.get("check-macos"), "name"), jobField(nightlyJobs.get("check"), "name"));
   const pack = [...nightlyJobs.get("pack-smoke").matchAll(/^ {10}- \{ os: ([\w-]+), shells: '([\w,]+)' \}$/gm)].map(([, os, shells]) => ({ os, shells }));
   assert.deepEqual(
     pack.sort((a, b) => a.os.localeCompare(b.os)),
@@ -145,7 +153,7 @@ test("workflows are read-only: contents: read for the workflow, checks: read onl
   assert.deepEqual(jobPermissions(ciJobs), { audit: ["contents: read", "checks: read"], plan: ["contents: read", "checks: read"] });
   assert.deepEqual(jobPermissions(nightlyJobs), { fresh: ["contents: read", "actions: read"] });
   assert.equal(jobField(nightlyJobs.get("fresh"), "if"), "${{ github.event_name == 'schedule' }}");
-  for (const id of ["check", "pack-smoke"])
+  for (const id of ["check", "check-macos", "pack-smoke"])
     assert.equal(jobField(nightlyJobs.get(id), "if"), "${{ !cancelled() && needs.fresh.outputs.tested != 'true' }}", id);
   // The token reaches the scripts through the environment only.
   for (const text of [ci, nightly]) {

@@ -5,7 +5,7 @@ name: Nightly
 # pack-smoke shell, and the identifier gate's full history scan (B-504, moved here from the pushes
 # to main). Before a release, dispatch it on main once the release commit is main's tip
 # (docs/RELEASING.md). A scheduled run skips the matrix when a nightly run already passed it on
-# main's tip less than 7 days ago: no change, no spend.
+# main's tip less than 7 days ago: no change, no spend. The macOS legs run two at a time (FIX-052).
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -46,6 +46,7 @@ jobs:
         run: node scripts/ci-audit.mjs nightly --sha "$SHA"
 
   # The jobs below check `fresh` in their own `if:`, since it is skipped on a dispatch.
+  # Linux and Windows here; macOS in check-macos below, with the same steps (FIX-052).
   check:
     needs: fresh
     if: ${{ !cancelled() && needs.fresh.outputs.tested != 'true' }}
@@ -53,16 +54,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         # 22.13.0 is the declared floor (package.json engines, src/node-guard.ts MIN_NODE; OD-25).
         node: ['22.13.0', '22.x', '24.x', '26.x']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    env:
+    env: &check-env
       # Whether the identifier gate's deny-list secret is set, without its value: `if:` cannot
       # read the secrets context (B-504).
       DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
-    steps:
+    steps: &check-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -101,6 +102,27 @@ jobs:
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" fetch --no-tags origin '+refs/notes/*:refs/notes/*' '+refs/pull/*/head:refs/remotes/pull/*'
           node scripts/identifier-gate.mjs --history
       - run: npm audit signatures
+
+  # The macOS legs of the same matrix, at most two at a time (FIX-052). GitHub's hosted macOS arm64
+  # runners run short at times, and a job that no runner acquires fails before its first step
+  # ("not acquired ... after multiple attempts"); five macOS jobs at once, with the pack smoke's,
+  # made that likely. Such a failure is not re-run here (it would need a workflow_run trigger and a
+  # write permission on actions, which OD-39 rules out):
+  # the next scheduled run finds no passed run on the SHA and runs the matrix again.
+  check-macos:
+    needs: fresh
+    if: ${{ !cancelled() && needs.fresh.outputs.tested != 'true' }}
+    name: check (${{ matrix.os }}, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [macos-latest]
+        node: ['22.13.0', '22.x', '24.x', '26.x']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env: *check-env
+    steps: *check-steps
 
   # The pack smoke of ci.yml in every shell: bash, zsh (macOS), PowerShell 7, Windows PowerShell 5.1
   # (.ps1 and .cmd shims) and cmd.exe.

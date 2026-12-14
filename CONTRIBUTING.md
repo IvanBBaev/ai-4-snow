@@ -114,7 +114,9 @@ red until a branch with a green `gate` lands.
 (with the perf tests) and `npm audit signatures` on Linux, macOS and Windows with Node 22.13.0,
 22.x, 24.x and 26.x, every pack-smoke shell, and the identifier gate's full history scan. A
 scheduled run skips when a nightly run already passed on the same SHA less than 7 days ago: its
-skip check alone may read the workflow runs (`actions: read`). **Before a release**, dispatch it
+skip check alone may read the workflow runs (`actions: read`). The macOS legs run two at a time,
+as GitHub's hosted macOS runners run short at times. If GitHub never assigned a runner to a job,
+the next scheduled run tests the same SHA again. **Before a release**, dispatch it
 on `main` (Actions → Nightly → Run workflow) once the release commit is `main`'s tip, and wait for
 it to pass ([docs/RELEASING.md](docs/RELEASING.md)).
 

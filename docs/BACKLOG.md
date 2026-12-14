@@ -18689,6 +18689,29 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   fixture the replay tier runs; the probe's recorded ES level equals the page's own.
 - **Tests to add:** the two live scenarios and their replay fixtures.
 
+
+### FIX-052 — Nightly: the macOS legs two at a time
+- **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the nightly run of 2026-12-14 (dispatched on `7aa6f97` for B-514): `check
+  (macos-latest, Node 22.13.0)` and `pack smoke (macos-latest)` ended `cancelled` after 15 minutes
+  in the queue, with no runner and no step. GitHub's annotations: "The job was not acquired by
+  Runner of type hosted even after multiple attempts" and "Due to capacity constraints, jobs
+  targeting macOS arm64 runners may experience longer queue times". Every leg that ran passed. The
+  run needed five macOS jobs at once, and the `wp/*` branches' CI was using macOS at the same time.
+- **Files:** `.github/workflows/nightly.yml`, `test/repo-hygiene.test.js`, CONTRIBUTING (Nightly).
+- **What to do:** move the macOS legs of `check` into their own job, `check-macos`, with
+  `max-parallel: 2`, the same Node versions, and the same environment and steps (YAML anchors). The
+  job names stay the same, and so does the matrix the nightly run covers (OD-38 C15). There is no
+  automatic re-run: it would need `workflow_run` and `actions: write`, which OD-39 and the
+  repository's hygiene tests forbid. A run that GitHub never staffs fails, and the next scheduled
+  run tests the same SHA again, as no passed run exists for it.
+- **Acceptance criteria:**
+  1. No more than two `check` macOS jobs of one nightly run are queued or running at once.
+  2. The union of `check` and `check-macos` is the full matrix, and `check-macos` runs the
+     same steps as `check`.
+- **Tests to add:** the repository's hygiene test reads the full matrix from both jobs, asserts
+  `max-parallel: 2`, and asserts the shared steps.
 ---
 
 ## Coverage: finding → backlog item / owner decision

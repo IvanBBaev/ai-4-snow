@@ -40,7 +40,7 @@ import {
 import { CliError } from "./errors.js";
 import { insecureTlsProblem, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
-import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity } from "./knowledge/store.js";
+import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import type { IoDetail } from "./output.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
@@ -502,6 +502,7 @@ function knowledgeCheck(name: string, host: string | undefined, env: Env, home: 
     const build = current?.build;
     const meta = current?.meta;
     if (!build || !meta) return ok("knowledge", "no knowledge yet (discover builds it, with the user's consent)", at);
+    const waiting = replacedNote(name, home, now());
     let stored = meta.host;
     try {
       stored = new URL(normalizeBaseUrl(meta.host, { customDomain: true })).host;
@@ -511,17 +512,30 @@ function knowledgeCheck(name: string, host: string | undefined, env: Env, home: 
     if (host && stored !== host)
       return warn(
         "knowledge",
-        `the knowledge describes ${meta.host}, the profile points at ${host}`,
+        `the knowledge describes ${meta.host}, the profile points at ${host}${waiting}`,
         `ask the user whether to rebuild it: ai-4-snow discover -i ${name}`,
         at,
       );
     const stale = assessStaleness({ meta, identity: readIdentity(name, home, build), live: readLive(root), now: now() });
     const id = meta.buildId || build.id;
-    if (stale) return warn("knowledge", `build ${id} is stale (${stale.reason}): ${stale.detail}`, staleAdvice(stale.reason, name), at);
-    return ok("knowledge", `build ${id}, discovered ${meta.discoveredAt}`, at);
+    if (stale) return warn("knowledge", `build ${id} is stale (${stale.reason}): ${stale.detail}${waiting}`, staleAdvice(stale.reason, name), at);
+    return ok("knowledge", `build ${id}, discovered ${meta.discoveredAt}${waiting}`, at);
   } catch (error) {
     return warn("knowledge", `the knowledge could not be read: ${message(error)}`, `ai-4-snow kb status -i ${name}`, at);
   }
+}
+
+/**
+ * FIX-032 (OD-62): the replaced builds of an older masking version that wait for the first
+ * command that asks to delete them, counted for the knowledge check; doctor deletes nothing (R-09).
+ */
+function replacedNote(name: string, home: string, now: number): string {
+  const { ids, due, dueAt } = replacedBuilds(name, home, now);
+  if (!ids.length) return "";
+  const builds = `${ids.length} replaced build${ids.length === 1 ? "" : "s"} of an older masking version`;
+  if (due) return `; ${builds} ${ids.length === 1 ? "is" : "are"} due for deletion by the next command that asks (run, probe, discover)`;
+  const after = dueAt === undefined ? "" : ` after ${new Date(dueAt).toISOString()}`;
+  return `; ${builds} ${ids.length === 1 ? "waits" : "wait"} for deletion by the first command that asks (run, probe, discover)${after}`;
 }
 
 async function probeCheck(inputs: DoctorInputs, name: string, profileOk: boolean, tlsOk: boolean): Promise<DoctorCheck> {

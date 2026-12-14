@@ -14,6 +14,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 - The licence is GPL-3.0-or-later, like the owner's other ServiceNow tools; it replaces MIT
   (OD-69). `LICENSE` holds the GPL v3 text, and the README carries the copyright notice.
+- A knowledge build of an older masking version that a discover replaced, B-250's pre-fix build
+  included, is deleted by the first command that asks once the current build has been current
+  for an hour: `run`, `probe`, `discover`, or a person's `add`, `use`, `migrate` or
+  `history purge`, for every instance, each under its knowledge lock (an instance whose lock is
+  held waits for a later command; a stale lock is taken over with a warning), renewed before each
+  build deleted and each entry recorded: a purge that lost the lock stops there and leaves the
+  rest to a later command. `kb`, `check` and `doctor` never delete it. Each deletion, also by a discover's rotation, is recorded in the
+  instance's `deleted-builds.json` as an entry `{id, reason: "older-masked", masking, at}` (one
+  in the earlier `{id: masking}` form still reads), and `run --kb` with such a build names the
+  masking. `doctor`'s knowledge check counts the replaced builds still waiting and says when they
+  fall due (OD-62, FIX-032).
 
 ### Added
 
@@ -458,9 +469,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   redacted in run output, as are URL credentials and webhook paths. The masking version enters
   every dataset's spec hash, page `source_hash` and the page manifest, so the next discover reads
   everything again and pages render again; before it reads anything, it deletes any staging area
-  of an older masking (a `--resume` of its rows starts over) and, once the current build has been
-  current for an hour, every other build of an older masking; the build a discover replaces stays
-  for readers in flight and goes at the next discover (OD-36); `kb` masks every value again when
+  of an older masking (a `--resume` of its rows starts over); every other build of an older
+  masking, the one a discover replaces included, stays for readers in flight only until the
+  current build has been current for an hour, when the first command that asks deletes it (OD-36,
+  OD-62, FIX-032); `kb` masks every value again when
   it shows one, also the compared value the released masking left after the marker it put on `==`
   (`a =[REDACTED:secret] "…"`), and warns once while the build predates the masking. `kb grep`
   matches the masked whole line and cuts a hit over 2,000 characters with a pointer (`--max 1`

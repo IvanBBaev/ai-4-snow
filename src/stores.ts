@@ -26,7 +26,20 @@ function deepFreeze<T>(value: T): T {
 }
 
 export type StoreId =
-  "journal" | "spill" | "pages" | "raw" | "index-db" | "builds" | "live" | "capabilities" | "attempts" | "auth-backoff" | "history-key" | "profile" | "locks";
+  | "journal"
+  | "spill"
+  | "pages"
+  | "raw"
+  | "index-db"
+  | "builds"
+  | "deleted-builds"
+  | "live"
+  | "capabilities"
+  | "attempts"
+  | "auth-backoff"
+  | "history-key"
+  | "profile"
+  | "locks";
 
 /** The folder a store's files are in: the data folder, the config folder, or a working folder (`.ai4snow/`). */
 export type Location = "data" | "config" | "working";
@@ -68,6 +81,13 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
     title: "knowledge builds (the current one and the one before it), discover's staging and the staleness notice",
     locations: ["data"],
     raise: SWEEP,
+    forget: SWEEP,
+  },
+  "deleted-builds": {
+    id: "deleted-builds",
+    title: "the builds deleted for their masking version (knowledge/<instance>/deleted-builds.json: build id, reason, masking version, time)",
+    locations: ["data"],
+    raise: { sweep: false, keeps: "a value-free receipt: build ids, masking versions and times, no instance data" },
     forget: SWEEP,
   },
   live: { id: "live", title: "the last identity a run reported (live.json)", locations: ["data"], raise: SWEEP, forget: SWEEP },
@@ -161,6 +181,7 @@ function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined
   if (named(entry, "live.json")) return own("live", name);
   if (named(entry, "capabilities.json")) return own("capabilities", name);
   if (entry === "lock" || (entry.startsWith("lock.") && LOCK_SIBLING.test(entry.slice("lock".length)))) return own("locks", name);
+  if (named(entry, "deleted-builds.json")) return own("deleted-builds", name);
   if (named(entry, "current.txt") || named(entry, "STALE.md") || FLAT_FILE.test(entry.replace(TEMP, ""))) return own("builds", name);
   return undefined;
 }

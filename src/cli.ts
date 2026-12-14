@@ -101,6 +101,7 @@ import {
   deletedForMasking,
   knowledgeDir,
   metaHint,
+  purgeReplacedBuilds,
   readCurrent,
   readIdentity,
   readTsv,
@@ -2885,6 +2886,15 @@ function selectedInstanceUrl(explicit: string | undefined, env: Env): URL | unde
   }
 }
 
+/**
+ * The asking commands (OD-62, E2-Q1): `run`, `probe` and `discover`, and a person's commands
+ * (`add`, `use`, `migrate`, `history purge`). At its start each deletes, and records, every
+ * instance's replaced builds of an older masking version that are due (FIX-032). Never `kb`,
+ * `check`, `doctor` or another auto-approved command (R-09). The asking `story` verbs and the
+ * person's story and approval commands join when they are built (B-919, B-913).
+ */
+const ASKING_COMMANDS: ReadonlySet<string> = new Set(["run", "probe", "discover", "add", "use", "migrate", "history purge"]);
+
 async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: { command: string }, stderr: AgentStderr): Promise<number> {
   // Only global flags may come before the command name; command options follow it.
   const at = argv.findIndex((arg) => !arg.startsWith("-") || arg === "-");
@@ -2943,7 +2953,18 @@ async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: {
     }
   }
   const progress = values.quiet ? () => undefined : stderr.progress;
-  return command.handler({ args, values, io, deps, home: pathsFor(deps.env, deps.platform).dataDir, progress }, called);
+  const home = pathsFor(deps.env, deps.platform).dataDir;
+  if (ASKING_COMMANDS.has(called.command)) {
+    try {
+      const purged = purgeReplacedBuilds(home, deps.now());
+      for (const [instance, ids] of Object.entries(purged.deleted)) progress(`deleted ${ids.length} build(s) of "${instance}" masked by an older version`);
+      for (const { instance, holder } of purged.tookOver)
+        write(io.stderr, `ai-4-snow: warning: took over a stale lock of "${instance}" started ${holder.startedAt} (process ${holder.pid} on ${holder.host})\n`);
+    } catch {
+      /* best effort, never the command's outcome (a clock that fails): a later asking command deletes them */
+    }
+  }
+  return command.handler({ args, values, io, deps, home, progress }, called);
 }
 
 /** Runs one CLI invocation and resolves to its exit code; never rejects. */

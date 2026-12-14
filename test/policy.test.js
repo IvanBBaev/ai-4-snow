@@ -13,6 +13,7 @@ import {
   readFileSync,
   renameSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -26,7 +27,7 @@ import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
 import { INDEX_DB_FILE, sqliteStatus } from "../build/knowledge/index-db.js";
 import { MANIFEST_FILE, PAGES_DIR } from "../build/knowledge/pages/core.js";
 import { CHECKPOINT_FILE, STAGING_DIR } from "../build/knowledge/staging.js";
-import { BUILDS_DIR, CURRENT_FILE, currentBuild, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
+import { BUILDS_DIR, CURRENT_FILE, currentBuild, DELETED_FILE, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
 import { CELLS, cloneDecision, DATA_CLASSES, dataPolicy, ENVIRONMENT_ROLES, GATES, isPdiHost, proposeClass, RECORD_STATES } from "../build/policy.js";
 import { claimFile, markFile, takeOverFile } from "../build/lock.js";
 import { authFailFile } from "../build/session.js";
@@ -338,8 +339,9 @@ const WRITES = "var gr = new GlideRecord('incident');\ngr.query();\nwhile (gr.ne
 
 /**
  * A fixture flow that writes every store the CLI has today, for `dev` (two discovers, a cached
- * page, a spilled run, a blocked script, the capability probe, a run that makes the knowledge
- * stale) and `other` (a run, a blocked script, an interrupted discover, a failed sign-in).
+ * page, a spilled run that deletes the build before, masked by an older version, and records it,
+ * a third discover, a blocked script, the capability probe, a run that makes the knowledge stale)
+ * and `other` (a run, a blocked script, an interrupted discover, a failed sign-in).
  */
 async function fixtureFlow() {
   const env = testEnv();
@@ -360,9 +362,21 @@ async function fixtureFlow() {
   await cli(["use", "dev"]);
   await cli(["discover", "-i", "dev"]);
   await cli(["discover", "-i", "dev"]);
+  // FIX-032: the build before, masked as before B-250 recorded a version, an hour after the publish.
+  const knowledge = knowledgeDir("dev", dataDir(env));
+  const replaced = readdirSync(path.join(knowledge, BUILDS_DIR)).find((id) => id !== currentBuild("dev", dataDir(env)).id);
+  const meta = path.join(knowledge, BUILDS_DIR, replaced, "meta.json");
+  const { masking: _masking, ...unstamped } = JSON.parse(readFileSync(meta, "utf8"));
+  writeFileSync(meta, JSON.stringify(unstamped));
+  const published = new Date(Date.now() - 61 * 60_000);
+  utimesSync(path.join(knowledge, CURRENT_FILE), published, published);
   await cli(["kb", "page", "tables/incident", "-i", "dev"]);
   const spilled = await cli(["run", scripts.big, "-i", "dev"]);
   assert.equal(spilled.json.truncated, true);
+  assert.equal(existsSync(path.join(knowledge, BUILDS_DIR, replaced)), false, "the run deleted the replaced build");
+  assert.ok(existsSync(path.join(knowledge, DELETED_FILE)), "and recorded it");
+  // A build before again, for the sweeps below.
+  await cli(["discover", "-i", "dev"]);
   await cli(["run", scripts.writes, "-i", "dev"], fake.fetchImpl, 3);
   await cli(["probe", "-i", "dev", "--capabilities"]);
   // Another build tag than the knowledge's: the run writes STALE.md.
@@ -422,6 +436,7 @@ test("the registry's names are the owning modules' names", async () => {
     [`${knowledge}/${STAGING_DIR}/${CHECKPOINT_FILE}`, "builds"],
     [`${knowledge}/${LIVE_FILE}`, "live"],
     [`${knowledge}/${CAPABILITIES_FILE}`, "capabilities"],
+    [`${knowledge}/${DELETED_FILE}`, "deleted-builds"],
     [`${rel(build.dir)}/meta.json`, "builds"],
     [`${rel(build.dir)}/${RAW_DIR}/tables.tsv`, "raw"],
     [`${rel(build.dir)}/${INDEX_DB_FILE}`, "index-db"],
@@ -477,7 +492,8 @@ test("forget sweeps every store of one instance, touches no other instance, and 
   assert.deepEqual(receipt.swept, dry.swept);
   assert.deepEqual([receipt.complete, receipt.skipped], [true, []]);
   const removed = Object.fromEntries(receipt.swept.map(({ store, files, entries }) => [store, entries ?? files]));
-  for (const store of ["journal", "spill", "pages", "raw", "builds", "live", "capabilities", "attempts"]) assert.ok(removed[store] > 0, store);
+  for (const store of ["journal", "spill", "pages", "raw", "builds", "deleted-builds", "live", "capabilities", "attempts"])
+    assert.ok(removed[store] > 0, store);
   assert.deepEqual(
     receipt.kept.map(({ store }) => store),
     ["profile", "locks"],
@@ -515,9 +531,9 @@ test("raising the class sweeps knowledge, spill files and markers, and keeps the
   );
   assert.deepEqual(
     receipt.kept.map(({ store }) => store),
-    ["journal", "attempts", "auth-backoff", "history-key", "profile", "locks"],
+    ["journal", "deleted-builds", "attempts", "auth-backoff", "history-key", "profile", "locks"],
   );
-  const kept = new Set(["journal", "attempts", "auth-backoff", "locks"]);
+  const kept = new Set(["journal", "deleted-builds", "attempts", "auth-backoff", "locks"]);
   assert.deepEqual(
     filesOf(copy.dataDir, "dev"),
     before.filter((line) => kept.has(line.split(" ")[0])),
@@ -713,6 +729,7 @@ test("temporary suffixes of flat files and the history key are owned; unowned na
   assert.deepEqual(ownerOf("data", "knowledge/dev/meta.json.tmp-12"), { store: "builds", instance: "dev" });
   assert.deepEqual(ownerOf("data", "knowledge/dev/tables.tsv.tmp-12"), { store: "builds", instance: "dev" });
   assert.deepEqual(ownerOf("data", "knowledge/dev/INDEX.md.tmp-12"), { store: "builds", instance: "dev" });
+  assert.deepEqual(ownerOf("data", `knowledge/dev/${DELETED_FILE}.tmp-12`), { store: "deleted-builds", instance: "dev" });
   assert.deepEqual(ownerOf("config", "history.key.tmp-12"), { store: "history-key" });
   const { cwd: _cwd, ...copy } = await copyOfFlow();
   writeFileSync(path.join(copy.dataDir, "history", "stray.txt"), "x");

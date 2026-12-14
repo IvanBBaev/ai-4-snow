@@ -12,7 +12,7 @@ import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowled
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
 import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
-import { acquireLock } from "../build/lock.js";
+import { acquireLock, LOCK_GRACE_MS } from "../build/lock.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
 import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
 import { CHECKPOINT_FILE, Staging, STAGING_DIR } from "../build/knowledge/staging.js";
@@ -24,6 +24,7 @@ import {
   escapeTsv,
   knowledgeDir,
   lockFile,
+  purgeReplacedBuilds,
   readMeta,
   readTsv,
   unescapeTsv,
@@ -1363,6 +1364,99 @@ test("a newer ai-4-snow's builds and staged rows are left alone: kb warns, and r
   const plain = await discover(PROFILE, { session: live.session, datasets: small(25) });
   assert.equal(plain.ok, true, plain.message);
   assert.deepEqual(builds(), [current, plain.meta.buildId].sort());
+});
+
+test("a publish's prune records each build of an older masking it deletes, and run --kb of it names the masking (FIX-032)", async () => {
+  const root = knowledgeDir("dev");
+  const file = path.join(root, "deleted-builds.json");
+  const older = writeKnowledge("dev", "dev1", extracted, 10).buildId;
+  unstamp(path.join(root, BUILDS_DIR, older, "meta.json"));
+  // B-250 recorded a deletion as {id: masking}; such an entry still names the masking.
+  const earlier = "20200101T000000Z-00aa11";
+  writeFileSync(file, JSON.stringify({ [earlier]: 2 }));
+  const replaced = writeKnowledge("dev", "dev1", next, 10).buildId;
+  // A build of this masking that the rotation deletes is not one an older masking masked: no entry.
+  cpSync(path.join(root, BUILDS_DIR, replaced), path.join(root, BUILDS_DIR, "20200102T000000Z-00bb22"), { recursive: true });
+  const before = Date.now();
+  const current = writeKnowledge("dev", "dev1", extracted, 10).buildId;
+  assert.deepEqual(builds(), [replaced, current].sort());
+  const entries = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual(
+    entries.map(({ at: _at, ...entry }) => entry),
+    [
+      { id: earlier, reason: "older-masked", masking: 2 },
+      { id: older, reason: "older-masked", masking: 1 },
+    ],
+  );
+  const at = Date.parse(entries[1].at);
+  assert.ok(at >= before && at <= Date.now(), `deleted at ${entries[1].at}`);
+
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const script = path.join(tempDir("ai4snow-kb-"), "q.js");
+  writeFileSync(script, "return 1;");
+  for (const [id, masking] of [
+    [older, 1],
+    [earlier, 2],
+  ]) {
+    const pinned = await runCli(["run", script, "-i", "dev", "--kb", id], { env });
+    assert.deepEqual([pinned.exit, pinned.json.failure], [64, "knowledge"], id);
+    assert.equal(
+      pinned.json.message,
+      `knowledge build ${id} of instance "dev" was deleted because an older version of the masking masked it (masking ${masking}, now ${MASK_VERSION}). Nothing was sent: look the schema up in the current build and pass --kb ${current}`,
+    );
+  }
+});
+
+test("a purge whose instance lock is taken over between two deletions stops before the next one and records only what it deleted (FIX-032, B-022)", () => {
+  const root = knowledgeDir("dev");
+  const file = path.join(root, "deleted-builds.json");
+  const before = writeKnowledge("dev", "dev1", extracted, 10).buildId;
+  const current = writeKnowledge("dev", "dev1", next, 10).buildId;
+  // Two builds of an older masking beside the current one, due: the one before, and one a prune could not delete.
+  const leftover = "20200101T000000Z-00aa11";
+  cpSync(path.join(root, BUILDS_DIR, before), path.join(root, BUILDS_DIR, leftover), { recursive: true });
+  for (const id of [before, leftover]) unstamp(path.join(root, BUILDS_DIR, id, "meta.json"));
+  const past = new Date(Date.now() - 61 * 60_000);
+  utimesSync(path.join(root, CURRENT_FILE), past, past);
+  // Once the purge has recorded its first deletion, another process whose clock is past the purge's TTL takes the lock over.
+  const { renameSync: realRename } = fs;
+  let taker;
+  let taking = false;
+  fs.renameSync = function (from, to, ...rest) {
+    const done = realRename.call(this, from, to, ...rest);
+    if (to === file && !taking) {
+      taking = true;
+      taker = acquireLock(lockFile("dev"), { now: () => Date.now() + 2 * LOCK_GRACE_MS, pid: process.ppid });
+    }
+    return done;
+  };
+  syncBuiltinESMExports();
+  let purged;
+  try {
+    purged = purgeReplacedBuilds();
+  } finally {
+    fs.renameSync = realRename;
+    syncBuiltinESMExports();
+  }
+  assert.ok(taker, "the lock was taken over");
+  assert.deepEqual([purged.lost, purged.deleted.dev?.length], [["dev"], 1], JSON.stringify(purged));
+  const [gone] = purged.deleted.dev;
+  const kept = [before, leftover].find((id) => id !== gone);
+  assert.deepEqual(
+    builds().filter((name) => !name.includes("staging")),
+    [kept, current].sort(),
+    "the purge stopped before its next deletion",
+  );
+  const recorded = () => JSON.parse(readFileSync(file, "utf8")).map(({ id }) => id);
+  assert.deepEqual(recorded(), [gone], "and recorded only what it deleted");
+  assert.equal(taker.held(), true, "the stopped purge left the new holder's lock alone");
+  taker.release();
+  // A later asking command deletes the rest.
+  const later = purgeReplacedBuilds();
+  assert.deepEqual([later.deleted.dev, later.lost], [[kept], []]);
+  assert.deepEqual(builds(), [current]);
+  assert.deepEqual(recorded(), [gone, kept]);
 });
 
 test(

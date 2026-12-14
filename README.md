@@ -982,23 +982,34 @@ Each `discover` writes a new build and publishes it only when it is complete, by
 interrupted discover, every command keeps reading the previous build. The current build and the
 one before it are kept; older ones are removed. What an older version of the masking left is
 deleted at the next `discover` before it reads anything, also when it then fails: the staged
-rows of an interrupted discover (`--resume` starts over and says why) and, once the current
-build has been current for an hour, every other build; the build a discover replaces stays for
-readers in flight and goes at the next discover, and `run --kb` with a deleted build says why
-and names the current one (B-250, OD-36). A newer ai-4-snow's builds and staged rows are left
-alone: `kb` warns, and `--resume` of its rows exits 2 before anything is sent. A discover holds
-the instance's `lock` file: a second `discover` of the same instance exits 2 with
-`failure: "busy"` and the `startedAt` of the running one, and sends nothing. The lock expires
-31 minutes after the discover last renewed it (its 30-minute session deadline plus 60 s), and
-the discover renews it before each page it stores and before it publishes. A lock left behind by
-a discover that died is taken over with a warning: at once when its process is gone from this
-machine, otherwise once it has expired (a lock of a version before B-022: 2 hours after its
-start). Each new holder first claims the next epoch in a file beside the lock (`lock.e<n>`; the
-claims and the done marks `lock.r<n>` of the last 8 epochs stay), so two discovers never take
-the same lock over. A discover that held the lock past its expiry (a paused or stalled
-process) and lost it stops before its next write and publishes nothing: exit 2, `busy`. A
-knowledge folder of an older version (files directly in `<instance>/`) moves into a build the
-first time it is read.
+rows of an interrupted discover (`--resume` starts over and says why). A build of an older
+masking other than the current one, the one a discover replaced included, stays for readers in
+flight only until the current build has been current for an hour; then the first command that
+asks (`run`, `probe`, `discover`, or a person's `add`, `use`, `migrate` or `history purge`)
+deletes it, for every instance, under the instance's `lock`: one whose lock a running discover
+holds waits for a later command. `kb`, `check` and `doctor` never delete it; `doctor` counts what
+waits. Every such deletion, also by a discover's rotation, is recorded in `deleted-builds.json`
+(the build id, the reason `older-masked`, the masking version and the time), and `run --kb` with
+a deleted build says why and names the current one (B-250, OD-36, OD-62). A newer ai-4-snow's
+builds and staged rows are left alone: `kb` warns, and `--resume` of its rows exits 2 before
+anything is sent. A discover holds the instance's `lock` file: a second `discover` of the same
+instance exits 2 with `failure: "busy"` and the `startedAt` of the running one, and sends
+nothing. The lock expires 31 minutes after the discover last renewed it (its 30-minute session
+deadline plus 60 s), and the discover renews it before each page it stores and before it
+publishes. An asking command that deletes replaced builds holds the same lock for a moment: it
+expires 60 s after its last renewal, renewed before each build deleted and each entry recorded,
+and a discover that meets it is busy too (until FIX-054 its message still says another
+discover): run it again in a moment. A lock left behind by a holder that died is taken over with
+a warning, by the next discover, or by an asking command when it deletes that instance's
+replaced builds: at once when its process is gone from this machine, otherwise once it has
+expired (a lock of a version before B-022: 2 hours after its start). Each new holder first claims
+the next epoch in a file beside the lock (`lock.e<n>`; the claims and the done marks `lock.r<n>`
+of the last 8 epochs stay), so two holders never take the same lock over. A discover that held
+the lock past its expiry (a paused or stalled process) and lost it stops before its next write
+and publishes nothing: exit 2, `busy`. An asking command whose purge lost the lock stops the same
+way, before its next deletion or entry, and leaves the rest to a later asking command; its own
+outcome does not change. A knowledge folder of an older version (files directly in
+`<instance>/`) moves into a build the first time it is read.
 
 Each build also holds `instance.json`, the instance's identity: the host, the instance key
 derived from it (`acme-dev.service-now.com` → `acme-dev`; a custom domain such as

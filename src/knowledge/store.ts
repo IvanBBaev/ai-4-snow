@@ -4,9 +4,12 @@
 //     live.json, STALE.md    the last live identity a run reported, and the staleness notice
 //                            while the knowledge does not match it (identity.ts, B-312)
 //     lock                   {pid, host, startedAt, expiresAt, epoch, token} while a discover runs,
-//                            and beside it the claims and marks of its last epochs (src/lock.ts)
+//                            or an asking command deletes replaced builds, and beside it the
+//                            claims and marks of its last epochs (src/lock.ts)
+//     deleted-builds.json    the builds deleted because an older masking version masked them (FIX-032)
 //     builds/<build_id>/     one immutable build; the current one and the one before it are kept,
-//                            the one before only with the current masking version (B-250)
+//                            the one before, if an older masking version masked it, until the
+//                            first asking command an hour after the publish (FIX-032)
 //       meta.json, instance.json (identity: src/knowledge/identity.ts), INDEX.md, scopes.tsv,
 //       tables.tsv, fields.tsv, overrides.tsv, choices.tsv, relations.tsv, script_includes.tsv,
 //       business_rules.tsv, client_scripts.tsv, ui_actions.tsv, rest_apis.tsv, flows.tsv,
@@ -44,7 +47,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "../config.js";
-import { retryFs } from "../lock.js";
+import { acquireLock, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo } from "../lock.js";
 import { MASK_VERSION, type MaskRule } from "../mask.js";
 import { DOMAIN_SCOPED, ExtractError, triggerTarget, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
@@ -283,7 +286,10 @@ function publish(root: string, id: string): void {
   }
 }
 
-/** Best-effort: builds not in `keep` (the new current one and the one before it) and old leftovers go; errors (open handles) are ignored. */
+/**
+ * Best-effort: builds not in `keep` (the new current one and the one before it) and old leftovers go; errors (open
+ * handles) are ignored. Each build of an older masking version it deletes is recorded (deleted-builds.json, FIX-032).
+ */
 function prune(root: string, keep: string[], now = Date.now()): void {
   const old = (file: string): boolean => {
     try {
@@ -306,10 +312,17 @@ function prune(root: string, keep: string[], now = Date.now()): void {
   } catch {
     /* nothing to prune */
   }
+  const deleted: Record<string, number> = {};
   for (const name of entries) {
     const file = path.join(builds, name);
-    if (BUILD_ID.test(name) ? !keep.includes(name) : name.includes(".staging-") && old(file)) remove(file);
+    if (!BUILD_ID.test(name)) {
+      if (name.includes(".staging-") && old(file)) remove(file);
+    } else if (!keep.includes(name)) {
+      const masking = removeBuild(file);
+      if (masking !== undefined) deleted[name] = masking;
+    }
   }
+  recordDeleted(root, deleted, now);
   for (const name of safeReaddir(root)) if (name.startsWith(`${CURRENT_FILE}.tmp-`) && old(path.join(root, name))) remove(path.join(root, name));
   // Staging folders of the flat layout's writer sat next to the instance folder.
   const parent = path.dirname(root);
@@ -330,67 +343,130 @@ function buildMasking(dir: string): number | undefined {
 /** True when the build in `dir` was masked by an older masking version than this one; a newer version's build is left alone. */
 const olderMasking = (dir: string): boolean => (buildMasking(dir) ?? 1) < MASK_VERSION;
 
-/** Builds deleted because an older masking version masked them, by id, with that version: `run --kb` names the reason (B-250). */
-const DELETED_FILE = "deleted-builds.json";
-const DELETED_MAX = 50;
-
-function readDeleted(root: string): Record<string, number> {
+/**
+ * Deletes the build folder `dir`, best effort: an open handle (Windows) leaves it for the next try.
+ * Returns the masking version to record when an older one masked the build and the deletion left
+ * it unusable (its meta.json gone, even if the folder is not); undefined otherwise.
+ */
+function removeBuild(dir: string): number | undefined {
+  const masking = buildMasking(dir);
   try {
-    const value = JSON.parse(readFileSync(path.join(root, DELETED_FILE), "utf8")) as unknown;
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, number>) : {};
+    rmSync(dir, RM);
   } catch {
-    return {};
+    /* still open somewhere: prune() or the next asking command retries */
   }
-}
-
-/** Records builds deleted for their masking version; best effort. */
-function recordDeleted(root: string, deleted: Record<string, number>): void {
-  if (!Object.keys(deleted).length) return;
-  try {
-    const all = Object.entries({ ...readDeleted(root), ...deleted }).slice(-DELETED_MAX);
-    writeFileSync(path.join(root, DELETED_FILE), `${JSON.stringify(Object.fromEntries(all))}\n`, { mode: 0o600 });
-  } catch {
-    /* the reason is only a better message */
-  }
-}
-
-/** The masking version build `id` of the instance had when it was deleted for it (B-250); undefined when it was not. */
-export function deletedForMasking(instance: string, id: string, home?: string): number | undefined {
-  const masking = readDeleted(knowledgeDir(instance, home))[id];
-  return typeof masking === "number" ? masking : undefined;
+  return masking !== undefined && masking < MASK_VERSION && !complete(dir) ? masking : undefined;
 }
 
 /**
- * What an older masking left behind and nothing reads, deleted before a discover reads anything
- * (B-250, OD-36): every build but the current one that an older masking version masked (a newer
- * version's builds are left alone), once the current build has been current for an hour, the
- * build writer's leftovers older than two hours (a writer that lost its lock may still write
- * until its next fence), and flat files that a build has replaced. A build that stopped being current
- * less than an hour ago may still have readers in flight, which resolved it before the pointer
- * moved: it stays, and the rotation of this discover's publish or the next discover deletes it.
- * The current build stays until a discover replaces it; until then kb masks what it shows again.
- * Best effort, like prune(). Returns the ids of the builds deleted.
+ * Every deletion of a build that an older masking version masked, by a publish's prune or an
+ * asking command (OD-62 E2-Q1, FIX-032), so that `run --kb` names the reason (B-250). Each entry
+ * holds no instance data: the build id, the reason, the masking version and the time.
  */
-export function purgeOtherMasking(instance: string, home?: string, now = Date.now()): string[] {
+export const DELETED_FILE = "deleted-builds.json";
+const DELETED_MAX = 50;
+const OLDER_MASKED = "older-masked" as const;
+
+interface DeletedBuild {
+  id: string;
+  reason: typeof OLDER_MASKED;
+  /** The masking version that masked the build. */
+  masking: number;
+  /** When it was deleted (ISO 8601); absent in the entries B-250 wrote. */
+  at?: string;
+}
+
+function readDeleted(root: string): DeletedBuild[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(path.join(root, DELETED_FILE), "utf8"));
+  } catch {
+    return [];
+  }
+  // B-250 wrote {id: masking}.
+  const entries: unknown[] = Array.isArray(value)
+    ? value
+    : value !== null && typeof value === "object"
+      ? Object.entries(value).map(([id, masking]) => ({ id, reason: OLDER_MASKED, masking }))
+      : [];
+  return entries.filter((entry): entry is DeletedBuild => {
+    const { id, reason, masking, at } = (entry ?? {}) as Partial<Record<keyof DeletedBuild, unknown>>;
+    return (
+      typeof id === "string" && BUILD_ID.test(id) && reason === OLDER_MASKED && typeof masking === "number" && (at === undefined || typeof at === "string")
+    );
+  });
+}
+
+/** Records the builds deleted for their masking version (id → version), the newest last; best effort, written whole or not at all. */
+function recordDeleted(root: string, deleted: Record<string, number>, now: number): void {
+  if (!Object.keys(deleted).length) return;
+  const file = path.join(root, DELETED_FILE);
+  const temp = `${file}.tmp-${process.pid}`;
+  try {
+    const at = new Date(now).toISOString();
+    const entries: DeletedBuild[] = [
+      ...readDeleted(root).filter((entry) => !Object.hasOwn(deleted, entry.id)),
+      ...Object.entries(deleted).map(([id, masking]) => ({ id, reason: OLDER_MASKED, masking, at })),
+    ].slice(-DELETED_MAX);
+    writeFileSync(temp, `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 });
+    retryFs(() => renameSync(temp, file));
+  } catch {
+    // The reason is only a better message.
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      /* a leftover temp file holds only what deleted-builds.json would */
+    }
+  }
+}
+
+/** The masking version build `id` of the instance had when it was deleted for it (B-250, FIX-032); undefined when it was not. */
+export function deletedForMasking(instance: string, id: string, home?: string): number | undefined {
+  return readDeleted(knowledgeDir(instance, home))
+    .filter((entry) => entry.id === id)
+    .at(-1)?.masking;
+}
+
+/** When the current build was published: the pointer's write time; undefined without a pointer. */
+function publishedAt(root: string): number | undefined {
+  try {
+    return statSync(path.join(root, CURRENT_FILE)).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What an older masking left behind and nothing reads (B-250, OD-36 as OD-62 amends it): every
+ * build but the current one that an older masking version masked (a newer version's builds are
+ * left alone), once the current build has been current for an hour, the build writer's leftovers
+ * older than two hours (a writer that lost its lock may still write until its next fence), and
+ * flat files that a build has replaced. A build that stopped being current less than an hour ago
+ * may still have readers in flight, which resolved it before the pointer moved: it stays, and the
+ * first asking command after the hour (purgeReplacedBuilds) or a publish's rotation deletes it;
+ * until then kb masks what it shows again. A discover runs this before it reads anything. Each
+ * build deleted is recorded (deleted-builds.json) as soon as it is gone. Callers hold the
+ * instance's knowledge lock; `fence` runs before each deletion and each record, and when it says
+ * no (the caller renews its lock and lost it, B-022), the purge stops there: nothing more is
+ * deleted or recorded. Best effort, like prune(). Returns the ids of the builds deleted.
+ */
+export function purgeOtherMasking(instance: string, home?: string, now = Date.now(), fence: () => boolean = () => true): string[] {
   const root = knowledgeDir(instance, home);
   const current = currentBuild(instance, home)?.id;
   const builds = path.join(root, BUILDS_DIR);
-  /** When the current build was published, as the pointer's write time; readers in flight may hold the build it replaced. */
-  let published = now;
-  try {
-    published = statSync(path.join(root, CURRENT_FILE)).mtimeMs;
-  } catch {
-    /* no pointer: the newest build is read; keep the others for readers in flight */
-  }
-  const settled = now - published > LEFTOVER_AGE_MS;
-  const deleted: Record<string, number> = {};
+  // Without a pointer the newest build is read; the others are kept for readers in flight.
+  const published = publishedAt(root);
+  const settled = published !== undefined && now - published > LEFTOVER_AGE_MS;
+  const deleted: string[] = [];
+  /** False when the fence says no, and nothing is removed. */
   const remove = (file: string): boolean => {
+    if (!fence()) return false;
     try {
       rmSync(file, RM);
-      return true;
     } catch {
-      return false; /* an open handle (Windows): prune() retries */
+      /* an open handle (Windows): prune() retries */
     }
+    return true;
   };
   const old = (file: string): boolean => {
     try {
@@ -403,19 +479,102 @@ export function purgeOtherMasking(instance: string, home?: string, now = Date.no
     const dir = path.join(builds, name);
     if (BUILD_ID.test(name)) {
       if (name === current || !settled || !olderMasking(dir)) continue;
-      const masking = buildMasking(dir);
-      if (remove(dir) && masking !== undefined) deleted[name] = masking;
-    } else if (name.startsWith("pending.staging-") && old(dir)) remove(dir);
+      if (!fence()) return deleted;
+      const masking = removeBuild(dir);
+      if (masking === undefined) continue;
+      deleted.push(name);
+      if (!fence()) return deleted;
+      recordDeleted(root, { [name]: masking }, now);
+    } else if (name.startsWith("pending.staging-") && old(dir) && !remove(dir)) return deleted;
   }
-  recordDeleted(root, deleted);
   // Flat files a build has replaced are never read again (a move into a build that failed halfway).
   if (current && current !== "legacy") {
     for (const name of safeReaddir(root)) {
       const file = path.join(root, name);
-      if (FLAT_FILE.test(name) && isFile(file)) remove(file);
+      if (FLAT_FILE.test(name) && isFile(file) && !remove(file)) return deleted;
     }
   }
-  return Object.keys(deleted);
+  return deleted;
+}
+
+/** The builds that wait for an asking command to delete them (FIX-032). */
+export interface ReplacedBuilds {
+  /** The builds other than the current one that an older masking version masked (or whose masking cannot be read), as purgeOtherMasking finds them. */
+  ids: string[];
+  /** An hour after the current build was published (ms); undefined without a pointer, when nothing falls due. */
+  dueAt?: number;
+  /** There are some, and the hour has passed: the next asking command deletes them. */
+  due: boolean;
+}
+
+/**
+ * What purgeOtherMasking would delete of the instance's builds, found without deleting, locking
+ * or moving anything: doctor counts it (R-09), and an asking command takes the instance's lock
+ * only when it is due.
+ */
+export function replacedBuilds(instance: string, home?: string, now = Date.now()): ReplacedBuilds {
+  const root = knowledgeDir(instance, home);
+  const current = currentBuild(instance, home, { migrate: false })?.id;
+  if (current === "legacy") return { ids: [], due: false };
+  const ids = listBuilds(root).filter((name) => name !== current && olderMasking(path.join(root, BUILDS_DIR, name)));
+  const published = publishedAt(root);
+  if (published === undefined) return { ids, due: false };
+  const dueAt = published + LEFTOVER_AGE_MS;
+  return { ids, dueAt, due: ids.length > 0 && now > dueAt };
+}
+
+/** What an asking command's purge did (FIX-032). */
+export interface ReplacedPurge {
+  /** The ids of the builds deleted, by instance. */
+  deleted: Record<string, string[]>;
+  /** The instances with builds due whose knowledge lock was held: a later asking command deletes them. */
+  skipped: string[];
+  /** The instances whose stale knowledge lock (its holder's process gone from this machine, or expired) it took over, with that holder. */
+  tookOver: Array<{ instance: string; holder: LockInfo }>;
+  /** The instances whose lock expired or was taken over while it deleted: it stopped there, and a later asking command finishes. */
+  lost: string[];
+}
+
+/**
+ * OD-62 (E2-Q1): at the start of every asking command, the builds of every instance that an older
+ * masking version masked and a publish replaced more than an hour ago (replacedBuilds) are deleted
+ * and recorded by purgeOtherMasking, each instance under its knowledge lock (B-022), taken at once:
+ * an instance whose lock is held (a discover runs) is skipped, and a later asking command deletes
+ * them; a stale lock is taken over, as a discover does, and the caller warns. The deletions are the
+ * lock's writes: it is renewed before each deletion and each record, and a purge that lost it stops
+ * before its next one and leaves the rest to a later asking command. Never called by `kb`, `check`,
+ * `doctor` or any other auto-approved command (R-09). Best effort: never throws.
+ */
+export function purgeReplacedBuilds(home: string = dataHome(), now = Date.now()): ReplacedPurge {
+  const result: ReplacedPurge = { deleted: {}, skipped: [], tookOver: [], lost: [] };
+  for (const instance of safeReaddir(path.join(home, "knowledge")).sort()) {
+    let lock: Lock | undefined;
+    try {
+      if (!replacedBuilds(instance, home, now).due) continue;
+      lock = acquireLock(lockFile(instance, home), { root: home });
+      if (lock.tookOver) result.tookOver.push({ instance, holder: lock.tookOver });
+      const held = lock;
+      let stopped: unknown;
+      const fence = (): boolean => {
+        try {
+          held.renew();
+          return true;
+        } catch (error) {
+          stopped = error;
+          return false;
+        }
+      };
+      const ids = purgeOtherMasking(instance, home, now, fence);
+      if (ids.length) result.deleted[instance] = ids;
+      if (stopped instanceof LockLostError) result.lost.push(instance);
+    } catch (error) {
+      if (error instanceof LockBusyError) result.skipped.push(instance);
+      /* any other error: a later asking command tries again */
+    } finally {
+      lock?.release();
+    }
+  }
+  return result;
 }
 
 function isFile(file: string): boolean {
@@ -1050,8 +1209,8 @@ export function writeKnowledgeFrom(
     }
     throw error;
   }
-  // The build before stays for readers in flight, also one of an older masking version (B-250): the next discover
-  // deletes that one, at its start once it has been replaced for an hour (purgeOtherMasking), else by this rotation.
+  // The build before stays for readers in flight, also one of an older masking version (B-250): the first asking
+  // command deletes that one once it has been replaced for an hour (purgeReplacedBuilds, FIX-032), else this rotation.
   prune(root, previous && previous.id !== "legacy" ? [id, previous.id] : [id]);
   // A fresh build matches the instance it was just read from; the next run re-checks it.
   try {

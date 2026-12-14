@@ -153,7 +153,10 @@ SN_PROTECTED=false
   `test`, `pending`, `unknown`, `x`…, `0`…), nor an ID that starts with `waived`, which marks
   the profile's waiver in the trailer.
 - The history line is written before anything is sent, and on a protected instance it must be:
-  otherwise the command stops with exit 2 and `failure: "io"`. There `probe` and
+  otherwise the command stops with exit 2 and `failure: "io"`. So must a write-mode run's
+  (`--write`, or a write or tier-X operation the analyzer found), on every profile, flushed to
+  disk (B-024). A write the analyzer misses ([its known gaps](SECURITY.md#analyzer-limits)) runs
+  as a read: with `--no-history` it is sent with no journal line. There `probe` and
   `doctor --online` journal their sign-in too. A `discover` page cancelled there (a timeout, an
   interrupt) keeps the checkpoint and stops; nothing is retried on its own.
 - Only a person waives the ticket, by writing `SN_TICKET_WAIVER="<who, why>"` into the profile;
@@ -417,10 +420,10 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request. `check --scope <sys_id\|namespace>` judges a script for that scope ([Analyzer gate](#analyzer-gate)) |
 | `--es es5\|es2021` | Target ES level of the analysis (`run`, `check`); `es2021` in the global scope is refused (exit 64) unless `probe --capabilities` proved it on this instance |
 | `--max-result <KB>` | A result whose JSON is longer stays on the instance (default 1024); see [Large results](#large-results-and-compile-errors) |
-| `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)), and is sent only with `--approve` ([Writes outside a story](#writes-outside-a-story---approve)) |
+| `--write` | The script writes; needs `--reason`; sent only with `--approve` ([Writes outside a story](#writes-outside-a-story---approve)) and only once its `started` line is flushed to the journal, and always records rollback ([Analyzer gate](#analyzer-gate), B-024) |
 | `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the trailer of every script the command posts) |
 | `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts |
-| `--no-rollback` | With `--write`: do not record the run for rollback |
+| `--no-rollback` | Refused with `--write`, exit 64 before the script is read and before any request: `--write` always records its rollback context (B-024). Without `--write` it changes nothing: a tier-X write the analyzer found without `--write` records none unless `--rollback` is given |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
@@ -429,11 +432,11 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, the trailer's run id as `<run id>` and its tag as the zeros' tag); `--verbose` prints it too |
 | `--approve <hash>` | Send a write only if `<hash>` is the `approveHash` of what the run is about to send ([Writes outside a story](#writes-outside-a-story---approve)); not with `--dry-run`, not for a read, and `check` takes none (exit 64) |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, a hidden entry of the home, a credential store or file, or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
-| `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
+| `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance, and for a write-mode run (exit 64, B-024): with `--write` before the script is read and before any request, and for a write or tier-X operation the analyzer found before any request |
 | `--timeout <seconds>` | Default 110; accepted range 1–290, since a load balancer cuts a request at 5 minutes (any other value exits 64 before any request); see [Timeouts and interrupts](#timeouts-and-interrupts) |
 | `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
-| `--no-history` | Skip the local history file; refused on a protected instance |
+| `--no-history` | Skip the local history file; refused on a protected instance, and for a write-mode run as `--raw` is (exit 64, B-024); a write the analyzer misses runs as a read and is sent with no journal line |
 | `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` (the dry run too) and is the build the analyzer's KB rules check the script against; a write whose `--kb` build is not the current one is refused (exit 3) |
 | `--resume` | `discover` only: continue an interrupted discover from its last stored page |
 | `--incremental` | `discover` only: read only the rows changed since the current build (a full discover when that is not safe) |
@@ -448,10 +451,10 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | 0 | ok |
 | 1 | the script ran and threw (`failure: "script"`, `ran: "yes"`), or the wrapper proved with the run's nonce that it did not compile (`error.kind: "compile"`) or names a table or field the instance lacks (`failure: "precondition"`, `precondition.kind: "schema"`), both `ran: "no"`: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `historyId`, `rollbackContext` when the run's history row has one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
-| 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `failure: "busy"` with `kind: "inFlight"` and `inFlight: {runId, since, until}` when a run of the same script is in flight on the instance (never start it again: wait for that run's output; see [One run in flight](#one-run-in-flight)), and `failure: "io"` when the run's in-flight lock or a write's unresolved marker could not be used; `ran: "no"` |
+| 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; `failure: "io"` when the history line that had to go first could not be written: on a protected instance with `io: {code, path}`, and in write mode on every profile with `io: {code, path, retryable}`, `code: "EBUSY"` when the journal's lock was still held after 10 s); `failure: "busy"` with `kind: "inFlight"` and `inFlight: {runId, since, until}` when a run of the same script is in flight on the instance (never start it again: wait for that run's output; see [One run in flight](#one-run-in-flight)), and `failure: "io"` when the run's in-flight lock or a write's unresolved marker could not be used; `ran: "no"` |
 | 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
-| 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
+| 64 | usage, configuration or input error (bad flag, `--no-history` or `--raw` in write mode, `--no-rollback` with `--write`, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
 Every failing exit prints one JSON document on stdout,
@@ -632,8 +635,9 @@ stop the run; they come back in `analysis`.
   `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. Add the
   window; only `--allow-heavy` sends the full scan (as a warning), never on a protected instance.
   `--force` and suppression comments do not.
-- `--write` records the run for rollback (`record_for_rollback`) unless `--no-rollback` is
-  given. A write run that started and came back with a history id prints its `historyId` (the page's own
+- `--write` always records the run for rollback (`record_for_rollback`): `--no-rollback` with it
+  exits 64 (B-024); a tier-X write the analyzer found without `--write` records it only with
+  `--rollback`. A write run that started and came back with a history id prints its `historyId` (the page's own
   status header links it; a link in the script's output never counts), and the CLI then posts one read-only follow-up script in the
   same session that reads the history row's `rollback_context` and the two retention properties
   (`glide.rollback.expiration_days_scripts_bg` and the execution history's retention). The output
@@ -733,9 +737,10 @@ it is about to send, and refuses anything else before any request: without `--ap
 3 with `failure: "precondition"`, `precondition.kind: "approval"`, `needsUserConfirmation: true`
 and the `approveHash` to show; with another hash (one byte of the script or of a file, a bound
 flag, the instance, its account or `instance_id`, or the target changed since the dry run) it
-exits 3 without a new hash, while an unbound flag keeps the hash (`--no-history` added after the
-dry run, for one); and a write whose `--kb` build is not the current one is refused whatever
-`--approve` says, until B-281 checks fields without the knowledge. A refusal writes no history
+exits 3 without a new hash, while an unbound flag keeps the hash (`--retry-auth` added after the
+dry run, for one; `--no-history`, unbound too, is refused with a write, B-024); and a write whose
+`--kb` build is not the current one is refused whatever `--approve` says, until B-281 checks
+fields without the knowledge. A refusal writes no history
 line, and carries the warning of each `--file` with hidden characters (B-021), as the dry run
 and `check --write` do. A read takes no `--approve` (exit 64), and the analyzer's and a
 protected instance's refusals come first.
@@ -888,6 +893,14 @@ the write does it also offer `AI4SNOW_DATA` set to a writable folder outside the
 only once each unresolved-write marker of the old folder is settled: a new data folder starts
 without the old one's markers, history and knowledge.
 
+The run's `started` history line goes once its lock is held and a write's marker is on disk,
+before the sign-in (B-024), so a write-mode run sends nothing unless its marker and its `started`
+line are on disk, and a run on a protected instance nothing unless its `started` line is.
+`busy`, `unresolved` and the `io` refusal above come first and leave no history line. A `started`
+line that must exist first (a write-mode run, or any run on a protected instance) and cannot be
+written refuses the run with `io`, nothing sent, and removes the write's marker again: the script
+is never left `unresolved` by it.
+
 ## Large results and compile errors
 
 A returned value whose JSON is longer than `--max-result` (default 1024 KB, counted in
@@ -972,9 +985,21 @@ folder 0700): a `started` line before anything is sent (script, its sha256, flag
 user, CLI version, reason, ticket or the profile's `ticketWaiver`, and for a run the
 `inputHash` its dry run prints; never credentials) and a
 `finished` line with the outcome and `ran`. A run with no `finished` line (the CLI was killed)
-reads back as `ran: "unknown"`; a refusal on a protected instance is a `blocked` line. On a
+reads back as `ran: "unknown"`; a refusal on a protected instance is a `blocked` line. A `run`
+that [One run in flight](#one-run-in-flight) refuses (`busy`, `unresolved`, or `io` for its lock
+or marker) is not recorded: those refusals come before its `started` line. On a
 protected instance the `started` line must be written first: otherwise nothing is sent (exit 2,
-`failure: "io"`); elsewhere a history that cannot be written is a warning. Result values are
+`failure: "io"`). So must a write-mode run's (`--write`, or a write or tier-X operation the
+analyzer found), on every profile, and it must be on disk too: flushed (fsync, and on creation its
+folder, except on Windows) under the journal's lock; otherwise nothing is sent (exit 2,
+`failure: "io"`, `io: {code, path, retryable}`), and `--no-history` and `--raw` are refused for
+it, as `--no-rollback` is with `--write` (exit 64, B-024). A write the analyzer misses (its known
+gaps, [SECURITY.md](SECURITY.md#analyzer-limits)) runs as a read: with `--no-history` it is sent
+with no journal line. Elsewhere a history that cannot be written is a warning, and after the POST
+it never changes the outcome. Every line (`started`, `finished`,
+`blocked`) is appended under the history file's lock, taken for the append alone (waiting up to
+10 s), and flushed before the append returns, so a `history purge --before` or a scrub that
+rewrites the file at the same time keeps it. Result values are
 never kept, on any profile, and
 `AI4SNOW_HISTORY_RESULTS` is ignored. A `finished` line holds the result's shape, its size and
 `hmac`. The shape gives types, two levels deep, and never a key name: every object is a map,

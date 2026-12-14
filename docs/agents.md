@@ -86,8 +86,9 @@ with `--dry-run` (or `check --write`) prints. A missing or different hash exits 
 The hash is an accident guard: it binds the content you were shown (the script, every `--file`, the
 bound flags, the instance and the target), so one that changed after the dry run is not sent by
 mistake. Flags it does not bind (`--no-history`, `--es`, `--retry-auth`, `--no-discover` and the
-output flags, as README's dry run lists them) keep the hash: `--no-history` added after the dry run,
-for one. A script the never list blocks (B-019) gets no `approveHash`, and no `--approve` sends it:
+output flags, as README's dry run lists them) keep the hash: `--retry-auth` added after the dry run,
+for one (a write refuses `--no-history`, B-024). A script the never list blocks (B-019) gets no
+`approveHash`, and no `--approve` sends it:
 the run refuses it as the never block. It is no proof that you approved: an agent can run the dry
 run and pass the flag itself. The harness's prompt for a command with `--write`, `--force` or
 `--allow…`, which every recipe keeps, stays where you approve a write: compare its `--approve` value

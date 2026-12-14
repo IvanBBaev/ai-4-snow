@@ -52,8 +52,8 @@ function assertNotBuilt(call, item, subject) {
   });
 }
 
-test("each flag file's hook refuses not-built with its item, writing nothing (B-919, AC 5)", async () => {
-  const { writeModeStarted } = await import("../../build/flags/write-ahead.js");
+test("each flag file's hook its package has not filled refuses not-built with its item, writing nothing (B-919, AC 5)", async () => {
+  // B-024 filled write-ahead.ts's writeModeStarted: test/cli/write-ahead.test.js covers it.
   const { dataClass } = await import("../../build/flags/add.js");
   const { resolveOnce } = await import("../../build/flags/build.js");
   const home = tempDir("ai4snow-flags-");
@@ -64,17 +64,12 @@ test("each flag file's hook refuses not-built with its item, writing nothing (B-
     deps: { env: testEnv(), platform: process.platform, now: () => 0, cwd: () => home },
     home,
   };
-  const profile = { name: "dev", baseUrl: "https://example.service-now.com", user: "admin", password: "pw", protected: false };
-  let lineBuilt = false;
-  const line = () => ((lineBuilt = true), { v: 2, kind: "started", id: "r1" });
   for (const [item, call, subject] of [
-    ["B-024", () => writeModeStarted(ctx, profile, line, [])],
     ["B-271", () => dataClass(ctx, "dev")],
     ["FIX-033", () => resolveOnce(ctx, "dev", undefined)],
   ]) {
     assertNotBuilt(call, item, subject);
   }
-  assert.equal(lineBuilt, false, "writeModeStarted built no started line");
   assert.deepEqual(snapshot(home), {}, "no hook wrote a file");
 });
 
@@ -177,7 +172,10 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
   const kbRow = cli.match(/\n {2}\{\n {4}name: "kb",[\s\S]*?\n {2}\},\n/)?.[0];
   assert.ok(kbRow?.includes("readCurrent("));
   assert.ok(!cli.replace(kbRow, "").includes("readCurrent("), "run's and check's readCurrent is in src/flags/build.ts");
-  for (const hook of ["writeModeStarted", "dataClass", "resolveOnce"]) {
+  // B-024 filled writeModeStarted: journalAhead calls it in write mode; src/cli.ts still names only journalAhead.
+  assert.ok(!/\bwriteModeStarted\b/.test(cli), "src/cli.ts does not call writeModeStarted");
+  assert.match(source("src/flags/write-ahead.ts"), /^ {2}if \(writeMode\) return writeModeStarted\(ctx, profile, line, warnings\);$/m);
+  for (const hook of ["dataClass", "resolveOnce"]) {
     assert.ok(!new RegExp(`\\b${hook}\\b`).test(cli), `src/cli.ts does not call ${hook}`);
     for (const file of FLAG_FILES) {
       assert.ok(!new RegExp(`\\b${hook}\\(`).test(source(file).replace(new RegExp(`export function ${hook}\\(`), "")), `${file} does not call ${hook}`);
@@ -234,7 +232,11 @@ test("no flag file reaches src/cli.ts or a story module, so kb's import closure 
 test("the flag files' calls carry what their packages need: the POST's context (B-023), the write mode (B-024), the input and verdict (B-931) (B-919)", async () => {
   const cli = readFileSync(path.join(root, "src", "cli.ts"), "utf8");
   for (const [call, count] of [
-    [/sendRun\([\s\S]*?\{ command: "run", id: runId, writeMode, stderr: ctx\.io\.stderr \}/g, 1],
+    // B-024 on B-023: run's context also carries its write-ahead, which sendRun calls once the flight is held.
+    [
+      /sendRun\([\s\S]*?\{\s+command: "run",\s+id: runId,\s+writeMode,\s+stderr: ctx\.io\.stderr,\s+ahead: \(\) => \{\s+ahead = journalAhead\(ctx, profile, /g,
+      1,
+    ],
     [/sendProbe\([\s\S]*?\{ command: "(probe|doctor)", id, writeMode: false, stderr: ctx\.io\.stderr \}/g, 3],
     [/journalAhead\(ctx, profile, \(\) => startedLine\([^)]*\), (writeMode|false)/g, 2],
     [/approveGate\(approval\);/g, 2],

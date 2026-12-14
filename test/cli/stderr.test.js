@@ -9,10 +9,12 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { main } from "../../build/cli.js";
 import { DATASETS } from "../../build/knowledge/extract.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { indexNotice, sqliteStatus } from "../../build/knowledge/index-db.js";
+import { HISTORY_PROPERTY, ROLLBACK_PROPERTY } from "../../build/rollback-handles.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { assertSchema } from "../support/schema.mjs";
@@ -296,6 +298,24 @@ test("the early line comes once for every run whose POST went out, and never for
   assert.doesNotMatch(busy.stderr, EARLY, "busy");
   post.release(scriptResult(1));
   assert.equal((await holder).exit, 0);
+});
+
+test("a write that comes back with a history id prints the early line once, though B-028's follow-up is a second POST of its session (B-023, B-028)", async () => {
+  const runtime = createRuntime();
+  runtime.setProperty(ROLLBACK_PROPERTY, "14");
+  runtime.setProperty(HISTORY_PROPERTY, "30");
+  const insert = "var gr = new GlideRecord('x_test_order');\ngr.initialize();\ngr.setValue('item', 'Mouse');\ngr.insert();\nreturn 1;";
+  const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
+  const out = await runCli(["run", scriptFile(insert), "-i", "dev", "--write", "--reason", "add the order"], {
+    env: devEnv(),
+    fetchImpl: instance.fetchImpl,
+    approve: true,
+  });
+  assert.equal(out.exit, 0, out.stderr);
+  assert.equal(out.json.reversible, "run", "the follow-up read the run's history row");
+  assert.equal(instance.calls.filter((call) => call.key === "POST sys.scripts.do").length, 2, "the run's POST and its follow-up");
+  assert.equal(out.stderr.split("\n").filter((line) => EARLY.test(line)).length, 1, "one early line");
+  assert.match(out.stderr, new RegExp(`^ai-4-snow: run ${ID} sent at 03:04:05Z; waiting up to 110 s\\. `));
 });
 
 test("a plain probe and doctor --online print the early line once their sign-in is handed over; probe --capabilities once its script's POST is (B-023, Am1)", async () => {

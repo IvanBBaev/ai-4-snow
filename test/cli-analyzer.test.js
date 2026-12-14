@@ -63,15 +63,18 @@ test("--allow FRAME-READ-STRICT exits 64 before anything is sent: no flag unlock
   assert.match(checked.json.message, /no flag unlocks it/);
 });
 
-test("--write --reason sends with rollback recording on; --no-rollback turns it off", async () => {
+test("--write --reason sends with rollback recording on; --no-rollback is refused with it, before anything is sent (B-024)", async () => {
   const on = await run(WRITE, ["--write", "--reason", "user asked"]);
   assert.equal(on.exit, 0);
   assert.equal(on.instance.calls[2].body.get("record_for_rollback"), "on");
   const off = await run(WRITE, ["--write", "--reason", "user asked", "--no-rollback"]);
-  assert.equal(off.exit, 0);
-  assert.equal(off.instance.calls[2].body.get("record_for_rollback"), null);
-  assert.equal(off.json.analysis.decision, "warn");
-  assert.ok(off.json.analysis.findings.some((f) => f.rule === "WRITE-NO-ROLLBACK" && f.action === "warn"));
+  assert.deepEqual([off.exit, off.json.failure], [64, "usage"]);
+  assert.match(off.json.message, /^--no-rollback is refused with --write/);
+  assert.deepEqual(off.instance.calls, []);
+  // Without --write the write is blocked, and the analyzer still says that nothing records its rollback.
+  const unflagged = await run(WRITE, ["--no-rollback"]);
+  assert.equal(unflagged.exit, 3);
+  assert.ok(unflagged.json.analysis.findings.some((f) => f.rule === "WRITE-NO-ROLLBACK" && f.action === "warn"));
 });
 
 test("fixable findings block with a fix instruction; --force sends them, never a syntax error", async () => {

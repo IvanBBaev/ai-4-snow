@@ -992,3 +992,185 @@ test("FIX-022: of a line over the limit that holds no result, readers show only 
   assert.deepEqual([record.id, record.status, "flags" in record.started, record.started.command], ["rE", "incomplete", false, "run"]);
   assert.ok(!JSON.stringify(record).includes(EMAIL));
 });
+
+// B-024: one durable append for every history line, under the journal's lock.
+/** HistoryOptions.fs: node:fs's calls; `log` gets the opens, writes and fsyncs, each with its file, and `fault(call, file)` may throw an errno. */
+function recordingFs(log, fault = () => undefined) {
+  const files = new Map();
+  const through = (call, file, run) => {
+    const code = file === undefined ? undefined : fault(call, file);
+    if (code) throw Object.assign(new Error(`${code}: injected`), { code });
+    const value = run();
+    log.push({ call, file });
+    return value;
+  };
+  return {
+    ...nodeFs,
+    openSync: (file, flags, mode) =>
+      through("open", String(file), () => {
+        const fd = nodeFs.openSync(file, flags, mode);
+        files.set(fd, String(file));
+        return fd;
+      }),
+    writeSync: (fd, ...rest) => through("write", files.get(fd), () => nodeFs.writeSync(fd, ...rest)),
+    fsyncSync: (fd) => through("fsync", files.get(fd), () => nodeFs.fsyncSync(fd)),
+  };
+}
+
+test("B-024 (AC 3): a child process appending while history purge --before rewrites the file loses no line in 100 rounds", async () => {
+  const home = tempDir("ai4snow-hrace-");
+  const file = historyFile("dev", home);
+  // A file that a rewrite takes a while to stream: 1,500 entries, none of them older than the purge's date.
+  appendHistory("dev", started("seed", "2026-01-03T00:00:00.000Z"), home);
+  nodeFs.appendFileSync(file, `${Array.from({ length: 1500 }, (_, i) => JSON.stringify(started(`old${i}`, "2026-01-03T00:00:00.000Z"))).join("\n")}\n`);
+  const stop = path.join(home, "stop");
+  const module = new URL("../build/history.js", import.meta.url).href;
+  const base = started("x", "2026-01-04T00:00:00.000Z");
+  const code = `const { appendHistory } = await import(${JSON.stringify(module)});
+const { existsSync } = await import("node:fs");
+let n = 0;
+while (!existsSync(${JSON.stringify(stop)})) appendHistory("dev", { ...${JSON.stringify(base)}, id: "c" + n++ }, ${JSON.stringify(home)}, { lockWaitMs: 60000 });
+process.stdout.write(String(n));`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("exit", resolve);
+  });
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  try {
+    while (!readFileSync(file, "utf8").includes('"id":"c0"')) await pause(10);
+    for (let round = 0; round < 100; round++) {
+      // Removes nothing, so every round streams the whole file into a new one and renames it over the old one.
+      assert.equal(purgeHistory("dev", home, Date.parse("2026-01-01T00:00:00.000Z")).removed, 0);
+      await pause(20);
+    }
+  } finally {
+    writeFileSync(stop, "");
+  }
+  assert.equal(await exited, 0, stderr);
+  const appended = Number(stdout);
+  assert.ok(appended > 0, stdout);
+  const ids = readHistory("dev", home).map((record) => record.id);
+  assert.deepEqual(
+    ids.filter((id) => id.startsWith("c")),
+    Array.from({ length: appended }, (_, i) => `c${i}`),
+    "every line the child appended is there, once, in order",
+  );
+  assert.equal(ids.filter((id) => id.startsWith("old")).length, 1500);
+});
+
+test("B-024 (AC 3): an append cut short by a full disk leaves a torn last line, read as a placeholder; the next append ends it and stays whole", () => {
+  const home = tempDir("ai4snow-hfull-");
+  const file = historyFile("dev", home);
+  appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), home);
+  // r1's finished line: the disk fills after its outcome.
+  const whole = JSON.stringify(finishedLine("r1", "2026-01-02T00:00:01.000Z"));
+  const cut = whole.indexOf('"result"');
+  let writes = 0;
+  const full = {
+    ...nodeFs,
+    writeSync: (fd, buffer, offset, length) => {
+      if (writes++ === 0) return nodeFs.writeSync(fd, buffer, offset, Math.min(length, cut));
+      throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    },
+  };
+  assert.throws(() => appendHistory("dev", finishedLine("r1", "2026-01-02T00:00:01.000Z"), home, { fs: full }), { code: "ENOSPC" });
+  const r2 = started("r2", "2026-01-03T00:00:00.000Z");
+  appendHistory("dev", r2, home);
+  assert.deepEqual(readFileSync(file, "utf8").split("\n").slice(2), [whole.slice(0, cut), JSON.stringify(r2), ""]);
+  assert.deepEqual(
+    readHistory("dev", home).map((record) => [record.id, record.status, record.ok, record.ran, record.finished?.result]),
+    [
+      ["r1", "finished", true, "yes", { unreadable: cut }],
+      ["r2", "incomplete", undefined, "unknown", undefined],
+    ],
+  );
+});
+
+test("B-024: every append takes the journal's lock, on a scrubbed file too: one still held after the wait refuses it, and nothing is written", () => {
+  const home = tempDir("ai4snow-hheld-");
+  const file = historyFile("dev", home);
+  appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), home);
+  const text = readFileSync(file, "utf8");
+  assert.ok(text.startsWith('{"v":2,"kind":"scrubbed"'), "a scrubbed file, whose appends took no lock before B-024");
+  // Another live ai-4-snow process holds the lock (a purge, say).
+  const holder = acquireLock(`${file}.lock`, { pid: process.ppid });
+  try {
+    assert.throws(() => appendHistory("dev", started("r2", "2026-01-03T00:00:00.000Z"), home, { lockWaitMs: 50 }), {
+      name: "HistoryLockedError",
+      message: /^the history file is locked by another ai-4-snow process \(pid \d+\) since /,
+    });
+    assert.equal(readFileSync(file, "utf8"), text, "nothing was appended past the lock");
+  } finally {
+    holder.release();
+  }
+  appendHistory("dev", started("r2", "2026-01-03T00:00:00.000Z"), home);
+  assert.deepEqual(
+    readHistory("dev", home).map((record) => record.id),
+    ["r1", "r2"],
+  );
+});
+
+test("B-024: an append is flushed to disk before it returns; when it creates the file or its folders, it flushes their folders too", () => {
+  const home = path.join(tempDir("ai4snow-hsync-"), "data");
+  const file = historyFile("dev", home);
+  const log = [];
+  appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), home, { fs: recordingFs(log) });
+  const written = log.findLastIndex((entry) => entry.call === "write" && entry.file === file);
+  assert.ok(written >= 0, "the line was written through the seam");
+  assert.ok(
+    log.slice(written + 1).some((entry) => entry.call === "fsync" && entry.file === file),
+    "and flushed after it was written",
+  );
+  const folders = (entries) =>
+    entries
+      .filter((entry) => entry.call === "fsync" && entry.file !== file)
+      .map((entry) => entry.file)
+      .sort();
+  // The new file's folder, and the folder of each folder created on the way (where the platform allows: not Windows).
+  assert.deepEqual(folders(log), process.platform === "win32" ? [] : [path.dirname(home), home, path.dirname(file)].sort());
+  // The next append creates nothing: only the file is flushed.
+  log.length = 0;
+  appendHistory("dev", started("r2", "2026-01-03T00:00:00.000Z"), home, { fs: recordingFs(log) });
+  assert.deepEqual(
+    log.filter((entry) => entry.call === "fsync").map((entry) => entry.file),
+    [file],
+  );
+  if (process.platform === "win32") return;
+  // A folder the file system cannot flush (EINVAL) is no failure; an I/O error on one fails the append.
+  for (const [code, fails] of [
+    ["EINVAL", false],
+    ["EIO", true],
+  ]) {
+    const fresh = path.join(tempDir("ai4snow-hsync-"), "data");
+    const append = () =>
+      appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), fresh, {
+        fs: recordingFs([], (call, name) => (call === "fsync" && !name.endsWith(".jsonl") ? code : undefined)),
+      });
+    if (fails) assert.throws(append, { code });
+    else assert.doesNotThrow(append);
+  }
+});
+
+test("B-024: an append whose lock another process took over before its line was flushed throws LockLostError: a rewrite may have replaced the file without it", () => {
+  const home = tempDir("ai4snow-hlost-");
+  const file = historyFile("dev", home);
+  appendHistory("dev", started("r1", "2026-01-02T00:00:00.000Z"), home);
+  let taker;
+  const racing = {
+    ...nodeFs,
+    writeSync: (fd, ...rest) => {
+      // As the line is written, another process whose clock is past the lock's TTL takes the lock over.
+      taker ??= acquireLock(`${file}.lock`, { now: () => Date.now() + HISTORY_LOCK_TTL_MS + 1000, pid: process.ppid });
+      return nodeFs.writeSync(fd, ...rest);
+    },
+  };
+  assert.throws(() => appendHistory("dev", started("r2", "2026-01-03T00:00:00.000Z"), home, { fs: racing }), LockLostError);
+  assert.ok(taker, "the lock was taken over during the append");
+  assert.equal(taker.held(), true, "the append that lost the lock left the new holder's lock alone");
+  taker.release();
+});

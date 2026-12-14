@@ -56,7 +56,10 @@ test("p17 is blocked in write mode with zero requests: run, run --raw, the dry r
   const checked = await cli(["check", file, ...WRITE]);
   assert.deepEqual([checked.exit, checked.json.decision, finding(checked.json).action], [3, "block", "block"]);
   const { file: rawFile, cli: rawCli, fake: rawFake } = setup(P17.replace("return gr.getUniqueValue();", "gs.print(gr.getUniqueValue());"));
-  const raw = await rawCli(["run", rawFile, "-i", "dev", ...WRITE, "--raw"]);
+  // B-024: --raw with --write is refused before the script is read; without --write the analyzer's write mode blocks p17 here too.
+  const refused = await rawCli(["run", rawFile, "-i", "dev", ...WRITE, "--raw"]);
+  assert.deepEqual([refused.exit, refused.json.failure], [64, "usage"]);
+  const raw = await rawCli(["run", rawFile, "-i", "dev", "--raw"]);
   assert.deepEqual([raw.exit, raw.json.failure, finding(raw.json).action], [3, "blocked", "block"]);
   assert.deepEqual([fake.calls, rawFake.calls, runtime.writes, runtime.rows("incident").length], [[], [], [], rows]);
 });

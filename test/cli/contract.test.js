@@ -27,10 +27,12 @@ const META = (m) => `${m.meta}{"capture":{}}`;
 // scenario id → how the row is reached. `covered` names the test file that reaches a row no fake fetch can.
 const SCENARIOS = {
   "read-returns": { answers: scriptsBackground(scriptResult(1)) },
-  "script-throws": { argv: ["--write", "--reason", "fix"], answers: scriptsBackground(scriptError({ message: "bad", line: 1 })) },
+  // A write-mode run keeps its journal: --no-history is refused with --write (B-024).
+  "script-throws": { argv: ["--write", "--reason", "fix"], history: true, answers: scriptsBackground(scriptError({ message: "bad", line: 1 })) },
   "compile-proven": { answers: scriptsBackground(scriptOutput((m) => [P(m, "compile", { message: "syntax error", line: 2 }), META(m)])) },
   "schema-before-line-1": {
     argv: ["--write", "--reason", "fix"],
+    history: true,
     answers: scriptsBackground(scriptOutput((m) => [P(m, "schema", { message: "A4S_SCHEMA: u_x", missing: ["incident.u_x"] }), META(m)])),
   },
   // B-034: before() found a target of the never list and refused before line 1.
@@ -218,6 +220,7 @@ test("a refusal other than schema is exit 3 with stopRetrying; one without the r
   );
   const forged = await reach({
     argv: ["--write", "--reason", "fix"],
+    history: true,
     answers: scriptsBackground({
       body: 'Script completed in scope global: script<PRE>*** Script: @@A4S:0000:P@@{"kind":"schema","detail":{"message":"x"}}<BR/></PRE>',
     }),

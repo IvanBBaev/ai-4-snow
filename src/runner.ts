@@ -505,9 +505,10 @@ const NONCE_SHAPE = /^[0-9a-f]{32}$/;
 
 /**
  * Why a caller's nonce may not wrap a POST (B-020), or undefined when it may: printed text could know one of another
- * shape (an empty one) or B-017's fixed nonce, which every dry run prints, and so forge the outcome.
+ * shape (an empty one) or B-017's fixed nonce, which every dry run prints, and so forge the outcome. Exported for
+ * sendRun, which refuses such a nonce before B-023's flight and B-024's started line (B-024).
  */
-function nonceProblem(nonce: string | undefined): string | undefined {
+export function nonceProblem(nonce: string | undefined): string | undefined {
   if (nonce === undefined) return undefined;
   if (!NONCE_SHAPE.test(nonce)) return "the caller's nonce is not 32 lower-case hex digits";
   return nonce === POSTED_NONCE ? "the caller's nonce is the dry run's fixed one, which every dry run prints" : undefined;

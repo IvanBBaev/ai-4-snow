@@ -270,11 +270,12 @@ test("current knowledge: a typo in a read query stops the run before its first l
 });
 
 test("a write forced past the unknown-field block is still checked on the instance first; with --raw neither --force nor a comment sends it", async () => {
+  // A write keeps its journal: --no-history and --raw are refused with --write (B-024).
   const { env } = setup({ extracted: FAKE_KB });
   const { runtime, fetchImpl } = await fakeInstance();
   const before = runtime.rows("incident").length;
   const script = "var gr = new GlideRecord('incident');\ngr.addQuery('actve', false);\ngr.deleteMultiple();\n";
-  const write = ["run", "-", "-i", "dev", "--write", "--reason", "clean up inactive incidents", "--no-history"];
+  const write = ["run", "-", "-i", "dev", "--write", "--reason", "clean up inactive incidents"];
   const run = (extra, stdin = script) => runCli([...write, ...extra], { env, stdin, fetchImpl, now: () => TAKEN + DAY, approve: true });
   const blocked = await run([]);
   assert.equal(blocked.exit, 3, "the --write refusal is unchanged");
@@ -287,16 +288,14 @@ test("a write forced past the unknown-field block is still checked on the instan
   // The check ended before the script's first line, with the run's nonce: nothing was written, so no do-not-re-run (B-279).
   assert.deepEqual([forced.json.ran, forced.json.writesMayHaveCommitted], ["no", undefined]);
   assert.match(forced.json.next, /^Fix the names in precondition\.missing/);
-  // --raw posts no wrapper, so nothing could check the name: --force does not lift it there.
+  // --raw posts no wrapper, so nothing could check the name: a write with --raw is refused before its script is read
+  // (B-024), so neither --force nor a suppression comment gets it sent.
   const raw = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER", "--raw"]);
-  assert.deepEqual([raw.exit, raw.json.failure, raw.json.analysis.forced], [3, "blocked", undefined]);
-  assert.deepEqual([kbFinding(raw.json).action, kbFinding(raw.json).resolve], ["block", "fix"]);
-  assert.match(kbFinding(raw.json).message, /--raw cannot check it on the instance/);
-  // Nor does a suppression comment: the script's word is no check of the instance either.
+  assert.deepEqual([raw.exit, raw.json.failure], [64, "usage"]);
+  assert.match(raw.json.message, /^--raw is refused with --write/);
   const comment = "// ai4snow-disable-next-line KB-UNKNOWN-FIELD -- user says it was added today\ngr.addQuery";
   const commented = await run(["--allow", "WRITE-UNVERIFIED-FILTER", "--raw"], script.replace("gr.addQuery", comment));
-  assert.deepEqual([commented.exit, commented.json.failure, commented.json.analysis.suppressed], [3, "blocked", undefined]);
-  assert.equal(kbFinding(commented.json).action, "block");
+  assert.deepEqual([commented.exit, commented.json.failure], [64, "usage"]);
   assert.equal(runtime.runs.length, 1, "only the wrapped run was sent");
   assert.deepEqual(runtime.writes, []);
   assert.equal(runtime.rows("incident").length, before);
@@ -327,7 +326,7 @@ test("a table-existence check no longer turns off the field checks: a guarded de
   ];
   const write = ["--write", "--reason", "remove the inactive work orders"];
   for (const stdin of variants) {
-    const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write, "--no-history"], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
+    const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
     assert.deepEqual([exit, json.failure], [3, "blocked"], stdin);
     assert.deepEqual(
       json.analysis.findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD" || f.rule === "WRITE-UNVERIFIED-FILTER").map((f) => `${f.rule}:${f.action}`),
@@ -361,7 +360,7 @@ test("a --write loop over a field written as its label is refused and sends noth
   const known = setup({ extracted: FAKE_KB }).env;
   const unknown = testEnv();
   writeInstance(unknown, "dev");
-  const write = ["--write", "--reason", "escalate the network incidents", "--no-history"];
+  const write = ["--write", "--reason", "escalate the network incidents"];
   for (const [env, kb] of [
     [known, "with knowledge"],
     [unknown, "without knowledge"],

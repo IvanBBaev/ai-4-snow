@@ -54,7 +54,7 @@ import {
 } from "./flags/build.js";
 import { maxStdout, outTarget, writeRunFile } from "./flags/out.js";
 import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
-import { historyOptions, historyWrite, journalAhead, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
+import { historyOptions, historyWrite, journalAhead, refuseWriteModeFlags, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
   BlockedError,
   CliError,
@@ -302,12 +302,12 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   instance: ["-i, --instance <name>", 'Instance to use (default: the one set with "use")'],
   scope: ["--scope <sys_id>", "Application scope sys_id (default: global)"],
   rollback: ["--rollback", "Record data changes for rollback"],
-  raw: ["--raw", "Post the script as written (no return-value wrapper)"],
+  raw: ["--raw", "Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation"],
   file: ["--file <name>=<path>", "Pass a local text file to the script as A4S.params.<name> (repeatable; 1 MB in total)"],
   timeout: ["--timeout <seconds>", TIMEOUT_HELP],
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
-  "no-history": ["--no-history", "Do not append the run to the local history"],
+  "no-history": ["--no-history", "Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation"],
   resume: ["--resume", "Continue an interrupted discover from its last stored page"],
   incremental: ["--incremental", "Read only the rows changed since the current build (a full discover when that is not safe)"],
   "all-domains": [
@@ -322,7 +322,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   max: ["--max <n>", "kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1"],
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
-  write: ["--write", "The script may change data (the user approved it); needs --reason; records rollback"],
+  write: ["--write", "The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback"],
   reason: ["--reason <text>", "Why the run is needed (required with --write and on protected instances)"],
   ticket: [
     "--ticket <id>",
@@ -337,7 +337,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
   "show-wrapped": ["--show-wrapped", "With --dry-run: also print wrapped, the exact text the run would post (--verbose does too)"],
   approve: ["--approve <hash>", APPROVE_HELP],
-  "no-rollback": ["--no-rollback", "With --write: do not record data changes for rollback"],
+  "no-rollback": ["--no-rollback", "Refused with --write, which always records rollback; no effect without it"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
   "max-result": ["--max-result <KB>", `A result whose JSON is longer stays on the instance; only its shape comes back (default ${DEFAULT_MAX_RESULT_KB})`],
@@ -466,11 +466,11 @@ Run options:
   -i, --instance <name>   Instance to use (default: the one set with "use")
   --scope <sys_id>        Application scope sys_id (default: global)
   --rollback              Record data changes for rollback
-  --raw                   Post the script as written (no return-value wrapper)
+  --raw                   Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation
   --timeout <seconds>     ${TIMEOUT_HELP}
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --retry-auth            Sign in even within 15 minutes of a failed sign-in
-  --no-history            Do not append the run to the local history
+  --no-history            Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation
   --kb <build_id>         The knowledge build the script was written from; checked first
 
 Output options (every JSON command):
@@ -1891,11 +1891,12 @@ const COMMANDS: readonly Command[] = [
       const timeoutMs = timeoutSeconds(ctx.values) * 1000;
       const resultLimit = maxResult(ctx);
       if (ctx.values.ticket !== undefined) checkTicket(ctx.values.ticket);
-      const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
-      const script = input.text;
       const targetFlags = checkTargetFlags(ctx);
       const isProtected = targetFlags.protected;
       refuseOnProtected(ctx, isProtected);
+      refuseWriteModeFlags(ctx.values);
+      const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
+      const script = input.text;
       const files = checkFiles(ctx.values, fileGuard(ctx));
       const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
       const host = name ? profileHost(name, ctx.deps.env) : undefined;
@@ -1918,6 +1919,7 @@ const COMMANDS: readonly Command[] = [
         }),
       );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
+      refuseWriteModeFlags(ctx.values, verdict);
       // B-931: check --write binds the run it judges, its input built offline as run builds it.
       const runInput =
         name && ctx.values.write
@@ -2205,7 +2207,12 @@ const COMMANDS: readonly Command[] = [
     usage: "probe [-i name] [--capabilities]",
     summary: "Sign in and open Scripts - Background; runs nothing (--capabilities: one compile test)",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "no-discover", "capabilities", "no-history"],
+    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "no-discover", "capabilities"],
+    // A probe is never in write mode: its own --no-history line, not run's (B-024).
+    ownOptions: {
+      "no-history": { type: "boolean", help: ["--no-history", "Do not append probe --capabilities to the local history; refused on a protected instance"] },
+    },
+    ownOptionsAfter: true,
     handler: async (ctx) => {
       warnNoDiscover(ctx);
       requireReason(ctx);
@@ -2642,11 +2649,13 @@ const COMMANDS: readonly Command[] = [
       const profile = selectInstance(ctx);
       ctx.frame = await runFrame(ctx);
       refuseOnProtected(ctx, profile.protected);
+      refuseWriteModeFlags(values);
       refuseInsecureTransport(ctx, profile);
       requireTicket(ctx, profile);
       const { waiver } = ticketOf(ctx, profile);
       const policyFlags = policyFlagsOf(ctx);
-      // With --write, data changes are recorded for rollback unless --no-rollback (ARCH-13, SEC-R-24).
+      // --write always records data changes for rollback (ARCH-13, SEC-R-24; --no-rollback with it is refused above,
+      // B-024); without --write only --rollback does.
       const rollback = values.write ? !values["no-rollback"] : Boolean(values.rollback);
       const flags = {
         rollback,
@@ -2695,6 +2704,7 @@ const COMMANDS: readonly Command[] = [
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       // B-255: write mode is --write, or a W/X write the analyzer found; a failed or unknown run in it is never re-run as it is.
       const writeMode = policyFlags.write || verdict.mode === "write";
+      refuseWriteModeFlags(values, verdict);
       // A protected instance gets the read-only wrapper, without A4S's write helpers (B-227); the dry run shows it too.
       // B-034: in write mode, before() checks the literal write targets against the never list.
       const hooks = runHooks(verdict, { maxResult: resultLimit, protected: profile.protected, write: writeMode });
@@ -2780,35 +2790,19 @@ const COMMANDS: readonly Command[] = [
       warnNoDiscover(ctx);
       const knowledge = knowledgeReport(ctx, profile);
       // Write-ahead: the started line exists before anything is sent (SEC-R-05); on a protected
-      // instance the run stops when it cannot be written (OD-11, B-227). B-020: the run's nonce is made
-      // before it, and the line keeps the nonce's tag, which the trailer of the POST carries; --raw
-      // posts no wrapper, so it has neither.
+      // instance (OD-11, B-227), and in write mode on any profile (B-024: written and flushed under
+      // the journal's lock), the run stops when it cannot be written. sendRun writes it once the
+      // run's flight is held (B-023: the lock, the markers read, a write's marker on disk) and before
+      // the sign-in, so a refused flight writes no started line, and a line that cannot be written
+      // lands the flight as not sent, its marker removed. B-020: the run's nonce is made before it,
+      // and the line keeps the nonce's tag, which the trailer of the POST carries; --raw posts no
+      // wrapper, so it has neither.
       const runId = newRunId();
       const nonce = values.raw ? undefined : newNonce();
       const tag = nonce === undefined ? undefined : nonceTag(nonce);
       const historyWarnings: string[] = [];
-      const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script, inputHash, tag), writeMode, historyWarnings);
+      let ahead: ReturnType<typeof journalAhead> | undefined;
       const shownTarget = waiver ? { target: runTarget(profile, target, verdict, rollback, waiver) } : {};
-      if (ahead.failure) {
-        const refused: RunOutput = {
-          v: 1,
-          command: "run",
-          ok: false,
-          failure: "io",
-          message: ahead.failure.message,
-          io: ahead.failure.io,
-          instance: profile.name,
-          ran: "no",
-          returned: false,
-          logs: [],
-          ...shownTarget,
-          durationMs: 0,
-          host: new URL(profile.baseUrl).host,
-        };
-        print(ctx, refused);
-        return outcome(ctx, refused);
-      }
-      const historyFile = ahead.file;
       const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId));
       const result = await sendRun(
         profile,
@@ -2831,8 +2825,39 @@ const COMMANDS: readonly Command[] = [
               }
             : {}),
         },
-        { command: "run", id: runId, writeMode, stderr: ctx.io.stderr },
+        {
+          command: "run",
+          id: runId,
+          writeMode,
+          stderr: ctx.io.stderr,
+          ahead: () => {
+            ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script, inputHash, tag), writeMode, historyWarnings);
+            return ahead.failure;
+          },
+        },
       );
+      if (ahead?.failure) {
+        const refused: RunOutput = {
+          v: 1,
+          command: "run",
+          ok: false,
+          failure: "io",
+          message: ahead.failure.message,
+          io: ahead.failure.io,
+          instance: profile.name,
+          ran: "no",
+          returned: false,
+          logs: [],
+          ...shownTarget,
+          durationMs: 0,
+          host: new URL(profile.baseUrl).host,
+          // What landing the flight reported: a taken-over lock, or a marker that could not be removed.
+          ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        };
+        print(ctx, refused);
+        return outcome(ctx, refused);
+      }
+      const historyFile = ahead?.file;
       if (result.precondition) result.precondition = explainSchema(result.precondition, verdict);
       // Secret redaction (B-216): stdout and spill files unless the user allowed secrets for
       // this run; history always. It never changes the outcome.

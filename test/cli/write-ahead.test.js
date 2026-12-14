@@ -399,7 +399,8 @@ test("B-024 on B-023: a started line that cannot be written lands the flight as 
       const at = `${label} × ${what}`;
       assert.deepEqual([exit, json.failure, json.ran, json.io?.code, instance.calls], [2, "io", "no", code, []], `${at}: ${JSON.stringify(json)}`);
       assert.deepEqual(atJournal, { locks: 1, markers: writeMode ? 1 : 0 }, `${at}: the flight was held first`);
-      assert.equal(nodeFs.existsSync(flightOf(env, key)), false, `${at}: the marker and the lock went with the refusal`);
+      // B-239: the started line bound the key and made its salt first; those stay, as after a run.
+      assert.deepEqual(flightLeft(env, key), [], `${at}: the marker and the lock went with the refusal`);
       assert.equal(json.warnings, undefined, `${at}: landing the flight reported nothing`);
       // Nothing was sent, so no marker refuses the script as unresolved: it runs next.
       const next = fakeFetch(scriptsBackground(scriptResult(1)));
@@ -482,7 +483,8 @@ test("B-024 with B-931: a write B-931's gate refuses writes no started line and 
       statuses,
       `${label}: no started line`,
     );
-    assert.equal(nodeFs.existsSync(flightOf(env)), false, `${label}: no lock and no marker`);
+    // B-239: a never block's blocked line bound the key and made its salt first; those stay.
+    assert.deepEqual(flightLeft(env), [], `${label}: no lock and no marker`);
   }
 });
 

@@ -12,6 +12,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- The history keeps no plain hash (B-239, OD-19): lines are `v: 3`, and the script (`scriptHmac`),
+  the run's input (`inputHmac`, in place of `inputHash`), each `--file` (`flags.files[].hmac`) and the
+  result (`hmac`, of its masked, key-sorted JSON, with `maskVersion`) are HMACs under the instance
+  key's history key, `<keyId>:<hex>`. The first command that writes such a line binds the instance
+  key to the profile's host and creates the key. One more rewrite of each history file turns a
+  `v: 2` line's `scriptSha256` into `scriptHmac` where the kept script and its host's key allow it,
+  and drops the other plain hashes; readers take both versions, and a run sweeps the history
+  once. `history show` and `list` are marked `untrusted`, pass the tripwire and stay within the
+  stdout budget (`truncated: true`); `history list --limit` is at most 200. A set
+  `AI4SNOW_HISTORY_RESULTS` gets one warning in `run` and `doctor`.
 - One instance key for every store (B-025, OD-56): the key of the profile's host, never the
   profile's name, so profiles on one host are aliases. A history fingerprint is now
   `<keyId>:<hex>`, an HMAC under HKDF-SHA256 of the installation key (`history.key`) with the

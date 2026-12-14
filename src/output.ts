@@ -339,6 +339,11 @@ export interface HistoryListOutput {
   instance: string;
   total: number;
   entries: Omit<HistoryRecord, "started" | "finished" | "blocked" | "legacy">[];
+  /** B-239: the journal is untrusted (it holds instance messages and can be edited): `["entries"]`. */
+  untrusted?: string[];
+  /** B-239: strings, arrays or objects of `entries` were cut to fit the stdout budget (fitHistory). */
+  truncated?: true;
+  warnings?: string[];
 }
 
 export interface HistoryShowOutput {
@@ -347,6 +352,90 @@ export interface HistoryShowOutput {
   ok: true;
   instance: string;
   entry: HistoryRecord;
+  /** B-239: `["entry"]`, as for `history list`. */
+  untrusted?: string[];
+  /** B-239: strings, arrays or objects of `entry` were cut to fit the stdout budget (fitHistory). */
+  truncated?: true;
+  warnings?: string[];
+}
+
+/**
+ * B-239: the cuts `history show` and `list` try in turn, mildest first, until their document fits
+ * the stdout budget. No cut prints deeper than the tripwire scans (20 levels, src/untrusted.ts).
+ */
+const HISTORY_CUTS = [
+  { chars: 4096, items: 200, depth: 16 },
+  { chars: 1024, items: 50, depth: 8 },
+  { chars: 256, items: 20, depth: 5 },
+  { chars: 64, items: 5, depth: 3 },
+] as const;
+/** What an entry keeps when no cut fits: what `history list` shows of a run first. */
+const HISTORY_LEAST = ["id", "at", "command", "status"] as const;
+
+/**
+ * A copy of `value` with each string over `chars` characters cut to them plus `…(<n> bytes)`, each
+ * array or object past `items` members cut, and levels below `depth` replaced by a note. Object
+ * keys are never cut, so two keys never merge.
+ */
+function cutValue(value: unknown, cut: (typeof HISTORY_CUTS)[number], depth = 0): unknown {
+  if (typeof value === "string") {
+    if (value.length <= cut.chars) return value;
+    // Never half a surrogate pair.
+    const end = /[\uD800-\uDBFF]/.test(value[cut.chars - 1] ?? "") ? cut.chars - 1 : cut.chars;
+    return `${value.slice(0, end)}…(${Buffer.byteLength(value)} bytes)`;
+  }
+  if (value === null || typeof value !== "object") return value;
+  if (depth >= cut.depth) return "…(deeper levels cut)";
+  if (Array.isArray(value)) return value.slice(0, cut.items).map((item) => cutValue(item, cut, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .slice(0, cut.items)
+      .map(([key, item]) => [key, cutValue(item, cut, depth + 1)]),
+  );
+}
+
+/** True when `value` nests deeper than `depth` levels (checked no deeper than that). */
+function deeperThan(value: unknown, depth: number): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (depth === 0) return true;
+  return Object.values(value as Record<string, unknown>).some((item) => deeperThan(item, depth - 1));
+}
+
+/** An entry reduced to HISTORY_LEAST, each a string of at most 64 characters. */
+function leastEntry(entry: unknown): Record<string, unknown> {
+  const record = (entry ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(HISTORY_LEAST.filter((name) => typeof record[name] === "string").map((name) => [name, cutValue(record[name], HISTORY_CUTS[3])]));
+}
+
+/**
+ * B-239: a `history show` or `list` document whose printed size (`size`: the bytes `render` writes,
+ * with the command's flags and its tripwire warning) is within `budget`: its `field` (`entry` or
+ * `entries`) cut by the mildest of HISTORY_CUTS that fits, with `truncated: true` (also when it
+ * fits but nests deeper than that cut prints). When none fits,
+ * every entry keeps only its id, time, command and status, and `history list` drops its oldest
+ * entries until the document fits. A document that fits is returned as it is.
+ */
+export function fitHistory<T extends HistoryShowOutput | HistoryListOutput>(
+  document: T,
+  field: "entry" | "entries",
+  budget: number,
+  size: (document: T) => number,
+): T {
+  const record = document as unknown as Record<string, unknown>;
+  // Deeper than the mildest cut prints, it is cut even when it fits: the tripwire scans no deeper.
+  if (!deeperThan(record[field], HISTORY_CUTS[0].depth) && size(document) <= budget) return document;
+  for (const cut of HISTORY_CUTS) {
+    const fitted = { ...document, [field]: cutValue(record[field], cut), truncated: true };
+    if (size(fitted) <= budget) return fitted;
+  }
+  if (field === "entry") return { ...document, entry: leastEntry(record.entry), truncated: true };
+  const entries = (record.entries as unknown[]).map(leastEntry);
+  let fitted = { ...document, entries, truncated: true };
+  while (entries.length && size(fitted) > budget) {
+    entries.pop();
+    fitted = { ...document, entries: [...entries], truncated: true };
+  }
+  return fitted;
 }
 
 export interface HistoryPurgeOutput {

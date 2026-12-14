@@ -418,6 +418,25 @@ export function readBinding(dataDir: string, key: string): Binding | undefined {
   return read.state === "ok" ? read.binding : undefined;
 }
 
+/**
+ * B-239: the history key the sweep uses for the `scriptHmac` of an old started line: only a key
+ * that exists, and only while the instance key's binding reads and names this host, so the sweep
+ * never creates a key or a binding for a host it only read in a line, nor uses a key bound to
+ * another host. Undefined otherwise, and for a host that names no instance key.
+ */
+export function journalKey(folders: KeyFolders, host: string): DerivedKey | undefined {
+  let key: string;
+  try {
+    key = instanceKey(host);
+    checkKey(key);
+  } catch {
+    return undefined;
+  }
+  const binding = readBinding(folders.dataDir, key);
+  if (!binding || binding.host !== hostOf(host)) return undefined;
+  return deriveKey("history", key, folders, false);
+}
+
 export interface Sighting {
   /** The profile's host. */
   host: string;

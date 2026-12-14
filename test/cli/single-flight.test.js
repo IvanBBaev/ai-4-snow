@@ -398,7 +398,8 @@ test(
       });
       assert.deepEqual([out.exit, out.json.ran, posts(instance.instance)], [2, "no", 0], `${label}: ${out.stdout}`);
       assert.equal(instance.atSignIn()?.length, 1, `${label}: its marker was on disk at the sign-in`);
-      assert.equal(existsSync(state(own.env)), false, `${label}: the marker went, and the lock`);
+      // B-239: the started line bound the key and made its salt first; those stay.
+      assert.deepEqual(flightLeft(own.env), [], `${label}: the marker went, and the lock`);
     }
     // An unknown outcome (a page without the wrapper's markers, exit 4) keeps it; the lock went with the run.
     const unknown = await runCli(write, { env, fetchImpl: fakeFetch(scriptsBackground(NO_MARKER)).fetchImpl });
@@ -437,7 +438,8 @@ test(
       const instance = fakeFetch({});
       const out = await runCli(argv, { env, fetchImpl: instance.fetchImpl });
       assert.deepEqual([out.exit, out.json.failure, out.json.ran, instance.calls], [3, failure, "no", []], `${label}: ${out.stdout}`);
-      assert.equal(existsSync(state(env)), false, `${label}: no lock and no marker`);
+      // B-239: a never block's blocked line bound the key and made its salt first; those stay.
+      assert.deepEqual(flightLeft(env), [], `${label}: no lock and no marker`);
     }
     // Approved, the same write takes the lock and its marker before its sign-in, and its final outcome removes both.
     const lock = path.join(state(env), "inflight", sha256(WRITE), "lock");

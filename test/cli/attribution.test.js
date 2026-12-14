@@ -14,6 +14,7 @@ import { probe, runScript, withExecutor } from "../../build/runner.js";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { journalHmac } from "../support/journal.mjs";
 import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -289,7 +290,10 @@ test("a planted secret in the script, reason, ticket or platform message reaches
     .find((entry) => entry.kind === "started");
   assert.equal(started.scriptMasked, true);
   assert.match(started.script, /var password = "\[REDACTED:secret\]";/);
-  assert.equal(started.scriptSha256, createHash("sha256").update(readFileSync(script, "utf8")).digest("hex"));
+  // B-239: an HMAC of the script as sent, secrets and all, never a plain hash of it.
+  assert.equal(started.scriptHmac, journalHmac(env, started.host, readFileSync(script, "utf8")));
+  assert.equal("scriptSha256" in started, false);
+  assert.ok(!journal.includes(createHash("sha256").update(readFileSync(script, "utf8")).digest("hex")), "no plain hash of the script");
 });
 
 test("the journal masks the secrets of an outcome message, a blocked message and a suppression reason (B-276)", () => {

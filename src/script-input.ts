@@ -203,8 +203,11 @@ export function hiddenParamWarning(name: string, text: string): string | undefin
  * posted form the input hash binds does not depend on it (B-017). A file with hidden characters
  * gets one warning (B-021).
  */
-export function readParamFiles(specs: readonly string[], guard: FileGuardOptions): { params: Record<string, string>; files: ParamFile[]; warnings: string[] } {
-  const read: { file: ParamFile; text: string }[] = [];
+export function readParamFiles(
+  specs: readonly string[],
+  guard: FileGuardOptions,
+): { params: Record<string, string>; files: ParamFile[]; warnings: string[]; contents: Record<string, Buffer> } {
+  const read: { file: ParamFile; text: string; bytes: Buffer }[] = [];
   const warnings: string[] = [];
   let total = 0;
   for (const spec of specs) {
@@ -237,7 +240,7 @@ export function readParamFiles(specs: readonly string[], guard: FileGuardOptions
       if (error instanceof InputError) throw new InputError(`--file ${name}: ${error.message.replace(/^the script/, "the file")}`, error.hint);
       throw error;
     }
-    read.push({ file: { name, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }, text });
+    read.push({ file: { name, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }, text, bytes });
     const warning = hiddenParamWarning(name, text);
     if (warning) warnings.push(warning);
   }
@@ -246,7 +249,10 @@ export function readParamFiles(specs: readonly string[], guard: FileGuardOptions
   // No prototype: every name, `constructor` included, is an own key that the POST carries.
   const params = Object.create(null) as Record<string, string>;
   for (const { file, text } of read) params[file.name] = text;
+  // Each file's bytes, for the HMAC the journal keeps of it (B-239); never written anywhere.
+  const contents = Object.create(null) as Record<string, Buffer>;
+  for (const { file, bytes } of read) contents[file.name] = bytes;
   // Every file the input hash binds is a parameter the POST carries, and no other.
   if (Object.keys(params).join("\n") !== files.map((file) => file.name).join("\n")) throw new Error("--file: the parameters differ from the files read");
-  return { params, files, warnings };
+  return { params, files, warnings, contents };
 }

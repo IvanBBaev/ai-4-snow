@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { appendHistory } from "../build/history.js";
 import { writeKnowledge } from "../build/knowledge/store.js";
 import { looksLikeInstructions, markdownBlock, visibleText } from "../build/untrusted.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -197,4 +198,31 @@ test("the schemas take `analysis` in `untrusted` only with the analysis itself, 
   assert.equal(SCHEMAS.error(without(refused)), false, "error, protected: analysis listed but absent");
   assert.equal(SCHEMAS.check({ ...check, untrusted: ["analysis", "result"] }), false, "check: only analysis can be listed");
   assert.equal(SCHEMAS.error({ ...blocked, untrusted: ["analyses"] }), false, "error: a misspelt entry");
+});
+
+test("history list and show mark the journal untrusted, and the tripwire warns about an entry edited to instruct the agent (B-239)", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  const line = (id, failure) => ({
+    v: 3,
+    kind: "blocked",
+    id,
+    at: "2026-01-02T00:00:00.000Z",
+    command: "run",
+    instance: "dev",
+    decision: "blocked",
+    failure,
+    message: "Not sent.",
+    flags: {},
+  });
+  appendHistory("dev", line("b1", "blocked"), dataDir(env));
+  const clean = await runCli(["history", "list", "-i", "dev"], { env });
+  assert.deepEqual([clean.json.untrusted, clean.json.warnings], [["entries"], undefined]);
+  appendHistory("dev", line("b2", INJECTION), dataDir(env));
+  const list = await runCli(["history", "list", "-i", "dev"], { env });
+  assert.deepEqual([list.json.untrusted, list.json.warnings], [["entries"], ["instance data contains instruction-like text in entries"]]);
+  const show = await runCli(["history", "show", "b2", "-i", "dev"], { env });
+  assert.deepEqual([show.json.untrusted, show.json.warnings], [["entry"], ["instance data contains instruction-like text in entry"]]);
+  const other = await runCli(["history", "show", "b1", "-i", "dev"], { env });
+  assert.deepEqual([other.json.untrusted, other.json.warnings], [["entry"], undefined]);
 });

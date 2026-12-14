@@ -43,6 +43,7 @@ import {
 import { CliError } from "./errors.js";
 import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
 import { inventoryKeys } from "./keys.js";
+import { historyResultsWarning } from "./history.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
 import { knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
@@ -280,7 +281,7 @@ export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: 
 export function keysCheck(env: Env, platform: NodeJS.Platform, home: string): DoctorCheck {
   const keys = inventoryKeys({ configDir: pathsFor(env, platform).configDir, dataDir: home }, platform);
   const install = {
-    absent: "no installation key yet (the first run that returns a result creates it)",
+    absent: "no installation key yet (the first history line that keeps a fingerprint creates it)",
     ok: "the installation key is present",
     bad: "the installation key is unusable",
   }[keys.install];
@@ -292,13 +293,17 @@ export function keysCheck(env: Env, platform: NodeJS.Platform, home: string): Do
     ...(keys.badSalts ? [`${keys.badSalts} salt(s) unusable: that instance's fingerprints are left out`] : []),
     ...(keys.badStoryKeys ? [`${keys.badStoryKeys} story key(s) unusable`] : []),
   ];
-  if (!problems.length) return ok("keys", detail);
+  // B-239: the variable that once kept result values is ignored; doctor says so once.
+  const ignored = historyResultsWarning(env);
+  if (!problems.length && !ignored) return ok("keys", detail);
   return warn(
     "keys",
-    `${detail}; ${problems.join("; ")}`,
-    keys.installLoose && !problems.some((p) => p.includes("unusable") || p.includes("not 64"))
-      ? "chmod 600 the installation key (history.key in the config folder)"
-      : "the user checks history.key in the config folder and state/<key>/keys.salt and stories/<key>/<story>/story.key in the data folder: a link or a second hard link to it, or a changed file, is what makes it unusable; restore it from a backup, or remove it only to start over (what it keyed then reads unknown)",
+    [detail, ...problems, ...(ignored ? [ignored] : [])].join("; "),
+    !problems.length
+      ? "unset AI4SNOW_HISTORY_RESULTS"
+      : keys.installLoose && !problems.some((p) => p.includes("unusable") || p.includes("not 64"))
+        ? "chmod 600 the installation key (history.key in the config folder)"
+        : "the user checks history.key in the config folder and state/<key>/keys.salt and stories/<key>/<story>/story.key in the data folder: a link or a second hard link to it, or a changed file, is what makes it unusable; restore it from a backup, or remove it only to start over (what it keyed then reads unknown)",
   );
 }
 

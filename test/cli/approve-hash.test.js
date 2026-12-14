@@ -19,6 +19,7 @@ import { LIVE_FILE } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { asDryRun, dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { inputHmacOf } from "../support/journal.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { assertSchema } from "../support/schema.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -396,11 +397,16 @@ test("AC 1: one changed byte of the script or of a --file, a flag, the instance 
   assert.deepEqual([readHistory("dev", dataDir(env)), readHistory("other", dataDir(env))], [[], []], "a refused approval writes no history");
   // The unchanged input runs, once, and its started line keeps the dry run's input hash.
   const runs = fakeFetch(scriptsBackground(scriptResult(1)));
-  const ok = await runCli([...writeArgv(setup), ...approve], { env, fetchImpl: runs.fetchImpl });
+  const seen = [];
+  const ok = await runCli([...writeArgv(setup), ...approve], { env, fetchImpl: runs.fetchImpl, seams: { observeApproval: (approval) => seen.push(approval) } });
   assert.equal(ok.exit, 0, ok.stdout);
   assert.match(posted(runs), /Printer jam in room 4/);
   assert.equal(runs.calls.filter((call) => call.key === "POST sys.scripts.do").length, 1);
-  assert.equal(readHistory("dev", dataDir(env)).at(-1).started.inputHash, inputHash);
+  // B-239: the started line keeps an HMAC of the input the dry run hashed, never the plain hash.
+  const { started } = readHistory("dev", dataDir(env)).at(-1);
+  assert.equal(seen.at(-1).input.hash, inputHash);
+  assert.equal(started.inputHmac, inputHmacOf(env, started.host, seen.at(-1).input.record));
+  assert.equal("inputHash" in started, false);
   // Unbound flags keep the hash (B-017's list: --no-history, --es, --retry-auth, --no-discover, the output flags); a write
   // refuses --no-history (B-024, above).
   for (const unbound of [["--retry-auth"], ["--pretty", "--quiet", "--max-stdout", "100000"]]) {

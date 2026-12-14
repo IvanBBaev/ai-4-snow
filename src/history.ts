@@ -38,21 +38,39 @@ import {
   readSync,
   renameSync,
   rmSync,
+  statSync,
+  type BigIntStats,
   writeFileSync,
   writeSync,
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "./config.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
-import { maskLogLine } from "./mask.js";
+import { MASK_VERSION, maskLogLine } from "./mask.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
 
-export const HISTORY_VERSION = 2;
+/** The version of every line this CLI appends (B-239: keyed fingerprints only). Readers take v2 lines too. */
+export const HISTORY_VERSION = 3;
+/** The line versions readers take: v2 (B-211 to B-025), v3 (B-239). */
+export type LineVersion = 2 | 3;
+
+/** A line version readers take. */
+export function isLineVersion(value: unknown): value is LineVersion {
+  return value === 2 || value === HISTORY_VERSION;
+}
 
 export type HistoryCommand = "run" | "discover" | "probe" | "doctor";
 
+/** One `--file` as the journal keeps it (B-239): its name, its length and an HMAC of its bytes, never its text or a plain hash. */
+export interface JournalFile {
+  name: string;
+  bytes: number;
+  /** `<keyId>:<hex>` under the instance key's history key; absent without a key. */
+  hmac?: string;
+}
+
 export interface StartedEntry {
-  v: 2;
+  v: LineVersion;
   kind: "started";
   id: string;
   at: string;
@@ -67,12 +85,19 @@ export interface StartedEntry {
   ticket: string | null;
   /** B-227: the profile's SN_TICKET_WAIVER, when it stood in for the ticket on a protected instance. */
   ticketWaiver?: string;
-  /** B-017: a run's input hash, as its dry run prints it (B-239 turns it into an HMAC). */
-  inputHash?: string;
+  /**
+   * B-239: `<keyId>:<hex>`, an HMAC of B-017's input record (the text its `inputHash` is the SHA-256
+   * of) under the instance key's history key. A v2 line held the plain `inputHash`, which the sweep drops.
+   */
+  inputHmac?: string;
   /** B-020: the tag of the nonce a run's or a probe's POST is wrapped with, which its trailer carries as `n=`; never the nonce. */
   nonceTag?: string;
-  scriptSha256?: string;
-  /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptSha256` is the hash of the script as sent. */
+  /**
+   * B-239: `<keyId>:<hex>`, an HMAC of the script as sent under the instance key's history key; absent
+   * without a key. A v2 line held a plain `scriptSha256`: the sweep replaces it from the stored script.
+   */
+  scriptHmac?: string;
+  /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptHmac` is of the script as sent. */
   script?: string;
   scriptMasked?: true;
 }
@@ -88,11 +113,14 @@ export interface Outcome {
 /** What a finished line keeps of a result: never its value (B-252). */
 export interface ResultRecord {
   returned: boolean;
+  /** B-239: the masking version (src/mask.ts) of the result `hmac` fingerprints; with `hmac` only. */
+  maskVersion?: number;
   /** historyShape: types only; every object is a map, without its key names. */
   shape?: unknown;
   bytes?: number;
   /**
-   * `<keyId>:<hex>`: HMAC-SHA256 of the result's JSON under the instance key's history key (B-025);
+   * `<keyId>:<hex>`: HMAC-SHA256 of the masked result's canonical JSON (object keys sorted) under the
+   * instance key's history key (B-025, B-239);
    * absent without a key. A line written before B-025 holds a bare hex HMAC under a key per
    * profile, which compares `unknown` with every other (compareFingerprints).
    */
@@ -100,7 +128,7 @@ export interface ResultRecord {
 }
 
 export interface FinishedEntry {
-  v: 2;
+  v: LineVersion;
   kind: "finished";
   id: string;
   at: string;
@@ -143,7 +171,7 @@ export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry, readonly strin
 };
 
 export interface BlockedEntry {
-  v: 2;
+  v: LineVersion;
   kind: "blocked";
   id: string;
   at: string;
@@ -153,8 +181,8 @@ export interface BlockedEntry {
   failure: string;
   message: string;
   flags: Record<string, unknown>;
-  /** Analyzer refusals (B-210): the verdict, without the script's values. */
-  scriptSha256?: string;
+  /** Analyzer refusals (B-210): an HMAC of the script as sent, `<keyId>:<hex>` (B-239); absent without a key. */
+  scriptHmac?: string;
   analysis?: {
     engine: string;
     decision: string;
@@ -169,7 +197,7 @@ export type HistoryLine = StartedEntry | FinishedEntry | BlockedEntry;
 
 /** The first line of a file this version wrote: its older lines are scrubbed (B-252). Readers skip it. */
 export interface ScrubbedMarker {
-  v: 2;
+  v: LineVersion;
   kind: "scrubbed";
   at: string;
   scrub: number;
@@ -186,7 +214,8 @@ export interface HistoryRecord {
   failure?: string;
   ran?: string;
   durationMs?: number;
-  scriptSha256?: string;
+  /** The started line's `scriptHmac` (B-239). */
+  scriptHmac?: string;
   started?: StartedEntry;
   finished?: FinishedEntry;
   blocked?: BlockedEntry;
@@ -227,10 +256,19 @@ export interface HistoryOptions {
   maxPieces?: number;
   /** Gets a warning for each file the sweep could not scrub (it is tried again later). */
   warn?: (message: string) => void;
+  /**
+   * B-239: the history key of a v2 started line's host, for the `scriptHmac` the sweep writes in
+   * place of its plain `scriptSha256` (only a key that exists and whose stores are that host's own;
+   * the CLI passes keys.ts journalKey). Without one, the plain hash is dropped and nothing replaces it.
+   */
+  keyOf?: (host: string) => DerivedKey | undefined;
 }
 
-/** The scrub rule's version; a marker with a lower one makes the next write scrub again. */
-const SCRUB_VERSION = 1;
+/**
+ * The scrub rule's version; a marker with a lower one makes the next write scrub again. 2 (B-239):
+ * the plain script, input and file hashes of v2 lines go too.
+ */
+const SCRUB_VERSION = 2;
 export const HISTORY_LOCK_WAIT_MS = 10_000;
 /** A scrub or purge renews its file's lock at least this often while it streams; the lock's TTL is this plus LOCK_GRACE_MS (B-022). */
 const HISTORY_RENEW_MS = 10_000;
@@ -251,9 +289,19 @@ const MAX_LINE_PIECES = 1024;
 const MAX_NESTING = 512;
 /** Where a glued line may be cut: before each `{"v":`. */
 const PIECE_START = '{"v":';
-/** How every line this CLI appends starts: JSON.stringify writes `v` and `kind` first. */
-const ENTRY_HEAD = `{"v":${HISTORY_VERSION},"kind":"`;
+/** How every line this CLI appends starts, in each version readers take: JSON.stringify writes `v` and `kind` first. */
+const ENTRY_HEADS = [2, HISTORY_VERSION].map((v) => `{"v":${v},"kind":"`);
 const ENTRY_KINDS = ["started", "finished", "blocked", "scrubbed"].map((kind) => `${kind}"`);
+
+/**
+ * B-239: the one warning a set `AI4SNOW_HISTORY_RESULTS` gets, in `run` and `doctor`: the variable
+ * once kept result values (B-211) and is read nowhere else. Undefined when it is not set.
+ */
+export function historyResultsWarning(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  return env.AI4SNOW_HISTORY_RESULTS === undefined
+    ? undefined
+    : "AI4SNOW_HISTORY_RESULTS is set and ignored: the history keeps no result value on any profile, and no variable changes that; unset it";
+}
 
 export function historyFile(instance: string, home: string = dataHome()): string {
   return path.join(home, "history", `${instance}.jsonl`);
@@ -367,11 +415,35 @@ export function scrubShape(shape: unknown): unknown {
   return { [MAP_SHAPE]: kinds(named.map((key) => descriptorKind(record[key]))), size: named.length + (Number.isSafeInteger(more) && more > 0 ? more : 0) };
 }
 
-/** What a finished line keeps of a result: its shape, size and keyed fingerprint, never the value (B-252). */
+/** JSON with object keys sorted at every depth (by UTF-16 code unit), the text a result fingerprint is of (B-239). */
+export function canonicalResult(value: unknown): string {
+  const sorted = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(sorted);
+    if (item === null || typeof item !== "object") return item;
+    const record = item as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map((key) => [key, sorted(record[key])]),
+    );
+  };
+  return JSON.stringify(sorted(value)) ?? "null";
+}
+
+/**
+ * What a finished line keeps of a result: its shape, size and keyed fingerprint, never the value
+ * (B-252). `value` is the result as masked for every output (redactRun, at most 256 levels deep):
+ * the fingerprint is an HMAC of its canonical JSON, and `maskVersion` names that masking (B-239).
+ */
 export function recordResult(returned: boolean, value: unknown, key?: DerivedKey): ResultRecord {
   if (!returned) return { returned: false };
   const json = JSON.stringify(value) ?? "null";
-  return { returned: true, shape: historyShape(value), bytes: Buffer.byteLength(json), ...(key ? { hmac: keyedFingerprint(key, json) } : {}) };
+  return {
+    returned: true,
+    shape: historyShape(value),
+    bytes: Buffer.byteLength(json),
+    ...(key ? { hmac: keyedFingerprint(key, canonicalResult(value)), maskVersion: MASK_VERSION } : {}),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -408,15 +480,51 @@ function scrubLegacyResult(result: Record<string, unknown>): Record<string, unkn
   return { ...kept, returned: true, shape: scrubShape(result.shape), ...(typeof result.bytes === "number" ? { bytes: result.bytes } : {}) };
 }
 
+/** A v2 line's `flags.files` without the plain hash of each file (B-239); the same flags when none has one. */
+function scrubFiles(flags: unknown): unknown {
+  if (!isRecord(flags) || !Array.isArray(flags.files)) return flags;
+  const files = flags.files as unknown[];
+  if (!files.some((file) => isRecord(file) && "sha256" in file)) return flags;
+  return {
+    ...flags,
+    files: files.map((file) => (isRecord(file) && "sha256" in file ? Object.fromEntries(Object.entries(file).filter(([name]) => name !== "sha256")) : file)),
+  };
+}
+
+/**
+ * A v2 started or blocked line without the plain hashes B-239 replaces: `scriptSha256` becomes
+ * `scriptHmac`, an HMAC of the stored script under its host's key, when the line keeps the script as
+ * sent (not masked) and `keyOf` gives a key; `inputHash` and each file's `sha256` go. The same
+ * object when the line holds none of them.
+ */
+function scrubHashes(line: Record<string, unknown>, keyOf?: HistoryOptions["keyOf"]): Record<string, unknown> {
+  const flags = scrubFiles(line.flags);
+  if (!("scriptSha256" in line) && !("inputHash" in line) && flags === line.flags) return line;
+  const { scriptSha256: _script, inputHash: _input, ...rest } = line;
+  let scriptHmac: string | undefined;
+  if (line.kind === "started" && typeof line.script === "string" && line.scriptMasked !== true && typeof line.host === "string" && !("scriptHmac" in line)) {
+    let key: DerivedKey | undefined;
+    try {
+      key = keyOf?.(line.host);
+    } catch {
+      key = undefined;
+    }
+    if (key) scriptHmac = keyedFingerprint(key, line.script);
+  }
+  return { ...rest, ...(flags !== line.flags ? { flags } : {}), ...(scriptHmac ? { scriptHmac } : {}) };
+}
+
 /**
  * A stored line as B-252 keeps it: an old finished line without the result's value and plain
  * hash, its shape without key names; a 0.1 line (`{at, options, script, result}`, before history
  * v2) with its run result cut down the same way. Every other line, and every line this version
  * wrote, comes back as it is (the same object); a scrubbed line comes back equal.
  */
-export function scrubLine(line: unknown): unknown {
+export function scrubLine(line: unknown, keyOf?: HistoryOptions["keyOf"]): unknown {
   if (!isRecord(line)) return line;
-  if (line.v === HISTORY_VERSION) {
+  // Every version: a v3 line never holds a plain hash, but one that does (an older CLI's append after the marker, an edit) loses it too.
+  if (isLineVersion(line.v) && (line.kind === "started" || line.kind === "blocked")) return scrubHashes(line, keyOf);
+  if (isLineVersion(line.v)) {
     if (line.kind !== "finished" || !isRecord(line.result)) return line;
     const result = scrubResult(line.result);
     return result === line.result ? line : { ...line, result };
@@ -426,7 +534,7 @@ export function scrubLine(line: unknown): unknown {
 }
 
 function isMarker(line: unknown): boolean {
-  return isRecord(line) && line.v === HISTORY_VERSION && line.kind === "scrubbed";
+  return isRecord(line) && isLineVersion(line.v) && line.kind === "scrubbed";
 }
 
 function parseOne(text: string): unknown {
@@ -491,32 +599,40 @@ function placeholderLine(head: string, bytes: number, why: "oversized" | "unread
   const keep = (names: string[]): Record<string, unknown> =>
     Object.fromEntries(names.filter((name) => Object.hasOwn(members, name) && PLACEHOLDER_TYPES[name]?.(members[name])).map((name) => [name, members[name]]));
   if (!holdsResult(members)) return undefined;
-  if (members.v === HISTORY_VERSION) return { ...keep(["v", "kind", "id", "at", "outcome"]), result: { [why]: bytes } };
+  if (isLineVersion(members.v)) return { ...keep(["v", "kind", "id", "at", "outcome"]), result: { [why]: bytes } };
   return { ...keep(["at", "options", "script"]), result: { [why]: bytes } };
 }
 
 const isString = (value: unknown): boolean => typeof value === "string";
 const isScalar = (value: unknown): boolean => value === null || ["string", "number", "boolean"].includes(typeof value);
-/** An object whose members are all scalars, as this CLI writes an outcome and 0.1 wrote its options. */
-const isFlat = (value: unknown): boolean => isRecord(value) && Object.values(value).every(isScalar);
+/** The members an outcome has, as this CLI writes it (Outcome). */
+const OUTCOME_KEYS = new Set(["ok", "failure", "ran", "cancel", "message"]);
+/** The members 0.1 wrote in a line's options. */
+const OPTIONS_KEYS = new Set(["scope", "rollback", "raw", "timeoutMs"]);
+/** An object of scalars with only the members `known` names, as this CLI writes an outcome and 0.1 wrote its options. */
+const isFlat =
+  (known: ReadonlySet<string>) =>
+  (value: unknown): boolean =>
+    isRecord(value) && Object.entries(value).every(([name, item]) => known.has(name) && isScalar(item));
 /**
- * The type of each member a placeholder keeps, as this CLI writes it (`v` and `kind` are checked
- * by holdsResult). A line cut short just where such a value starts reads the line glued on there
- * as that member (FIX-022): a member of another type is left out.
+ * The type of each member a placeholder keeps, as this CLI writes it (holdsResult also checks `v`
+ * and `kind`). A line cut short just where such a value starts reads the line glued on there as
+ * that member (FIX-022): a member of another type, or an object with a member this CLI never
+ * writes there, is left out (B-239).
  */
 const PLACEHOLDER_TYPES: Record<string, (value: unknown) => boolean> = {
-  v: () => true,
-  kind: () => true,
+  v: isLineVersion,
+  kind: isString,
   id: isString,
   at: isString,
   script: isString,
-  outcome: isFlat,
-  options: isFlat,
+  outcome: isFlat(OUTCOME_KEYS),
+  options: isFlat(OPTIONS_KEYS),
 };
 
 /** True when a line's leading members make it a finished line or a 0.1 line, the kinds that can hold a whole result. */
 function holdsResult(members: Record<string, unknown>): boolean {
-  return (members.v === HISTORY_VERSION && members.kind === "finished") || (members.v === undefined && typeof members.at === "string");
+  return (isLineVersion(members.v) && members.kind === "finished") || (members.v === undefined && typeof members.at === "string");
 }
 
 /** A line of a history file: its text, or the start of a line longer than the limit. */
@@ -563,7 +679,7 @@ function* fileLines(fd: number, maxLine: number): Generator<FileLine> {
 
 /** True when a line as this CLI appends it starts at `at`. */
 function startsEntry(text: string, at: number): boolean {
-  return text.startsWith(ENTRY_HEAD, at) && ENTRY_KINDS.some((kind) => text.startsWith(kind, at + ENTRY_HEAD.length));
+  return ENTRY_HEADS.some((head) => text.startsWith(head, at) && ENTRY_KINDS.some((kind) => text.startsWith(kind, at + head.length)));
 }
 
 /** What the JSON grammar lets come next after the text of a piece so far. */
@@ -677,7 +793,9 @@ function pieceHead(piece: Piece): string {
  */
 function pieceValue(piece: Piece): unknown {
   if (!("text" in piece)) {
-    const shown = Object.entries(leadingMembers(piece.head)).filter(([, value]) => isScalar(value) || isFlat(value));
+    const shown = Object.entries(leadingMembers(piece.head)).filter(
+      ([name, value]) => !PLAIN_HASH_NAMES.has(name) && (isScalar(value) || (isRecord(value) && Object.values(value).every(isScalar))),
+    );
     return placeholderLine(piece.head, piece.bytes, "oversized") ?? { ...Object.fromEntries(shown), oversized: piece.bytes };
   }
   return piece.parsed ?? placeholderLine(pieceHead(piece), piece.bytes, "unreadable");
@@ -775,8 +893,13 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
   syncFolder(path.dirname(file));
 }
 
+/** The members that held a plain hash before B-239 (v2 lines, and B-211's results). */
+const PLAIN_HASH_NAMES = new Set(["scriptSha256", "inputHash", "sha256"]);
+/** Such a member and its hex value, whole or torn off at the line's end, in the text of a line that does not parse (its value is emptied). */
+const PLAIN_HASH = /("(?:scriptSha256|inputHash|sha256)"\s*:\s*)"[0-9a-fA-F]{1,64}(?:"|$)/g;
+
 /** One piece scrubbed for the rewrite: its new text (unchanged, its exact text), null for the marker, COPY for an oversized line kept as it is. */
-function scrubPiece(piece: Piece): string | null | typeof COPY {
+function scrubPiece(piece: Piece, keyOf?: HistoryOptions["keyOf"]): string | null | typeof COPY {
   if (!("text" in piece)) {
     const placeholder = placeholderLine(piece.head, piece.bytes, "oversized");
     return placeholder ? JSON.stringify(placeholder) : COPY;
@@ -784,10 +907,11 @@ function scrubPiece(piece: Piece): string | null | typeof COPY {
   const { text, parsed } = piece;
   if (parsed === undefined) {
     const placeholder = placeholderLine(pieceHead(piece), piece.bytes, "unreadable");
-    return placeholder ? JSON.stringify(placeholder) : text;
+    // B-239: a torn line kept as text loses the values of its plain hashes (a started line's, say).
+    return placeholder ? JSON.stringify(placeholder) : text.replace(PLAIN_HASH, '$1""');
   }
   if (isMarker(parsed)) return null;
-  const scrubbed = scrubLine(parsed);
+  const scrubbed = scrubLine(parsed, keyOf);
   if (scrubbed === parsed) return text;
   const json = JSON.stringify(scrubbed);
   return json === JSON.stringify(parsed) ? text : json;
@@ -797,11 +921,16 @@ function scrubPiece(piece: Piece): string | null | typeof COPY {
  * One line scrubbed for the rewrite, piece by piece, each piece of a glued line on a line of its
  * own (FIX-022); `keep` picks the pieces to write. Null when nothing is left of it.
  */
-function scrubFileLine(line: FileLine, maxPieces: number, keep: (piece: Piece) => boolean = () => true): string | null | typeof COPY {
+function scrubFileLine(
+  line: FileLine,
+  maxPieces: number,
+  keep: (piece: Piece) => boolean = () => true,
+  keyOf?: HistoryOptions["keyOf"],
+): string | null | typeof COPY {
   const texts: string[] = [];
   for (const piece of linePieces(line, maxPieces)) {
     if (!keep(piece)) continue;
-    const text = scrubPiece(piece);
+    const text = scrubPiece(piece, keyOf);
     // Only a line over the limit is copied, and it is never cut.
     if (text === COPY) return COPY;
     if (text !== null) texts.push(text);
@@ -820,28 +949,80 @@ function isCurrentMarker(text: string): boolean {
   return isMarker(marker) && typeof (marker as ScrubbedMarker).scrub === "number" && (marker as ScrubbedMarker).scrub >= SCRUB_VERSION;
 }
 
+/** How many first lines were read (a test counts the sweep's reads of one run, B-239). */
+let firstLineReads = 0;
+
+/** The first lines read so far in this process: tests check that a run sweeps a file once (B-239). */
+export function historyFirstLineReads(): number {
+  return firstLineReads;
+}
+
 /** The first line of a file, from its first bytes only ("" when it cannot be read). */
 function firstLine(file: string): string {
+  return firstLineOf(file).text;
+}
+
+/** The first line of a file and the stat signature of the descriptor it was read through (B-239). */
+function firstLineOf(file: string): { text: string; signature?: string } {
+  firstLineReads++;
   let fd: number;
   try {
     fd = openSync(file, "r");
   } catch {
-    return "";
+    return { text: "" };
   }
   try {
+    const stat = fstatSync(fd, { bigint: true });
     const head = Buffer.alloc(256);
     const length = readSync(fd, head, 0, head.length, 0);
-    return head.toString("utf8", 0, length).split("\n")[0] ?? "";
+    return { text: head.toString("utf8", 0, length).split("\n")[0] ?? "", ...(stat.isFile() ? { signature: signatureOf(stat) } : {}) };
   } catch {
-    return "";
+    return { text: "" };
   } finally {
     closeSync(fd);
   }
 }
 
-/** True when the file starts with the marker of the current scrub. */
+/**
+ * The files this process found or made scrubbed, by what their stat said then (device, inode, size,
+ * modification and change times, B-239): the sweep reads a file's first line again only when one
+ * of them changed, so a run that sweeps before each of its history lines reads each file once. Its
+ * own appends keep the entry current.
+ */
+const SCRUBBED = new Map<string, string>();
+
+function signatureOf(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+/** The cache's look-up: a stat of the path; what is stored comes from the descriptor read (firstLineOf). */
+function statSignature(file: string): string | undefined {
+  try {
+    const stat = statSync(file, { bigint: true });
+    return stat.isFile() ? signatureOf(stat) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Records a file as scrubbed as it is now (after a scrub or an append under its lock). */
+function rememberScrubbed(file: string): void {
+  const signature = statSignature(file);
+  if (signature === undefined) SCRUBBED.delete(file);
+  else SCRUBBED.set(file, signature);
+}
+
+/** True when the file starts with the marker of the current scrub: from the cache while its stat is unchanged. */
 function isScrubbed(file: string): boolean {
-  return isCurrentMarker(firstLine(file));
+  const cached = SCRUBBED.get(file);
+  if (cached !== undefined && statSignature(file) === cached) return true;
+  const { text, signature } = firstLineOf(file);
+  if (!isCurrentMarker(text)) {
+    SCRUBBED.delete(file);
+    return false;
+  }
+  if (signature !== undefined) SCRUBBED.set(file, signature);
+  return true;
 }
 
 /** A history file's lock still held by another process after the wait (B-252; for an append, B-024). */
@@ -902,10 +1083,11 @@ function scrubLocked(file: string, options: HistoryOptions, lock: Lock): void {
   rewriteFile(
     file,
     markerLine(options.now ?? Date.now()),
-    (line) => scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES),
+    (line) => scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES, undefined, options.keyOf),
     options.maxLine ?? MAX_LINE_BYTES,
     lock,
   );
+  rememberScrubbed(file);
 }
 
 function sweptAlready(marker: string): boolean {
@@ -952,6 +1134,18 @@ function sweepFolder(folder: string, options: HistoryOptions, except: string | u
  * `warn` and is tried again next time; `except` (a file about to be deleted) is left alone.
  */
 export function sweepHistory(home: string, options: HistoryOptions = {}, except?: string): void {
+  if (options.keyOf) {
+    // One key look-up per host for the whole sweep, not one per line.
+    const keyOf = options.keyOf;
+    const keys = new Map<string, DerivedKey | undefined>();
+    options = {
+      ...options,
+      keyOf: (host) => {
+        if (!keys.has(host)) keys.set(host, keyOf(host));
+        return keys.get(host);
+      },
+    };
+  }
   const dir = path.join(home, "history");
   sweepFolder(dir, options, except, true);
   const legacy = options.legacy;
@@ -1104,6 +1298,7 @@ function appendDurably(file: string, line: HistoryLine, options: HistoryOptions)
     if (appendLine(fs, file, line)) created = true;
     // Still this append's lock: no rewrite started before the line was on disk, so the next one keeps it.
     if (!lock.held()) throw new LockLostError(lock.file, lock.epoch);
+    rememberScrubbed(file);
   } finally {
     lock.release();
   }
@@ -1139,7 +1334,7 @@ export function readHistory(instance: string, home: string = dataHome(), options
     for (const line of fileLines(fd, options.maxLine ?? MAX_LINE_BYTES)) {
       for (const piece of linePieces(line, maxPieces)) {
         const value = pieceValue(piece);
-        if (value !== undefined && !isMarker(value)) lines.push(scrubLine(value));
+        if (value !== undefined && !isMarker(value)) lines.push(scrubLine(value, options.keyOf));
       }
     }
   } finally {
@@ -1149,7 +1344,7 @@ export function readHistory(instance: string, home: string = dataHome(), options
   const byId = new Map<string, HistoryRecord>();
   lines.forEach((line, index) => {
     const entry = line as Partial<HistoryLine> & { at?: string };
-    if (entry.v !== HISTORY_VERSION) {
+    if (!isLineVersion(entry.v)) {
       records.push({ id: `legacy-${index + 1}`, at: entry.at ?? "", command: "legacy", status: "legacy", legacy: line });
       return;
     }
@@ -1162,7 +1357,7 @@ export function readHistory(instance: string, home: string = dataHome(), options
         command: started.command,
         status: "incomplete",
         ran: "unknown",
-        ...(started.scriptSha256 ? { scriptSha256: started.scriptSha256 } : {}),
+        ...(started.scriptHmac ? { scriptHmac: started.scriptHmac } : {}),
         started,
       };
       byId.set(started.id, record);
@@ -1252,16 +1447,21 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
       isCurrentMarker(first) ? first : markerLine(options.now ?? Date.now()),
       // Each piece of a glued line by its own time (FIX-022).
       (line) =>
-        scrubFileLine(line, options.maxPieces ?? MAX_LINE_PIECES, (piece) => {
-          const parsed = "text" in piece ? piece.parsed : undefined;
-          if (isMarker(parsed)) return false;
-          if (lineTime(parsed ?? leadingMembers(pieceHead(piece))) < before) {
-            removed++;
-            return false;
-          }
-          kept++;
-          return true;
-        }),
+        scrubFileLine(
+          line,
+          options.maxPieces ?? MAX_LINE_PIECES,
+          (piece) => {
+            const parsed = "text" in piece ? piece.parsed : undefined;
+            if (isMarker(parsed)) return false;
+            if (lineTime(parsed ?? leadingMembers(pieceHead(piece))) < before) {
+              removed++;
+              return false;
+            }
+            kept++;
+            return true;
+          },
+          options.keyOf,
+        ),
       options.maxLine ?? MAX_LINE_BYTES,
       lock,
     );

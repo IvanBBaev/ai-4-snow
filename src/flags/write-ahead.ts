@@ -8,6 +8,7 @@ import path from "node:path";
 import { pathsFor, type Env, type InstanceProfile } from "../config.js";
 import { isBrokenPipe, UsageError } from "../errors.js";
 import { appendHistory, historyFile, HistoryLockedError, type HistoryFs, type HistoryLine, type HistoryOptions } from "../history.js";
+import { journalKey } from "../keys.js";
 import { LockLostError } from "../lock.js";
 import type { IoDetail } from "../output.js";
 
@@ -44,12 +45,15 @@ function write(sink: { write(chunk: string): unknown }, text: string): void {
 
 /**
  * The history module's options (B-252): the old layout's history folder for the one-time sweep,
- * the clock, sweep warnings on stderr (and in `warnings`), and the test seams of the durable
+ * the key lookup for the sweep's HMACs (B-239), the clock, sweep warnings on stderr (and in `warnings`), and the test seams of the durable
  * append (B-024).
  */
-export function historyOptions(ctx: Pick<HistoryContext, "io" | "deps">, warnings?: string[]): HistoryOptions {
+export function historyOptions(ctx: Pick<HistoryContext, "io" | "deps" | "home">, warnings?: string[]): HistoryOptions {
+  const paths = pathsFor(ctx.deps.env, ctx.deps.platform);
   return {
-    legacy: path.join(pathsFor(ctx.deps.env, ctx.deps.platform).legacyDir, "history"),
+    legacy: path.join(paths.legacyDir, "history"),
+    // B-239: the sweep's scriptHmac of an old started line, under its host's key when that key exists and is bound to the host.
+    keyOf: (host) => journalKey({ configDir: paths.configDir, dataDir: ctx.home }, host),
     now: ctx.deps.now(),
     warn: (message) => {
       warnings?.push(message);

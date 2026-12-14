@@ -12,6 +12,7 @@ import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { nonceTag } from "../../build/protocol.js";
 import { asDryRun, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { inputHmacOf, journalHmac } from "../support/journal.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -81,11 +82,29 @@ async function dryHash(env, argv) {
   return out.json;
 }
 
+/**
+ * B-239: a started line keeps no plain hash. Its inputHmac is checked against the HMAC of the record
+ * the run's gate saw, and its scriptHmac against the script it keeps; the plain hashes they stand for
+ * come back as `inputHash` and `scriptSha256` for B-017's assertions.
+ */
+function keptHashes(env, started, record) {
+  assert.equal(started.inputHmac, inputHmacOf(env, started.host, record), "the started line keeps an HMAC of the run's input");
+  assert.equal(started.scriptHmac, journalHmac(env, started.host, started.script), "and of the script as sent");
+  assert.equal("inputHash" in started || "scriptSha256" in started, false, "and no plain hash");
+  return { ...started, inputHash: hashOfInput(record), scriptSha256: sha256(started.script) };
+}
+
 async function startedHash(env, argv, instance) {
+  const seen = [];
   // B-931: a write goes as the user approved its dry run.
-  const { exit, stdout } = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl, approve: true });
+  const { exit, stdout } = await runCli(argv, {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl,
+    approve: true,
+    seams: { observeApproval: (approval) => seen.push(approval) },
+  });
   assert.equal(exit, 0, stdout);
-  return readHistory(instance, dataDir(env)).at(-1).started;
+  return keptHashes(env, readHistory(instance, dataDir(env)).at(-1).started, seen.at(-1).input.record);
 }
 
 test("B-017: the dry run prints inputHash beside scriptHash, and the started line of the same run keeps the same inputHash", async () => {
@@ -238,16 +257,18 @@ test("B-017 (AC 3): a script or --file changed right after its read is not read 
     return FIXED_NOW;
   };
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-  const { exit, stdout } = await runCli(argv, { env, fetchImpl: instance.fetchImpl, cwd, now });
+  const seen = [];
+  const { exit, stdout } = await runCli(argv, { env, fetchImpl: instance.fetchImpl, cwd, now, seams: { observeApproval: (approval) => seen.push(approval) } });
   assert.equal(exit, 0, stdout);
   assert.deepEqual([rewritten, guarded], [true, 2], "both files were rewritten after their one guarded read, and nothing read them again");
   const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
   const literal = JSON.parse(/\((\{"nonce".*?\}), function \(s\) \{ return eval\(s\); \}\)/.exec(posted.split("\n")[0])[1]);
   assert.deepEqual([literal.body, literal.params], [READ, { rows: "a,b\n1,2\n" }]);
   const { started } = readHistory("dev", dataDir(env)).at(-1);
-  assert.equal(started.inputHash, inputHash);
+  assert.equal(keptHashes(env, started, seen.at(-1).input.record).inputHash, inputHash);
   assert.equal(started.script, READ);
-  assert.deepEqual(started.flags.files, [{ name: "rows", bytes: 8, sha256: sha256("a,b\n1,2\n") }]);
+  // B-239: each --file as its name, its length and an HMAC of the bytes of its one read, never a plain hash.
+  assert.deepEqual(started.flags.files, [{ name: "rows", bytes: 8, hmac: journalHmac(env, started.host, Buffer.from("a,b\n1,2\n")) }]);
   assert.notEqual((await dryHash(env, argv)).inputHash, inputHash, "a dry run now reads the changed files");
 });
 
@@ -297,14 +318,15 @@ test("B-017, B-020: the dry run's wrapped is the text the run posts but for its 
   ]) {
     const dry = await dryHash(env, argv);
     const fetch = fakeFetch(scriptsBackground(answer));
-    const { exit, stdout, json } = await runCli(argv, { env, fetchImpl: fetch.fetchImpl });
+    const seen = [];
+    const { exit, stdout, json } = await runCli(argv, { env, fetchImpl: fetch.fetchImpl, seams: { observeApproval: (approval) => seen.push(approval) } });
     assert.equal(exit, 0, stdout);
     const post = fetch.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
     const { started } = readHistory(instance, dataDir(env)).at(-1);
     const nonce = /"nonce":"([0-9a-f]{32})"/.exec(post)?.[1];
     // Exactly the nonce, the run id and the nonce's tag differ; the started line keeps the tag (B-020).
     assert.equal(asDryRun(post, started.id), dry.wrapped, argv.join(" "));
-    assert.equal(started.inputHash, dry.inputHash, argv.join(" "));
+    assert.equal(keptHashes(env, started, seen.at(-1).input.record).inputHash, dry.inputHash, argv.join(" "));
     assert.equal(Boolean(nonce), !argv.includes("--raw"));
     assert.equal(started.nonceTag, nonce && nonceTag(nonce), argv.join(" "));
     const fileWarnings = (doc) => (doc.warnings ?? []).filter((w) => w.startsWith("--file "));
@@ -368,7 +390,7 @@ test("B-017: approveGate is given the run's input after the hash and before the 
     const run = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl, seams, approve: true });
     assert.equal(run.exit, 0, run.stdout);
     assert.deepEqual(
-      [seen.length, seen[0].input.hash, readHistory(instance, dataDir(env)).at(-1).started.inputHash],
+      [seen.length, seen[0].input.hash, keptHashes(env, readHistory(instance, dataDir(env)).at(-1).started, seen[0].input.record).inputHash],
       [1, dry.json.inputHash, dry.json.inputHash],
       "the run's gate and its started line get the dry run's hash",
     );

@@ -69,10 +69,21 @@ import {
   preconditionExit,
   toEnvelope,
 } from "./errors.js";
-import { bindIdentity, deriveKey, storeKey } from "./keys.js";
-import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
+import { bindIdentity, deriveKey, keyedFingerprint, storeKey, type DerivedKey } from "./keys.js";
+import {
+  appendHistory,
+  HISTORY_VERSION,
+  historyResultsWarning,
+  newRunId,
+  purgeHistory,
+  readHistory,
+  recordResult,
+  type HistoryCommand,
+  type JournalFile,
+} from "./history.js";
 import {
   agentStderr,
+  fitHistory,
   preview,
   render,
   resultShape,
@@ -81,6 +92,8 @@ import {
   toAscii,
   type AgentStderr,
   type DiscoverOutput,
+  type HistoryListOutput,
+  type HistoryShowOutput,
   type IdentityOutput,
   type KbCheck,
   type KbRef,
@@ -156,12 +169,13 @@ import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitise
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
-import { escapeHiddenInJson, markAnalysis, markdownBlock, markUntrusted } from "./untrusted.js";
+import { escapeHiddenInJson, looksLikeInstructions, markAnalysis, markdownBlock, markUntrusted, tripped } from "./untrusted.js";
 import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
 import type { Frame } from "./story/frame.js";
 import { packageVersion } from "./version.js";
 import { readParamFiles, readScript, type Script } from "./script-input.js";
-import { inputHash as hashOfInput, inputRecord, POSTED_NONCE, POSTED_RUN_ID } from "./input-hash.js";
+import { inputHash as hashOfInput, inputRecord, POSTED_NONCE, POSTED_RUN_ID, type InputRecord } from "./input-hash.js";
+import { signedText } from "./canon.js";
 import type { FileGuardOptions } from "./local-file.js";
 import type { FetchLike } from "./session.js";
 import type { StoryDeps } from "./story/types.js";
@@ -241,6 +255,8 @@ export { EXIT };
 
 /** `--max-result` upper bound in KB; larger results belong in an export, not a background script. */
 const MAX_RESULT_KB = 64 * 1024;
+/** `history list --limit` upper bound (B-239). */
+const HISTORY_LIST_MAX = 200;
 
 const OPTIONS = {
   instance: { type: "string", short: "i" },
@@ -502,6 +518,23 @@ function write(sink: TextSink, text: string): void {
 
 function print(ctx: Context, output: Output): void {
   write(ctx.io.stdout, render(output, { pretty: ctx.values.pretty, verbose: ctx.values.verbose, ascii: ctx.values.ascii }));
+}
+
+/**
+ * B-239: `history show` or `list`, marked untrusted and cut to the stdout budget as `render` prints
+ * it. The tripwire scans the whole entry and what is printed of it, so neither a cut-off nor a
+ * cut-made instruction goes unflagged; its warning counts against the budget.
+ */
+function printHistory<T extends HistoryShowOutput | HistoryListOutput>(ctx: Context, document: T, field: "entry" | "entries", budget: number): void {
+  const whole = looksLikeInstructions((document as unknown as Record<string, unknown>)[field]);
+  const marked = (shown: T): T => {
+    const out = markUntrusted({ ...shown, ...(shown.warnings ? { warnings: [...shown.warnings] } : {}) }, [field]);
+    if (whole && !out.warnings?.includes(tripped(field))) out.warnings = [...(out.warnings ?? []), tripped(field)];
+    return out;
+  };
+  const options = { pretty: ctx.values.pretty, verbose: ctx.values.verbose, ascii: ctx.values.ascii };
+  const fitted = fitHistory(document, field, budget, (shown) => Buffer.byteLength(render(marked(shown), options)));
+  print(ctx, marked(fitted));
 }
 
 /** Exit code of a run/probe/discover result, plus its stderr line when it failed. */
@@ -771,7 +804,7 @@ function discoverDomains(ctx: Context, profile: InstanceProfile): DomainChoice {
   } catch (error) {
     if (error instanceof CliError && error.exit === EXIT.notSent) {
       historyWrite(ctx, profile, () => ({
-        v: 2,
+        v: HISTORY_VERSION,
         kind: "blocked",
         id: newRunId(),
         at: new Date(ctx.deps.now()).toISOString(),
@@ -1223,14 +1256,26 @@ function legacyEntries(ctx: { deps: CliDeps }): Moved[] {
   return entries;
 }
 
-/** Runs the protected guard; a refusal is recorded as a blocked history line, then rethrown. */
-function guardAndRecord(ctx: Context, profile: InstanceProfile, command: HistoryCommand, action: string, flags: Record<string, unknown>, ticket = false): void {
+/**
+ * Runs the protected guard; a refusal is recorded as a blocked history line, then rethrown. A run's
+ * line keeps an HMAC of its script and of each `--file` (`sent`), never a plain hash (B-239).
+ */
+function guardAndRecord(
+  ctx: Context,
+  profile: InstanceProfile,
+  command: HistoryCommand,
+  action: string,
+  flags: Record<string, unknown>,
+  ticket = false,
+  sent?: Sent,
+): void {
   try {
     guardProtected(ctx, profile, action, ticket);
   } catch (error) {
     if (error instanceof ProtectedError && !ctx.values["no-history"]) {
+      const key = sent ? journalKeyOf(ctx, profile) : undefined;
       historyWrite(ctx, profile, () => ({
-        v: 2,
+        v: HISTORY_VERSION,
         kind: "blocked",
         id: newRunId(),
         at: new Date(ctx.deps.now()).toISOString(),
@@ -1239,7 +1284,8 @@ function guardAndRecord(ctx: Context, profile: InstanceProfile, command: History
         decision: "blocked",
         failure: error.failure,
         message: error.message,
-        flags,
+        flags: journalFlags(flags, key, sent?.contents),
+        ...(key && sent ? { scriptHmac: keyedFingerprint(key, sent.script) } : {}),
       }));
     }
     throw error;
@@ -1350,9 +1396,60 @@ function waivedTarget(profile: InstanceProfile, waiver: string | undefined): { t
   return waiver ? { target: { host: new URL(profile.baseUrl).host, protected: true, ticketWaiver: waiver } } : {};
 }
 
+/** What a run or a probe sends, for the fingerprints its journal lines keep (B-239). */
+interface Sent {
+  /** The script as sent. */
+  script: string;
+  /** B-017's input record of a run: the journal keeps an HMAC of the text its `inputHash` is the SHA-256 of. */
+  input?: InputRecord;
+  /** Each `--file`'s bytes, by its name. */
+  contents?: Readonly<Record<string, Uint8Array>>;
+}
+
 /**
- * A command's `started` line; a run's keeps the `inputHash` its dry run prints (B-017), and a run's or
- * a probe's the `nonceTag` of the nonce its POST is wrapped with, never the nonce (B-020).
+ * B-239: the history key of a line written before the run has a result (a `started` or `blocked`
+ * line). The instance key is bound to the profile's host first (bindIdentity, without an
+ * instance_id, which only the run reports and the run's own check adds), so the key is created
+ * under a binding and the check after the run keeps it; a binding to another host gives no key (the
+ * run's check reports it). The binding's notes are warnings (stderr and `warnings`). Undefined
+ * when the key cannot be read or made: the line then has no fingerprint.
+ */
+function journalKeyOf(ctx: Context, profile: InstanceProfile, warnings?: string[]): DerivedKey | undefined {
+  try {
+    const key = storeKey(profile);
+    const seen = bindIdentity(ctx.home, key, { host: new URL(profile.baseUrl).host, profile: profile.name, now: ctx.deps.now });
+    for (const note of seen.notes ?? []) {
+      warnings?.push(note);
+      write(ctx.io.stderr, `ai-4-snow: warning: ${note}\n`);
+    }
+    if (seen.stale) return undefined;
+    return deriveKey("history", key, { configDir: pathsFor(ctx.deps.env, ctx.deps.platform).configDir, dataDir: ctx.home });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * B-239: a line's flags as the journal keeps them: each `--file` by its name, its length and an
+ * HMAC of its bytes under `key` (none without a key), never its text or a plain hash.
+ */
+function journalFlags(flags: Record<string, unknown>, key: DerivedKey | undefined, contents?: Sent["contents"]): Record<string, unknown> {
+  const files: unknown = flags.files;
+  if (!Array.isArray(files)) return flags;
+  return {
+    ...flags,
+    files: (files as { name: string; bytes: number }[]).map((file): JournalFile => {
+      const bytes = contents?.[file.name];
+      return { name: file.name, bytes: file.bytes, ...(key && bytes ? { hmac: keyedFingerprint(key, bytes) } : {}) };
+    }),
+  };
+}
+
+/**
+ * A command's `started` line; a run's keeps an HMAC of the input its dry run prints the hash of
+ * (B-017, B-239), and a run's or a probe's an HMAC of its script and the `nonceTag` of the nonce
+ * its POST is wrapped with, never the nonce (B-020). No plain hash: every fingerprint is
+ * `<keyId>:<hex>` under the instance key's history key, and a line without that key has none.
  */
 function startedLine(
   ctx: Context,
@@ -1360,13 +1457,14 @@ function startedLine(
   command: HistoryCommand,
   id: string,
   flags: Record<string, unknown>,
-  script?: string,
-  inputHash?: string,
+  sent?: Sent,
   tag?: string,
+  warnings?: string[],
 ): Parameters<typeof appendHistory>[1] {
   const { ticket, waiver } = ticketOf(ctx, profile);
+  const key = sent ? journalKeyOf(ctx, profile, warnings) : undefined;
   return {
-    v: 2,
+    v: HISTORY_VERSION,
     kind: "started",
     id,
     at: new Date(ctx.deps.now()).toISOString(),
@@ -1375,13 +1473,13 @@ function startedLine(
     host: new URL(profile.baseUrl).host,
     user: profile.user,
     cliVersion: packageVersion(),
-    flags,
+    flags: journalFlags(flags, key, sent?.contents),
     reason: ctx.values.reason === undefined ? null : sanitiseReason(ctx.values.reason) || null,
     ticket: ticket ?? null,
     ...(waiver ? { ticketWaiver: waiver } : {}),
-    ...(inputHash !== undefined ? { inputHash } : {}),
+    ...(key && sent?.input ? { inputHmac: keyedFingerprint(key, signedText("input", sent.input)) } : {}),
     ...(tag !== undefined ? { nonceTag: tag } : {}),
-    ...(script !== undefined ? { scriptSha256: sha256(script), script } : {}),
+    ...(sent ? { ...(key ? { scriptHmac: keyedFingerprint(key, sent.script) } : {}), script: sent.script } : {}),
   };
 }
 
@@ -1396,7 +1494,7 @@ function signInStarted(ctx: Context, profile: InstanceProfile, command: HistoryC
 /** The `finished` line of such a sign-in: its outcome; nothing ran. */
 function signInFinished(ctx: Context, id: string, result: ProbeResult): Parameters<typeof appendHistory>[1] {
   return {
-    v: 2,
+    v: HISTORY_VERSION,
     kind: "finished",
     id,
     at: new Date(ctx.deps.now()).toISOString(),
@@ -1648,12 +1746,14 @@ function recordBlocked(
   profile: InstanceProfile,
   verdict: Verdict,
   flags: Record<string, unknown>,
+  sent: Sent,
   attempt?: Attempt,
   refusal?: { failure: string; message: string },
 ): void {
   if (ctx.values["no-history"]) return;
+  const key = journalKeyOf(ctx, profile);
   historyWrite(ctx, profile, () => ({
-    v: 2,
+    v: HISTORY_VERSION,
     kind: "blocked",
     id: newRunId(),
     at: new Date(ctx.deps.now()).toISOString(),
@@ -1662,8 +1762,8 @@ function recordBlocked(
     decision: "blocked",
     failure: refusal?.failure ?? "blocked",
     message: refusal?.message ?? blockedMessage(verdict),
-    flags,
-    scriptSha256: verdict.scriptHash,
+    flags: journalFlags(flags, key, sent.contents),
+    ...(key ? { scriptHmac: keyedFingerprint(key, sent.script) } : {}),
     analysis: {
       engine: verdict.engine,
       decision: verdict.decision,
@@ -1760,7 +1860,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   const nonce = newNonce();
   const tag = nonceTag(nonce);
   // Write-ahead; on a protected instance (where --no-history is refused) it must succeed (B-227).
-  const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, ES_PROBE_SCRIPT, undefined, tag), false);
+  const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "probe", id, flags, { script: ES_PROBE_SCRIPT }, tag), false);
   if (ahead.failure) {
     const refused: ProbeOutput = {
       v: 1,
@@ -1823,7 +1923,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   }
   if (!ctx.values["no-history"]) {
     historyWrite(ctx, profile, () => ({
-      v: 2,
+      v: HISTORY_VERSION,
       kind: "finished",
       id,
       at: new Date(ctx.deps.now()).toISOString(),
@@ -2334,7 +2434,7 @@ const COMMANDS: readonly Command[] = [
       // discover() adds domains=all to the trailers of a discover that reads every domain (B-340).
       const result = await buildKnowledge(ctx, profile, attributionOf(ctx, profile, "discover", id), domains);
       historyWrite(ctx, profile, () => ({
-        v: 2,
+        v: HISTORY_VERSION,
         kind: "finished",
         id,
         at: new Date(ctx.deps.now()).toISOString(),
@@ -2608,21 +2708,27 @@ const COMMANDS: readonly Command[] = [
       const [sub, arg] = ctx.args;
       const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
       if (sub === "resolve" && arg) return historyResolve(ctx, name, arg);
+      // B-239: the journal holds instance messages and can be edited by anyone with the data folder: what
+      // list and show print is marked untrusted, scanned by the tripwire, and cut to the stdout budget.
+      const budget = maxStdout(ctx);
       if (sub === "list" && !arg) {
         const limit = ctx.values.limit === undefined ? 20 : Number(ctx.values.limit);
-        if (!Number.isInteger(limit) || limit < 1) throw new UsageError("--limit must be a positive whole number");
+        if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_LIST_MAX)
+          throw new UsageError(`--limit must be a whole number from 1 to ${HISTORY_LIST_MAX}`);
         const records = readHistory(name, ctx.home, historyOptions(ctx));
         const entries = records
           .slice(-limit)
           .reverse()
           .map(({ started: _s, finished: _f, blocked: _b, legacy: _l, ...summary }) => summary);
-        print(ctx, { v: 1, command: "history list", ok: true, instance: name, total: records.length, entries });
+        const listed: HistoryListOutput = { v: 1, command: "history list", ok: true, instance: name, total: records.length, entries };
+        printHistory(ctx, listed, "entries", budget);
         return EXIT.ok;
       }
       if (sub === "show" && arg) {
         const record = readHistory(name, ctx.home, historyOptions(ctx)).find((r) => r.id === arg);
         if (!record) throw new InputError(`no history entry "${arg}" for "${name}"`, `ai-4-snow history list -i ${name}`);
-        print(ctx, { v: 1, command: "history show", ok: true, instance: name, entry: record });
+        const shown: HistoryShowOutput = { v: 1, command: "history show", ok: true, instance: name, entry: record };
+        printHistory(ctx, shown, "entry", budget);
         return EXIT.ok;
       }
       if (sub === "purge" && !arg) {
@@ -2776,6 +2882,8 @@ const COMMANDS: readonly Command[] = [
         versions: { cli: packageVersion(), analyzer: verdict.engine },
       });
       const inputHash = hashOfInput(record);
+      // What the journal fingerprints of this run (B-239): the script as sent, B-017's input and each --file's bytes.
+      const sent: Sent = { script, input: record, ...(fileParams ? { contents: fileParams.contents } : {}) };
       // B-931's gate and fields get the bytes about to be sent (B-017's input), before anything is printed or sent,
       // and of the profile its name and protection only, never its credentials; with --kb, whether it is the current build, and
       // B-021's --file warnings, which its refusal carries.
@@ -2796,7 +2904,7 @@ const COMMANDS: readonly Command[] = [
       if (verdict.writeRefused) {
         const what = verdict.refused.length ? `the script has ${verdict.refused.join(", ")}` : "a write was asked for";
         const message = `Not sent: the protected instance "${profile.name}" is read-only (${what}).`;
-        recordBlocked(ctx, profile, verdict, flags, undefined, { failure: "protected", message });
+        recordBlocked(ctx, profile, verdict, flags, sent, undefined, { failure: "protected", message });
         throw new ProtectedError(profile.name, message, {
           next: verdict.next ?? readOnlyNext(verdict.refused),
           analysis: analysisOutput(verdict, target, input),
@@ -2804,7 +2912,7 @@ const COMMANDS: readonly Command[] = [
       }
       if (verdict.decision === "block") {
         const attempt = blockedAttempt(ctx, profile, verdict);
-        recordBlocked(ctx, profile, verdict, flags, attempt);
+        recordBlocked(ctx, profile, verdict, flags, sent, attempt);
         throw new BlockedError(blockedMessage(verdict), {
           instance: profile.name,
           next: attemptNext(verdict, attempt),
@@ -2814,7 +2922,7 @@ const COMMANDS: readonly Command[] = [
       }
       // The user confirms the script that will run: after the analyzer, before anything is sent.
       // A dry run sends nothing, so it needs no confirmation.
-      guardAndRecord(ctx, profile, "run", "this read-only script may run on", flags, true);
+      guardAndRecord(ctx, profile, "run", "this read-only script may run on", flags, true, sent);
       try {
         resetAttempts(ctx.home, attemptKey(profile.name, ctx.args[0]), ctx.deps.now());
       } catch {
@@ -2864,7 +2972,7 @@ const COMMANDS: readonly Command[] = [
           writeMode,
           stderr: ctx.io.stderr,
           ahead: () => {
-            ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script, inputHash, tag), writeMode, historyWarnings);
+            ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, sent, tag, historyWarnings), writeMode, historyWarnings);
             return ahead.failure;
           },
         },
@@ -2980,6 +3088,8 @@ const COMMANDS: readonly Command[] = [
       if (fromKnowledge.length) output.warnings = [...(output.warnings ?? []), ...fromKnowledge];
       const exposed = permissionWarnings([profile.name], ctx.deps.env, ctx.deps.platform);
       if (exposed.length) output.warnings = [...exposed, ...(output.warnings ?? [])];
+      const ignoredResults = historyResultsWarning(ctx.deps.env);
+      if (ignoredResults) output.warnings = [...(output.warnings ?? []), ignoredResults];
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
       if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, result, output));
@@ -2996,7 +3106,7 @@ const COMMANDS: readonly Command[] = [
           output.historyFile = appendHistory(
             profile.name,
             {
-              v: 2,
+              v: HISTORY_VERSION,
               kind: "finished",
               id: runId,
               at: new Date(ctx.deps.now()).toISOString(),

@@ -52,7 +52,7 @@ export function looksLikeInstructions(value: unknown): boolean {
 }
 
 /** The tripwire's warning about one field. */
-const tripped = (field: string): string => `instance data contains instruction-like text in ${field}`;
+export const tripped = (field: string): string => `instance data contains instruction-like text in ${field}`;
 
 /**
  * Marks the fields of `output` that carry instance data and adds a tripwire warning per

@@ -710,8 +710,8 @@ stop the run; they come back in `analysis`.
   or the version of the analyzer's rules: the run judges the script again, so the hash binds
   what is sent, not the verdict. The script and every `--file` are read once, and the analyzer,
   both hashes and the POST take what they use from that read, so a file changed afterwards
-  changes nothing that is sent. The run's `started` history line keeps the same `inputHash`. It
-  binds content, not a person: anyone who can run the CLI, an agent included, computes the same
+  changes nothing that is sent. The run's `started` history line keeps an HMAC of the same input
+  (`inputHmac`, below), never the plain hash. It binds content, not a person: anyone who can run the CLI, an agent included, computes the same
   value. `run --write --approve` takes `approveHash`, which binds it, never `inputHash` itself.
   `check --write` prints the same `inputHash`. Neither hash is printed for a script the never
   list blocks ([Writes outside a story](#writes-outside-a-story---approve)).
@@ -1004,20 +1004,32 @@ it never changes the outcome. Every line (`started`, `finished`,
 10 s), and flushed before the append returns, so a `history purge --before` or a scrub that
 rewrites the file at the same time keeps it. Result values are
 never kept, on any profile, and
-`AI4SNOW_HISTORY_RESULTS` is ignored. A `finished` line holds the result's shape, its size and
-`hmac`. The shape gives types, two levels deep, and never a key name: every object is a map,
+`AI4SNOW_HISTORY_RESULTS` is ignored (`run` and `doctor` warn once while it is set). A `finished`
+line holds the result's shape, its size, `hmac` and `maskVersion`. The shape gives types, two levels deep, and never a key name: every object is a map,
 `{"<map>":"number","size":120}` (below the top level `"map(120) of number"`), and an array gives
 its length and its first item's type (`"array(500) of object"`). Any key can be picked by the
 data (a count per user name, the candidates a script found to be admins), and the keys a script
-writes itself are in the script the `started` line keeps. `hmac` is `<keyId>:<hex>`, an
-HMAC-SHA256 of the result's JSON under a key derived per instance key, the key of the profile's
-host, so two profiles on one host share it and a renamed profile keeps it: HKDF-SHA256 of the
-installation key `<config>/history.key` with the instance key's salt
-`<data>/state/<instance-key>/keys.salt` (both random, written by the first run that returns a
-result, mode 0600, never printed). The same result on two instances gets unrelated fingerprints;
-two fingerprints under different key ids, and the per-profile ones written before this version,
-compare as unknown, never as changed. Without the installation key or the salt the line has no
-`hmac`, and deleting either only makes earlier fingerprints incomparable. History written before B-252 is
+writes itself are in the script the `started` line keeps. The journal keeps no plain hash
+(lines are `v: 3`, B-239): `hmac` is `<keyId>:<hex>`, an HMAC-SHA256 of the result as masked for
+every output, as JSON with its keys sorted, `maskVersion` naming that masking; a `started` line's
+`scriptHmac` is one of the script as sent, its `inputHmac` one of the run's input (the text whose
+SHA-256 is the dry run's `inputHash`), and each `--file` in its `flags.files` keeps its name, its
+length and an HMAC of its bytes; a `blocked` line's `scriptHmac` is one of its script. The key is
+derived per instance key, the key of the profile's host, so two profiles on one host share it and
+a renamed profile keeps it: HKDF-SHA256 of the installation key `<config>/history.key` with the
+instance key's salt `<data>/state/<instance-key>/keys.salt` (both random, mode 0600, never
+printed), written by the first command that writes such a line, after it binds the instance key
+to the profile's host. The same result on two instances gets unrelated fingerprints; two
+fingerprints under different key ids, and the per-profile ones written before B-025, compare as
+unknown, never as changed. Without the installation key or the salt a line has no fingerprint,
+and deleting either only makes earlier fingerprints incomparable. History written by B-025 and
+earlier (`v: 2`) loses its plain hashes in one more rewrite of each file: a `started` line's
+`scriptSha256` becomes `scriptHmac` from the script it keeps, when that is the script as sent (not
+masked) and its host's key exists and is bound to that host, and goes otherwise; `inputHash` and
+each file's `sha256` go (a torn line kept as text has their values emptied); the lines keep
+`v: 2`, and readers take both. A `v: 2` line over 64 MiB, and a line an older CLI appends after
+the new marker, keep their plain hashes on disk; no reader shows them. A process reads a file's
+first line once and again only when the file changed, so a run sweeps the history once. History written before B-252 is
 scrubbed by the next history read or write, which checks every file of the history folder (one
 restored from a backup later too) and, until it is done, of the old layout's (`history` in
 `~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result
@@ -1040,7 +1052,14 @@ those parts still count as one unreadable line.
 The history is a journal: it keeps
 every entry until a person changes or purges it, with no expiry by age or size (OD-15); it is
 not tamper-evident, and not an audit log. `ai-4-snow history list -i
-<name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
+<name>` and `history show <id>` print JSON, marked `untrusted` (`entries`, `entry`: anyone with
+the data folder can edit the journal, and it holds the instance's messages) and checked by the
+tripwire; they stay within the stdout budget as printed (`AI4SNOW_MAX_STDOUT`, else 16 KB; with
+`--pretty` and `--ascii` too): a longer document has its strings cut to their first characters
+plus `…(<n> bytes)`, its long arrays and objects to their first members and its deep levels to a
+note, with `truncated: true`; at worst each entry keeps its id, time, command and status. `history
+list --limit` is at most 200.
+`history purge -i <name> [--before <date>]` is for a
 person at a terminal. The instance keeps every script it ran, and its result, in
 `sys_script_execution_history`; the journal keeps the script of a `run` or `probe --capabilities`,
 never `discover`'s pages, and never a result's values, and `history purge` never reaches the

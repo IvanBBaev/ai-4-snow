@@ -756,11 +756,15 @@ for (const { mode, argv, refresh, prepare } of DISCOVER_MODES) {
         assert.deepEqual([finished.id, finished.outcome], [started.id, { ok: true, ran: "yes" }]);
         const posted = instance.calls.filter((call) => call.key === "POST sys.scripts.do").map((call) => call.body.get("script"));
         const suffix = `${why.reason ? ` reason: ${why.reason}` : ""}${why.ticket ? ` ticket: ${why.ticket}` : ""}`;
-        const trailer = new RegExp(
-          `^// ai-4-snow ${escapeRegExp(`${packageVersion()} discover ${started.id}`)} (info|[a-z_]+ p\\d+)${escapeRegExp(suffix)}$`,
-          "m",
+        const trailer = (kind, tail) =>
+          new RegExp(`^// ai-4-snow ${escapeRegExp(`${packageVersion()} discover ${started.id}`)} ${kind}${escapeRegExp(tail)}$`, "m");
+        // The reason and the ticket are posted once (B-276), on the info script; the page scripts carry the id only.
+        const withWhy = posted.filter((script) => trailer("info", suffix).test(script));
+        assert.ok(posted.length > 1 && withWhy.length === 1, "the discover's reason and ticket are posted once");
+        assert.ok(
+          posted.every((script) => script === withWhy[0] || trailer("[a-z_]+ p\\d+", "").test(script)),
+          "every other posted script carries the discover's id and no reason",
         );
-        assert.ok(posted.length > 1 && posted.every((script) => trailer.test(script)), "every posted script carries the discover's trailer");
       }
       gate.then?.({ ...out, lines, env, name, lock: gate.lock });
     });

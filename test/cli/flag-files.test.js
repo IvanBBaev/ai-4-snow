@@ -54,7 +54,6 @@ function assertNotBuilt(call, item, subject) {
 
 test("each flag file's hook refuses not-built with its item, writing nothing (B-919, AC 5)", async () => {
   const { writeModeStarted } = await import("../../build/flags/write-ahead.js");
-  const { outTarget } = await import("../../build/flags/out.js");
   const { inFlight } = await import("../../build/flags/timeout.js");
   const { dataClass } = await import("../../build/flags/add.js");
   const { resolveOnce } = await import("../../build/flags/build.js");
@@ -72,7 +71,6 @@ test("each flag file's hook refuses not-built with its item, writing nothing (B-
   const line = () => ((lineBuilt = true), { v: 2, kind: "started", id: "r1" });
   for (const [item, call, subject] of [
     ["B-024", () => writeModeStarted(ctx, profile, line, [])],
-    ["B-238", () => outTarget(ctx)],
     ["B-023", () => inFlight(ctx, profile, "0".repeat(64), 110_000)],
     ["B-271", () => dataClass(ctx, "dev")],
     ["FIX-033", () => resolveOnce(ctx, "dev", undefined)],
@@ -187,7 +185,7 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
   const kbRow = cli.match(/\n {2}\{\n {4}name: "kb",[\s\S]*?\n {2}\},\n/)?.[0];
   assert.ok(kbRow?.includes("readCurrent("));
   assert.ok(!cli.replace(kbRow, "").includes("readCurrent("), "run's and check's readCurrent is in src/flags/build.ts");
-  for (const hook of ["writeModeStarted", "outTarget", "inFlight", "dataClass", "resolveOnce"]) {
+  for (const hook of ["writeModeStarted", "inFlight", "dataClass", "resolveOnce"]) {
     assert.ok(!new RegExp(`\\b${hook}\\b`).test(cli), `src/cli.ts does not call ${hook}`);
     for (const file of FLAG_FILES) {
       assert.ok(!new RegExp(`\\b${hook}\\(`).test(source(file).replace(new RegExp(`export function ${hook}\\(`), "")), `${file} does not call ${hook}`);

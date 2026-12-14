@@ -1,12 +1,11 @@
 // Where a run document goes when stdout is not the place for it (B-919's flag file for B-238,
 // Variant B): the stdout budget, the --out file and the spill files, moved here from src/cli.ts
-// unchanged; printRun in cli.ts calls them. B-238 fills outTarget; until then it refuses.
+// unchanged; printRun in cli.ts calls them. B-238: the --out target is never overwritten, and no write follows a link.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Env } from "../config.js";
 import { ConfigError, UsageError } from "../errors.js";
-import { notBuiltFlag } from "./not-built.js";
 
 /** What this file reads of the CLI's Context: a structural subset, so it never imports cli.ts. */
 export interface OutContext {
@@ -57,12 +56,23 @@ export function writeRunFile(ctx: OutContext, instance: string, full: string): {
   const at = ctx.deps.now();
   if (ctx.values.out) {
     try {
-      const target = path.resolve(ctx.deps.cwd?.() ?? process.cwd(), ctx.values.out);
+      const target = path.resolve(cwdOf(ctx), ctx.values.out);
+      refuseLinks(cwdOf(ctx), target);
+      if (target.startsWith(path.join(cwdOf(ctx), ".ai4snow") + path.sep)) ensureWorkdir(cwdOf(ctx));
       mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-      writeFileSync(target, full, { mode: 0o600 });
+      refuseLinks(cwdOf(ctx), target);
+      writeFileSync(target, full, { mode: 0o600, flag: "wx" });
       file = target;
     } catch (error) {
-      warnings.push(`--out not written: ${(error as { code?: string }).code ?? String(error)}`);
+      if ((error as { code?: string }).code === "EEXIST") {
+        // A file appeared since the check: it stays, and the document goes to the local spill folder.
+        try {
+          file = spillLocal(ctx, instance, at, full);
+          warnings.push(`--out ${ctx.values.out} appeared meanwhile and was kept; the document is at ${file}`);
+        } catch (again) {
+          warnings.push(`--out not written: it exists, and the spill failed (${(again as { code?: string }).code ?? String(again)})`);
+        }
+      } else warnings.push(`--out not written: ${(error as { code?: string }).code ?? (error as Error).message}`);
     }
   }
   if (!file) {
@@ -70,10 +80,10 @@ export function writeRunFile(ctx: OutContext, instance: string, full: string): {
     try {
       file = writeSpill(primary, instance, at, full);
     } catch (error) {
-      const fallback = path.join(ctx.deps.cwd?.() ?? process.cwd(), ".ai4snow", "out");
+      const fallback = path.join(cwdOf(ctx), ".ai4snow", "out");
       warnings.push(`${primary} not writable (${(error as { code?: string }).code ?? "error"}); spilled to ${fallback}`);
       try {
-        file = writeSpill(fallback, instance, at, full);
+        file = spillLocal(ctx, instance, at, full);
       } catch (again) {
         warnings.push(`spill not written: ${(again as { code?: string }).code ?? String(again)}`);
       }
@@ -82,13 +92,68 @@ export function writeRunFile(ctx: OutContext, instance: string, full: string): {
   return { file, warnings };
 }
 
+function entry(file: string): ReturnType<typeof lstatSync> | undefined {
+  try {
+    return lstatSync(file);
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 /**
- * B-238 fills this: the --out target, checked before any request. A target that exists (a file,
- * a folder or a link) and a linked parent are refused, exit 64 with nothing sent; the write then
- * uses `wx`, and a file that appeared meanwhile is kept while the document goes to
- * `.ai4snow/out/` with a warning naming both paths. Returns the target's absolute path, undefined
- * without --out. Not called before B-238: until then it refuses `not-built`.
+ * Refuses (exit 64) when `target` or a folder above it is a link, existing or dangling. Below `root`
+ * every folder from `root` down is checked (B-254's rule); a target outside `root` is checked at its own folder.
  */
-export function outTarget(_ctx: OutContext): string | undefined {
-  return notBuiltFlag("B-238");
+export function refuseLinks(root: string, target: string): void {
+  const base = path.resolve(root);
+  const full = path.resolve(target);
+  const rel = path.relative(base, full);
+  const inside = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  const start = inside ? base : path.dirname(path.dirname(full));
+  let current = start;
+  for (const part of path.relative(start, full).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    if (entry(current)?.isSymbolicLink()) throw new UsageError(`${current} is a link; the CLI writes nothing through a link`);
+  }
+}
+
+/** `<cwd>/.ai4snow/`, created 0700 with a `.gitignore` of `*` (exclusive create) before any CLI write there; what exists stays as it is. */
+export function ensureWorkdir(cwd: string): string {
+  const dir = path.join(cwd, ".ai4snow");
+  const found = entry(dir);
+  if (found?.isSymbolicLink()) throw new UsageError(`${dir} is a link; the CLI writes nothing through a link`);
+  if (found && !found.isDirectory()) throw new UsageError(`${dir} exists and is not a folder`);
+  if (!found) mkdirSync(dir, { mode: 0o700 });
+  try {
+    writeFileSync(path.join(dir, ".gitignore"), "*\n", { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    if ((error as { code?: string }).code !== "EEXIST") throw error;
+  }
+  return dir;
+}
+
+function cwdOf(ctx: OutContext): string {
+  return ctx.deps.cwd?.() ?? process.cwd();
+}
+
+/** Spills into `./.ai4snow/out/`, creating `.ai4snow/` and its `.gitignore` first. */
+function spillLocal(ctx: OutContext, instance: string, at: number, text: string): string {
+  const cwd = cwdOf(ctx);
+  ensureWorkdir(cwd);
+  const dir = path.join(cwd, ".ai4snow", "out");
+  refuseLinks(cwd, dir);
+  return writeSpill(dir, instance, at, text);
+}
+
+/**
+ * The --out target, checked before any request: refused (exit 64, nothing sent) when it exists (a
+ * file, a folder or a link) or a folder above it is a link. Returns its absolute path, undefined without --out.
+ */
+export function outTarget(ctx: OutContext): string | undefined {
+  if (!ctx.values.out) return undefined;
+  const target = path.resolve(cwdOf(ctx), ctx.values.out);
+  refuseLinks(cwdOf(ctx), target);
+  if (entry(target)) throw new UsageError(`--out ${ctx.values.out} already exists; --out never overwrites. Choose a new file name`);
+  return target;
 }

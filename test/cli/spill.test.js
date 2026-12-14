@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { resultShape } from "../../build/output.js";
 import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
@@ -122,4 +122,64 @@ test("a compile error: kind compile, at most 5 source lines, no script echo in l
   });
   assert.deepEqual(json.logs, []);
   assert.ok(!("platformError" in json));
+});
+
+test("B-238: --out never overwrites: an existing file, folder or link is refused with exit 64 and no request", async (t) => {
+  const ctx = setup();
+  const target = path.join(ctx.cwd, "existing.json");
+  writeFileSync(target, "keep");
+  const sent = [];
+  const record = fakeFetch(scriptsBackground(scriptResult(1)));
+  const deps = { fetchImpl: (...args) => (sent.push(args), record.fetchImpl(...args)) };
+  const refused = await run(1, ["--out", "existing.json"], ctx, deps);
+  assert.equal(refused.exit, 64);
+  assert.equal(sent.length, 0);
+  assert.equal(readFileSync(target, "utf8"), "keep");
+  mkdirSync(path.join(ctx.cwd, "dir.json"));
+  assert.equal((await run(1, ["--out", "dir.json"], ctx, deps)).exit, 64);
+  try {
+    symlinkSync(path.join(ctx.cwd, "nowhere"), path.join(ctx.cwd, "dangling.json"));
+    symlinkSync(ctx.cwd, path.join(ctx.cwd, "linked"));
+  } catch {
+    t.diagnostic("links cannot be created here");
+    return;
+  }
+  assert.equal((await run(1, ["--out", "dangling.json"], ctx, deps)).exit, 64);
+  assert.equal((await run(1, ["--out", "linked/new.json"], ctx, deps)).exit, 64);
+  assert.equal(sent.length, 0);
+});
+
+test("B-238: a new --out file is written with wx; a fallback spill leaves .ai4snow/.gitignore as `*`, an existing one untouched", async () => {
+  const ctx = setup();
+  const done = await run(1, ["--out", "fresh.json"], ctx);
+  assert.equal(done.exit, 0);
+  assert.ok(readFileSync(path.join(ctx.cwd, "fresh.json"), "utf8").includes('"ok"'));
+  const inside = await run(1, ["--out", ".ai4snow/result.json"], ctx);
+  assert.equal(inside.exit, 0);
+  assert.equal(readFileSync(path.join(ctx.cwd, ".ai4snow", ".gitignore"), "utf8"), "*\n");
+  const kept = setup();
+  mkdirSync(path.join(kept.cwd, ".ai4snow"));
+  writeFileSync(path.join(kept.cwd, ".ai4snow", ".gitignore"), "mine\n");
+  const { writeRunFile } = await import("../../build/flags/out.js");
+  const home = path.join(kept.cwd, "no-such", "file");
+  writeFileSync(path.join(kept.cwd, "no-such"), "x");
+  const { file } = writeRunFile({ values: {}, deps: { env: kept.env, now: () => 0, cwd: () => kept.cwd }, home }, "dev", "{}");
+  assert.equal(path.dirname(file), path.join(kept.cwd, ".ai4snow", "out"));
+  assert.equal(readFileSync(path.join(kept.cwd, ".ai4snow", ".gitignore"), "utf8"), "mine\n");
+});
+
+test("B-238: a file that appears between the check and the write is kept; the document goes to .ai4snow/out/ with a warning naming both", async () => {
+  const ctx = setup();
+  const { writeRunFile } = await import("../../build/flags/out.js");
+  const target = path.join(ctx.cwd, "late.json");
+  writeFileSync(target, "theirs");
+  const { file, warnings } = writeRunFile(
+    { values: { out: "late.json" }, deps: { env: ctx.env, now: () => 0, cwd: () => ctx.cwd }, home: ctx.cwd },
+    "dev",
+    "{}",
+  );
+  assert.equal(readFileSync(target, "utf8"), "theirs");
+  assert.equal(path.dirname(file), path.join(ctx.cwd, ".ai4snow", "out"));
+  assert.ok(warnings.some((w) => w.includes("late.json") && w.includes(file)));
+  assert.equal(readFileSync(path.join(ctx.cwd, ".ai4snow", ".gitignore"), "utf8"), "*\n");
 });

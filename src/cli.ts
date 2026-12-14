@@ -41,7 +41,7 @@ import {
   runBuild,
   runBuildMeta,
 } from "./flags/build.js";
-import { maxStdout, writeRunFile } from "./flags/out.js";
+import { maxStdout, outTarget, writeRunFile } from "./flags/out.js";
 import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
@@ -2543,6 +2543,7 @@ const COMMANDS: readonly Command[] = [
       const timeoutSec = timeoutSeconds(values);
       const kb = values.kb === undefined ? undefined : checkKb(ctx, profile, values.kb);
       const stdoutLimit = maxStdout(ctx);
+      outTarget(ctx);
       const resultLimit = maxResult(ctx);
       const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
       const script = input.text;

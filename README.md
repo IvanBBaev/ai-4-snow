@@ -738,7 +738,10 @@ it), or any run with `--out <file>`, is written in full to a file (mode 0600): `
 config folder is not writable (sandboxed agents). Stdout then carries a summary: `truncated:
 true`, `out`, `bytes`, `resultShape` (e.g. `{"rows":"array(500) of {number,state}"}`),
 `preview` (the first 5 items) and the hint "Narrow the query, aggregate, or read the file in
-parts." A script that does not compile comes back as `error: {kind: "compile", message,
+parts." `--out` never overwrites: a target that exists (a file, a folder or a link) or a linked
+parent is refused with exit 64 before any request. If a file appears in between, it is kept and
+the document goes to `./.ai4snow/out/` with a warning naming both paths. The CLI creates
+`./.ai4snow/` (0700) with a `.gitignore` of `*` before it writes there. A script that does not compile comes back as `error: {kind: "compile", message,
 line, source}` with at most 5 lines of the script around the error, and without the platform's
 echo of the whole script in `logs`.
 

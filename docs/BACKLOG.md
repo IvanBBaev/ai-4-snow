@@ -8478,7 +8478,7 @@ R-xx.
 
 ### B-332 — Mark the tables a run's capture names (volatile; enabled after the PDI)
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 3 ·
-  **Depends on:** B-320, B-284, B-140, B-971 · **Effort:** S · **Review:** contract ·
+  **Depends on:** B-320, B-284, B-140, B-971, FIX-078 · **Effort:** S · **Review:** contract ·
   **Stability:** volatile · **Needs owner / live instance:** no
 - **Sources:** OD-33 (C7-3), OD-38 (Q9: marking from capture is volatile)
 - **Files:** `src/knowledge/freshness.ts`, `src/commands/run.ts`, `schemas/run.v1.json`, tests
@@ -8497,7 +8497,7 @@ R-xx.
 
 ### B-333 — Update-set commits since the oldest watermark trigger a re-read of what they touched
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** B-139, B-319, B-328, B-971 · **Effort:** M · **Review:** contract ·
+  **Depends on:** B-139, B-319, B-328, B-971, FIX-078 · **Effort:** M · **Review:** contract ·
   **Stability:** stable · **Needs owner / live instance:** no (B-139 observes the premise on a PDI)
 - **Sources:** OD-33 (Q1-B: built once a read-only observation confirms that commits keep the
   source times; 9 of 12 wanted it now, the lead put the observation first; XML imports stay with
@@ -15062,7 +15062,8 @@ IDs from B-901.
 
 ### B-911 — The preview: one read-only POST resolves every operation live — planned ids, `sys_mod_count`, live types and defaults, the table's access — and returns the manifest (CHANGESET-RESOLVE)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-909, B-904, B-906, B-907, B-908, B-279, B-132, B-971, B-968, B-967, B-038 (protection: B-038) ·
+  **Depends on:** B-909, B-904, B-906, B-907, B-908, B-279, B-132, B-971, B-968, B-967, B-038,
+  FIX-081 (protection: B-038) ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the census tables and the capture names are `provisional` until PDI-13)
 - **Sources:** story epic; OD-51 (I4-Q2: `table-access` before line 1, and its reason: tables with
@@ -15179,7 +15180,7 @@ IDs from B-901.
 
 ### B-913 — `approval-key init|show`: an Ed25519 key under scrypt and AES-256-GCM at a pinned path, typed signatures, unlocked only at a controlling terminal (APPROVAL-KEY)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-902, B-229, B-919 · **Effort:** M · **Review:** security ·
+  **Depends on:** B-902, B-229, B-919, FIX-085 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-41 (D1), OD-45 (D14); OD-52 (I4-Q6 cut 5, I4-Q7: no `rotate`; a lost
   key means `init` again), OD-53 (I4-U9: the pinned path, `maxmem`, NEW KEY, the terminal rule and
@@ -15321,8 +15322,8 @@ IDs from B-901.
 
 ### B-915 — `story frame <id> open|resume|close`: signed revisions (`--widen` for a wider one), the reference read, the horizon, open frames in `doctor` (FRAME-COMMANDS)
 - **Wave:** W9 · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-908, B-913, B-907, B-906, B-919, B-132, B-966, B-969, B-968, B-028 · **Effort:** M ·
-  **Review:** security · **Stability:** stable ·
+  **Depends on:** B-908, B-913, B-907, B-906, B-919, B-132, B-966, B-969, B-968, B-028, FIX-081 ·
+  **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the access fields are `verified: false` until B-140's PDI-7; the horizon's family defaults come from B-145's rows)
 - **Sources:** OD-61 (E1-SF-1, on S1's path: an absent horizon property takes the family default
   B-219d records, observed on a PDI or documented; an unreadable property, or no recorded default,
@@ -15776,8 +15777,8 @@ IDs from B-901.
 
 ### B-920 — `story stop` by anyone, without a request; the cancel from the process that holds the session; one pause path for every trigger; resume only by the person (STORY-STOP)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-906, B-907, B-022, B-151, B-033, B-442, B-919 · **Effort:** M ·
-  **Review:** security · **Stability:** stable ·
+  **Depends on:** B-906, B-907, B-022, B-151, B-033, B-442, B-919, FIX-068, FIX-080 ·
+  **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the cancel's effect is `provisional` until P13)
 - **Sources:** story epic; OD-55 (I4-Q20: no request, a local stop state, the cancel from the
   process holding the apply's session; R-09 amended for a stop state; I4-U17: B-033,
@@ -19133,6 +19134,420 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   and each added code point are refused on every profile under every flag; the every-code-point
   check agrees; the negative corpus keeps 0 blocks.
 - **Tests to add:** a refused case per added code point; the three known-gap pins turned refused.
+
+### FIX-068 — An `exec` refused while another of its session is pending stops the session first: nothing is posted after the sign-out, and `ran` and `cancel` follow the POST that is out
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 2 · **Depends on:** B-033, B-233 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-033's security review, round 1: its `overlapping-exec` draft (low), which B-233
+  narrowed; B-233's review, round 2: its `overlap-pending-exec` draft (low) (OD-57). Since B-233,
+  `exec` refuses a call while another of its session is pending, before anything of the refused
+  call is sent. The refusal does not abort the session: it throws, and the catch signs out. So a
+  first call still waiting on `beforePost` reads as `ran: "no"` and then posts after the sign-out;
+  a first call whose page comes back late sends a second cancel after the sign-out; an unhandled
+  first call fails after the outcome, which `src/bin.ts` turns into a second document and exit
+  70; and a refusal during the first call's cancel loses `cancel`. B-233's review asks for the fix
+  before an item fills `beforePost` or any work posts concurrently.
+- **Files:** `src/runner.ts` (`withExecutor`: `exec` and its catch), `test/runner.test.js`.
+- **What to do:**
+  1. A call made while another is pending aborts the session, then throws a typed not-sent
+     refusal, so the pending call sends nothing.
+  2. The catch reports the refusal as itself, never as the timeout that an aborted session reads
+     as today. `ran` and the one cancel follow whether the first call's POST is out.
+  3. The catch keeps the `cancel` of a cancel that has already started.
+  4. The first call's promise gets a no-op rejection handler.
+- **Acceptance criteria:** a second call arrives while the first call waits on `beforePost`, has its
+  POST out, gets its page late or runs its cancel. In each case no request follows the logout, at
+  most one cancel is sent, `ran` and `cancel` are as above, and no rejection goes unhandled.
+- **Tests to add:** the four cases in `test/runner.test.js`; the one-at-a-time test stays as it is.
+
+### FIX-069 — A literal-key member of the global object names its class: `new global['GlideRecord']('t')` is a GlideRecord on `t` for every table rule
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-019 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-019's security review: its `computed-global-class` draft (OD-57). `globalName` and
+  `aliasedGlobalName` (`src/analyzer/values.ts`) follow dotted members only, so
+  `new global['GlideRecord']('t')` stays untyped. The table rules (WRITE-SECURITY-TABLE,
+  WRITE-SCHEMA, …) do not see `t`; the script gets EXEC-DYNAMIC-MEMBER (X) and a write on an
+  undetermined table instead. B-019's fail-closed check still refuses the never list's tables
+  there. B-234 keeps computed `global[…]` at X, and FIX-049 follows aliases of the global object
+  without typing a literal key.
+- **Files:** `src/analyzer/values.ts` (`globalName`, `aliasedGlobalName`),
+  `test/analyzer/values.test.js`, `test/analyzer/bypass.test.js`, `scripts/analyzer-mutate.mjs`.
+- **What to do:** `globalName` and `aliasedGlobalName` name a computed member of `global` whose key
+  folds to a literal string as they name its dotted form, so `values.ts` types
+  `new global['GlideRecord']('t')` and the table rules name `t`. EXEC-DYNAMIC-MEMBER stays (B-234's
+  item 2). Add bypass cases per table rule, and a mutation that writes `X` as `global['X']`.
+- **Acceptance criteria:** `new global['GlideRecord']('sys_user_has_role').insert()` reports
+  WRITE-SECURITY-TABLE on that table beside EXEC-DYNAMIC-MEMBER; a key that does not fold is
+  judged as today.
+- **Tests to add:** the bypass cases per table rule; the mutation case.
+
+### FIX-070 — A write method used as a template tag is that write for the write rules: WRITE-DML or WRITE-BULK, `--write` with its reason, and the rollback warning
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-019 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-019's security review, round 2: its `tagged-write-rules` draft (OD-57).
+  `writeRule` (`src/analyzer/rules/write.ts`) visits calls, identifiers and members only, and
+  `effectsAt` (`src/analyzer/api.ts`) judges a call. So a write method used as a template tag
+  (`` gr.update`x` ``) gives no WRITE-DML, WRITE-BULK, WRITE-UPDATESET or WRITE-NO-ROLLBACK.
+  `dangerous.ts` reports it as EXEC-DYNAMIC-MEMBER (X), and `ast.ts` counts a tag as called. With
+  `--allow EXEC-DYNAMIC-MEMBER` and no `--write`, the write is sent with no `--reason` and no
+  rollback warning.
+- **Files:** `src/analyzer/api.ts` (`effectsAt`), `src/analyzer/rules/write.ts`,
+  `test/analyzer/write.test.js`, `test/analyzer/bypass.test.js`.
+- **What to do:** in `effectsAt` and `writeRule`, judge a template tag that is a member like a call
+  of that member, as `never.ts` does. Then `` gr.update`x` ``, `` gr.deleteMultiple`x` `` and their
+  aliases give the write's W findings beside EXEC-DYNAMIC-MEMBER and count as the first write for
+  WRITE-NO-ROLLBACK. Add a bypass case that needs `--write` and records the rollback.
+- **Acceptance criteria:** `` gr.update`x` `` with `--allow EXEC-DYNAMIC-MEMBER` and no `--write`
+  blocks as WRITE-DML; with `--write --reason` and no `--rollback`, it warns WRITE-NO-ROLLBACK.
+- **Tests to add:** the bypass case; write-rule cases for `update` and `deleteMultiple` as tags.
+
+### FIX-071 — The never rule's growth pass and constructor check run once per binding and per function, and a test pins that a constructor that may return a record keeps its first argument a table argument
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-019, FIX-065 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-019's security review, round 6: its `never-quadratic-passes` and `never-ctor-pin`
+  drafts (OD-57), one fix, as a change to the constructor check needs a pin on its fail-closed
+  half. Two passes of `src/analyzer/rules/never.ts` are quadratic and uncached: the growth pass
+  walks a binding's definitions again for every table argument that names it, and
+  `mayCreateRecord`, called at each `new`, runs `returnsValue` over the whole function body each
+  time. About 115 KB of generated script adds several seconds to `run` and `check`. No test pins
+  the fail-closed half of the constructor exemption: `test/never-list.test.js` pins only the
+  constructor that returns no value, as a neighbour. Review rule 8 asks for the bound.
+- **Files:** `src/analyzer/rules/never.ts` (`tableNames`, `returnsValue`, `mayCreateRecord`),
+  `test/never-list.test.js` (with the budget of `test/support/timing.mjs`).
+- **What to do:** handle each growing binding once, not once per table argument, and cache
+  `returnsValue` per function node; FIX-065 rewrites the growth pass first. Add a timing case on
+  about 115 KB of generated script within `budgetMs`, and a BLOCKED case for the fail-closed half:
+  the script's own constructor that may return a record, given a partial name beside a helper's
+  write, is refused as NEVER-PLATFORM-APP.
+- **Acceptance criteria:** `run` and `check` judge the 115 KB script within the budget; treating
+  every script constructor as building its own object fails the new case.
+- **Tests to add:** the timing case and the BLOCKED case.
+
+### FIX-072 — History lines, stderr lines and the posted parameters literal escape B-021's hidden set, so none of them carries a hidden character raw
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-021 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-021's security review, round 1: its `history-hidden-chars` and
+  `params-literal-escape` drafts; B-021's Outcome: its `stderr-hidden-chars` draft (OD-57). One
+  defect: B-021's set is unused where text leaves the escaped JSON and Markdown output. History
+  lines are written with plain `JSON.stringify` (`appendLine` and the scrub's rewrite), so a
+  suppression reason with U+202E lands raw in the history file; `history show` escapes it, a raw
+  view of the file does not. `scriptLiteral` escapes only U+2028 and U+2029, so a `--file`'s
+  hidden characters stand raw in the `A4S.params` literal on the posted script's first line, and
+  from there in the instance's execution history. `stderrLine` (`src/output.ts`, and its early
+  copy in `src/bin.ts`) strips ANSI escapes and C0/C1 controls but not the set.
+- **Files:** `src/history.ts` (`appendLine`, `scrubFileLine`), `src/protocol.ts` (`scriptLiteral`),
+  `src/output.ts` and `src/bin.ts` (`stderrLine`), `test/history.test.js`, `test/protocol.test.js`,
+  `test/cli/stderr.test.js`, `test/analyzer/hidden.test.js`.
+- **What to do:** every writer of a history line, the append and the scrub's rewrite, goes through
+  `escapeHiddenInJson`; `scriptLiteral` escapes the set as it escapes U+2028 and U+2029; both
+  `stderrLine`s escape it as `visibleText` does. The every-code-point cross-check of
+  `test/analyzer/hidden.test.js` covers the three sinks.
+- **Acceptance criteria:** a suppression reason with U+202E is stored as `\u202e` and reads back
+  unchanged; a `--file` with U+200F posts `\u200f`, its value unchanged; stderr shows U+202E
+  escaped.
+- **Tests to add:** a case per sink; the three sinks in the every-code-point cross-check.
+
+### FIX-073 — ES-SYNTAX names an unexpected hidden or control character by its code point, never raw
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-021 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-021's Outcome: its `es-syntax-raw-char` draft (OD-57). `parseScript` keeps acorn's
+  message and `syntaxFinding` quotes it (`src/analyzer/parse.ts`), so "Unexpected character '…'"
+  carries the hidden character raw: the JSON escapes it, but the parsed string holds it.
+- **Files:** `src/analyzer/parse.ts`, `test/analyzer/parse.test.js`, `test/analyzer/hidden.test.js`.
+- **What to do:** in acorn's message, `parseScript` replaces each character of B-021's set and each
+  control character with its `U+XXXX` name (`codePointLabel`), as META-HIDDEN-CHAR names them.
+- **Acceptance criteria:** a script with U+202E between tokens gives an ES-SYNTAX message whose
+  parsed text names `U+202E` and holds no character of the set.
+- **Tests to add:** that script in `test/analyzer/parse.test.js`.
+
+### FIX-074 — The analyzer's mutation gate covers the certain tier-R blocks: META-HIDDEN-CHAR and META-WRAPPER-INTERNAL keep at least 98 % recall
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-021 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-021's Outcome: its `mutate-tier-r` draft (OD-57). `BLOCK_RULES`
+  (`scripts/analyzer-mutate.mjs`) holds tiers W and X only, so the certain tier-R blocks
+  META-HIDDEN-CHAR and META-WRAPPER-INTERNAL have no recall gate in `npm run analyzer:mutate` or
+  `test/analyzer/mutation.test.js`. META-HIDDEN-CHAR's mutants run only in
+  `test/analyzer/hidden.test.js`, and META-WRAPPER-INTERNAL's fixtures are never mutated. B-213
+  set the gate for the W and X block rules; B-121, B-151 and B-152 mutate source modules.
+- **Files:** `scripts/analyzer-mutate.mjs` (`BLOCK_RULES`, `blockCorpus`),
+  `test/analyzer/mutation.test.js`.
+- **What to do:** `BLOCK_RULES` also takes the tier-R rules whose findings are certain blocks
+  (META-HIDDEN-CHAR, META-WRAPPER-INTERNAL). Their positive fixtures then join the mutated corpus
+  and the ≥ 98 % recall gate. `test/analyzer/hidden.test.js` keeps its injection of every listed
+  character.
+- **Acceptance criteria:** disabling either rule's check fails `test/analyzer/mutation.test.js`.
+- **Tests to add:** none beyond the widened gate.
+
+### FIX-075 — Any number of unused suppression comments is judged: their notices are added one by one and bounded, never a stack overflow
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-021 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-021's Outcome: its `suppress-spread` draft (OD-57); review rules 8 and 10.
+  `judgeScript` adds the META-SUPPRESS-UNUSED notices with one spread `push`
+  (`src/analyzer/verdict.ts`). About 130,000 unused suppression comments overflow the stack, so
+  `run` and `check` exit 70 and nothing is sent.
+- **Files:** `src/analyzer/verdict.ts`, `src/analyzer/suppress.ts` (`unusedSuppressions`),
+  `test/analyzer/suppress.test.js`.
+- **What to do:** add the META-SUPPRESS-UNUSED notices one by one. Bound them as META-HIDDEN-CHAR
+  bounds its findings: one notice per comment for the first 100, then one notice that covers and
+  counts the rest.
+- **Acceptance criteria:** on `run` and `check`, a script with 130,000 unused suppression comments
+  exits by its verdict, never 70, with at most 101 such notices.
+- **Tests to add:** that script, judged at the bound.
+
+### FIX-076 — `history purge` exits 2 `busy` and removes nothing when another process holds the journal lock or takes it over
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-022 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-022's Outcome: its `history-purge-busy-exit` draft (OD-57); rule 10 of the review
+  list. `lockHistory` turns `LockBusyError` into a plain `Error`, and `purgeHistory` lets a
+  renewal's `LockLostError` through. The `history purge` branch of `src/cli.ts` catches neither,
+  so both end as exit 70 `internal`. B-298 gives `forget` the exit this needs; B-288 maps only a
+  `LocalIoError`, and B-295 rewrites the purge without a lock exit.
+- **Files:** `src/history.ts` (`lockHistory`, `purgeHistory`), `src/cli.ts` (the `history purge`
+  branch), `test/history.test.js`, `test/cli/exit-codes.test.js`, README.md, CHANGELOG.md.
+- **What to do:** `purgeHistory` reports two cases as one typed error: a lock still held after its
+  10 s wait, and a lock lost to a take-over during the rewrite. The `history purge` branch prints
+  exit 2, `failure: "busy"`, with the holder's process and `startedAt` when known. The message
+  says that nothing was removed, and to run the purge again once that process ends, as B-298 does
+  for `forget`. The appends' handling of this lock stays with B-024.
+- **Acceptance criteria:** a whole purge and a `--before` purge that meet a held lock, or lose it
+  mid-rewrite, exit 2 `busy`. The file stays as it was, with no temporary file. The CLI case fails
+  on today's exit 70.
+- **Tests to add:** the held and the lost lock for both purges, in `test/cli/exit-codes.test.js`.
+
+### FIX-077 — A POST whose send throws before the transport has it reports `ran: "no"` and sends no cancel
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-233 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-233's Outcome, open point 5: its `sync-send-ran` draft (OD-57). `postScript` sets
+  the phase to `post` before `session.send` and marks the handover only after `send` returns, and
+  the catch reads the phase `post` as sent. So a send that throws before the transport has the
+  POST reports `ran: "unknown"` with no cancel, though nothing was sent. Only a patched
+  `UiSession` throws this way, as `send` is async.
+- **Files:** `src/runner.ts` (`postScript`, the catch of `withExecutor`), `test/runner.test.js`.
+- **What to do:** the session records each POST's handover only after `session.send` has
+  returned. The catch treats a failure before the handover like a refused POST: never sent,
+  `ran: "no"`, no cancel. A send that returned and then fails keeps `ran: "unknown"` and its
+  cancel. FIX-080 counts the same handovers.
+- **Acceptance criteria:** a `send` that throws synchronously gives `ran: "no"`, no cancel request,
+  and the logout. The transport-error cases of `test/runner.test.js` keep `ran: "unknown"` and one
+  cancel.
+- **Tests to add:** the synchronous-throw case.
+
+### FIX-078 — A captured name longer than any update name resolves to `unknown` before any template regex runs
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-971 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-971's security review, round 2 (delta): its `capture-name-regex-backtracking` draft
+  (low, denial of service only, trusted in-repo map) (OD-57). Each coalesced template compiles the
+  part pattern `(?![0-9a-f]{32}(?:_|$))[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*` two or three times
+  (`src/story/capture-names.ts`). `resolveTables` tries every template on any name that passes
+  `PART`, with no length bound, so a long name of many `_` segments with a non-matching tail
+  backtracks polynomially. No spec bounds `resolveTables`, and nothing on `main` calls it yet; its
+  consumers are B-332 and B-333.
+- **Files:** `src/story/capture-names.ts`, `test/story/capture-names.test.js`.
+- **What to do:** before any template's regex runs, `resolveTables` answers `unknown` for a name
+  longer than a fixed bound. The bound names its source: the platform's update-name length once
+  B-140 records it, a generous constant until then. The part pattern may also change to split a
+  name in only one way, so that the bound is not the only guard.
+- **Acceptance criteria:** a 100,000-character name of `a_` segments with a non-matching tail
+  resolves to `unknown` within the test's time limit, which today's code exceeds. Every existing
+  case still passes.
+- **Tests to add:** the long-name case for each template.
+
+### FIX-079 — `discover` hands the post hooks to its session, so a hook an item fills reaches the info script and every page as it reaches `run`'s POST
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-919 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-919's Outcome: its `discover-post-hooks` draft (OD-57); B-919's item 8.
+  `discover`'s session never gets `postHooks`: `DiscoverOptions` has no such field, and
+  `buildKnowledge` passes none. A hook an item fills therefore reaches the POSTs of `run` and
+  `probe`, but neither the info script nor any page, though B-919's item 8 calls `beforePost`
+  "before every POST" and its outcome says the hooks "reach every POST of a session". The gap is
+  latent: nothing fills a hook there yet.
+- **Files:** `src/knowledge/discover.ts` (`DiscoverOptions.postHooks`, passed into its session),
+  `src/cli.ts` (`buildKnowledge`), `src/flags/timeout.ts` (an entry for discover's hooks, none
+  today), `test/knowledge.test.js`.
+- **What to do:**
+  - `DiscoverOptions` takes `postHooks` and passes them to `withExecutor` with the session's other
+    options, as B-233 did for `postTimeoutMs`.
+  - `buildKnowledge` passes what that entry of `src/flags/timeout.ts` returns. Until an item fills
+    the entry, it returns none.
+  - A `beforePost` fill on discover's pages waits for FIX-080's count of the POSTs handed over:
+    discover posts many scripts in one session, and `src/runner.ts` allows only single-POST
+    sessions until then.
+- **Acceptance criteria:** a test fill of each hook is called at its point, for the info script and
+  for every page; with no fill, every request and every output is unchanged.
+- **Tests to add:** the test fills in `test/knowledge.test.js`.
+
+### FIX-080 — A `beforePost` refusal keeps its hook's failure and says `ran: "unknown"` after a POST of the session was handed over; a `pollStop` that throws, rejects or does not answer within 500 ms stops the session and says so
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** story-v1 · **Priority:** 2 · **Depends on:** B-919, B-233 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-919's Outcome: its `hook-refusal-kind` and `hook-errors-unsurfaced` drafts; B-919's
+  security review: its `hook-refusal-ran` and `pollstop-hang` drafts (OD-57); the known gaps in
+  `PostHooks`' comments. All four change how `src/runner.ts` reports what a hook did, in the same
+  four functions:
+  - every `beforePost` refusal comes out as `failure: "transport"`, `ran: "no"`, exit 2, so an
+    item that fills the hook cannot refuse with its own row, such as B-920's `stopped` (exit 3);
+  - a refusal says `ran: "no"` even after an earlier POST of the session was handed to the
+    transport;
+  - a `pollStop` that throws stops the session, but the outcome says only "Interrupted during
+    post", and an `onPostSent` error is dropped;
+  - a `pollStop` that never settles keeps `polling` set, so no later poll starts and a stop goes
+    unseen while the POST is pending.
+
+  The B-023 half of `hook-refusal-kind` is B-023's: it takes its lock and marker in `sendRun`,
+  never through `beforePost`.
+- **Files:**
+  - `src/runner.ts`: `PostHooks`' comments (the mention of B-023's lock, and the known gaps);
+    `PostRefused`; `describeRefusal`; `whilePending`; `notifySent`; a count of the POSTs handed to
+    the transport.
+  - `test/cli/story-hooks.test.js`: its case "The second POST is refused after the first ran"
+    changes.
+  - `test/runner.test.js`.
+- **What to do:**
+  1. A hook refuses with a typed refusal that names its failure and its reason from B-279's rows,
+     such as B-920's `stopped` (exit 3). Any other throw or rejection stays `transport`.
+  2. The runner counts the POSTs each session hands to the transport. A refusal after one says
+     `ran: "unknown"`, never `"no"`. The review decides whether B-033's interrupt between two
+     POSTs, which also says `"no"`, takes the same count. FIX-068 judges an overlapping call by
+     the same handover; whichever lands first carries the count.
+  3. Each poll races one 500 ms interval. A throw, a rejection, any answer but `false`, or no
+     answer within the interval stops the session as an interrupt does (B-033), and the message
+     names the poll as the cause.
+  4. An `onPostSent` error reaches the caller as a warning and never changes the outcome.
+- **Acceptance criteria:** test fills show that:
+  - a typed refusal before the first POST exits 3 `stopped`, with no script POST;
+  - a refusal before the second POST says `ran: "unknown"`;
+  - a poll that throws, or never settles, stops a held POST within 1 s, with one cancel and a
+    message that names the poll;
+  - an `onPostSent` throw is reported and changes nothing else.
+- **Tests to add:** the four fills of the criteria.
+
+### FIX-081 — A story verb gets the CLI's environment and resolves its instance as every command does, not only from an explicit `-i`
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 · **Depends on:** B-919 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-919's Outcome: its `story-instance` draft (OD-57); B-903's AC 3. A story verb
+  learns its instance only from an explicit `-i`: `StoryContext` holds `instance`, `cwd`,
+  `storyId` and `deps`, and `runStory` passes `instance: instanceOf(args)`. It gets no
+  environment, so it cannot resolve `AI4SNOW_INSTANCE`, the `use` default or the folders, and
+  B-903 forbids `process.env` in `src/story/**`. Every other command resolves `-i`, then
+  `AI4SNOW_INSTANCE` or the default, through `deps.env`. B-304 covers the commands of
+  `src/cli.ts`, not the story context.
+- **Files:** `src/story/types.ts` (`StoryContext`), `src/story/cli/index.ts` (`runStory`),
+  `src/cli.ts` (the `story` and `history resolve` rows), B-902's fakes and contract tests that
+  build a context (`test/story/fakes/`, `test/story/contract/`), `test/cli/story.test.js`.
+- **What to do:**
+  - `StoryContext` carries the CLI's environment, as `ApprovalCliContext` already does.
+  - A helper resolves the instance as every command does: `-i`, else `AI4SNOW_INSTANCE` or the
+    `use` default, and B-304's rule once it lands.
+  - The verb calls the helper itself, so a stub still refuses `not-built` first.
+  - `src/story/**` still reads no `process.env`.
+- **Acceptance criteria:** with `AI4SNOW_INSTANCE` set in the injected environment and no `-i`, a
+  test verb resolves that instance; with no instance configured, a stub verb still answers
+  `not-built`; B-903's static test passes.
+- **Tests to add:** the two verb cases in `test/cli/story.test.js`.
+
+### FIX-082 — `history resolve` answers `not-built` before it resolves the instance while B-921's module is a stub
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-919 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-919's Outcome: its `history-resolve-order` draft (OD-57); B-919's AC 4. The
+  `history` row resolves the instance before `history resolve` reaches B-921's stub. With no
+  instance selected, the command therefore exits 64 ("No instances configured …") instead of
+  answering `not-built` (exit 3), against B-919's AC 4. Nothing is sent or written either way, and
+  `test/cli/story.test.js` runs the command only with `-i dev`.
+- **Files:** `src/cli.ts` (the `history` row), `src/history-resolve.ts` (the stub says it is one),
+  `test/cli/story.test.js`.
+- **What to do:**
+  - While the module is B-902's stub, the row reaches it before `resolveInstanceName`. With no
+    instance selected, `history resolve <runId>` then answers `not-built` (exit 3, nothing sent or
+    written), as `scratch` and `approval-key` do.
+  - Once B-921 fills the module, the instance is resolved first, as for `list` and `show`.
+- **Acceptance criteria:** with no profile and no default, `history resolve run-1` exits 3
+  `not-built` naming B-921; today it exits 64.
+- **Tests to add:** that case in `test/cli/story.test.js`.
+
+### FIX-083 — Copilot CLI's recipe approves every `guide` topic, so `guide story`, `guide app` and later topics do not ask
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-919 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-919's Outcome: its `guide-topic-recipes` draft (OD-57). Copilot CLI's recipe
+  (`src/agent-recipe.ts`) approves only `guide` and `guide glide`, so `guide story`, `guide app`
+  and B-410's later topics ask there. Every other recipe matches the prefix and so approves every
+  topic. B-421 derives each recipe's rules in story-v1, and B-928 and B-443 fill their topics
+  without editing the recipes.
+- **Files:** `src/agent-recipe.ts` (Copilot CLI's allow list), `test/cli/agent-recipe.test.js`,
+  `docs/agents.md` (the same snippet).
+- **What to do:**
+  - The Copilot CLI snippet allows `shell(ai-4-snow guide:*)` beside `shell(ai-4-snow guide)`, as
+    it does for `kb:*`. This replaces the single `guide glide` rule.
+  - `guide` prints only its listed topic files and exits 64 on any other name, so the rule
+    approves nothing more.
+- **Acceptance criteria:** the recipe conformance test approves `guide <topic>` for every topic
+  that `guide` lists, in every recipe; the Copilot CLI snippet names no single topic.
+- **Tests to add:** the conformance case per topic.
+
+### FIX-084 — `CliDeps.fs` is typed as `src/fs/`'s `FsOps` with `readSync`, so one fault-injecting stand-in serves the CLI and the file module
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-919, B-987 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-919's Outcome: its `cli-fs-seam` draft (OD-57). `CliDeps.fs` is typed `CliFs`, a
+  second `Pick` of `node:fs`, not `src/fs/`'s `FsOps` (`src/fs/ops.ts`), so a fault-injecting
+  stand-in for `src/fs/` does not fit the CLI's seam. `CliDeps.fs` has no consumer yet. B-987
+  moves the callers onto `src/fs/` with no edit of `src/cli.ts`.
+- **Files:** `src/cli.ts` (`CliFs`), `test/cli/seams.test.js`.
+- **What to do:** once B-987 has the callers import `src/fs/`, `CliFs` becomes `FsOps` plus node's
+  `readSync`, instead of a `Pick` of its own. No call, output or seam rule changes.
+- **Acceptance criteria:** a stand-in typed as `FsOps` with `readSync` type-checks as
+  `CliDeps.fs`; the suite passes unchanged.
+- **Tests to add:** that stand-in in `test/cli/seams.test.js`.
+
+### FIX-085 — The person's three commands exit 64 unless the binary was invoked by its exact name and outside a package runner
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 2 · **Depends on:** B-919 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-919's security review, round 1: its `person-command-invocation` draft (OD-57).
+  The CLI refuses the person's three commands only in argv forms that are not canonical. Some
+  command lines slip past a recipe's prefix rule, yet the shell resolves them to the binary, so
+  they still reach the person's commands: another case of the name on a case-insensitive file
+  system, a folded letter, and `npx` and other package runners. `personCommand` checks argv only,
+  and `src/bin.ts` hands `main` no invoked name; `test/story/parser-vectors.test.js` keeps these
+  rows in GAPS. B-142 is parked, and B-913's terminal rule reads the passphrase from the terminal
+  but does not refuse the command.
+- **Files:** `src/bin.ts` (it hands `main` the invoked name), `src/cli.ts` (`personCommand`'s
+  refusal, and a `CliDeps` member that no variable or option reaches),
+  `test/story/parser-vectors.test.js` (the rows this closes leave GAPS), `test/cli/seams.test.js`,
+  SECURITY.md, `docs/agents.md`.
+- **What to do:**
+  - `story frame`, `story approve` and `approval-key` exit 64, with zero requests, unless both hold:
+    - `path.basename(process.argv[1])` is `ai-4-snow` or the package's `build/bin.js`, which the
+      Windows `.cmd` and `.ps1` shims and `node build/bin.js` pass;
+    - no package runner's marker is set: `npm_command=exec`, or the markers of npx, pnpm, yarn or
+      bun.
+  - SECURITY.md keeps the gaps that remain: the Windows case gap, where the shims hide the typed
+    name, and the forms the shell normalises (quoting, extra spaces, a path, a variable before
+    the command).
+- **Acceptance criteria:** on a case-insensitive file system, `AI-4-SNOW story approve S1`, the
+  folded-letter row and `npx ai-4-snow approval-key init` exit 64 with zero requests;
+  `ai-4-snow story approve S1` and `node build/bin.js story approve S1` still reach the verb.
+- **Tests to add:** the rows that leave GAPS, as refused cases; the two forms that still reach the
+  verb.
+
+### FIX-086 — Copilot CLI's deny of the person's three prefixes is tried at a pinned Copilot CLI version and recorded, and the recipe counts it as denying only where it held
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-919 ·
+  **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (a Copilot CLI account, as for B-441's real run; no instance)
+- **Sources:** B-919's security review, round 1: its `copilot-cli-deny-verify` draft (OD-57).
+  Copilot CLI's snippet denies `shell(ai-4-snow story approve:*)` and the other two prefixes, but
+  nothing has checked whether its two-word patterns match a binary other than `git` or `gh`, so
+  the recipe counts Copilot CLI as not denying (`NOT_DENYING` in `test/support/recipe-rules.mjs`,
+  and `docs/agents.md`). B-418 reads the published snippets as a table, not a run, and B-441 runs
+  Copilot CLI for E-01 only.
+- **Files:** `docs/agents.md` (the record: the version, the date, the three lines and each
+  result), `src/agent-recipe.ts` (Copilot CLI's limit), `test/support/recipe-rules.mjs`
+  (`DENYING` and `NOT_DENYING`), `test/story/parser-vectors.test.js`.
+- **What to do:**
+  - With only the published snippet, at a pinned Copilot CLI version, try these three lines and
+    record the version, the date and whether each was denied: `ai-4-snow story approve <id>`,
+    `ai-4-snow story frame <id> open` and `ai-4-snow approval-key init`.
+  - If all three were denied, Copilot CLI moves to `DENYING`, and its limit drops "unverified".
+  - Otherwise, the limit says that Copilot CLI does not deny them.
+- **Acceptance criteria:** the record names the version and the three results; the vectors count
+  Copilot CLI as the record says.
+- **Tests to add:** none beyond the vectors' count.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

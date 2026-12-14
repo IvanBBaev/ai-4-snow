@@ -9,7 +9,7 @@ priority: 1
 depends:
 protection:
 decisions:
-touches: .github/workflows/ci.yml, scripts/commit-trailers.mjs, test/commit-trailers.test.js, CONTRIBUTING.md
+touches: .github/workflows/ci.yml, scripts/commit-trailers.mjs, test/commit-trailers.test.js, test/repo-hygiene.test.js, CONTRIBUTING.md
 review: security
 stability: stable
 spec: BACKLOG.md#chore-002--ci-refuses-a-new-commit-whose-message-carries-a-co-authored-by-line

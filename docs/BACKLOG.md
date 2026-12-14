@@ -18834,13 +18834,17 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** the owner's rule of 2026-12-14, CONTRIBUTING.md's "Authorship": a commit message
   carries no `Co-authored-by:` trailer. A local hook strips such trailers on the owner's machine;
-  this check covers commits made anywhere else.
+  this check covers commits made anywhere else. The review of the first implementation (medium):
+  a pull-request or dispatch run skipped the history checks and still left a green `gate`.
 - **Files:** `.github/workflows/ci.yml` (the `check` job), `scripts/commit-trailers.mjs` (new),
-  `test/commit-trailers.test.js` (new), CONTRIBUTING.md.
+  `test/commit-trailers.test.js` (new), `test/repo-hygiene.test.js` (the step's pins),
+  CONTRIBUTING.md.
 - **What to do:**
-  1. A step in the `check` job, next to the identifier gate's history range and on the same
-     condition (every push of a branch other than `main`), reads the messages of the commits in
-     `refs/remotes/origin/main..HEAD`. A message with a line that starts with `Co-authored-by:`,
+  1. A step in the `check` job, next to the identifier gate's history range, reads the messages
+     of the commits in `refs/remotes/origin/main..HEAD` on every run whose ref is not `main`: a
+     push of another branch, a pull request (its HEAD is the test merge) and a dispatch. The
+     identifier gate's history-range step takes the same condition, so neither check is skipped
+     on a run that leaves a green `gate`. A message with a line that starts with `Co-authored-by:`,
      in any case and after any leading white space, fails the step. The failure names the commit
      and the line number, never the line's value.
   2. Commits already on `main` are outside the range: the owner's own process removes old

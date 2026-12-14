@@ -214,11 +214,33 @@ jobs:
       - run: npm run pack:smoke -- --shells '${{ matrix.shells }}'
         shell: bash
 
+  # The review gate (B-120; OD-26, OD-38 C16), on every tier: a branch whose item's review class is
+  # security or contract, or whose diff touches a path in docs/review-records/review-paths.txt,
+  # needs an approving record of an independent review that carries the branch's patch-id,
+  # computed against the merge base with main (hence every commit). On main it only lints the
+  # records; on any other ref, a head already on main fails, its review being due before it landed.
+  review:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+      - env:
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+        run: node scripts/review-gate.mjs check --branch "$REF_NAME"
+
   # The one check of a run (B-119 reads it; GitHub can require it): it passes only if the plan
   # passed and every other job passed or was left out by the plan. It never runs on a push to
   # main, so a gate on a main SHA comes from that SHA's own branch (or a dispatch).
   gate:
-    needs: [plan, check, test, pack-smoke]
+    needs: [plan, check, test, pack-smoke, review]
     if: ${{ !cancelled() && needs.plan.result != 'skipped' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

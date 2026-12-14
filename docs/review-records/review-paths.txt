@@ -1,0 +1,64 @@
+# Review paths (B-120; OD-26 Q31 as amended, OD-38 C16). A change to a path that a glob here
+# matches merges only with an approving record of an independent review, not by the implementer,
+# docs/review-records/<ID>.md on TEMPLATE.md, carrying the branch's current patch-id;
+# scripts/review-gate.mjs checks it in CI's `review` job. An item whose review class is
+# `security` or `contract` needs one whatever it touches.
+#
+# One glob and its class per line: `**` spans folders, `*` and `?` stay within one, `{a,b}` is one
+# of its parts. A new module in these areas joins this list in its own item. The enforcement chain
+# is listed too: this list, the gate, the workflows, the plan and the audit that decide which jobs
+# run and whether main is green, and the test that pins the workflows. A branch is also checked
+# against this list at its merge base with main, so the list cannot loosen without a review. CI
+# runs the branch's own copy of the gate and the workflows, so a branch that changes them answers
+# only through its record: that is the limit until B-119's merge script runs main's gate.
+
+# security: OD-26's safety paths as mapped today
+src/analyzer/**                                                        security
+vendor/acorn/**                                                        security
+src/{redact,config,history,paths,lock,http,session,net-errors}.ts      security
+src/knowledge/{identity,paths}.ts                                      security
+# OD-38 (C16): the agent install and recipes, and discover's redact rules
+src/agent-recipe.ts                                                    security
+src/agent-install.ts                                                   security
+src/knowledge/extract.ts                                               security
+# Modules of these areas that came later: the data class and its store registry (B-229), masking
+# and its patterns (B-250), the guard on the local files a command line names (B-251), the shared
+# file module (B-124), the instance key (B-902, from src/knowledge/identity.ts), signatures
+# (src/approval) and the never list (B-019)
+src/policy.ts                                                          security
+src/stores.ts                                                          security
+src/mask.ts                                                            security
+src/masking.json                                                       security
+src/mask/**                                                            security
+src/local-file.ts                                                      security
+src/fs/**                                                              security
+src/identity.ts                                                        security
+src/approval/**                                                        security
+src/never/**                                                           security
+# The enforcement chain: the list and the gate, CI's workflows, the plan and the audit, and the test
+# that pins the workflows
+docs/review-records/review-paths.txt                                   security
+scripts/review-gate.mjs                                                security
+.github/workflows/**                                                   security
+scripts/ci-tier.mjs                                                    security
+scripts/ci-audit.mjs                                                   security
+test/repo-hygiene.test.js                                              security
+
+# contract: OD-26's formats and the run path as mapped today
+src/{protocol,page,script-input,output,untrusted,errors,runner,bin}.ts contract
+schemas/**                                                             contract
+src/knowledge/{store,index-db,staging}.ts                              contract
+# OD-38 (C16): doctor, incremental discover, the goldens, the skill and the coverage floors (B-130)
+src/doctor.ts                                                          contract
+src/doctor/**                                                          contract
+src/knowledge/incremental.ts                                           contract
+test/golden/**                                                         contract
+skills/**                                                              contract
+scripts/coverage-floors.json                                           contract
+# Every generator of a posted script: the wrapper (src/protocol.ts) and discover's scripts
+# (src/knowledge/extract.ts) are above; the prelude's slots (B-279)
+src/prelude/**                                                         contract
+# The story spine (B-902): canon.v1, the kinds and the story modules
+src/canon.ts                                                           contract
+src/kinds/**                                                           contract
+src/story/**                                                           contract

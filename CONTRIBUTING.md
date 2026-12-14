@@ -75,6 +75,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`). |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
 | `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)). The `check` also runs in `npm test` (`test/backlog.test.js`). |
+| `node scripts/review-gate.mjs <command>` | The review gate (B-120): `check [--branch <name>] [--base <rev>]` says whether the branch needs a review record and whether its record passes (CI's `review` job), `patch-id` prints the branch's patch-id for the record, `lint` lints every file in `docs/review-records/` (also in `npm test`, `test/review-gate.test.js`). |
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
 | `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
@@ -106,6 +107,13 @@ The jobs:
 - **`test`**: `npm run test:unit` on the legs the plan picks (no perf tests).
 - **`pack-smoke`**, after `check`: `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
   PowerShell 7, Windows PowerShell 5.1 and cmd.exe, on the OSes the plan picks.
+- **`review`** (`scripts/review-gate.mjs`, B-120), on every tier: Linux with Node 24.x and every
+  commit. A branch whose item (named by the branch, or marked done by its commits) has the class
+  `security` or `contract`, or whose diff touches a path in
+  [review-paths.txt](docs/review-records/review-paths.txt), needs an approving review record that
+  carries its current patch-id ([Working on a backlog item](#working-on-a-backlog-item)). On
+  `main` (a push, or a dispatch) the job only lints the records; on any other ref, a head already
+  on `main` fails, its review having been due before it landed. A claim push runs no job.
 - **`gate`** passes only if `plan` passed and every other job passed or was left out by the plan:
   a job the plan wanted that did not run, for example a pack smoke after a failed `check`, fails
   it. It is the one check to read (B-119) and to require on `main`.
@@ -344,11 +352,36 @@ generated from it. The full rules are in
    the branch's tip). It refuses a dirty tree, reads your local `origin/main` and validates
    nothing: fetch first, and run `node scripts/backlog.mjs check` yourself. Before you ask for a
    review, read [What reviews keep finding](docs/BACKLOG.md#what-reviews-keep-finding).
-6. Push the branch and wait for its `gate` to pass ([CI](#ci); OD-26); a `security` or
-   `contract` item also needs an independent review record in
-   [docs/review-records/](docs/review-records/README.md). Then fast-forward `main` to exactly
-   that SHA, push, remove the worktree and delete the branch (locally and on the remote).
+6. Push the branch and wait for its `gate` to pass ([CI](#ci); OD-26). Its `review` job (B-120)
+   needs an independent review record when the item's class is `security` or `contract`, or when
+   the diff touches a path in [review-paths.txt](docs/review-records/review-paths.txt), FIX and
+   CHORE items too: `docs/review-records/<ID>.md`, a copy of
+   [TEMPLATE.md](docs/review-records/TEMPLATE.md) that the review fills in, with the verdict
+   `approve` and the branch's patch-id (`node scripts/review-gate.mjs patch-id`). Its Reviewer
+   field reads exactly `independent review (not the implementer)`, and it has the template's
+   fields and no other (no Implementer, Author or Reviewers): a record names no tool, model,
+   session or person ([Authorship](#authorship-no-trace-of-who-or-what-wrote-the-work)). Commit it
+   as `<ID>: review record` before `done`: the record and `done` keep the patch-id, and so does a
+   clean rebase. A later fix or a resolved conflict changes it, and the job fails until the record
+   has a delta round with the new patch-id ([the rules](docs/review-records/README.md)). Then
+   fast-forward `main` to exactly that SHA, push, remove the worktree and delete the branch
+   (locally and on the remote).
 
 Never commit harness files (`CLAUDE.md`, `CLAUDE.local.md`, `WORKLOG.md`, `.claude/`,
 `docs/ai/`), `.env` files, passwords, tokens or real instance hosts. Check the staged diff for
 secrets before every commit.
+
+### Glide checklist for reviewers
+
+A reviewer of a script posted to the instance, a guide example or a SKILL snippet checks, besides
+the item's own criteria (OD-38 C16):
+
+- ES5 only.
+- Every read has `setLimit`.
+- Counts come from GlideAggregate, and MAX, MIN, SUM and AVG go with `setGroup(false)`.
+- A date-time read with `getValue` is taken as UTC.
+- `gs.info` writes to `syslog`: every call leaves a row on the instance.
+- A big table (`syslog`, `sys_audit`, `sysevent`, `ecc_queue`) is read only within a time window.
+- The script has its row in the footprint table (`test/golden/INSTANCE-FOOTPRINT.md`, B-132).
+- Every platform fact it relies on is cited from the
+  [platform-facts register](docs/verification/platform-facts.md), never assumed.

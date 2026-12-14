@@ -86,6 +86,7 @@ test("a claim push (a new wp/** branch without commits) runs no CI job, every ot
     check: "${{ !cancelled() && needs.plan.result == 'success' }}",
     test: "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.test != '[]' }}",
     "pack-smoke": "${{ !cancelled() && needs.check.result == 'success' && needs.plan.outputs.pack != '[]' }}",
+    review: "${{ !cancelled() && needs.plan.result == 'success' }}",
     gate: `\${{ !cancelled() && needs.plan.result != 'skipped' && !(${mainPush}) }}`,
   };
   assert.deepEqual([...ciJobs.keys()].sort(), ["audit", "plan", ...Object.keys(guards)].sort());
@@ -93,6 +94,9 @@ test("a claim push (a new wp/** branch without commits) runs no CI job, every ot
     assert.equal(jobField(ciJobs.get(id), "if"), guard, id);
     assert.ok(jobNeeds(ciJobs.get(id)).includes("plan"), `${id} needs the plan`);
   }
+  // A claim's head is main's, which the review job fails on any branch but main (B-120): it runs only once the plan ran, and the plan skips a claim.
+  assert.deepEqual(jobNeeds(ciJobs.get("review")), ["plan"]);
+  assert.match(jobField(ciJobs.get("review"), "if"), /needs\.plan\.result == 'success'/);
   assert.doesNotMatch(ci, /always\(\)/);
 });
 
@@ -144,6 +148,15 @@ test("the gate needs every job but the audit and sums the run up; the plan needs
   assert.deepEqual(jobNeeds(ciJobs.get("plan")), ["audit"]);
   assert.match(ciJobs.get("audit"), /^ {6}green: \$\{\{ steps\.audit\.outputs\.green \}\}$/m);
   assert.match(ciJobs.get("audit"), /^ {10}SHA: \$\{\{ github\.event\.after \}\}\n {8}run: node scripts\/ci-audit\.mjs --sha "\$SHA"$/m);
+});
+
+test("the review job checks the pushed branch or the pull request's head against main, with every commit (B-120)", () => {
+  const review = ciJobs.get("review");
+  assert.match(review, /^ {10}fetch-depth: 0$/m);
+  assert.match(
+    review,
+    /^ {6}- env:\n {10}REF_NAME: \$\{\{ github\.head_ref \|\| github\.ref_name \}\}\n {8}run: node scripts\/review-gate\.mjs check --branch "\$REF_NAME"$/m,
+  );
 });
 
 test("workflows are read-only: contents: read for the workflow, checks: read only for the plan and the audit, actions: read only for the nightly skip check", () => {

@@ -50,8 +50,13 @@ files. This file holds the full specification of each item.
   a dirty tree, reads your local `origin/main` (fetch first) and does not validate: run
   `node scripts/backlog.mjs check` yourself. Push, wait for green CI on that exact commit,
   fast-forward `main`, push, then remove the worktree and delete the branch locally and on origin.
-- **Review (OD-26).** An item of class `security` or `contract` is reviewed before merge by
-  another session or model; the record goes to [review-records/](review-records/README.md).
+- **Review (OD-26).** An item of class `security` or `contract`, and any item whose diff touches a
+  path in [review-paths.txt](review-records/review-paths.txt) (FIX and CHORE items too), gets an
+  independent review before merge, never by its implementer. The record, `review-records/<ID>.md`
+  on [TEMPLATE.md](review-records/TEMPLATE.md), is committed on the item's branch before its last
+  CI run, carries the branch's patch-id and names no tool, model, session or person. CI's `review`
+  job (`scripts/review-gate.mjs`, B-120) fails without an approving record, and after any later
+  change to the patch-id until a delta round reviews it ([review-records/](review-records/README.md)).
 - **Protection before widening.** An item that keeps, stores or shows more data, or grants more
   permission, names its protective counterparts under `protection` (they are in `depends` too),
   and the table flags it until they are done: the OD-19 and OD-21 controls come before the
@@ -114,7 +119,8 @@ list before you ask for a review; each line names records that show the defect.
    without saying so in the item's Outcome. (RETRO-dcef842, RETRO-18512b3, RETRO-e5e6fef, B-122)
 7. **A rebase is a change.** After each rebase run the whole `npm run check` again. For a
    reviewed item, a rebase that changes code lines needs a delta review round, recorded with the
-   new `git patch-id --stable`. (FIX-026, B-227, B-232, B-251, B-278, B-504)
+   new patch-id from `node scripts/review-gate.mjs patch-id`. (FIX-026, B-227, B-232, B-251,
+   B-278, B-504)
 8. **Reads and recursion are bounded.** Never read a history, journal or knowledge file whole.
    Cap every alias chain, recursion and key list with a bound that fails closed, and test it at
    the bound. (B-252, RETRO-7cc37a4, FIX-026)

@@ -44,11 +44,11 @@ each with files, context, acceptance criteria and tests.
 | | |
 |---|---|
 | Release target | `0.9-internal` milestone, the owner's own-use cut of OD-68 (E8), due 2026-12-16 (current version `0.1.0`) |
-| Progress | **77.2 %** — 213 h of 276 h earned |
-| Remaining | **63 h** Opus 5.5 (63 h workable now, 0 h blocked) |
+| Progress | **72.1 %** — 217.5 h of 301.5 h earned |
+| Remaining | **84 h** Opus 5.5 (84 h workable now, 0 h blocked; five unparked STORY/KNOWLEDGE items wait for story-v1 dependencies) |
 | Blocked by | nothing |
-| Calibration | 1.5 h per backlog item, flat: clean single-session items (B-902, B-287, B-278, B-254, B-256, B-232) took 0.5–2 h from first commit to `mark done`, plus spec reading; parked items (6) are out of scope |
-| Updated | 2026-12-14 at `51a5c68` |
+| Calibration | 1.5 h per backlog item, flat: clean single-session items (B-902, B-287, B-278, B-254, B-256, B-232) took 0.5–2 h from first commit to `mark done`, plus spec reading; the six items parked until OD-70 count since 2026-12-14 |
+| Updated | 2026-12-14 at `c3cf34a` |
 
 | ID | Item | Source | Status | Est h |
 |---|---|---|---|---|
@@ -64,14 +64,16 @@ each with files, context, acceptance criteria and tests.
 | D-1214b | Done 2026-12-14: B-279, B-904, FIX-052 | docs/backlog/B-279.md, B-904.md, FIX-052.md | `done` | 4.5 |
 | D-1214c | Done 2026-12-14: B-021, B-022, B-033, B-120, B-233, B-234, B-512, B-514, B-919, CHORE-001, FIX-004, FIX-021 | docs/backlog/*.md | `done` | 18 |
 | D-1214d | Done 2026-12-14: B-017, B-019, CHORE-002, FIX-020, FIX-032, FIX-056 | docs/backlog/*.md | `done` | 9 |
-| ANALYZER | ANALYZER lane, P1 (15 items) | backlog lane ANALYZER; OD-68 cut | `open` | 22.5 |
-| CORE | CORE lane, P1 (9 items) | backlog lane CORE; OD-68 cut | `open` | 13.5 |
-| DATA | DATA lane, P1 (8 items) | backlog lane DATA; OD-68 cut | `open` | 12 |
+| D-1214e | Done 2026-12-14: B-037, FIX-007, FIX-040 | docs/backlog/*.md | `done` | 4.5 |
+| ANALYZER | ANALYZER lane, P1 (22 items) | backlog lane ANALYZER; OD-68 cut | `open` | 33 |
+| CORE | CORE lane, P1 (10 items) | backlog lane CORE; OD-68 cut | `open` | 15 |
+| DATA | DATA lane, P1 (9 items) | backlog lane DATA; OD-68 cut | `open` | 13.5 |
 | WRAPPER | WRAPPER lane, P1 (5 items) | backlog lane WRAPPER; OD-68 cut | `open` | 7.5 |
-| KNOWLEDGE | KNOWLEDGE lane, P1 (1 item) | backlog lane KNOWLEDGE; OD-68 cut | `open` | 1.5 |
+| KNOWLEDGE | KNOWLEDGE lane, P1 (1 item: B-344, unparked by OD-70) | backlog lane KNOWLEDGE; OD-70 | `open` | 1.5 |
 | AGENT | AGENT lane, P1 (2 items) | backlog lane AGENT; OD-68 cut | `open` | 3 |
 | PLAN | PLAN lane, P1 (1 item) | backlog lane PLAN | `open` | 1.5 |
-| STORY | STORY lane, P1 (1 item) | backlog lane STORY | `open` | 1.5 |
+| STORY | STORY lane, P1 (5 items: B-931; B-331, B-926, B-927, B-954 unparked by OD-70) | backlog lane STORY; OD-70 | `open` | 7.5 |
+| INFRA | INFRA lane, P1 (1 item: B-142, unparked by OD-70) | backlog lane INFRA; OD-70 | `open` | 1.5 |
 
 ### History
 - 2026-12-14 `b4034c7` — 36.2 %, 312 h left (first run; scope = 0.9-internal: 118 done, 206 todo, 2 blocked-owner)
@@ -79,6 +81,7 @@ each with files, context, acceptance criteria and tests.
 - 2026-12-14 `5ae9984` — 50.8 %, 180 h left (+0.8 pp, −1.5 h; B-279, B-904 and FIX-052 done, row D-1214b; scope +2 items: FIX-052 and one new WRAPPER item, 3 h; row BLOCKED removed, B-514 is `todo` in DOCS after its owner part; B-244, B-294, B-303 and B-318 moved P2→P1, so DATA-1/2 and KNOWLEDGE-1/2 shift by 2 items each)
 - 2026-12-14 `a26a6b7` — 74.3 %, 70.5 h left (+23.5 pp, −109.5 h; 12 items done, row D-1214c (B-971 also done but moved to story-v1); scope cut by OD-68 (E8, the owner's own-use cut due 2026-12-16): open 0.9-internal items 120→48, 45 moved to story-v1 and 29 to 0.9-preview, new FIX/CHORE items filed since; every open item is P1 now, so the P2 rows AGENT-2, DATA-2, KNOWLEDGE-2 and the DOCS and PDI rows are gone)
 - 2026-12-14 `51a5c68` — 77.2 %, 63 h left (+2.9 pp, −7.5 h; B-017, B-019, CHORE-002, FIX-020, FIX-032 and FIX-056 done, row D-1214d; INFRA row removed, its only item CHORE-002 done; scope +1 DATA item)
+- 2026-12-14 `c3cf34a` — 72.1 %, 84 h left (−5.1 pp, +21 h since 77.2 %; 3 items done (B-037, FIX-007, FIX-040, row D-1214e); scope +11 new P1 items (ANALYZER +9 incl. FIX-062…070 and FIX-087…089, CORE +1, DATA +1) and +6 items unparked by OD-70 (B-142 in a new INFRA row; B-344; B-331, B-926, B-927, B-954 in STORY))
 <!-- release-progress:end -->
 
 ## Work items (claimable)

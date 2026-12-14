@@ -6055,7 +6055,7 @@ R-xx resolutions.
   (B-289), `src/knowledge/discover.ts` (the window) and `src/knowledge/code/fetch.ts` (B-616's
   `--code`), `src/knowledge/check.ts` (B-321) and `src/knowledge/written.ts` (B-335),
   `src/doctor.ts` (the window and its next opening), schemas (`reason: window`, `window`,
-  `nextOpen`), tests, README, SECURITY.md ("For instance owners")
+  `nextOpen`; `schemas/doctor.v1.json`), tests, README, SECURITY.md ("For instance owners")
 - **Context to read:** OD-31 (C13), OD-33 (C7), OD-36 (C9), OD-61 (E1-B-269, E1-B-335) and OD-64
   (E4-Q3) in DECISIONS.md; B-269, B-270, B-289; B-616, B-619 and B-634; B-321, B-335; B-989.
 - **What to do:**
@@ -6117,10 +6117,13 @@ R-xx resolutions.
      `discoverWindow=10:00-10:00 UTC`, a bare `discoverWindow=08:00-18:00`, an unknown zone
      `discoverWindow=08:00-18:00 Mars/Base`, an offset `discoverWindow=08:00-18:00 +02:00`) read as
      `read-only` and refuse a frame.
+  4. On a fake clock, `doctor` shows the policy's `window` and its `nextOpen` with the offset of
+     its instant, the same whatever the process's `TZ`, and `schemas/doctor.v1.json` validates
+     both.
 - **Tests to add:** the parser's lever table and a fuzz case; fake-runtime cases for `maxSessions`,
   `code` and `discoverWindow`, the window inside, outside, across midnight, across both DST changes,
   under another process `TZ` and closing mid-run on a fake clock; the `knowledgeChecks` accessor
-  case.
+  case; the `doctor` case.
 - **Implementation consideration (KNW's point, OD-64 E4-Q3):** where the platform allows,
   `before()` also checks the window by the instance's clock, which an agent cannot fake as it can
   the CLI's clock and `TZ`: for example, the CLI puts the current window's opening and closing
@@ -6206,9 +6209,14 @@ R-xx resolutions.
      - kept values: no value object (B-246 adds its cell: `historyValues` is `types` under
        `no-copy`); the journal's lines stay value-free (OD-15, B-252). Canary: B-246's case.
      - before-images: none holds a value, and B-940's journal line says `beforeImage: "not-kept"`.
-       A card whose reversal needs kept values (an `update`, or the `remove` of a record the story
-       inserted, B-941) is refused at preview with `policy`/`no-copy`, before any signature; an
-       `insert`, reversed by its deterministic id, passes. Canary: no planted before-value on disk.
+       A card whose reversal needs kept values (an `update` of a data record, or the `remove` of a
+       data record the story inserted, B-941) is refused at preview with `policy`/`no-copy`, before
+       any signature. What reverses without them passes, with no before-image file and its journal
+       line saying `beforeImage: "not-kept"`: an `insert`, by its deterministic id; a metadata
+       change, by the person's "revert to the previous version", its journal line naming the
+       previous version (OD-42 D10: the body stays on the instance); the `remove` of a record the
+       story did not insert, listed for the person's rollback by `historyId`. Canary: no planted
+       before-value on disk.
      - story artefacts (plans, ledgers, cards, reports, the story journal): allowed value-free, as
        B-959's table gives every class its `confidential` cells under `no-copy` (ids, field names,
        counts, HMACs; never in the working folder). Canary: no planted value in the story folder.
@@ -6232,8 +6240,9 @@ R-xx resolutions.
      and `SIDE-EMAIL` refuse whatever `--allow` says, with `policy`/`no-copy` and
      `resolve: "none"`, as a person's `--allow` on an unprotected profile would otherwise send
      instance data off the instance.
-  8. README and SECURITY.md ("For instance owners") list what `no-copy` refuses and what stays, and
-     say that a command's output still reaches the agent, its harness's transcript and its AI
+  8. README and SECURITY.md ("For instance owners") list what `no-copy` refuses and what stays,
+     replacing B-966's sentence that the unbuilt `no-copy` stops every POST that runs `before()`,
+     and say that a command's output still reaches the agent, its harness's transcript and its AI
      provider, which the CLI cannot stop: only `mode=off` does.
 - **Acceptance criteria:**
   1. A table test over profile × `mode` (`no-copy` alone, with `read-only`, with
@@ -6251,9 +6260,11 @@ R-xx resolutions.
      held it is skipped, and a later one finishes.
   4. A script with `SIDE-OUTBOUND` or `SIDE-EMAIL` and the matching `--allow`, on an unprotected
      profile, is refused under `no-copy` and runs without it.
-  5. On the fake runtime under `no-copy`, a card that updates a field is refused at preview with
-     nothing signed; an insert card applies and keeps its rollback handle; no before-image file
-     holds a value.
+  5. On the fake runtime under `no-copy`, a card that updates a field of a data record, or removes
+     a data record the story inserted, is refused at preview with nothing signed; an insert card
+     applies and keeps its rollback handle; a metadata update and the remove of a record the story
+     did not insert apply, each journal line saying `beforeImage: "not-kept"` and the metadata
+     update's naming the previous version; no before-image file is written.
   6. Until this item lands, `mode=no-copy` gives exactly `mode=off`'s results (B-966, B-269), and
      `backlog.mjs cut 0.9-preview` fails while it is not done (B-511).
 - **Tests to add:** `test/no-copy.test.js` (the intent table, the sweep with an interruption and a
@@ -11668,7 +11679,7 @@ R-xx.
 
 ### B-529 — Known gaps as a KG-nn register in SECURITY.md: class-level, each linked to an open item, pinned by a public test with inert fixtures (KG-REGISTER)
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-512, B-530, OD-49, OD-64 · **Effort:** M ·
+  **Depends on:** B-512, B-530, FIX-048, OD-49, OD-64 · **Effort:** M ·
   **Review:** security (SECURITY.md states the controls and their limits) · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-64 (E4-Q1, option b, 11 of 12, AGT for a pin only with the fix: the pins are
@@ -11708,7 +11719,10 @@ R-xx.
      register's rows, open or closed. A pin asserts today's behaviour at class level (the case is
      not blocked) and names its row and item. It is public like every test: the analyzer judges
      script text only, so an inert fixture drives the code path a working payload would, and a pin
-     never runs on an instance (OD-64 E4-Q1).
+     never runs on an instance (OD-64 E4-Q1). B-287's seven cases, which name the real
+     `ai4snow.policy` property or the real `sys_properties` table, are not moved: FIX-048 takes them
+     out of `GAPS` into `BLOCKED` before this item, as a working evasion against a real property
+     cannot be an inert pin.
   4. Every fixture is inert: reserved fictional names only, `x_kg_*` for scoped names (scopes,
      tables, properties, events) and `kgfix*` for global ones (script includes, classes, functions,
      fields), beside the platform's own API names, and no script, call or evasion that works on an
@@ -11725,8 +11739,9 @@ R-xx.
   7. The lint runs in `npm test`, so in CI, and fails on: an open row whose item is missing or
      done; an open row without exactly one pin, or a pin without an open row; a closed row whose id
      is not in the blocked set, or whose pin remains; a code span with a call or property access in
-     a row; a duplicate ID; a fixture's string literal, or a free identifier that is neither a
-     JavaScript global nor named in the analyzer's catalogues (`src/analyzer/data/glide-api.json`,
+     a row; a duplicate ID; in a pin under `test/known-gaps/`, the only fixtures it scans, a
+     string literal, or a free identifier that is neither a JavaScript global nor named in the
+     analyzer's catalogues (`src/analyzer/data/glide-api.json`,
      `server-globals.json`), that does not start with `x_kg_` or `kgfix` (the prefix in any case).
   8. A paragraph above the register says a listed gap is a documented limitation of an accident
      guard, not a vulnerability, and that a gap no inert pin can express is reported privately
@@ -11782,7 +11797,9 @@ R-xx.
      evidence; change the account's password; tell the organisation's security team, which owns
      any notification; tell the project through the incident channel, without instance data; then
      `history purge` or `forget` (B-298) once the organisation agrees.
-  4. Both channels stay marked placeholders until the owner names them; `cut 0.9-preview` fails
+  4. Both channels stay marked placeholders until the owner names them, and so does the line
+     naming this repository's private vulnerability reporting until B-514 records that the owner
+     enabled it, so SECURITY.md never points to a form that is not there; `cut 0.9-preview` fails
      on a placeholder; B-519's note points here.
 - **Acceptance criteria:**
   1. SECURITY.md names the private routes, the definition, the advisory route for a gap that no
@@ -18457,7 +18474,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** one per point (1, 2, 4).
 
 ### FIX-048 — `ai4snow.policy`: computed names and name-less writes are refused (closed by B-019's never list)
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-287 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-287, B-019 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-287's security review (OD-31, C13-3); R-10 (the analyzer is an accident guard).
 - **Files:** `src/never/`, `src/analyzer/rules/never.ts`, `src/analyzer/policy/prerun.ts`,

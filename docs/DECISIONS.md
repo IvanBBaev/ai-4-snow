@@ -33,7 +33,8 @@ wins.
     `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), `E3-Q1`…`E3-Q4` those
     of decision epoch E3 (OD-63), `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64),
     `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), `E6-Q1`…`E6-Q13` those of decision
-    epoch E6 (OD-66), and `E7-Q1` that of decision epoch E7 (OD-67).
+    epoch E6 (OD-66), `E7-Q1` that of decision epoch E7 (OD-67), and `E8-Q1`…`E8-Q8`
+    those of decision epoch E8 (OD-68).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -6061,6 +6062,138 @@ or an earlier entry disagrees, the entry here wins.
   BACKLOG.md, and the ROADMAP's work-item table and release-progress block. B-511, which depends
   on `milestone:0.9-preview`, now also waits for the moved items.
 - **Source:** the owner's instruction in the chat of 2026-12-14 (E7-Q1).
+
+### OD-68 — Decision epoch E8: the 0.9-internal cut for the owner's own use: its list, B-018, the cut marked by its SHA
+- **Status:** decided (owner-delegated decision panel of 12 roles, decision epoch E8, convened by
+  the lead under the owner's standing direction), 2026-12-14: binding, and the owner may overrule
+  any line
+- **Decision:**
+  - The cut's list (E8-Q1, option c, 12 of 12, refined by E8-Q4…E8-Q6 and E8-Q8): milestone
+    0.9-internal holds these 55 open items and no other.
+    - The protective core: B-017, B-018, B-019, B-022, B-023, B-024, B-233, B-259, B-268, B-931
+      and B-967, with B-919 and B-033, which the chain to B-931 needs.
+    - The U1–U19 items still open, as their titles and B-513's map name them: B-020, B-021,
+      B-025, B-026, B-028, B-238, B-239, B-275, B-276, B-277, B-415 and B-512.
+    - The never list's other places in code, and the write to an unloaded record: B-034, B-035,
+      B-036 and B-037.
+    - Every FIX open in 0.9-internal at this epoch but FIX-051: FIX-002, FIX-004, FIX-006,
+      FIX-007, FIX-009, FIX-011, FIX-012, FIX-014, FIX-015, FIX-017, FIX-020, FIX-021, FIX-022,
+      FIX-023, FIX-032, FIX-034, FIX-035, FIX-041 and FIX-048; and FIX-025, FIX-040 and FIX-043
+      (E8-Q6).
+    - B-234, B-514, B-120 (E8-Q8) and B-513, the cut's checklist.
+  - Rung-0 (E8-Q1): the offline Story v0 leaves 0.9-internal and becomes the first exit line of
+    story-v1, ahead of S0, in its gate list (B-930). B-513 loses its Story v0 line and its
+    dependency on B-901.
+  - The move rule (E8-Q1): every other open item of 0.9-internal moves to story-v1 when an open
+    story-v1 item depends on it, directly or through another item, and to 0.9-preview otherwise.
+    The same rule moves B-298, B-431, B-439 and B-901 from 0.9-preview to story-v1, as story-v1
+    items depend on them. B-018, B-513, FIX-025, FIX-040 and FIX-043 move into 0.9-internal at
+    priority 1. Only the milestone changes otherwise; lane, priority, dependencies and specs
+    stay, with two exceptions: B-513 drops B-901, and B-028 drops B-123 (E8-Q5).
+    - To story-v1 (45): B-121, B-123, B-130, B-132, B-137, B-151, B-159, B-230, B-240, B-241,
+      B-242, B-244, B-260, B-265, B-271, B-272, B-273, B-294, B-303, B-317, B-318, B-340, B-413,
+      B-414, B-418, B-421, B-435, B-437, B-442, B-636, B-903, B-906, B-907, B-908, B-909, B-928,
+      B-946, B-949, B-959, B-976 and FIX-051; and B-298, B-431, B-439 and B-901.
+    - To 0.9-preview (29): B-027, B-029, B-030, B-031, B-032, B-119, B-143, B-158, B-235, B-289,
+      B-292, B-323, B-328, B-329, B-330, B-410, B-417, B-419, B-436, B-440, B-441, B-443, B-509,
+      B-521, B-627, B-628, B-630, B-637 and B-965.
+  - B-018 (E8-Q2, option a, 12 of 12): back in 0.9-internal at priority 1. A `javascript:` value
+    in a literal encoded query is X unless it is one allow-listed read-only helper. It is claimed
+    as soon as B-234 lands, runs beside the chain and never holds the analyzer's files ahead of
+    B-967 and B-931. The allow-list keeps every helper the CLI itself suggests, the developer
+    negative corpus keeps 0 blocks, the audit's R3 becomes a regression test, and SECURITY.md's
+    gap row and its known-gap pin close in its commit (OD-64).
+  - FIX-025, FIX-040 and FIX-043 (E8-Q6, option a, 10 of 12; GRC and DEL: b): into 0.9-internal
+    at priority 1. They take free slots, never ahead of a chain link, each with its security
+    review. FIX-043 is verified first and closes with its test if Node's transport is unaffected.
+  - FIX-051 (E8-Q4, option b, 12 of 12): to story-v1, as it needs the owner's PDI (OD-65 E5-Q3)
+    and 0.9-internal needs no input from the owner (OD-39 C18). It is the first check on the named
+    PDI, before any other POST there. The cut's known issues say that the compile step is
+    verified offline only, never on real Rhino; an unparseable body still needs `--force --write`
+    (FIX-009).
+  - B-123 (E8-Q5, option b, 12 of 12): CLI-SPLIT goes to story-v1 with B-130, which only it
+    needs. B-028 changes `cli.ts` itself, and B-123 later moves that code as a plain move: every
+    test, golden, help text, output and exit code stays the same. The cut's chain is six links:
+    B-919 → B-033 → B-233 → B-017 → B-931 → B-020.
+  - B-120 (E8-Q8, option a, 11 of 12; PRD: b): it joins the cut and lands early, before the
+    chain's second link merges. From then on CI requires each reviewed item's approving record
+    with the reviewed patch-id, and a changed patch gets a delta review, never an override. The
+    cut list links the records of the items merged before it.
+  - A FIX filed after this epoch (E8-Q7, option b, 11 of 12; SEC: a) joins the cut only if it
+    breaks a never-cut control (OD-52 I4-F2), human control (an analyzer's false pass, a write
+    shown as a read or as narrower than it runs, a write without consent) or the refusal of
+    protected or production; if it exposes a credential or an unmasked value in output, the
+    journal or knowledge, or mixes two instances; or if it falsifies a line of the cut list. The
+    review that files it records its class and the reason in its status file, a doubt joins it,
+    and the lead settles a disputed class on the day it is filed. Any other FIX goes to the
+    cut's known issues and to a milestone by the move rule. B-513's exit criterion "no FIX is
+    open on a `security` path" reads so.
+  - The checklist (B-513): one line per OD-39 (C18) line this entry keeps, each linked to its
+    artifact on the cut SHA (its test and the full-tier and nightly runs). Each of the never
+    list's four places names its own test, B-034's golden test included. CI's line is B-128's
+    full matrix through a dispatched nightly; B-159 leaves with rung-0. Each C18 line whose item
+    left is a known issue with its new milestone: the masking gate (B-245), the field check
+    (B-235), the thin code slice and where-used v0 (B-615, B-616, B-618, B-627, B-628), SKILL-V2
+    (B-410), MERGE-SCRIPT (B-119), the B-409a baseline and T21–T27 (B-409, B-419), B-230 and
+    B-271. The known issues also name, by class, masking v2 (B-240), the knowledge key's binding
+    (B-303) and `discover` across all domains (B-340). The list says where the cut runs (PDIs
+    only, OD-63 E3-Q1) and that every `story` verb refuses as not built, proven by a test on the
+    cut SHA.
+  - The mark (E8-Q3, option a, 7 of 12; DEV, PLAT, KNW, ENG and SCR: b): the cut list records the
+    cut SHA, its full-tier CI and nightly runs and the integrity of `npm pack` at that SHA; the
+    owner installs that tarball, and it stays on his machine. No tag, no GitHub release, no CI
+    artifact and no version change; `private: true` stays. `main` takes no merge while the full
+    tier and the nightly run on the candidate. The known issues say that `--version`, the
+    trailer and the journal's `cliVersion` read `0.1.0`, as before the cut.
+  - The date: the cut happens only when every line holds on one SHA. If Wednesday 2026-12-16
+    comes first, the date moves, never a line (OD-52; plan §2.1). Chain links go first in every
+    lane and every review queue; by Tuesday 2026-12-15 12:00 B-919 to B-017 are on `main`, or the
+    lead names the new date to the owner.
+- **Reason:**
+  - E8-Q1: the owner wants 0.9-internal for his own use on Wednesday, with nothing published
+    (OD-63 E3-Q2, OD-65 E5-Q1). At the measured pace, (a)'s 136 items and 12-link chain cannot
+    make it. (b) drops B-034 and B-036, places of the never list that OD-52 (I4-F2) never cuts
+    (OD-53 I4-U3), and leaves security fixes to shipped commands as notes; (c) keeps them at no
+    cost to (b)'s chain. Rung-0 posts nothing and protects no command the owner runs (OD-51), so
+    (d) adds three serial links at equal safety: rule 2.
+  - E8-Q2: protected reads rest on the analysis (OD-30 C1). Today `encoded-query.ts` marks a
+    `javascript:` value and skips it, so a "read" that deletes passes on a protected profile (the
+    audit's R3). A refusal the CLI enforces beats a known-issue line (rule 1), and B-018 adds no
+    chain link.
+  - E8-Q3: only the SHA and the pack's integrity name the cut. A bumped version stays on every
+    later commit, and a pushed tag publishes source archives before OD-02's answer (OD-63 E3-Q2,
+    OD-65 E5-Q1). The minority's point: the CLI stamps its version into every POST's
+    attribution, the journal and the skill markers, so the cut looks like earlier builds; the
+    known issue records it.
+  - E8-Q4: FIX-051 needs the owner and a live instance; the local parse and FIX-009 keep an
+    unparseable body from running without `--force --write`.
+  - E8-Q5: a refactor is a mechanism, not a control (OD-52 I4-F2), and dropping it takes two links
+    off the chain.
+  - E8-Q6: each closes a hole in a guard the CLI enforces in a shipping command: credential files
+    through `--file`, a retained build of an older masking (FIX-032's class, OD-62) and a proxy
+    variable around the proxy parser's refusals. None has an open dependency.
+  - E8-Q7: reviews filed 13 FIX items between 2026-12-13 20:00 and this epoch, so the exit as
+    written would not converge. The rule keeps every control, refusal and leak class binding.
+  - E8-Q8: security fixes once merged green through paths no one had reviewed (I2-DEL-04). With
+    47 reviewed items in the cut, CI that binds the merged patch to its review beats trusting the
+    record (rule 1).
+- **Amends:** OD-39 (C18: the content of 0.9-internal is this entry's list; the lines whose items
+  left are the cut's known issues), OD-49 (Q16: the offline Story v0 moves from 0.9-internal to
+  story-v1's first exit line; B-123's plain move comes after the cut), OD-51 (I4-Q4: rung-0 is
+  story-v1's) and OD-67 (E7-Q1: "0.9-internal keeps its P1 work" becomes this entry's list;
+  B-018, FIX-025, FIX-040 and FIX-043 return at priority 1).
+- **Affects:** the status files of the 79 items that move (their milestone; the priority of
+  B-018, B-513, FIX-025, FIX-040 and FIX-043) and the dependencies of B-028 and B-513, with their
+  spec headers in BACKLOG.md and the ROADMAP's table; the release-progress block follows its own
+  script. B-513 (the checklist, the known issues, the cut), B-930 (rung-0 as the first line of
+  story-v1's gate list), B-028, B-123, FIX-051 and B-120. `docs/story/story-v1.md` is not edited:
+  it names the rungs as OD-51 has them, and this entry amends OD-51. The planning session files a
+  check in `scripts/backlog.mjs` that refuses a dependency on a later milestone (ENG); the cut
+  does not wait for it.
+- **Source:** decision epoch E8, convened by the lead on 2026-12-14 on the owner's direction
+  (0.9-internal for his own use by Wednesday 2026-12-16, with no npm publication); the answers of
+  the 12 roles (DEV, PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR) in two rounds:
+  E8-Q1…E8-Q3, then E8-Q4…E8-Q8 on the changes their notes proposed.
 
 ---
 

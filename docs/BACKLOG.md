@@ -18675,6 +18675,22 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ---
 
+### FIX-051 — B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-279 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** yes
+- **Sources:** B-279's contract review; B-219 (the live PDI verification).
+- **Files:** `src/protocol.ts`, `src/cli.ts`, `src/knowledge/capabilities.ts`, `test/live/`.
+- **What to do:** B-279 compiles the script body in `before()` (`Function`, then a direct `eval`) and
+  models Rhino on the fake runtime. Verify on a PDI, and fix what differs: (a) the ES-level probe
+  reads the wrapper's compile `P` and assumes `Function`/`eval` accept ES2015+ like the page's
+  global scope; if they do not, `judgeProbe` records es2021 wrongly; (b) the compile guard rejects a
+  body such as `}); evil(); (function(){` before the eval runs it.
+- **Acceptance criteria:** a live scenario shows each of (a) and (b) on a real instance, with a
+  fixture the replay tier runs; the probe's recorded ES level equals the page's own.
+- **Tests to add:** the two live scenarios and their replay fixtures.
+
+---
+
 ## Coverage: finding → backlog item / owner decision
 
 Every finding of the eight role reports and of DESIGN-REVIEW.md is mapped below. Severity is

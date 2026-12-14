@@ -200,6 +200,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- **Breaking, inside output contract v1** (the spec of B-253 turns its failure into
+  `precondition.kind: "schema"`): a table or field the script names that the instance lacks no
+  longer arrives as `error.kind: "schema"` with `error.missing`; both are removed from
+  `run.v1.json`. It is now `failure: "precondition"`, `precondition: {kind: "schema", message,
+  missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind` is only
+  `"compile"` (also `ran: "no"`, proven by the run's nonce). A compile error without the
+  wrapper's marker is exit 4 `unknown`. Any other precondition refusal is exit 3; the story's
+  refusal values are reserved in the outcome table (B-279).
 - The product is described as what it is: governed, instance-aware ServiceNow access for AI
   coding agents (a live local model of each instance, a pre-run gate with explicit consent for
   changes, audited runs, honest JSON results), not as "running AI-written scripts". README,

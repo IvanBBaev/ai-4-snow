@@ -232,7 +232,7 @@ ai-4-snow guide [glide]          # this guide; glide: the Glide reference
 | Exit | `failure` | `ran` | Do |
 |---|---|---|---|
 | 0 | — | `yes` | Use `result` / `logs` |
-| 1 | `script` | `yes` | Threw (`error`), did not compile (`error.kind: "compile"`) or named a table/field the instance lacks (`"schema"`: see `missing[].suggestions`): fix the script; max 3 runs in total |
+| 1 | `script` / `precondition` | `yes` / `no` | `yes`: threw (`error`). `no` (`error.kind: "compile"`, or `precondition.kind: "schema"` with `precondition.missing`): nothing ran, even in write mode; fix it, run again. Max 3 runs in total |
 | 1 | `script`, `writesMayHaveCommitted: true` | `yes` | A write failed; earlier writes may have committed: never re-run it, do what `next` says (check the effects or have the user roll back, then run only on the remaining rows) |
 | 2 | `auth` / `instance` / `csrf` / `transport` / `timeout` / `interrupted` / `extract` / `io` | `no` | Did not run: report `message`, do not loop; on `auth` / `instance` tell the user `reason` and `hint` |
 | 3 | `protected` / `blocked` | `no` | Not sent: `protected` → hard rule 2 (`needsUserConfirmation: false`: a write, never retried); `blocked` → follow `next` ("The analyzer gate") |

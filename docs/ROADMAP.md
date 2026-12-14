@@ -690,7 +690,7 @@ How the table works:
 | FIX-048 | "`ai4snow.policy`: computed names and name-less writes are refused (closed by B-019's never list)" | FIX | ANALYZER | 0.9-internal | 1 | B-287, B-019 | todo | [spec](BACKLOG.md#fix-048--ai4snowpolicy-computed-names-and-name-less-writes-are-refused-closed-by-b-019s-never-list) |
 | FIX-050 | "`frame.v1` cross-field rules and the `info` type: checkFrame must refuse what the schema cannot say" | FIX | STORY | 0.9-preview | 3 | B-902 | todo | [spec](BACKLOG.md#fix-050--framev1-cross-field-rules-and-the-info-type-checkframe-must-refuse-what-the-schema-cannot-say) |
 | FIX-051 | "B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)" | FIX | WRAPPER | 0.9-internal | 1 | B-279 | todo | [spec](BACKLOG.md#fix-051--b-219-verification-of-b-279s-compile-step-on-real-rhino-es-level-probe-compile-guard) |
-| FIX-052 | "Nightly: the macOS legs two at a time" | FIX | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#fix-052--nightly-the-macos-legs-two-at-a-time) |
+| FIX-052 | "Nightly: the macOS legs two at a time" | FIX | INFRA | 0.9-internal | 1 | — | done 1abdbdb | [spec](BACKLOG.md#fix-052--nightly-the-macos-legs-two-at-a-time) |
 <!-- backlog:table:end -->
 
 ---

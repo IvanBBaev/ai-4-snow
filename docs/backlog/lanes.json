@@ -1,6 +1,6 @@
 {
   "default": 1,
-  "total": 11,
+  "total": 14,
   "milestones": { "1.x": 1 },
-  "lanes": { "STORY": 3, "WRAPPER": 2, "AGENT": 2, "KNOWLEDGE": 2 }
+  "lanes": { "ANALYZER": 3, "CORE": 2, "DATA": 2, "STORY": 3, "WRAPPER": 2, "AGENT": 2, "KNOWLEDGE": 2 }
 }

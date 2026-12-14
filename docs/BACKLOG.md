@@ -5276,7 +5276,7 @@ R-xx resolutions.
   the migration, the `doctor` snapshot.
 
 ### B-244 — Masking versions on every artefact; a version that only adds masking is re-masked locally
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-240, B-242, B-294 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-36 (C8-2: every artefact stamped; a version that only adds masking is re-masked
@@ -7243,7 +7243,7 @@ R-xx resolutions.
 - **Open points:** none.
 
 ### B-294 — The journal in monthly segments under an instance lock, a tolerant reader, a tested migration from the single file
-- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W2 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-252, B-239, B-123, B-124 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-31 (C4-2; "after B-252, before B-298"), OD-38 (Q9: DATA wave 3), OD-15, OD-32
@@ -7541,7 +7541,7 @@ R-xx.
 - **Tests to add:** the cases above.
 
 ### B-303 — The knowledge key: derived from the host, bound to `instance_id`
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** OD-08, B-302, B-318 · **Effort:** M · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-61 (E1-B-303, option a: each host keys its own stores, with no alias step; the
@@ -7857,7 +7857,7 @@ R-xx.
 - **Tests to add:** byte parity, the toy dataset, `scopeClass`.
 
 ### B-318 — FORMAT-V3-LITE: format 3 with the instance clock, fingerprints, per-row `sys_mod_count`, masking version and class; one version with the key and the page store
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 2 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** B-317, B-229, B-230, B-244, B-250, B-340 · **Effort:** M · **Review:** global ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-33 (Q1: the watermark stays, `fetchedAt` by the instance clock, fingerprints; Q3:

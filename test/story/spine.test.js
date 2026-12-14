@@ -279,7 +279,7 @@ test("every instanceKey output satisfies the frame's instance.key pattern", () =
   for (const key of keys) valid("frame", { ...examples.frame, instance: { ...examples.frame.instance, key } });
 });
 
-test("NotBuiltError envelope vs error.v1.json", { todo: "B-279: error.v1.json does not yet allow failure 'precondition' with reason, notBuilt" }, () => {
+test("NotBuiltError envelope vs error.v1.json", { todo: "B-919: the story CLI wraps NotBuiltError in the run/story envelope; error.v1.json (B-279) has no failure 'precondition' and stays closed" }, () => {
   const e = new NotBuiltError("B-908");
   const envelope = { v: 1, command: "story", ok: false, failure: e.failure, message: e.message, ran: "no", reason: "not-built", notBuilt: "B-908" };
   assert.ok(SCHEMAS["error"](envelope), JSON.stringify(SCHEMAS["error"].errors));

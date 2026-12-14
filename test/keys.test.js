@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   bindIdentity,
   bindingFile,
@@ -114,7 +114,8 @@ test("concurrent first uses create one installation key and one salt: every proc
   for (let round = 0; round < 3; round++) {
     const dirs = folders();
     mkdirSync(dirs.configDir, { recursive: true });
-    const module = path.join(here, "..", "build", "keys.js");
+    // A file URL: on Windows import() does not take an absolute path.
+    const module = pathToFileURL(path.join(here, "..", "build", "keys.js")).href;
     // Every process waits for one moment, then creates the installation key and the salt at once.
     const start = Date.now() + 400;
     const code = `import(${JSON.stringify(module)}).then((k) => { while (Date.now() < ${start}); const d = k.deriveKey("history", "dev1", ${JSON.stringify(dirs)}); process.stdout.write(d ? d.id : "none"); });`;
@@ -125,14 +126,16 @@ test("concurrent first uses create one installation key and one salt: every proc
           new Promise((resolve) => {
             const child = spawn(process.execPath, ["-e", code]);
             let out = "";
+            let err = "";
             child.stdout.on("data", (chunk) => (out += chunk));
-            child.on("close", () => resolve(out));
+            child.stderr.on("data", (chunk) => (err += chunk));
+            child.on("close", () => resolve(out || `error: ${err}`));
           }),
       ),
     );
     const seen = new Set(ids);
     assert.equal(seen.size, 1, [...seen].join(","));
-    assert.notEqual([...seen][0], "none");
+    assert.match([...seen][0], /^[0-9a-f]{8}$/, "every process derived a key");
     assert.deepEqual(readdirSync(path.dirname(saltFile(dirs.dataDir, "dev1"))), ["keys.salt"], "no temporary name stays");
     assert.deepEqual(readdirSync(dirs.configDir), [INSTALL_KEY_FILE]);
   }

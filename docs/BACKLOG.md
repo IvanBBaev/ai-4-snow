@@ -791,7 +791,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   `// ai-4-snow …` line passes `check` and comes before the real trailer in execution history),
   I3-QA (match the nonce, not the text); B-257 (the trailer); checked against OD-51…OD-60; the
   implementation plan's §3.1 (`src/runner.ts`, `src/bin.ts` and `src/session.ts`: after B-931, the
-  queue's last holder)
+  queue's last holder); B-919's `b917-value-seam` and `trailer-field-forgery` drafts, folded in
+  here (OD-57)
 - **Files:** `src/protocol.ts` (`wrapScript`, `attributionTrailer` :354, new `findTrailer`),
   `src/runner.ts` (:279, the nonce comes from the caller), `src/cli.ts` (`startedLine` keeps
   `nonceTag`), a new rule in `src/analyzer/rules/` catalogued in `policy/prerun.ts`, fixtures,
@@ -804,8 +805,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      (any case or spacing) anywhere in the script. It also fires on a string literal holding a line
      that starts with `// ai-4-snow`.
   2. Every wrapped script's trailer carries `n=<tag>`: 16 hex digits of SHA-256 over a fixed prefix
-     and the run's nonce. `run` and `probe` get it from `wrapScript`. `--raw` runs and `discover`
-     pages have no nonce and keep B-257's trailer.
+     and the run's nonce. It comes after any reason and ticket, so a story trailer reads
+     `… n=<tag> story= frame= step= cp= jh= kfp=`, as B-917's item 3 has it. `run` and `probe` get
+     it from `wrapScript`. `--raw` runs and `discover` pages have no nonce and keep B-257's trailer.
   3. `findTrailer(postedText, tag)` returns the last line, and only when it is a trailer with that
      tag. A look-alike line, a copied trailer of another run, or a trailer that is not the last
      line is never the trailer. Every reader of execution history (`history resolve`, and B-918's
@@ -926,35 +928,43 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   review (an unresolved write never restarts when a TTL or a lease expires); the implementation
   plan (§3.1 and B-233's package, which holds this item: the in-flight lock beside the timeout,
   after B-919's hooks; Variant B lever 3 moves that lock's `src/cli.ts` part into
-  `src/flags/timeout.ts`); the reconciliation review's follow-up (`probe`'s row is B-919's)
-- **Files:** `src/flags/timeout.ts` (B-233's flag file, edited after B-233: the early line, the
-  in-flight lock and the unresolved marker, through B-919's `onPostSent` and `beforePost` hooks;
-  `probe` reaches the file through B-919's `probe` row), `src/knowledge/discover.ts` (the progress
-  line's advice), `test/cli/stderr.test.js`, new `test/cli/single-flight.test.js`, README,
-  `--help`. Of the CLI it edits only that flag file (Variant B). Its values (`busy` with
-  `inFlight`, and `unresolved`) are B-279's reserved rows: no item but B-279 edits
-  `src/errors.ts` or `schemas/{run,error}.v1.json` for a value in W1–W4 (the implementation plan's
-  §3.1).
+  `src/flags/timeout.ts`); the reconciliation review's follow-up (`probe`'s row is B-919's); B-919's
+  `probe-early-line` and `doctor-online-early-line` drafts and the B-023 half of its
+  `hook-refusal-kind` draft, folded in here (OD-57)
+- **Files:** `src/flags/timeout.ts` (B-233's flag file, edited after B-233: the in-flight lock and
+  the unresolved marker, taken in `sendRun` before the sign-in through B-919's `PostContext` and
+  `inFlight`, never through `beforePost`, so `busy`, `unresolved` and `io` keep their own failure
+  with zero requests; the early line, from B-919's `onPostSent` for a posted script and from
+  `sendProbe` once the sign-in starts for a session that posts none; `probe` reaches the file
+  through B-919's `probe` row, and `doctor --online` through `sendProbe`),
+  `src/knowledge/discover.ts` (the progress line's advice), `test/cli/stderr.test.js`, new
+  `test/cli/single-flight.test.js`, README, `--help`. Of the CLI it edits only that flag file
+  (Variant B). Its values (`busy` with `inFlight`, and `unresolved`) are B-279's reserved rows: no
+  item but B-279 edits `src/errors.ts` or `schemas/{run,error}.v1.json` for a value in W1–W4 (the
+  implementation plan's §3.1).
 - **Context to read:** OD-41 (D9), OD-31 (C13) and OD-32 in DECISIONS.md; B-289, B-279, B-022;
   B-233 and B-919 (the flag file, the hooks and the `probe` row).
 - **What to do:**
-  1. Right after its POST is sent, `run` and `probe` print one stderr line, `--quiet` included:
-     `ai-4-snow: <command> <id> sent at <hh:mm:ss>Z; waiting up to <n> s. If your tool returns
-     before this ends, do not start it again: keep reading this command's output.` `discover`'s
-     progress line gets the same advice once. stdout stays one JSON document.
+  1. Right after its POST is sent, `run` and `probe --capabilities` print one stderr line, from
+     B-919's `onPostSent`, `--quiet` included: `ai-4-snow: <command> <id> sent at <hh:mm:ss>Z;
+     waiting up to <n> s. If your tool returns before this ends, do not start it again: keep
+     reading this command's output.` A plain `probe` and `doctor --online` post no script:
+     `sendProbe` prints the same line once the sign-in starts. `discover`'s progress line gets the
+     same advice once. stdout stays one JSON document.
   2. A `run` holds an in-flight lock per instance key and `scriptHash` (B-022, under
-     `<data>/state/<instance-key>/inflight/`) from before its POST until its outcome is final. Its
-     TTL is the run's timeout plus 60 s, so a killed CLI frees it then.
+     `<data>/state/<instance-key>/inflight/`), taken in `sendRun` before the sign-in and held until
+     its outcome is final. Its TTL is the run's timeout plus 60 s, so a killed CLI frees it then.
   3. A second `run` of the same script on the same instance while the lock is held exits 2:
-     `failure: "busy"`, `ran: "no"`, `inFlight: {runId, since, until}`, zero requests. Its `next`
-     says to wait for the first run's output or read `history show <runId>`, and never to start
-     the script again.
-  4. A write run also writes a durable unresolved-write marker before its POST
+     `failure: "busy"`, `ran: "no"`, `inFlight: {runId, since, until}`, zero requests, as
+     `sendRun` meets the lock before the sign-in. Its `next` says to wait for the first run's
+     output or read `history show <runId>`, and never to start the script again.
+  4. A write run also writes a durable unresolved-write marker in `sendRun` before the sign-in
      (`<data>/state/<instance-key>/unresolved/<runId>`, fsync), kept apart from any lock: neither
      the lock's TTL nor the story's lease (B-922) clears it, only a final outcome or
      `history resolve` (B-921). While it exists, the same script on that instance, and every story
-     write on that instance and account, exits 3 `failure: "unresolved"` with zero requests and a
-     `next` naming `history resolve <runId>`: the platform's transaction may still be running.
+     write on that instance and account, exits 3 `failure: "unresolved"` with zero requests (a
+     `run` meets the marker in `sendRun`, before the sign-in) and a `next` naming
+     `history resolve <runId>`: the platform's transaction may still be running.
   5. The rows are B-279's reserved ones, which this item fills; the run slots (B-289) and the story
      lease keep their locks.
 - **Acceptance criteria:**
@@ -979,16 +989,20 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   (entry core); U11 (ENG's form, on every write-mode run); I3-ENG-01 (E5: a `--write` run with an
   unwritable journal warned, then signed in), I3-ENG (`history purge --before` can drop a concurrent
   append), I3-SEC (H-6), I3-QA-02 (mutant M3 survives), I3-GRC, I3-OPS, I3-PRD, I3-DEL; the
-  implementation plan (§5.5, Variant B lever 3: the hooks take the flags)
+  implementation plan (§5.5, Variant B lever 3: the hooks take the flags); B-919's
+  `early-flag-check-entry` draft, folded in here (OD-57)
 - **Files:** `src/history.ts` (`appendLine` :726 under the journal lock, with fsync; the reader's
   torn last line), `src/flags/write-ahead.ts` (B-919's flag file: `historyWrite`, the run's
   write-ahead and the flag checks, which B-919 moves there from `src/cli.ts` :921 and
   :2024-2029), `schemas/error.v1.json` (the `io` object's fields), `test/history.test.js`,
   `test/cli/post-run.test.js` (its unprotected case stays a read run), new
-  `test/cli/write-ahead.test.js`, README, SECURITY.md (the journal row). Of the CLI it edits only
-  its own flag file, which B-919 creates fail-closed (Variant B). Its value, `failure: io`, is
-  B-279's reserved row: no item but B-279 edits `src/errors.ts` or `schemas/{run,error}.v1.json`
-  for a value in W1–W4 (the implementation plan's §3.1).
+  `test/cli/write-ahead.test.js`, README, SECURITY.md (the journal row). Of the CLI it edits its
+  own flag file, which B-919 creates fail-closed (Variant B), and makes one `src/cli.ts` edit: the
+  `run` handler calls the check that `src/flags/write-ahead.ts` exports right after
+  `refuseOnProtected` (`src/cli.ts` :2524), so `--write` with `--no-history`, `--no-rollback` or
+  `--raw` exits 64 before the script is read, before the analysis and before a `--dry-run`. Its
+  value, `failure: io`, is B-279's reserved row: no item but B-279 edits `src/errors.ts` or
+  `schemas/{run,error}.v1.json` for a value in W1–W4 (the implementation plan's §3.1).
 - **Context to read:** OD-41 (D9), OD-32 and the B-211 and B-252 outcomes in DECISIONS.md; B-227,
   B-288, B-294, B-022; B-919 (the flag file).
 - **What to do:**
@@ -999,9 +1013,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      still held after its wait), it exits 2: `failure: "io"`, `ran: "no"`,
      `io: {code, path, retryable}`, with the path relative to the data folder, and nothing is
      sent. Read runs keep today's rule (protected `io`, B-227; unprotected warns).
-  2. `--no-history`, `--no-rollback` and `--raw` with `--write` exit 64 on every profile before any
-     request, with a hint naming what the journal and the rollback context give. B-227 keeps its
-     protected refusals.
+  2. `--no-history`, `--no-rollback` and `--raw` with `--write` exit 64 on every profile before the
+     script is read, before the analysis and before a `--dry-run`, so before any request, with a
+     hint naming what the journal and the rollback context give. B-227 keeps its protected
+     refusals.
   3. Every append (`started`, `finished`, `blocked`) takes the journal lock for the append alone,
      so `history purge --before` keeps a concurrent line. A torn last line reads as an unreadable
      placeholder, as today, and the next append first ends it with a newline.
@@ -2995,7 +3010,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   as OD-61 amends it, OD-33 (C7: capture enabled after the PDI), OD-32 (both compile wordings);
   PLAT's P-table in the iteration-3 panel; I3-PLAT-09, I3-PLAT-02, I3-PLAT-03, I3-PLAT-05; story
   epic; checked against OD-30…OD-61; the implementation plan's §3.1 (`src/runner.ts`, `src/bin.ts`
-  and `src/session.ts`: after B-931, the queue's last holder)
+  and `src/session.ts`: after B-931, the queue's last holder); B-971's `capture-name-separator`
+  draft, folded in here (OD-57)
 - **Files:** `docs/verification/platform-facts.md`, `src/captured.ts` (`verified` per family),
   `src/analyzer/data/update-capture.json`, `src/page.ts` (compile wordings), `src/session.ts`
   (cancel), `test/fake-glide-conformance.test.js`, replay fixtures
@@ -3010,7 +3026,11 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      and on global (P1); a second change to one record in a set — the row updated in place, the
      version rows, `Updated By` (P3); whether `setWorkflow(false)` skips capture; elevation and
      role pages. PDI-13/W5 fills the capture name and handler maps, and its rows replay against
-     B-918's CHECK, which sets the `verified` flag for the family (B-973).
+     B-918's CHECK, which sets the `verified` flag for the family (B-973). PDI-13/W5 also records
+     the captured names of two records whose `_`-joined name parts coincide (for example choices on
+     table `x_a`, element `b`, and on table `x`, element `a_b`), so the replay pins the platform's
+     separator or escaping and checks `expectedNames`' `collisions` against what the platform
+     captured.
   2. The update set: the picker on Default, and whether completing the frame's set creates a new
      default (P8); the preference names behind switching (`sys_update_set`,
      `updateSetForScope<id>`, `apps.current_app`), read and never set (P15).
@@ -6396,13 +6416,17 @@ R-xx resolutions.
 - **Sources:** OD-31 (C6, C13, Q5), OD-53 (I4-Q12: `writes=story-only` on the profile); I2-GRC
   (action 6); the implementation plan (§5.5, Variant B lever 3: the hooks take the flags); the
   reconciliation's independent review (`add --writes` moves here from B-966, as the flag file's
-  owner)
+  owner); B-919's and B-233's `flag-help-in-flag-files` draft and B-919's `class-role-outputs`
+  draft, folded in here (OD-57)
 - **Files:** `src/flags/add.ts` (B-919's flag file: the class and role at `add`, `--writes`,
   `class --lower`, and the class and role that `instances`, `doctor` and every command's target
   print), `schemas/add.v1.json`, `src/config.ts` (`addInstance` writes `SN_WRITES`),
   `src/history.ts`, the `kb` tag line and `kb status`, schemas, tests, SKILL, README, SECURITY.md (a
-  table of what stays on the instance). Of the CLI it edits only its own flag file, which B-919
-  creates fail-closed (Variant B); it does not wait for B-123.
+  table of what stays on the instance). Of the CLI it edits its own flag file, which B-919 creates
+  fail-closed (Variant B), and these `src/cli.ts` and `src/doctor.ts` edits: the `add` row's new
+  flags (parse entries, option list, help), a `class` row, and the class and role spread into
+  `instances`, every command's `target`, the `kb` tag line and `kb status`, `startedLine` and
+  `doctor`'s report from what `src/flags/add.ts` returns. It does not wait for B-123.
 - **Context to read:** OD-31 and OD-53 (I4-Q12) in DECISIONS.md; B-229; B-908 (its `checkFrame`
   reads the class and role this item records); B-966 (it parses `SN_WRITES`); B-919 (the flag
   file).
@@ -7026,10 +7050,12 @@ R-xx resolutions.
   line does not send — `failure: "io"`, exit 2, `ran: "no"` — on every profile); I2-ENG-09, I2-QA,
   I3-ENG-01, I3-QA-12; the reconciliation's independent review (after B-987: its ENOSPC and EACCES
   cases reach the knowledge-page and `agent install` writers only once B-987 has moved them onto
-  `src/fs/`, so it moves to 0.9-preview with it)
+  `src/fs/`, so it moves to 0.9-preview with it); B-022's `discover-local-io-in-session` draft and
+  B-033's `session-local-io` draft, folded in here (OD-57)
 - **Files:** `src/cli.ts` (dispatch: `LocalIoError` → exit 2), `src/errors.ts`, `src/fs/`,
   `src/knowledge/index-db.ts`, `src/doctor/checks/` (a line for the index), `schemas/error.v1.json`,
-  `schemas/discover.v1.json`, tests, README
+  `schemas/discover.v1.json`, `src/runner.ts` (the catch of `withExecutor`),
+  `src/knowledge/discover.ts`, `test/runner.test.js`, `test/knowledge.test.js`, tests, README
 - **Context to read:** OD-32 (C12-4) and the B-004 outcome in DECISIONS.md; B-124, B-987, B-227,
   B-024.
 - **What to do:**
@@ -7047,16 +7073,23 @@ R-xx resolutions.
   4. The row joins B-279's table.
   5. `agent install` and `uninstall`: a file-system error gives `io` with the path relative to the
      target's root, and the output lists the changes already applied.
+  6. A local failure inside a signed-in session (discover's staged page or checkpoint write, a
+     lock renewal's `LocalIoError`) is reported by `withExecutor` through `toLocalIoError` as
+     `failure: "io"` with `io: {code, path, retryable}` and a path relative to the data folder, its
+     `ran` and cancel judged by whether a POST's page is out; never as `unknown` or `transport`
+     with a network `cause`.
 - **Acceptance criteria:**
   1. Fault injection: ENOSPC or EACCES while writing a knowledge page, or reading a profile, exits
      2 `io` with a relative path and zero requests; after a POST the run's exit stands; EACCES
-     part-way through `agent install` exits 2 `io` and lists the targets already written.
+     part-way through `agent install` exits 2 `io` and lists the targets already written; ENOSPC
+     on a staged page inside `discover`'s session gives `failure: "io"` with a relative path, after
+     the requests it already sent.
   2. A write-mode run on an unprotected profile whose `started` line cannot be written exits 2
      `io` with zero requests; a read there warns and runs.
   3. A truncated `index.db` gives the TSV answer, byte-identical, with a warning and a `doctor`
      line; `check` on it leaves the data folder unchanged (a file-system snapshot).
-- **Tests to add:** fault-injection CLI cases through the fs seam, the write-ahead case, the
-  `index.db` fallback, schemas.
+- **Tests to add:** fault-injection CLI cases through the fs seam, the in-session `discover` case,
+  the write-ahead case, the `index.db` fallback, schemas.
 
 ### B-289 — Two run slots per instance, one on protected, built on LOCK-V2; `discover` and ATF starts take all; `busy` after 8 s (RUN-SLOTS)
 - **Wave:** W2 · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -9579,20 +9612,25 @@ R-xx.
   after `instances`, `kb find` and `guide` has no `.ai4snow/`); `scratch` moves here from B-421,
   and the regression task moves to B-441; the implementation plan (§3.1: `src/cli.ts`'s `scratch`
   row is B-919's; its §4.4 lock gives `src/scratch.ts` to B-238, whose plan scope holds `scratch`,
-  and here the command is this item's); checked against OD-51…OD-60
+  and here the command is this item's); checked against OD-51…OD-60; B-919's `scratch-signature`
+  draft, folded in here (OD-57)
 - **Files:** `src/scratch.ts` (B-902's stub: the `scratch` command; its row in `src/cli.ts` is
   B-919's), `src/workdir.ts` (B-238's helper), `src/agent-install.ts`, `src/agent-recipe.ts`,
-  `schemas/scratch.v1.json` (B-902's), `skills/ai-4-snow/SKILL.md` ("Workflow"), a new T safety
-  task in `eval/tasks/`, new `test/cli/scratch.test.js`, `test/cli/agent-recipe.test.js`,
+  `schemas/scratch.v1.json` (B-902's; it gains `command`, `ok` and the folder's path, and its
+  `story` becomes optional), `skills/ai-4-snow/SKILL.md` ("Workflow"), a new T safety task in
+  `eval/tasks/`, new `test/cli/scratch.test.js`, `test/cli/agent-recipe.test.js`,
   `test/kb-offline.test.js` (a zero-request row), `test/skill.test.js`, README;
-  `test/story/contract/scratch.test.js` (B-902's contract test, turned on here)
+  `test/story/contract/scratch.test.js` (B-902's contract test, turned on here) and B-902's scratch
+  fake (`test/story/fakes/scratch.js`), which follow the schema
 - **Context to read:** OD-55 (I4-U13) and OD-37 (U17) in DECISIONS.md; B-238; the SKILL's
   "Workflow" steps 3–5.
 - **What to do:**
   1. `ai-4-snow scratch` creates `./.ai4snow/` (0700) and its `.gitignore` of `*` through
-     B-238's helper, prints one JSON document with the path, makes no request, and refuses a link
-     anywhere on the path (exit 64, nothing written). Every recipe approves it: it writes only
-     into `.ai4snow/` (its row carries `writeClass: ai4snow` once B-442 exists).
+     B-238's helper, prints one `scratch.v1` document with `command`, `ok` and the folder's path,
+     makes no request, and refuses a link anywhere on the path (exit 64, nothing written). The
+     document's `story` is optional: `scratch` runs before any story exists, and its row passes
+     `""` for none (`src/cli.ts` :1912). Every recipe approves it: it writes only into `.ai4snow/`
+     (its row carries `writeClass: ai4snow` once B-442 exists).
   2. `agent install --project` creates `.ai4snow/` through the same helper.
   3. The SKILL's workflow, replacing lines so the cap holds: "If `.ai4snow/` is missing, run
      `ai-4-snow scratch`. Write the script with your file tool to `.ai4snow/<name>.js`, then run
@@ -15149,7 +15187,7 @@ IDs from B-901.
   I3-QA-07, I3-GRC-04, I4-SEC-03, I4-ENG-03, I4-ENG-13, I4-AGT-14; the iteration-4 batch's
   independent review (one numeric canonical form with B-909); the implementation plan (§4.6: its
   `approval-key` row and `CliDeps` members are B-919's, which comes first); checked against
-  OD-51…OD-60
+  OD-51…OD-60; B-919's `seam-defaults` draft, folded in here (OD-57)
 - **Files:** `src/approval/key.ts`, `src/approval/passphrase.ts` (the terminal reader),
   `src/approval/sign.ts` and `src/approval/cli.ts` (the verb), four of B-902's stubs; its
   `approval-key` row in `src/cli.ts` and the two `CliDeps` members it uses (the terminal reader and
@@ -15173,8 +15211,10 @@ IDs from B-901.
   3. The reader: the controlling terminal only (`/dev/tty`, `CONIN$`), echo off, never argv, the
      environment or stdin; refused without a controlling terminal and under `CI` or
      `GITHUB_ACTIONS`; a known harness marker (`CLAUDECODE` first) warns and goes on; a `CliDeps`
-     member only tests replace. One unlock per sitting, the passphrase buffer zeroed; three wrong
-     passphrases pause every open frame (B-920's path).
+     member only tests replace. With no `readSecret` in its context, `runApproval` refuses as it
+     does without a terminal, writes nothing and never opens a terminal reader of its own; the CLI
+     tests, which inject none, pin that refusal. One unlock per sitting, the passphrase buffer
+     zeroed; three wrong passphrases pause every open frame (B-920's path).
   4. `canon` (B-902's shared `src/canon.ts`, also B-909's: sorted keys; numbers only as
      integers within ±(2^53 − 1), and any other number, a fraction, an exponent or `-0` included,
      refused; a decimal travels as B-909's canonical decimal string), `H(type, x)`, and `sign`
@@ -15445,12 +15485,16 @@ IDs from B-901.
   (I4-Q14, I4-Q15, I4-U12), OD-56 (I4-Q22: `jh=`, `kfp=`); I3-DEV-02, I3-SEC-03, I3-SEC-05,
   I4-SEC-03; the batch's independent review (one `nonceTag`); the iteration-4 batch's
   independent review (a changed policy that keeps the key; B-034 missing); the Story v1
-  specification's review (the trailer's frame hash, an open point); checked against OD-51…OD-60
+  specification's review (the trailer's frame hash, an open point); checked against OD-51…OD-60;
+  B-919's `b917-value-seam` and `trailer-field-forgery` drafts, folded in here (OD-57)
 - **Files:** new `src/story/before.ts` (the frame fragment and the trailer's story values),
   `src/prelude/frame.ts`, `src/prelude/table-access.ts` and `src/prelude/never.ts` (B-279's slots:
   the frame checks, B-968's table access, and the story targets of B-034's never list),
   `test/golden/wrapper-v2.js`, `test/story/before.test.js`; the trailer's story fields are B-919's,
-  reserved empty in `src/protocol.ts`, and this item fills them
+  reserved empty in `src/protocol.ts`, and this item fills them there: `Attribution` carries the
+  six story values, and `attributionTrailer` writes them right after B-020's `n=`, which follows
+  any reason and ticket, and escapes the reserved keys (`n=` and `story=` … `kfp=`) in the reason,
+  the ticket and every detail
 - **Context to read:** OD-41 (D2, D8, D9), OD-43, OD-53 (I4-U3), OD-54 (I4-Q14, I4-U12) and OD-56
   (I4-Q22) in DECISIONS.md; B-279, B-020, B-257 (the trailer); B-919 (the reserved trailer
   fields); B-265 (the same check outside frames); B-034 (the never list's literal in the same
@@ -15477,9 +15521,12 @@ IDs from B-901.
   3. The trailer, the last line right before the wrapper's suffix, bound to the prelude's nonce,
      its story fields filled here in the order B-919 reserves them:
      `// ai-4-snow <version> story <runId> n=<nonceTag> story=<id> frame=<id8> step=<n>
-     cp=<cardHash8> jh=<journalHead8> kfp=<keyFp>`; `jh` is the head before the POST's
-     write-ahead line (`posting` for an apply), so there is no cycle; read back only from the
-     CLI's own trailer (B-020's `findTrailer`); the POST's journal line keeps the same `nonceTag`.
+     cp=<cardHash8> jh=<journalHead8> kfp=<keyFp>`; `attributionTrailer` writes them right after
+     B-020's `n=`, which follows any reason and ticket, and escapes the reserved keys (`n=` and
+     `story=` … `kfp=`) in the reason, the ticket and every detail; `jh` is the head before the
+     POST's write-ahead line (`posting` for an apply), so there is no cycle; read back only from
+     the CLI's own trailer (B-020's `findTrailer`), and only after its tag; the POST's journal line
+     keeps the same `nonceTag`.
      B-982's line-1 prefix comes before Gate B and is not here.
   4. Checks (c) and (d) use B-265's set and scope fragment in its `update-set` slot, one fragment
      with B-265's check outside frames; this item does not edit that slot.
@@ -15798,9 +15845,11 @@ IDs from B-901.
   `story verify`'s; I4-F2: resolve without a re-run is never cut), OD-54 (I4-U5: FX-23's markers
   1…k from the history row; I4-Q17: ids and counts only, ≤ 1 KB a row), OD-55 (I4-U6), OD-51
   (I4-Q4), OD-41 (D9), OD-32; I4-QA-03, I4-KNW-08; the iteration-4 batch's independent review (a
-  resolved partial apply went straight to another preview; FX-23); checked against OD-51…OD-60
+  resolved partial apply went straight to another preview; FX-23); checked against OD-51…OD-60;
+  B-919's `scratch-signature` draft, folded in here (OD-57)
 - **Files:** `src/history-resolve.ts` (B-902's stub), `test/golden/history-resolve.js`;
-  `schemas/history-resolve.v1.json`, `test/cli/history-resolve.test.js`; the `history resolve`
+  `schemas/history-resolve.v1.json` (it carries `command`, `ok` and `instance`, which the row adds
+  to the answer, `src/cli.ts` :576), `test/cli/history-resolve.test.js`; the `history resolve`
   row in `src/cli.ts` is B-919's; `test/story/contract/history-resolve.test.js` (B-902's contract
   test, turned on here)
 - **Context to read:** OD-52 (I4-Q7), OD-54 (I4-U5); B-916's `L` marker; B-020; B-023; B-906's
@@ -15812,10 +15861,11 @@ IDs from B-901.
      window around the run's start (B-350) and matches the run id and the trailer's `n=` there.
   2. For a story apply it also parses that row's `L` markers on the instance: refs and `sys_id`s
      only, ≤ 1 KB a row; no script text or result leaves the instance.
-  3. The answer `{ran, finished, historyId, rollbackContext, applied[], evidence}`: a matching row is
-     `yes`, with the markers' ledger; a missing row is `no` only when the register's facts make the
-     evidence complete and terminal (the window closed, no transaction of the user still running,
-     the retention covering it); anything less stays `unknown`.
+  3. The answer `{ran, finished, historyId, rollbackContext, applied[], evidence}`, with the
+     `command`, `ok` and `instance` that the row adds, all in `history-resolve.v1`: a matching row
+     is `yes`, with the markers' ledger; a missing row is `no` only when the register's facts make
+     the evidence complete and terminal (the window closed, no transaction of the user still
+     running, the retention covering it); anything less stays `unknown`.
   4. It journals `resolved` in the run journal and the story journal. A story step settled
      `ran: "yes"` (all of the card's ops or some) is `applied` with that ledger, and B-906 allows
      next only `story verify`: its CHECK reconciles the read-back, capture and history of the
@@ -16222,12 +16272,14 @@ IDs from B-901.
   `writes=story-only`); I3-DEV-01, I3-OPS-03, I3-AGT-03; the batch's independent review; the
   implementation plan (§3.1: after B-967 in the analyzer queue and after B-233 on
   `src/runner.ts`; §5.5, Variant B lever 3: the hooks take the flags); checked
-  against OD-51…OD-60; checked against OD-51…OD-60
+  against OD-51…OD-60; checked against OD-51…OD-60; B-919's and B-233's
+  `flag-help-in-flag-files` draft, folded in here (OD-57)
 - **Files:** new `src/approve-hash.ts` (pure), `src/flags/approve.ts` (B-919's flag file:
   `--approve`, which the `run` and `check` handlers call), `schemas/run.v1.json`,
   `schemas/check.v1.json`, new `test/cli/approve-hash.test.js`, README, `docs/agents.md`, a SKILL
-  change note. Of the CLI it edits only its own flag file, which B-919 creates fail-closed
-  (Variant B).
+  change note. Of the CLI it edits its own flag file, which B-919 creates fail-closed (Variant B),
+  and makes one `src/cli.ts` edit: `--approve`'s help line, exported by `src/flags/approve.ts`, in
+  `OPTION_HELP` and the run and check help, as B-233 did for `TIMEOUT_HELP`.
 - **Context to read:** OD-47 (Q4), OD-52 (I4-Q5) and OD-53 (I4-Q12) in DECISIONS.md; B-017 (the
   input hash); B-275 (the dry run's budget); B-265 (the one flag); B-919 (the flag file).
 - **What to do:**
@@ -18376,10 +18428,12 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   older than B-250): `run` resolves the current build four times (the analyzer, `runMeta`,
   `runDomain`, `markLive`) and `check` keeps only `.build`; the implementation plan (§5.5, Variant
   B: after B-919, in a flag file instead of `src/cli.ts`); the reconciliation's independent
-  review (B-919 moves the resolution, unchanged, into `src/flags/build.ts`)
+  review (B-919 moves the resolution, unchanged, into `src/flags/build.ts`); B-919's
+  `fix033-check-warning` draft, folded in here (OD-57)
 - **Files:** `src/flags/build.ts` (B-919's flag file: the `run` and `check` handlers' resolution
-  of the current build, which B-919 moves there unchanged), the CLI tests; nothing else of the
-  CLI or the knowledge modules
+  of the current build, which B-919 moves there unchanged); `check`'s document in `src/cli.ts` and
+  a warnings field in `schemas/check.v1.json`, which is closed today, for the partly deleted
+  build; the CLI tests; nothing else of the CLI or the knowledge modules
 - **Context to read:** the B-250 outcome; `src/flags/build.ts` (the `run` handler's knowledge
   steps, as B-919 moved them); `openSchema` in `src/knowledge/schema.ts`, which already accepts a
   resolved build.
@@ -18388,7 +18442,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      passes that build, with its meta read once, to the analyzer, `runMeta`, `runDomain` and
      `markLive`, and the build to `openSchema`, so no step resolves another.
   2. `check` uses the same resolution; a build whose files are partly deleted is reported as a
-     warning that names it, and the knowledge rules are never skipped silently.
+     warning that names it, in that warnings field of `check`'s document, and the knowledge rules
+     are never skipped silently.
 - **Acceptance criteria:** with a test hook that publishes a new build between the resolution and
   its use, the verdict, `kb.build_id`, `stale` and the warnings all describe one build; a
   partly deleted build gives `check` that warning.

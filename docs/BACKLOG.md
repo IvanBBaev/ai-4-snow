@@ -18798,14 +18798,18 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      If the lock is still held after that, it fails `busy` with a message that names the purge,
      never "another discover", and says that nothing was sent and to run discover again in a
      moment.
-  3. The takeover warning names the dead holder's purpose.
-  4. README says what the message now says, in place of FIX-032's interim sentence.
+  3. The takeover warning names the dead holder's purpose, and so does the message of a discover
+     that lost its lock (B-022's lost-lock message): an asking command's purge can take over a
+     stalled discover's expired lock, and that discover must not be told another discover took
+     it over or to wait for that discover.
+  4. README says what the messages now say, in place of FIX-032's interim sentence.
 - **Acceptance criteria:**
   1. A discover that meets a held purge lock gets the purge's message, not "another discover".
   2. A discover whose purge releases within the wait runs.
   3. A discover holder's message is unchanged, and a lock file without a purpose reads as a
      discover.
-- **Tests to add:** the three cases, in the lock and discover tests.
+  4. A discover whose expired lock a purge took over stops with a message that names the purge.
+- **Tests to add:** the four cases, in the lock and discover tests.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

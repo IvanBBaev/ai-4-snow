@@ -2712,11 +2712,11 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      1.51 any more.
 - **Tests to add:** `test/node-floor.test.js`; the guard, hygiene and local-file tests updated.
 
-### B-990 — The platform-facts register, seeded by hand with every fact seen on an employer instance as `provisional`, before B-125's cleanup (FACTS-SEED)
+### B-990 — The platform-facts register, seeded by hand by the analysis session with every fact seen on an employer instance as `provisional`, before B-125's cleanup (FACTS-SEED)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-internal · **Priority:** 1 ·
   **Depends on:** OD-28, OD-58, OD-63, B-504 · **Effort:** S · **Review:** standard ·
   **Stability:** stable ·
-  **Needs owner / live instance:** no (the analysis session writes the rows by hand from the results it keeps outside the repository; no instance is contacted)
+  **Needs owner / live instance:** no instance is contacted; only the analysis session claims and lands this item, as it alone holds the results, which stay outside the repository; no other session takes it from `ready`
 - **Sources:** OD-63 (E3-Q1: first the facts are recorded by hand as `provisional` (B-137, B-153),
   then the owner runs B-125's cleanup; every fact observed on an employer instance is
   `provisional` until a PDI observes it, OD-58 and E1-SF-4); split from B-137's step 1 by the E3
@@ -2734,22 +2734,24 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      script sha256 and CLI commit, the oracle (written before the run) and its control probe, the
      result without identifiers (counts, booleans, formats), family, patch, configuration (domain
      separation, the session's zone), date, status (`provisional`, `observed`, `verified-family`,
-     `contradicted`) and what it gates.
+     `contradicted`), `source` and what it gates.
   2. The seed, before B-125's cleanup deletes the results the rows come from: every fact observed
      on an employer instance (the first read-only hour's facts, those of
      `docs/analysis/07-validation-instance.md`, and any other) is written in by hand as "observed
      on one instance of family <family>", never copied from a result file, and is `provisional`
      until a PDI observes it. A field a past probe lacks (a generated script, its hash, an oracle
-     or a control probe) reads `none`, which only a `provisional` row may hold. B-153 adds each
-     row's `source` and the window's line.
+     or a control probe) reads `none`, which only a `provisional` row may hold. Each row records
+     its `source`, `validation` (the validation instance) or `employer` (another employer
+     instance), which only the analysis session knows; B-153 adds the column's rule, its test and
+     the window's line.
   3. The README: rows are written by hand, never copied from result files; no row names an
      instance, host, employer or user, or narrates a use; a `provisional` row gates nothing.
   4. The format test passes on the seeded register and fails on a row without an id, a fact, a
-     family, a date or a status, on a status outside the four, and on `none` in a row that is not
-     `provisional`.
+     family, a date, a status or a `source`, on a status outside the four, on a `source` other
+     than `validation`, `employer` or `pdi`, and on `none` in a row that is not `provisional`.
 - **Acceptance criteria:**
   1. Before B-125's cleanup, the analysis session confirms in the chat, by count only, that every
-     fact it holds from an employer instance has a row.
+     fact it holds from an employer instance has a row with its `source`.
   2. The format test passes on the register, and fails on each planted case.
   3. The identifier gate with the owner's list passes on both files; neither names an instance,
      host, employer or user, nor narrates beyond the register form.
@@ -2778,7 +2780,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      still written by hand (`observed on one instance of family <family>`), never copied from
      result files.
   2. The extended checklist: every `provisional` or `verified: false` marker in `src/` names its
-     fact id (`verify: PF-b-3`); every fact of OD-28's next batch has a row.
+     fact id (`verify: PF-b-3`); a later fact gets its row when a PDI observes it (B-138, B-139,
+     B-140, B-145), as OD-28's next batch ended with the window (OD-63 E3-Q1).
   3. `scripts/fact-script.mjs <id>` prints a fact's script, built only from shipped code
      (`pageScript`, `INSTANCE_SCRIPT`, prelude fragments), its sha256 and its oracle; a
      hand-written probe cannot make a row `observed`, and B-990's `none` fields stay on
@@ -2796,7 +2799,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** cases in B-990's `test/platform-facts.test.js`;
   `test/fake-glide-conformance.test.js`.
 - **Superseded (OD-50):** the guard shim is now a versioned, tested artefact in the repository,
-  B-142 (B-142); the charter itself stays outside, and only the analysis session runs it.
+  B-142 (B-142); the charter itself stays outside, and only the analysis session runs it. B-142
+  is parked since the window ended (OD-63 E3-Q1).
 ### B-138 — B-219b: G0, the parser and markers, and the PDI smoke
 - **Wave:** W1 · **Lane:** PDI · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** OD-06, B-137, B-232, B-279, B-919 · **Effort:** M · **Review:** contract ·
@@ -3376,7 +3380,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   a PDI, and `D6 ended <date>` is recorded without details; RO-2, RO-5 and RO-6 cannot be replaced
   by a PDI; I4-Q29: the register form), OD-61 (E1-SF-4: a PDI's observation of the family meets
   OD-39's read criterion), OD-50 (Q19), OD-28 (amended); I4-GRC-02; checked against OD-51…OD-63
-- **Files:** `docs/verification/platform-facts.md` (the window line; a `source` column),
+- **Files:** `docs/verification/platform-facts.md` (the window line; the `source` column's rule),
   `docs/verification/README.md` (the rule), `test/platform-facts.test.js` (B-990)
 - **Context to read:** OD-28, OD-50, OD-58 (I4-Q29, I4-Q30), OD-61 (E1-SF-4) and OD-63 (E3-Q1) in
   DECISIONS.md; B-990; B-125.
@@ -3387,8 +3391,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      `employer` rows besides the validation instance's, and says nothing else: no reason, instance,
      host, employer, user, account of use or of the cleanup. It is written once, with B-990's
      provisional rows and before B-125's cleanup; only a decision epoch changes it.
-  2. Each fact row gains `source`: `validation` (the validation instance), `employer` (another
-     employer instance) or `pdi`. A row whose sources are only `validation` or `employer` reads
+  2. Each fact row's `source`, which B-990's seed records, is `validation` (the validation
+     instance), `employer` (another employer instance) or `pdi`. A row whose sources are only `validation` or `employer` reads
      `provisional` until a `pdi` observation lifts it (OD-58 I4-Q30, OD-61 E1-SF-4); RO-2, RO-5
      and RO-6 have no PDI substitute and stay `provisional`.
   3. The README states the rule: the window ended; no employer instance is used any more, the
@@ -3697,9 +3701,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      obsolete: B-125's cleanup by hand of the eight employer profiles, and the change of their
      stored passwords, now, after B-990 and B-153; the CI secret `AI4SNOW_DENYLIST` and the
      variable `AI4SNOW_DENYLIST_REQUIRED=true`, together, now that FIX-038's baseline is in
-     (B-514); deleting `refs/agents/*` and the stale branches whose tips hold the name, ref by
-     ref, never `--mirror` (B-514; the branches are the implementation chat's, by the lead's call
-     of 2026-12-13); OD-02's written answer, from counsel or the employer, target 2027-01-15,
+     (B-514); deleting `refs/agents/*`, ref by ref, never `--mirror` (B-514; the stale branches
+     whose tips hold the name are the sessions', by the lead's call with the owner's OK of
+     2026-12-13); OD-02's written answer, from counsel or the employer, target 2027-01-15,
      before 0.9-preview (B-511); advised, undated: a new salt for the list, and private
      vulnerability reporting (B-514). Every `blocked-owner` item and open OD gets a row from its
      "Needs owner" text.
@@ -10747,7 +10751,7 @@ R-xx.
 
 ### B-509 — The archive: designs, analysis and spikes move; `docs/reviews/` stays frozen; the validation instance only in the register
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-internal · **Priority:** 1 ·
-  **Depends on:** FIX-030, B-990, B-118, OD-39, OD-49, OD-58 · **Effort:** M ·
+  **Depends on:** FIX-030, B-990, B-153, B-118, OD-39, OD-49, OD-58 · **Effort:** M ·
   **Review:** global (it moves files and rewrites links in DECISIONS.md, BACKLOG.md, `eval/` and `src/`) ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (the tree's scrub with the owner's list is done, FIX-030 and
@@ -11058,7 +11062,7 @@ R-xx.
   still hold the name and `refs/agents/*` deleted once their `-r` copies land, never `--mirror`;
   advised to the owner: re-salt the list himself (E1-B-504) and enable private vulnerability
   reporting. E3-Q4: the employer's name goes into the hashed list only, never written anywhere
-  else), the lead's call of 2026-12-13 (the stale branches go to the implementation chat), OD-58
+  else), the lead's call, which the owner approved on 2026-12-13 (the sessions delete the stale branches), OD-58
   (I4-U2: first the owner's hashed list, with bare labels rather than full hosts, as the host rule
   catches only full hosts (ENG M8); then FIX-030, B-509 and B-514 clean the tree, the gate counts
   again, and CI requires the list; eval outputs and the end-to-end logs pass the same gate (AGT);
@@ -11086,8 +11090,8 @@ R-xx.
   3. The owner deletes `refs/agents/*` locally and on the remote, ref by ref (never a `--mirror`
      push); `--history` then reports counts by ref namespace to him, never text. The stale
      branches whose tips still hold the name are deleted ref by ref once their `-r` copies land,
-     never with `--mirror`: the implementation chat does it, by the lead's call of 2026-12-13
-     (OD-63 E3-Q3). Private vulnerability reporting is advised (E3-Q3): the owner enables it on
+     never with `--mirror`: the sessions do it, by the lead's call of 2026-12-13, which the owner
+     approved that day (OD-63 lists them among his actions; E3-Q3). Private vulnerability reporting is advised (E3-Q3): the owner enables it on
      this public repository, or records in the chat that he declines. B-505's line checks the
      refs again at publication.
   4. Eval outputs and end-to-end logs pass the same gate: `eval/run.mjs` runs it on every report

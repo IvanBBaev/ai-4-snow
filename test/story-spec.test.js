@@ -230,9 +230,9 @@ const cellsOf = (row) =>
  * The log's label forms (its "Stable IDs"): iterations 1–3's `P`, `Q`, `F`, `C`, `U` and `D`
  * labels, iteration 4's `I4-F`, `I4-Q`, `I4-U` and `I4-C`, iteration 3's urgent fixes as `I3-U`,
  * and the decision epochs' points: E1's `E1-<ID>` (an item's open point `E1-B-246`, an entry's
- * part `E1-OD-20-P5`, a side finding `E1-SF-1`) and E2's questions `E2-Q1`, `E2-Q2`.
+ * part `E1-OD-20-P5`, a side finding `E1-SF-1`) and E2 to E9's questions: `E2-Q1`, `E6-Q5`.
  */
-const LABEL_FORM = /^(?:I4-(?:[FQU]\d+|C)|I3-U\d+|[CDFPQU]\d+|E1-(?:B-\d{3}|OD-\d{2}-[A-Z]\d+|SF-\d+)|E2-Q\d+)$/;
+const LABEL_FORM = /^(?:I4-(?:[FQU]\d+|C)|I3-U\d+|[CDFPQU]\d+|E1-(?:B-\d{3}|OD-\d{2}-[A-Z]\d+|SF-\d+)|E[2-9]-Q\d+)$/;
 const LABEL = String.raw`[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*`;
 const ENTRY = String.raw`(?:OD|R)-\d{2}(?: ${LABEL}(?:, ${LABEL})*)?`;
 const TRAILING_CITATION = new RegExp(String.raw`\((${ENTRY}(?:; ${ENTRY})*)\)\.?$`);
@@ -681,9 +681,9 @@ test("AC1: a label outside the log's forms, or one the entry names only in its s
   for (const label of ["I4-Q8", "I4-Q7", "I4-U2", "D2"]) assert.ok(!mentions(entryBody(planted), label), label);
   for (const label of ["D15", "C12", "F3", "P9", "Q32", "U19", "I4-F2", "I4-Q35", "I4-U22", "I4-C", "I3-U16"]) assert.match(label, LABEL_FORM);
   for (const label of ["Story", "I4-X1", "I5-Q1", "D", "I4-C2", "I3-Q1"]) assert.doesNotMatch(label, LABEL_FORM);
-  // The decision epochs' labels (B-986): E1's points by the ID they were raised under, E2's questions.
-  for (const label of ["E1-SF-1", "E1-B-246", "E1-OD-20-P5", "E2-Q1"]) assert.match(label, LABEL_FORM);
-  for (const label of ["E1-X-1", "E1-Q1", "E2-SF-1", "E3-Q1", "E1-OD-20"]) assert.doesNotMatch(label, LABEL_FORM);
+  // The decision epochs' labels (B-986): E1's points by the ID they were raised under, E2 to E9's questions.
+  for (const label of ["E1-SF-1", "E1-B-246", "E1-OD-20-P5", "E2-Q1", "E3-Q1", "E9-Q1"]) assert.match(label, LABEL_FORM);
+  for (const label of ["E1-X-1", "E1-Q1", "E2-SF-1", "E10-Q1", "E1-OD-20"]) assert.doesNotMatch(label, LABEL_FORM);
   // OD-61 amends OD-52: OD-52 names E1-SF-1 only in its status line and its marker, so SF-1 cites OD-61.
   assert.ok(mentions(entries.get("OD-52"), "E1-SF-1") && !mentions(entryBody(entries.get("OD-52")), "E1-SF-1"));
   assert.match(checkSpec(spec.replace("(OD-61 E1-SF-1).", "(OD-52 E1-SF-1)."), options).join("\n"), /OD-52 does not say E1-SF-1/);
@@ -759,8 +759,8 @@ test("the sentences the review's findings fixed stay pinned, and each of directi
 test("open points name their owners; provisional numbers say so", () => {
   const options = { entries: logEntries(), items: backlogItems() };
   assert.ok((spec.match(/\*\*Open \(B-\d{3}\):\*\*/g) ?? []).length >= 5);
-  assert.match(checkSpec(spec.replace("**Open (B-907):**", "Open:"), options).join("\n"), /an open point without its owner/);
-  assert.match(checkSpec(spec.replace("**Open (B-907):**", "**Open (B-999):**"), options).join("\n"), /B-999 has no status file/);
+  assert.match(checkSpec(spec.replace("**Open (B-949):**", "Open:"), options).join("\n"), /an open point without its owner/);
+  assert.match(checkSpec(spec.replace("**Open (B-949):**", "**Open (B-999):**"), options).join("\n"), /B-999 has no status file/);
   assert.match(checkSpec(spec.replace("provisional until B-219d", "until B-219d"), options).join("\n"), /"T0 − 5 s" is not labelled provisional/);
 });
 

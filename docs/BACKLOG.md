@@ -18254,6 +18254,20 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   read and `gs.getProperty` stay allowed; the negative corpus is unchanged.
 - **Tests to add:** the GAPS cases moved to the blocked list; never-list fixtures.
 
+### FIX-050 — `frame.v1` cross-field rules and the `info` type: checkFrame must refuse what the schema cannot say
+- **Wave:** FIX · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-902 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-902's re-review (three low).
+- **Files:** `src/story/frame.ts`, `schemas/frame.v1.json`, `test/story/`.
+- **What to do:** (1) `kinds` values may name zero tables and `channels` is not tied to the keys of
+  `kinds`: `checkFrame` refuses a kind without a table, a kind without a channel and a channel for
+  a kind that is not in `kinds`. (2) `expiresAt <= openedAt + 8 h` and `expiresAt <= storyExpiresAt`
+  cannot be written in the schema: `validateFrame` enforces both. (3) `UnsignedFrame.info` gets the
+  `x-` index signature the schema allows. (4) `checkFrame` refuses a non-null `authId`, `provider`
+  or `ticketDigest` as `frame: reserved`.
+- **Acceptance criteria:** each rule has a refusing test in B-908's suite.
+- **Tests to add:** one per point.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

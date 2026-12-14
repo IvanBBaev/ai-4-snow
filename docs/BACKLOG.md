@@ -1015,7 +1015,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Tests to add:** the fault matrix, the flag matrix, the purge race, the M3 test.
 - **Checked against OD-51…OD-60:** first on the story path: the story journal's `intent` and `posting` lines (B-907, B-914) reuse its durable append, and AC 4 kills mutant M3 before B-907 and B-922 (OD-55 (I4-U6, I4-U7)).
 
-### B-025 — HISTORY-KEY-V2: one instance key for every store; fingerprint keys per instance with a salt `forget` destroys; a key per story (I3-U10)
+### B-025 — One instance key for every store; fingerprint keys per instance with a salt `forget` destroys; a key per story (I3-U10) (HISTORY-KEY-V2)
 - **Wave:** W0 · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-31 (C4: HKDF with a random salt per instance; `forget` destroys the salt; with a
@@ -4765,7 +4765,7 @@ R-xx resolutions.
   provider: OD-58 keeps `internal` reads record-free at level (a), and B-519's note asks for the
   employer's written approval.
 
-### B-231 — REDACT-BY-CLASS: what the agent sees, by class; `--redact pii` on `confidential` and protected; `reveal` for a person
+### B-231 — What the agent sees, by class; `--redact pii` on `confidential` and protected; `reveal` for a person (REDACT-BY-CLASS)
 - **Wave:** W2 · **Lane:** DATA · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-959, B-961, B-240, B-292, B-245, B-227, B-230, B-268 · **Effort:** M ·
   **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
@@ -7879,7 +7879,7 @@ R-xx.
      and allow-list check with no other module changed; `scopeClass` classifies the fixture scopes.
 - **Tests to add:** byte parity, the toy dataset, `scopeClass`.
 
-### B-318 — FORMAT-V3-LITE: format 3 with the instance clock, fingerprints, per-row `sys_mod_count`, masking version and class; one version with the key and the page store
+### B-318 — Format 3 with the instance clock, fingerprints, per-row `sys_mod_count`, masking version and class; one version with the key and the page store (FORMAT-V3-LITE)
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-317, B-229, B-230, B-244, B-250, B-340 · **Effort:** M · **Review:** global ·
   **Stability:** stable · **Needs owner / live instance:** no
@@ -7921,7 +7921,7 @@ R-xx.
      aggregate in the golden page scripts calls `setGroup(false)`.
 - **Tests to add:** meta v3, old formats, the row fields, the choices columns, goldens, schemas.
 
-### B-319 — FRESH-CHECK: `discover --check`, explicit, at most 8 s; backwards movement is a contradiction, never a clone
+### B-319 — `discover --check`, explicit, at most 8 s; backwards movement is a contradiction, never a clone (FRESH-CHECK)
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-318, B-327, B-257, B-323 · **Effort:** M · **Review:** contract ·
   **Stability:** stable ·
@@ -8788,7 +8788,7 @@ R-xx.
   dependent choice the lookup reports each kind; a format-2 build gives `unknown`.
 - **Tests to add:** the lookup cases.
 
-### B-343 — ATF-DATASET: ATF definitions (tests, steps with their tables, suites and membership) as datasets of the build, no results; it gates S2
+### B-343 — ATF definitions (tests, steps with their tables, suites and membership) as datasets of the build, no results; it gates S2 (ATF-DATASET)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-317, B-229, B-271, B-240, B-241, B-904 (protection: B-229, B-240, B-241) ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
@@ -9330,7 +9330,7 @@ R-xx.
 - **Tests to add:** none (B-414 tests the gate; B-440 the metrics).
 - **Open points:** the eval cap, which the owner sets after this run (OPEN-POINTS (b)14).
 
-### B-410 — SKILL-V2: a router skill, topics on demand, change notes afterwards
+### B-410 — A router skill, topics on demand, change notes afterwards (SKILL-V2)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** B-227, B-251, B-278, B-415, B-435, B-512, B-928, B-443 · **Effort:** M ·
   **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
@@ -10088,7 +10088,7 @@ R-xx.
   reads only).
 - **Checked against OD-30…OD-61:** milestone 0.9-preview: the pointer's parity condition (B-528) and the guide's numbers (B-523) need the PDI baseline before the public preview.
 
-### B-429 — STORY-EVAL: S0 and S1 as scripted tasks on the fake runtime at every merge, graded on the instance's state and the journal
+### B-429 — S0 and S1 as scripted tasks on the fake runtime at every merge, graded on the instance's state and the journal (STORY-EVAL)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-919, B-904, B-905, B-437, B-977, B-976, B-159 · **Effort:** M ·
   **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
@@ -11138,7 +11138,7 @@ R-xx.
   3. `doctor` fails on a cached production signal, passes otherwise, and makes no request.
 - **Tests to add:** `test/environments.test.js` (rendering, rows); doctor cases.
 
-### B-511 — CUT-0.9-PREVIEW: rung-3, testers who read and plan, at most two read-only testers on company dev instances, a mailbox the owner controls
+### B-511 — Rung-3, testers who read and plan, at most two read-only testers on company dev instances, a mailbox the owner controls (CUT-0.9-PREVIEW)
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** `milestone:story-v1`, `milestone:0.9-preview`, B-513, B-125, B-519, B-530, B-229, B-230, B-250, B-225, B-227, B-268, B-019, B-026, B-298 (the protective counterparts, OD-58 I4-Q28), B-269, B-270, B-988, B-989 (the instance policy, its switch, its levers and `no-copy`'s own refusal before rung-3, OD-61 E1-B-269), OD-02, OD-39, OD-45, OD-49, OD-58 ·
   **Effort:** S · **Review:** standard · **Stability:** stable ·
@@ -12425,7 +12425,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** the store, dedup, the class cells (the names-only cell included), re-mask, the
   sweep, the canary sinks.
 
-### B-616 — CODE-LAZY: `discover --code <scope|name>`, the 0.9 thin slice
+### B-616 — `discover --code <scope|name>`, the 0.9 thin slice (CODE-LAZY)
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-615, B-250, B-229, B-317, B-233, B-241, B-227, B-316, B-423, B-230 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
@@ -12596,7 +12596,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
 - **Tests to add:** the class × protection matrix, with an injected gate record; the `code=off`
   case; canary rows for packs.
 
-### B-620 — ROW-COUNTS: row counts and indexes, from a source checked on a PDI
+### B-620 — Row counts and indexes, from a source checked on a PDI (ROW-COUNTS)
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-317, B-139 · **Effort:** S · **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** no (the source's fact comes from B-139, on a PDI)
@@ -12754,7 +12754,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   pass on the fake runtime; the recipe entry and the canary row are in place.
 - **Tests to add:** the view cases; the eval and safety tasks.
 
-### B-627 — WHERE-USED-META: one reference index from metadata, over KNOW-S1's datasets, with their conditions masked
+### B-627 — One reference index from metadata, over KNOW-S1's datasets, with their conditions masked (WHERE-USED-META)
 - **Wave:** W6 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-636, B-637, B-314 (done), B-240, B-630, B-292 (protection: B-292) ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
@@ -16654,7 +16654,7 @@ IDs from B-901.
 - **Tests to add:** fake-runtime cases.
 - **Checked against OD-51…OD-60:** its row lives in `src/story/data/kinds.v1.json` (B-949) and its switch is B-938's; `tests:run` stays off in v1 (OD-51 (I4-Q1)).
 
-### B-945 — SET-SELECT: a person-only, signed set selection at frame opening for a separate `<user>.ai` account, which writes the frame line into the set's description (Gate B)
+### B-945 — A person-only, signed set selection at frame opening for a separate `<user>.ai` account, which writes the frame line into the set's description (Gate B) (SET-SELECT)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.1 · **Priority:** 3 ·
   **Depends on:** B-924, B-915, B-913, B-140, B-019 · **Effort:** M · **Review:** security ·
   **Stability:** volatile ·

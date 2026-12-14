@@ -13,7 +13,7 @@ value means none.
 | Field | Values |
 |---|---|
 | `id` | `B-123`, `OD-12`, `FIX-001`, `CHORE-001`; the file name |
-| `title` | the item's title, as in its spec heading |
+| `title` | the item's title, as in its spec heading; it ends in `(WORKING-NAME)` when the item has one, which is how a decision's Affects line may name it |
 | `status` | `todo`, `blocked-owner`, `parked (<reason>)`, `done <sha>` (the short sha of the `<ID>: …` implementation commit), `decided <date>` (decisions only) |
 | `wave` | `W0`…`W9` (W9: the story epic, OD-49), `I2`, `OD`, `FIX`, `CHORE` |
 | `lane` | `PLAN`, `INFRA`, `CORE`, `DATA`, `KNOWLEDGE`, `ANALYZER`, `WRAPPER`, `AGENT`, `DOCS`, `PDI`, `STORY` (the story epic, OD-49); WIP limits in [lanes.json](lanes.json) |
@@ -39,6 +39,52 @@ work, and never in DECISIONS.md (OD-57): a section `## Outcome` with **Status**,
 `table --write` rewrite only the front matter and keep everything after that line (FIX-031);
 B-133 later builds the index of outcomes.
 
+## Names in a decision's Affects line
+
+Every name in a decision's `Affects:` line leads to a status file or says why not (OD-57, I4-Q25;
+B-143). `check` reads the R and OD entries of the log with `readLog` in
+[`scripts/decisions.mjs`](../../scripts/decisions.mjs) (from `docs/decisions/` once B-155 splits
+the log) and collects from each Affects line, wrapped lines included:
+
+- item IDs: `B-`, `FIX-` or `CHORE-` and digits;
+- working names: capitals and digits with at least one hyphen and an optional lower-case suffix
+  (`CI-TIER`, `B-409a`);
+- every entry of a "Not filed (…):" or "Not filed on `main` yet …:" list, which ends with its
+  sentence or at a semicolon and splits on commas and "and". An entry is its name without its
+  gloss, the parenthetical groups (`FOO-BAR (the frame part)` is FOO-BAR); a name with a version
+  keeps it (`FAKE-D8 v1`); a description whose only gloss is one working name is that name (`the
+  frame gate (FRAME-GATE-2)` is FRAME-GATE-2), which a title or an alias may resolve but never a
+  rule id. An item ID in a gloss, or an old one with a letter suffix (`B-409b`), names an item
+  that already exists, never the entry. Otherwise, or when the name is a label the gloss
+  explains, the whole entry is a phrase ("the table-access check").
+
+Labels (`OD-`, `R-`, `I3-U…`, `I4-Q…`, `I4-PLAT-…`, `E1-…`…`E6-…`, `KG-`, `PF-`), the analyzer's
+rule ids (`WRITE-SECURITY-TABLE`), code spans, `[amended by …]` markers and the owner's clause
+("The owner: …", owner actions to the end of the line) hold no names. A name resolves through:
+
+1. a status file with that ID;
+2. a title ending in `(WORKING-NAME)`;
+3. an alias in [affects.json](affects.json): `"aliases": { "<name>": ["<ID>", …] }`, any name, prose
+   included, to the IDs that carry it;
+4. a `notItems` entry, `{ "name", "decision", "why" }`: a document, a register or a field of that
+   decision, with why it is no item;
+5. a `deferred` entry, `{ "name", "decision", "reason" }`, whose reason quotes the decision's
+   deferring words in double quotes.
+
+A versioned name, `NAME vN`, leads only to its version: through an alias, a title ending in
+`(NAME-VN)` (`FAKE-D8 v1` and `(FAKE-D8-V1)`), or a title ending in `(NAME)` that names `vN`
+(`` `ai4snow.policy` v0: … (POLICY-KEYS) `` carries POLICY-KEYS v0); an earlier version's item
+does not carry it.
+
+A name nothing resolves fails `check` at once, unless its decision lists it as not filed; then it
+fails from the seventh day after the decision's `decided <date>` (a decision of 2026-12-13 fails
+on 2026-12-20). The clock is the checked commit's committer date, so a commit's verdict never
+changes, and `--date` sets another. Each failure names the decision, the name and the dates.
+Stale entries fail too: an alias whose item is missing, or whose IDs a status file or a title
+already gives; a `notItems` or `deferred` name that a status file or a title now carries; a
+`deferred` reason whose quote is not in its decision; and an entry that no Affects line names. A
+decision's own commit files its names, gives the titles their working names, or adds the entries.
+
 ## Commands
 
 | Command | What it does |
@@ -49,4 +95,4 @@ B-133 later builds the index of outcomes.
 | `node scripts/backlog.mjs status [ID]` | open items, or one item, with dependencies and live claims |
 | `node scripts/backlog.mjs done <ID>` | on the item's branch: `status: done <sha>`, the table, and the commit `<ID>: mark done` (amended when it is already the tip) |
 | `node scripts/backlog.mjs table [--write]` | prints or writes the ROADMAP table |
-| `node scripts/backlog.mjs check` | validates the files and the table, as the test does |
+| `node scripts/backlog.mjs check [--date <YYYY-MM-DD>]` | validates the files, the table and the names in decisions' Affects lines, as the test does; the clock is HEAD's committer date, and `--date` sets another (a date, or `today`) |

@@ -810,8 +810,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      it from `wrapScript`. `--raw` runs and `discover` pages have no nonce and keep B-257's trailer.
   3. `findTrailer(postedText, tag)` returns the last line, and only when it is a trailer with that
      tag. A look-alike line, a copied trailer of another run, or a trailer that is not the last
-     line is never the trailer. Every reader of execution history (`history resolve`, and B-918's
-     CHECK, which replaced `story audit`; OD-52 I4-Q7, OD-60 I4-U14) uses it.
+     line is never the trailer. Every reader of execution history (`history resolve`, and B-954's
+     read, which B-918's CHECK and `story audit` carry; OD-52 I4-Q7, OD-72 E12-Q2) uses it.
   4. `run` makes the nonce before its `started` line, which keeps `nonceTag`; the nonce itself is
      never written. Story POSTs carry the same `n=` in B-917's story trailer, and the story
      journal's line for each POST keeps its `nonceTag`; every reader matches the last line's `n=`
@@ -1176,7 +1176,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   B-232's contract path), OD-42 (D10: rollback is a person's action in the UI by `historyId`; every
   write journals `historyId`, `rollbackContext` and `rollbackUntil`), OD-31 (C4-3: each field with
   its consumer; `historyExpires` and `rollbackUntil` from the instance's property) as OD-61 amends
-  it, OD-52 (I4-Q9: the horizon, as OD-61 amends it; its Affects: B-927 becomes a section of B-955),
+  it, OD-52 (I4-Q9: the horizon, as OD-61 amends it; its Affects: B-927 becomes a section of B-955,
+  undone by OD-72 E12-Q2),
   OD-32; I3-PLAT-01, I3-PLAT-06, I3-OPS-04, I3-QA-10; checked against OD-30…OD-61
 - **Files:** `src/output.ts` (`VERBOSE_KEYS` :470), the `run` module (`writeFailureNext`,
   `writeUnknownNext`, today `src/cli.ts:741-760`), `src/page.ts` (:16, :140), new
@@ -1204,7 +1205,7 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      `precondition: horizon-unknown`, exit 3 (B-915).
   4. The `finished` line keeps `historyId` (today's field), `rollbackContext`, `rollbackUntil` and
      `historyExpires` with their sources; a failed or unknown write keeps the handles it has. They
-     join `JOURNAL_FIELDS` with their consumers (B-955, which holds B-927's rollback plan; B-941;
+     join `JOURNAL_FIELDS` with their consumers (B-927's rollback plan, which B-955 renders; B-941;
      B-298's receipt), which this item creates if B-296 or B-297 has not. B-297's original fields
      (`rollbackContextId`, here OD-42's `rollbackContext`, and `rollbackUntil`) and B-296's
      `historyExpires` land here.
@@ -3001,17 +3002,17 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
 - **Sources:** OD-61 (E1-B-281: B-219d observes the `isValid`/`isValidField` truth table on a PDI of
   the family, a generated probe with an oracle and a control, and that observation meets OD-39's
   criterion; E1-SF-4), OD-52 (I4-Q5: gate 11, PDI-1…10 before S0 and PDI-11…16 before S1; I4-Q8:
-  B-331 merges into B-918), OD-54 (I4-Q16: scoped runs, P10 and PDI-20, leave for B-146; I4-U8:
-  B-973 calibrates on these rows; I4-U11), OD-55 (I4-U17: the cancel fact needs only B-033), OD-28
-  (Q7: d), OD-43 (B-140 on the PDI: P15, the `sys_scope` of an insert from global, which set
-  captures an update of another application's record, `setWorkflow(false)` and capture), OD-45 (the
-  gate list's PDI rows P1, P3, P8 and P15; a second disposable PDI for the irreversible facts),
-  OD-35 (its PDI facts), OD-34 (C10: the truth table; `setStrictQuery(true)` waits for a PDI fact)
-  as OD-61 amends it, OD-33 (C7: capture enabled after the PDI), OD-32 (both compile wordings);
-  PLAT's P-table in the iteration-3 panel; I3-PLAT-09, I3-PLAT-02, I3-PLAT-03, I3-PLAT-05; story
-  epic; checked against OD-30…OD-61; the implementation plan's §3.1 (`src/runner.ts`, `src/bin.ts`
-  and `src/session.ts`: after B-931, the queue's last holder); B-971's `capture-name-separator`
-  draft, folded in here (OD-57)
+  B-331 merges into B-918, undone by OD-72 E12-Q2), OD-54 (I4-Q16: scoped runs, P10 and PDI-20,
+  leave for B-146; I4-U8: B-973 calibrates on these rows; I4-U11), OD-55 (I4-U17: the cancel fact
+  needs only B-033), OD-28 (Q7: d), OD-43 (B-140 on the PDI: P15, the `sys_scope` of an insert from
+  global, which set captures an update of another application's record, `setWorkflow(false)` and
+  capture), OD-45 (the gate list's PDI rows P1, P3, P8 and P15; a second disposable PDI for the
+  irreversible facts), OD-35 (its PDI facts), OD-34 (C10: the truth table; `setStrictQuery(true)`
+  waits for a PDI fact) as OD-61 amends it, OD-33 (C7: capture enabled after the PDI), OD-32 (both
+  compile wordings); PLAT's P-table in the iteration-3 panel; I3-PLAT-09, I3-PLAT-02, I3-PLAT-03,
+  I3-PLAT-05; story epic; checked against OD-30…OD-61; the implementation plan's §3.1
+  (`src/runner.ts`, `src/bin.ts` and `src/session.ts`: after B-931, the queue's last holder);
+  B-971's `capture-name-separator` draft, folded in here (OD-57)
 - **Files:** `docs/verification/platform-facts.md`, `src/captured.ts` (`verified` per family),
   `src/analyzer/data/update-capture.json`, `src/page.ts` (compile wordings), `src/session.ts`
   (cancel), `test/fake-glide-conformance.test.js`, replay fixtures
@@ -6923,7 +6924,7 @@ R-xx resolutions.
 
 ### B-284 — What a write run captured, read in a separate POST that the CLI generates
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** B-265, B-279, B-918 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Depends on:** B-265, B-279, B-331 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` until B-140 records the capture facts)
 - **Sources:** OD-43 (D5: capture is read in a separate POST that the CLI generates, by the
   instance's clock, across every set of the run user; capture read after the agent's code in the
@@ -6954,6 +6955,7 @@ R-xx resolutions.
 - **Open points:** the capture windows' tolerance and how long to wait for late asynchronous rows
   are B-331's (open point 12).
 - **Checked against OD-51…OD-60:** +B-918, -B-331; its capture POST reuses B-918's sweep and buckets (`src/captured.ts`) with B-971 (OD-52 (I4-Q8)).
+- **Checked against OD-72:** +B-331, -B-918 (E12-Q2: B-331 is its own item again); its capture POST reuses B-331's sweep and buckets (`src/captured.ts`) with B-971, and needs no `story verify`.
 
 ### B-285 — A read-only preview, a diff and a `sys_mod_count` guard for every code write, on the change engine's card
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 1.0 · **Priority:** 3 ·
@@ -7445,7 +7447,8 @@ R-xx resolutions.
   write's previous `sys_update_version` and inserted `sys_id`s), OD-31 (C4-3: each field with its
   consumer) as amended by OD-56 (I4-Q22: B-296 lands once with attribution v2, before
   Gate B, gating neither S0 nor S1; I4-Q23: lines of generated scripts are B-038'),
-  OD-52 (I4-Q7, I4-Q8: no `story audit`; capture is read inside CHECK), OD-57 (I4-Q26: trains of
+  OD-52 (I4-Q7, I4-Q8: no `story audit`; capture is read inside CHECK) as OD-72 amends it (E12-Q2:
+  `story audit` is B-954's verb again; CHECK still carries the capture read), OD-57 (I4-Q26: trains of
   at most four; B-119 lands a security, contract or posted-script item alone), OD-38 (a
   posted-script change merges alone); I3-QA-04, I3-SCR-09, I2-PLAT-13; the iteration-4 batch's
   independent review (no shared train); checked against OD-51…OD-60
@@ -8420,7 +8423,7 @@ R-xx.
   cases, lineage after pruning and a crash.
 
 ### B-331 — CAPTURE-RECON: capture read in a separate POST by the instance's clock and reconciled with the frame (shared with OD-33)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-317, B-905, B-279, B-132 · **Effort:** M · **Review:** security ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` until B-140 records P1, P3 and the capture windows for the family)
@@ -8475,6 +8478,17 @@ R-xx.
 - **Tests to add:** `test/captured.test.js`, the golden, the static tests, the fake-runtime cases.
 - **Open points:** the windows' tolerance (T0 − 5 s) and how long to wait for late asynchronous
   rows (b12).
+- **Checked against OD-72:** live again (E12-Q2): the work unit is separated back out of B-918,
+  which OD-52's Affects had merged it into. OD-52 (I4-Q8) still binds the design and wins where
+  the text above differs: in a story the capture read is a fragment this item generates for
+  B-918's CHECK POST (and for B-954's `story audit` POST), never a POST after APPLY; only
+  `run --write` posts it alone (B-284). The outcomes are four buckets, `captured`, `elsewhere`,
+  `missing` and `unexpected`, plus `notCapturable` with its reason; `uncapturedChange` goes, as
+  `missing` covers it. The windows are `[T0 − 5 s, T1 + 5 s]` and `(T1 + 5 s, V]` by the
+  instance's clock, swept by `sys_updated_on` and `sys_updated_by` from where the last sweep
+  ended, deduplicated by the update's id, with one re-read after 10 s on `missing`; so the open
+  point's T0 − 5 s is closed, and the tolerance becomes the measured p99 + 2 s after B-219d.
+  `resolveTables` is B-971's (OD-54 I4-U11). B-918, B-954, B-284 and B-344 consume the result.
 
 ### B-332 — Mark the tables a run's capture names (volatile; enabled after the PDI)
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 3 ·
@@ -8494,6 +8508,7 @@ R-xx.
 - **Tests to add:** both states on the fake runtime.
 - **Checked against OD-51…OD-60:** +B-971, -B-331; `resolveTables` is B-971's (OD-52 (I4-Q8), OD-54 (I4-U11)).
 - **Checked against OD-51…OD-60:** B-331 merges into B-918 (capture is read inside CHECK); step 2's family check is B-140's PDI-13 (B-140) (OD-52 (I4-Q8)).
+- **Checked against OD-72:** B-331 is its own item again (E12-Q2); step 2's B-331 is that item, and its family check stays B-140's PDI-13.
 
 ### B-333 — Update-set commits since the oldest watermark trigger a re-read of what they touched
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 2 ·
@@ -8568,9 +8583,9 @@ R-xx.
   new "yes"; outside stories OD-33's automatic switch stays off) as amended by OD-56 (I4-Q21:
   `--written` becomes syntactic sugar over `--table`, in 1.0 or after S1; S0 and S1 use marks and
   "report and ask"; no overlay), OD-52 (I4-Q8: capture is read inside CHECK; B-331 merges into
-  B-918), OD-41 (the refresh mode is a frame field), OD-33 (C7-4B, Q3) as OD-61 amends it, OD-31
-  (C13: the levers) as OD-61 amends it, OD-24 (the instance policy only tightens); I4-KNW (print the
-  expansion first); checked against OD-30…OD-61
+  B-918, undone by OD-72 E12-Q2), OD-41 (the refresh mode is a frame field), OD-33 (C7-4B, Q3) as
+  OD-61 amends it, OD-31 (C13: the levers) as OD-61 amends it, OD-24 (the instance policy only
+  tightens); I4-KNW (print the expansion first); checked against OD-30…OD-61
 - **Files:** new `src/knowledge/written.ts`; `src/knowledge/table-refresh.ts` (B-325), the
   `discover` command module, `src/story/card.ts` (the mode-B line), `schemas/discover.v1.json`,
   `test/kb-offline.test.js` (a gate row), `test/cli/discovery.test.js`; a SKILL change note
@@ -8863,7 +8878,7 @@ R-xx.
 - **Tests to add:** dataset fixtures, the allow-list, the goldens, the canary, the static test.
 
 ### B-344 — Names a story created are known but unverified until a refresh covers them (LEDGER-OVERLAY)
-- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-320, B-331, B-229, B-916, B-907 · **Effort:** M · **Review:** security ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-44 (D12: a local overlay from the ledger or from capture, `source: ledger`,
@@ -8900,6 +8915,8 @@ R-xx.
   3. `forget` leaves no overlay file; a canary value the story wrote is absent from it.
 - **Tests to add:** `test/overlay.test.js`; analyzer cases; the B-323 sequence "insert a field,
   then use it".
+- **Checked against OD-72:** milestone story-v1 (E12-Q1), where B-320, B-331 and B-916 are.
+  Whether OD-56 (I4-Q21: no overlay) is amended for it stays open (OD-70 E10-Q4).
 
 ### B-345 — An open story pins its base build until it closes (BUILD-PINS)
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 1 ·
@@ -14165,7 +14182,7 @@ IDs from B-901.
   helper, fake-runtime cases, policy cases.
 
 ### B-954 — `story audit`: the journal reconciled with execution history and `sys_update_xml` at every phase and at close; the anchored head (STORY-AUDIT)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-902, B-907, B-906, B-920, B-331, B-917, B-914, B-905, B-028 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (execution-history field names provisional until the platform-facts register has them)
@@ -14214,30 +14231,42 @@ IDs from B-901.
      body); the audit's own POST is `matched` in the next audit.
 - **Tests to add:** `test/story/audit.test.js` (every finding and the pause), the golden fragment,
   the canary.
+- **Checked against OD-72:** live again (E12-Q2): the work unit is separated back out of B-918,
+  which OD-52's Affects had merged it into, and `story audit <id> [--phase n]` is a verb again,
+  owned here: tier ask, one POST, its row in B-919's verb table, and `audit` leaves B-919's list
+  of removed verbs when this item lands. OD-52's one CHECK POST stays (I4-Q7): B-918's CHECK
+  carries this item's execution-history read and calls its reconciliation, and that CHECK is
+  step 4's run at the end of every phase and at the close (I4-Q9); `story audit` posts the same
+  read on its own. Unexplained changes (`outOfBand`, `unexpected`) go to B-970's account rule
+  through B-918 (OD-54 I4-Q17). Open (OD-72 E12-Q3): row C-24f of `docs/claims.md` (OD-60
+  I4-U14, built by B-512) retires the phrase `story audit` in `--help`, the SKILL, the recipes and
+  the schemas, so the verb does not land under that name until the owner rules on the row or the
+  name.
 
 ### B-955 — `story report`: GRC's five sections from the journal only, without values or times; the back-out plan is its fifth section (STORY-REPORT)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-902, B-907, B-919, B-238 (protection: B-238) ·
+  **Depends on:** B-902, B-907, B-919, B-238, B-927 (protection: B-238) ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** story epic; OD-56 (I4-Q22: GRC's five sections without values; no B-956 in S0 and S1;
   the digest at Gate B, format reserved; its reason: the chain detects edits, not a truncation,
   without an anchor off the laptop), OD-58 (I4-Q31: name and fingerprint, no times), OD-52 (I4-Q7:
-  from the journal, `--out` only into `.ai4snow/`, `--rollback`, B-927 a section; I4-F2: the
-  single-user line), OD-53 (I4-U9), OD-54 (I4-Q17), OD-55 (I4-Q20; I4-Q18: `next` and `await` in
-  every output), OD-44 (D13 as amended), OD-42 (D10), R-01 (the documented Markdown exceptions);
-  I3-GRC-03, I3-QA-04, I3-QA-10, I3-PLAT-06; the iteration-4 batch's independent review (the
-  Markdown form's `next`; an offline truncation claim); the Story v1 specification's review (the
-  evidence levels and `--ac`, an open point); the implementation plan (§5.5, Variant B: built on
-  the spine against B-906's, B-914's, B-916's and B-918's contracts; B-238 stays, its `--out`
-  rule being this item's protection); checked against OD-51…OD-60
+  from the journal, `--out` only into `.ai4snow/`, `--rollback`, B-927 a section, undone by OD-72
+  (E12-Q2: B-927 builds the plan, this item renders it); I4-F2: the single-user line), OD-53
+  (I4-U9), OD-54 (I4-Q17), OD-55 (I4-Q20; I4-Q18: `next` and `await` in every output), OD-44 (D13 as
+  amended), OD-42 (D10), R-01 (the documented Markdown exceptions); I3-GRC-03, I3-QA-04, I3-QA-10,
+  I3-PLAT-06; the iteration-4 batch's independent review (the Markdown form's `next`; an offline
+  truncation claim); the Story v1 specification's review (the evidence levels and `--ac`, an open
+  point); the implementation plan (§5.5, Variant B: built on the spine against B-906's, B-914's,
+  B-916's and B-918's contracts; B-238 stays, its `--out` rule being this item's protection);
+  checked against OD-51…OD-60
 - **Files:** `src/story/report.ts` and `src/story/commands/report.ts` (the verb B-919's table
-  routes), B-902's stubs; new `src/story/backout.ts` (section 5, B-927's plan),
-  `schemas/story-report.v1.json`, `test/story/report.test.js` (with its own canary),
-  `test/story/backout.test.js`. Its sink row joins B-241's register and B-963's class canaries
-  when they land; it does not wait for them (B-241 waits for B-250, which stays off the story
-  path). Its contract test, `test/story/contract/report.test.js` (B-902's), is turned on here.
+  routes), B-902's stubs; section 5 renders B-927's plan (`src/story/rollback.ts`);
+  `schemas/story-report.v1.json`, `test/story/report.test.js` (with its own canary). Its sink row
+  joins B-241's register and B-963's class canaries when they land; it does not wait for them (B-241
+  waits for B-250, which stays off the story path). Its contract test,
+  `test/story/contract/report.test.js` (B-902's), is turned on here.
 - **Context to read:** B-975; OD-56 (I4-Q22), OD-58 (I4-Q31), OD-52 (I4-Q7), OD-44 (D13) and
-  OD-42 (D10) in DECISIONS.md; B-907, B-916's ledger, B-918's CHECK lines.
+  OD-42 (D10) in DECISIONS.md; B-907, B-916's ledger, B-918's CHECK lines, B-927's plan.
 - **What to do:**
   1. `story report <id> [--md|--json] [--rollback] [--out <file>]` reads only the journal and the
      frame records (B-907's `verifyChain` first) and renders, by phase and step: (1) frame and
@@ -14292,11 +14321,15 @@ IDs from B-901.
   6. B-902's contract test `test/story/contract/report.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
 - **Tests to add:** `test/story/report.test.js` (with the canary; both formats; the whole-line
-  suffix truncation), `test/story/backout.test.js`.
+  suffix truncation; section 5 from B-927's plan).
 - **Open points:** none. Decided by OD-66 (E6-Q1): section 3 reports the levels `structure`,
   `capture` and, with B-934, `behaviour`; there is no `ui` level and no `story approve --ac`.
   A criterion without evidence is reported `unverified`, with the person's signed decision
   beside it (OD-42 D11; OD-52 I4-Q7).
+- **Checked against OD-72:** +B-927 (E12-Q2: B-927 is its own item again). Section 5 and
+  `--rollback` render the LIFO plan B-927 builds in `src/story/rollback.ts`; this item no longer
+  builds it, so `src/story/backout.ts` and its test leave its files. `story rollback` is B-927's
+  verb; `story report --rollback` stays.
 
 ### B-956 — EVIDENCE-PACK v0: the report, the chain's final digest and the audit, for a ticket
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
@@ -14328,7 +14361,7 @@ IDs from B-901.
 
 ### B-957 — The git link: payload path, blob hash, posted hash and captured update per operation; a warning when the deployed body differs from HEAD (GIT-LINK)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** B-916, B-908, B-955, B-918 · **Effort:** S · **Review:** standard ·
+  **Depends on:** B-916, B-908, B-955, B-918, B-331 · **Effort:** S · **Review:** standard ·
   **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** OD-44 (D13: informational, no gate; the frame records the branch and HEAD; every
   operation records the payload's path, its git blob hash, the hash of the payload sent and the
@@ -14351,6 +14384,7 @@ IDs from B-901.
   says "not checked".
 - **Tests to add:** `test/story/git-link.test.js` (skipped where git is missing).
 - **Checked against OD-51…OD-60:** +B-918, -B-331; the captured update per operation comes from B-918's CHECK (OD-52 (I4-Q8)).
+- **Checked against OD-72:** +B-331 (E12-Q2: B-331 is its own item again); the captured update's id per operation is B-331's result, which B-918's CHECK reads in a story, so both stay.
 
 ### B-958 — In a frame: an identity, build or policy change pauses the frame; knowledge contradictions are reported and never block (SUSPEND-ON-IDENTITY)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -15560,13 +15594,14 @@ IDs from B-901.
 
 ### B-918 — `story verify`: one CHECK read — the read-back, capture in the in-progress sets, execution history — reconciled with the journal; unexplained changes by kind of account; "verified" only with evidence for every criterion (VERIFY)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
-  **Depends on:** B-916, B-907, B-906, B-914, B-920, B-917, B-020, B-905, B-132, B-971, B-972, B-970, B-350, B-967, B-038 (protection: B-038) ·
+  **Depends on:** B-916, B-907, B-906, B-914, B-920, B-917, B-020, B-905, B-132, B-971, B-972, B-970, B-350, B-967, B-038, B-331, B-954 (protection: B-038) ·
   **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no (the ±5 s tolerance and the names are `provisional` until B-140)
-- **Sources:** story epic; OD-52 (I4-Q7: one `story verify`, one CHECK POST, no `audit` verb; B-954
-  merged here; I4-Q8: capture in the CHECK, four buckets and `notCapturable`, two windows, gap-free
-  sweeps, one re-read after 10 s, never `payload`; B-331 merged here, its T0 − 5 s point closed;
-  I4-Q9), OD-54 (I4-Q17: unexplained changes by kind of account, ids and counts only; I4-U11,
+- **Sources:** story epic; OD-52 (I4-Q7: one `story verify`, one CHECK POST; I4-Q8: capture in the
+  CHECK, four buckets and `notCapturable`, two windows, gap-free sweeps, one re-read after 10 s,
+  never `payload`, the T0 − 5 s point closed; I4-Q9) as OD-72 amends it (E12-Q2: B-331 and B-954
+  are their own items again, and this item consumes their results; `story audit` is B-954's
+  verb), OD-54 (I4-Q17: unexplained changes by kind of account, ids and counts only; I4-U11,
   I4-U12), OD-56 (I4-Q21, I4-Q22), OD-53 (I4-U20: every POST's window reconciled), OD-51 (I4-Q2's
   reason: tables with `update_synch` or below `sys_metadata` capture data too), OD-43 (D5:
   `notCapturable` with its reason, data or `update_synch` false), OD-41 (D9: resolve, then replan),
@@ -15575,12 +15610,12 @@ IDs from B-901.
   tables); the Story v1 specification's review (the CHECK counts in the budget, OD-51 I4-Q3; the
   evidence levels and `--ac`, an open point); checked against OD-51…OD-60
 - **Files:** `src/story/engine/check.ts` (the generated ES5 CHECK read), `src/story/verify.ts` and
-  `src/story/commands/verify.ts` (the verb B-919's table routes), B-902's stubs; new
-  `src/captured.ts` (a leaf B-284 shares), `test/golden/story-check.js`, `test/story/verify.test.js`,
-  `schemas/story-verify.v1.json`; `test/story/contract/verify.test.js` (B-902's contract test,
-  turned on here)
-- **Context to read:** B-975; OD-52 (I4-Q7, I4-Q8), OD-54 (I4-Q17, I4-U11); B-907's `anchor`;
-  B-921's resolved ledger; B-948's `agent-run` lines; B-906's state/request matrix.
+  `src/story/commands/verify.ts` (the verb B-919's table routes), B-902's stubs;
+  `test/golden/story-check.js`, `test/story/verify.test.js`, `schemas/story-verify.v1.json`;
+  `test/story/contract/verify.test.js` (B-902's contract test, turned on here)
+- **Context to read:** B-975; OD-52 (I4-Q7, I4-Q8), OD-54 (I4-Q17, I4-U11), OD-72 (E12-Q2); B-331's
+  capture fragment and buckets; B-954's read and reconciliation; B-907's `anchor`; B-921's resolved
+  ledger; B-948's `agent-run` lines; B-906's state/request matrix.
 - **What to do:**
   1. `story verify <id>`: one generated, read-only CHECK (golden, parameters only in `A4S.params`,
      registered with B-967) after every apply and every `history resolve` that settles
@@ -15591,20 +15626,21 @@ IDs from B-901.
      markers, or the ledger B-921 resolved; canonical; `ok` or `drift` per field), `sys_mod_count`
      against the ledger, an insert's `sys_scope`, a removed record gone; a card op the ledger
      lacks is `notApplied`, which leaves the step `unverified` for the person's signed `--decide`.
-  3. Capture: the frame account's `sys_update_xml` rows in every in-progress set and every account's
-     in the frame's set, by `sys_updated_on` over `[T0 − 5 s, T1 + 5 s]` and `(T1 + 5 s, V]`
-     (B-350), each sweep from where the last ended, deduplicated, never `payload`; per frame
-     table the ids of rows updated in the window. The expected names are the ledger's applied
-     ops only; sorted with B-971 and B-972 into `captured`, `elsewhere`, `missing`, `unexpected`
-     (`notCapturable` only for a table B-971's rule, over the preview's live attributes, marks
-     untracked), one re-read after 10 s on `missing`; `elsewhere`'s `next` says to re-save with
-     the frame's set current, warns of the old record's collision, and never edits `update_set`.
-  4. Execution history: the frame account's rows in the window and, for each B-948 `agent-run`
-     line of another account, that run's row by its account, window and trailer tag; trailers
-     parsed on the instance, ≤ 1 KB a row, never a script's text or result, matched by B-907's
-     `anchor()` (a journaled run without its row is `missing`, a tag no line holds `forged`); the
-     apply's row gives `historyId`, `rollbackContext`, `rollbackUntil`, `historyExpires` (B-908's
-     horizon).
+  3. Capture: the CHECK carries B-331's capture fragment (the frame account's `sys_update_xml`
+     rows in every in-progress set and every account's in the frame's set, over
+     `[T0 − 5 s, T1 + 5 s]` and `(T1 + 5 s, V]`, B-350; per frame table the ids of rows updated in
+     the window; never `payload`), and B-331's reconciler sorts its result with B-971 and B-972
+     into `captured`, `elsewhere`, `missing`, `unexpected` and `notCapturable` (only for a table
+     B-971's rule, over the preview's live attributes, marks untracked), with one re-read after
+     10 s on `missing`. This item supplies the expected names, the ledger's applied ops only, and
+     `elsewhere`'s `next`: re-save with the frame's set current, a warning of the old record's
+     collision, never an edit of `update_set`.
+  4. Execution history: the CHECK carries B-954's read (trailers parsed on the instance, ≤ 1 KB a
+     row, never a script's text or result), and B-954 reconciles it with the journal through
+     B-907's `anchor()` (`matched`, `missing`, `outOfBand`, `forged`, `headUnanchored`); this item
+     passes it each B-948 `agent-run` line of another account, so that run's row is read by its
+     account, window and trailer tag. The apply's row gives `historyId`, `rollbackContext`,
+     `rollbackUntil`, `historyExpires` (B-908's horizon).
   5. Findings: a capture or read-back mismatch pauses (B-920) or leaves the step `unverified` for a
      signed `--decide`; `forged` and `headUnanchored` pause; an unexplained change (`outOfBand`,
      `unexpected`, an update outside the ledger) goes to B-970 (own: pause; agent: breach).
@@ -15635,6 +15671,12 @@ IDs from B-901.
   `--decide <step> --as accepted --reason "…"` (OD-52 I4-Q7), and that story is not clean (OD-51
   I4-Q3). Item 6's `ui` level and `--ac` are dropped by it. `jh=`'s length is OD-66 (E6-Q5)'s.
   The criteria's format stays this item's.
+- **Checked against OD-72:** +B-331, +B-954 (E12-Q2: the merges are undone). The capture read,
+  its windows and buckets are B-331's (`src/captured.ts`), and the execution-history read and its
+  reconciliation are B-954's (`src/story/audit.ts`); this item builds the CHECK that carries both
+  in one POST (OD-52 I4-Q7, I4-Q8), the read-back, the criteria and the findings' routing, and
+  stays the only verb that settles a step as `verified`. No cycle: neither B-331 nor B-954
+  depends on this item.
 
 ### B-919 — The CLI's story seam and rows and the `story` verbs of the v1 surface: envelopes with `next` and `await`, each verb's tier, the three person-only prefixes every recipe refuses, and Variant B's flag files; trailer fields; runner hooks (STORY-CLI)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -15692,10 +15734,12 @@ IDs from B-901.
      stdout is the JSON envelope. An unbuilt port's verb returns `notBuilt` with zero requests; no
      `src/cli.ts` edit beyond item 6's seam and rows and item 7's calls, and no dependency on
      B-123 or B-144.
-  3. Removed verbs exit 64 naming the replacement: `audit` → `story verify`; `rollback` →
-     `story report --rollback`; `show` → `story status`; `resume` → `story frame <id> resume`;
-     `plan` → write the change set, then `story preview`; `extend`, `narrow`, `widen` →
-     `story frame <id> open --widen`; `wait` → end the turn, then `story status`.
+  3. Removed verbs exit 64 naming the replacement: `show` → `story status`; `resume` →
+     `story frame <id> resume`; `plan` → write the change set, then `story preview`; `extend`,
+     `narrow`, `widen` → `story frame <id> open --widen`; `wait` → end the turn, then
+     `story status`. `audit` and `rollback` are verbs again (OD-72 E12-Q2): B-954 and B-927 move
+     them from this list to the verb table when they land; until then they exit 64 naming
+     `story verify` and `story report --rollback`, as built.
   4. Person-only verbs accept only their canonical prefix form: a global flag or alias before
      `story frame`, `story approve` or `approval-key` exits 64, so a prefix deny always matches;
      every recipe denies the three prefixes (deny wins over ask and allow).
@@ -15777,6 +15821,10 @@ IDs from B-901.
 - **Tests to add:** `test/cli/story.test.js`, `test/story/parser-vectors.test.js`, the recipe
   cases; the seam's, the rows' and the flag files' cases; the hooks' and the trailer's cases
   (`test/cli/story-hooks.test.js`).
+- **Checked against OD-72:** E12-Q2 brings back two verbs, each added by its own item to this
+  item's verb table: `story audit` (B-954; ask, one POST) and `story rollback <id> --phase n`
+  (B-927; auto, no request, write class `none`). The v1 surface then has 14 entries plus
+  `scratch`; the person's three prefixes and their refusal in every recipe are unchanged.
 
 ### B-920 — `story stop` by anyone, without a request; the cancel from the process that holds the session; one pause path for every trigger; resume only by the person (STORY-STOP)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -16058,7 +16106,7 @@ IDs from B-901.
 - **Checked against OD-51…OD-60:** milestone 1.0, priority 2, +B-967; off the story path in v1: no plan scripts and no `raw` (OD-52 I4-Q6), an agent's script in a frame is a read under B-967, and `run --write` is refused in a frame (B-948); it guards plan scripts when B-936 returns (OD-52 (I4-Q5, I4-Q6), OD-53 (I4-U20)).
 
 ### B-926 — The predicted cascade, computed on the instance in the preview POST (CASCADE)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-911, B-912, B-904, B-132, B-628 · **Effort:** M · **Review:** security ·
   **Stability:** stable ·
   **Needs owner / live instance:** no (`verified: false` until the read-only fact P16 is in the register, OD-50)
@@ -16094,9 +16142,11 @@ IDs from B-901.
      knowledge".
 - **Tests to add:** fake-runtime cascade cases, the golden, the no-write check, the appendix
   cases.
+- **Checked against OD-72:** milestone story-v1 (E12-Q1), where B-911 and B-912 are. B-628 (item
+  4's appendix) stays in 0.9-preview, a later milestone; OD-72 moves neither.
 
 ### B-927 — `story rollback <id> --phase n` prints the LIFO plan with links; it never runs it (STORY-ROLLBACK)
-- **Wave:** W9 · **Lane:** STORY · **Milestone:** 0.9-internal · **Priority:** 1 ·
+- **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-907, B-916 · **Effort:** S · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** story epic; OD-42 (D10: never automatic; the platform's rollback is the person's
@@ -16119,6 +16169,16 @@ IDs from B-901.
   before phase 2's, with links on the profile's host; a record a later phase changed carries the
   warning; zero requests.
 - **Tests to add:** plan fixtures; a CLI case.
+- **Checked against OD-72:** live again (E12-Q2): the work unit is separated back out of B-955,
+  whose fifth section OD-52's Affects had made it, and `story rollback <id> --phase n` is a verb
+  again, owned here: tier auto, no request, write class `none`, its row in B-919's verb table,
+  and `rollback` leaves B-919's list of removed verbs when this item lands. This item builds the
+  LIFO plan in `src/story/rollback.ts`, with the content B-955's section 5 lists (the horizon
+  `open` or `expired`, "changed later: not restored", the person's `rolled-back` decisions);
+  B-955's section 5 and `story report --rollback` render it. Step 2's `--done` stays out: the
+  person records a rollback with `story approve <id> --decide <step> --as rolled-back --reason
+  "…"` (OD-52 I4-Q7), which marks the tables `stale=written` for B-320, so no person-only verb
+  leaves the three prefixes.
 
 ### B-928 — The agent surface for stories: `guide story` for offline planning, the router lines and rule 7, ahead of B-410 and B-123 (GUIDE-STORY)
 - **Wave:** W9 · **Lane:** AGENT · **Milestone:** story-v1 · **Priority:** 1 ·

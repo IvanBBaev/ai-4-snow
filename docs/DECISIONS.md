@@ -35,7 +35,8 @@ wins.
     `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), `E6-Q1`…`E6-Q13` those of decision
     epoch E6 (OD-66), `E7-Q1` that of decision epoch E7 (OD-67), `E8-Q1`…`E8-Q8` those of
     decision epoch E8 (OD-68), `E9-Q1` that of decision epoch E9 (OD-69), `E10-Q1`…`E10-Q4`
-    those of decision epoch E10 (OD-70), and `E11-Q1` that of decision epoch E11 (OD-71).
+    those of decision epoch E10 (OD-70), `E11-Q1` that of decision epoch E11 (OD-71), and
+    `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -4214,7 +4215,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
   binding, and the owner may overrule any line; amended by OD-61 (E1-SF-1: an absent horizon
   property takes the family's recorded default; an unreadable one, or no recorded default, makes
-  `story frame open` refuse)
+  `story frame open` refuse); amended by OD-72 (E12-Q2: B-331 and B-954 are separated back out of
+  B-918 and B-927 out of B-955; `story audit` and `story rollback` are verbs again)
 - **Decision:**
   - The limit of the cuts (I4-F2, fixed: direction D8 and its four rules). Every cut removes a
     mechanism, never a control. Never cut (12 of 12): the person's signature on the frame and on
@@ -4279,21 +4281,21 @@ or an earlier entry disagrees, the entry here wins.
   - The command surface (I4-Q7): the person's actions sit under three prefixes that no agent
     verb shares: `story frame` (`open`, `resume`, `close`; widening is a new signed revision),
     `story approve` (prints the stored card, then signs) and `approval-key` (`init`, `show`). No
-    verb is named `audit`. `story status` only reads and says what needs repair. `story report`
-    is built from the journal, and `--out` writes only into `.ai4snow/`. Reconciliation (C): one
-    online `story verify` with one CHECK POST: the read-back, capture, execution history and the
-    evidence per criterion; `story status` stays offline; the CLI enforces "verify before the
-    next preview". `history resolve` stays a separate verb for an unknown outcome. The reverse
-    plan comes from `story report --rollback`. The person's decision after an unknown or
-    unverified outcome is signed:
+    verb is named `audit`. [amended by OD-72 (E12-Q2)] `story status` only reads and says what
+    needs repair. `story report` is built from the journal, and `--out` writes only into
+    `.ai4snow/`. Reconciliation (C): one online `story verify` with one CHECK POST: the read-back,
+    capture, execution history and the evidence per criterion; `story status` stays offline; the
+    CLI enforces "verify before the next preview". `history resolve` stays a separate verb for an
+    unknown outcome. The reverse plan comes from `story report --rollback`. [amended by OD-72
+    (E12-Q2)] The person's decision after an unknown or unverified outcome is signed:
     `story approve <id> --decide <step> --as applied|failed|accepted|rolled-back --reason "…"`,
     and `rolled-back` marks the tables `stale=written` (KNW). The v1 surface has 12 entries plus
     `scratch` (OD-55): the person's `approval-key init|show`, `story frame open|resume|close`
     and `story approve`, refused in every recipe; the auto-approved `story new`, `scratch`,
     `story status`, `story report` and `check` (in `.ai4snow/`); `story preview`, `story apply`
     and `story verify`, one POST each, which ask; `story stop`, by anyone, auto-approved, with
-    no request; `history resolve`, which asks. A step's loop is preview → the person's signature
-    → apply → verify, 3 script POSTs a step.
+    no request; `history resolve`, which asks. [amended by OD-72 (E12-Q2)] A step's loop is
+    preview → the person's signature → apply → verify, 3 script POSTs a step.
   - Capture (I4-Q8, option C): capture is part of the verify read (CHECK), apart from APPLY.
     CHECK sweeps the in-progress sets by `sys_updated_on` and `sys_updated_by`. The outcomes are
     four buckets, `captured`, `elsewhere`, `missing` and `unexpected`, plus the label
@@ -4382,12 +4384,13 @@ or an earlier entry disagrees, the entry here wins.
   the path, to S2), B-910 (FOOTPRINT, off the story path), B-335 and B-320 (re-steered by
   OD-56); parked: B-943 and B-936 (after S1), B-926 (after P16), B-939 and the class variants of
   B-940 (Gate B); B-923 (a constant cadence), B-913 (no `rotate`; `init|show`); B-954 merges
-  into B-918, and B-927 becomes a section of B-955; B-915 (no `extend`; `widen` as a flag of a
-  new revision; no `narrow` or `show`), B-919, and the recipes refuse the three prefixes; B-331
-  merges into B-918, and its open point (T0 − 5 s) is closed; the name map and the companion
-  records (OD-54), which FAKE-D8 (B-904, B-905) writes; B-908 (8 h, the horizon, reserved
-  nullable fields for an extension), B-920, and ENG's invariant joins STORY-STATE (B-906); B-909
-  (no `ensure`) and B-911; FAKE-D8 models a record placed on a planned id. Not filed on `main`
+  into B-918, and B-927 becomes a section of B-955 [amended by OD-72 (E12-Q2)]; B-915 (no
+  `extend`; `widen` as a flag of a new revision; no `narrow` or `show`), B-919, and the recipes
+  refuse the three prefixes; B-331 merges into B-918, and its open point (T0 − 5 s) is closed
+  [amended by OD-72 (E12-Q2)]; the name map and the companion records (OD-54), which FAKE-D8
+  (B-904, B-905) writes; B-908 (8 h, the horizon, reserved nullable fields for an extension),
+  B-920, and ENG's invariant joins STORY-STATE (B-906); B-909 (no `ensure`) and B-911; FAKE-D8
+  models a record placed on a planned id. Not filed on `main`
   yet; the plan train lands their status files (OD-57): B-331, B-335, B-343, B-526, B-904,
   B-905, B-906, B-908, B-909, B-910, B-911, B-913, B-915, B-918, B-919, B-920, B-923, B-926,
   B-927, B-930, B-936, B-939, B-940, B-943, B-954 and B-955. Not filed (the planning session
@@ -6229,7 +6232,9 @@ or an earlier entry disagrees, the entry here wins.
 - **Source:** the owner's answers in the chat of 2026-12-14 (E9-Q1).
 
 ### OD-70 — Decision epoch E10: the six parked items of 0.9-internal return to todo
-- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry; amended by OD-72
+  (E12-Q1, E12-Q2: E10-Q2 and E10-Q3 answered; the five items move to story-v1, and the OD-52
+  merges into B-918 and B-955 are undone)
 - **Decision:**
   - The unpark (E10-Q1): the six parked items of milestone 0.9-internal return to `todo`:
     B-142 (GUARD-SHIM, parked by OD-63 E3-Q1), B-344 (LEDGER-OVERLAY, closed by OD-56), B-331
@@ -6237,11 +6242,12 @@ or an earlier entry disagrees, the entry here wins.
     (CASCADE, after P16 by OD-52). For B-142 this entry is the written authorisation and the
     epoch its parking asked for.
   - Only the status changes. Lane, milestone, priority, dependencies and specs stay as they are.
-    B-142 is claimable now (B-017 is done); the other five still wait for their dependencies,
-    most of them in story-v1.
+    [amended by OD-72 (E12-Q1, E12-Q2)] B-142 is claimable now (B-017 is done); the other five
+    still wait for their dependencies, most of them in story-v1.
   - Open until the owner answers them: the milestone of the five items that wait for story-v1
     work (E10-Q2), whether the OD-52 merges into B-918 and B-955 are undone (E10-Q3), and
     whether OD-52, OD-56 and OD-63 are amended for these items beyond their status (E10-Q4).
+    [amended by OD-72 (E12-Q1, E12-Q2)]
 - **Reason:** the owner's instruction in the chat of 2026-12-14, after asking why the parked
   items did not count towards 0.9-internal: "return them".
 - **Affects:** the status files of the six items, the ROADMAP's work-item table and
@@ -6278,6 +6284,57 @@ or an earlier entry disagrees, the entry here wins.
   `scripts/ci-tier.mjs`, `test/ci-tier.test.js`, CONTRIBUTING (CI). B-513's CI line is
   unchanged.
 - **Source:** the owner's answer of 2026-12-14 (E11-Q1).
+
+### OD-72 — Decision epoch E12: the five unparked items move to story-v1; the OD-52 merges into B-918 and B-955 are undone
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Amends:** OD-52 (I4-Q7, I4-Q8, I4-Q9: the merges of B-954 and B-331 into B-918 and of B-927
+  into B-955 are undone; `story audit` and `story rollback` are verbs again) and OD-70 (E10-Q2,
+  E10-Q3: answered).
+- **Decision:**
+  - The milestones (E12-Q1, E10-Q2's option (a)): B-344, B-331, B-954, B-927 and B-926 move from
+    milestone 0.9-internal to story-v1, where their dependencies are (B-907, B-916, B-917, B-320,
+    B-911 and B-912 among them). B-142 stays in 0.9-internal. Lane, priority and status stay.
+  - The merges (E12-Q2, E10-Q3's option (a)): B-331 (CAPTURE-RECON) and B-954 (`story audit`) are
+    separated back out of B-918 (`story verify`), and B-927 (`story rollback`) back out of B-955
+    (`story report`). The three are work units again, and their specs are live, with a note on
+    what OD-52 still binds. B-918 and B-955 drop the merged parts and depend on them:
+    - B-918 depends on B-331 and B-954 as well. B-331 builds the capture read, its windows and
+      buckets (`src/captured.ts`); B-954 builds the execution-history read and its reconciliation
+      (`src/story/audit.ts`); B-918 builds the CHECK that carries both, the read-back, the
+      criteria and the findings' routing. `src/captured.ts` leaves B-918's files.
+    - B-955 depends on B-927 as well. B-927 builds the LIFO plan (`src/story/rollback.ts`), and
+      B-955's fifth section and `story report --rollback` render it. `src/story/backout.ts` and
+      its test leave B-955's files.
+    - B-284 depends on B-331 instead of B-918: its run capture needs B-331's read, not
+      `story verify`. B-957 depends on B-331 as well and keeps B-918, whose CHECK reads the
+      captured update in a story.
+    - No cycle: B-331, B-954 and B-927 depend on neither B-918 nor B-955.
+  - OD-52's design stays: one CHECK POST per `story verify` carries the capture read and the
+    execution-history read (I4-Q7, I4-Q8), CHECK runs at the end of every phase and at the close
+    (I4-Q9), a step takes 3 script POSTs, and the four buckets, the two windows and the closed
+    T0 − 5 s point hold for B-331.
+  - The verb surface (E12-Q2): `story audit` (B-954; it asks, one POST) and
+    `story rollback <id> --phase n` (B-927; auto-approved, no request, it prints the LIFO plan and
+    never runs it) are verbs again. Each leaves B-919's list of removed verbs, which exit 64
+    naming the replacement, when its item lands; until then the built CLI keeps them there. The
+    v1 surface then has 14 entries plus `scratch`. `story verify` stays. The person's three
+    prefixes are unchanged, so B-927's `--done` stays out: the person records a rollback with
+    `story approve <id> --decide <step> --as rolled-back --reason "…"`.
+  - Still open: E10-Q4 for OD-56 (B-344) and OD-63 (B-142); this entry answers it for OD-52.
+    Raised by this entry and open (E12-Q3): row C-24f of `docs/claims.md` (OD-60 I4-U14, built by
+    B-512) retires the phrase `story audit` in `--help`, the SKILL, the recipes and the schemas,
+    so B-954's verb does not land under that name until the owner rules on the row or the name.
+- **Reason:** the owner's instruction in the chat of 2026-12-14, answering E10-Q2 and E10-Q3 with
+  option (a) each: "move the five to story-v1, separate the merged ones back out". In 0.9-internal
+  the five would wait on story-v1 items, a dependency on a later milestone (OD-68, B-991).
+- **Affects:** the status files of B-344, B-331, B-954, B-927 and B-926 (milestone), B-918 and
+  B-955 (`depends`, `touches`), B-284 and B-957 (`depends`) and B-919 (its decisions), with their
+  spec headers and an OD-72 note in BACKLOG.md; B-919's list of removed verbs; the merge's
+  mentions in B-020, B-028, B-140, B-297, B-332 and B-335; the ROADMAP's work-item table (the
+  release-progress block follows its own script). Not edited: `docs/claims.md` (E12-Q3) and the
+  code, as B-919's built table of removed verbs changes when B-954 and B-927 land.
+- **Source:** the owner's answers in the chat of 2026-12-14 (E10-Q2 and E10-Q3, recorded as
+  E12-Q1 and E12-Q2).
 
 ---
 

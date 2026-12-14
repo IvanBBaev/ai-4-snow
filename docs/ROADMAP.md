@@ -743,7 +743,7 @@ How the table works:
 | FIX-094 | "The mutation tool's `alias-receiver` keeps a parenthesized receiver whole, so `(0, gr).update();` stays a script that parses" | FIX | ANALYZER | 0.9-preview | 3 | B-037 | todo | [spec](BACKLOG.md#fix-094--the-mutation-tools-alias-receiver-keeps-a-parenthesized-receiver-whole-so-0-grupdate-stays-a-script-that-parses) |
 | CHORE-001 | "eslint 10; Dependabot skips the majors of `@types/node` and `typescript`" | CHORE | INFRA | 0.9-internal | 1 | — | done 0e79ebc | [spec](BACKLOG.md#chore-001--eslint-10-dependabot-skips-the-majors-of-typesnode-and-typescript) |
 | CHORE-002 | "CI refuses a new commit whose message carries a `Co-authored-by:` line" | CHORE | INFRA | 0.9-internal | 1 | — | done 27bf8c80 | [spec](BACKLOG.md#chore-002--ci-refuses-a-new-commit-whose-message-carries-a-co-authored-by-line) |
-| CHORE-003 | "macOS leaves the branch gates until the 0.9-internal cut (OD-71)" | CHORE | INFRA | 0.9-internal | 1 | OD-71 | todo | [spec](BACKLOG.md#chore-003--macos-leaves-the-branch-gates-until-the-09-internal-cut-od-71) |
+| CHORE-003 | "macOS leaves the branch gates until the 0.9-internal cut (OD-71)" | CHORE | INFRA | 0.9-internal | 1 | OD-71 | done 9e3764f1 | [spec](BACKLOG.md#chore-003--macos-leaves-the-branch-gates-until-the-09-internal-cut-od-71) |
 <!-- backlog:table:end -->
 
 ---

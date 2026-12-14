@@ -1,7 +1,7 @@
 ---
 id: CHORE-003
 title: "macOS leaves the branch gates until the 0.9-internal cut (OD-71)"
-status: todo
+status: done 9e3764f1
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal

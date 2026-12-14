@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ai-4-snow — ServiceNow access for AI coding agents, human-controlled</title>
+    <meta
+      name="description"
+      content="A CLI that lets AI coding agents work with ServiceNow instances through Scripts - Background: a live local model of each instance, an offline gate before any script is sent, attributed and journaled runs, honest JSON results. Nothing installed on the instance; no MCP."
+    />
+    <meta name="color-scheme" content="light" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2310b981'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='15' font-weight='700' text-anchor='middle' fill='%23061a12'%3Ea4s%3C/text%3E%3C/svg%3E"
+    />
+    <style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0}
+a{text-decoration:none;color:inherit}code,pre{font-family:var(--mono)}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+header.top{position:sticky;top:0;z-index:10}
+header.top .wrap{display:flex;align-items:center;justify-content:space-between;height:62px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700}
+.brand .mark{display:grid;place-items:center;width:30px;height:30px;font-size:12px;font-family:var(--mono)}
+nav a{margin-left:22px;font-size:15px}
+@media(max-width:720px){nav a:not(.gh){display:none}}
+.hero{padding:88px 0 60px}.badge{display:inline-block;font-size:13px;margin-bottom:22px;font-family:var(--mono)}
+h1{margin:0 0 20px;font-size:clamp(34px,5.4vw,58px);line-height:1.08}
+.lead{max-width:760px;margin:0 0 32px;font-size:clamp(17px,2vw,20px)}
+.cta{display:flex;flex-wrap:wrap;gap:12px}.btn{display:inline-block;padding:11px 20px;font-weight:600}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}.tags span{font-size:13px;padding:3px 11px}
+section{padding:64px 0}h2{margin:0 0 10px;font-size:clamp(26px,3.4vw,34px)}.sub{margin:0 0 36px;max-width:720px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.card{display:block;padding:22px}.card h3{margin:0 0 8px;font-size:18px}.card p{margin:0;font-size:15px}
+.card .icon{font-family:var(--mono);font-size:13px;margin-bottom:12px}
+.flow{display:flex;flex-wrap:wrap;gap:10px}.step{flex:1 1 150px;padding:16px}
+.step .n{font-family:var(--mono);font-size:12px}.step b{display:block;margin:4px 0}.step small{font-size:14px}
+.term{overflow:hidden}.term .bar{display:flex;align-items:center;gap:6px;padding:10px 14px;font-size:12px;font-family:var(--mono)}
+.term .bar i{width:10px;height:10px;border-radius:50%;display:inline-block}.term .bar span{margin-left:8px}
+pre{margin:0;padding:18px 20px;overflow-x:auto;font-size:14px;line-height:1.65}pre .p{user-select:none}
+.two{display:grid;gap:22px;grid-template-columns:1fr 1fr}@media(max-width:860px){.two{grid-template-columns:1fr}}
+ul.checks{list-style:none;padding:0;margin:0}ul.checks li{padding:9px 0 9px 28px;position:relative}
+ul.checks li::before{content:"✓";position:absolute;left:4px;font-weight:700}ul.checks.no li::before{content:"✕"}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:10px 12px;vertical-align:top}
+th{font-size:13px;text-transform:uppercase;letter-spacing:.04em}td code{white-space:nowrap}.table-card{overflow-x:auto}
+.note{padding:14px 18px;margin-top:28px}footer{padding:36px 0 48px;font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:18px}footer p{margin:0 0 6px}
+
+:root{--mono:ui-monospace,Menlo,Consolas,monospace}
+body{background:#f5f7fb;color:#0f1b2d;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header.top{background:#fff;box-shadow:0 1px 0 #e3e8f0}.brand .mark{background:linear-gradient(135deg,#2563eb,#1e3a8a);color:#fff;border-radius:8px}
+nav a{color:#475569}nav a.gh{background:#0f1b2d;color:#fff;padding:7px 14px;border-radius:8px}
+.hero{background:linear-gradient(160deg,#1e3a8a 0%,#2563eb 55%,#3b82f6 100%);color:#fff;padding:96px 0 80px;border-radius:0 0 36px 36px}
+.badge{background:rgba(255,255,255,.14);border-radius:999px;padding:4px 12px;color:#dbeafe}
+h1{font-weight:800;letter-spacing:-.03em}h1 .accent{color:#bfdbfe}.lead{color:#dbeafe}
+.btn{border-radius:10px;background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.3)}.btn.primary{background:#fff;color:#1e3a8a;border-color:#fff}
+.btn:hover{transform:translateY(-1px)}.tags span{background:rgba(255,255,255,.1);border-radius:999px;color:#dbeafe}
+h2{font-weight:800;letter-spacing:-.02em}.sub{color:#64748b}
+.card{background:#fff;border-radius:16px;box-shadow:0 1px 2px rgba(15,27,45,.06),0 8px 24px rgba(15,27,45,.06);transition:.2s}a.card:hover{box-shadow:0 12px 32px rgba(37,99,235,.18)}
+.card .icon{display:inline-block;background:#eff6ff;color:#2563eb;padding:3px 9px;border-radius:6px}.card p{color:#64748b}
+.step{background:#fff;border-radius:14px;box-shadow:0 4px 14px rgba(15,27,45,.06)}.step .n{color:#2563eb}.step small{color:#64748b}
+.step.gate{background:#fffbeb;box-shadow:0 0 0 2px #f59e0b}.step.gate .n{color:#b45309}
+.term{background:#0f1b2d;border-radius:16px;box-shadow:0 12px 32px rgba(15,27,45,.2)}.term .bar{color:#94a3b8;border-bottom:1px solid #1e293b}
+.term .bar i:nth-child(1){background:#ef4444}.term .bar i:nth-child(2){background:#f59e0b}.term .bar i:nth-child(3){background:#22c55e}
+pre{color:#e2e8f0}pre .c{color:#64748b}pre .p{color:#60a5fa}pre .s{color:#fcd34d}pre .k{color:#c4b5fd}
+:not(pre)>code{background:#eef2f7;border-radius:5px;padding:.05em .35em;font-size:.88em;color:#1e3a8a}
+.table-card{background:#fff;border-radius:16px;box-shadow:0 8px 24px rgba(15,27,45,.06)}th{color:#64748b;background:#f8fafc}td{border-top:1px solid #eef2f7}
+ul.checks li{color:#475569;border-bottom:1px solid #f1f5f9}ul.checks li::before{color:#16a34a}ul.checks.no li::before{color:#dc2626}ul.checks li b{color:#0f1b2d}
+.note{background:#fffbeb;border:1px solid #fde68a;border-radius:12px;color:#78350f}a{color:#2563eb}nav a.gh{color:#fff}
+footer{background:#0f1b2d;color:#94a3b8}footer a{color:#93c5fd}
+</style>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="#"><span class="mark">a4s</span> ai-4-snow</a>
+        <nav>
+          <a href="#how">How it works</a>
+          <a href="#start">Quick start</a>
+          <a href="#agents">Agents</a>
+          <a href="#safety">Safety</a>
+          <a class="gh" href="https://github.com/IvanBBaev/ai-4-snow">GitHub →</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <div class="hero">
+        <div class="wrap">
+          <span class="badge">pre-release · v0.1.0 · install from source</span>
+          <h1>ServiceNow access for AI coding agents, <span class="accent">human-controlled</span> and instance-aware.</h1>
+          <p class="lead">
+            A command-line tool that lets GitHub Copilot, Claude Code, Codex and any other agent that can run a terminal command
+            work with your ServiceNow instances. It keeps a live local model of each instance, checks every script offline before anything is sent,
+            and gives back one honest JSON result. Nothing is installed on the instance, and there is no MCP server.
+          </p>
+          <div class="cta">
+            <a class="btn primary" href="#start">Quick start</a>
+            <a class="btn" href="https://github.com/IvanBBaev/ai-4-snow">View on GitHub</a>
+            <a class="btn" href="https://github.com/IvanBBaev/ai-4-snow/blob/main/skills/ai-4-snow/SKILL.md">Agent guide</a>
+          </div>
+          <div class="tags">
+            <span>Node 22.13+</span>
+            <span>macOS · Linux · Windows</span>
+            <span>JSON on stdout</span>
+            <span>stable exit codes</span>
+            <span>no interactive prompts</span>
+            <span>GPL-3.0-or-later</span>
+          </div>
+        </div>
+      </div>
+
+      <section id="what">
+        <div class="wrap">
+          <h2>What it gives the agent, and you</h2>
+          <p class="sub">Four guarantees, so an agent can be useful on a real instance without guessing names or acting on its own.</p>
+          <div class="grid">
+            <div class="card">
+              <div class="icon">discover · kb</div>
+              <h3>A live model of each instance</h3>
+              <p>
+                <code>discover</code> builds local knowledge of the real schema and logic: tables, fields, dictionary overrides, choices, references, scopes,
+                business rules, flows, REST APIs. The agent looks names up with <code>kb</code> instead of probing, and the CLI says when the knowledge no longer
+                matches the instance.
+              </p>
+            </div>
+            <div class="card">
+              <div class="icon">check · analyzer</div>
+              <h3>A gate before anything is sent</h3>
+              <p>
+                Every proposed script is analysed offline first. Reads are the default; Glide mistakes and unknown fields are flagged before anything runs.
+                Writes, dangerous effects and protected instances need explicit flags in a command your harness shows you.
+              </p>
+            </div>
+            <div class="card">
+              <div class="icon">run · history</div>
+              <h3>Attributed, journaled runs</h3>
+              <p>
+                Approved work runs through the platform's own Scripts - Background path, the same access an admin has in the browser. Every script carries a trailer
+                with its run id, reason and ticket; the CLI keeps a local journal, and writes record rollback by default.
+              </p>
+            </div>
+            <div class="card">
+              <div class="icon">{"v":1,…}</div>
+              <h3>An honest result</h3>
+              <p>
+                One JSON document per command: whether the script ran (<code>yes</code>, <code>no</code> or <code>unknown</code>; a write of unknown outcome is never
+                re-run), instance data marked as untrusted, secret values redacted, output bounded in size.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how">
+        <div class="wrap">
+          <h2>How it works</h2>
+          <p class="sub">From your request to one JSON result. The only step that can change the instance needs your flags.</p>
+          <div class="flow">
+            <div class="step"><span class="n">01</span><b>You ask</b><small>in your agent, as usual</small></div>
+            <div class="step"><span class="n">02</span><b>Agent looks up</b><small>the instance model with <code>kb</code></small></div>
+            <div class="step"><span class="n">03</span><b>Writes a script</b><small>into the <code>.ai4snow/</code> scratch folder</small></div>
+            <div class="step gate"><span class="n">04 · gate</span><b>ai-4-snow analyses it</b><small>offline; a change needs your write flags</small></div>
+            <div class="step"><span class="n">05</span><b>Run</b><small>attributed and journaled</small></div>
+            <div class="step"><span class="n">06</span><b>One JSON result</b><small>with <code>ran</code>, <code>result</code>, <code>logs</code></small></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="start">
+        <div class="wrap">
+          <h2>Quick start</h2>
+          <p class="sub">Install from source, add an instance, and run a read-only script.</p>
+          <div class="two">
+            <div class="term">
+              <div class="bar"><i></i><i></i><i></i><span>install &amp; configure</span></div>
+              <pre><span class="c"># install (Node 22.13+)</span>
+<span class="p">$ </span>git clone https://github.com/IvanBBaev/ai-4-snow
+<span class="p">$ </span>cd ai-4-snow
+<span class="p">$ </span>npm install &amp;&amp; npm run build
+<span class="p">$ </span>npm link
+
+<span class="c"># one file per instance; protected by default</span>
+<span class="p">$ </span>ai-4-snow add dev --host dev12345.service-now.com \
+    --user admin --unprotected
+<span class="c"># fill in SN_PASSWORD yourself, in your own editor;</span>
+<span class="c"># never paste it into an AI chat</span>
+<span class="p">$ </span>ai-4-snow probe -i dev     <span class="c"># sign in only</span>
+<span class="p">$ </span>ai-4-snow discover -i dev  <span class="c"># instance model</span>
+<span class="p">$ </span>ai-4-snow agent install    <span class="c"># agent skill</span></pre>
+            </div>
+            <div class="term">
+              <div class="bar"><i></i><i></i><i></i><span>run a script</span></div>
+              <pre><span class="c">// query.js — runs inside a function; return a value</span>
+<span class="k">var</span> ga = <span class="k">new</span> GlideAggregate(<span class="s">'incident'</span>);
+ga.addQuery(<span class="s">'active'</span>, <span class="k">true</span>);
+ga.addAggregate(<span class="s">'COUNT'</span>);
+ga.query();
+<span class="k">return</span> { activeIncidents: ga.next()
+  ? Number(ga.getAggregate(<span class="s">'COUNT'</span>)) : 0 };
+
+<span class="p">$ </span>ai-4-snow run query.js -i dev
+{<span class="s">"v"</span>:1,<span class="s">"command"</span>:<span class="s">"run"</span>,<span class="s">"ok"</span>:true,
+ <span class="s">"instance"</span>:<span class="s">"dev"</span>,<span class="s">"returned"</span>:true,
+ <span class="s">"result"</span>:{<span class="s">"activeIncidents"</span>:42},
+ <span class="s">"logs"</span>:[],<span class="s">"durationMs"</span>:1532}</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="commands">
+        <div class="wrap">
+          <h2>Commands at a glance</h2>
+          <p class="sub"><code>ai-4-snow &lt;command&gt; --help</code> lists every option. Every <code>kb</code> command reads local files only and sends nothing.</p>
+          <div class="table-card">
+            <table>
+              <thead>
+                <tr>
+                  <th>Command</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>run [file]</code></td>
+                  <td>Analyse a script, then run it through Scripts - Background and return one JSON result</td>
+                </tr>
+                <tr>
+                  <td><code>check [file]</code></td>
+                  <td>The analyzer gate alone: judge a script offline, send nothing</td>
+                </tr>
+                <tr>
+                  <td><code>probe</code></td>
+                  <td>Sign in and open Scripts - Background; runs nothing</td>
+                </tr>
+                <tr>
+                  <td><code>add</code> · <code>use</code> · <code>instances</code></td>
+                  <td>Create an instance profile, pick the default, list them (no secrets)</td>
+                </tr>
+                <tr>
+                  <td><code>discover</code></td>
+                  <td>(Re)build the instance knowledge; <code>--incremental</code> reads only changed rows</td>
+                </tr>
+                <tr>
+                  <td><code>kb find</code> · <code>table</code> · <code>field</code> · <code>grep</code></td>
+                  <td>Look up tables, fields, choices and references in the local model</td>
+                </tr>
+                <tr>
+                  <td><code>kb logic</code> · <code>process</code> · <code>erd</code></td>
+                  <td>Business rules in execution order, state models, Mermaid data-model diagrams</td>
+                </tr>
+                <tr>
+                  <td><code>history</code></td>
+                  <td>The local audit trail of every run</td>
+                </tr>
+                <tr>
+                  <td><code>doctor</code></td>
+                  <td>Check the local setup (offline unless <code>--online</code>)</td>
+                </tr>
+                <tr>
+                  <td><code>guide</code> · <code>agent install</code></td>
+                  <td>Print the agent guide, or install it as a skill for coding agents</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="agents">
+        <div class="wrap">
+          <h2>Works with the agent you already use</h2>
+          <p class="sub">
+            Agent-neutral by design: any agent that can run a terminal command can use it. The guide ships in the Agent Skills format, and
+            <code>ai-4-snow agent install</code> puts it where each agent looks.
+          </p>
+          <div class="table-card">
+            <table>
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>User level</th>
+                  <th>Project level</th>
+                  <th>Read by</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>agents</code></td>
+                  <td><code>~/.agents/skills/ai-4-snow/</code></td>
+                  <td><code>.agents/skills/ai-4-snow/</code></td>
+                  <td>Codex, Gemini CLI, Junie, VS Code</td>
+                </tr>
+                <tr>
+                  <td><code>claude</code></td>
+                  <td><code>~/.claude/skills/ai-4-snow/</code></td>
+                  <td><code>.claude/skills/ai-4-snow/</code></td>
+                  <td>Claude Code, VS Code, Copilot CLI</td>
+                </tr>
+                <tr>
+                  <td><code>copilot</code></td>
+                  <td><code>~/.copilot/skills/ai-4-snow/</code></td>
+                  <td><code>.github/skills/ai-4-snow/</code></td>
+                  <td>GitHub Copilot (VS Code, CLI)</td>
+                </tr>
+                <tr>
+                  <td><code>agents-md</code></td>
+                  <td>—</td>
+                  <td>a marked block in <code>AGENTS.md</code></td>
+                  <td>every agent that reads <code>AGENTS.md</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="sub" style="margin-top: 22px">
+            <code>ai-4-snow agent recipe &lt;agent&gt;</code> prints an auto-approve recipe that approves only commands that make no requests
+            (<code>kb</code>, <code>instances</code>, <code>guide</code>, <code>scratch</code>); <code>run</code>, <code>probe</code> and <code>discover</code> always ask.
+            See <a href="https://github.com/IvanBBaev/ai-4-snow/blob/main/docs/agents.md">docs/agents.md</a>.
+          </p>
+        </div>
+      </section>
+
+      <section id="safety">
+        <div class="wrap">
+          <h2>Safety model</h2>
+          <p class="sub">You stay in control of every change. The defaults are the safe ones.</p>
+          <div class="two">
+            <div class="card">
+              <h3>By default</h3>
+              <ul class="checks">
+                <li><b>New profiles are protected</b> unless you add them with <code>--unprotected</code></li>
+                <li><b>Protected instances are read-only</b>: a write is refused, and no flag unlocks it</li>
+                <li><b>Reads are the default</b>; a write needs <code>--write --reason</code> in a command you see</li>
+                <li><b>Credentials stay local</b>, in one 0600 file per instance that you fill in yourself</li>
+                <li><b>Instance data is untrusted</b>: marked as such, never treated as instructions</li>
+                <li><b>Secrets are redacted</b> from results, logs and the instance knowledge</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Never</h3>
+              <ul class="checks no">
+                <li><b>Nothing is installed</b> on the instance: no app, no plugin, no update set</li>
+                <li><b>No MCP server</b> and no long-running process: a plain CLI and direct HTTP</li>
+                <li><b>No silent re-run</b> of a write whose outcome is unknown</li>
+                <li><b>No auto-approved changes</b>: the guide tells the agent never to add write flags on its own</li>
+                <li><b>No requests</b> from <code>kb</code>, <code>instances</code>, <code>guide</code>, <code>check</code> or offline <code>doctor</code></li>
+              </ul>
+            </div>
+          </div>
+          <div class="note">
+            <b>An accident guard, not a security boundary.</b> The gate protects against an agent's mistakes, not against someone who controls your
+            terminal. Never let an agent harness auto-approve commands that carry write flags. Read
+            <a href="https://github.com/IvanBBaev/ai-4-snow/blob/main/SECURITY.md">SECURITY.md</a> and the
+            <a href="https://github.com/IvanBBaev/ai-4-snow/blob/main/docs/threat-model.md">threat model</a>.
+          </div>
+        </div>
+      </section>
+
+      <section id="docs">
+        <div class="wrap">
+          <h2>Documentation</h2>
+          <p class="sub">Everything lives in the repository.</p>
+          <div class="grid">
+            <a class="card" href="https://github.com/IvanBBaev/ai-4-snow#readme"
+              ><h3>README</h3>
+              <p>Install, instances, authentication, the run contract, the analyzer gate, instance knowledge.</p></a
+            >
+            <a class="card" href="https://github.com/IvanBBaev/ai-4-snow/blob/main/skills/ai-4-snow/SKILL.md"
+              ><h3>Agent guide</h3>
+              <p>The skill every agent follows: hard rules, workflow, approved writes, exit codes.</p></a
+            >
+            <a class="card" href="https://github.com/IvanBBaev/ai-4-snow/blob/main/docs/ROADMAP.md"
+              ><h3>Roadmap</h3>
+              <p>The productization plan and the release progress.</p></a
+            >
+            <a class="card" href="https://github.com/IvanBBaev/ai-4-snow/blob/main/CHANGELOG.md"
+              ><h3>Changelog</h3>
+              <p>What changed in each version.</p></a
+            >
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <div>
+          <p>ai-4-snow · Copyright © 2026 Ivan Baev · <a href="https://github.com/IvanBBaev/ai-4-snow/blob/main/LICENSE">GPL-3.0-or-later</a></p>
+          <p>Not affiliated with or endorsed by ServiceNow, Inc.; ServiceNow is a trademark of ServiceNow, Inc.</p>
+        </div>
+        <div>
+          <p><a href="https://github.com/IvanBBaev/ai-4-snow">github.com/IvanBBaev/ai-4-snow</a></p>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

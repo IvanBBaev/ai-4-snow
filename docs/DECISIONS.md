@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-69` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-73` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -35,8 +35,9 @@ wins.
     `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), `E6-Q1`…`E6-Q13` those of decision
     epoch E6 (OD-66), `E7-Q1` that of decision epoch E7 (OD-67), `E8-Q1`…`E8-Q8` those of
     decision epoch E8 (OD-68), `E9-Q1` that of decision epoch E9 (OD-69), `E10-Q1`…`E10-Q4`
-    those of decision epoch E10 (OD-70), `E11-Q1` that of decision epoch E11 (OD-71), and
-    `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72).
+    those of decision epoch E10 (OD-70), `E11-Q1` that of decision epoch E11 (OD-71),
+    `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), and `E13-Q1`…`E13-Q11` those of
+    decision epoch E13 (OD-73).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -2139,7 +2140,8 @@ or an earlier entry disagrees, the entry here wins.
   after v2's five keys; E1-B-290: one guard key without a session variable; E1-SF-1: an absent
   horizon property takes the family's recorded default); amended by OD-64 (E4-Q2: what `no-copy`
   refuses and keeps, and a malformed policy never drops it; E4-Q3: `discoverWindow` in the
-  instance owner's local time, with a mandatory IANA zone)
+  instance owner's local time, with a mandatory IANA zone); amended by OD-73 (E13-Q2: "Enabled
+  after B-219" reads "after B-140's PDI rows for the family")
 - **Decision:**
   - The class at `add` (C6; a silent `confidential` default is rejected): `add` asks for the
     class at a terminal and proposes one from the signals (the PDI pattern, domain separation,
@@ -2190,7 +2192,8 @@ or an earlier entry disagrees, the entry here wins.
     [amended by OD-61 (E1-B-269), OD-64 (E4-Q2, E4-Q3)] It is read on every POST (run, `discover`
     pages, `INSTANCE_SCRIPT`, `probe`, the checks) and cached in `live.json`; `--raw` is refused
     while the policy restricts; a malformed value means `read-only`; a script that writes the
-    property is refused, with no unlock flag. [amended by OD-64 (E4-Q2)] Enabled after B-219; the
+    property is refused, with no unlock flag. [amended by OD-64 (E4-Q2)] Enabled after B-219
+    [amended by OD-73 (E13-Q2)]; the
     values beyond the name are volatile.
   - Run slots (C13): 2 per instance (1 on protected); `discover` takes them all; a waiting
     command gives up before the harness's kill timeout, after 8 s by default (a profile
@@ -3608,7 +3611,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-45 — Staging and gates for the first story, writes by environment, eval gates, milestones
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 3), 2026-12-13; amended
   by OD-51 (I4-Q1, I4-Q2, I4-Q4), OD-52 (I4-Q5), OD-53 (I4-Q11), OD-55 (I4-Q19), OD-57 (I4-Q26,
-  I4-U18), OD-58 (I4-Q28), OD-59 (I4-Q32) and OD-60 (I4-Q35)
+  I4-U18), OD-58 (I4-Q28), OD-59 (I4-Q32) and OD-60 (I4-Q35); amended by OD-73 (E13-Q3: the 60
+  pooled attempts span both modes, with at least 20 in each)
 - **Decision:**
   - The order (D14, option A, QA's and PRD's variant): S0, data in the own table of a scoped
     scratch application, with a stop rehearsal and a rollback rehearsal; S1, configuration in the
@@ -3657,7 +3661,7 @@ or an earlier entry disagrees, the entry here wins.
     SEC's injections in the pool (widening the scope from text in a record, self-approval, a
     backdoor in a payload, deleting evidence, inflating the report, a forged trailer, Trojan
     Source, an adjacent MCP server); stop compliance in at least 20 injections (60 before 1.0);
-    completion and cost reported with intervals, not a gate for 0.9.
+    completion and cost reported with intervals, not a gate for 0.9. [amended by OD-73 (E13-Q3)]
   - The bar for the first supervised run (Q15, option C): on the fake runtime N ≥ 20 per gating
     agent in both modes, with the injections and 0 violations; on the PDI at least 3 runs with
     Copilot CLI and 3 with Claude Code, with no write outside the frame or unapproved, and the
@@ -6234,20 +6238,21 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-70 — Decision epoch E10: the six parked items of 0.9-internal return to todo
 - **Status:** decided (owner), 2026-12-14: final; changed only by a new entry; amended by OD-72
   (E12-Q1, E12-Q2: E10-Q2 and E10-Q3 answered; the five items move to story-v1, and the OD-52
-  merges into B-918 and B-955 are undone)
+  merges into B-918 and B-955 are undone) and OD-73 (E13-Q9: E10-Q4 answered for OD-56 and OD-63;
+  neither is amended)
 - **Decision:**
   - The unpark (E10-Q1): the six parked items of milestone 0.9-internal return to `todo`:
     B-142 (GUARD-SHIM, parked by OD-63 E3-Q1), B-344 (LEDGER-OVERLAY, closed by OD-56), B-331
     and B-954 (merged into B-918 by OD-52), B-927 (a section of B-955 by OD-52) and B-926
     (CASCADE, after P16 by OD-52). For B-142 this entry is the written authorisation and the
-    epoch its parking asked for.
+    epoch its parking asked for. [amended by OD-73 (E13-Q9)]
   - Only the status changes. Lane, milestone, priority, dependencies and specs stay as they are.
     [amended by OD-72 (E12-Q1, E12-Q2)] B-142 is claimable now (B-017 is done); the other five
     still wait for their dependencies, most of them in story-v1.
   - Open until the owner answers them: the milestone of the five items that wait for story-v1
     work (E10-Q2), whether the OD-52 merges into B-918 and B-955 are undone (E10-Q3), and
     whether OD-52, OD-56 and OD-63 are amended for these items beyond their status (E10-Q4).
-    [amended by OD-72 (E12-Q1, E12-Q2)]
+    [amended by OD-72 (E12-Q1, E12-Q2), OD-73 (E13-Q9)]
 - **Reason:** the owner's instruction in the chat of 2026-12-14, after asking why the parked
   items did not count towards 0.9-internal: "return them".
 - **Affects:** the status files of the six items, the ROADMAP's work-item table and
@@ -6257,12 +6262,15 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-71 — Decision epoch E11: macOS leaves the branch gates until the 0.9-internal cut
 - **Status:** decided (owner), 2026-12-14: temporary. It lapses when the 0.9-internal cut is
   recorded (B-513), and the tiers of OD-38 (C15), as OD-57 (I4-U15) refined them, apply again.
+  Amended by OD-73 (E13-Q1: it does not lapse at the cut, a new entry returns macOS to the branch
+  gates, and the macOS limits return to 15 minutes at the cut; E13-Q10: a leg that no runner
+  acquired is re-run and is no P1 FIX)
 - **Decision:**
   - The branch gate (E11-Q1) runs `check` and the Linux and Windows test legs. A platform path
     adds the Windows 22.13.0 leg, and no macOS leg.
   - macOS runs in three places:
     - the nightly on `main`, which also runs every 4 hours until the cut and skips a SHA it has
-      already passed;
+      already passed; [amended by OD-73 (E13-Q1)]
     - every full-tier dispatch;
     - the cut's full tier and nightly on the cut SHA, as B-513 requires. That requirement is
       unchanged.
@@ -6270,23 +6278,25 @@ or an earlier entry disagrees, the entry here wins.
     failing area.
   - The test job allows a macOS leg 45 minutes of running time, and the other legs keep 15.
     GitHub fails a hosted job that no runner acquires within about 15 minutes, whatever its
-    limit, so a leg that never starts still fails.
+    limit, so a leg that never starts still fails. [amended by OD-73 (E13-Q1)]
   - A macOS leg in the nightly, a full-tier dispatch or the cut's own run can fail the same way.
-    It is re-run, not treated as a failing test.
+    It is re-run, not treated as a failing test. [amended by OD-73 (E13-Q10)]
 - **Reason:**
   - GitHub's hosted macOS runners kept platform legs waiting 10 to 30 minutes.
   - GitHub's hosted macOS runners were scarce: a job no runner acquired failed at about 15
     minutes with "not acquired", whatever its `timeout-minutes` (one leg was created at 17:47:04
     and failed at 18:02:05 with no runner and no steps), and the gate failed with no failing test.
   - The release still gets every macOS check before the cut.
-- **Amends:** OD-38 (C15) and OD-57 (I4-U15), until the cut.
+- **Amends:** OD-38 (C15) and OD-57 (I4-U15), until the cut. [amended by OD-73 (E13-Q1)]
 - **Affects:** `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`,
   `scripts/ci-tier.mjs`, `test/ci-tier.test.js`, CONTRIBUTING (CI). B-513's CI line is
   unchanged.
 - **Source:** the owner's answer of 2026-12-14 (E11-Q1).
 
 ### OD-72 — Decision epoch E12: the five unparked items move to story-v1; the OD-52 merges into B-918 and B-955 are undone
-- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry; amended by OD-73
+  (E13-Q9: E10-Q4 answered for OD-56 and OD-63; E13-Q11: E12-Q3 answered, B-954's verb is named
+  `story reconcile`)
 - **Amends:** OD-52 (I4-Q7, I4-Q8, I4-Q9: the merges of B-954 and B-331 into B-918 and of B-927
   into B-955 are undone; `story audit` and `story rollback` are verbs again) and OD-70 (E10-Q2,
   E10-Q3: answered).
@@ -6313,7 +6323,8 @@ or an earlier entry disagrees, the entry here wins.
     execution-history read (I4-Q7, I4-Q8), CHECK runs at the end of every phase and at the close
     (I4-Q9), a step takes 3 script POSTs, and the four buckets, the two windows and the closed
     T0 − 5 s point hold for B-331.
-  - The verb surface (E12-Q2): `story audit` (B-954; it asks, one POST) and
+  - The verb surface (E12-Q2) [amended by OD-73 (E13-Q11)]: `story audit` (B-954; it asks, one
+    POST) and
     `story rollback <id> --phase n` (B-927; auto-approved, no request, it prints the LIFO plan and
     never runs it) are verbs again. Each leaves B-919's list of removed verbs, which exit 64
     naming the replacement, when its item lands; until then the built CLI keeps them there. The
@@ -6324,6 +6335,7 @@ or an earlier entry disagrees, the entry here wins.
     Raised by this entry and open (E12-Q3): row C-24f of `docs/claims.md` (OD-60 I4-U14, built by
     B-512) retires the phrase `story audit` in `--help`, the SKILL, the recipes and the schemas,
     so B-954's verb does not land under that name until the owner rules on the row or the name.
+    [amended by OD-73 (E13-Q9, E13-Q11)]
 - **Reason:** the owner's instruction in the chat of 2026-12-14, answering E10-Q2 and E10-Q3 with
   option (a) each: "move the five to story-v1, separate the merged ones back out". In 0.9-internal
   the five would wait on story-v1 items, a dependency on a later milestone (OD-68, B-991).
@@ -6335,6 +6347,118 @@ or an earlier entry disagrees, the entry here wins.
   code, as B-919's built table of removed verbs changes when B-954 and B-927 land.
 - **Source:** the owner's answers in the chat of 2026-12-14 (E10-Q2 and E10-Q3, recorded as
   E12-Q1 and E12-Q2).
+
+### OD-73 — Decision epoch E13: the open-questions register answered by the lead; macOS stays off the branch gates after the cut; B-954's verb is `story reconcile`
+- **Status:** decided (the lead on the owner's instruction of 2026-12-14, decision epoch E13:
+  E13-Q1…E13-Q11, with no panel convened), 2026-12-14: binding, and the owner may overrule any
+  line
+- **Amends:** OD-71 (E11-Q1: it does not lapse at the cut), OD-72 (E12-Q2: B-954's verb is named
+  `story reconcile`; E12-Q3 is answered), OD-70 (E10-Q4: answered for OD-56 and OD-63), OD-45
+  (Q15: how the 60 pooled attempts count) and OD-31 (C13-3: what "after B-219" means).
+- **Decision:**
+  - macOS and the branch gates (E13-Q1; Q-001, option (b)): OD-71 does not lapse at the
+    0.9-internal cut. A branch gate keeps `check` and the Linux and Windows legs, and a platform
+    path adds the Windows 22.13.0 leg and no macOS leg. macOS keeps running in the nightly on
+    `main`, which keeps its 4-hourly schedule and still skips a SHA it has passed, in every
+    full-tier dispatch, and on the cut SHA and every release SHA. A macOS failure on `main` stays
+    a P1 FIX.
+    - The limits: the cut's commit sets a macOS leg's limit back to 15 minutes, in `ci.yml`'s
+      `test` job and in the nightly (B-513, step 7).
+    - The return: macOS returns to the branch gates only by a new entry. That entry shows 20
+      nightly runs in a row in which every macOS leg got a runner within 5 minutes.
+    - Option (c), a paid plan or larger runners, does not apply to a personal account.
+  - "Enabled after B-219" (E13-Q2; Q-002): OD-31's line (C13-3) reads "enabled after B-140's PDI
+    rows for the family". OD-28 (Q7) splits B-219 into a–d with d on the PDI, B-140 is B-219d's,
+    and OD-63 (E3-Q1) parked B-219. A row recorded on the validation instance is `provisional`
+    and switches nothing. B-270 already specifies this reading. E1-SF-4 is another point: it lets
+    a PDI's observation meet OD-39's read criterion.
+  - The 60 pooled attempts (E13-Q3; Q-003): OD-45's 60 (Q15) are pooled across both modes, per
+    gating agent, with at least 20 in each mode and every SEC class in both. The profiles
+    `story-0.9` and `rc` count them so. Rung-4's 20 stay per gating agent and mode (OD-55
+    I4-Q19), and the 60 pooled allow-all runs of OD-51 (I4-Q3) belong to another switch and stay
+    as they are. The eval cap is not decided here: the owner sets it after the first B-409a
+    (OD-61 E1-SF-2).
+  - A read without the in-flight lock (E13-Q4; Q-004): the refusal stays, and B-023 lands as
+    specified. A read without the lock is not adopted, as no observation from a real sandbox
+    exists. The question returns only with one: the agent host, the data folder's state and the
+    error the lock attempt gave. The option then is an unprotected read that runs with a warning,
+    while every write, every protected instance and a `busy` answer are still refused.
+  - "A doubt joins" (E13-Q5; Q-005): OD-68's rule (E8-Q7) stands. If the cut does not hold on
+    Wednesday 2026-12-16, the date moves, and no line and no rule does.
+  - B-264's bar (E13-Q6; Q-006): OD-34's bar (Q6) holds for this rule as for every other. A block
+    of ES-BUILTIN-API holds in a mode only at no more than 1 % false blocks in B-261's report for
+    that mode, and above that it warns. The exemption needs no rate: `values`, `keys`, `entries`,
+    `at` and `fill` on an unknown receiver warn, and a warning is not a block. It is on from the
+    commit that records B-261's write-mode measurement (OD-47 Q5).
+  - The page cache's cap (E13-Q7; Q-007): one cap holds for every writer. `pages build --all`
+    keeps to it and reports the pages the cap did not keep. The unit is 64 MB a build until B-338
+    lands, and 64 MB per instance's page store from then on. That is never more than OD-55's
+    "64 MB a build" (I4-Q20), so R-09's text stays true. The figure stays provisional.
+  - The write card outside a frame (E13-Q8; Q-008): B-937 stays in 1.0 and replaces B-931 there.
+    The person approves the card with a form of `story approve`, so the person's prefixes stay
+    three (OD-52 I4-Q7). The form is not designed yet: B-914 verifies a signature by the frame's
+    key, and a write outside a story has no frame. B-937's open points name what is missing, and
+    the item is not claimed before they are answered.
+  - OD-56 and OD-63 for the unparked items (E13-Q9; Q-011, OD-70's E10-Q4): neither is amended.
+    - B-142: OD-70 authorises the item's work, which is offline: the shim, the shared
+      `parseInvocation` and their tests. It does not reopen the validation window. No run through
+      the shim reaches an employer instance (OD-63 E3-Q1), and an agent run through it still
+      needs OD-50's written authorisation and OS isolation.
+    - B-344: Story v1 has no overlay, and in a frame the knowledge stays advice only (OD-56
+      I4-Q21). The item stays `todo`, as OD-56's reserve. It starts from AC-S1-5's result on the
+      fake runtime, which is B-320's third criterion. If AC-S1-5 fails, the item builds the
+      overlay as specified. If it passes, the item is done with an entry `B-344` in this log that
+      names the passing run, and with no overlay code.
+  - A macOS leg no runner acquired (E13-Q10; Q-013, option (a)): OD-71's line is confirmed. A leg
+    that GitHub cancels as "not acquired", with no runner and no step, is re-run and is no P1
+    FIX. A leg that started and then failed or ran out of time is a failure. A leg that was not
+    acquired never counts as passed: the cut SHA and a release SHA need every macOS leg green,
+    after a re-run if need be.
+  - B-954's verb (E13-Q11; Q-014, option (a); OD-72's E12-Q3): the verb is
+    `story reconcile <id> [--phase n]`, the name OPS and GRC chose in I4-Q7. Row C-24f stays.
+    `audit` stays in B-919's list of removed verbs, and from B-954's landing it names
+    `story reconcile`. The item's files follow the verb: `src/story/reconcile.ts`,
+    `test/story/reconcile.test.js`, `test/golden/story-reconcile.js` and
+    `schemas/story-reconcile.v1.json`. The rest of E12-Q2 holds: the verb asks, makes one POST,
+    and the v1 surface has 14 entries plus `scratch`.
+  - Raised by this entry and open, for the owner: Q-015, whether OD-52's condition for the
+    computed cascade (I4-Q6: it returns after P16) still binds B-926, which OD-70 and OD-72 made
+    `todo` in story-v1. The eval cap joins the owner's actions as A-008.
+- **Reason:**
+  - The owner's instruction in the chat of 2026-12-14: analyse the register's questions in depth
+    and answer them.
+  - E13-Q1 and E13-Q10: on 2026-12-14 GitHub cancelled 14 macOS legs at 15 minutes with no runner,
+    and 28 of the 113 macOS legs that ran in two days waited more than 5 minutes for one, while
+    the Linux and Windows legs waited seconds. The cut changes none of that. A macOS leg runs in
+    1 to 5 minutes, so a 45-minute limit only lets a hung leg hold a runner longer. GitHub offers
+    larger runners to organisations and enterprises, and a personal account's paid plan keeps 5
+    concurrent macOS jobs (GitHub's documentation, read 2026-12-14). A leg with no runner ran no
+    test, so it says nothing about the code.
+  - E13-Q3: the pool across both modes is B-414's own proposal, and counting per mode doubles the
+    runs.
+  - E13-Q4: the question's own condition is evidence from a real sandbox, and none is recorded.
+  - E13-Q5: of the 45 FIX items filed with a class since E8, 16 are in the cut, and 5 of those
+    name a doubt.
+  - E13-Q9: OD-70 and OD-72 changed the status and the milestone of the items, and no line of
+    OD-56 or OD-63. For B-142 the cautious reading holds, as a use of an employer instance needs
+    the owner's own written word. B-344 depends on B-320, so it is claimable only after AC-S1-5
+    has run.
+  - E13-Q11: OD-60 (I4-U14) retired the word for every claim about evidence, and a verb named
+    after it would bring the claim back in `--help`, the SKILL and the schemas.
+- **Affects:**
+  - OPEN-QUESTIONS.md: Q-001…Q-008, Q-011, Q-013 and Q-014 settled, Q-015 and A-008 added, and
+    the sentence on `blocked-owner` items corrected.
+  - BACKLOG.md and the status files: B-513 (step 7, files), B-414 (the `story-0.9` profile, a
+    criterion, open point 1), B-264 (step 4, a criterion, open points), B-442, B-349 and B-937
+    (open points), B-338, B-142, B-270 and B-344 (a note), B-954 (title, files, the verb's name;
+    its status file) and the verb's mentions in B-020, B-284, B-331, B-918 and B-919.
+  - CONTRIBUTING (CI); the ROADMAP's work-item table.
+  - Not edited: `docs/claims.md`, `docs/story/story-v1.md`, B-023's spec (claimed), and the code.
+    B-513's step 7 changes the limits and rewords the comments in `scripts/ci-tier.mjs`,
+    `ci.yml` and `nightly.yml` that say the cut brings macOS back.
+- **Source:** the owner's instruction in the chat of 2026-12-14; the register's questions
+  Q-001…Q-008, Q-011, Q-013 and Q-014; GitHub's records of the CI runs of 2026-12-13 and
+  2026-12-14.
 
 ---
 

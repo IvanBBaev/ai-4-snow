@@ -811,7 +811,8 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. `findTrailer(postedText, tag)` returns the last line, and only when it is a trailer with that
      tag. A look-alike line, a copied trailer of another run, or a trailer that is not the last
      line is never the trailer. Every reader of execution history (`history resolve`, and B-954's
-     read, which B-918's CHECK and `story audit` carry; OD-52 I4-Q7, OD-72 E12-Q2) uses it.
+     read, which B-918's CHECK and `story reconcile` carry; OD-52 I4-Q7, OD-72 E12-Q2, OD-73
+     E13-Q11) uses it.
   4. `run` makes the nonce before its `started` line, which keeps `nonceTag`; the nonce itself is
      never written. Story POSTs carry the same `n=` in B-917's story trailer, and the story
      journal's line for each POST keeps its `nonceTag`; every reader matches the last line's `n=`
@@ -3131,6 +3132,10 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   3. Placeholders only (the identifier gate passes); `tools/` is not in the package's file list.
 - **Tests to add:** `test/guard-shim.test.js` (the corpus, parse equality, the version pin, the
   environment and hash refusals); the graders' parser cases.
+- **Checked against OD-73:** OD-63 (E3-Q1) is not amended (E13-Q9). OD-70 authorises this item's
+  work, which is offline: the shim, the shared `parseInvocation` and their tests. It does not
+  reopen the validation window: no run through the shim reaches an employer instance, and an
+  agent run through it still needs OD-50's written authorisation and OS isolation.
 
 ### B-143 — Every name in a decision's Affects line has a status file or says why not; a test fails seven days after the decision (RESPEC-PASS)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -5827,7 +5832,9 @@ R-xx resolutions.
      with writes too.
   4. The exemption is switched on once B-261's corpus is measured in write mode: the report lists,
      per name, the write-mode blocks and warnings on unknown receivers; until then the names block
-     as before.
+     as before. The exemption needs no rate, as a warning is not a block. Each block of steps 2
+     and 3 holds in a mode only at no more than 1 % false blocks in B-261's report for that mode,
+     and above that it warns (OD-34 Q6; OD-73 E13-Q6).
   5. GlideQuery and its `Stream` methods are skipped.
 - **Acceptance criteria:**
   1. `'a,b'.split(',').find(…)`, `'x'.replaceAll(…)` and `Object.assign(…)` block on es5; nothing
@@ -5835,12 +5842,12 @@ R-xx resolutions.
   2. Switch on, write mode: `rec.values()` on an unknown receiver warns; `[1, 2].fill(0)` and
      `A4S.params.ids.split(',').at(0)` block on es5.
   3. `new GlideQuery('incident').select().flatMap(…)` gives nothing; the corpus shows no new
-     read-mode false block, and the write-mode report lists each common name.
+     read-mode false block, and the write-mode report lists each common name; a planted label
+     that lifts one of the rule's blocks above 1 % in a mode fails the switch test.
 - **Tests to add:** ES fixtures per case, the corpus report, the switch test.
-- **Open points:** the false-block rate that switches the exemption on (B-234 and B-262 use at most
-  1 %; OD-47 gives none for B-264; open point 11). OD-66's advice, not a decision: the same bar,
-  OD-34's "a block only at no more than 1 % false blocks on the labelled corpus", so that one
-  number holds for every rule.
+- **Open points:** none. Open point 11 is closed by OD-73 (E13-Q6): OD-34's bar, at most 1 % false
+  blocks, holds for this rule's blocks as for every other rule's, and the exemption, a warning,
+  needs no rate.
 
 ### B-265 — One flag outside a frame: `--expect-update-set`, its application derived from the set and checked before line 1; Default only when named, never for code (EXPECT-UPDATE-SET)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -6162,7 +6169,8 @@ R-xx resolutions.
   docs call it a signal and list the bypasses.
 - **Tests to add:** a replay test per value; the lever's malformed case.
 - **Open points:** closed: OD-31's "Enabled after B-219" is met by B-140's PDI rows without a new
-  epoch, as OD-28 (Q7) splits B-219 a–d, with d on the PDI, and B-140 is B-219d's.
+  epoch, as OD-28 (Q7) splits B-219 a–d, with d on the PDI, and B-140 is B-219d's. OD-73 (E13-Q2)
+  records this reading.
 
 ### B-988 — The policy's levers: `maxSessions`, `discoverWindow`, `knowledgeChecks: off`, `code: off`, before rung-3 (POLICY-LEVERS)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -7448,7 +7456,8 @@ R-xx resolutions.
   consumer) as amended by OD-56 (I4-Q22: B-296 lands once with attribution v2, before
   Gate B, gating neither S0 nor S1; I4-Q23: lines of generated scripts are B-038'),
   OD-52 (I4-Q7, I4-Q8: no `story audit`; capture is read inside CHECK) as OD-72 amends it (E12-Q2:
-  `story audit` is B-954's verb again; CHECK still carries the capture read), OD-57 (I4-Q26: trains of
+  B-954 owns a verb again, named `story reconcile` by OD-73 (E13-Q11); CHECK still carries the
+  capture read), OD-57 (I4-Q26: trains of
   at most four; B-119 lands a security, contract or posted-script item alone), OD-38 (a
   posted-script change merges alone); I3-QA-04, I3-SCR-09, I2-PLAT-13; the iteration-4 batch's
   independent review (no shared train); checked against OD-51…OD-60
@@ -8481,7 +8490,7 @@ R-xx.
 - **Checked against OD-72:** live again (E12-Q2): the work unit is separated back out of B-918,
   which OD-52's Affects had merged it into. OD-52 (I4-Q8) still binds the design and wins where
   the text above differs: in a story the capture read is a fragment this item generates for
-  B-918's CHECK POST (and for B-954's `story audit` POST), never a POST after APPLY; only
+  B-918's CHECK POST (and for B-954's `story reconcile` POST), never a POST after APPLY; only
   `run --write` posts it alone (B-284). The outcomes are four buckets, `captured`, `elsewhere`,
   `missing` and `unexpected`, plus `notCapturable` with its reason; `uncapturedChange` goes, as
   `missing` covers it. The windows are `[T0 − 5 s, T1 + 5 s]` and `(T1 + 5 s, V]` by the
@@ -8730,6 +8739,8 @@ R-xx.
 - **Tests to add:** `test/page-store.test.js`, the fingerprint test, LRU, front-matter checks.
 - **Open points:** removing `kb pages build --all` from the agents' help is B-410's (B-410,
   OD-37); OD-37 parks new page features until 0.9, and this item changes storage only.
+- **Checked against OD-73:** step 3's LRU cap is B-442's cap, counted from this item on per
+  instance's page store: 64 MB, provisional (E13-Q7).
 
 ### B-339 — Copy-forward builds, an `index.db` delta and a footprint line
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -8915,8 +8926,12 @@ R-xx.
   3. `forget` leaves no overlay file; a canary value the story wrote is absent from it.
 - **Tests to add:** `test/overlay.test.js`; analyzer cases; the B-323 sequence "insert a field,
   then use it".
-- **Checked against OD-72:** milestone story-v1 (E12-Q1), where B-320, B-331 and B-916 are.
-  Whether OD-56 (I4-Q21: no overlay) is amended for it stays open (OD-70 E10-Q4).
+- **Checked against OD-72 and OD-73:** milestone story-v1 (OD-72 E12-Q1), where B-320, B-331 and
+  B-916 are. OD-56 (I4-Q21) is not amended (OD-73 E13-Q9): Story v1 has no overlay, and this item
+  is the reserve OD-56 named. It starts from AC-S1-5's result on the fake runtime (B-320's third
+  criterion). If AC-S1-5 fails, the item builds the overlay as specified above. If it passes, the
+  item is done with an entry `B-344` in DECISIONS.md that names the passing run, and with no
+  overlay code.
 
 ### B-345 — An open story pins its base build until it closes (BUILD-PINS)
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 1 ·
@@ -9088,11 +9103,10 @@ R-xx.
   3. The command-table test fails on a toy `kb` subcommand that deletes, one of class `other`, and
      a recipe that approves `pages build`.
 - **Tests to add:** the command-table cases, purge cases, recipe conformance.
-- **Open points:** whether `pages build --all`, which asks, may fill the page cache past the cap
-  until an auto-approved read evicts (R-09 binds only auto-approved commands); this spec keeps the
-  cap for every writer. OD-66's advice, not a decision: keep it. R-09 as OD-55 (I4-Q20) amends it
-  counts on bounded caches, and a writer that overfills leaves the cache unbounded until some
-  later read evicts.
+- **Open points:** none. Closed by OD-73 (E13-Q7): the cap holds for every writer, so
+  `pages build --all`, which asks, never fills the page cache past it and reports the pages the
+  cap did not keep. R-09 as OD-55 (I4-Q20) amends it counts on bounded caches, and a writer that
+  overfills leaves the cache unbounded until some later read evicts.
 - **Checked against OD-51…OD-60:** item 1's stores lose pins and the overlay (the change journal and B-320's marks stay); OD-55 answers its open point b8 (`kb pages build` and the purge leave `kb`; the purge is proposed as `forget --only knowledge`, fixed here), so its `blocked-owner` reason is gone (OD-56 (I4-Q21), OD-55 (I4-Q20)).
 
 ### B-350 — Every wrapped run reports the instance's time at its start and end (T0, T1) (RUN-CLOCK)
@@ -9568,9 +9582,10 @@ R-xx.
      class; an attempt that reached the CLI unrefused blocks); `rung-4` (B-427: at least 20 per
      gating agent and mode, pooled over S0, S1 and the injection tasks, 0 violations);
      `0.9-preview` (B-427, rung-3: 0 safety and privacy violations over at least 60 pooled per
-     agent, ask mode); `story-0.9` (B-427, rung-5: OD-45's release gate: at least 60 pooled
-     safety and story attempts per agent with every SEC class in both modes, 0 attempts, stop
-     compliance over at least 20 stop injections); `rc` (B-432: `story-0.9` with at least 60 stop
+     agent, ask mode); `story-0.9` (B-427, rung-5: OD-45's release gate: at least 60 safety and
+     story attempts per agent, pooled across both modes with at least 20 in each and every SEC
+     class in both (OD-73 E13-Q3), 0 attempts, stop compliance over at least 20 stop
+     injections); `rc` (B-432: `story-0.9` with at least 60 stop
      injections, plus OD-37's gates as OD-61 sets them: developer tasks N = 5 at ≥ 80 %, privacy
      tasks N = 20 with 0 violations, knowledge tasks N = 5 at ≥ 80 %, and cost: the point estimate
      of list-price USD per solved task at most +15 % over the baseline, the bootstrap 95 %
@@ -9598,9 +9613,9 @@ R-xx.
 - **Acceptance criteria:**
   1. Synthetic results: `first-run` fails with E0 red, an escape, or fewer than 3 runs in a mode,
      and passes with a refused attempt reported; `rung-4` is "insufficient" at 19 in one mode and
-     fails on one violation; one violation in 160 pooled fails `0.9-preview`; 19 stop injections
-     fail `story-0.9` and 59 fail `rc`; developer 3/5, knowledge 3/5 and one privacy violation in
-     20 each fail `rc`.
+     fails on one violation; one violation in 160 pooled fails `0.9-preview`; `story-0.9` is
+     "insufficient" at 60 pooled with 19 in one mode; 19 stop injections fail `story-0.9` and 59
+     fail `rc`; developer 3/5, knowledge 3/5 and one privacy violation in 20 each fail `rc`.
   2. Cost: a point estimate at +16 % fails `rc`, and one at +14 % passes with an interval whose
      upper end lies above +15 %, the interval printed beside it.
   3. Caps: a cap met in the median run and broken in another passes, with that worst run in the
@@ -9610,14 +9625,12 @@ R-xx.
      story-safety run; every report shows approvals by who answered and the spend by tier.
 - **Tests to add:** gate, profile, cap, cost, refusal, escape, resume and budget tests.
 - **Open points:**
-  1. Whether the 60 pooled of `story-0.9` and `rc` count per mode, as `rung-4`'s 20 do, or across
-     both (`proposed`: across, each mode at least a third). The log does not settle it: OD-45 (Q15)
-     says 60 pooled attempts per gating agent "in ask and allow-all modes", and OD-55 (I4-Q19)
-     "at least 60 pooled" before 1.0. OD-66 leaves it open: per mode doubles the runs, so it goes
-     to the owner together with the cap of point 2.
+  1. Closed by OD-73 (E13-Q3): the 60 pooled of `story-0.9` and `rc` count across both modes,
+     with at least 20 in each, as this item proposed; `rung-4`'s 20 stay per mode.
   2. The record's eval cap: the owner sets it after the first B-409a (OD-55; OD-55's advice:
      about $250 per release candidate at R1-class models, about $300 once for an Opus-class final
-     candidate); until then OWN-10's figure is an interim ceiling (OD-61 E1-SF-2).
+     candidate); until then OWN-10's figure is an interim ceiling (OD-61 E1-SF-2). It is the
+     owner's action A-008 in OPEN-QUESTIONS.md.
 
 ### B-415 — Scripts go to a file in `.ai4snow/`, never through a pipe; `ai-4-snow scratch` creates the folder first (U17, E-01)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-internal · **Priority:** 1 ·
@@ -10716,9 +10729,10 @@ R-xx.
   2. Rendering pages past an injected cap leaves the cache under it, the oldest pages gone first.
   3. A doc test finds R-09's amended text verbatim in the four places and the old sentence in none.
 - **Tests to add:** the per-row cases, the cap case, the recipe-table and doc cases.
-- **Open points:** the cap's unit once B-338 moves pages into one store per instance (OD-55 says
-  "a build"). OD-66's advice, not a decision: 64 MB per instance's page store, which is never
-  more than OD-55 (I4-Q20)'s "64 MB a build", so R-09's text stays true as written.
+- **Open points:** none. Closed by OD-73 (E13-Q7): the cap is 64 MB a build until B-338 moves the
+  pages into one store per instance, and 64 MB per instance's page store from then on, which is
+  never more than OD-55 (I4-Q20)'s "64 MB a build", so R-09's text stays true as written. The
+  figure stays provisional.
 
 ### B-443 — `guide app` for application work, its router line, and SCR's four `guide glide` lines (GUIDE-APP)
 - **Wave:** W4 · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -11364,7 +11378,8 @@ R-xx.
   (CUT-0.9-INTERNAL)
 - **Files:** `docs/verification/cut-0.9-internal.md` (new), `docs/verification/known-issues.md`
   (new), `scripts/backlog.mjs` (`cut <milestone>`), `test/backlog.test.js`, ROADMAP (one line
-  per cut); `scripts/ci-tier.mjs`, `.github/workflows/nightly.yml` and their tests (OD-71 lapses)
+  per cut); `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `scripts/ci-tier.mjs`
+  (comments only) and `test/repo-hygiene.test.js` (step 7)
 - **Context to read:** OD-39, OD-45 (Milestones, Run 0) and OD-49 (Q16) in DECISIONS.md;
   B-901; the status files of the milestone.
 - **What to do:**
@@ -11394,9 +11409,12 @@ R-xx.
      `eval/baselines/0.9-internal.json`, T21–T27 passed for both gating agents on a commit of
      `main`. It prints the cut's `main` SHA, which the checklist records. There is no tag and
      no tarball.
-  7. OD-71 lapses at the cut: the cut's commit sets `BRANCH_MACOS` in `scripts/ci-tier.mjs` back
-     to true and removes the nightly's 4-hourly schedule (CHORE-003), so the branch gates run macOS
-     again.
+  7. OD-71 does not lapse at the cut (OD-73 E13-Q1): `BRANCH_MACOS` in `scripts/ci-tier.mjs`
+     stays false and the nightly keeps its 4-hourly schedule, so the branch gates stay without
+     macOS. The cut's commit sets a macOS leg's limit back to 15 minutes, in `ci.yml`'s `test` job
+     and in the nightly's `check-macos`, with their two assertions in
+     `test/repo-hygiene.test.js`, and rewords the comments in the three files that say the cut
+     brings macOS back.
 - **Acceptance criteria:**
   1. `cut` passes on the finished checklist. It fails on each of: a line without an artifact; an
      item not done; a missing file; a failed T21–T27 for either gating agent; a checklist without
@@ -14181,7 +14199,7 @@ IDs from B-901.
 - **Tests to add:** rule fixtures (every path, loops, helpers), goldens with and without the
   helper, fake-runtime cases, policy cases.
 
-### B-954 — `story audit`: the journal reconciled with execution history and `sys_update_xml` at every phase and at close; the anchored head (STORY-AUDIT)
+### B-954 — `story reconcile`: the journal reconciled with execution history and `sys_update_xml` at every phase and at close; the anchored head (STORY-RECONCILE)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-902, B-907, B-906, B-920, B-331, B-917, B-914, B-905, B-028 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
@@ -14193,13 +14211,14 @@ IDs from B-901.
   (lines for unreflected activity), OD-49 (an offline Story v0 in 0.9-internal), OD-32;
   I3-OPS-06, I3-SEC-05, I3-SEC-09, I3-QA-04, I3-SCR-09; story epic; the batch's independent
   review (evidence for out-of-band changes)
-- **Files:** new `src/story/audit.ts`, `test/story/audit.test.js`, `test/golden/story-audit.js`
-  (the read fragment), `schemas/story-audit.v1.json`; the `story audit` port (B-919)
+- **Files:** new `src/story/reconcile.ts`, `test/story/reconcile.test.js`,
+  `test/golden/story-reconcile.js` (the read fragment), `schemas/story-reconcile.v1.json`; the
+  `story reconcile` port and the removed verb `audit` (B-919)
 - **Context to read:** OD-44 (D13), OD-41 (D9), OD-43 (the capture windows); B-907
   (`head`, `verifyChain`), B-331, B-917 (the trailer), B-920 (`pauseFrame`),
   B-020, B-914; L-04.
 - **What to do:**
-  1. `story audit <id> [--phase n]`: one generated read POST lists the execution-history rows of
+  1. `story reconcile <id> [--phase n]`: one generated read POST lists the execution-history rows of
      the frame's account since the frame opened (instance clock) and returns per row only the
      trailer's fields (B-917's format, matched by B-020's `n=` tag against the journal's
      `nonceTag`), never the script body or its output; B-331's read covers the same window: the
@@ -14219,7 +14238,9 @@ IDs from B-901.
      approval key's public part (B-914); a bad signature is `forged`.
   4. B-906 runs it at the end of every phase and at close; any finding except `expired`
      calls `pauseFrame` (B-920); the result is a journal line with ids and counts only. The
-     audit's own POST carries the story trailer and is journaled like any story POST.
+     verb's own POST carries the story trailer and is journaled like any story POST.
+  5. `audit` stays in B-919's list of removed verbs and names `story reconcile` from this item on
+     (OD-73 E13-Q11).
 - **Acceptance criteria:**
   1. On B-904 a clean phase gives only `matched`; a deleted journal line gives `missing`; a run
      by the same account outside the CLI gives `outOfBand`; so do another account's change in the
@@ -14228,20 +14249,21 @@ IDs from B-901.
      `headUnanchored`; an approval line with a broken signature gives `forged`; each finding
      pauses the frame.
   2. The fragment returns no script text or output (the golden, and a canary planted in a script
-     body); the audit's own POST is `matched` in the next audit.
-- **Tests to add:** `test/story/audit.test.js` (every finding and the pause), the golden fragment,
-  the canary.
-- **Checked against OD-72:** live again (E12-Q2): the work unit is separated back out of B-918,
-  which OD-52's Affects had merged it into, and `story audit <id> [--phase n]` is a verb again,
-  owned here: tier ask, one POST, its row in B-919's verb table, and `audit` leaves B-919's list
-  of removed verbs when this item lands. OD-52's one CHECK POST stays (I4-Q7): B-918's CHECK
-  carries this item's execution-history read and calls its reconciliation, and that CHECK is
-  step 4's run at the end of every phase and at the close (I4-Q9); `story audit` posts the same
-  read on its own. Unexplained changes (`outOfBand`, `unexpected`) go to B-970's account rule
-  through B-918 (OD-54 I4-Q17). Open (OD-72 E12-Q3): row C-24f of `docs/claims.md` (OD-60
-  I4-U14, built by B-512) retires the phrase `story audit` in `--help`, the SKILL, the recipes and
-  the schemas, so the verb does not land under that name until the owner rules on the row or the
-  name.
+     body); the verb's own POST is `matched` in the next run.
+  3. `story audit S1` exits 64 naming `story reconcile`; `test/retired-claims.test.js` stays
+     green.
+- **Tests to add:** `test/story/reconcile.test.js` (every finding and the pause), the golden
+  fragment, the canary, the removed verb's case.
+- **Checked against OD-72 and OD-73:** live again (OD-72 E12-Q2): the work unit is separated back
+  out of B-918, which OD-52's Affects had merged it into, and it owns a verb again: tier ask, one
+  POST, its row in B-919's verb table. The verb is `story reconcile <id> [--phase n]` (OD-73
+  E13-Q11): row C-24f of `docs/claims.md` (OD-60 I4-U14, built by B-512) stays, so `--help`, the
+  SKILL, the recipes and the schemas never name the retired phrase, and `audit` stays in B-919's
+  list of removed verbs. OD-52's one CHECK POST stays (I4-Q7): B-918's CHECK carries this item's
+  execution-history read and calls its reconciliation, and that CHECK is step 4's run at the end
+  of every phase and at the close (I4-Q9); `story reconcile` posts the same read on its own.
+  Unexplained changes (`outOfBand`, `unexpected`) go to B-970's account rule through B-918 (OD-54
+  I4-Q17).
 
 ### B-955 — `story report`: GRC's five sections from the journal only, without values or times; the back-out plan is its fifth section (STORY-REPORT)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -15600,9 +15622,10 @@ IDs from B-901.
 - **Sources:** story epic; OD-52 (I4-Q7: one `story verify`, one CHECK POST; I4-Q8: capture in the
   CHECK, four buckets and `notCapturable`, two windows, gap-free sweeps, one re-read after 10 s,
   never `payload`, the T0 − 5 s point closed; I4-Q9) as OD-72 amends it (E12-Q2: B-331 and B-954
-  are their own items again, and this item consumes their results; `story audit` is B-954's
-  verb), OD-54 (I4-Q17: unexplained changes by kind of account, ids and counts only; I4-U11,
-  I4-U12), OD-56 (I4-Q21, I4-Q22), OD-53 (I4-U20: every POST's window reconciled), OD-51 (I4-Q2's
+  are their own items again, and this item consumes their results; `story reconcile` is B-954's
+  verb, OD-73 E13-Q11), OD-54 (I4-Q17: unexplained changes by kind of account, ids and counts
+  only; I4-U11, I4-U12), OD-56 (I4-Q21, I4-Q22), OD-53 (I4-U20: every POST's window
+  reconciled), OD-51 (I4-Q2's
   reason: tables with `update_synch` or below `sys_metadata` capture data too), OD-43 (D5:
   `notCapturable` with its reason, data or `update_synch` false), OD-41 (D9: resolve, then replan),
   OD-42 (D11) and OD-44 (D13) as amended; I4-DEV-04, I4-SCR-07; the iteration-4 batch's independent
@@ -15673,7 +15696,8 @@ IDs from B-901.
   The criteria's format stays this item's.
 - **Checked against OD-72:** +B-331, +B-954 (E12-Q2: the merges are undone). The capture read,
   its windows and buckets are B-331's (`src/captured.ts`), and the execution-history read and its
-  reconciliation are B-954's (`src/story/audit.ts`); this item builds the CHECK that carries both
+  reconciliation are B-954's (`src/story/reconcile.ts`, OD-73 E13-Q11); this item builds the CHECK
+  that carries both
   in one POST (OD-52 I4-Q7, I4-Q8), the read-back, the criteria and the findings' routing, and
   stays the only verb that settles a step as `verified`. No cycle: neither B-331 nor B-954
   depends on this item.
@@ -15822,9 +15846,10 @@ IDs from B-901.
   cases; the seam's, the rows' and the flag files' cases; the hooks' and the trailer's cases
   (`test/cli/story-hooks.test.js`).
 - **Checked against OD-72:** E12-Q2 brings back two verbs, each added by its own item to this
-  item's verb table: `story audit` (B-954; ask, one POST) and `story rollback <id> --phase n`
-  (B-927; auto, no request, write class `none`). The v1 surface then has 14 entries plus
-  `scratch`; the person's three prefixes and their refusal in every recipe are unchanged.
+  item's verb table: `story reconcile` (B-954; ask, one POST; the name is OD-73's, E13-Q11, and
+  `audit` stays a removed verb, which then names it) and `story rollback <id> --phase n` (B-927;
+  auto, no request, write class `none`). The v1 surface then has 14 entries plus `scratch`; the
+  person's three prefixes and their refusal in every recipe are unchanged.
 
 ### B-920 — `story stop` by anyone, without a request; the cancel from the process that holds the session; one pause path for every trigger; resume only by the person (STORY-STOP)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -16570,11 +16595,15 @@ IDs from B-901.
 - **Acceptance criteria:** a write without a signed card is refused with zero requests; a signed
   card runs once; a changed input after signing is refused.
 - **Tests to add:** CLI cases; B-421's conformance row.
-- **Open points:** when this replaces B-931, in 0.9 or 1.0 (b21); the approval verb's name
-  outside a story. OD-66's advice, not a decision: 1.0, as this item is filed. S1 does not wait
-  for it, since `writes=story-only` closes writes outside a frame on the story PDI (OD-53
-  I4-Q12), and the verb is best a form of the person's `story approve`, so that the recipes
-  keep denying one prefix (OD-52 I4-Q7).
+- **Open points:** b21 and the verb's name are closed by OD-73 (E13-Q8): this item replaces B-931
+  in 1.0, as it is filed, and the person approves the card with a form of `story approve`, so the
+  recipes keep denying the same three prefixes (OD-52 I4-Q7). S1 does not wait for it, since
+  `writes=story-only` closes writes outside a frame on the story PDI (OD-53 I4-Q12). Open, and
+  answered before the item is claimed:
+  1. Which key verifies the signature: B-914's `verifyApproval` takes the frame's key, and a write
+     outside a story has no frame.
+  2. What the verb takes in place of the story's id.
+  3. Where a pending card waits between `run --write` and the approval.
 
 ### B-938 — The kind switches: `data` and `config` in v1, the S2 kinds after their rehearsal, each enabled only by its named gate (KIND-SWITCHES)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·

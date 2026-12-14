@@ -149,9 +149,10 @@ tested less. Review paths (B-120) do not change the matrix. Every `src/**/*.ts` 
 `process.platform`, `win32`, `icacls`, `symlink`, `chmod`, `LOCALAPPDATA` or `XDG_` must be on
 the platform list (`test/ci-tier.test.js`).
 
-Until the 0.9-internal cut (OD-71), a platform path adds only Windows 22.13.0 on a branch: macOS
-runs in the nightly, which also runs every 4 hours until then, in every `full` dispatch and on the
-cut SHA (`BRANCH_MACOS` in `scripts/ci-tier.mjs`; the cut sets it back).
+A platform path adds only Windows 22.13.0 on a branch (OD-71 as OD-73 amends it): macOS runs in
+the nightly, which also runs every 4 hours, in every `full` dispatch and on the cut SHA. It
+returns to the branch gates only by a new decision entry (`BRANCH_MACOS` in
+`scripts/ci-tier.mjs`). A macOS leg that no runner acquired is re-run.
 
 **On `main`**, one job runs: `audit` (`scripts/ci-audit.mjs`) checks that the pushed tip, the
 head of the fast-forward, has a `gate` check run from GitHub Actions that completed with success.

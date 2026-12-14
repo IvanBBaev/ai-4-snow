@@ -12,6 +12,7 @@ import {
   BLOCK_BODY,
   inspectBlock,
   inspectFile,
+  releasedHashes,
   lf,
   markdownFiles,
   packagedSkill,
@@ -521,7 +522,7 @@ interface Finding {
 }
 
 /** The files of one installed skill folder against the packaged skill. */
-function inspectSkillDir(dir: string, packaged: Map<string, string>, version: string): Finding[] {
+function inspectSkillDir(dir: string, packaged: Map<string, string>, version: string, released: ReadonlySet<string>): Finding[] {
   const findings: Finding[] = [];
   let installed: string[];
   try {
@@ -532,7 +533,7 @@ function inspectSkillDir(dir: string, packaged: Map<string, string>, version: st
   }
   for (const rel of installed) {
     const text = readFileSync(path.join(dir, ...rel.split("/")), "utf8");
-    const mark = inspectFile(text);
+    const mark = inspectFile(text, released);
     const source = packaged.get(rel);
     if (!mark) {
       findings.push(
@@ -543,7 +544,12 @@ function inspectSkillDir(dir: string, packaged: Map<string, string>, version: st
     } else if (!mark.intact) {
       findings.push({ status: "fail", text: `${rel} was changed after it was installed (v${mark.version})` });
     } else if (mark.version !== version) {
-      findings.push({ status: "warn", text: `${rel} is from v${mark.version}` });
+      // The marker's hash proves nothing for a version that was never released: anyone can write one.
+      findings.push(
+        mark.released
+          ? { status: "warn", text: `${rel} is from v${mark.version}` }
+          : { status: "fail", text: `${rel} is marked v${mark.version}, which cannot be verified as a released copy` },
+      );
     } else if (source === undefined || stampFile(source, version).text !== lf(text)) {
       findings.push({ status: "fail", text: `${rel} differs from the packaged guide of v${version}` });
     }
@@ -560,7 +566,7 @@ function skillHint(status: CheckStatus, scope: InstallScope): string {
 }
 
 /** The installed agent skills (B-403): user level and in the working folder, plus its AGENTS.md block. */
-export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string): DoctorCheck[] {
+export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, released: ReadonlySet<string> = releasedHashes()): DoctorCheck[] {
   const version = packageVersion();
   const packaged = packagedSkill();
   const checks: DoctorCheck[] = [];
@@ -575,7 +581,7 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string): D
     for (const target of targets) {
       const dir = skillDir(scope, root, target);
       if (!existsSync(dir) || !statSync(dir).isDirectory()) continue;
-      const findings = inspectSkillDir(dir, packaged, version);
+      const findings = inspectSkillDir(dir, packaged, version, released);
       const status = worst(findings.map((f) => f.status));
       const detail = `${scope} skill (${target}): ${findings.length ? findings.map((f) => f.text).join("; ") : `v${version}, intact`}`;
       checks.push(status === "ok" ? ok("skill", detail, { path: dir }) : { check: "skill", status, detail, hint: skillHint(status, scope), path: dir });
@@ -585,16 +591,29 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string): D
   if (existsSync(agentsMd) && statSync(agentsMd).isFile()) {
     let block: ReturnType<typeof inspectBlock>;
     try {
-      block = inspectBlock(readFileSync(agentsMd, "utf8"));
+      block = inspectBlock(readFileSync(agentsMd, "utf8"), released);
     } catch (error) {
       block = undefined;
       checks.push(fail("skill", `AGENTS.md: ${message(error)}`, skillHint("fail", "project"), { path: agentsMd }));
     }
     if (block) {
       const expected = sha256(`${BLOCK_BODY.join("\n")}\n`);
-      if (!block.intact || (block.version === version && block.sha256 !== expected)) {
+      // The body is compared with the packaged one whatever the marker says; only a released body may differ.
+      const current = block.sha256 === expected;
+      if (!block.intact) {
         checks.push(fail("skill", "AGENTS.md: the ai-4-snow block was changed after it was installed", skillHint("fail", "project"), { path: agentsMd }));
-      } else if (block.version !== version) {
+      } else if (!current && !block.released) {
+        checks.push(
+          fail(
+            "skill",
+            `AGENTS.md: the ai-4-snow block (marked v${block.version}) differs from the packaged block and cannot be verified as a released copy`,
+            skillHint("fail", "project"),
+            {
+              path: agentsMd,
+            },
+          ),
+        );
+      } else if (block.version !== version || !current) {
         checks.push(warn("skill", `AGENTS.md: the ai-4-snow block is from v${block.version}`, skillHint("warn", "project"), { path: agentsMd }));
       } else {
         checks.push(ok("skill", `AGENTS.md: the ai-4-snow block is v${version}, intact`, { path: agentsMd }));

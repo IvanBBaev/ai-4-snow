@@ -129,15 +129,41 @@ export function stampFile(text: string, version: string): { text: string; sha256
   return { text: lines.join("\n"), sha256: hash };
 }
 
-/** The marker of an installed file and whether the content still matches its hash; undefined when unmarked. */
-export function inspectFile(text: string): { version: string; sha256: string; intact: boolean } | undefined {
+let releasedCache: ReadonlySet<string> | undefined;
+
+/**
+ * The hashes of every released skill file and AGENTS.md block body, shipped as released-hashes.json.
+ * A marker's hash is written by whoever wrote the file, so only a hash listed here vouches for a
+ * version other than the installed one. Unreadable or malformed means empty: nothing is vouched for.
+ */
+export function releasedHashes(): ReadonlySet<string> {
+  if (releasedCache) return releasedCache;
+  let list: unknown;
+  try {
+    list = (JSON.parse(readFileSync(new URL("../released-hashes.json", import.meta.url), "utf8")) as { hashes?: unknown }).hashes;
+  } catch {
+    list = undefined;
+  }
+  releasedCache = new Set(Array.isArray(list) ? list.filter((h): h is string => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)) : []);
+  return releasedCache;
+}
+
+/**
+ * The marker of an installed file, whether the content still matches its hash and whether that
+ * hash is a released one; undefined when unmarked.
+ */
+export function inspectFile(
+  text: string,
+  released: ReadonlySet<string> = releasedHashes(),
+): { version: string; sha256: string; intact: boolean; released: boolean } | undefined {
   // Hashed as LF text: a copy checked out with CRLF line endings (core.autocrlf) is unchanged.
   const lines = lf(text).split("\n");
   const at = markerIndex(lines);
   const found = MARKER.exec(lines[at] ?? "");
   if (!found) return undefined;
   lines.splice(at, 1);
-  return { version: found[1] as string, sha256: found[2] as string, intact: sha256(lines.join("\n")) === found[2] };
+  const intact = sha256(lines.join("\n")) === found[2];
+  return { version: found[1] as string, sha256: found[2] as string, intact, released: intact && released.has(found[2] as string) };
 }
 
 /** The text with CRLF line endings turned into LF. */
@@ -178,7 +204,10 @@ function blockText(version: string, eol: string): { text: string; sha256: string
 }
 
 /** The marked block of an AGENTS.md: its offsets, version, hash and whether the body still matches. */
-export function inspectBlock(text: string): { start: number; end: number; version: string; sha256: string; intact: boolean } | undefined {
+export function inspectBlock(
+  text: string,
+  released: ReadonlySet<string> = releasedHashes(),
+): { start: number; end: number; version: string; sha256: string; intact: boolean; released: boolean } | undefined {
   const found = BLOCK.exec(text);
   if (!found) {
     if (text.split("\n").some((line) => MARKER.test(line))) {
@@ -189,7 +218,15 @@ export function inspectBlock(text: string): { start: number; end: number; versio
   const lines = found[0].split(/\r?\n/);
   const [, version, hash] = MARKER.exec(lines[0] as string) as RegExpExecArray;
   const body = lines.slice(1, lines.indexOf(END_MARKER)).join("\n") + "\n";
-  return { start: found.index, end: found.index + found[0].length, version: version as string, sha256: hash as string, intact: sha256(body) === hash };
+  const intact = sha256(body) === hash;
+  return {
+    start: found.index,
+    end: found.index + found[0].length,
+    version: version as string,
+    sha256: hash as string,
+    intact,
+    released: intact && released.has(hash as string),
+  };
 }
 
 /** AGENTS.md with the block put in place of the old one, or appended after a blank line. */

@@ -200,6 +200,7 @@ build/untrusted.js
 build/version.js
 build/workdir.js
 package.json
+released-hashes.json
 schemas/add.v1.json
 schemas/agent-install.v1.json
 schemas/agent-recipe.v1.json

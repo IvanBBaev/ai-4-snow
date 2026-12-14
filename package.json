@@ -16,6 +16,7 @@
     "skills/ai-4-snow/",
     "schemas",
     "vendor",
+    "released-hashes.json",
     "README.md",
     "LICENSE",
     "NOTICE"

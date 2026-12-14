@@ -220,7 +220,7 @@ credentials are never shown; `NODE_USE_ENV_PROXY=1`, which turns on Node's own p
 `--tls-keylog` fails, and `--online` does not sign in under it) and the CA choices on node's own
 command line, an `ai-4-snow` program in the working folder that a shell would run instead, the
 installed skill copies (user level and the working folder, with its `AGENTS.md` block: changed after
-install, a recomputed hash, or not written by ai-4-snow fails; an older version warns), the default
+install, a recomputed hash (for every version), a version other than the installed one that is not a released copy, or not written by ai-4-snow fails; a released older version warns), the default
 instance, and per profile the host, protection (with the ticket waiver, if any) and credentials
 (present or empty, never the value), a recent failed sign-in and the knowledge's staleness. It
 writes nothing and sends nothing unless `--online` is given with `-i`; a protected instance then

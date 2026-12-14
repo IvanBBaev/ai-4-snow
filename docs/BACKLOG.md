@@ -18776,6 +18776,33 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   1. `npm run check` is green with eslint 10.17.0 and no change to `eslint.config.js`.
   2. Dependabot opens no major update of `@types/node` or `typescript`.
 - **Tests to add:** none (the gate's lint step runs eslint 10).
+
+### CHORE-002 — CI refuses a new commit whose message carries a `Co-authored-by:` line
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** the owner's rule of 2026-12-14, CONTRIBUTING.md's "Authorship": a commit message
+  carries no `Co-authored-by:` trailer. A local hook strips such trailers on the owner's machine;
+  this check covers commits made anywhere else.
+- **Files:** `.github/workflows/ci.yml` (the `check` job), `scripts/commit-trailers.mjs` (new),
+  `test/commit-trailers.test.js` (new), CONTRIBUTING.md.
+- **What to do:**
+  1. A step in the `check` job, next to the identifier gate's history range and on the same
+     condition (every push of a branch other than `main`), reads the messages of the commits in
+     `refs/remotes/origin/main..HEAD`. A message with a line that starts with `Co-authored-by:`,
+     in any case and after any leading white space, fails the step. The failure names the commit
+     and the line number, never the line's value.
+  2. Commits already on `main` are outside the range: the owner's own process removes old
+     traces, and no history is rewritten for them.
+  3. The check is generic: neither it nor its test names a tool, a model or a vendor.
+  4. CONTRIBUTING's "Authorship" section says CI enforces the commit rule.
+- **Acceptance criteria:**
+  1. A pushed branch with one commit whose message has such a line fails the gate, naming that
+     commit; the same branch with the line removed passes.
+  2. A message that mentions the trailer inside a sentence passes, and so does a
+     `Signed-off-by:` trailer.
+  3. An empty range, such as a claim's branch at a commit `main` already has, passes.
+- **Tests to add:** the checker on planted messages: a trailer, a lower-case one, an indented one,
+  one inside a sentence, `Signed-off-by:`, and an empty range.
 ---
 
 ## Coverage: finding → backlog item / owner decision

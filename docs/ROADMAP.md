@@ -697,6 +697,7 @@ How the table works:
 | FIX-051 | "B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)" | FIX | WRAPPER | story-v1 | 1 | B-279 | todo | [spec](BACKLOG.md#fix-051--b-219-verification-of-b-279s-compile-step-on-real-rhino-es-level-probe-compile-guard) |
 | FIX-052 | "Nightly: the macOS legs two at a time" | FIX | INFRA | 0.9-internal | 1 | — | done 1abdbdb | [spec](BACKLOG.md#fix-052--nightly-the-macos-legs-two-at-a-time) |
 | CHORE-001 | "eslint 10; Dependabot skips the majors of `@types/node` and `typescript`" | CHORE | INFRA | 0.9-internal | 1 | — | done 0e79ebc | [spec](BACKLOG.md#chore-001--eslint-10-dependabot-skips-the-majors-of-typesnode-and-typescript) |
+| CHORE-002 | "CI refuses a new commit whose message carries a `Co-authored-by:` line" | CHORE | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#chore-002--ci-refuses-a-new-commit-whose-message-carries-a-co-authored-by-line) |
 <!-- backlog:table:end -->
 
 ---

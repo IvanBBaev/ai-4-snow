@@ -18852,6 +18852,55 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      over) still fails it; the Outcome shows each case.
 - **Tests to add:** none beyond the rewrite.
 
+### FIX-057 — Scrub version 2 drops a result value from the journal wherever it sits, also where B-252's scrub kept a part as it was
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-252, FIX-022, B-024 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-022's review (its draft, class (c) and (a) under OD-68 E8-Q7): result values
+  written before B-252 stay in the journal on disk, readable by any process of the user, against
+  OD-52 I4-F2's journal without values. B-252's scrub keeps these parts as they are: a line glued
+  onto a started or blocked line in a file it already marked, an entry glued where a value starts,
+  a line past the 1,024-piece cap or 512 levels of nesting, text after something that is not JSON,
+  and a line over 64 MiB, which is copied verbatim. B-024 holds `src/history.ts` first (a lock
+  order, not code).
+- **Files:** `src/history.ts`, `test/history.test.js`.
+- **What to do:** a scrub version 2 rewrites each history file once, under the journal lock. It cuts
+  glued lines where FIX-022's grammar allows, and drops a result value wherever it sits, in each of
+  the parts above. A part it cannot parse is dropped rather than kept, and the scrub records that
+  it dropped it. The file's marker says version 2, so the rewrite runs once per file.
+- **Acceptance criteria:**
+  1. Each of the parts above, planted with a value, holds no value after the scrub, and `history`
+     shows the same runs as before.
+  2. A file scrubbed to version 2 is not rewritten again.
+- **Tests to add:** one planted case per part, plus a fuzzed glue case.
+
+### FIX-058 — The history sweep opens only regular files: a FIFO or a device link in the history folder no longer hangs every run
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-022 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-022's review (its draft). The sweep opens every `*.jsonl` of the history folder
+  by path without checking that it is a regular file. A FIFO there blocks the open, and a link to
+  an endless device (`/dev/zero`) is read forever, so every history read and write, and with them
+  every `run`, hangs (both seen on macOS).
+- **Files:** `src/history.ts`, `test/history.test.js`.
+- **What to do:** the sweep checks each entry with `lstat` before it opens it, skips anything that is
+  not a regular file, and says which; it opens with `O_NONBLOCK` where the platform has it.
+- **Acceptance criteria:** a FIFO and a link to a device in the history folder are skipped with a
+  warning, and `run` completes.
+- **Tests to add:** both cases (POSIX only).
+
+### FIX-059 — `history show` keeps a long line's `flags` and `analysis` in its view
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** FIX-022 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-022's third review round (its draft, low). For a line over 64 MiB that holds no
+  result, the view shows only members that are scalars or objects of scalars, so `history show`
+  hides such a run's `flags` (`allow`, `files`) and a blocked line's `analysis`. Only glue makes
+  such a line, and nothing reads as not run.
+- **Files:** `src/history.ts`, `test/history.test.js`.
+- **What to do:** the view also shows an object whose members are scalars, arrays of scalars or
+  arrays of objects of scalars.
+- **Acceptance criteria:** such a line's `flags` and `analysis` show; a result value still never
+  does.
+- **Tests to add:** the oversized line with both members.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

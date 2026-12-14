@@ -7,19 +7,65 @@
 // lines and result strings.
 //
 // - URLs (maskUrl): scheme, host, port and path stay; the user info, every query value (the
-//   names stay) and the fragment are dropped; path segments of webhook and token shapes,
-//   `name=value` segments, e-mail addresses and high-entropy segments are masked; 32-hex
-//   sys_ids, GUIDs and `${…}` placeholders stay.
+//   names stay) and the fragment are dropped; path segments of webhook and token shapes, the
+//   segment after a secret-named one whatever it holds, a `%2F` in it, a sys_id or a GUID too
+//   (`/token/x`; an action word such as `/token/refresh` stays), the rest of a segment after a
+//   secret-named or hook segment written behind a `%2F` inside it (`/abc%2Ftoken%2Fx`; the whole
+//   segment when it also holds a `name=value` or matrix value), `name=value` segments, e-mail
+//   addresses and high-entropy segments are masked, also among a webhook host's first segments,
+//   which go through these rules as any other segment does;
+//   other 32-hex sys_ids, GUIDs and `${…}` placeholders stay, a placeholder also as the scheme
+//   (`${protocol}://…`) or the base (`${base_url}/…`) of a URL inside text (FIX-002).
 // - Text (maskText): the literal compared with or assigned to a secret-named identifier is
 //   masked by a tokenizer (`token == "x"`, `u_api_key!=x`, `"client_secret": "x"`,
 //   `setBasicAuth("u", "p")`, also across line breaks and inside an escaped JSON string), and
 //   so are the literals joined to it (`+ "x"`; after an assignment also `|| "x"`, `? "x" : "y"`),
-//   vendor tokens, credentials and the URLs in the text. A condition is code: a value that is code (`previous.u_token`,
-//   `gs.getProperty(…)`) stays. In a log line (maskLogLine) a value is data, whatever its shape.
+//   vendor tokens, credentials and the URLs in the text. Whatever the operator (also `>=`, `<`,
+//   SQL's `LIKE` and `IN` with every element of its list, `addQuery(…, 'CONTAINS', "x")`; a word
+//   in capitals is an operator only in a query builder's call, and the literals in the arguments
+//   after a call's value are masked too, also joined ones), with the literal first
+//   (`"x" == current.u_token`) or behind a getter (`gs.getProperty('x.api_key', '') == "x"`), and
+//   in an encoded-query term inside text (`u_tokenLIKEx`, `u_tokenINx, y`), whose value in a
+//   string literal (found by one forward read of the quotes, which in a condition skips comments
+//   and regular expressions and reads a term after `^` in a comment as one in a literal; a quote
+//   glued to a term opens one where none is open, and inside a literal of the other kind leaves
+//   the read as it is) runs to the term's `^` or the literal's end and on into a literal joined
+//   by `+` or glued to it (a "closing" quote that a word follows opens one; a value that holds a
+//   quote of the other kind is read on from that quote, so a comparison it ran over where the
+//   quotes pair wrongly is masked too), and outside one over a `,` (with a word operator also
+//   over the spaces after it; with a sign only over one that no white space follows); a quote at
+//   a value's start that would end it empty opens it instead (`^u_token='x'`, also in a comment),
+//   one of another kind opens a literal of its own, `==` glued to a field compares (also across a
+//   line break), a quoted value outside a literal is masked as its literals (`u_tokenLIKE'x'`,
+//   `u_tokenIN'x', 'y'`), and a value that took the secret-named name glued to it
+//   (`u_tokenLIKEx<name> == "y"`, also in a string's term value), a quoted name read as a value
+//   and a URL's marker that took such a name in the URL's last part, with any operator after it
+//   and maybe the start of its value (URLs are masked first; in an encoded query too), are read
+//   on as that name, so the value its operator takes, or the rest of a value the URL started (a
+//   literal glued to the marker; in an encoded query the rest of the term), is masked too (a quote
+//   after a marker that ends the string the marker stands in opens no literal, also for the value
+//   the released masking left: `'https://h/x?token=[REDACTED:secret]'; …` ends there; after a
+//   secret name and its operator, also a term's at a string's end, `'client_secret=' += …`, the
+//   value is then what the string is joined to: the literals after `+`, `+=`, `.concat(` or `,`,
+//   `'https://h/x?token=' + '…'`, `gs.info('API token: ', '…')`, but an object's key that is a
+//   quoted secret name, `{"label": "Password:", "password": "…"}`, is read as a name, where what
+//   follows reads as code that joins or ends a statement or a call that more code follows, never a
+//   value of prose after a stray quote, `token = "+aB3/x="`; in a comment only a string the
+//   comment's own quotes open ends so, and in a log line, for a URL's marker, only the quote before
+//   the URL); a value that took a call's start (`'r.setBasicAuth('`) is read on at the call; after
+//   any other marker, outside an encoded query, a compared value is, and a quoted one or a marker
+//   assigned to it, and a compared operand that is code is read on from its start (FIX-002). In an
+//   encoded query a value runs to its term's end, also after a marker. A condition is code: a value
+//   that is code (`previous.u_token`, `gs.getProperty(…)`) stays; so is a script (maskScript: the
+//   journal keeps one so). In a log line (maskLogLine) a value is data, whatever its shape, and a
+//   `,` or `;` that more of it follows starts it (`apiKey=,…`), unless a field of its own follows
+//   (`token=,user=a`).
 //   In an encoded query ("query" mode) a masked value ends at its term's `^`, and each of its
 //   `@` or `,` parts is masked on its own, so `u_token=x^state=1` keeps `^state=1`.
 // A mask reads MARKER and never sits next to an unmasked part of the value it replaced. Every
-// function is idempotent and never throws on malformed input. The patterns and the masking
+// function never throws on malformed input, and each masks again until a pass changes nothing
+// (stable): text whose structure a first pass breaks masks further on a second, so what the
+// knowledge stores and run output shows masks to itself (FIX-002). The patterns and the masking
 // version are in masking.json. This is an accident guard, not a boundary: a script or an admin
 // can encode a value past it.
 
@@ -36,6 +82,7 @@ interface MaskingData {
     webhookHosts: Array<{ id: string; host: string; keep: number }>;
     hookSegments: string[];
     secretSegments: string[];
+    actionSegments: string[];
     highEntropy: { minLength: number; maxMeanWordLength: number; minDigitRuns: number; minDigits: number };
   };
 }
@@ -57,10 +104,21 @@ interface Count {
 
 const MARKER_ONLY = /^\[REDACTED:[a-z]+\]$/;
 const isMarker = (value: string): boolean => MARKER_ONLY.test(value);
+/** Markers and the separators between a value's parts only (`[REDACTED:secret],[REDACTED:secret]`): nothing left to mask. */
+const MARKERS_ONLY = /^[\s,@]*\[REDACTED:[a-z]+\](?:[\s,@]*\[REDACTED:[a-z]+\])*[\s,@]*$/;
 const PLACEHOLDERS_ONLY = /^(?:\$\{[^{}]*\})+$/;
 const isPlaceholder = (value: string): boolean => PLACEHOLDERS_ONLY.test(value);
-/** Kept as they are: empty, already masked (also in quotes, as text masking leaves a quoted value), or `${…}` placeholders only. */
-const keptValue = (value: string): boolean => value === "" || isMarker(value) || isMarker(value.replace(/^["'`]+|["'`]+$/g, "")) || isPlaceholder(value);
+const isQuote = (c: string | undefined): boolean => c === '"' || c === "'" || c === "`";
+/** `value` without the quotes around it, trimmed by index: a regular expression would be quadratic on a run of quotes inside it. */
+function unquoted(value: string): string {
+  let from = 0;
+  let to = value.length;
+  while (from < to && isQuote(value[from])) from++;
+  while (to > from && isQuote(value[to - 1])) to--;
+  return value.slice(from, to);
+}
+/** Kept as they are: empty, already masked (also in quotes, as text masking leaves a quoted value, or part by part), or `${…}` placeholders only. */
+const keptValue = (value: string): boolean => value === "" || isMarker(value) || isMarker(unquoted(value)) || isPlaceholder(value) || MARKERS_ONLY.test(value);
 
 const SECRET_NAME = new RegExp(DATA.secretName.pattern, DATA.secretName.flags.replace("g", ""));
 /**
@@ -159,6 +217,8 @@ function placeholderRuns(text: string): Array<{ text: string; placeholder: boole
 
 const HOOK_SEGMENTS = new Set(DATA.url.hookSegments);
 const SECRET_SEGMENTS = new Set(DATA.url.secretSegments);
+/** Words that follow a secret-named segment as an action, not as its value (`/token/refresh`, `/password/reset`). */
+const ACTION_SEGMENTS = new Set(DATA.url.actionSegments);
 const HIGH_ENTROPY = DATA.url.highEntropy;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SYS_ID = /^[0-9a-f]{32}$/;
@@ -198,8 +258,12 @@ const decoded = (segment: string): string => {
   }
 };
 
-/** A value after a secret-named segment (`/key/<value>`) rather than a word (`/token/refresh`). */
-const valueLike = (segment: string): boolean => /\d/.test(segment) || segment.length >= 16 || /.[A-Z]/.test(segment) || /[^A-Za-z_-]/.test(segment);
+/**
+ * A path segment that names a secret, whose next segment is masked: one of url.secretSegments
+ * (`key`, `token`, `sig`, …) or a secret-named identifier (`client_secret`, `x-api-key`,
+ * `refresh_token`; secretName or the analyzer's fieldNames).
+ */
+const secretSegment = (lower: string): boolean => SECRET_SEGMENTS.has(lower) || (lower.length <= 64 && isSecretName(lower));
 
 /** The path segments a webhook host keeps before the credential; undefined for any other host. */
 const webhookKeep = (host: string): number | undefined => DATA.url.webhookHosts.find((rule) => rule.host === host)?.keep;
@@ -283,6 +347,19 @@ function maskAuthority(authority: string, count: Count): { text: string; host: s
 }
 
 const BARE_HOST = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?$/;
+/** A scheme with its `//`: letters (`https://`) or a `${…}` placeholder (`${protocol}://`, FIX-002). */
+const SCHEME = /^(?:(?:[A-Za-z][A-Za-z0-9+.-]*|\$\{[^{}]{0,64}\}):)?\/\//;
+/** Characters at most of a `${…}` placeholder that stands for a URL's scheme or base. */
+const PLACEHOLDER_MAX = 66;
+
+/** The start of the `${…}` placeholder whose `}` is at `close`, within PLACEHOLDER_MAX characters; -1 when there is none. */
+function placeholderOpen(text: string, close: number): number {
+  for (let p = close - 1; p > 0 && close - p < PLACEHOLDER_MAX; p--) {
+    const c = text[p];
+    if (c === "}" || c === "{") return c === "{" && text[p - 1] === "$" ? p - 1 : -1;
+  }
+  return -1;
+}
 
 /** One URL without surrounding white space. */
 function maskOneUrl(url: string, options: UrlOptions, count: Count): string {
@@ -302,7 +379,7 @@ function maskOneUrl(url: string, options: UrlOptions, count: Count): string {
   let head = "";
   let path = rest;
   let host = "";
-  const scheme = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\//.exec(rest);
+  const scheme = SCHEME.exec(rest);
   if (scheme) {
     const slash = findOutside(rest, "/", scheme[0].length);
     const authority = maskAuthority(slash < 0 ? rest.slice(scheme[0].length) : rest.slice(scheme[0].length, slash), count);
@@ -349,7 +426,7 @@ function maskFragment(fragment: string, options: UrlOptions, count: Count): stri
   return findOutside(fragment, "=") >= 0 ? maskQuery(fragment, options, count) : fragment;
 }
 
-/** The path: webhook hosts and hook segments mask everything after them, secret segments the next value, the rest segment by segment. */
+/** The path: webhook hosts and hook segments mask everything after them, a secret-named segment its next one, the rest segment by segment. */
 function maskPath(path: string, host: string, options: UrlOptions, count: Count): string {
   if (path === "") return path;
   const segments = splitOutside(path, "/");
@@ -377,29 +454,103 @@ function maskPath(path: string, host: string, options: UrlOptions, count: Count)
       continue;
     }
     const lower = segment.toLowerCase();
-    if (keep !== undefined) {
-      out.push(segment);
-      keep--;
-      if (keep <= 0) hidden = true;
-      continue;
-    }
     if (HOOK_SEGMENTS.has(lower)) {
       out.push(segment);
       hidden = true;
       continue;
     }
-    if (SECRET_SEGMENTS.has(previous) && !keptValue(segment) && valueLike(segment)) {
+    // The segment after a secret-named one is its value, whatever it holds (FIX-002); an action word or a placeholder stays.
+    if (secretSegment(previous) && !keptValue(segment) && !ACTION_SEGMENTS.has(lower)) {
       count.n++;
       out.push(MARKER);
-    } else out.push(maskSegment(segment, options, count));
-    previous = lower;
+    } else {
+      const encoded = maskEncodedSegment(segment, options, count);
+      out.push(encoded?.text ?? maskSegment(segment, options, count));
+      // A hook segment behind `%2F` hides the rest of the path, as a plain one does.
+      if (encoded?.hook) {
+        hidden = true;
+        collapsing = true;
+      }
+    }
+    previous = lastPiece(lower);
+    // A webhook host's first segments go through these rules as any other segment does; the path after them is hidden.
+    if (keep !== undefined && --keep <= 0) hidden = true;
   }
   return out.join("/");
 }
 
+/** A slash encoded as `%2F` inside a segment. */
+const ENCODED_SLASH = /%2f/i;
+/** The last non-empty part of a lower-cased segment after its encoded slashes (`abc%2ftoken` gives `token`): the segment a next one follows. */
+function lastPiece(lower: string): string {
+  if (lower.includes("${") || !lower.includes("%2f")) return lower;
+  const pieces = lower.split("%2f").filter((piece) => piece !== "");
+  return pieces[pieces.length - 1] ?? "";
+}
+
+/**
+ * A segment whose encoded slash hides a secret-named or a hook segment (`token%2F<value>`,
+ * `hooks%2F<value>`): the text before that name masked as a segment, the name, and everything after
+ * its `%2F` masked as one value (an action word or a placeholder stays). When maskSegment masks a
+ * part of the segment too (a `name=value` or matrix value around it, a token), the whole segment is
+ * one value, so that nothing it masks shows. Undefined when the segment hides no such name, so that
+ * maskSegment masks it whole as before (`sig=a%2Fb` and `x;token=a%2Fb` keep their values whole).
+ */
+function maskEncodedSegment(segment: string, options: UrlOptions, count: Count): { text: string; hook: boolean } | undefined {
+  if (segment.includes("${") || !ENCODED_SLASH.test(segment)) return undefined;
+  const pieces = segment.split(/(%2f)/i);
+  let at = 0;
+  for (let n = 0; n + 2 < pieces.length; n += 2) {
+    const original = pieces[n] as string;
+    const piece = original.toLowerCase();
+    const valueAt = at + original.length + 3;
+    const hook = HOOK_SEGMENTS.has(piece);
+    if (piece !== "" && (hook || secretSegment(piece))) {
+      const value = segment.slice(valueAt);
+      if (value === "") return undefined;
+      if (maskSegment(segment, options, { n: 0 }) !== segment) {
+        count.n++;
+        return { text: MARKER, hook };
+      }
+      const before = at > 3 ? `${maskSegment(segment.slice(0, at - 3), options, count)}${segment.slice(at - 3, at)}` : segment.slice(0, at);
+      let shown = value;
+      if (!keptValue(value) && (hook || !ACTION_SEGMENTS.has(value.toLowerCase()))) {
+        count.n++;
+        shown = MARKER;
+      }
+      return { text: `${before}${segment.slice(at, valueAt)}${shown}`, hook };
+    }
+    at = valueAt;
+  }
+  return undefined;
+}
+
 /** An endpoint (OD-21 P9): scheme, host, port and path stay, credentials and parameter values go. */
 export function maskUrl(url: string): string {
-  return maskUrlCounted(url, { drop: true }, { n: 0 });
+  return stable(url, (text, count) => maskUrlCounted(text, { drop: true }, count)).value;
+}
+
+/** Passes at most that a value is masked until masking it again changes nothing (stable). */
+const STABLE_PASSES = 3;
+
+/**
+ * `value` masked by `mask` again until a pass changes nothing, STABLE_PASSES passes at most, and how
+ * many values the passes masked: text whose structure a first pass breaks (a value that takes a
+ * backslash before a quote, or the start of a call) masks further on a second, so what the knowledge
+ * stores and what run output shows masks to itself (FIX-002). Text that a third pass still changes
+ * (broken text, such as `u_token=' 'u_token=' 'u_token=' 'u_token='…`) becomes one marker.
+ */
+function stable(value: string, mask: (text: string, count: Count) => string): { value: string; count: number } {
+  let current = value;
+  let total = 0;
+  for (let n = 0; n < STABLE_PASSES; n++) {
+    const count = { n: 0 };
+    const next = mask(current, count);
+    if (next === current) return { value: current, count: total };
+    total += count.n;
+    current = next;
+  }
+  return { value: MARKER, count: total + 1 };
 }
 
 function maskUrlCounted(url: string, options: UrlOptions, count: Count): string {
@@ -416,26 +567,121 @@ function maskUrlCounted(url: string, options: UrlOptions, count: Count): string 
   return `${url.slice(0, start)}${maskTokens(maskOneUrl(core, options, count), count)}${url.slice(end)}`;
 }
 
+/** What a masked URL's marker took of a secret-named name in the URL's last part (tookName). */
+interface Took {
+  /** The operator after the name, taken too; "" when the URL ends with the name. */
+  operator: string;
+  /**
+   * The URL took the start of the value too (`…/key/<value>u_token=<value>`), or a word operator
+   * whose value starts glued to it (`…/key/<value>u_tokenLIKE`): the value goes on only glued to
+   * the marker, as a quoted literal right after it or, in an encoded query, to the term's end.
+   */
+  value: boolean;
+  /** The quote right before the URL, which opens the string it stands in (`"https://…"`); undefined when none. */
+  open?: string;
+}
+
+/** Operators that may stand inside a URL after a name, longest first (`<` and `>` end a URL). */
+const URL_OPERATORS = ["===", "!==", "==", "!=", ":=", "=", ":"];
+
 /**
- * The `scheme://…` URLs inside `text`, each masked; a URL ends at white space, a quote, `<`, `>`
- * or `^`. A URL with escaped slashes (`https:\/\/…` in a JSON string) is masked unescaped and
- * escaped again.
+ * What the last part of a URL (after its last `/`) holds of a secret-named name: the last such name
+ * with an operator after it (`…/key/<value>password==`, `…/key/<value>u_token=<value>`; a word
+ * operator glued to a field in lower case, `u_tokenLIKE`), or the name that ends the URL
+ * (`…/key/<value>current.u_token`); undefined when it holds none. One scan; each name is read for
+ * 64 characters at most, and base64 padding (`?sig=abc=`) names nothing.
  */
-function maskUrlsIn(text: string, options: UrlOptions, count: Count): string {
+function tookName(url: string): Took | undefined {
+  let took: Took | undefined;
+  /** Where the identifier run, and the run of field characters in it, that `p` stands in started; -1 when none. */
+  let run = -1;
+  let field = -1;
+  for (let p = url.lastIndexOf("/") + 1; p <= url.length; p++) {
+    const code = p < url.length ? url.charCodeAt(p) : -1;
+    if (identChar(code)) {
+      if (run < 0) run = p;
+      if (fieldChar(code)) {
+        if (field < 0) field = p;
+        continue;
+      }
+      const operator = field >= 0 && code >= 65 && code <= 90 ? URL_WORD_OPERATORS.find((op) => url.startsWith(op, p)) : undefined;
+      if (operator !== undefined && isSecretName(url.slice(Math.max(field, p - 64), p))) took = { operator, value: true };
+      field = -1;
+      continue;
+    }
+    if (run >= 0 && isSecretName(url.slice(Math.max(run, p - 64), p))) {
+      const operator = p === url.length ? "" : URL_OPERATORS.find((op) => url.startsWith(op, p));
+      if (operator !== undefined) took = { operator, value: operator !== "" && p + operator.length < url.length };
+    }
+    run = -1;
+    field = -1;
+  }
+  return took;
+}
+
+/**
+ * The URLs inside `text`, each masked: `scheme://…`, also with a `${…}` placeholder as its scheme
+ * (`${protocol}://…`) or its base (`${base_url}/…`, FIX-002). A URL ends at white space, a quote,
+ * `<`, `>` or `^`, and before a `:` or `(` that ends it there and a credential call's name glued
+ * before that `(` (`…/key/<value>r.setBasicAuth(`). A URL with escaped slashes
+ * (`https:\/\/…` in a JSON string) is masked unescaped and escaped again. `named` gets where each
+ * marker ends that closes a masked URL whose last part holds a secret-named name (tookName), with
+ * what the URL took: the value took the name, and the tokenizer reads such a marker as the name,
+ * after which an operator the URL took is read already and a value it took goes on (maskPairs).
+ */
+function maskUrlsIn(text: string, options: UrlOptions, count: Count, named?: Map<number, Took>): string {
   let out = "";
   let copied = 0;
+  /** The length of a credential call's name that ends the URL at [from, to) before its `(` (`…/key/<value>r.setBasicAuth(`): it is no part of the URL. */
+  const glued = (from: number, to: number): number => {
+    if (text[to] !== "(") return 0;
+    for (const name of CREDENTIAL_CALLS.keys()) if (to - name.length > from && text.slice(to - name.length, to).toLowerCase() === name) return name.length;
+    return 0;
+  };
+  /** Appends the text before the URL at `start` and the URL masked; records where its marker ends when it took a name. */
+  const put = (start: number, url: string, masked: string): void => {
+    out += text.slice(copied, start) + masked;
+    if (named === undefined || !masked.endsWith(MARKER)) return;
+    // A `:` that ended the URL was left after it, to be read as an operator after the marker.
+    const took = tookName(url);
+    if (took !== undefined) named.set(out.length, isQuote(text[start - 1]) ? { ...took, open: text[start - 1] } : took);
+  };
   let from = 0;
   let plain = text.indexOf("://");
   let escaped = text.indexOf(":\\/\\/");
-  while (plain >= 0 || escaped >= 0) {
+  let based = text.indexOf("}/");
+  while (plain >= 0 || escaped >= 0 || based >= 0) {
     if (plain >= 0 && plain < from) plain = text.indexOf("://", from);
     if (escaped >= 0 && escaped < from) escaped = text.indexOf(":\\/\\/", from);
-    if (plain < 0 && escaped < 0) break;
-    const slashes = escaped >= 0 && (plain < 0 || escaped < plain);
-    const at = slashes ? escaped : plain;
+    if (based >= 0 && based < from) based = text.indexOf("}/", from);
+    const at = Math.min(...[plain, escaped, based].filter((hit) => hit >= 0));
+    if (at === Infinity) break;
+    if (at === based) {
+      // A placeholder base: the URL starts at its `${`.
+      const start = placeholderOpen(text, at);
+      if (start < 0 || start < copied) {
+        from = at + 2;
+        continue;
+      }
+      let end = at + 2;
+      while (end < text.length && !/[\s"'`<>^]/.test(text[end] as string)) end++;
+      while (end - 1 > at + 2 && (text[end - 1] === ":" || text[end - 1] === "(")) end--;
+      end -= glued(at + 2, end);
+      const url = text.slice(start, end);
+      put(start, url, maskOneUrl(url, options, count));
+      copied = end;
+      from = end;
+      continue;
+    }
+    const slashes = at === escaped;
     let start = at;
     while (start > 0 && at - start < 32 && /[A-Za-z0-9+.-]/.test(text[start - 1] as string)) start--;
     while (start < at && !/[A-Za-z]/.test(text[start] as string)) start++;
+    // A placeholder as the scheme: `${protocol}://…`.
+    if (start === at && text[at - 1] === "}") {
+      const open = placeholderOpen(text, at - 1);
+      if (open >= 0) start = open;
+    }
     if (start === at || start < copied) {
       from = at + 3;
       continue;
@@ -448,9 +694,13 @@ function maskUrlsIn(text: string, options: UrlOptions, count: Count): string {
       }
       end++;
     }
+    // A `:` or `(` that ends a URL (a name glued to its last segment, `…/key/<value>password: '…'`, a call's start
+    // `…/key/<value>g_form.setValue('u_password', '…')`, or prose) is no part of it: the tokenizer reads it after the
+    // masked URL, as an operator or a call.
+    while (end - 1 > at + 3 && (text[end - 1] === ":" || text[end - 1] === "(")) end--;
+    end -= glued(at + 3, end);
     const url = text.slice(start, end);
-    out +=
-      text.slice(copied, start) + (slashes ? maskOneUrl(url.replace(/\\\//g, "/"), options, count).replace(/\//g, "\\/") : maskOneUrl(url, options, count));
+    put(start, url, slashes ? maskOneUrl(url.replace(/\\\//g, "/"), options, count).replace(/\//g, "\\/") : maskOneUrl(url, options, count));
     copied = end;
     from = end;
   }
@@ -463,7 +713,7 @@ function maskUrlsIn(text: string, options: UrlOptions, count: Count): string {
 const identChar = (code: number): boolean =>
   (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 46 || code === 36 || code === 45;
 /** Comparison and assignment operators after a secret-named identifier, longest first. */
-const OPERATORS = ["===", "!==", "==", "!=", "<>", ":=", "=", ":"];
+const OPERATORS = ["===", "!==", "==", "!=", "<>", ">=", "<=", ":=", "=", ":", ">", "<"];
 /** An unquoted value in code (a condition of the knowledge) ends at one of these. */
 const CODE_VALUE_END = /[\s"'`,;&)\]}<>|^]/;
 /** An unquoted value in a log line is data: it ends only at white space, a quote, `,`, `;` or `&` (as B-216's pattern did). */
@@ -474,13 +724,34 @@ const NOT_SECRET = new Set(["null", "undefined", "true", "false", "NaN", "new", 
 const BARE_PASS = /^pass$/i;
 const PASS_COUNT = /^\d{1,3}$/;
 /** Comparisons: their value ends before a `?`, `||` or `??` that follows it (`a == "…" ? "x" : "y"`), which binds looser. */
-const COMPARISONS = new Set(["===", "!==", "==", "!=", "<>"]);
+const COMPARISONS = new Set(["===", "!==", "==", "!=", "<>", ">=", "<=", ">", "<"]);
+/** The comparisons a literal may make with a secret-named operand on its right (`'…' == current.u_token`), longest first. */
+const LEFT_COMPARISONS = ["===", "!==", "==", "!=", "<>", ">=", "<=", ">", "<"];
+/** A character that starts a value: after a quote, it shows the quote opens a literal, as no closing quote is glued to one in valid code. */
+const VALUE_START = /^[A-Za-z0-9_$]$/;
+/** Literals and paths joined by `+` at most before a comparison (`'a' + x + 'b' == current.u_token`). */
+const JOIN_MAX = 8;
+/**
+ * SQL's pattern and list operators after a name and white space (a join clause:
+ * `inc_u_token LIKE '…'`, `inc_u_token NOT IN ('…', '…')`); in capitals before any value, in other
+ * cases only before a quoted value or a list.
+ */
+const SQL_OPERATOR = /^(?:NOT[ \t]+)?(?:LIKE|IN)(?![\w$.-])/i;
 /** How a script prints an object (`token: [object GlideRecord]`): never a secret. */
 const OBJECT_TEXT = /^\[object [A-Za-z][\w$.]*\]/;
 const MARKER_AT = /^\[REDACTED:[a-z]+\]/;
 /** Encoded-query operators, longest first; the analyzer's list. */
 const QUERY_OPERATORS = [...ENCODED_QUERY_OPERATORS].sort((a, b) => b.length - a.length);
-const OPERATOR_LITERALS = new Set([...ENCODED_QUERY_OPERATORS, "==", "===", "!=="]);
+/** Encoded-query operators that take no value. */
+const NO_VALUE_OPERATORS = new Set(["ISEMPTY", "ISNOTEMPTY", "ANYTHING", "EMPTYSTRING", "VALCHANGES"]);
+/** The word operators that take a value of their own and may stand in a URL (no space in them), longest first: `LIKE`, `STARTSWITH`, `IN`, … */
+const URL_WORD_OPERATORS = QUERY_OPERATORS.filter((op) => /^[A-Z]+$/.test(op) && !NO_VALUE_OPERATORS.has(op) && !FIELD_VALUE_OPERATORS.has(op));
+/** The operators of `addQuery(field, operator, value)`: the encoded query's and GlideRecord's own (`CONTAINS`, `DOES NOT CONTAIN`). */
+const OPERATOR_LITERALS = new Set([...ENCODED_QUERY_OPERATORS, "==", "===", "!==", "CONTAINS", "DOES NOT CONTAIN"]);
+/** A word in capitals, as an operator literal is written (`'MATCHES'`, `'NOT LIKE'`): an operator only in a query builder's call. */
+const CAPITALS = /^[A-Z][A-Z_ ]{0,31}$/;
+/** GlideRecord's query builders, whose operator may stand between the field and its value (`addQuery("u_token", "CONTAINS", "…")`). */
+const QUERY_BUILDERS = new Set(["addquery", "addorcondition", "addcondition"]);
 const CREDENTIAL_CALLS = new Map(DATA.credentialCalls.map((c) => [c.name.toLowerCase(), c.argument]));
 /** Methods that return the value of a field, as in `current.u_token.toString() == "…"`. */
 const VALUE_METHODS = "toString|getValue|getDisplayValue|valueOf|trim|toLowerCase|toUpperCase";
@@ -538,6 +809,193 @@ function skipSpace(text: string, at: number, end: number): number {
   let k = at;
   while (k < end && k - at < SPACE_MAX && isSpace(text[k])) k++;
   return k;
+}
+
+/** Words after which a literal or a name may stand in code (`return '…'`, `case "…"`, `var x`, `new X`). */
+const LEADING_KEYWORDS = new Set([
+  "return",
+  "typeof",
+  "case",
+  "in",
+  "of",
+  "new",
+  "delete",
+  "void",
+  "throw",
+  "instanceof",
+  "yield",
+  "await",
+  "var",
+  "let",
+  "const",
+  "else",
+  "do",
+]);
+
+/** Words that start a statement (`var password = …`). */
+const STATEMENT_KEYWORDS = new Set(["var", "let", "const", "if", "for", "while", "return", "function", "throw", "try", "switch"]);
+
+/** Words that are operators between two operands (`'token=' in params`), so they may follow one. */
+const BINARY_KEYWORDS = new Set(["in", "instanceof"]);
+
+/** How far codeFollows reads after a string's end. */
+const FOLLOW_MAX = 256;
+
+/** What joins a string to the literal right after it: `+`, `+=`, `,`, `.concat(`. */
+const JOINS = new Set(["+", "+=", ",", ".concat("]);
+
+/** A `name=` or `name:` field at the start of the text (`user=admin`, `code: 401`), looked for over FIELD_MAX characters. */
+const FIELD_START = /^[A-Za-z_][\w.-]*[ \t]*[=:]/;
+const FIELD_MAX = 128;
+
+const wordChar = (code: number): boolean =>
+  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+
+/**
+ * True when the text from `at`, right after a quote that may end a string, reads as code that joins
+ * the string to something or goes on past it, within FOLLOW_MAX characters: `+`, `+=`, `,` or
+ * `.concat(` alone before a literal (`"…?api_key=" + "…"`), or names, numbers, literals, operators and
+ * brackets, never two operands side by side on one line (the string is the first: `'token=' x()` reads
+ * as no code; `in` and `instanceof` are operators), up to the end of a statement or a call that
+ * more code follows (`;`, `)` or a line break, white space, then a statement's keyword or a name that
+ * `.`, `(`, `[` or `=` follows: `' + key); var password = …`), or, starting with `+`, `,` or `.`, up
+ * to the text's end after a literal that `+` joins or an argument (`' + key + '&f=' + '…'`,
+ * `', token, "…")`; in a condition also after the end of a statement or a call). A value of prose
+ * after a stray quote reads so only where it holds such code (`token = "+aB3/x="` and `";x;"` do
+ * not). Comments are skipped in a condition (code), and in a log line once a statement has ended
+ * where code follows them within the window (a comment between `… + t);` and `var password = …`);
+ * there commented-out code that only comments follow is read as text (`… + t); // x = 1; …`).
+ */
+function codeFollows(text: string, at: number, end: number, mode: ValueMode): boolean {
+  const stop = Math.min(end, at + FOLLOW_MAX);
+  /** The last token was a name, a number, a literal or a closing bracket: the string that just closed is one. */
+  let operand = true;
+  /** The text of the tokens read, while it may still be one of JOINS. */
+  let head = "";
+  /** After `;`, `)` or an operand that a line break ends: 1; and white space: 2; and a name: 3. */
+  let stage = 0;
+  /** A literal that `+` joins, or an argument, was read. */
+  let joined = false;
+  /** Where the comment at `from` ends: past a block comment's close, at a line comment's line end; -1 past the window. */
+  const commentEnd = (from: number): number => {
+    if (text[from + 1] === "*") {
+      const close = text.slice(from + 2, stop).indexOf("*/");
+      return close < 0 ? -1 : from + close + 4;
+    }
+    let q = from + 2;
+    while (q < stop && text[q] !== "\n" && text[q] !== "\r") q++;
+    return q < stop || stop === end ? q : -1;
+  };
+  /** In a log line: where the code after the comments skipped last starts. */
+  let codeAt = -1;
+  /** In a log line: a comment was read on as text, and so is every later one. */
+  let readOn = false;
+  /** In a log line: a block comment was left open within the window, so a later one is read on as text too. */
+  let blockOpen = false;
+  let p = at;
+  while (p < stop) {
+    const c = text[p] as string;
+    const code = text.charCodeAt(p);
+    if (code === 32 || (code >= 9 && code <= 13) || (code > 127 && isSpace(c))) {
+      if ((c === "\n" || c === "\r") && operand) stage = 2;
+      else if (stage === 1) stage = 2;
+      if (c === "\n" || c === "\r") operand = false;
+      p++;
+      continue;
+    }
+    if (mode !== "code" && stage > 0 && !readOn && c === "/" && (text[p + 1] === "/" || (text[p + 1] === "*" && !blockOpen))) {
+      // In a log line a comment after a statement's end is skipped where code follows it within the window
+      // (`… + t); /* note */ var password = …`); where only comments follow it to the text's end, a yes at the end
+      // stands. Otherwise, as where it runs past the window or is left open (a reason writes `*/` as `* /`), the
+      // comment is read on as text, as commented-out code (`… + t); // x = 1; var password = …`); after a block
+      // comment left open, a later line comment is still looked through.
+      const close = commentEnd(p);
+      if (close >= 0 && codeAt < close) {
+        let q = close;
+        let comment = false;
+        for (;;) {
+          while (q < stop && isSpace(text[q])) q++;
+          comment = q < stop && text[q] === "/" && (text[q + 1] === "/" || text[q + 1] === "*");
+          const next = comment ? commentEnd(q) : -1;
+          if (next < 0) break;
+          q = next;
+        }
+        if (q < stop && !comment) codeAt = q;
+        else if (q >= end && joined && "+,.".includes(head[0] ?? "")) return true;
+      }
+      if (close >= 0 && codeAt >= close) {
+        p = close;
+        continue;
+      }
+      if (close < 0 && text[p + 1] === "*") blockOpen = true;
+      else readOn = true;
+    }
+    if (mode === "code" && c === "/" && text[p + 1] === "/") {
+      p += 2;
+      while (p < stop && text[p] !== "\n" && text[p] !== "\r") p++;
+      continue;
+    }
+    if (mode === "code" && c === "/" && text[p + 1] === "*") {
+      const close = text.slice(p + 2, stop).indexOf("*/");
+      if (close < 0) return false;
+      p += close + 4;
+      continue;
+    }
+    let q = p + 1;
+    if (isQuote(c)) {
+      if (JOINS.has(head)) return true;
+      // A literal of its own, closed on its line (a template literal may span lines).
+      const literal = operand ? undefined : quotedAt(text, p, stop);
+      if (literal === undefined) return false;
+      if (c !== "`") for (let r = literal.start; r < literal.end; r++) if (text[r] === "\n" || text[r] === "\r") return false;
+      joined ||= "+,(".includes(text[skipSpaceBack(text, at, p) - 1] ?? " ");
+      q = literal.end + 1;
+      operand = true;
+      stage = 0;
+    } else if (wordChar(code)) {
+      while (q < stop && wordChar(text.charCodeAt(q))) q++;
+      const word = q - p <= 10 ? text.slice(p, q) : "";
+      if (stage === 2 && STATEMENT_KEYWORDS.has(word)) return true;
+      if (operand && stage !== 2 && !BINARY_KEYWORDS.has(word)) return false;
+      operand = !LEADING_KEYWORDS.has(word);
+      stage = stage === 2 ? 3 : 0;
+    } else if (c === ")" || c === "]") {
+      operand = true;
+      stage = c === ")" ? 1 : 0;
+    } else if (c === "(" || c === ";" || c === ",") {
+      if (stage === 3 && c === "(") return true;
+      operand = false;
+      stage = c === ";" ? 1 : 0;
+    } else if (c === "{" && (stage === 1 || stage === 2)) {
+      // A block after a statement's end or a condition's `)`: a statement may start in it (`if (…) { var password = …`).
+      operand = false;
+      stage = 2;
+    } else if ("[{}.:?=!&|+-*/%<>~^".includes(c)) {
+      if (stage === 3 && (c === "." || c === "[" || c === "=")) return true;
+      operand = false;
+      stage = 0;
+    } else return false;
+    if (head.length <= 8) head += text.slice(p, Math.min(q, p + 9));
+    p = q;
+  }
+  return p >= end && ((mode === "code" && stage > 0) || (joined && "+,.".includes(head[0] ?? "")));
+}
+
+/** Where the white space that ends [from, to) starts, after at most SPACE_MAX characters of it. */
+function skipSpaceBack(text: string, from: number, to: number): number {
+  let p = to;
+  while (p > from && to - p < SPACE_MAX && isSpace(text[p - 1])) p--;
+  return p;
+}
+
+/** The lower-cased name of the method whose call opens at `open` (`gr.addQuery (` gives `addquery`); empty when no name stands before it. */
+function calleeAt(text: string, start: number, open: number): string {
+  let p = open;
+  while (p > start && open - p < SPACE_MAX && isSpace(text[p - 1])) p--;
+  const to = p;
+  while (p > start && to - p < 256 && identChar(text.charCodeAt(p - 1))) p--;
+  const name = text.slice(p, to);
+  return name.slice(name.lastIndexOf(".") + 1).toLowerCase();
 }
 
 /** The index of the first line break at or after `from` before `end`; `end` when none. */
@@ -604,10 +1062,11 @@ function valueAt(text: string, at: number, end: number, mode: ValueMode): { star
     const stop = mode === "query" ? end : lineEnd(text, at, end);
     return { start: at + delimiter.length, end: stop, next: stop, quoted: true };
   }
+  // In a query the value runs to the term's end, as maskTerm reads it, also after a marker.
+  if (mode === "query") return { start: at, end, next: end, quoted: false };
   // Already masked: the whole marker, though `]` ends an unquoted value in code.
   const marker = MARKER_AT.exec(text.slice(at, Math.min(end, at + 32)))?.[0];
   if (marker) return { start: at, end: at + marker.length, next: at + marker.length, quoted: false };
-  if (mode === "query") return { start: at, end, next: end, quoted: false };
   const stop = mode === "code" ? CODE_VALUE_END : DATA_VALUE_END;
   let p = at;
   while (p < end && !stop.test(text[p] as string)) p++;
@@ -660,7 +1119,8 @@ function isCode(text: string, at: number, end: number, mode: ValueMode): boolean
  * `?` and `:`, the arguments of its calls split by `,`. Its quoted literals are masked
  * (`current.u_x + "…"`, `gs.getProperty('x.y') || "…"`, the default of
  * `gs.getProperty('x.y', "…")`) except the first operand of a call or an index, which names a
- * property or a field (`gs.getProperty('x_acme.token.name')`, `map['key']`). After a comparison
+ * property or a field (`gs.getProperty('x_acme.token.name')`, `map['key']`), but not of `concat`,
+ * whose arguments are joined to the value (`'…'.concat("…")`). After a comparison
  * (`compared`) the value binds tighter than `?`, `||` and `??`: outside brackets they end it, so
  * the branches in `a == "…" ? "x" : "y"` stay; after an assignment they are part of the value.
  * `code`: the chain starts with an operand, a value that is code; else with the join after a
@@ -687,6 +1147,8 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
   let operand = code;
   let ternary = 0;
   let name: number | undefined;
+  /** The path read last, while it is the operand a call may follow. */
+  let callee: string | undefined;
   let p = at;
   for (;;) {
     p = skipSpace(text, p, stop);
@@ -700,6 +1162,7 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
       // The first operand of a call or an index names a property or a field; any later one is a value.
       const named = first[first.length - 1] === true && c !== ")" && c !== "]";
       if (named) first[first.length - 1] = false;
+      callee = path;
       if (delimiter) {
         const literal = literalAt(text, p, stop, delimiter);
         if (!literal) return p;
@@ -730,7 +1193,8 @@ function maskValueChain(text: string, at: number, end: number, code: boolean, co
     }
     // After an operand: a call, an index, a member, a closing bracket or a join.
     if (c === "(" || c === "[") {
-      open(c === "(" ? ")" : "]", true);
+      open(c === "(" ? ")" : "]", c === "[" || callee === undefined || !/(?:^|\.)concat$/.test(callee));
+      callee = undefined;
       p++;
       operand = true;
       name = undefined;
@@ -806,6 +1270,22 @@ function callArgument(text: string, open: number, end: number, index: number): {
   return undefined;
 }
 
+/** A secret-named operand (see operand). */
+interface Operand {
+  /** Where its operator may start. */
+  k: number;
+  /** A quoted name (`"api_key"`): `>` and `<` after it are no comparison. */
+  quoted: boolean;
+  /** `,` may be its operator: a quoted name that opens a call's arguments or a pair (`setRequestHeader("X-API-Key", "…")`). */
+  comma?: "call" | "pair";
+  /** The `(` of the call whose first argument the quoted name is (`gs.getProperty('x.api_key', '')`): the call's value may be compared. */
+  call?: number;
+  /** The operator read already, right before `k`: a URL's marker took it with the name (`…/key/<value>u_token=` masked whole). */
+  operator?: string;
+  /** The URL's marker took the start of the value too (Took.value): the value goes on right at `k`, glued to it. */
+  inside?: boolean;
+}
+
 /**
  * The name at [i, j) as a secret-named operand, and where its operator may start: the name itself
  * (`password`, `"api_key"`, `\"client_secret\"`) or its value read by a method
@@ -813,7 +1293,7 @@ function callArgument(text: string, open: number, end: number, index: number): {
  * `String(current.u_api_key)`). `comma`: a quoted name without suffixes, whose operator may be `,`
  * (`setRequestHeader("X-API-Key", "…")`). Undefined when the name is no secret.
  */
-function operand(text: string, start: number, i: number, j: number, end: number): { k: number; comma?: "call" | "pair" } | undefined {
+function operand(text: string, start: number, i: number, j: number, end: number): Operand | undefined {
   const name = text.slice(i, j);
   let k = j;
   /** Where the quoted name's opening delimiter starts; -1 for a name without one. */
@@ -836,12 +1316,13 @@ function operand(text: string, start: number, i: number, j: number, end: number)
     if (!suffix) break;
     k += suffix[0].length;
   }
-  if (opened < 0 || k !== named) return { k };
+  const quoted = opened >= 0;
+  if (!quoted || k !== named) return { k, quoted };
   // `,` is an operator only after a quoted name that opens a call's arguments or a pair, never after a name in a list of names.
   let before = opened - 1;
   while (before >= start && opened - before <= SPACE_MAX && isSpace(text[before])) before--;
   const bracket = before >= start ? text[before] : undefined;
-  return bracket === "(" ? { k, comma: "call" } : bracket === "[" ? { k, comma: "pair" } : { k };
+  return bracket === "(" ? { k, quoted, comma: "call", call: before } : bracket === "[" ? { k, quoted, comma: "pair" } : { k, quoted };
 }
 
 /** Where a quoted literal starts after `after`: right there, or after white space when `spaced`; undefined otherwise. */
@@ -864,27 +1345,841 @@ function releasedLeftover(text: string, at: number, end: number, spaced: boolean
 }
 
 /**
+ * `>` and `<` compare only after a bare name (the name at `i`, the operator at `at`): never after
+ * a quoted one, in a tag (`<token>`, `</token>`), in a shift (`>>`, `<<`) or before `/` and `!`.
+ */
+function bareComparison(text: string, i: number, at: number, operator: string, quoted: boolean): boolean {
+  if (operator !== ">" && operator !== "<") return true;
+  const next = text[at + 1];
+  if (quoted || next === operator) return false;
+  return operator === ">" ? text[i - 1] !== "<" && !(text[i - 1] === "/" && text[i - 2] === "<") : next !== "/" && next !== "!";
+}
+
+/** A field name's characters in an encoded query (`u_ref.u_token`). */
+const fieldChar = (code: number): boolean => (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 95 || code === 46;
+
+/**
+ * The field and operator of an encoded-query term in the identifier run at [i, j), whatever the field
+ * names: a field in lower case (after `OR` or `NQ`) with an operator glued to it, in capitals inside
+ * the run (`LIKE`, `STARTSWITH`, `IN`, `NOT IN`, …; `word`) or a sign right after it (`=`, `!=`,
+ * `>=`, …; `=` and `!=` with the `=` glued after them, a comparison: `password=='…'`); undefined
+ * otherwise.
+ */
+function termShapeAt(text: string, i: number, j: number): { field: number; at: number; operator: string; word: boolean } | undefined {
+  let field = i;
+  if ((text.startsWith("OR", i) || text.startsWith("NQ", i)) && fieldChar(text.charCodeAt(i + 2))) field = i + 2;
+  let p = field;
+  while (p < j && fieldChar(text.charCodeAt(p))) p++;
+  if (p === field) return undefined;
+  const word = p < j;
+  let operator = QUERY_OPERATORS.find((op) => text.startsWith(op, p) && word === /^[A-Z]/.test(op));
+  if (operator === "=" || operator === "!=") while (operator.length < 3 && text[p + operator.length] === "=") operator += "=";
+  return operator === undefined ? undefined : { field, at: p, operator, word };
+}
+
+/**
+ * An encoded-query term in the identifier run at [i, j) (`addEncodedQuery("u_tokenLIKE…^active=true")`,
+ * a log line; see termShapeAt): where its value starts, when the field is secret-named and the
+ * operator takes a value that names no other field (`SAMEAS`, `GT_FIELD`, …); undefined otherwise.
+ */
+function queryTermAt(text: string, i: number, j: number): { value: number; word: boolean } | undefined {
+  const term = termShapeAt(text, i, j);
+  if (term === undefined || FIELD_VALUE_OPERATORS.has(term.operator) || NO_VALUE_OPERATORS.has(term.operator)) return undefined;
+  return isSecretName(text.slice(term.field, term.at)) ? { value: term.at + term.operator.length, word: term.word } : undefined;
+}
+
+/**
+ * Where the value of an encoded-query term outside a string literal ends: at its term's `^` (`^^`
+ * is a caret), or where an unquoted value of the mode ends; a `,` and the spaces after it go on to
+ * the next element of a list (`u_tokenINa, b`), and a marker is read whole.
+ */
+function termValueEnd(text: string, at: number, end: number, mode: ValueMode): number {
+  const stop = mode === "code" ? CODE_VALUE_END : DATA_VALUE_END;
+  let p = at;
+  while (p < end) {
+    const c = text[p] as string;
+    if (c === "^") {
+      if (text[p + 1] !== "^") return p;
+      p += 2;
+      continue;
+    }
+    if (c === ",") {
+      p++;
+      while (text[p] === " " || text[p] === "\t") p++;
+      continue;
+    }
+    const marker = c === "[" ? MARKER_AT.exec(text.slice(p, Math.min(end, p + 32)))?.[0] : undefined;
+    if (marker) {
+      p += marker.length;
+      continue;
+    }
+    if (stop.test(c)) return p;
+    p++;
+  }
+  return p;
+}
+
+/**
+ * Where the unquoted value of an encoded-query term with a sign (`u_token=a,b`) ends outside a string
+ * literal, from `at`, where an unquoted value of the mode ended: a `,` that neither white space nor
+ * another end of the value follows goes on to the next part, a marker read whole.
+ */
+function signTermValueEnd(text: string, at: number, end: number, mode: ValueMode): number {
+  const stop = mode === "code" ? CODE_VALUE_END : DATA_VALUE_END;
+  let p = at;
+  while (text[p] === "," && p + 1 < end && !stop.test(text[p + 1] as string)) {
+    p++;
+    const marker = MARKER_AT.exec(text.slice(p, Math.min(end, p + 32)))?.[0];
+    if (marker) p += marker.length;
+    else while (p < end && !stop.test(text[p] as string)) p++;
+  }
+  return p;
+}
+
+/** True when the quote at `at` can open a string literal: at the start of the text, or after white space or one of `(,=:+[{?!|&;`. */
+const opensLiteral = (text: string, start: number, at: number): boolean => at <= start || /[\s(,=:+[{?!|&;]/.test(text[at - 1] as string);
+
+/** Keywords after which a `/` starts a regular expression, not a division (`return /x/`). */
+const REGEX_KEYWORDS = new Set(["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await"]);
+
+/** True when a `/` at `at` can start a regular-expression literal: where a value can start (after one of `(,=:[!&|?{};+-*%<>~^` or such a keyword, or at the start; never after `++` or `--`). */
+function regexCanStart(text: string, start: number, at: number): boolean {
+  let p = at - 1;
+  while (p >= start && at - p <= SPACE_MAX && isSpace(text[p])) p--;
+  if (p < start) return true;
+  if ((text[p] === "+" || text[p] === "-") && text[p - 1] === text[p]) return false;
+  if ("(,=:[!&|?{};+-*%<>~^".includes(text[p] as string)) return true;
+  let q = p;
+  while (q >= start && p - q < 10 && identChar(text.charCodeAt(q))) q--;
+  return q < p && REGEX_KEYWORDS.has(text.slice(q + 1, p + 1));
+}
+
+/**
+ * The regular-expression literal whose `/` is at `at`: where its scan stopped, right after its
+ * closing `/` (`closed`) on the same line within SCAN_MAX characters (a `/` in a class `[…]` or
+ * after a backslash does not close it), or at the line break or the limit where it gave up.
+ */
+function regexEnd(text: string, at: number, end: number): { at: number; closed: boolean } {
+  const stop = Math.min(end, at + SCAN_MAX);
+  let inClass = false;
+  for (let p = at + 1; p < stop; p++) {
+    const c = text[p];
+    if (c === "\\") p++;
+    else if (c === "\n" || c === "\r") return { at: p, closed: false };
+    else if (inClass) inClass = c !== "]";
+    else if (c === "[") inClass = true;
+    else if (c === "/") return { at: p + 1, closed: true };
+  }
+  return { at: stop, closed: false };
+}
+
+/**
+ * Where the value of an encoded-query term inside a string literal ends: at its term's `^` (`^^` is a
+ * caret), a closing quote, one of `quotes` (`closed`; a backslash escapes the next character), or the
+ * end of the line.
+ */
+function literalValueEnd(text: string, at: number, end: number, quotes: string): { end: number; closed: boolean } {
+  for (let p = at; p < end; p++) {
+    const c = text[p] as string;
+    if (c === "\\") p++;
+    else if (quotes.includes(c)) return { end: p, closed: true };
+    else if (c === "\n" || c === "\r") return { end: p, closed: false };
+    else if (c === "^") {
+      if (text[p + 1] !== "^") return { end: p, closed: false };
+      p++;
+    }
+  }
+  return { end, closed: false };
+}
+
+/** `value` with each of its `,` or `@` parts masked on its own, outside `${…}` placeholders; the white space around a part stays, as do empty parts, placeholders and markers. */
+function maskedParts(value: string, count: Count): string {
+  const find = outsideFinder(value);
+  let out = "";
+  let start = 0;
+  for (;;) {
+    const at = find("@,", start);
+    const part = value.slice(start, at < 0 ? value.length : at);
+    const core = part.trim();
+    if (core === "" || keptValue(core)) out += part;
+    else {
+      const lead = part.length - part.trimStart().length;
+      count.n++;
+      out += `${part.slice(0, lead)}${MARKER}${part.slice(lead + core.length)}`;
+    }
+    if (at < 0) return out;
+    out += value[at];
+    start = at + 1;
+  }
+}
+
+/** A plain quoted literal (its content) or a number at `at`, before `end`; undefined otherwise. */
+function leftLiteral(text: string, at: number, end: number): { start: number; end: number; next: number; quoted: boolean } | undefined {
+  const c = text[at];
+  if (at >= end || c === undefined) return undefined;
+  if (QUOTES.includes(c)) {
+    const literal = quotedAt(text, at, end);
+    return literal && { ...literal, next: literal.end + 1, quoted: true };
+  }
+  const digit = (p: number): boolean => text.charCodeAt(p) >= 48 && text.charCodeAt(p) <= 57;
+  let p = at;
+  while (p < end && digit(p)) p++;
+  if (p > at && text[p] === "." && digit(p + 1)) for (p++; p < end && digit(p);) p++;
+  return p > at && !identChar(text.charCodeAt(p)) ? { start: at, end: p, next: p, quoted: false } : undefined;
+}
+
+/**
+ * The secret name of the operand at `at`, when it is one: a secret-named name (`current.u_token`),
+ * its value read by a method (`current.u_token.toString()`), a quoted secret name, or one of these
+ * as the first argument of a call or an index, within SUFFIX_MAX of them
+ * (`current.getValue('u_token')`, `gs.getProperty('x.api_key', '')`, `String(current.u_api_key)`).
+ * Undefined otherwise; a type check (`typeof current.u_token`) compares no value.
+ */
+function secretOperandAt(text: string, at: number, end: number): string | undefined {
+  let p = at;
+  for (let depth = 0; depth <= SUFFIX_MAX; depth++) {
+    p = skipSpace(text, p, end);
+    const c = text[p];
+    if (p >= end || c === undefined) return undefined;
+    if (c === "(") {
+      p++;
+      continue;
+    }
+    if (QUOTES.includes(c)) {
+      const quoted = quotedAt(text, p, Math.min(end, p + 130));
+      const name = quoted ? text.slice(quoted.start, quoted.end) : "";
+      return isSecretName(name) ? name : undefined;
+    }
+    let r = p;
+    while (r < end && r - p < 256 && identChar(text.charCodeAt(r))) r++;
+    const name = text.slice(p, r);
+    if (name === "" || name === "typeof") return undefined;
+    if (isSecretName(name)) return name;
+    const method = VALUE_METHOD.exec(name);
+    if (method && isSecretName(name.slice(0, method.index))) return name.slice(0, method.index);
+    const next = skipSpace(text, r, end);
+    if (text[next] !== "(" && text[next] !== "[") return undefined;
+    p = next + 1;
+  }
+  return undefined;
+}
+
+/**
  * The tokenizer over `text` between `start` and `end`: after a secret-named operand (see operand)
  * that is not a type check, any white space, an operator (`=`, `==`, `===`, `!=`, `!==`, `<>`,
- * `:=`, `:`; `,` after a quoted name that opens a call's arguments or a pair, as in
+ * `>=`, `<=`, `>`, `<`, `:=`, `:`; SQL's `LIKE`, `IN`, `NOT LIKE` and `NOT IN` after white space;
+ * `,` after a quoted name that opens a call's arguments or a pair, as in
  * `setRequestHeader("X-API-Key", "…")`), white space and a delimiter, the literal is masked, and so
- * are the literals joined to it, also after a kept one (maskValueChain); in a condition also the
- * quoted value the released masking left after its marker on `==` (releasedLeftover). An
+ * are the literals joined to it, also after a kept one (maskValueChain), and every element of an
+ * `IN` list; after a getter's call with more arguments also the value its call is compared with
+ * (`gs.getProperty('x.api_key', '') == "…"`); in a condition also the quoted value the released
+ * masking left after its marker on `==` (releasedLeftover). A literal compared with such an
+ * operand from its left is masked too (`'…' == current.u_token`), as is the value of an
+ * encoded-query term on a secret-named field inside text, whatever its operator
+ * (`u_tokenLIKE…`, `u_tokenIN…, …`): in a string literal (enclosingQuote; a quote glued to a term
+ * opens one where none is open, and inside one of the other kind leaves the read as it is, the
+ * term's value ending where that literal does; in a skipped comment a term after `^` is read as
+ * one in a literal) up to the term's `^` or the literal's end, and on into a literal joined by
+ * `+` (maskLiteralValue), or, where its own quote opens the value, that literal and the list after
+ * it (maskQuotedValue); outside one up to where an unquoted value ends, over a list's `,` and the
+ * spaces after it, with a sign over a `,` that no white space follows (signTermValueEnd), a quoted
+ * one as its literals. A value that took the secret-named name glued to it, a quoted name read as
+ * a value and a marker followed by an operator are read as names (namedValue). A
+ * known operator literal is no value (`addQuery("u_token", "CONTAINS", "…")`), nor in a query
+ * builder's call any other quoted word in capitals before a third argument; after a call's value
+ * the literals in its later arguments are masked too, also joined ones (maskLaterArguments). An
  * unquoted value that is code (isCode) stays, as do `[object …]` and, in free text, a count of at
  * most three digits after a bare `pass`. In a query term an unquoted value runs to the end of the
  * term.
  */
-function maskPairs(text: string, start: number, end: number, mode: ValueMode, count: Count): string {
+function maskPairs(text: string, start: number, end: number, mode: ValueMode, count: Count, named?: ReadonlyMap<number, Took>): string {
   let out = "";
   let copied = start;
   const replace: Replace = (from, to, value) => {
-    out += text.slice(copied, from) + value;
+    // Reading goes on inside a value masked already (maskLiteralValue): what is masked stays masked, and a value that
+    // runs on past it is masked from there whole.
+    if (to <= copied) return;
+    out += from < copied ? MARKER : text.slice(copied, from) + value;
     copied = to;
   };
   const query = mode === "query";
+
+  /**
+   * How far enclosingQuote has read, the quote of the string literal open there, and the comment or
+   * regular expression it skipped last, [skipFrom, skipped).
+   */
+  let scanned = start;
+  let openQuote: string | undefined;
+  let skipFrom = start;
+  let skipped = start;
+  /** False once no `*` `/` closes a block comment after where one was looked for. */
+  let blockCloses = true;
+  /** What the scans for a regular expression's end may still read together: twice the text, so that `(/[` repeated stays linear; then a `/` starts none. */
+  let regexBudget = 2 * (end - start) + SCAN_MAX;
+  /**
+   * Where the comment or regular-expression literal at `at` (a `/`) ends, in a condition (code):
+   * `//` to the end of the line (not after `:`, as in `https://`), `/*` to its `*` `/`, a regular
+   * expression where a value can start to its closing `/` on the same line within SCAN_MAX
+   * characters (regexEnd); `at` when none starts there.
+   */
+  const skipEnd = (at: number): number => {
+    const next = text[at + 1];
+    if (next === "/") return text[at - 1] === ":" ? at : lineEnd(text, at, end);
+    if (next === "*") {
+      const close = blockCloses ? text.indexOf("*/", at + 2) : -1;
+      if (close >= 0 && close + 2 <= end) return close + 2;
+      blockCloses = false;
+      return at;
+    }
+    if (regexBudget <= 0 || !regexCanStart(text, start, at)) return at;
+    const regex = regexEnd(text, at, end);
+    regexBudget -= regex.at - at;
+    return regex.closed ? regex.at : at;
+  };
+  /** Where the comment or regular expression that the scan skipped last ends its text: before its `*` `/` or closing `/`. */
+  const skippedTextEnd = (): number => (text[skipFrom + 1] === "/" ? skipped : text[skipFrom + 1] === "*" ? skipped - 2 : skipped - 1);
+  /**
+   * The quote of the string literal that `at` stands in, by one forward scan that each call carries
+   * on (terms come in order): a quote that no backslash escapes opens a literal where one can open
+   * (opensLiteral), only a quote of the same kind closes it (an apostrophe inside `"…"`, or `"x"`
+   * inside `'…'`, is text), and a line break ends a `'` or `"` literal; in a condition the scan skips
+   * comments and regular expressions, whose quotes open nothing (`/['"]/`, `// it's`). Undefined
+   * outside a literal.
+   */
+  const enclosingQuote = (at: number): string | undefined => {
+    while (scanned < at) {
+      const c = text[scanned] as string;
+      if (c === "\\") {
+        scanned += 2;
+        continue;
+      }
+      if (openQuote !== undefined) {
+        if (c === openQuote || ((c === "\n" || c === "\r") && openQuote !== "`")) openQuote = undefined;
+      } else if (c === "/" && mode === "code") {
+        const skip = skipEnd(scanned);
+        if (skip > scanned) {
+          skipFrom = scanned;
+          scanned = skipped = skip;
+          continue;
+        }
+      } else if (QUOTES.includes(c) && opensLiteral(text, start, scanned)) openQuote = c;
+      scanned++;
+    }
+    return openQuote;
+  };
+  /** How far commentQuote has read the comment the reading skipped last, from where, and the quote open there. */
+  let commentFrom = -1;
+  let commentScanned = start;
+  let commentOpen: string | undefined;
+  /**
+   * The quote of the string literal that `p` stands in inside the comment the reading skipped last,
+   * by the rules of enclosingQuote, read from the comment's start over its own quotes only: one
+   * forward read per comment, which each call carries on.
+   */
+  const commentQuote = (p: number): string | undefined => {
+    if (commentFrom !== skipFrom) {
+      commentFrom = skipFrom;
+      commentScanned = skipFrom + 2;
+      commentOpen = undefined;
+    }
+    while (commentScanned < p) {
+      const c = text[commentScanned] as string;
+      if (c === "\\") {
+        commentScanned += 2;
+        continue;
+      }
+      if (commentOpen !== undefined) {
+        if (c === commentOpen || ((c === "\n" || c === "\r") && commentOpen !== "`")) commentOpen = undefined;
+      } else if (QUOTES.includes(c) && opensLiteral(text, skipFrom + 2, commentScanned)) commentOpen = c;
+      commentScanned++;
+    }
+    return commentOpen;
+  };
+  /**
+   * True when the quote at `p` ends the string a marker before it stands in: it closes the string
+   * literal the reading has open there (enclosingQuote; in a comment the reading skipped, one that
+   * the comment's own quotes open, commentQuote), and no letter, digit, `_` or `$` follows it
+   * (`'https://h/x?api_key=[REDACTED:secret]' && …`), so it opens no literal glued to the marker.
+   * Reads forward to `p`, so callers go in order.
+   */
+  const closesString = (p: number): boolean => {
+    if (VALUE_START.test(text[p + 1] ?? "")) return false;
+    const around = enclosingQuote(p);
+    const commented = p >= skipFrom && p < skipped && (text[skipFrom + 1] === "/" || text[skipFrom + 1] === "*");
+    return (commented ? commentQuote(p) : around) === text[p];
+  };
+
+  /** The last answer of codeFollows, by where it read from: a term read as a name asks again at the same quote. */
+  let followsAt = -1;
+  let followsResult = false;
+  const follows = (at: number): boolean => {
+    if (at !== followsAt) {
+      followsAt = at;
+      followsResult = codeFollows(text, at, end, mode);
+    }
+    return followsResult;
+  };
+
+  /**
+   * The last end literalValueEnd found for each kind of closing quote and limit, and where its scan
+   * began: a value that starts inside it ends there too (a term's value never starts after a
+   * backslash), so reading on inside a masked value (maskLiteralValue) scans each part once.
+   */
+  const valueEnds = new Map<string, { from: number; end: number; closed: boolean }>();
+  const valueEnd = (at: number, quotes: string, limit: number): { end: number; closed: boolean } => {
+    const key = `${quotes}${limit}`;
+    const last = valueEnds.get(key);
+    if (last !== undefined && at >= last.from && at <= last.end) return last;
+    const found = { from: at, ...literalValueEnd(text, at, limit, quotes) };
+    valueEnds.set(key, found);
+    return found;
+  };
+  /** How far literalName has read: each part of the text is read for such a word once. */
+  let literalNamesRead = start;
+  /**
+   * Where a word starts in [from, to), a term's value in a string literal, that ends in a
+   * secret-named name with an operator after it inside the value (`'u_tokenLIKEtoken == '…'`, with
+   * a quote of the string's own kind inside it: its "closing" quote then opens the compared
+   * literal); undefined when there is none, or the part was read for it already.
+   */
+  const literalName = (from: number, to: number): number | undefined => {
+    let p = Math.max(from, literalNamesRead);
+    literalNamesRead = Math.max(literalNamesRead, to);
+    while (p < to) {
+      if (!identChar(text.charCodeAt(p))) {
+        p++;
+        continue;
+      }
+      let q = p;
+      while (q < to && identChar(text.charCodeAt(q))) q++;
+      const at = skipSpace(text, q, to);
+      if (at < to && isSecretName(text.slice(Math.max(p, q - 64), q)) && OPERATORS.some((op) => text.startsWith(op, at))) return p;
+      // A term with a word operator that ends the value, whose own quoted value the closing quote opens (`…u_tokenLIKE'…'`).
+      const term = q === to ? queryTermAt(text, p, q) : undefined;
+      if (term?.word === true && term.value === q) return p;
+      p = q;
+    }
+    return undefined;
+  };
+  /**
+   * The value of an encoded-query term from `at` inside a literal that one of `quotes` closes, masked
+   * part by part up to the term's end (literalValueEnd) before `limit`; while the literal closes
+   * first, the term goes on in a literal joined to it by `+` (`'u_tokenLIKE' + '…'`), JOIN_MAX of
+   * them at most. Where scanning goes on: after the value, or at the first quote of another kind in
+   * it, since then the quotes may pair wrongly (a prose apostrophe, a stray regular expression) and
+   * the value may hold a comparison whose literal the "closing" quote opens (`"^u_passwordLIKE…" then
+   * token == '…'`), at a word in it that is a secret-named name with an operator after it
+   * (literalName), or at the start of a call whose `(` ends it (calledAt), whichever comes first. A
+   * "closing" quote that a word follows opens a literal glued to the value, which the value runs on
+   * into (`'bobu_token=u_note='…'`), JOIN_MAX of them at most.
+   */
+  const maskLiteralValue = (at: number, quotes: string, limit = end): number => {
+    let from = at;
+    let delimiter = quotes;
+    let other: number | undefined;
+    for (let n = 0; ; n++) {
+      const value = valueEnd(from, delimiter, limit);
+      const head = Math.max(from, copied);
+      if (value.end > head) {
+        const content = text.slice(head, value.end);
+        if (!keptValue(content)) replace(head, value.end, maskedParts(content, count));
+      }
+      for (let q = from; other === undefined && q < value.end; q++) if (isQuote(text[q]) && !delimiter.includes(text[q] as string)) other = q;
+      const named = literalName(from, value.end);
+      if (named !== undefined && (other === undefined || named < other)) other = named;
+      const call = value.closed ? calledAt(from, value.end) : undefined;
+      if (call !== undefined && (other === undefined || call < other)) other = call;
+      if (!value.closed) return other ?? value.end;
+      // A "closing" quote that a value character follows opens a literal glued to the value instead, since valid code
+      // never glues a closing quote to a word (`'bobu_token=u_note='…'`): the value goes on in that literal. After a
+      // call's start it opens the call's first argument, which reading goes on to (calledAt).
+      if (call === undefined && n < JOIN_MAX && value.end + 1 < limit && VALUE_START.test(text[value.end + 1] ?? "")) {
+        from = value.end + 1;
+        delimiter = text[value.end] as string;
+        continue;
+      }
+      let p = skipSpace(text, value.end + 1, limit);
+      if (n >= JOIN_MAX || text[p] !== "+" || text[p + 1] === "+" || text[p + 1] === "=") return other ?? value.end + 1;
+      p = skipSpace(text, p + 1, limit);
+      const next = text[p];
+      if (p >= limit || next === undefined || !QUOTES.includes(next)) return other ?? value.end + 1;
+      from = p + 1;
+      delimiter = next;
+    }
+  };
+  /**
+   * Where the call starts whose `(` ends the value at [from, to): a call's start that the value took,
+   * whose "closing" quote opens the call's first argument (`password=='r.setBasicAuth('u', '…')`,
+   * `token == 'g_form.setValue('u_password', '…')`): its name, or the `(` where none stands before it
+   * (a URL's marker took it). Reading goes on there, so that the call's arguments are read; undefined
+   * when no `(` ends the value. The name is read for 256 characters at most.
+   */
+  const calledAt = (from: number, to: number): number | undefined => {
+    let p = skipSpaceBack(text, from, to);
+    if (p <= from || text[p - 1] !== "(") return undefined;
+    const open = p - 1;
+    p = skipSpaceBack(text, from, open);
+    const nameEnd = p;
+    while (p > from && nameEnd - p < 256 && identChar(text.charCodeAt(p - 1))) p--;
+    return p < nameEnd ? p : open;
+  };
+  /**
+   * True when the value at [from, to) holds a word that ends in a secret-named name, or is a marker,
+   * and an operator follows that word (also after white space), inside the value or at `after`: a
+   * value that took the name glued to it (`u_token=<value>token == '…'`, `u_token=a,btoken: '…'`;
+   * masked, as the released masking stored it: `u_token=[REDACTED:secret] =[REDACTED:secret] '…'`),
+   * a quoted name read as a value (`current.u_token LIKE "client_secret": "…"`), or what B-250's
+   * reading of a string's end took (`… abc); var password = "…"`). Reading goes on at such a value,
+   * where the word then reads as a name or a marker, so that its operator and value are read; not
+   * inside a value read again (readAgain).
+   */
+  const namedValue = (from: number, to: number, after: number): boolean => {
+    const operatorAt = (p: number): boolean => OPERATORS.some((op) => text.startsWith(op, p < to ? p : skipSpace(text, after, end)));
+    const marker = MARKER_AT.exec(text.slice(from, Math.min(to, from + 32)))?.[0];
+    // A marker followed by a call's `(`: a URL took the call's name, and its arguments are read, not chained.
+    if (marker !== undefined && from + marker.length === to) return (operatorAt(to) || text[skipSpace(text, after, end)] === "(") && readAgain(from, to);
+    for (let p = from; p < to;) {
+      if (!identChar(text.charCodeAt(p))) {
+        p++;
+        continue;
+      }
+      let q = p;
+      while (q < to && identChar(text.charCodeAt(q))) q++;
+      // White space may stand between the word and its operator (`… // var apiKey = "…"`).
+      if (isSecretName(text.slice(Math.max(p, q - 64), q)) && (operatorAt(q) || (q < to && operatorAt(skipSpace(text, q, to))))) return readAgain(from, to);
+      p = q;
+    }
+    return false;
+  };
+  /** Where the value ends that reading went back into last: no value inside it sends reading back again, so it is read twice at most. */
+  let rereadEnd = start;
+  const readAgain = (from: number, to: number): boolean => {
+    if (from < rereadEnd) return false;
+    rereadEnd = to;
+    return true;
+  };
+  /**
+   * The value whose own quote opens at `at` (`^u_token='…'`), masked as a literal of that quote
+   * (maskLiteralValue), and each quoted element of a list after it (`'…','…'`), in one walk forward;
+   * where scanning goes on: after them, or at an element that is a name (namedValue).
+   */
+  const maskQuotedValue = (at: number, limit: number): number => {
+    let p = at;
+    for (;;) {
+      const next = maskLiteralValue(p + 1, text[p] as string, limit);
+      if (text[next - 1] === text[p] && namedValue(p + 1, next - 1, next)) return p + 1;
+      let r = skipSpace(text, next, limit);
+      if (text[r] !== ",") return next;
+      r = skipSpace(text, r + 1, limit);
+      if (r >= limit || !isQuote(text[r])) return next;
+      p = r;
+    }
+  };
+  /** The elements of an `IN` list at `at`, in parentheses (`('…', '…')`) or bare (`…,…`), each masked on its own; where scanning goes on. */
+  const maskList = (at: number): number => {
+    const paren = text[at] === "(";
+    const elements: ValueMode = paren || mode !== "data" ? "code" : "data";
+    let p = paren ? at + 1 : at;
+    for (;;) {
+      if (paren) p = skipSpace(text, p, end);
+      const value = valueAt(text, p, end, elements);
+      if (!value) return p;
+      const literal = text.slice(value.start, value.end);
+      if (value.end > value.start && !keptValue(literal) && !NOT_SECRET.has(literal) && (value.quoted || !isCode(text, value.start, end, elements))) {
+        count.n++;
+        replace(value.start, value.end, MARKER);
+      }
+      p = paren ? skipSpace(text, value.next, end) : value.next;
+      if (text[p] === ",") {
+        p++;
+        continue;
+      }
+      return paren && text[p] === ")" ? p + 1 : p;
+    }
+  };
+
+  /**
+   * The arguments after the value of a call whose first argument names a secret, from `at` (where the
+   * value's chain ended, maybe at a name it read last: `'a' + x, '…'`), each read as a value chain
+   * whose literals are masked, also those joined to it (`g_form.setValue('u_password', '…', '…' + '…')`:
+   * the display value; `gs.setProperty('x.api_key', '…', '…')`: the description with it), JOIN_MAX of
+   * them at most; where scanning goes on, also at an object's key that is a quoted secret name.
+   */
+  const maskLaterArguments = (at: number): number => {
+    let p = at;
+    for (let n = 0; n < JOIN_MAX; n++) {
+      const name = MEMBER_PATH.exec(text.slice(p, Math.min(end, p + SCAN_MAX)))?.[0];
+      // A term the chain ended at (`'a' + u_tokenINx,y`) is read by the tokenizer, as before.
+      if (name !== undefined && queryTermAt(text, p, p + name.length) !== undefined) return p;
+      const comma = skipSpace(text, p + (name?.length ?? 0), end);
+      if (text[comma] !== ",") return p;
+      const argument = skipSpace(text, comma + 1, end);
+      const value = delimiterAt(text, argument) === undefined ? undefined : valueAt(text, argument, end, mode);
+      if (value === undefined) {
+        // A call whose first argument is a quoted secret name is read by the tokenizer (`foo('client_secret', x)`).
+        const path = MEMBER_PATH.exec(text.slice(argument, Math.min(end, argument + SCAN_MAX)))?.[0];
+        const open = path === undefined ? -1 : skipSpace(text, argument + path.length, end);
+        const first = open >= 0 && text[open] === "(" ? skipSpace(text, open + 1, end) : -1;
+        const named = first >= 0 && isQuote(text[first]) ? quotedAt(text, first, Math.min(end, first + 130)) : undefined;
+        if (named !== undefined && isSecretName(text.slice(named.start, named.end))) return argument;
+        p = maskValueChain(text, argument, end, true, false, count, replace);
+        continue;
+      }
+      const literal = text.slice(value.start, value.end);
+      // An object's key (`{"label": "Password:", "password": "…"}`): a quoted secret name that a `:` follows is read by
+      // the tokenizer, which masks the value after it.
+      if (value.quoted && text[skipSpace(text, value.next, end)] === ":" && isSecretName(literal)) return argument;
+      if (value.end > value.start && !keptValue(literal) && !NOT_SECRET.has(literal)) {
+        count.n++;
+        replace(value.start, value.end, MARKER);
+      }
+      p = maskValueChain(text, value.next, end, false, false, count, replace);
+    }
+    return p;
+  };
+  /**
+   * What a string that ends in a secret name and its operator, before `at`, is joined to: the chain after
+   * it (maskValueChain: `+ "…"`, `.concat("…")`), also after `+=`, and the arguments after a `,` that
+   * follows (`gs.info('API token: ', "…")`, `r.setEndpoint('…?api_key=' + key, "…")`,
+   * maskLaterArguments); their literals are masked, their code stays. Where scanning goes on.
+   */
+  const maskJoined = (at: number, compared: boolean): number => {
+    const p = skipSpace(text, at, end);
+    // A literal side by side with the string (the string a URL's marker ends, `"…/key/<value>u_token=" "…"`).
+    if (p > at && isQuote(text[p])) return maskLaterArguments(maskValueChain(text, p, end, true, compared, count, replace));
+    if (text[p] === "+" && text[p + 1] === "=") return maskLaterArguments(maskValueChain(text, p + 2, end, true, compared, count, replace));
+    return maskLaterArguments(text[p] === "," ? at : maskValueChain(text, at, end, false, compared, count, replace));
+  };
+
+  /**
+   * The value after the operator of the secret-named operand `name` at [i, j) whose expression ends
+   * at `after`, masked; where scanning goes on, or undefined when no operator follows (`compare`:
+   * no comparison follows). `term`: the operand is an encoded-query term (queryTermAt).
+   */
+  const maskAfter = (
+    name: string,
+    i: number,
+    j: number,
+    after: number,
+    found: Operand,
+    compare: boolean,
+    term?: { value: number; word: boolean },
+  ): number | undefined => {
+    const opStart = found.operator === undefined ? skipSpace(text, after, end) : after - found.operator.length;
+    const spaced = opStart > after;
+    let operator =
+      found.operator ??
+      OPERATORS.find((op) => text.startsWith(op, opStart) && bareComparison(text, i, opStart, op, found.quoted)) ??
+      (found.comma && after === found.k && text[opStart] === "," ? "," : undefined);
+    let compared = operator !== undefined && COMPARISONS.has(operator);
+    if (operator === undefined && spaced && !query) {
+      const sql = SQL_OPERATOR.exec(text.slice(opStart, Math.min(end, opStart + 48)))?.[0];
+      if (sql !== undefined) {
+        const k = skipSpace(text, opStart + sql.length, end);
+        const capitals = sql === sql.toUpperCase();
+        if (/in$/i.test(sql)) {
+          if (capitals || text[k] === "(") return Math.max(maskList(k), j);
+        } else if (capitals || delimiterAt(text, k)) {
+          operator = sql;
+          compared = true;
+        }
+      }
+    }
+    if (operator === undefined || (compare && !compared)) return undefined;
+    /** After the value of a call whose first argument names a secret, its later arguments are read too. */
+    const later = (p: number): number => (operator === "," && found.comma === "call" ? maskLaterArguments(p) : p);
+    let k = found.inside === true ? after : skipSpace(text, opStart + operator.length, end);
+    // In a condition, a value glued to `=` may be the marker the released masking put on `==` (a build from before B-250):
+    // the quoted value it left after it is a compared value, but never a quote that ends the string the marker stands
+    // in (`'https://h/x?token=[REDACTED:secret]'; …`).
+    const glued = mode === "code" && found.inside !== true && (operator === "=" || operator === ":") && k === opStart + 1;
+    let leftover = glued ? releasedLeftover(text, k, end, spaced) : undefined;
+    if (leftover !== undefined && closesString(leftover)) leftover = undefined;
+    if (leftover !== undefined) {
+      k = leftover;
+      compared = true;
+    }
+    // A quote at `k` that ends the string the name and its operator stand in (`'https://h/x?token=' + '…'`,
+    // `"API token: " + token`) opens no value: the value is what that string is joined to (maskJoined), its literals
+    // masked and its code kept. Not where a quote follows it, since two literals never stand side by side in code, nor
+    // where what follows the quote does not read as code (codeFollows): a value of prose after a stray quote.
+    if (!query && isQuote(text[k]) && closesString(k) && !isQuote(text[skipSpace(text, k + 1, end)]) && follows(k + 1))
+      return Math.max(later(maskJoined(k + 1, compared)), j);
+    if (!query && !delimiterAt(text, k)) {
+      const object = OBJECT_TEXT.exec(text.slice(k, Math.min(end, k + 64)))?.[0];
+      if (object) return Math.max(later(k + object.length), j);
+      // Code is found before the value is read, so a value that is code is never scanned whole.
+      if (isCode(text, k, end, mode)) return Math.max(later(maskValueChain(text, k, end, true, compared, count, replace)), j);
+    }
+    // In an encoded query, a value that a URL's marker started runs on to the term's end, quotes and all.
+    let value = found.inside === true && query ? { start: k, end, next: end, quoted: false } : valueAt(text, k, end, mode);
+    // In a log line a `,` or `;` that more of the value follows starts it (`apiKey=,…`, `token = ;…`): it does not end it empty.
+    // Not where a field follows the separator (`token=,user=admin`): the field is empty, and the next one is its own.
+    if (
+      mode === "data" &&
+      operator !== "," &&
+      value?.end === value?.start &&
+      (text[k] === "," || text[k] === ";") &&
+      VALUE_START.test(text[k + 1] ?? "") &&
+      !FIELD_START.test(text.slice(k + 1, Math.min(end, k + 1 + FIELD_MAX)))
+    ) {
+      const rest = valueAt(text, k + 1, end, mode);
+      // Not over a marker or a URL, which other rules read (a URL's marker that took a name).
+      if (rest && !/\[|:\/\//.test(text.slice(k + 1, rest.end))) value = { start: k, end: rest.end, next: rest.next, quoted: false };
+    }
+    // addQuery("u_token", "CONTAINS", "…"): the operator literal is not the value. In a query builder's call a literal in
+    // capitals that names no known operator (`'MATCHES'`) is one when a third argument follows; alone it is the value.
+    // In any other call only a known operator is one (`gs.setProperty('x.api_key', 'ABCDEF', '…')` masks `ABCDEF`).
+    if (operator === "," && value?.quoted) {
+      const word = text.slice(value.start, value.end).trim();
+      const known = OPERATOR_LITERALS.has(word.toUpperCase());
+      if (known || (found.call !== undefined && CAPITALS.test(word) && QUERY_BUILDERS.has(calleeAt(text, start, found.call)))) {
+        const next = skipSpace(text, value.next, end);
+        if (text[next] === ",") value = valueAt(text, skipSpace(text, next + 1, end), end, mode);
+        else if (known) value = undefined;
+      }
+    }
+    if (!value) return Math.max(j, k);
+    // In brackets a name and its value are a pair (`["X-API-Key", "…"]`); a third item makes a list of names.
+    if (operator === "," && found.comma === "pair" && text[skipSpace(text, value.next, end)] !== "]") return j;
+    // An encoded-query term with a sign and its value glued to it, outside a literal (`query: u_token=a,b`): a `,` that no
+    // white space follows does not end the value.
+    if (term !== undefined && !term.word && !value.quoted && !query && value.start === term.value && value.end > value.start) {
+      const stop = signTermValueEnd(text, value.end, end, mode);
+      if (stop > value.end) value = { start: value.start, end: stop, next: stop, quoted: false };
+    }
+    const literal = text.slice(value.start, value.end);
+    const kept =
+      value.end <= value.start ||
+      keptValue(literal) ||
+      NOT_SECRET.has(literal) ||
+      (!value.quoted && !query && BARE_PASS.test(name) && PASS_COUNT.test(literal));
+    // A value that took a call's start is read on at the call: `password=='r.setBasicAuth('u', '…')`.
+    const call = !query && !kept ? calledAt(value.start, value.end) : undefined;
+    if (!kept) {
+      replace(value.start, value.end, maskedValue(literal, query, count));
+      // Masked, an unquoted value glued to `=` reads as such a marker: a quoted literal in the place of the released
+      // leftover is masked now as a compared value, so that masking again changes nothing.
+      let next = glued && leftover === undefined && !value.quoted ? quotedAfter(text, value.end, end, spaced) : undefined;
+      if (next !== undefined && closesString(next)) next = undefined;
+      const again = next === undefined ? undefined : valueAt(text, next, end, mode);
+      if (again) {
+        compared = true;
+        value = again;
+        const content = text.slice(again.start, again.end);
+        if (again.end > again.start && !keptValue(content) && !NOT_SECRET.has(content)) replace(again.start, again.end, maskedValue(content, query, count));
+      }
+    }
+    // A value that took the secret-named name glued to it (`u_token=<value>token == '…'`; a marker where it was masked), or
+    // a quoted name read as a value (`current.u_token LIKE "client_secret": "…"`), is read on as a name.
+    if (!query && (!kept || MARKER_AT.test(literal)) && namedValue(value.start, value.end, value.next)) return Math.max(value.start, j);
+    if (call !== undefined) return Math.max(call, j);
+    // The rest of the value is read also after a kept part: `password = '' + "…"`, `token = null || "…"`.
+    if (query) return Math.max(later(value.next), j);
+    return Math.max(later(maskValueChain(text, value.next, end, false, compared, count, replace)), j);
+  };
+
+  /**
+   * The literals at `at` (one, or several joined by `+` with paths between them) compared with a
+   * secret-named operand on their right (`'…' == current.u_token`, `"…" != gs.getProperty('x.api_key')`),
+   * masked; the operand's start, where scanning goes on, or undefined when no such comparison
+   * starts at `at`.
+   */
+  const literalFirst = (at: number): number | undefined => {
+    const literals: Array<{ start: number; end: number; quoted: boolean }> = [];
+    let p = at;
+    for (let n = 0; n < JOIN_MAX; n++) {
+      const literal = leftLiteral(text, p, end);
+      if (literal) {
+        literals.push(literal);
+        p = literal.next;
+      } else {
+        const path = n > 0 ? MEMBER_PATH.exec(text.slice(p, Math.min(end, p + SCAN_MAX)))?.[0] : undefined;
+        if (path === undefined) return undefined;
+        p += path.length;
+      }
+      p = skipSpace(text, p, end);
+      if (text[p] !== "+" || text[p + 1] === "+" || text[p + 1] === "=") break;
+      p = skipSpace(text, p + 1, end);
+    }
+    const operator = LEFT_COMPARISONS.find((op) => text.startsWith(op, p));
+    if (operator === undefined) return undefined;
+    const next = text[p + operator.length];
+    if ((operator === ">" && next === ">") || (operator === "<" && (next === "<" || next === "/" || next === "!"))) return undefined;
+    const q = skipSpace(text, p + operator.length, end);
+    const name = secretOperandAt(text, q, end);
+    if (name === undefined) return undefined;
+    for (const literal of literals) {
+      const content = text.slice(literal.start, literal.end);
+      const kept =
+        literal.end <= literal.start ||
+        keptValue(content) ||
+        NOT_SECRET.has(content) ||
+        (!literal.quoted && !query && BARE_PASS.test(name) && PASS_COUNT.test(content));
+      if (kept) continue;
+      count.n++;
+      replace(literal.start, literal.end, MARKER);
+    }
+    return q;
+  };
+
   let i = start;
   while (i < end) {
-    if (!identChar(text.charCodeAt(i))) {
+    const code = text.charCodeAt(i);
+    // A literal compared with a secret-named operand on its right: a plain quote, or a number that starts a word.
+    if (code === 34 || code === 39 || code === 96 ? text[i - 1] !== "\\" : code >= 48 && code <= 57 && !identChar(text.charCodeAt(i - 1))) {
+      const next = literalFirst(i);
+      if (next !== undefined) {
+        i = next;
+        continue;
+      }
+    }
+    // A marker stands for a masked value, which may have taken the secret-named name glued to it: the URLs in the text
+    // are masked before this pass (`${protocol}://h/key/<value>current.u_token == '…'`). The value compared with it is
+    // masked, and a quoted one assigned to it or one the released masking left after its marker on `==`; after a URL's
+    // marker that took such a name (`named`), any value its operator takes, also in an encoded query: after the operator
+    // where the URL took it too (`…/key/<value>password=='…'`), and glued to the marker where it took the start of the
+    // value (`…/key/<value>u_token=<value>'…'`; in an encoded query the rest of the term).
+    if (code === 91 && (!query || named !== undefined)) {
+      const marker = MARKER_AT.exec(text.slice(i, Math.min(end, i + 32)))?.[0];
+      if (marker !== undefined) {
+        const after = i + marker.length;
+        // What the URL took with the name: the operator, read already, and maybe the start of the value.
+        const took = named?.get(after);
+        const at = skipSpace(text, after, end);
+        const operator = took?.operator || OPERATORS.find((op) => text.startsWith(op, at));
+        const value = took?.value === true ? after : operator === undefined || took?.operator ? at : skipSpace(text, at + operator.length, end);
+        // A quote there that ends the string the marker stands in is no value (`'https://h/x?api_key=[REDACTED:secret]' && …`):
+        // in a condition by the reading of its quotes; in a log line, whose quotes that reading cannot pair (comments and
+        // prose are read as text there), only the quote of a URL's own string, the one right before the URL.
+        const quote = !query && isQuote(text[value]) ? text[value] : undefined;
+        const closes = quote !== undefined && (mode === "code" ? closesString(value) : took?.open === quote && !VALUE_START.test(text[value + 1] ?? ""));
+        const taken =
+          operator !== undefined &&
+          !closes &&
+          (took?.value === true
+            ? query || (delimiterAt(text, after) !== undefined && (mode === "code" || VALUE_START.test(text[after + 1] ?? "")))
+            : took !== undefined ||
+              (!query &&
+                (COMPARISONS.has(operator) || delimiterAt(text, value) !== undefined || MARKER_AT.test(text.slice(value, Math.min(end, value + 32))))));
+        const next = taken
+          ? maskAfter(marker, i, after, after, { k: after, quoted: false, operator: took?.operator || undefined, inside: took?.value }, false)
+          : undefined;
+        if (next !== undefined) {
+          // A compared operand that is code is read on from its start, so that a call glued into it is read
+          // (`[REDACTED:secret] == current.u_tokengr.addQuery('u_password', …)`).
+          i = !query && identChar(text.charCodeAt(value)) ? Math.max(value, i + 1) : next;
+          continue;
+        }
+        // A URL that took a name and the operator that ends it, at the end of its string: the value is what the string
+        // is joined to (`"https://h/key/<value>u_token=" + "…"`), as after a name.
+        if (closes && took !== undefined && took.value !== true && operator !== undefined) {
+          i = Math.max(maskJoined(value + 1, COMPARISONS.has(operator)), i + 1);
+          continue;
+        }
+      }
+    }
+    if (!identChar(code)) {
       i++;
       continue;
     }
@@ -906,76 +2201,120 @@ function maskPairs(text: string, start: number, end: number, mode: ValueMode, co
       i = j;
       continue;
     }
+    // A closing quote is never glued to a field name in valid code: a quote right before a term (of any field,
+    // `'active=true^…'` too) that can open a literal opens one where the scan reads none open, whatever it made of the
+    // quotes before it. Inside a literal of the other kind the scan stays as it is, and this term's value ends where that
+    // literal does (`"see 'u_tokenLIKE…'…"`); in a comment or regular expression the scan skipped, at the next quote of
+    // either kind.
+    let local: string | undefined;
+    if (!query && i > start && isQuote(text[i - 1]) && opensLiteral(text, start, i - 1) && termShapeAt(text, i, j) !== undefined) {
+      const around = enclosingQuote(i);
+      const skippedQuote = i - 1 >= skipFrom && i - 1 < skipped;
+      if (around === undefined && !skippedQuote) openQuote = text[i - 1];
+      else if (around !== text[i - 1]) local = around ?? QUOTES;
+    }
+    // An encoded-query term inside a string literal, whatever its operator: its value runs to the term's `^` or the
+    // literal's end, and on through literals joined to it by `+` (`'u_tokenLIKE' + '…'`), each `,` or `@` part masked.
+    const term = queryTermAt(text, i, j);
+    if (term !== undefined && !query && (QUOTES.includes(text[i - 1] ?? "") || (text[i - 1] === "^" && text[i - 2] !== "^"))) {
+      let quote = local ?? enclosingQuote(i);
+      // In a skipped comment (not a regular expression) a term after its `^` is read as a glued one is:
+      // `// gr.addEncodedQuery("active=true^u_tokenLIKE…");`. A value never runs past what the scan skipped.
+      const skippedTerm = i > skipFrom && i < skipped;
+      if (quote === undefined && skippedTerm && text[i - 1] === "^" && (text[skipFrom + 1] === "/" || text[skipFrom + 1] === "*")) quote = QUOTES;
+      // A sign whose value a line break leaves empty compares across it, read as a name and its operator outside a
+      // string are: `'bobpassword==`, a line break, `'…'`.
+      const acrossLine = !term.word && (text[term.value] === "\n" || text[term.value] === "\r");
+      if (quote !== undefined && !acrossLine) {
+        const limit = skippedTerm ? skippedTextEnd() : end;
+        // A quote at the value's start that would end it empty opens it instead (`^u_token='…'`) where a value ends at a
+        // quote of either kind and that quote is not the one glued before the term, or where a value character follows
+        // it, since valid code never glues a closing quote to a word; one that a `+` follows closes a join.
+        const opening = text[term.value];
+        if (
+          opening !== undefined &&
+          quote.includes(opening) &&
+          text[skipSpace(text, term.value + 1, limit)] !== "+" &&
+          ((quote === QUOTES && opening !== text[i - 1]) || VALUE_START.test(text[term.value + 1] ?? ""))
+        ) {
+          i = Math.max(maskQuotedValue(term.value, limit), j);
+          continue;
+        }
+        // A quote of another kind at the value's start opens a literal of its own, as after an operator outside a string:
+        // the value runs to that literal's end where the string around the term ends first (`'bobpassword=` and a
+        // backtick before `'…',`).
+        if (
+          opening !== undefined &&
+          isQuote(opening) &&
+          !quote.includes(opening) &&
+          valueEnd(term.value + 1, opening, limit).end > valueEnd(term.value, quote, limit).end
+        ) {
+          i = Math.max(maskLiteralValue(term.value + 1, opening, limit), j);
+          continue;
+        }
+        // A sign whose value the string's own closing quote leaves empty, where code follows the string (codeFollows:
+        // `'client_secret=' += …`, `"u_token=" + key + …`), is read as a name and its operator outside a string are
+        // (maskAfter): the value is what the string is joined to. Where a `+` joins a literal to it, the value runs on into
+        // that literal and ends at that term's end, as above.
+        const next = skipSpace(text, term.value + 1, limit);
+        const joined = text[next] === "+" && text[next + 1] !== "=" && isQuote(text[skipSpace(text, next + 1, limit)]);
+        const ends = !term.word && !skippedTerm && !joined && opening === quote && !isQuote(text[next]) && closesString(term.value);
+        if (!ends || !follows(term.value + 1)) {
+          // Where what follows reads as no code, the string's closing quote opens the value, as B-250 read it
+          // (`set 'client_secret=' to …`).
+          if (ends) {
+            const value = valueEnd(term.value + 1, opening, end);
+            const call = value.closed ? calledAt(term.value + 1, value.end) : undefined;
+            const next = maskQuotedValue(term.value, end);
+            // A value that a call's `(` ends is read on at the call, as after a name (maskAfter), so that a getter
+            // compared there is read: `"client_secret=" apiKey=1 (current.getValue("u_secret") == "…")`.
+            i = Math.max(call ?? next, j);
+            continue;
+          }
+          // Reading may go on inside the value, also inside the word it shares with the term (`u_tokenLIKEtoken == …`).
+          i = Math.max(maskLiteralValue(term.value, quote, limit), i + 1);
+          continue;
+        }
+      }
+    }
+    // Outside a literal, a term whose operator is a word: its value up to the term's end or where an unquoted value ends.
+    if (term?.word) {
+      // A quoted value is masked as its literal, and so is each quoted element of a list after it (`u_tokenLIKE'…'`,
+      // `u_tokenIN'…', '…'`).
+      if (!query && isQuote(text[term.value])) {
+        i = Math.max(maskQuotedValue(term.value, end), j);
+        continue;
+      }
+      const stop = query ? end : termValueEnd(text, term.value, end, mode);
+      if (stop > copied) {
+        const value = text.slice(term.value, stop);
+        if (!keptValue(value)) replace(term.value, stop, maskedParts(value, count));
+      }
+      // Reading goes on inside the value: a secret-named name glued to it is read with its operator and value
+      // (`u_tokenLIKE<value>token == '…'`; the term, its operator and such a value make one word).
+      i = !query && readAgain(term.value, stop) ? term.value : Math.max(stop, j);
+      continue;
+    }
     const found = operand(text, start, i, j, end);
     if (!found || TYPEOF_BEFORE.test(text.slice(Math.max(start, i - 16), i))) {
       i = j;
       continue;
     }
-    const opStart = skipSpace(text, found.k, end);
-    const operator = OPERATORS.find((op) => text.startsWith(op, opStart)) ?? (found.comma && text[opStart] === "," ? "," : undefined);
-    if (operator === undefined) {
-      i = j;
-      continue;
-    }
-    let k = skipSpace(text, opStart + operator.length, end);
-    let compared = COMPARISONS.has(operator);
-    // In a condition, a value glued to `=` may be the marker the released masking put on `==` (a build from before B-250):
-    // the quoted value it left after it is a compared value.
-    const spaced = opStart > found.k;
-    const glued = mode === "code" && (operator === "=" || operator === ":") && k === opStart + 1;
-    const leftover = glued ? releasedLeftover(text, k, end, spaced) : undefined;
-    if (leftover !== undefined) {
-      k = leftover;
-      compared = true;
-    }
-    if (!query && !delimiterAt(text, k)) {
-      const object = OBJECT_TEXT.exec(text.slice(k, Math.min(end, k + 64)))?.[0];
-      if (object) {
-        i = Math.max(k + object.length, j);
-        continue;
-      }
-      // Code is found before the value is read, so a value that is code is never scanned whole.
-      if (isCode(text, k, end, mode)) {
-        i = Math.max(maskValueChain(text, k, end, true, compared, count, replace), j);
-        continue;
+    let next = maskAfter(name, i, j, found.k, found, false, term);
+    // A getter's call with more arguments is compared as a whole: `gs.getProperty('x.api_key', '') == "…"`.
+    if (found.call !== undefined) {
+      const close = closingBracket(text, found.call, end);
+      if (close !== undefined) {
+        let after = close + 1;
+        for (let n = 0; n < SUFFIX_MAX; n++) {
+          const suffix = OPERAND_SUFFIX.exec(text.slice(after, Math.min(end, after + 48)));
+          if (!suffix) break;
+          after += suffix[0].length;
+        }
+        if (after >= (next ?? j)) next = maskAfter(name, i, j, after, found, true) ?? next;
       }
     }
-    let value = valueAt(text, k, end, mode);
-    // addQuery("u_token", "=", "…"): the operator literal is not the value.
-    if (operator === "," && value?.quoted && OPERATOR_LITERALS.has(text.slice(value.start, value.end).trim().toUpperCase())) {
-      const next = skipSpace(text, value.next, end);
-      value = text[next] === "," ? valueAt(text, skipSpace(text, next + 1, end), end, mode) : undefined;
-    }
-    if (!value) {
-      i = Math.max(j, k);
-      continue;
-    }
-    // In brackets a name and its value are a pair (`["X-API-Key", "…"]`); a third item makes a list of names.
-    if (operator === "," && found.comma === "pair" && text[skipSpace(text, value.next, end)] !== "]") {
-      i = j;
-      continue;
-    }
-    const literal = text.slice(value.start, value.end);
-    const kept =
-      value.end <= value.start ||
-      keptValue(literal) ||
-      NOT_SECRET.has(literal) ||
-      (!value.quoted && !query && BARE_PASS.test(name) && PASS_COUNT.test(literal));
-    if (!kept) {
-      replace(value.start, value.end, maskedValue(literal, query, count));
-      // Masked, an unquoted value glued to `=` reads as such a marker: a quoted literal in the place of the released
-      // leftover is masked now as a compared value, so that masking again changes nothing.
-      const next = glued && leftover === undefined && !value.quoted ? quotedAfter(text, value.end, end, spaced) : undefined;
-      const again = next === undefined ? undefined : valueAt(text, next, end, mode);
-      if (again) {
-        compared = true;
-        value = again;
-        const content = text.slice(again.start, again.end);
-        if (again.end > again.start && !keptValue(content) && !NOT_SECRET.has(content)) replace(again.start, again.end, maskedValue(content, query, count));
-      }
-    }
-    // The rest of the value is read also after a kept part: `password = '' + "…"`, `token = null || "…"`.
-    i = Math.max(query ? value.next : maskValueChain(text, value.next, end, false, compared, count, replace), j);
+    i = next ?? j;
   }
   return copied === start ? text.slice(start, end) : out + text.slice(copied, end);
 }
@@ -997,7 +2336,7 @@ function termEnd(text: string, from: number): number {
  * One encoded-query term: `[OR|NQ]field<operator>value`; a secret-named field gets its value
  * masked, part by part, unless the operator compares it with another field (`SAMEAS`, `GT_FIELD`, …).
  */
-function maskTerm(text: string, start: number, end: number, count: Count): string {
+function maskTerm(text: string, start: number, end: number, count: Count, named?: ReadonlyMap<number, Took>): string {
   const term = text.slice(start, end);
   const field = /^(?:OR|NQ)?([a-z0-9_.]+)/.exec(term);
   if (field?.[1] && isSecretName(field[1])) {
@@ -1009,15 +2348,16 @@ function maskTerm(text: string, start: number, end: number, count: Count): strin
       return `${term.slice(0, at + operator.length)}${maskedValue(value, true, count)}`;
     }
   }
-  return maskPairs(text, start, end, "query", count);
+  return maskPairs(text, start, end, "query", count, named);
 }
 
-function maskEncodedQuery(text: string, count: Count): string {
+/** An encoded query with each term masked (maskTerm); `named`: the markers of URLs that took a secret-named name (maskUrlsIn). */
+function maskEncodedQuery(text: string, count: Count, named?: ReadonlyMap<number, Took>): string {
   let out = "";
   let start = 0;
   for (;;) {
     const end = termEnd(text, start);
-    out += maskTerm(text, start, end, count);
+    out += maskTerm(text, start, end, count, named);
     if (end >= text.length) return out;
     out += "^";
     start = end + 1;
@@ -1035,8 +2375,11 @@ function maskFreeText(text: string, mode: "text" | "query", options: UrlOptions,
     count.n++;
     return MARKER;
   }
-  let value = maskUrlsIn(text, options, count);
-  if (pairs) value = mode === "query" && !/^\s*javascript:/i.test(value) ? maskEncodedQuery(value, count) : maskPairs(value, 0, value.length, pairs, count);
+  const named = new Map<number, Took>();
+  let value = maskUrlsIn(text, options, count, named);
+  if (pairs)
+    value =
+      mode === "query" && !/^\s*javascript:/i.test(value) ? maskEncodedQuery(value, count, named) : maskPairs(value, 0, value.length, pairs, count, named);
   return maskTokens(value, count);
 }
 
@@ -1045,24 +2388,28 @@ function maskFreeText(text: string, mode: "text" | "query", options: UrlOptions,
  * (B-250). "query": an encoded query, whose masked values end at their term's `^`.
  */
 export function maskText(text: string, mode: "text" | "query" = "text"): string {
-  return maskFreeText(text, mode, { drop: true }, { n: 0 }, "code");
+  return stable(text, (value, count) => maskFreeText(value, mode, { drop: true }, count, "code")).value;
 }
 
-/** A stored value of the knowledge masked by its column's rule. */
+/** A stored value of the knowledge masked by its column's rule, until it masks to itself. */
 export function maskColumn(rule: MaskRule, value: string): string {
   return rule === "url" ? maskUrl(value) : maskText(value, rule);
 }
 
 /** A log line of a run with its secrets masked, and how many were (B-216, B-250). */
 export function maskLogLine(line: string): { value: string; count: number } {
-  const count = { n: 0 };
-  const value = maskFreeText(line, "text", { drop: false }, count, "data");
-  return { value, count: count.n };
+  return stable(line, (value, count) => maskFreeText(value, "text", { drop: false }, count, "data"));
+}
+
+/**
+ * A script with its secrets masked, and how many were: read as code, as a condition is (its quotes
+ * paired, its comments skipped), its URLs as in run output, where only secrets go (FIX-002).
+ */
+export function maskScript(script: string): { value: string; count: number } {
+  return stable(script, (value, count) => maskFreeText(value, "text", { drop: false }, count, "code"));
 }
 
 /** A string of a run's result with its secrets masked, and how many were; `name=value` pairs stay (B-216: logs only). */
 export function maskResultString(text: string): { value: string; count: number } {
-  const count = { n: 0 };
-  const value = maskFreeText(text, "text", { drop: false }, count, false);
-  return { value, count: count.n };
+  return stable(text, (value, count) => maskFreeText(value, "text", { drop: false }, count, false));
 }

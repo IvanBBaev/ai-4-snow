@@ -65,8 +65,55 @@ runtime.rows("incident");                              // current rows, for a gr
 
 Records report `[object GlideRecord]` / `[object GlideElement]`, so the wrapper's replacer
 converts a returned record as it would on the platform. Wording of the platform's compile,
-runtime and timeout lines is provisional (B-219). Not modelled: ACLs, business rules,
-scoped apps, `GlideSystem` session APIs, transactions and rollback.
+runtime and timeout lines is provisional (B-219). Not modelled: ACLs, business rules
+(except the rules a test seeds), transactions and rollback; applications and table access only as
+the story behaviours below.
+
+## Story behaviours (B-904)
+
+What FAKE-D8 v0 (1) adds for the story epic. Every row names its source and its status:
+`documented` (the platform's published behaviour), `provisional` (a name or a form invented here
+until B-973 calibrates it on an instance; PDI-7) or `invented` (a test device with no platform
+counterpart).
+
+| Behaviour | Source | Status |
+|---|---|---|
+| `setNewGuidValue(id)` before `insert()` gives that `sys_id` | GlideRecord API; OD-54 (I4-U5) | documented |
+| A taken or malformed id (not 32 hex characters) makes `insert()` return null, write nothing and set `getLastErrorMessage()` | OD-54 (I4-U5) | provisional |
+| `runtime.placeRecord(table, sysId, values)` puts a record on a planned id and logs no write; a malformed or taken id throws | OD-54 (I4-U8: a record on a planned id) | invented |
+| `update()` on an unloaded record inserts | GlideRecord API; CORR-UPDATE-UNLOADED | documented |
+| `update(reason)` (and `insert(reason)`) logs the reason on the write | OD-54 (I4-U8) | invented |
+| Every write moves the clock by 1 s (`sys_created_on`, `sys_updated_on`, `gs.nowDateTime()`) | OD-54 (I4-U5) | provisional |
+| `sys_mod_count` +1 per update that changes a value; none, and no write, for an update without a change | GlideRecord API; OD-54 (I4-U5) | documented |
+| A seeded after rule that updates the record again moves `sys_mod_count` by more than 1 | OD-54 (I4-U5: at least +1, never "+1") | documented |
+| Seed option `clockOffsetSeconds` offsets the instance's clock (3 minutes in the story's cases) | OD-54 (I4-U8: a clock offset of 3 minutes) | invented |
+| Per user, a current application (`gs.getCurrentApplicationId()`, `setCurrentApplicationId`, `runtime.useApplication`) | OD-54 (I4-U8); I4-SCR-04 | provisional |
+| Per user and application, a current update set (`gs.getPreference('sys_update_set')`, `setPreference`, `runtime.useUpdateSet`) | OD-54 (I4-U8); I4-SCR-04 | provisional |
+| An insert takes the session's application as `sys_scope` (a field the table lacks is added when the application is not global) | OD-54 (I4-U8); I4-SCR-04 | provisional |
+| Update sets carry `state` and `is_default` | OD-54 (I4-U8: `is_default`; SCR) | provisional |
+| `sys_db_object` access fields `access`, `read_access`, `create_access`, `update_access`, `delete_access` | OD-54 (I4-U8: the access fields); PDI-7 | provisional |
+| A table's scope is its `sys_db_object.sys_scope` (a seed table names its `scope`; the others are global) | OD-54 (I4-U8) | invented |
+| A write from another scope to a scoped table without the grant fails: nothing written, a `Security restricted` warning | the platform's cross-scope default; OD-54 (I4-U8) | documented |
+| `isValidRecord()`, `isNewRecord()` | GlideRecord API; OD-54 (I4-U8) | documented |
+| The element descriptor: `getED().getInternalType()`, `getLength()`, `isChoiceTable()`, `isVirtual()` | OD-54 (I4-U8: the descriptor) | provisional |
+| `getRefRecord()` returns a record (not valid when the reference is empty) | GlideElement API | documented |
+| `TableUtils(t).getTables()` (the table, then its parents; also `new`), `getAllExtensions()`, `tableExists()` | OD-54 (I4-U8: `TableUtils`) | provisional |
+| `TableUtils(t).drop()` / `dropTableAndSequence()` / `dropColumn(f)` are schema writes (`dropTable`, `dropColumn`; `schema: true`) | OD-54 (I4-U8: drops as schema writes) | provisional |
+| `setAbortAction(true)` stops the next insert, update or delete of the record; `isActionAborted()` | GlideRecord API; OD-54 (I4-U8: an abort API) | documented |
+| `runtime.seedRule({ table, when, operation, abortIf, setFields })`; a matching before rule aborts, an after rule updates the record again; `operation` defaults to insert and update | OD-54 (I4-U8: a seedable rule) | invented |
+| Booleans read as `true`/`false`; seed option `booleanForm: "digit"` reads them as `1`/`0` and accepts either on write | OD-54 (I4-U8: R3's boolean form) | provisional |
+| `runtime.asUser(name)`: scripts run as that user, with its own application and update sets | OD-54 (I4-U8) | invented |
+| `runtime.editAsOtherUser(table, sysId, changes, { user })`: another user's edit between runs, `sys_updated_by` that user, `sys_mod_count` +1, no rules, logged with `run: null`, `external: true` | OD-54 (I4-U8: a UI row by the same account) | invented |
+| `runtime.editInUi(table, sysId, changes)`: the run user's own account through the UI, `sys_mod_count` +1, no run and no history row | OD-54 (I4-U8: a UI row by the same account) | invented |
+| `glide.installation.production` seedable: absent, `true` or `false` (`properties`, `runtime.setProperty`) | OD-54 (I4-U8); B-969 | documented |
+| `ai4snow.policy` seedable (`policy: { keys, writes }` in the seed renders `keys=…; writes=…`, or a property) | OD-53 (I4-Q11, I4-Q12); B-269 | provisional |
+| `glide.rollback.expiration_days_scripts_bg` (the rollback context's expiry) set, absent or unreadable | OD-61 (E1-SF-1); B-145 | documented |
+| `glide.script_execution_history.retention_days` (the history's retention; B-145 names the real property) set, absent or unreadable | OD-61 (E1-SF-1); B-145 | provisional |
+| An unreadable property: the seed's `unreadableProperties` (or `runtime.unreadable(name)`) makes the run user's `gs.getProperty` throw | OD-61 (E1-SF-1) | invented |
+
+Not modelled in v0 (1): `GlideFilter`, `GlideDigest` and the REST facade (OD-54), the execution
+history of every POST, capture rows, a cancel, a locked account, the history's expiry and
+rollback (B-905).
 
 ## The default seed (`seed.json`)
 

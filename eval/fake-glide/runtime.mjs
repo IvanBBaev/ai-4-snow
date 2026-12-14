@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { parse } from "../../vendor/acorn/acorn.mjs";
-import { Database, hashId } from "./db.mjs";
+import { Database, hashId, toValue } from "./db.mjs";
 import { createGlideApi } from "./glide.mjs";
 
 export const DEFAULT_SEED_FILE = new URL("./seed.json", import.meta.url);
@@ -96,7 +96,17 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
   const runs = [];
 
   /** Evaluates one posted script. Returns the printed lines and what went wrong, if anything. */
-  function run(script) {
+  function run(script, asUserName) {
+    const runUser = db.user;
+    if (asUserName) db.user = userNamed(asUserName);
+    try {
+      return evaluate(script);
+    } finally {
+      db.user = runUser;
+    }
+  }
+
+  function evaluate(script) {
     db.run += 1;
     const firstWrite = db.writes.length;
     const result = { run: db.run, lines: [], warnings: [] };
@@ -121,8 +131,8 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
         return { message: String(error.message).replace(/ \(\d+:\d+\)$/, ""), line: error.loc?.line ?? 1 };
       }
     };
-    vm.runInContext(SETUP, context)(vm.runInContext("this", context), now, es5Builtins, check);
-    const realm = vm.runInContext("({ Error: Error, TypeError: TypeError })", context);
+    vm.runInContext(SETUP, context)(vm.runInContext("this", context), db.now, es5Builtins, check);
+    const realm = vm.runInContext("({ Error: Error, TypeError: TypeError, Array: Array })", context);
     const api = createGlideApi({ db, realm, warnings: result.warnings, print: (text) => result.lines.push(PRINT_PREFIX + text) });
     Object.assign(context, api);
     try {
@@ -137,9 +147,65 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
     return finish();
   }
 
-  return {
+  // --- B-904: users, edits by others, rules, planned ids, the session's application and set, properties ---
+
+  const userNamed = (name) => db.findBy("sys_user", "user_name", name) ?? { sys_id: hashId("user", name), user_name: name, name };
+  const rowOf = (table, sysId) => {
+    const row = db.findById(table, sysId);
+    if (!row) throw new Error(`no ${table} row ${sysId}`);
+    return row;
+  };
+  const values = (changes) => Object.fromEntries(Object.entries(changes).map(([field, value]) => [field, toValue(value)]));
+
+  const api = {
     db,
-    run,
+    run: (script) => run(script),
+    /** The same instance with scripts running as another user (its own application and update set). */
+    asUser: (userName) =>
+      Object.assign(Object.create(api), {
+        run: (script) => run(script, userName),
+        useApplication: (scope, options) => api.useApplication(scope, { user: userName, ...options }),
+        useUpdateSet: (name, options) => api.useUpdateSet(name, { user: userName, ...options }),
+      }),
+    /** Someone else's edit of a record between runs: a write by that user, no script, no rules. */
+    editAsOtherUser(table, sysId, changes, { user = db.rows("sys_user").find((row) => row.user_name !== db.user.user_name)?.user_name } = {}) {
+      return { ...db.edit(rowOf(table, sysId), values(changes), { user }) };
+    },
+    /** The run user's own account editing through the UI: no script, so no run and no history row. */
+    editInUi: (table, sysId, changes) => ({ ...db.edit(rowOf(table, sysId), values(changes), { user: db.user.user_name, ui: true }) }),
+    /**
+     * A business rule: `{ table, when: "before" | "after", operation?, abortIf?, setFields?, name? }`. `operation` is one or
+     * more of insert, update, delete (default insert and update). `abortIf` is an object of field values or a function of
+     * the record's values: a before rule that matches aborts the operation. `setFields` set values before the write, or,
+     * for an after rule, update the same record again.
+     */
+    seedRule(rule) {
+      db.rules.push({ ...rule, operation: rule.operation === undefined ? undefined : [].concat(rule.operation) });
+    },
+    /** Puts a record on a planned id, as a test's setup (no write is logged). */
+    placeRecord: (table, sysId, fieldValues = {}) => ({ ...db.place(table, { ...values(fieldValues), sys_id: sysId }) }),
+    /** Selects the application (a scope name) of a user (default: the run user). */
+    useApplication(scope, { user = db.user.user_name } = {}) {
+      const row = db.findBy("sys_scope", "scope", scope);
+      if (!row) throw new Error(`no application ${scope}`);
+      db.session(user).application = row.sys_id;
+    },
+    /** Selects the update set (by name) that a user has current in its application (default: the run user). */
+    useUpdateSet(name, { user = db.user.user_name } = {}) {
+      const named = db.rows("sys_update_set").filter((set) => set.name === name);
+      const row = named.find((set) => set.application === db.session(user).application) ?? named[0];
+      if (!row) throw new Error(`no update set ${name}`);
+      db.session(user).sets[row.application] = row.sys_id;
+    },
+    /** Sets a property, or removes it (undefined): the property is then absent. */
+    setProperty(name, value) {
+      if (value === undefined) delete db.properties[name];
+      else db.properties[name] = toValue(value);
+    },
+    /** Makes the run user's read of a property fail (or readable again). */
+    unreadable(name, on = true) {
+      db.unreadable[on ? "add" : "delete"](name);
+    },
     /** Every write so far: insert, update, delete, setProperty, event; each names its run. */
     get writes() {
       return db.writes;
@@ -156,6 +222,7 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
       return db.properties[name] ?? null;
     },
   };
+  return api;
 }
 
 function escapeHtml(text) {

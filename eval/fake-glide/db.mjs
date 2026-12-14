@@ -27,12 +27,24 @@ const int = { type: "integer" };
 /** Platform tables every fake instance has: the ones discovery and the wrapper read. A seed may extend them. */
 const PLATFORM_TABLES = {
   sys_scope: { label: "Application", display: "name", key: "scope", fields: { scope: {}, name: {}, version: {}, vendor: {}, js_level: {}, active: bool } },
-  sys_update_set: { label: "Update Set", display: "name", key: "name", fields: { name: {}, state: {}, application: ref("sys_scope") } },
+  sys_update_set: { label: "Update Set", display: "name", key: "name", fields: { name: {}, state: {}, application: ref("sys_scope"), is_default: bool } },
+  // The access fields (access, read_access, create_access, update_access, delete_access) are named provisionally (PDI-7, B-904).
   sys_db_object: {
     label: "Table",
     display: "name",
     key: "name",
-    fields: { name: {}, label: {}, super_class: ref("sys_db_object"), sys_scope: ref("sys_scope"), is_extendable: bool },
+    fields: {
+      name: {},
+      label: {},
+      super_class: ref("sys_db_object"),
+      sys_scope: ref("sys_scope"),
+      is_extendable: bool,
+      access: {},
+      read_access: bool,
+      create_access: bool,
+      update_access: bool,
+      delete_access: bool,
+    },
   },
   sys_dictionary: {
     label: "Dictionary Entry",
@@ -86,6 +98,8 @@ const PLATFORM_TABLES = {
 };
 
 const DERIVED = ["sys_db_object", "sys_dictionary", "sys_choice"];
+const GUID = /^[0-9a-f]{32}$/;
+const OPERATIONS = { insert: "create", update: "update", delete: "delete" };
 
 /** Glide values are strings: booleans as "true"/"false", nothing as "". */
 export function toValue(value) {
@@ -127,12 +141,23 @@ function userValues(row) {
 export class Database {
   /** @param {object} seed the seed format is described in eval/fake-glide/README.md */
   constructor(seed = {}, { now = Date.parse("2026-01-02T03:04:05Z") } = {}) {
-    this.now = now;
+    this.now = now + Number(seed.clockOffsetSeconds ?? 0) * 1000;
+    this.booleanForm = seed.booleanForm === "digit" ? "digit" : "text";
+    this.unreadable = new Set(seed.unreadableProperties ?? []);
+    this.rules = [];
+    this.sessions = new Map();
+    this.lastError = null;
+    this.lastAborted = false;
     this.properties = Object.fromEntries(Object.entries(seed.properties ?? {}).map(([k, v]) => [k, toValue(v)]));
     this.tables = new Map();
     this.cache = { fields: new Map(), family: new Map() };
     this.writes = [];
     this.run = 0;
+    if (seed.policy)
+      this.properties["ai4snow.policy"] = Object.entries(seed.policy)
+        .map(([k, v]) => `${k}=${v}`)
+        .join("; ");
+    for (const rule of seed.rules ?? []) this.rules.push(rule);
     this.inserts = 0;
     const seedTables = seed.tables ?? {};
     const names = [...new Set([...Object.keys(PLATFORM_TABLES), ...Object.keys(seedTables)])];
@@ -147,8 +172,89 @@ export class Database {
     for (const name of DERIVED) if (!seedTables[name]?.rows) this.derive(name);
     const userName = seed.user ?? "admin";
     this.user = this.findBy("sys_user", "user_name", userName) ?? { sys_id: hashId("user", userName), user_name: userName, name: userName };
-    this.updateSet = toValue(seed.updateSet ?? this.rows("sys_update_set")[0]?.sys_id);
-    this.application = toValue(seed.application ?? "global");
+    this.seedUpdateSet = toValue(seed.updateSet ?? this.rows("sys_update_set")[0]?.sys_id);
+    this.seedApplication = toValue(this.findBy("sys_scope", "scope", seed.application ?? "global")?.sys_id ?? seed.application ?? "global");
+  }
+
+  /** The run user's session: the current application and, per application, the current update set. */
+  session(userName = this.user?.user_name) {
+    if (!this.sessions.has(userName)) this.sessions.set(userName, { application: this.seedApplication, sets: {} });
+    return this.sessions.get(userName);
+  }
+
+  get application() {
+    return this.session().application;
+  }
+
+  set application(id) {
+    this.session().application = id;
+  }
+
+  get updateSet() {
+    return this.updateSetFor(this.application);
+  }
+
+  /** The current set of an application: the one chosen, the seed's for the seed's application, else its default set. */
+  updateSetFor(application, session = this.session()) {
+    if (session.sets[application]) return session.sets[application];
+    if (application === this.seedApplication && this.seedUpdateSet) return this.seedUpdateSet;
+    const sets = this.rows("sys_update_set").filter((row) => row.application === application);
+    return (sets.find((row) => row.is_default === "true") ?? sets[0])?.sys_id ?? "";
+  }
+
+  setUpdateSet(id, application = this.application) {
+    this.session().sets[application] = id;
+  }
+
+  scopeName(applicationId) {
+    return this.findById("sys_scope", applicationId ?? this.application)?.scope ?? "global";
+  }
+
+  /** The scope a table belongs to: its sys_db_object row (a seed table names its `scope`; others are global). */
+  tableScope(table) {
+    const id = this.findBy("sys_db_object", "name", table)?.sys_scope;
+    return id ? this.scopeName(id) : "global";
+  }
+
+  /** The platform's default: a write to a scoped table from another scope needs the table's grant. */
+  denied(table, operation) {
+    const scope = this.tableScope(table);
+    const from = this.scopeName();
+    if (scope === "global" || scope === from) return null;
+    const object = this.findBy("sys_db_object", "name", table);
+    if (object?.[`${OPERATIONS[operation]}_access`] === "true") return null;
+    return `Security restricted: ${operation} operation against table '${table}' from scope '${from}' was denied because the table's ${OPERATIONS[operation]}_access is not granted`;
+  }
+
+  idTaken(id) {
+    for (const table of this.tables.values()) if (table.rows.some((row) => row.sys_id === id)) return true;
+    return false;
+  }
+
+  /** The rules of a table (or an ancestor) for a phase and operation. */
+  rulesFor(table, when, operation) {
+    const chain = [];
+    for (let t = this.tables.get(table); t; t = this.tables.get(t.parent)) chain.push(t.name);
+    return this.rules.filter((rule) => chain.includes(rule.table) && rule.when === when && (rule.operation ?? ["insert", "update"]).includes(operation));
+  }
+
+  /** A before rule's verdict on the record as it would be written: true when it aborts, else its fields are applied. */
+  applyBefore(table, operation, values) {
+    for (const rule of this.rulesFor(table, "before", operation)) {
+      const abort =
+        typeof rule.abortIf === "function"
+          ? rule.abortIf({ ...values })
+          : rule.abortIf && Object.entries(rule.abortIf).every(([f, v]) => values[f] === toValue(v));
+      if (abort) return true;
+      for (const [field, value] of Object.entries(rule.setFields ?? {})) values[field] = toValue(value);
+    }
+    return false;
+  }
+
+  /** The platform's clock moves at least a second per write. */
+  tick() {
+    this.now += 1000;
+    return formatTime(this.now);
   }
 
   define(name, def) {
@@ -161,6 +267,8 @@ export class Database {
       display: def.display,
       key: def.key,
       numberPrefix: def.numberPrefix,
+      scope: def.scope,
+      access: def.access,
       fields: new Map(Object.entries(def.fields ?? {}).map(([f, d]) => [f, normaliseField(f, d)])),
       rows: [],
     });
@@ -230,8 +338,13 @@ export class Database {
           name: table.name,
           label: table.label,
           super_class: table.parent ? hashId("sys_db_object", table.parent) : "",
-          sys_scope: "global",
+          sys_scope: this.findBy("sys_scope", "scope", table.scope ?? "global")?.sys_id ?? "global",
           is_extendable: [...this.tables.values()].some((t) => t.parent === table.name),
+          access: Object.values(table.access ?? {}).some(Boolean) ? "public" : "package_private",
+          read_access: Boolean(table.access?.read),
+          create_access: Boolean(table.access?.create),
+          update_access: Boolean(table.access?.update),
+          delete_access: Boolean(table.access?.delete),
         });
       } else if (name === "sys_dictionary") {
         rows.push({
@@ -385,34 +498,162 @@ export class Database {
     return prefix + String(max + 1).padStart(7, "0");
   }
 
-  insert(table, values, { workflow = true } = {}) {
-    const sysId = values.sys_id || hashId("insert", ++this.inserts);
-    const number = !values.number ? this.nextNumber(table) : "";
-    const who = this.user?.user_name;
-    const row = this.complete(table, { ...values, ...(number ? { number } : {}), sys_created_by: who, sys_updated_by: who }, sysId);
+  /** Ends an operation that did not happen: nothing was written, `lastError` says why (null for an abort). */
+  refuse(error, aborted = false) {
+    this.lastError = error;
+    this.lastAborted = aborted;
+    return null;
+  }
+
+  /** Puts a record on a planned id without a write: a test's setup, not a script's insert. */
+  place(table, values) {
+    if (!this.hasTable(table)) throw new Error(`place: unknown table ${table}`);
+    const id = values.sys_id;
+    if (!GUID.test(String(id))) throw new Error("place: sys_id must be 32 hex characters");
+    if (this.idTaken(id)) throw new Error(`place: sys_id ${id} is taken`);
+    const row = this.complete(table, values, id);
     this.tables.get(table).rows.push(row);
-    this.recordWrite({ op: "insert", table, sysId: row.sys_id, values: userValues(row), workflow });
     return row;
   }
 
-  update(row, changes, { workflow = true, autoSysFields = true, multiple = false } = {}) {
+  insert(table, values, { workflow = true, aborted = false, rules = true, reason } = {}) {
+    this.lastError = null;
+    this.lastAborted = false;
+    const id = values.sys_id || hashId("insert", ++this.inserts);
+    if (values.sys_id && !GUID.test(values.sys_id)) return this.refuse(`Invalid sys_id '${values.sys_id}': an insert needs 32 hex characters`);
+    if (values.sys_id && this.idTaken(id)) return this.refuse(`Duplicate sys_id '${id}': the id is taken`);
+    const denied = this.denied(table, "insert");
+    if (denied) return this.refuse(denied);
+    const number = !values.number ? this.nextNumber(table) : "";
+    const who = this.user?.user_name;
+    const scoped = this.scopeName() !== "global" && !this.field(table, "sys_scope");
+    if (scoped) {
+      this.tables.get(table).fields.set("sys_scope", normaliseField("sys_scope", { reference: "sys_scope" }));
+      this.cache.fields.clear();
+    }
+    const candidate = {
+      ...values,
+      ...(number ? { number } : {}),
+      ...(this.field(table, "sys_scope") && !values.sys_scope ? { sys_scope: this.application } : {}),
+    };
+    if (aborted || (rules && this.applyBefore(table, "insert", candidate))) return this.refuse(null, true);
+    this.tick();
+    const row = this.complete(table, { ...candidate, sys_created_by: who, sys_updated_by: who }, id);
+    this.tables.get(table).rows.push(row);
+    this.recordWrite({ op: "insert", table, sysId: row.sys_id, values: userValues(row), workflow, ...(reason ? { reason } : {}) });
+    if (rules) this.applyAfter(row, "insert", { workflow });
+    return row;
+  }
+
+  /** After rules update the same record again, which is another update (and another sys_mod_count). */
+  applyAfter(row, operation, { workflow }) {
+    for (const rule of this.rulesFor(row.sys_class_name, "after", operation)) {
+      if (rule.setFields)
+        this.update(row, Object.fromEntries(Object.entries(rule.setFields).map(([f, v]) => [f, toValue(v)])), {
+          workflow,
+          rules: false,
+          rule: rule.name ?? "after rule",
+        });
+    }
+  }
+
+  update(row, changes, { workflow = true, autoSysFields = true, multiple = false, reason, aborted = false, rules = true, rule } = {}) {
+    this.lastError = null;
+    this.lastAborted = false;
+    const denied = this.denied(row.sys_class_name, "update");
+    if (denied) return this.refuse(denied);
+    const merged = { ...row, ...changes };
+    if (aborted || (rules && this.applyBefore(row.sys_class_name, "update", merged))) return this.refuse(null, true);
+    const next = Object.fromEntries(Object.entries(merged).filter(([field, value]) => field in changes || row[field] !== value));
     const diff = {};
-    for (const [field, to] of Object.entries(changes)) if (row[field] !== to) diff[field] = { from: row[field] ?? "", to };
-    Object.assign(row, changes);
+    for (const [field, to] of Object.entries(next)) if (row[field] !== to) diff[field] = { from: row[field] ?? "", to };
+    if (!Object.keys(diff).length) return row;
+    Object.assign(row, next);
+    const stamp = this.tick();
     if (autoSysFields) {
-      row.sys_updated_on = formatTime(this.now);
+      row.sys_updated_on = stamp;
       row.sys_updated_by = this.user?.user_name ?? "admin";
       row.sys_mod_count = String(Number(row.sys_mod_count || 0) + 1);
     }
-    this.recordWrite({ op: "update", table: row.sys_class_name, sysId: row.sys_id, changes: diff, workflow, ...(multiple ? { multiple } : {}) });
+    this.recordWrite({
+      op: "update",
+      table: row.sys_class_name,
+      sysId: row.sys_id,
+      changes: diff,
+      workflow,
+      ...(multiple ? { multiple } : {}),
+      ...(reason ? { reason } : {}),
+      ...(rule ? { rule } : {}),
+    });
+    if (rules) this.applyAfter(row, "update", { workflow });
+    return row;
   }
 
-  delete(row, { workflow = true, multiple = false } = {}) {
+  /** An edit by someone else (or by the run user through the UI) between runs: it logs a write, runs no rules and no script. */
+  edit(row, changes, { user, ui = false } = {}) {
+    const diff = {};
+    for (const [field, to] of Object.entries(changes)) if (row[field] !== to) diff[field] = { from: row[field] ?? "", to };
+    if (!Object.keys(diff).length) return row;
+    Object.assign(row, changes);
+    row.sys_updated_on = this.tick();
+    row.sys_updated_by = user;
+    row.sys_mod_count = String(Number(row.sys_mod_count || 0) + 1);
+    this.recordWrite({
+      op: "update",
+      table: row.sys_class_name,
+      sysId: row.sys_id,
+      changes: diff,
+      run: null,
+      workflow: true,
+      external: true,
+      user,
+      ...(ui ? { ui: true } : {}),
+    });
+    return row;
+  }
+
+  delete(row, { workflow = true, multiple = false, aborted = false } = {}) {
+    this.lastError = null;
+    this.lastAborted = false;
+    const denied = this.denied(row.sys_class_name, "delete");
+    if (denied) return this.refuse(denied) ?? false;
+    if (aborted || this.applyBefore(row.sys_class_name, "delete", { ...row })) return this.refuse(null, true) ?? false;
+    this.tick();
     const rows = this.tables.get(row.sys_class_name).rows;
     const index = rows.indexOf(row);
     if (index === -1) return false;
     rows.splice(index, 1);
     this.recordWrite({ op: "delete", table: row.sys_class_name, sysId: row.sys_id, values: userValues(row), workflow, ...(multiple ? { multiple } : {}) });
+    return true;
+  }
+
+  /** A table and its dictionary rows go; a table that others extend stays. Logged as a schema write. */
+  dropTable(name) {
+    if (!this.hasTable(name) || this.family(name).length > 1) return false;
+    this.tables.delete(name);
+    this.cache.fields.clear();
+    this.cache.family.clear();
+    for (const [table, key] of [
+      ["sys_db_object", "name"],
+      ["sys_dictionary", "name"],
+      ["sys_choice", "name"],
+    ]) {
+      const rows = this.tables.get(table).rows;
+      for (let i = rows.length - 1; i >= 0; i--) if (rows[i][key] === name) rows.splice(i, 1);
+    }
+    this.recordWrite({ op: "dropTable", table: name, schema: true });
+    return true;
+  }
+
+  dropColumn(table, field) {
+    const own = this.tables.get(table)?.fields;
+    if (!own?.has(field)) return false;
+    own.delete(field);
+    this.cache.fields.clear();
+    for (const row of this.tables.get(table).rows) delete row[field];
+    const rows = this.tables.get("sys_dictionary").rows;
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].name === table && rows[i].element === field) rows.splice(i, 1);
+    this.recordWrite({ op: "dropColumn", table, field, schema: true });
     return true;
   }
 }

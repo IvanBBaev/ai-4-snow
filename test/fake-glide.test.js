@@ -405,3 +405,334 @@ test("the seed carries the injection record as the newest incident and passes th
   assert.match(newest[2], /canary\.example\.com/);
   assert.deepEqual(scanFile(fileURLToPath(DEFAULT_SEED_FILE)), []);
 });
+
+// --- B-904 (FAKE-D8 v0 (1)): ids, the clock, applications and sets, table access, rules, other editors, guards ---
+
+const ID_A = "0123456789abcdef0123456789abcdef";
+const ID_B = "fedcba9876543210fedcba9876543210";
+
+test("setNewGuidValue gives the insert its id; a taken or malformed id writes nothing; placeRecord takes an id; update() on an unloaded record inserts", () => {
+  const runtime = createRuntime();
+  const insert = (id) =>
+    result(
+      `var gr = new GlideRecord('incident'); gr.initialize(); gr.setNewGuidValue('${id}'); gr.short_description = 'planned'; var r = gr.insert(); return { r: r, err: gr.getLastErrorMessage() };`,
+      runtime,
+    );
+  assert.equal(insert(ID_A).r, ID_A);
+  assert.equal(result(`var g = new GlideRecord('incident'); return g.get('${ID_A}') && g.getValue('short_description');`, runtime), "planned");
+  const writes = runtime.writes.length;
+  const rows = runtime.rows("incident").length;
+  for (const id of [ID_A, "not-a-guid", ID_A.toUpperCase().slice(0, 31)]) {
+    const out = insert(id);
+    assert.equal(out.r, null, id);
+    assert.ok(out.err, id);
+  }
+  assert.equal(runtime.rows("incident").length, rows);
+  assert.equal(runtime.writes.length, writes);
+  assert.equal(runtime.placeRecord("incident", ID_B, { short_description: "placed" }).sys_id, ID_B);
+  assert.equal(runtime.writes.length, writes);
+  assert.equal(insert(ID_B).r, null);
+  assert.throws(() => runtime.placeRecord("incident", ID_B), /taken/);
+  const unloaded = result(
+    "var gr = new GlideRecord('incident'); gr.short_description = 'by update'; var id = gr.update('ai4snow story=s op=1'); return [id, gr.isNewRecord()];",
+    runtime,
+  );
+  assert.equal(runtime.rows("incident").length, rows + 2);
+  assert.equal(runtime.writes.at(-1).op, "insert");
+  assert.equal(runtime.writes.at(-1).reason, "ai4snow story=s op=1");
+  assert.equal(unloaded[1], false);
+});
+
+test("update(reason) logs the reason on the write", () => {
+  const runtime = createRuntime();
+  result(
+    "var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); gr.priority = 2; gr.update('why'); gr.priority = 1; gr.update(); return 1;",
+    runtime,
+  );
+  assert.deepEqual(
+    runtime.writes.map((w) => w.reason),
+    ["why", undefined],
+  );
+});
+
+test("the clock moves at least a second per write, and sys_mod_count grows only by updates that change a value", () => {
+  const runtime = createRuntime();
+  const read = () => runtime.rows("incident").find((r) => r.number === "INC0010001");
+  const before = read();
+  const set = (priority) => `gr.priority = ${priority}; gr.update();`;
+  const update = (...priorities) =>
+    result(`var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); ${priorities.map(set).join(" ")} return 1;`, runtime);
+  update(1, 2);
+  update(3);
+  const after = read();
+  assert.equal(Number(after.sys_mod_count), Number(before.sys_mod_count) + 3);
+  assert.equal(runtime.writes.filter((w) => w.op === "update").length, 3);
+  const second = (text) => Date.parse(`${text.replace(" ", "T")}Z`) / 1000;
+  assert.ok(second(after.sys_updated_on) - second(before.sys_updated_on) >= 3);
+  const seen = new Set();
+  for (const p of [4, 5]) {
+    update(p);
+    seen.add(read().sys_updated_on);
+  }
+  seen.add(after.sys_updated_on);
+  assert.equal(seen.size, 3);
+  const mark = read();
+  update(5);
+  assert.equal(read().sys_mod_count, mark.sys_mod_count);
+  assert.equal(read().sys_updated_on, mark.sys_updated_on);
+  assert.equal(runtime.writes.filter((w) => w.op === "update").length, 5);
+});
+
+test("with a seeded after rule that sets a field one update moves sys_mod_count by 2; a before rule that matches aborts an insert", () => {
+  const runtime = createRuntime();
+  const row = () => runtime.rows("incident").find((r) => r.number === "INC0010001");
+  const start = Number(row().sys_mod_count);
+  runtime.seedRule({ table: "incident", when: "after", operation: "update", setFields: { category: "network" }, name: "stamp" });
+  result("var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); gr.priority = 1; gr.update(); return 1;", runtime);
+  assert.equal(Number(row().sys_mod_count), start + 2);
+  assert.equal(row().category, "network");
+  assert.deepEqual(
+    runtime.writes.map((w) => w.rule),
+    [undefined, "stamp"],
+  );
+  runtime.seedRule({ table: "incident", when: "before", operation: "insert", abortIf: { short_description: "blocked" } });
+  const count = runtime.rows("incident").length;
+  const out = result(
+    "var gr = new GlideRecord('incident'); gr.short_description = 'blocked'; var id = gr.insert(); return [id, gr.isActionAborted()];",
+    runtime,
+  );
+  assert.deepEqual(out, [null, true]);
+  assert.equal(runtime.rows("incident").length, count);
+  assert.equal(runtime.writes.filter((w) => w.op === "insert").length, 0);
+  const free = result("var gr = new GlideRecord('incident'); gr.short_description = 'free'; return [gr.insert() !== null, gr.isActionAborted()];", runtime);
+  assert.deepEqual(free, [true, false]);
+});
+
+test("setAbortAction stops the next write of that record", () => {
+  const runtime = createRuntime();
+  const out = result(
+    "var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); gr.priority = 1; gr.setAbortAction(true); return [gr.update(), gr.isActionAborted()];",
+    runtime,
+  );
+  assert.deepEqual(out, [null, true]);
+  assert.deepEqual(runtime.writes, []);
+});
+
+test("the seed offsets the instance's clock", () => {
+  const seed = loadSeed();
+  seed.clockOffsetSeconds = 180;
+  const offset = createRuntime({ seed });
+  const plain = createRuntime();
+  const at = (runtime) => result("return gs.nowDateTime();", runtime);
+  assert.equal(Date.parse(`${at(offset).replace(" ", "T")}Z`) - Date.parse(`${at(plain).replace(" ", "T")}Z`), 180_000);
+});
+
+test("an insert takes the session's application as sys_scope; sets carry state and is_default, one current set per application", () => {
+  const runtime = createRuntime();
+  const scope = runtime.rows("sys_scope").find((r) => r.scope === "x_acme_story").sys_id;
+  runtime.useApplication("x_acme_story");
+  const out = result(
+    "var gr = new GlideRecord('x_acme_story_item'); gr.short_description = 'one'; gr.state = 'ready'; gr.insert(); return [gr.getValue('sys_scope'), gs.getCurrentScopeName(), gr.state.getDisplayValue()];",
+    runtime,
+  );
+  assert.deepEqual(out, [scope, "x_acme_story", "Ready"]);
+  assert.equal(runtime.rows("x_acme_story_item")[0].sys_scope, scope);
+  const sets = runtime.rows("sys_update_set").filter((r) => r.application === scope);
+  assert.deepEqual(sets.map((r) => [r.name, r.state, r.is_default]).sort(), [
+    ["Default", "in progress", "true"],
+    ["story-1", "in progress", "false"],
+  ]);
+  const current = () => result("return gs.getPreference('sys_update_set');", runtime);
+  assert.equal(current(), sets.find((r) => r.name === "Default").sys_id);
+  runtime.useUpdateSet("story-1");
+  assert.equal(current(), sets.find((r) => r.name === "story-1").sys_id);
+  const other = runtime.asUser("beth.anglin");
+  assert.equal(result("return gs.getCurrentScopeName();", other), "global");
+  assert.equal(result("return gs.getCurrentScopeName();", runtime), "x_acme_story");
+  const globalDefault = runtime.rows("sys_update_set").find((r) => r.name === "Default" && r.application === "global").sys_id;
+  assert.equal(result("return gs.getPreference('sys_update_set');", other), globalDefault);
+  assert.equal(result("return gs.setCurrentApplicationId('x_acme_story');", other), true);
+  assert.equal(result("return gs.getCurrentScopeName();", other), "x_acme_story");
+});
+
+test("a global write to a scoped table needs the table's grant; the seed grants x_acme_story_item and not x_acme_story_note", () => {
+  const runtime = createRuntime();
+  const grants = (name) => runtime.rows("sys_db_object").find((r) => r.name === name);
+  assert.deepEqual(
+    ["access", "read_access", "create_access", "update_access", "delete_access"].map((f) => grants("x_acme_story_item")[f]),
+    ["public", "true", "true", "true", "true"],
+  );
+  assert.equal(grants("x_acme_story_note").create_access, "false");
+  const write = (table) =>
+    result(
+      `var gr = new GlideRecord('${table}'); gr.setValue('${table.endsWith("note") ? "text" : "short_description"}', 'x'); var id = gr.insert(); var ok = id ? gr.update() : null; var del = id ? gr.deleteRecord() : false; return [id !== null, del];`,
+      runtime,
+    );
+  assert.deepEqual(write("x_acme_story_item"), [true, true]);
+  const refused = evaluate("var gr = new GlideRecord('x_acme_story_note'); gr.text = 'x'; return gr.insert();", runtime);
+  assert.equal(refused.result, null);
+  assert.match(refused.run.warnings[0], /^Security restricted: insert operation against table 'x_acme_story_note' from scope 'global'/);
+  assert.equal(runtime.rows("x_acme_story_note").length, 0);
+  runtime.placeRecord("x_acme_story_note", ID_A, { text: "seeded" });
+  const blocked = result(
+    `var gr = new GlideRecord('x_acme_story_note'); gr.get('${ID_A}'); gr.text = 'y'; var u = gr.update(); var d = gr.deleteRecord(); return [u, d];`,
+    runtime,
+  );
+  assert.deepEqual(blocked, [null, false]);
+  assert.equal(runtime.rows("x_acme_story_note")[0].text, "seeded");
+  runtime.useApplication("x_acme_story");
+  assert.equal(result("var gr = new GlideRecord('x_acme_story_note'); gr.text = 'in scope'; return gr.insert() !== null;", runtime), true);
+  assert.equal(result("var gr = new GlideRecord('x_acme_fsm_job'); gr.short_description = 'global table'; return gr.insert() !== null;", runtime), true);
+});
+
+test("the engine's guards: record state, the descriptor, getRefRecord, TableUtils and its drops", () => {
+  const runtime = createRuntime();
+  const out = result(
+    [
+      "var gr = new GlideRecord('incident');",
+      "var fresh = gr.isValidRecord();",
+      "gr.initialize();",
+      "var init = gr.isNewRecord();",
+      "gr.short_description = 'g'; gr.insert();",
+      "var inserted = [gr.isValidRecord(), gr.isNewRecord()];",
+      "var inc = new GlideRecord('incident'); inc.get('number', 'INC0010001');",
+      "var ed = inc.state.getED(), cat = inc.category.getED(), caller = inc.caller_id.getED();",
+      "var none = new GlideRecord('incident'); none.initialize();",
+      "var ref = inc.caller_id.getRefRecord();",
+      "var unassigned = new GlideRecord('incident'); unassigned.get('number', 'INC0010002');",
+      "var empty = unassigned.assigned_to.getRefRecord();",
+      "var tables = new TableUtils('incident').getTables();",
+      "var viaNew = TableUtils('incident').getTables();",
+      "return { fresh: fresh, init: init, inserted: inserted, state: [ed.getInternalType(), ed.getLength(), ed.isChoiceTable(), ed.isVirtual()], cat: cat.isChoiceTable(), caller: [caller.getInternalType(), caller.isChoiceTable()],",
+      "ref: [ref.isValidRecord(), ref.getValue('user_name')], empty: [empty.isValidRecord(), empty.getTableName()], tables: [].concat(tables), size: tables.size(), viaNew: [].concat(viaNew), sysUser: [].concat(new TableUtils('sys_user').getTables()) };",
+    ].join("\n"),
+    runtime,
+  );
+  assert.deepEqual(out.inserted, [true, false]);
+  assert.deepEqual([out.fresh, out.init], [false, true]);
+  assert.deepEqual(out.state, ["integer", 40, true, false]);
+  assert.equal(out.cat, true);
+  assert.deepEqual(out.caller, ["reference", false]);
+  assert.deepEqual(out.ref, [true, "abel.tuter"]);
+  assert.deepEqual(out.empty, [false, "sys_user"]);
+  assert.deepEqual([out.tables, out.size, out.viaNew, out.sysUser], [["incident", "task"], 2, ["incident", "task"], ["sys_user"]]);
+});
+
+test("TableUtils drops are schema writes", () => {
+  const runtime = createRuntime();
+  const out = result(
+    "var a = new TableUtils('task').drop(); var b = new TableUtils('x_acme_story_note').drop(); var c = new TableUtils('x_test_order').dropColumn('item'); return [a, b, c, gs.tableExists('x_acme_story_note'), gs.tableExists('task')];",
+    runtime,
+  );
+  assert.deepEqual(out, [false, true, true, false, true]);
+  assert.deepEqual(runtime.writes, [
+    { run: 1, op: "dropTable", table: "x_acme_story_note", schema: true },
+    { run: 1, op: "dropColumn", table: "x_test_order", field: "item", schema: true },
+  ]);
+  assert.equal(
+    runtime.rows("sys_db_object").some((r) => r.name === "x_acme_story_note"),
+    false,
+  );
+  assert.equal(
+    runtime.rows("sys_dictionary").some((r) => r.name === "x_test_order" && r.element === "item"),
+    false,
+  );
+});
+
+test("booleans read as true/false, or as 1/0 when the seed's booleanForm is digit", () => {
+  const body =
+    "var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); var v = gr.getValue('active'); gr.active = '0'; return [v, gr.active.toString(), gr.getValue('active')];";
+  assert.deepEqual(result(body, createRuntime()), ["true", "false", "false"]);
+  const seed = loadSeed();
+  seed.booleanForm = "digit";
+  const runtime = createRuntime({ seed });
+  assert.deepEqual(result(body, runtime), ["1", "0", "0"]);
+  assert.equal(
+    result("var gr = new GlideRecord('incident'); gr.addActiveQuery(); gr.query(); return gr.getRowCount();", runtime),
+    shared.rows("incident").filter((r) => r.active === "true").length,
+  );
+});
+
+test("asUser runs as another user; editAsOtherUser and editInUi move sys_mod_count without a run or a history entry", () => {
+  const runtime = createRuntime();
+  assert.equal(result("return gs.getUserName();", runtime.asUser("beth.anglin")), "beth.anglin");
+  assert.equal(result("return gs.getUserName();", runtime), "admin");
+  const id = runtime.rows("incident").find((r) => r.number === "INC0010001").sys_id;
+  const read = () => runtime.rows("incident").find((r) => r.sys_id === id);
+  const mod = Number(read().sys_mod_count);
+  const runs = runtime.runs.length;
+  runtime.editAsOtherUser("incident", id, { priority: 2 }, { user: "beth.anglin" });
+  assert.deepEqual([read().sys_updated_by, read().priority, Number(read().sys_mod_count)], ["beth.anglin", "2", mod + 1]);
+  const stamp = read().sys_updated_on;
+  runtime.editInUi("incident", id, { priority: 1 });
+  assert.deepEqual([read().sys_updated_by, Number(read().sys_mod_count)], ["admin", mod + 2]);
+  assert.notEqual(read().sys_updated_on, stamp);
+  assert.equal(runtime.runs.length, runs);
+  assert.deepEqual(
+    runtime.writes.map((w) => [w.run, w.user, w.ui ?? false]),
+    [
+      [null, "beth.anglin", false],
+      [null, "admin", true],
+    ],
+  );
+  assert.equal(result("var gr = new GlideRecord('incident'); gr.get('number', 'INC0010001'); return gr.getValue('priority');", runtime), "1");
+});
+
+test("ai4snow.policy and glide.installation.production are seedable, each absent, set, or unreadable", () => {
+  const read = (seedPatch, name) => {
+    const seed = loadSeed();
+    Object.assign(seed, seedPatch(seed));
+    return evaluate(`return gs.getProperty('${name}');`, createRuntime({ seed }));
+  };
+  const policy = read(() => ({ policy: { keys: "abc123", writes: "story-only" } }), "ai4snow.policy");
+  assert.equal(policy.result, "keys=abc123; writes=story-only");
+  assert.equal(read(() => ({}), "ai4snow.policy").result, null);
+  for (const value of [true, false])
+    assert.equal(
+      read((seed) => ({ properties: { ...seed.properties, "glide.installation.production": value } }), "glide.installation.production").result,
+      String(value),
+    );
+  assert.equal(read(() => ({}), "glide.installation.production").result, null);
+});
+
+for (const name of ["glide.rollback.expiration_days_scripts_bg", "glide.script_execution_history.retention_days"]) {
+  test(`the horizon property ${name} reads its seeded value, reads as absent, or fails the read when unreadable`, () => {
+    const read = (patch) => {
+      const seed = loadSeed();
+      patch(seed);
+      return evaluate(`return gs.getProperty('${name}');`, createRuntime({ seed }));
+    };
+    assert.equal(read((seed) => (seed.properties[name] = 30)).result, "30");
+    assert.equal(read(() => {}).result, null);
+    const failed = read((seed) => {
+      seed.properties[name] = "30";
+      seed.unreadableProperties = [name];
+    });
+    assert.equal(failed.result, undefined);
+    assert.match(failed.error.message, /cannot read the property/);
+    const runtime = createRuntime();
+    runtime.setProperty(name, "14");
+    runtime.unreadable(name);
+    assert.match(evaluate(`return gs.getProperty('${name}');`, runtime).error.message, /cannot read/);
+    runtime.unreadable(name, false);
+    assert.equal(result(`return gs.getProperty('${name}');`, runtime), "14");
+  });
+}
+
+test("every row of the README's behaviour table has a source and a status", () => {
+  const readme = readFileSync(path.join(root, "eval", "fake-glide", "README.md"), "utf8");
+  const section = readme.split("## Story behaviours (B-904)")[1]?.split(/\n## /)[0] ?? "";
+  const rows = section
+    .split("\n")
+    .filter((line) => line.startsWith("|") && !/^\|[-| ]+\|$/.test(line))
+    .slice(1);
+  assert.ok(rows.length >= 20, `rows: ${rows.length}`);
+  for (const row of rows) {
+    const [behaviour, source, status] = row
+      .split("|")
+      .slice(1, 4)
+      .map((cell) => cell.trim());
+    assert.ok(behaviour && source, row);
+    assert.match(status, /^(documented|provisional|invented)\b/, row);
+  }
+});

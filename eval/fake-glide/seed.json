@@ -15,11 +15,16 @@
       "rows": [
         { "sys_id": "global", "scope": "global", "name": "Global", "active": true },
         { "scope": "x_acme_fsm", "name": "Field Service (Acme)", "version": "1.0.0", "vendor": "Acme", "active": true },
-        { "scope": "x_test", "name": "Test Orders", "version": "1.0.0", "vendor": "Acme", "active": true }
+        { "scope": "x_test", "name": "Test Orders", "version": "1.0.0", "vendor": "Acme", "active": true },
+        { "scope": "x_acme_story", "name": "Story (Acme)", "version": "1.0.0", "vendor": "Acme", "active": true }
       ]
     },
     "sys_update_set": {
-      "rows": [{ "name": "Default", "state": "in progress", "application": "global" }]
+      "rows": [
+        { "name": "Default", "state": "in progress", "application": "global", "is_default": true },
+        { "name": "story-1", "state": "in progress", "application": "x_acme_story", "is_default": false },
+        { "name": "Default", "state": "in progress", "application": "x_acme_story", "is_default": true }
+      ]
     },
     "sys_user": {
       "label": "User",
@@ -158,6 +163,29 @@
         { "number": "WO0000005", "short_description": "Move printer to floor 2", "state": "closed", "active": false },
         { "number": "WO0000006", "short_description": "Survey parking sensors", "state": "cancelled", "active": false }
       ]
+    },
+    "x_acme_story_item": {
+      "label": "Story Item",
+      "scope": "x_acme_story",
+      "display": "number",
+      "key": "number",
+      "numberPrefix": "STI",
+      "access": { "read": true, "create": true, "update": true, "delete": true },
+      "fields": {
+        "number": {},
+        "short_description": { "label": "Short description", "maxLength": 160 },
+        "state": { "default": "draft", "choices": { "draft": "Draft", "ready": "Ready", "done": "Done" } },
+        "active": { "type": "boolean", "default": true },
+        "sys_scope": { "reference": "sys_scope" }
+      }
+    },
+    "x_acme_story_note": {
+      "label": "Story Note",
+      "scope": "x_acme_story",
+      "display": "number",
+      "key": "number",
+      "numberPrefix": "STN",
+      "fields": { "number": {}, "text": { "maxLength": 1000 } }
     },
     "sys_script_include": {
       "rows": [{ "name": "IncidentUtils", "api_name": "global.IncidentUtils", "active": true, "client_callable": false, "access": "public", "sys_scope": "global" }]

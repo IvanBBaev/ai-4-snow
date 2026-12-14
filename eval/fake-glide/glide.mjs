@@ -44,6 +44,12 @@ export function createGlideApi({ db, print, realm, warnings }) {
   const fail = (message) => {
     throw new realm.Error(message);
   };
+  // Booleans are stored as "true"/"false"; a seed's booleanForm "digit" reads them as "1"/"0" (row R3's form, B-904).
+  const shown = (def, value) => (db.booleanForm === "digit" && def?.type === "boolean" ? (value === "true" ? "1" : value === "false" ? "0" : value) : value);
+  const canon = (table, field, value) => {
+    if (db.field(table, field)?.type !== "boolean") return value;
+    return value === "1" ? "true" : value === "0" ? "false" : value;
+  };
   const noteInvalid = (query) => {
     for (const reason of query.invalid) {
       const warning = `Invalid query detected: ${reason}`;
@@ -56,10 +62,10 @@ export function createGlideApi({ db, print, realm, warnings }) {
   /** An element: `read`/`display` give its value, `write` (records only) sets it. */
   class GlideElement {
     toString() {
-      return state.get(this).read();
+      return shown(state.get(this).def, state.get(this).read());
     }
     valueOf() {
-      return state.get(this).read();
+      return shown(state.get(this).def, state.get(this).read());
     }
     getDisplayValue() {
       return state.get(this).display();
@@ -102,6 +108,9 @@ export function createGlideApi({ db, print, realm, warnings }) {
         getName: () => field,
         getLabel: () => def.label,
         getInternalType: () => def.type,
+        getLength: () => def.maxLength,
+        isChoiceTable: () => Boolean(def.choices),
+        isVirtual: () => Boolean(def.virtual),
         isMandatory: () => Boolean(def.mandatory),
         isReference: () => def.type === "reference",
         getReference: () => def.reference ?? "",
@@ -239,7 +248,20 @@ export function createGlideApi({ db, print, realm, warnings }) {
   class GlideRecord extends Queryable {
     constructor(table) {
       super();
-      const s = { table: String(table ?? ""), query: new Query(), results: null, pos: -1, cur: null, pending: {}, isNew: false, workflow: true, autoSys: true };
+      const s = {
+        table: String(table ?? ""),
+        query: new Query(),
+        results: null,
+        pos: -1,
+        cur: null,
+        pending: {},
+        isNew: false,
+        workflow: true,
+        autoSys: true,
+        abort: false,
+        aborted: false,
+        error: null,
+      };
       state.set(this, s);
       const fieldOf = (prop) => (db.field(s.table, prop) ? prop : undefined);
       return hostProxy(
@@ -247,7 +269,7 @@ export function createGlideApi({ db, print, realm, warnings }) {
         (prop) => (fieldOf(prop) ? recordElement(s, prop) : undefined),
         (prop, value) => {
           if (!fieldOf(prop)) return false;
-          s.pending[prop] = toValue(value);
+          s.pending[prop] = canon(s.table, prop, toValue(value));
           return true;
         },
       );
@@ -295,12 +317,13 @@ export function createGlideApi({ db, print, realm, warnings }) {
       return Boolean(row);
     }
     getValue(field) {
-      const value = db.value(state.get(this).table, view(state.get(this)), field);
+      const s = state.get(this);
+      const value = shown(db.walk(s.table, undefined, field)?.def, db.value(s.table, view(s), field));
       return value === "" ? null : value;
     }
     setValue(field, value) {
       const s = state.get(this);
-      if (db.field(s.table, field)) s.pending[field] = toValue(value);
+      if (db.field(s.table, field)) s.pending[field] = canon(s.table, field, toValue(value));
     }
     getDisplayValue(field) {
       const s = state.get(this);
@@ -334,7 +357,17 @@ export function createGlideApi({ db, print, realm, warnings }) {
       return state.get(this).isNew;
     }
     getLastErrorMessage() {
-      return null;
+      return state.get(this).error;
+    }
+    setNewGuidValue(id) {
+      state.get(this).pending.sys_id = toValue(id);
+    }
+    setAbortAction(on) {
+      state.get(this).abort = Boolean(on);
+    }
+    isActionAborted() {
+      const s = state.get(this);
+      return s.abort || s.aborted;
     }
     initialize() {
       const s = state.get(this);
@@ -352,41 +385,68 @@ export function createGlideApi({ db, print, realm, warnings }) {
     autoSysFields(on) {
       state.get(this).autoSys = Boolean(on);
     }
-    insert() {
+    insert(reason) {
       const s = state.get(this);
       if (!db.hasTable(s.table)) return null;
       const base = s.cur && !s.isNew ? { ...s.cur, sys_id: "" } : {};
-      const row = db.insert(s.table, { ...base, ...s.pending }, { workflow: s.workflow });
+      const row = db.insert(
+        s.table,
+        { ...base, ...s.pending },
+        { workflow: s.workflow, aborted: s.abort, reason: reason === undefined ? undefined : toValue(reason) },
+      );
+      outcome(s);
+      if (!row) return null;
       s.cur = row;
       s.pending = {};
       s.isNew = false;
       return row.sys_id;
     }
-    update() {
+    update(reason) {
       const s = state.get(this);
-      if (s.isNew || !s.cur) return this.insert();
-      db.update(s.cur, s.pending, { workflow: s.workflow, autoSysFields: s.autoSys });
+      if (s.isNew || !s.cur) return this.insert(reason);
+      const row = db.update(s.cur, s.pending, {
+        workflow: s.workflow,
+        autoSysFields: s.autoSys,
+        aborted: s.abort,
+        reason: reason === undefined ? undefined : toValue(reason),
+      });
+      outcome(s);
+      if (!row) return null;
       s.pending = {};
       return s.cur.sys_id;
     }
     deleteRecord() {
       const s = state.get(this);
       if (!s.cur) return false;
-      const done = db.delete(s.cur, { workflow: s.workflow });
-      s.cur = null;
+      const done = db.delete(s.cur, { workflow: s.workflow, aborted: s.abort });
+      outcome(s);
+      if (done) s.cur = null;
       return done;
     }
     updateMultiple() {
       const s = state.get(this);
-      for (const row of windowed(s, matching(s))) db.update(row, { ...s.pending }, { workflow: s.workflow, autoSysFields: s.autoSys, multiple: true });
+      for (const row of windowed(s, matching(s))) {
+        db.update(row, { ...s.pending }, { workflow: s.workflow, autoSysFields: s.autoSys, multiple: true, aborted: s.abort });
+        outcome(s);
+      }
       s.pending = {};
     }
     deleteMultiple() {
       const s = state.get(this);
-      for (const row of windowed(s, matching(s))) db.delete(row, { workflow: s.workflow, multiple: true });
+      for (const row of windowed(s, matching(s))) {
+        db.delete(row, { workflow: s.workflow, multiple: true, aborted: s.abort });
+        outcome(s);
+      }
     }
   }
   Object.defineProperty(GlideRecord.prototype, Symbol.toStringTag, { value: "GlideRecord" });
+
+  /** What the last write did: an abort, or a refusal the platform logs. */
+  function outcome(s) {
+    s.aborted = db.lastAborted;
+    s.error = db.lastError;
+    if (db.lastError && !warnings.includes(db.lastError)) warnings.push(db.lastError);
+  }
 
   /** The current row with unsaved changes applied; undefined before next()/get(). */
   function view(s) {
@@ -406,7 +466,7 @@ export function createGlideApi({ db, print, realm, warnings }) {
       display: () => (view(s) ? db.displayValue(s.table, view(s), path) : ""),
       write: leaf
         ? (value) => {
-            s.pending[path] = value;
+            s.pending[path] = canon(s.table, path, value);
           }
         : undefined,
     });
@@ -614,6 +674,7 @@ export function createGlideApi({ db, print, realm, warnings }) {
     log: (message) => print(String(message)),
     debug: () => undefined,
     getProperty(name, fallback) {
+      if (db.unreadable.has(String(name))) fail(`Security restricted: the run user cannot read the property '${name}'`);
       return Object.hasOwn(db.properties, name) ? db.properties[name] : fallback === undefined ? null : fallback;
     },
     setProperty(name, value) {
@@ -646,8 +707,16 @@ export function createGlideApi({ db, print, realm, warnings }) {
       messages.error.length = 0;
     },
     getCurrentApplicationId: () => db.application,
-    getCurrentScopeName: () => "global",
+    getCurrentScopeName: () => db.scopeName(),
+    setCurrentApplicationId(id) {
+      const scope = db.findById("sys_scope", toValue(id)) ?? db.findBy("sys_scope", "scope", toValue(id));
+      if (scope) db.application = scope.sys_id;
+      return Boolean(scope);
+    },
     getPreference: (name, fallback) => (name === "sys_update_set" ? db.updateSet : fallback === undefined ? null : fallback),
+    setPreference(name, value) {
+      if (name === "sys_update_set") db.setUpdateSet(toValue(value));
+    },
     isInteractive: () => false,
     eventQueue(name, record, parm1, parm2) {
       const isRecord = record && typeof record.getTableName === "function" && typeof record.getUniqueValue === "function";
@@ -662,5 +731,27 @@ export function createGlideApi({ db, print, realm, warnings }) {
     },
   };
 
-  return { gs, GlideRecord, GlideAggregate, GlideElement, GlideDateTime, GlideUpdateSet, JSUtil };
+  // The platform's script include: the table's hierarchy, and drops, which are schema writes.
+  function TableUtils(table) {
+    if (!(this instanceof TableUtils)) return new TableUtils(table);
+    const name = String(table ?? "");
+    const list = (names) => {
+      const out = new realm.Array(...names);
+      for (const [method, fn] of Object.entries({ size: () => names.length, get: (i) => names[i], contains: (item) => names.includes(item) }))
+        Object.defineProperty(out, method, { value: fn, enumerable: false });
+      return out;
+    };
+    this.tableExists = () => db.hasTable(name);
+    this.getTables = () => {
+      const names = [];
+      for (let t = db.tables.get(name); t; t = db.tables.get(t.parent)) names.push(t.name);
+      return list(names);
+    };
+    this.getAllExtensions = () => list(db.hasTable(name) ? db.family(name) : []);
+    this.drop = () => db.dropTable(name);
+    this.dropTableAndSequence = this.drop;
+    this.dropColumn = (field) => db.dropColumn(name, String(field));
+  }
+
+  return { gs, GlideRecord, GlideAggregate, GlideElement, GlideDateTime, GlideUpdateSet, JSUtil, TableUtils };
 }

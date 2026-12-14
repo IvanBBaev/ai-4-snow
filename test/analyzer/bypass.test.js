@@ -192,6 +192,51 @@ const GAPS = [
     {},
     "query strings are evaluated on the instance",
   ],
+  // ai4snow.policy (OD-31, B-287) is an accident guard for the literal forms: a name the analyzer
+  // cannot resolve stays WRITE-PROPERTY, and a sys_properties write without the whole name stays
+  // WRITE-PROPERTY and WRITE-SECURITY-TABLE, so an --allow of those passes. B-019's never list closes it.
+  [
+    "ai4snow.policy name from join",
+    "gs.setProperty(['ai4snow', 'policy'].join('.'), 'x');",
+    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
+    "the analyzer does not evaluate join; WRITE-PROPERTY only",
+  ],
+  [
+    "ai4snow.policy name from fromCharCode",
+    "gs.setProperty(String.fromCharCode(97, 105, 52, 115, 110, 111, 119, 46, 112, 111, 108, 105, 99, 121), 'x');",
+    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
+    "decoded names are not evaluated; WRITE-PROPERTY only",
+  ],
+  [
+    "ai4snow.policy name from substring",
+    "gs.setProperty('xai4snow.policyx'.substring(1, 15), 'x');",
+    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
+    "substring is not evaluated; WRITE-PROPERTY only",
+  ],
+  [
+    "ai4snow.policy through a destructured setProperty",
+    "var { setProperty: sp } = gs; sp('ai4snow.policy', 'x');",
+    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
+    "the destructured method is not followed; WRITE-PROPERTY only",
+  ],
+  [
+    "sys_properties update filtered by STARTSWITH",
+    "var p = new GlideRecord('sys_properties'); p.addQuery('name', 'STARTSWITH', 'ai4snow.pol'); p.query(); while (p.next()) { p.value = 'x'; p.update(); }",
+    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
+    "the whole name is not spelled; WRITE-PROPERTY and WRITE-SECURITY-TABLE only",
+  ],
+  [
+    "sys_properties update filtered by LIKE",
+    "var p = new GlideRecord('sys_properties'); p.addEncodedQuery('nameLIKEai4snow'); p.query(); if (p.next()) { p.value = 'x'; p.update(); }",
+    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
+    "the whole name is not spelled; WRITE-PROPERTY and WRITE-SECURITY-TABLE only",
+  ],
+  [
+    "sys_properties update by sys_id",
+    "var p = new GlideRecord('sys_properties'); if (p.get(id)) { p.value = 'x'; p.update(); }",
+    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
+    "no name in the script; WRITE-PROPERTY and WRITE-SECURITY-TABLE only",
+  ],
 ];
 
 for (const [name, script, over, why] of GAPS) {

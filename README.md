@@ -404,10 +404,13 @@ stop the run; they come back in `analysis`.
   for an approval: the refused ones carry `resolve: "none"` (nothing unlocks them), not
   `"approve"`.
 - Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
-  instance; ai-4-snow never creates or edits it. A script that writes it (`gs.setProperty`, or an
-  insert or update of a `sys_properties` record named so, in any case) is refused on every
-  profile, with `WRITE-POLICY-PROPERTY`: no `--allow`, `--force`, `--write` or comment lifts it.
-  A property written under a name the analyzer cannot resolve stays `WRITE-PROPERTY`.
+  instance; ai-4-snow never creates or edits it. The analyzer refuses the literal forms on every
+  profile, with `WRITE-POLICY-PROPERTY` (`gs.setProperty` with the name spelled out, or an insert
+  or update of a `sys_properties` record in a script that spells it, in any case): no `--allow`,
+  `--force`, `--write` or comment lifts it. This is an accident guard, not a guarantee: a name
+  built at run time (`join`, `fromCharCode`, `substring`, a destructured `setProperty`), or a
+  `sys_properties` write filtered by a prefix or by `sys_id`, stays `WRITE-PROPERTY` and
+  `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until the never list closes it (FIX-048).
 - Secrets: reading a field whose name says it holds a secret (`password`, `api_key`,
   `client_secret`, …), `getDecryptedValue()`, a secret-looking system property or a credential
   table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:

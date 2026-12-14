@@ -18236,6 +18236,24 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   name is never removed; a long base name is written.
 - **Tests to add:** one per point (1, 2, 4).
 
+### FIX-048 — `ai4snow.policy`: computed names and name-less writes are refused (closed by B-019's never list)
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-287 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-287's security review (OD-31, C13-3); R-10 (the analyzer is an accident guard).
+- **Files:** `src/never/`, `src/analyzer/rules/never.ts`, `src/analyzer/policy/prerun.ts`,
+  `test/analyzer/bypass.test.js`, `test/never/`.
+- **What to do:** B-287 refuses the literal forms of `ai4snow.policy`; these stay `WRITE-PROPERTY` or
+  `WRITE-SECURITY-TABLE` (unlockable): a name built by `join`, `fromCharCode`, `substring` or a
+  destructured `setProperty`, and a `sys_properties` write filtered by a prefix, `LIKE` or `sys_id`
+  (no whole name in the script). Refuse them on every profile through B-019's never list: a
+  `setProperty` whose name cannot be resolved to a string other than the reserved one, and a
+  `sys_properties` write whose target row is not proved not to be it, are `never` outside a frame. Move the
+  seven GAPS cases of `bypass.test.js` to refused.
+- **Acceptance criteria:** each GAPS case named "ai4snow.policy" or "sys_properties" in
+  `bypass.test.js` is refused with every flag combination and zero requests; a `sys_properties`
+  read and `gs.getProperty` stay allowed; the negative corpus is unchanged.
+- **Tests to add:** the GAPS cases moved to the blocked list; never-list fixtures.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

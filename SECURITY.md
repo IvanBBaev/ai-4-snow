@@ -84,8 +84,12 @@ These hold today, on `main`:
   properties, security tables, impersonation, decryption, dynamic evaluation, Java access,
   scheduled jobs, unfiltered bulk writes, …) also need `--allow RULE`. Tiers W and X are refused
   on a protected instance whatever the flags. The property `ai4snow.policy` is reserved for the
-  instance owner: a script that writes it (`WRITE-POLICY-PROPERTY`) is refused on every profile,
-  and no flag unlocks it (OD-31); ai-4-snow never creates or edits it. A blocked script exits 3 (`failure: "blocked"`) and
+  instance owner and ai-4-snow never creates or edits it (OD-31). The analyzer refuses the literal
+  forms (`WRITE-POLICY-PROPERTY`: `setProperty` with the name spelled out, or a `sys_properties`
+  write in a script that spells it) on every profile, and no flag unlocks that. It is an accident
+  guard (R-10), not a guarantee: a computed name, a prefix or `sys_id` filter, or a destructured
+  `setProperty` stays `WRITE-PROPERTY` and `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until
+  the never list closes it (FIX-048). A blocked script exits 3 (`failure: "blocked"`) and
   nothing is sent. `--force` turns only fixable findings into warnings; it never unlocks a W or
   X tier or a syntax error. Consent is always a flag on the command line, where the human
   approving the command sees it; there are no inline suppression comments today (B-212 adds

@@ -117,14 +117,14 @@ How the table works:
 |---|---|---|---|---|---|---|---|---|
 | OD-01 | Positioning vs now-sdk exec and portfolio; superseded by OD-29 | OD | — | — | — | — | decided 2026-12-12 | [decision](DECISIONS.md#od-29--the-goal-a-human-controlled-agent-carries-a-development-story-end-to-end) |
 | OD-02 | IP and employer clearance | OD | — | — | — | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-03 | License, distribution and name (licence decided: MIT) | OD | — | — | — | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-03 | License, distribution and name (licence decided: MIT) | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10) |
 | OD-04 | Employer identifiers in docs and git history | OD | — | — | — | — | decided 2026-12-12 | [decision](DECISIONS.md#od-04--employer-identifiers-go-now-publication-from-a-fresh-history) |
-| OD-05 | Auth strategy against MFA | OD | — | — | — | B-223 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-06 | PDI for live tests and supported families | OD | — | — | — | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
-| OD-07 | Read-only enforcement mechanism | OD | — | — | — | B-221 | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-05 | Auth strategy against MFA | OD | — | — | — | B-223 | decided 2026-12-14 | [decision](DECISIONS.md#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10) |
+| OD-06 | PDI for live tests and supported families | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10) |
+| OD-07 | Read-only enforcement mechanism | OD | — | — | — | B-221 | decided 2026-12-14 | [decision](DECISIONS.md#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10) |
 | OD-08 | Knowledge key (host-derived vs profile name) | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-08--the-knowledge-key-is-derived-from-the-host-and-bound-to-instance_id) |
 | OD-09 | Default-instance refusal | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-09--with-more-than-one-profile-a-default-instance-is-refused) |
-| OD-10 | Export of customer-instance knowledge | OD | — | — | — | — | blocked-owner | [decision](reviews/00-SUMMARY.md#5-owner-decisions) |
+| OD-10 | Export of customer-instance knowledge | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10) |
 | OD-11 | Production and protected stance for 1.0 | OD | — | — | — | — | decided 2026-12-12 | [decision](DECISIONS.md#od-11--protected-instances-are-read-only-with-a-ticket) |
 | OD-12 | Credential store mechanism | OD | — | — | — | B-112 | decided 2026-12-13 | [decision](DECISIONS.md#od-12--credentials-in-the-os-store-via-zero-dependency-tools-env-a-reported-fallback) |
 | OD-13 | Phase 6 (instance analysis) scope | OD | — | — | — | — | decided 2026-12-12 | [decision](DECISIONS.md#od-13--instance-analysis-w7-is-frozen-developer-parts-move-to-knowledge) |
@@ -179,6 +179,7 @@ How the table works:
 | OD-62 | Decision epoch E2: the replaced pre-fix build (OD-36 vs B-250) | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-62--decision-epoch-e2-the-replaced-pre-fix-build-od-36-vs-b-250) |
 | OD-63 | Decision epoch E3: the owner's answers; the validation window ends, the OD-02 hold, a public repository | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository) |
 | OD-64 | Decision epoch E4: known-gap pins in a public repository, `no-copy`, `discoverWindow` | OD | — | — | — | — | decided 2026-12-13 | [decision](DECISIONS.md#od-64--decision-epoch-e4-known-gap-pins-in-a-public-repository-no-copy-discoverwindow) |
+| OD-65 | Decision epoch E5: the owner's answers on OD-02, OD-03, OD-05, OD-06, OD-07 and OD-10 | OD | — | — | — | — | decided 2026-12-14 | [decision](DECISIONS.md#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10) |
 | B-001 | CLI seam: bin entry, testable main, Node guard | W0 | — | 0.9-internal | — | — | done eda25b7 | [spec](BACKLOG.md#b-001--cli-seam-bin-entry-testable-main-node-guard) |
 | B-002 | Exit-code contract and JSON error envelope | W0 | — | 0.9-internal | — | B-001 | done 1f24acb | [spec](BACKLOG.md#b-002--exit-code-contract-and-json-error-envelope) |
 | B-003 | Output contract v1: typed envelope, compact JSON, schemas | W0 | — | 0.9-internal | — | B-002 | done c620c43 | [spec](BACKLOG.md#b-003--output-contract-v1-typed-envelope-compact-json-schemas) |
@@ -300,7 +301,7 @@ How the table works:
 | B-219 | B-219a: read-only platform facts on the validation instance, one family; the lead's reviewed probes only, agent runs paused (OD-50) | W2 | PDI | 1.0 | 1 | OD-28, OD-50, B-137, B-251, B-153 | parked (the validation window ended, OD-63 E3-Q1) | [spec](BACKLOG.md#b-219--b-219a-read-only-platform-facts-on-the-validation-instance-one-family-the-leads-reviewed-probes-only-agent-runs-paused-od-50) |
 | B-220 | Scoped execution: the offline build on `gs.info`, with a prelude that reaches no other scope (B-220a) | W2 | WRAPPER | 1.0 | 2 | B-210, B-217, B-613, B-229, B-234, B-235, B-232, B-123, B-279, B-268, B-146, B-931 | todo | [spec](BACKLOG.md#b-220--scoped-execution-the-offline-build-on-gsinfo-with-a-prelude-that-reaches-no-other-scope-b-220a) |
 | B-221 | Read-only enforcement spike on the PDI | W2 | PDI | 1.0 | 2 | OD-06, B-138 | blocked-owner | [spec](BACKLOG.md#b-221--read-only-enforcement-spike-on-the-pdi) |
-| B-222 | readOnly mode | W2 | CORE | 1.0 | 2 | OD-07, B-210, B-217, B-916 | todo | [spec](BACKLOG.md#b-222--readonly-mode) |
+| B-222 | readOnly mode | W2 | CORE | 1.0 | 2 | OD-07, B-210, B-217, B-916, B-221 | todo | [spec](BACKLOG.md#b-222--readonly-mode) |
 | B-223 | MFA and sign-in spike on the PDI (the `now-sdk` row deferred) | W2 | CORE | 1.0 | 2 | OD-06, B-138, B-108 | blocked-owner | [spec](BACKLOG.md#b-223--mfa-and-sign-in-spike-on-the-pdi-the-now-sdk-row-deferred) |
 | B-224 | Supported MFA and auth setups | W2 | CORE | 1.0 | 2 | OD-05, B-223, B-225, B-931 | todo | [spec](BACKLOG.md#b-224--supported-mfa-and-auth-setups) |
 | B-225 | Credentials in the OS store through zero-dependency tools; `.env` a reported fallback | W2 | CORE | 0.9-preview | 2 | OD-12, B-104, B-229, B-123, B-931 | todo | [spec](BACKLOG.md#b-225--credentials-in-the-os-store-through-zero-dependency-tools-env-a-reported-fallback) |

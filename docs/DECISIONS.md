@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-64` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-65` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -31,7 +31,8 @@ wins.
     (OD-61), named by the ID it was raised under: a backlog item's open point (`E1-B-246`), a
     part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`);
     `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), `E3-Q1`…`E3-Q4` those
-    of decision epoch E3 (OD-63), and `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64).
+    of decision epoch E3 (OD-63), `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64), and
+    `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -5846,6 +5847,53 @@ or an earlier entry disagrees, the entry here wins.
 - **Source:** decision epoch E4, convened by the lead on 2026-12-13 (E4-Q1…E4-Q3); the answers of
   the 12 roles (DEV, PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
 
+### OD-65 — Decision epoch E5: the owner's answers on OD-02, OD-03, OD-05, OD-06, OD-07 and OD-10
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Decision:**
+  - OD-02, the direction (E5-Q1, option a): ai-4-snow is the owner's personal project, and a
+    written confirmation from the employer comes before any public artifact. This records the
+    direction only. OD-02 stays open, and the OD-02 hold (OD-63, E3-Q2) stands unchanged: nothing
+    is released, named on npm, given to testers or announced until that written answer is
+    recorded as OD-02's decision.
+  - OD-03, distribution and name (E5-Q2): the package goes to the public npm registry under the
+    unscoped name `ai-4-snow`. Release candidates `0.9.0-rc.N` go out under the `next` dist-tag
+    first, and the obvious typo names are reserved. The licence stays MIT (OD-03, licence part).
+    Before rung 5 the owner still records the npm name check and the headline (OD-60). Every
+    step waits for the OD-02 hold.
+  - OD-06, the PDI (E5-Q3): live tests and fixtures use a dedicated, disposable PDI. The
+    supported families are Yokohama and later, and the UI is English only for 1.0. Committed
+    fixtures come from a PDI only (R-27). A GitHub Environment `pdi` has the owner as its
+    required reviewer. The PDI's host and credentials come from the owner, outside the
+    repository, when the code is ready (OD-63). Until he names the PDI in the chat, the live
+    items stay `blocked-owner`.
+  - OD-10, knowledge export (E5-Q4, option b): exporting or committing knowledge of a customer
+    instance is opt-in per command. It is refused for protected profiles and for production data
+    classes, and its output carries a confidential marker. The only export target is a Copilot
+    `.instructions.md` file, never a nested `AGENTS.md`. Local storage is unaffected.
+  - OD-05, auth against MFA (E5-Q5, conditional on B-223's PDI spike): if the spike proves it
+    works, (c) Basic or OAuth header auth on `sys.scripts.do`. Otherwise (a), a dedicated
+    MFA-exempt account with a documented risk acceptance, as the fallback. Protected profiles
+    use (d), a human MFA session. (b), a TOTP seed in the credential store, is not used. Browser
+    cookies are never used.
+  - OD-07, read-only enforcement (E5-Q5, conditional on B-221's matrix): the mechanism that
+    B-221's two-sided matrix verifies is the one that ships (R-04). The options are (a) the
+    analyzer only, (b) plus a verified read-only account (`snc_read_only`), or (c) plus the
+    `sandbox` form field with the ignored-write post-check. The sandbox is never the default
+    until the matrix passes. `run` is auto-approved only for `readOnly:"server"` (R-09).
+  - For both conditional answers, the spike's evidence picks the branch without a further owner
+    decision. The lead records the branch taken, with that evidence, as an amendment to this
+    entry.
+- **Reason:** the owner accepted the senior review's recommendation for each question
+  ([00-SUMMARY §5](reviews/00-SUMMARY.md#5-owner-decisions)). He took OD-05 and OD-07 as rules
+  in advance so that the work does not wait for him after the spikes.
+- **Affects:** OD-02 (still open; the direction is noted in its row below), OD-03, OD-05, OD-06,
+  OD-07 and OD-10 (their status files). B-506, B-507 and B-508 stay blocked by OD-02. B-224 and
+  B-228 wait for B-223. B-138, B-221, B-223 and B-428 stay `blocked-owner` until the PDI is
+  named, and B-114 stays parked. B-222 now depends on B-221 as well, so it is built in the shape
+  the matrix picks. B-610 becomes claimable once B-605 is done. B-704 and B-706 stay parked
+  (OD-13).
+- **Source:** the owner's answers in the chat of 2026-12-14 (E5-Q1…E5-Q5).
+
 ---
 
 ## Open owner decisions
@@ -5858,15 +5906,15 @@ its ID above this section.
 | OD | Decision | Status |
 |---|---|---|
 | OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)); superseded by OD-29 on 2026-12-13 ([entry](#od-29--the-goal-a-human-controlled-agent-carries-a-development-story-end-to-end)) |
-| OD-02 | IP / employer clearance (was D2) | open; no request now: nothing is released, named on npm, given to testers or announced until a written answer, from counsel or the employer, is recorded as its decision ([OD-63](#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository)) |
-| OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)); distribution and name open: before rung-5 the owner records the name check and the headline, on the panel's advice ([OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
+| OD-02 | IP / employer clearance (was D2) | open; direction chosen 2026-12-14: option (a), a personal project with the employer's written confirmation ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); no request now: nothing is released, named on npm, given to testers or announced until a written answer, from counsel or the employer, is recorded as its decision ([OD-63](#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository)) |
+| OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)); distribution decided 2026-12-14 (public unscoped `ai-4-snow`, release candidates on `next`, [OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); before rung-5 the owner records the name check and the headline, on the panel's advice ([OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
 | OD-04 | Employer identifiers in committed docs and git history | decided 2026-12-12 ([entry](#od-04--employer-identifiers-go-now-publication-from-a-fresh-history)) |
-| OD-05 | Auth strategy against MFA (after B-223) | open |
-| OD-06 | A PDI for live tests and fixtures; supported families | open |
-| OD-07 | Read-only enforcement (after B-221) | open |
+| OD-05 | Auth strategy against MFA (after B-223) | decided 2026-12-14, conditional on B-223 ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |
+| OD-06 | A PDI for live tests and fixtures; supported families | decided 2026-12-14; the PDI itself named later by the owner ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |
+| OD-07 | Read-only enforcement (after B-221) | decided 2026-12-14, conditional on B-221 ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |
 | OD-08 | Knowledge key | decided 2026-12-13 ([entry](#od-08--the-knowledge-key-is-derived-from-the-host-and-bound-to-instance_id)) |
 | OD-09 | Default-instance refusal (R-17) | decided 2026-12-13 ([entry](#od-09--with-more-than-one-profile-a-default-instance-is-refused)) |
-| OD-10 | Export of customer-instance knowledge | open |
+| OD-10 | Export of customer-instance knowledge | decided 2026-12-14: opt-in, restricted ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |
 | OD-11 | Production / protected stance for 1.0 | decided 2026-12-12 ([entry](#od-11--protected-instances-are-read-only-with-a-ticket)) |
 | OD-12 | Credential store mechanism (after B-112) | decided 2026-12-13 ([entry](#od-12--credentials-in-the-os-store-via-zero-dependency-tools-env-a-reported-fallback)) |
 | OD-13 | Phase 6 (instance analysis) scope (R-20) | decided 2026-12-12 ([entry](#od-13--instance-analysis-w7-is-frozen-developer-parts-move-to-knowledge)) |

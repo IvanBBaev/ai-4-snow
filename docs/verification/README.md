@@ -1,0 +1,64 @@
+# Verification
+
+## The platform-facts register
+
+[platform-facts.md](platform-facts.md) holds, one row per fact, what the code, the guide and the
+fake Glide runtime may assume about the platform (OD-28 Q7, F1). It comes before the archive, and
+the facts seen on the validation instance are rewritten into it by hand (OD-39 C17); every fact
+seen on an employer instance is recorded there as `provisional` (OD-63 E3-Q1; B-990).
+[`test/platform-facts.test.js`](../../test/platform-facts.test.js) checks its format.
+
+### Rules
+
+1. Rows are written by hand, never copied from result files: the fact and its result are restated
+   in the writer's own words (OD-28 F1; OD-39 C17).
+2. Every row is in register form: its result opens with
+   `observed on one instance of family <family>` (OD-28; OD-58 I4-Q29), the family written plain.
+   No row names an instance, a host, an employer or a user, or narrates a use: who ran what, when
+   or why.
+3. A result holds counts, booleans and formats only, never a value of the instance's records, such
+   as a sys_id or a name. The platform's own names (tables, fields, properties, methods, codes)
+   are not identifiers.
+4. A field the probe lacks reads `none`: a generated script, its hash, an oracle or a control
+   probe, and so does a value no record of the probe holds (the CLI commit, the domain separation,
+   the session's zone). Only a `provisional` row may hold `none`.
+5. A `provisional` row gates nothing: no switch, criterion or conformance case rests on it, and
+   its `gates` cell reads `nothing`.
+6. A fact seen on an employer instance is `provisional` until a PDI observes it (OD-58 I4-Q30,
+   OD-61 E1-SF-4, OD-63 E3-Q1). Each row records its `source`, and whether that is `validation` or
+   `employer` only the analysis session knows. B-153 adds the window's line above the table and
+   the test of this rule.
+7. An id is never reused or renumbered: markers in the code cite it (B-137).
+
+### Columns
+
+| Column | What it holds |
+|---|---|
+| `id` | `PF-<area>-<n>`, with `n` counted from 1 in each of OD-28's areas (Q7): `a` operational facts and the footprint, `b` the parser and the markers, `c` Glide semantics by area and family, `d` what only a PDI may show (writes, capture, scoped runs, cancel, MFA, the compile texts, XML-import times, a live "partial = full") |
+| `fact` | what was observed |
+| `generator` | the id of the script generated from the shipped code (B-137's `fact-script`), or `none` for a hand-written probe |
+| `script sha256` | the sha256 of each script the row rests on, comma-separated, or `none` |
+| `CLI commit` | the commit of the CLI the probe ran with (with several scripts, that of the first one listed), or `none` |
+| `oracle` | the expected outcome, written before the run, or `none` |
+| `control` | the control probe that tells the outcomes apart, or `none` |
+| `result` | `observed on one instance of family <family>: …`, without identifiers |
+| `family`, `patch` | the release family and its patch |
+| `domain separation` | the instance's configuration as `glide.sys.domain.partitioning` read on the row's date (`property true` or `property false`), or `none` |
+| `session zone` | the time zone of the session the probe ran in, or `none` |
+| `date` | the day of the observation, `YYYY-MM-DD` |
+| `status` | `provisional`, `observed`, `verified-family` or `contradicted` |
+| `source` | `validation` (the validation instance), `employer` (another employer instance) or `pdi`; a comma-separated list when several observed the fact |
+| `gates` | what the fact gates (a switch, a marker, a conformance case), or `nothing` |
+
+### Statuses
+
+- `provisional`: seen without a generated script, an oracle and a control, or only on an employer
+  instance. It gates nothing until a PDI observes the fact again (B-138, B-139, B-140, B-145).
+- `observed`: a script generated from the shipped code, with its oracle and a control probe that
+  told the outcomes apart, saw it on one instance (OD-28 Q7: a hand-written probe alone never
+  makes a finding). Each observed fact gets its conformance case in the fake runtime, and its
+  switches are raised for that family only.
+- `verified-family`: confirmed for the family on a PDI, in agreement with every earlier
+  observation (B-138, B-139, B-141).
+- `contradicted`: observations of the family disagree; both rows stay, and what the fact would
+  gate stays off for the family that disagrees (B-139).

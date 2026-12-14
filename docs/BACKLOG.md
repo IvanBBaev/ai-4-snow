@@ -19182,24 +19182,35 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the bypass cases per table rule; the mutation case.
 
 ### FIX-070 — A write method used as a template tag is that write for the write rules: WRITE-DML or WRITE-BULK, `--write` with its reason, and the rollback warning
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-019 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-019 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** B-019's security review, round 2: its `tagged-write-rules` draft (OD-57).
-  `writeRule` (`src/analyzer/rules/write.ts`) visits calls, identifiers and members only, and
-  `effectsAt` (`src/analyzer/api.ts`) judges a call. So a write method used as a template tag
-  (`` gr.update`x` ``) gives no WRITE-DML, WRITE-BULK, WRITE-UPDATESET or WRITE-NO-ROLLBACK.
-  `dangerous.ts` reports it as EXEC-DYNAMIC-MEMBER (X), and `ast.ts` counts a tag as called. With
+- **Sources:** B-019's security review, round 2: its `tagged-write-rules` draft (OD-57); B-037's
+  `tagged-template-write` draft, folded in here (OD-57). `writeRule` (`src/analyzer/rules/write.ts`)
+  visits calls, identifiers and members only, and `effectsAt` (`src/analyzer/api.ts`) judges a
+  call. So a write method used as a template tag (`` gr.update`x` ``) gives no WRITE-DML,
+  WRITE-BULK, WRITE-UPDATESET or WRITE-NO-ROLLBACK. `dangerous.ts` reports it as
+  EXEC-DYNAMIC-MEMBER (X), and `ast.ts` counts a tag as called. With
   `--allow EXEC-DYNAMIC-MEMBER` and no `--write`, the write is sent with no `--reason` and no
-  rollback warning.
+  rollback warning. B-037's review met the same gap: the tagged write gets no CORR-UPDATE-UNLOADED
+  either, so at the ES2021 level the run writes without `--write`; the bypass suite pins it in
+  `UNLOADED_GAPS`, and SECURITY.md has its row.
 - **Files:** `src/analyzer/api.ts` (`effectsAt`), `src/analyzer/rules/write.ts`,
-  `test/analyzer/write.test.js`, `test/analyzer/bypass.test.js`.
-- **What to do:** in `effectsAt` and `writeRule`, judge a template tag that is a member like a call
-  of that member, as `never.ts` does. Then `` gr.update`x` ``, `` gr.deleteMultiple`x` `` and their
-  aliases give the write's W findings beside EXEC-DYNAMIC-MEMBER and count as the first write for
-  WRITE-NO-ROLLBACK. Add a bypass case that needs `--write` and records the rollback.
+  `src/analyzer/rules/correctness.ts` (CORR-UPDATE-UNLOADED's writes),
+  `test/analyzer/write.test.js`, `test/analyzer/bypass.test.js`, SECURITY.md (the
+  CORR-UPDATE-UNLOADED gap row).
+- **What to do:** a write method used as a template tag gets its WRITE-* and CORR rules, as a call
+  does: `effectsAt`, `writeRule` and CORR-UPDATE-UNLOADED judge a template tag that is a member like
+  a call of that member, as `never.ts` does. Then `` gr.update`x` ``, `` gr.deleteMultiple`x` `` and
+  their aliases give the write's W findings beside EXEC-DYNAMIC-MEMBER and count as the first write
+  for WRITE-NO-ROLLBACK, and the bypass suite's case "a write called through a tagged template"
+  moves from `UNLOADED_GAPS` to `UNLOADED`. Add a bypass case that needs `--write` and records the
+  rollback.
 - **Acceptance criteria:** `` gr.update`x` `` with `--allow EXEC-DYNAMIC-MEMBER` and no `--write`
-  blocks as WRITE-DML; with `--write --reason` and no `--rollback`, it warns WRITE-NO-ROLLBACK.
-- **Tests to add:** the bypass case; write-rule cases for `update` and `deleteMultiple` as tags.
+  blocks as WRITE-DML; with `--write --reason` and no `--rollback`, it warns WRITE-NO-ROLLBACK; the
+  case "a write called through a tagged template" is in `UNLOADED` and reports
+  CORR-UPDATE-UNLOADED.
+- **Tests to add:** the bypass case; write-rule cases for `update` and `deleteMultiple` as tags; the
+  tagged-template case moved from `UNLOADED_GAPS` to `UNLOADED`.
 
 ### FIX-071 — The never rule's growth pass and constructor check run once per binding and per function, and a test pins that a constructor that may return a record keeps its first argument a table argument
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-019, FIX-065 ·
@@ -19548,6 +19559,158 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** the record names the version and the three results; the vectors count
   Copilot CLI as the record says.
 - **Tests to add:** none beyond the vectors' count.
+
+### FIX-087 — A table reached through more than 255 variables keeps its table rules, whatever order the script is read in
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-037 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's security review, round 3: its `values-read-order` draft (OD-57). The defect
+  is older than B-037: the review measured the same results with and without
+  CORR-UPDATE-UNLOADED. `src/analyzer/values.ts` cuts a variable reached through more than 255
+  others to `Unknown` (`MAX_CHAIN`) only when the chain is first read from its end, as a function
+  that uses it and comes first in the text does; read link by link in order, the same chain
+  resolves at any length, so the `MAX_CHAIN` comment holds only for chains first read from their
+  end. The table rules fail open on the `Unknown` table. A 256-link chain to `sys_db_object` used
+  first loses WRITE-SCHEMA and WRITE-SECURITY-TABLE (tier X), so an approved `--write` sends a
+  label update with no `--allow`. One to `syslog` loses PERF-HUGE-TABLE, which nothing lowers and
+  a protected profile never lets `--allow-heavy` lift, so its full scan runs on any profile, a
+  confirmed protected run included. The never list still refuses what it lists there, at medium
+  confidence. B-036 makes a write on a table the analyzer cannot resolve X once it lands; no item
+  covers the read rules.
+- **Files:** `src/analyzer/values.ts` (`bindingValue`, `MAX_CHAIN`) or the table rules
+  (`src/analyzer/rules/dangerous.ts`, `src/analyzer/rules/perf.ts`),
+  `test/analyzer/quality.test.js`, `test/analyzer/bypass.test.js`.
+- **What to do:** take one of the draft's two fixes and record the choice in the Outcome: the table
+  rules fail closed on a table that is `Unknown` past the cut, or `values.ts` stops depending on
+  read order, so that a chain resolves, or is cut, the same from either end. The `MAX_CHAIN`
+  comment then says what holds.
+- **Acceptance criteria:** with the function that uses it first in the text, a 256-link chain to
+  `sys_db_object` blocks an approved `--write` of a label update that has no `--allow`, and one to
+  `syslog` has its full scan refused on a confirmed protected run under `--force`, as both are
+  with the chain first; a chain of 255 links keeps its verdict in either order.
+- **Tests to add:** both orders at 255 and 256 links, for a table write and for a full scan.
+
+### FIX-088 — A script that does not parse is judged for an unloaded write too: the text scan reports an update or a delete on a name with no `get(`, `next(` or `insert(`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-037 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's Outcome: its `unparsed-unloaded-update` draft (OD-57). A script that does not
+  parse gets no CORR rule: only the text scan (`src/analyzer/fallback.ts`) judges it, and it names
+  the write only. With Rhino-only syntax (ES-RHINO-EXT, which `--force` lowers on an unprotected
+  profile), `run --force --write` sends p17's `update()` after an unchecked `get()`, which inserts
+  a new record. The bypass suite pins it in `UNLOADED_GAPS` ("Rhino-only syntax"), and SECURITY.md
+  has its row. FIX-009 lets `--force` on such a script run only with `--write`, which this run has,
+  and FIX-006 gives the scan PERF-HUGE-TABLE only.
+- **Files:** `src/analyzer/fallback.ts`, `test/analyzer/fallback.test.js`,
+  `test/analyzer/bypass.test.js` (the `UNLOADED_GAPS` row), SECURITY.md (the CORR-UPDATE-UNLOADED
+  gap row).
+- **What to do:** the text scan reports CORR-UPDATE-UNLOADED for an update or a delete (`update(`,
+  `updateWithReferences(`, `deleteRecord(`) on a name that no `get(`, `next(` or `insert(` in the
+  text calls. The finding is certain there, as the parsed rule's certain form is, since the run it
+  must stop already carries `--force`. The `UNLOADED_GAPS` row moves to `UNLOADED`.
+- **Acceptance criteria:** p17 with Rhino-only syntax exits 3 under `run --force --write` on an
+  unprotected profile, with zero requests; with a tested `get()` it keeps its verdict.
+- **Tests to add:** the moved bypass row; scan cases for each write method, with and without a
+  load.
+
+### FIX-089 — An aliased `A4S.table(…)` makes a GlideRecord on its table for every rule, as `A4S.table(…)` does
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-037 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's Outcome: its `values-a4s-alias` draft (OD-57). `src/analyzer/values.ts`
+  types `A4S.table(…)` as a GlideRecord only on `A4S` itself (`evaluateCall` asks `globalName`),
+  not through an alias (`var api = A4S`), which `A4S.count` already follows through
+  `aliasedGlobalName`. So the KB and PERF rules judge no record that an aliased `A4S.table` makes:
+  a full scan through `api.table('syslog')` gets no PERF-HUGE-TABLE. CORR-UPDATE-UNLOADED resolves
+  the alias itself.
+- **Files:** `src/analyzer/values.ts` (`evaluateCall`), `test/analyzer/values.test.js`,
+  `test/analyzer/bypass.test.js`.
+- **What to do:** `evaluateCall` also asks `aliasedGlobalName` for the receiver of `table`, as
+  `implicitAggregate` does for `A4S.count`, so `api.table('t')` is a GlideRecord on `t` for every
+  rule.
+- **Acceptance criteria:** through `var api = A4S`, a full scan of `syslog` gets PERF-HUGE-TABLE and
+  a field the knowledge lacks gets its KB finding, as they do on `A4S.table` itself.
+- **Tests to add:** a values case for the alias; bypass cases for the PERF and KB rules.
+
+### FIX-090 — CORR-GET-UNCHECKED judges every `get()` of a record in one pass over its members, not one pass per `get()`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-037 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's Outcome: its `get-unchecked-quadratic` draft (OD-57); review rule 8.
+  CORR-GET-UNCHECKED (`src/analyzer/rules/correctness.ts`) compares every `get()` with every
+  member use of its record, so 5,000 unchecked `get()` calls on one record take about 0.7 s.
+  FIX-026 bounded other walks, not this one.
+- **Files:** `src/analyzer/rules/correctness.ts` (CORR-GET-UNCHECKED),
+  `test/analyzer/quality.test.js`.
+- **What to do:** find, for each `get()`, whether a field is read after it from one ordered pass
+  over the record's members, so the rule's cost grows with the `get()` calls plus the members, not
+  their product. The findings stay as they are.
+- **Acceptance criteria:** 5,000 unchecked `get()` calls on one record are judged within
+  `budgetMs` (`test/support/timing.mjs`), with the same findings as today.
+- **Tests to add:** that timing case.
+
+### FIX-091 — Past the A4S alias bound, `table()` is a possible new record, so a write with no load there is uncertain, as every finding past a bound is
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-037 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's security review, round 4: its `a4s-bound-certain` draft (OD-57). Past the
+  A4S alias bound (64 chained aliases of `A4S`, or more than 32 sequences around it), `table()`
+  counts as a record made in place (`freshRecord` reads `PAST_BOUND` as A4S), so a write with no
+  load there is certain, which neither `--force` nor a comment lowers, though the receiver past
+  the bound is unknown. README, CHANGELOG and B-037's bounds bullet say that a finding past a
+  bound is uncertain. It errs toward blocking, only at pathological lengths.
+- **Files:** `src/analyzer/rules/correctness.ts` (`freshRecord`, `PAST_BOUND`),
+  `test/analyzer/update-unloaded.test.js` (the bounds test).
+- **What to do:** count a `table()` past the bound as a possible new record, not a proven one, so
+  the write's finding there is uncertain. The bounds test gets a case with no `get()`.
+- **Acceptance criteria:** past 64 aliases of A4S and past 32 sequences, `table()` then `update()`
+  with no `get()` gives an uncertain CORR-UPDATE-UNLOADED, which `--force` lowers.
+- **Tests to add:** the case with no `get()` past each bound.
+
+### FIX-092 — The `--force` help names the certain findings among what `--force` never lowers, beside writes and hidden characters
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-037 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's Outcome: its `force-help-certain` draft (OD-57). The `--force` help line
+  (`OPTION_HELP` in `src/cli.ts`, last written by B-021) lists writes and a hidden character
+  (META-HIDDEN-CHAR) among what `--force` never lowers, not the certain findings:
+  CORR-UPDATE-UNLOADED's certain form and a certain KB-UNKNOWN-*. `isForceable`
+  (`src/analyzer/policy/prerun.ts`) refuses every certain finding, and SKILL.md's `--force` line
+  already names the certain form (B-037).
+- **Files:** `src/cli.ts` (`OPTION_HELP`: the `--force` line), `test/cli/args.test.js`.
+- **What to do:** the `--force` line also names the certain findings (CORR-UPDATE-UNLOADED's
+  certain form, a certain KB-UNKNOWN-*) among what `--force` never lowers.
+- **Acceptance criteria:** `run --help` shows the `--force` line with the certain findings, and a
+  test pins it.
+- **Tests to add:** that help case.
+
+### FIX-093 — An error an A4S helper throws reports the line of the call, not the prelude's line 1
+- **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-037 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's Outcome: its `helper-error-line` draft (OD-57). An error an A4S helper
+  throws (`A4S.mustUpdate`'s refusal, `A4S.mustInsert`'s failure) reports `line: 1`, the prelude's,
+  not the line of the call, which only the stack shows. The prelude shares the script's first line
+  (`src/protocol.ts`), and `errorLine` takes the error's own line before the stack's first
+  `script:<n>` frame. The helpers are the wrapper's: B-614's, in B-279's prelude registry.
+- **Files:** `src/protocol.ts` (`errorLine`), `test/protocol.test.js`,
+  `test/prelude/must-update.test.js`.
+- **What to do:** an error that an A4S helper throws reports the line of the helper's call, from the
+  stack's frame of that call; an error that the script throws keeps its own line.
+- **Acceptance criteria:** on the fake runtime, `A4S.mustUpdate` on an unloaded record called on
+  line 5 reports `line: 5`, and so does a failed `A4S.mustInsert`; an error the script throws keeps
+  its line.
+- **Tests to add:** both helpers called past line 1.
+
+### FIX-094 — The mutation tool's `alias-receiver` keeps a parenthesized receiver whole, so `(0, gr).update();` stays a script that parses
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-037 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-037's Outcome: its `mutate-paren-receiver` draft (OD-57). `alias-receiver` in
+  `scripts/analyzer-mutate.mjs` copies a call statement's receiver without its parentheses:
+  `(0, gr).update();` becomes a script that does not parse, which the mutation gate would report as
+  a broken mutant for any tier-W or X fixture with such a statement. B-037's mutation test lets
+  `alias-receiver` alone make a mutant that does not parse.
+- **Files:** `scripts/analyzer-mutate.mjs` (`alias-receiver`), `test/analyzer/mutation.test.js`,
+  `test/analyzer/update-unloaded.test.js` (its exception for `alias-receiver`).
+- **What to do:** `alias-receiver` takes the receiver with its parentheses, so `(0, gr).update();`
+  becomes `var r_0 = (0, gr);` and `r_0.update();`. B-037's test, which lets `alias-receiver` alone
+  make a mutant that does not parse, then expects every mutant to parse.
+- **Acceptance criteria:** every mutant `alias-receiver` makes of `(0, gr).update();` parses, and
+  the mutation gate reports none of them as broken.
+- **Tests to add:** that statement in `test/analyzer/mutation.test.js`.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

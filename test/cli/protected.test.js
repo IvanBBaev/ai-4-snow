@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readHistory } from "../../build/history.js";
+import { historyFile, readHistory } from "../../build/history.js";
 import { DATASETS } from "../../build/knowledge/extract.js";
-import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { fakeFetch, LOGIN_OK, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { bodyOf, keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -548,10 +549,103 @@ test("OD-30: probe and doctor --online sign in to a protected instance only with
   );
   const listed = await runCli(["history", "list", "-i", "prod"], { env });
   assert.deepEqual(listed.json.entries.map((e) => e.command).sort(), ["doctor", "probe"]);
-  // An unprotected profile keeps today's behaviour: no ticket needed, no history line for a sign-in.
+  // An unprotected profile needs no ticket; its sign-in is journaled too (B-277).
   writeInstance(env, "dev");
   assert.equal((await runCli(["probe", "-i", "dev"], { env, fetchImpl: answering().fetchImpl })).exit, 0);
-  assert.deepEqual(readHistory("dev", dataDir(env)), []);
+  assert.deepEqual(
+    readHistory("dev", dataDir(env)).map((r) => [r.command, r.status, r.started.ticket, r.ran]),
+    [["probe", "finished", null, "no"]],
+  );
+});
+
+const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
+/** The instance's answer to a bad password: the login page again. */
+const BAD_PASSWORD = scriptsBackground(undefined, { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE });
+/** A sign-in that fails in the transport with `code`, as undici fails (test/canary.test.js). */
+const failsWith = (code) => () => {
+  throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(`${code} dev1.service-now.com`), { code, syscall: "connect" }) });
+};
+
+test("B-277: probe on an unprotected profile journals its sign-in, a failed one included: a started and a finished line with one id, never the password", async () => {
+  const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const user = "ann.dev";
+  const password = `CANARY-${randomBytes(12).toString("hex")}`;
+  // The credential canary's forms (test/canary.test.js): the password, and base64 of it and of user:password.
+  const forms = [password, Buffer.from(password).toString("base64"), Buffer.from(`${user}:${password}`).toString("base64")];
+  const logout = { "GET logout.do": { body: "" } };
+  for (const [label, answers, outcome] of [
+    ["signed in", scriptsBackground(undefined), { ok: true, ran: "no" }],
+    ["a bad password", BAD_PASSWORD, { ok: false, failure: "auth", ran: "no" }],
+    ["a transport error", { "POST login.do": failsWith("ECONNREFUSED"), ...logout }, { ok: false, failure: "transport", ran: "no" }],
+    ["a timeout", { "POST login.do": failsWith("UND_ERR_HEADERS_TIMEOUT"), ...logout }, { ok: false, failure: "timeout", ran: "no" }],
+  ]) {
+    const env = testEnv();
+    writeInstance(env, "dev", { user, password });
+    const instance = fakeFetch(answers);
+    const { exit, json } = await runCli(["probe", "-i", "dev", "--reason", "check the sign-in", "--ticket", "CHG0000002"], {
+      env,
+      fetchImpl: instance.fetchImpl,
+    });
+    assert.deepEqual([exit, json.failure], [outcome.ok ? 0 : 2, outcome.failure], label);
+    assert.ok(
+      instance.calls.some((call) => call.key === "POST login.do" && call.body.get("user_password") === password),
+      `${label}: the canary is the password sent`,
+    );
+    const text = readFileSync(historyFile("dev", dataDir(env)), "utf8");
+    for (const form of forms) assert.ok(!text.includes(form), `${label}: the password leaked into the journal`);
+    const [marker, started, finished, ...rest] = text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual([marker.kind, rest], ["scrubbed", []], label);
+    // The lines keep their shape: no other kind, no new field.
+    assert.deepEqual(
+      started,
+      {
+        v: 2,
+        kind: "started",
+        id: started.id,
+        at: new Date(FIXED_NOW).toISOString(),
+        command: "probe",
+        instance: "dev",
+        host: "dev1.service-now.com",
+        user,
+        cliVersion: version,
+        flags: { allowProtected: false },
+        reason: "check the sign-in",
+        ticket: "CHG0000002",
+      },
+      label,
+    );
+    assert.deepEqual(finished, { v: 2, kind: "finished", id: started.id, at: started.at, outcome, durationMs: finished.durationMs }, label);
+    assert.equal(typeof finished.durationMs, "number", label);
+  }
+});
+
+test("B-277: on an unprotected profile probe --no-history writes no line, and a sign-in line that cannot be written is a warning: the sign-in goes on, with no finished line alone", async () => {
+  for (const answers of [scriptsBackground(undefined), BAD_PASSWORD]) {
+    const env = testEnv();
+    writeInstance(env, "dev");
+    const instance = fakeFetch(answers);
+    await runCli(["probe", "-i", "dev", "--no-history"], { env, fetchImpl: instance.fetchImpl });
+    assert.ok(
+      instance.calls.some((call) => call.key === "POST login.do"),
+      "signed in",
+    );
+    assert.equal(existsSync(path.join(dataDir(env), "history")), false, "--no-history: no line");
+  }
+  // A file stands where the history folder belongs until the sign-in is sent: the started line fails, and a finished line could be written.
+  const env = testEnv();
+  writeInstance(env, "dev");
+  mkdirSync(dataDir(env), { recursive: true });
+  const folder = path.join(dataDir(env), "history");
+  writeFileSync(folder, "a file where the history folder belongs");
+  const instance = fakeFetch(scriptsBackground(undefined, { "POST login.do": () => (rmSync(folder), LOGIN_OK) }));
+  const { exit, json, stderr } = await runCli(["probe", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([exit, json.ok], [0, true]);
+  assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "GET logout.do"], "the sign-in still happens");
+  assert.match(stderr, /^ai-4-snow: warning: history not written: E[A-Z]+$/m);
+  assert.equal(existsSync(folder), false, "no finished line without its started line");
 });
 
 test("OD-30: the node flags a protected instance refuses, in NODE_OPTIONS or on node's command line, named without their values; elsewhere nothing changes", async () => {

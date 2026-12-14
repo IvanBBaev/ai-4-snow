@@ -17,10 +17,10 @@ import {
   skillChecks,
 } from "../../build/doctor.js";
 import { BUILDS_DIR, CURRENT_FILE, knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
-import { readHistory } from "../../build/history.js";
+import { historyFile, readHistory } from "../../build/history.js";
 import { recordAuthFailure } from "../../build/session.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, LOGIN_OK, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -891,4 +891,58 @@ test("skill: an AGENTS.md block marked with another version is compared with the
   // The installed block under an older marker holds the packaged body: outdated, not forged.
   writeFileSync(agentsMd, installed.replace(/<!-- ai-4-snow v\S+ /, "<!-- ai-4-snow v0.0.1 "));
   assert.equal(at(new Set()).status, "warn");
+});
+
+test("probe: --online journals its sign-in on an unprotected profile too, a rejected one included, never the password; a line that cannot be written is a warning (B-277)", async () => {
+  const ctx = setup();
+  for (const [answers, status] of [
+    [scriptsBackground(undefined), "ok"],
+    [REJECTED, "fail"],
+  ]) {
+    const { json, calls } = await doctor(ctx, ["-i", "dev", "--online", "--reason", "setup check", "--ticket", "CHG0000002"], answers);
+    assert.equal(one(json, "probe", "dev").status, status);
+    assert.ok(
+      calls.some((call) => call.key === "POST login.do" && call.body.get("user_password") === PASSWORD),
+      "the canary is the password sent",
+    );
+  }
+  const text = readFileSync(historyFile("dev", dataDir(ctx.env)), "utf8");
+  // The credential canary's forms (test/canary.test.js): the password, and base64 of it and of user:password.
+  for (const form of [PASSWORD, Buffer.from(PASSWORD).toString("base64"), Buffer.from(`admin:${PASSWORD}`).toString("base64")]) {
+    assert.ok(!text.includes(form), "the password never reaches the journal");
+  }
+  const [marker, ...lines] = text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(marker.kind, "scrubbed");
+  assert.deepEqual(
+    lines.map((line) => line.kind),
+    ["started", "finished", "started", "finished"],
+  );
+  assert.deepEqual([lines[1].id, lines[3].id], [lines[0].id, lines[2].id], "each finished line has its started line's id");
+  const records = readHistory("dev", dataDir(ctx.env));
+  assert.deepEqual(
+    records.map((r) => [r.command, r.status, r.ok, r.failure, r.ran]),
+    [
+      ["doctor", "finished", true, undefined, "no"],
+      ["doctor", "finished", false, "auth", "no"],
+    ],
+  );
+  for (const { started } of records) {
+    assert.deepEqual([started.instance, started.user, started.reason, started.ticket], ["dev", "admin", "setup check", "CHG0000002"]);
+  }
+  const journaled = snapshot(ctx.env.AI4SNOW_HOME);
+  await doctor(ctx, ["-i", "dev"]);
+  assert.deepEqual(snapshot(ctx.env.AI4SNOW_HOME), journaled, "offline, doctor writes no line (FIX-023)");
+
+  // A file stands where the history folder belongs until the sign-in is sent: the started line fails, and a finished line could be written.
+  const blocked = setup();
+  mkdirSync(dataDir(blocked.env), { recursive: true });
+  const folder = path.join(dataDir(blocked.env), "history");
+  writeFileSync(folder, "a file where the history folder belongs");
+  const warned = await doctor(blocked, ["-i", "dev", "--online"], scriptsBackground(undefined, { "POST login.do": () => (rmSync(folder), LOGIN_OK) }));
+  assert.equal(one(warned.json, "probe", "dev").status, "ok", "the sign-in still happens");
+  assert.match(warned.stderr, /^ai-4-snow: warning: history not written: E[A-Z]+$/m);
+  assert.equal(existsSync(folder), false, "no finished line without its started line");
 });

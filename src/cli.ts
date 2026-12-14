@@ -1386,14 +1386,21 @@ function startedLine(
 }
 
 /**
- * OD-30: the `started` line of a sign-in that posts no script (`probe`, `doctor --online`) on a
- * protected instance, written before the request under B-227's write-ahead rule.
+ * OD-30, B-277: the `started` line of a sign-in that posts no script (`probe`, `doctor --online`),
+ * written before the request on every profile. On a protected instance B-227's write-ahead rule
+ * applies: a line that cannot be written returns `failure`, and nothing signs in; elsewhere it is
+ * a warning, and `file` stays unset. With --no-history (`probe`'s, which a protected instance
+ * refuses earlier) no line is written.
  */
 function signInStarted(ctx: Context, profile: InstanceProfile, command: HistoryCommand, id: string): { file?: string; failure?: WriteAheadFailure } {
-  return writeAhead(ctx, profile, () => startedLine(ctx, profile, command, id, { allowProtected: Boolean(ctx.values["allow-protected"]) }));
+  const flags = { allowProtected: Boolean(ctx.values["allow-protected"]) };
+  return journalAhead(ctx, profile, () => startedLine(ctx, profile, command, id, flags), false);
 }
 
-/** The `finished` line of such a sign-in: its outcome; nothing ran. */
+/**
+ * The `finished` line of such a sign-in: its outcome (nothing ran), under its `started` line's id.
+ * Written only when that line was (`file`), so none stands without it (B-277).
+ */
 function signInFinished(ctx: Context, id: string, result: ProbeResult): Parameters<typeof appendHistory>[1] {
   return {
     v: 2,
@@ -2101,8 +2108,8 @@ const COMMANDS: readonly Command[] = [
               probe: async (profile: InstanceProfile): Promise<ProbeResult | DoctorProbeStop> => {
                 guardProtected(ctx, profile, "ai-4-snow may sign in to", true);
                 const id = newRunId();
-                const journal = profile.protected ? signInStarted(ctx, profile, "doctor", id) : undefined;
-                if (journal?.failure) {
+                const journal = signInStarted(ctx, profile, "doctor", id);
+                if (journal.failure) {
                   stopped = journal.failure;
                   const { code, path: file } = journal.failure.io;
                   return {
@@ -2115,7 +2122,7 @@ const COMMANDS: readonly Command[] = [
                   { fetchImpl, ...(signal ? { signal } : {}), ...authBackoff(ctx) },
                   { command: "doctor", id, writeMode: false, stderr: ctx.io.stderr },
                 );
-                if (journal) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
+                if (journal.file) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
                 return result;
               },
             }
@@ -2243,7 +2250,10 @@ const COMMANDS: readonly Command[] = [
     options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "no-discover", "capabilities"],
     // A probe is never in write mode: its own --no-history line, not run's (B-024).
     ownOptions: {
-      "no-history": { type: "boolean", help: ["--no-history", "Do not append probe --capabilities to the local history; refused on a protected instance"] },
+      "no-history": {
+        type: "boolean",
+        help: ["--no-history", "Do not append the probe (its sign-in, or --capabilities) to the local history; refused on a protected instance"],
+      },
     },
     ownOptionsAfter: true,
     handler: async (ctx) => {
@@ -2257,10 +2267,10 @@ const COMMANDS: readonly Command[] = [
       guardProtected(ctx, profile, "ai-4-snow may sign in to", true);
       const host = new URL(profile.baseUrl).host;
       const shown = waivedTarget(profile, ticketOf(ctx, profile).waiver);
-      // OD-30: a sign-in to a protected instance is journaled first, or it does not happen.
+      // OD-30, B-277: every sign-in is journaled; on a protected instance first, or it does not happen.
       const id = newRunId();
-      const journal = profile.protected ? signInStarted(ctx, profile, "probe", id) : undefined;
-      if (journal?.failure) {
+      const journal = signInStarted(ctx, profile, "probe", id);
+      if (journal.failure) {
         const refused: ProbeOutput = {
           v: 1,
           command: "probe",
@@ -2282,7 +2292,7 @@ const COMMANDS: readonly Command[] = [
         { fetchImpl: ctx.deps.fetchImpl, ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}), ...authBackoff(ctx) },
         { command: "probe", id, writeMode: false, stderr: ctx.io.stderr },
       );
-      if (journal) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
+      if (journal.file) historyWrite(ctx, profile, () => signInFinished(ctx, id, result));
       const knowledge = result.ok ? knowledgeReport(ctx, profile) : undefined;
       const probed: ProbeOutput = {
         v: 1,

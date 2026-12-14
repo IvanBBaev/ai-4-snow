@@ -156,9 +156,10 @@ SN_PROTECTED=false
   otherwise the command stops with exit 2 and `failure: "io"`. So must a write-mode run's
   (`--write`, or a write or tier-X operation the analyzer found), on every profile, flushed to
   disk (B-024). A write the analyzer misses ([its known gaps](SECURITY.md#analyzer-limits)) runs
-  as a read: with `--no-history` it is sent with no journal line. There `probe` and
-  `doctor --online` journal their sign-in too. A `discover` page cancelled there (a timeout, an
-  interrupt) keeps the checkpoint and stops; nothing is retried on its own.
+  as a read: with `--no-history` it is sent with no journal line. `probe` and
+  `doctor --online` journal their sign-in the same way, on every profile (B-277). A `discover`
+  page cancelled on a protected instance (a timeout, an interrupt) keeps the checkpoint and stops;
+  nothing is retried on its own.
 - Only a person waives the ticket, by writing `SN_TICKET_WAIVER="<who, why>"` into the profile;
   no flag or command sets it (`add` refuses line breaks and other control characters in `--host`
   and `--user`). The waiver shows in `instances` (`ticketWaiver`), `doctor`, the
@@ -223,9 +224,11 @@ installed skill copies (user level and the working folder, with its `AGENTS.md` 
 install, a recomputed hash (for every version), a version other than the installed one that is not a released copy, or not written by ai-4-snow fails; a released older version warns), the default
 instance, and per profile the host, protection (with the ticket waiver, if any) and credentials
 (present or empty, never the value), a recent failed sign-in and the knowledge's staleness. It
-writes nothing and sends nothing unless `--online` is given with `-i`; a protected instance then
-asks for the user's confirmation and the ticket like `probe`, and journals the sign-in first
-(OD-30): when that line cannot be written, doctor does not sign in and exits 2 with `failure: "io"`.
+writes nothing and sends nothing unless `--online` is given with `-i`: then it signs in like
+`probe` and journals the sign-in on every profile, a failed one included (B-277). A protected
+instance asks for the user's confirmation and the ticket like `probe`, and the sign-in's history
+line must be written first (OD-30): when it cannot be, doctor does not sign in and exits 2 with
+`failure: "io"`; elsewhere doctor signs in with a warning.
 
 `-i` takes a profile name, by the rule of every command: a path or `..` exits 64 with
 `failure: "config"` before anything is read, and a name without a profile gets the profile check
@@ -990,8 +993,8 @@ fields, new commands) keep `v`. Removing or renaming a field, changing its type,
 changing the meaning of an exit code bumps `v`; the old version then stays available for
 one minor release.
 
-Every `run`, `discover` and `probe --capabilities`, and on a protected instance every `probe` and
-`doctor --online` sign-in, is recorded in `<data>/history/<instance>.jsonl` (file 0600,
+Every `run`, `discover` and `probe` (with `--capabilities` or not), and every `doctor --online`
+sign-in, a failed one included, is recorded in `<data>/history/<instance>.jsonl` (file 0600,
 folder 0700): a `started` line before anything is sent (script, its sha256, flags, host,
 user, CLI version, reason, ticket or the profile's `ticketWaiver`, and for a run the
 `inputHash` its dry run prints; never credentials) and a
@@ -1007,7 +1010,8 @@ folder, except on Windows) under the journal's lock; otherwise nothing is sent (
 it, as `--no-rollback` is with `--write` (exit 64, B-024). A write the analyzer misses (its known
 gaps, [SECURITY.md](SECURITY.md#analyzer-limits)) runs as a read: with `--no-history` it is sent
 with no journal line. Elsewhere a history that cannot be written is a warning, and after the POST
-it never changes the outcome. Every line (`started`, `finished`,
+it never changes the outcome; a sign-in whose `started` line was not written gets no `finished`
+line either (B-277). Every line (`started`, `finished`,
 `blocked`) is appended under the history file's lock, taken for the append alone (waiting up to
 10 s), and flushed before the append returns, so a `history purge --before` or a scrub that
 rewrites the file at the same time keeps it. Result values are

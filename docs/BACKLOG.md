@@ -16156,8 +16156,10 @@ IDs from B-901.
 - **What to do:**
   1. Rung-0 comes first (OD-68 E8-Q1): the offline Story v0, S0 and S1 end to end on the fake
      runtime through `main(argv, io, deps)` in the `story` CI job up to `story report` (B-903 on
-     B-902), left 0.9-internal's cut and is this list's first line, ahead of S0. Then OD-52's
-     eleven lines, each with its artifacts and the story it blocks (S0, else S1):
+     B-902), left 0.9-internal's cut and is this list's first line, ahead of S0. Also before S0:
+     the sixteen PDI facts, PDI-1…16, are all runnable, each with its `fact-script` entry (B-137's
+     kit; B-138, B-139 and B-140 add them). Then OD-52's eleven
+     lines, each with its artifacts and the story it blocks (S0, else S1):
      1. B-279 (B-279) and strict write-ahead (B-024); B-022 (B-022) and a single flight
         (B-922); M3 and L1 killed by behavioural tests (their `open` ledger entries closed, B-151).
      2. B-019 v1 in its four places, each named and each with its rows' tests in

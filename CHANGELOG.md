@@ -1008,6 +1008,21 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   or `/*` followed by the name), and neither `--force`, `--allow`, `--write` nor a comment lowers
   it; a `--file`'s content is not judged. The dry run's `wrapped` shows the tag of its fixed
   nonce, so its `inputHash` stays the run's (B-020).
+- `META-HIDDEN-CHAR` also refuses the invisible and direction characters that B-021's set lacked:
+  U+061C ARABIC LETTER MARK, the soft hyphen U+00AD, the Hangul fillers (U+115F, U+1160, U+3164,
+  U+FFA0; a variable named by one of them shows blank, and it passed), U+180E MONGOLIAN VOWEL
+  SEPARATOR, U+034F COMBINING GRAPHEME JOINER and the variation selectors (U+180B–U+180D, U+180F,
+  U+FE00–U+FE0F, U+E0100–U+E01EF), anywhere in a script, names, comments and string literals
+  included, also when it does not parse, on every profile, and no flag or comment lowers it. A
+  variation selector after a pictograph is refused too: write an emoji presentation sequence as an
+  escape (`'\u26A0\uFE0F'`), which passes. They joined the one set in `src/untrusted.ts`, so JSON
+  output escapes them as `\uXXXX` (JSON.parse gives the same string back), the `kb` Markdown views
+  show them escaped, the instruction tripwire reads through them, and a `--file` that holds them
+  gets the hidden-character warning. A `--reason`, a `--ticket` and a profile's `SN_TICKET_WAIVER`
+  lose every character of the set too, the Hangul fillers, U+034F and the variation selectors
+  among them, which the format-character cleaning left in: a reason made only of them now meets
+  neither `--write`'s reason requirement nor a protected confirmation's (exit 64, nothing sent), and
+  the trailer and the history hold none of them (FIX-067).
 
 ## [0.1.0] - 2026-12-12
 

@@ -2,7 +2,8 @@
 // text from the instance says so (`untrusted: [fields]` in JSON, a banner and a fence in
 // Markdown), a tripwire warns when that text looks like instructions to an agent, and
 // characters that can hide or reorder text never reach a reader raw (SEC-R-12). The same
-// characters are refused in a script and reported in a --file (B-021). Pure: no imports, no I/O.
+// characters are refused in a script and reported in a --file (B-021, FIX-067). Pure: no imports,
+// no I/O.
 
 /** Text that tries to steer an agent: never blocks, only warns. */
 const INSTRUCTION_LIKE: readonly RegExp[] = [
@@ -18,14 +19,18 @@ const INSTRUCTION_LIKE: readonly RegExp[] = [
 /**
  * The hidden characters (B-021, SEC-R-12): bidi embeddings, overrides and isolates
  * (U+202A–U+202E, U+2066–U+2069), zero-width and invisible format characters (U+200B–U+200F,
- * U+2060–U+2064, U+FEFF) and Unicode tags (U+E0000–U+E007F). One set for the output (the escaping
- * and the tripwire below), the analyzer's META-HIDDEN-CHAR and `run`'s --file warning;
- * test/analyzer/hidden.test.js fails when the escaping, the rule, the --file warning or this list
- * drifts from B-021's list.
- * Reasons and tickets are cleaned by a rule of their own (sanitiseReason). Not global, so it
- * keeps no `lastIndex` between uses.
+ * U+2060–U+2064, U+FEFF) and Unicode tags (U+E0000–U+E007F); and FIX-067's: U+061C ARABIC LETTER
+ * MARK, the soft hyphen U+00AD, the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0, letters to a
+ * parser but blank on screen), U+180E MONGOLIAN VOWEL SEPARATOR, U+034F COMBINING GRAPHEME JOINER
+ * and the variation selectors (U+180B–U+180D, U+180F, U+FE00–U+FE0F, U+E0100–U+E01EF), after a
+ * pictograph too. One set for the output (the escaping and the tripwire below), the analyzer's
+ * META-HIDDEN-CHAR, `run`'s --file warning and the cleaning of a reason, a ticket and a ticket
+ * waiver (`stripHidden`, in sanitiseReason); test/analyzer/hidden.test.js fails when the escaping,
+ * the rule, the --file warning, that cleaning or this list drifts from the two items' lists. Not
+ * global, so it keeps no `lastIndex` between uses.
  */
-const HIDDEN_SET = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+const HIDDEN_SET =
+  /[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
 /** The same set for `replace`, which starts at 0 and leaves `lastIndex` at 0; never exported. */
 const HIDDEN = new RegExp(HIDDEN_SET.source, "gu");
 /** C0 controls except tab and newline, DEL and C1 controls. */
@@ -106,6 +111,11 @@ export function visibleText(text: string): string {
   return text.replace(HIDDEN, escapeChar).replace(CONTROL, escapeChar);
 }
 
+/** Text without its hidden characters: what a reason, a ticket or a ticket waiver keeps of them (sanitiseReason; FIX-067). */
+export function stripHidden(text: string): string {
+  return text.replace(HIDDEN, "");
+}
+
 /** JSON text with hidden and control characters escaped; JSON.parse gives the exact string back. */
 export function escapeHiddenInJson(json: string): string {
   return json.replace(HIDDEN, (char) => {
@@ -123,7 +133,7 @@ export interface HiddenCharacter {
   codePoint: number;
 }
 
-/** Every hidden character of `text`, in order and one at a time: what META-HIDDEN-CHAR refuses and the --file warning counts (B-021). */
+/** Every hidden character of `text`, in order and one at a time: what META-HIDDEN-CHAR refuses and the --file warning counts (B-021, FIX-067). */
 export function* hiddenCharacters(text: string): Generator<HiddenCharacter, void, undefined> {
   for (const match of text.matchAll(new RegExp(HIDDEN_SET.source, "gu"))) yield { offset: match.index, codePoint: match[0].codePointAt(0) ?? 0 };
 }

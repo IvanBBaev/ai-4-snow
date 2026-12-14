@@ -222,6 +222,17 @@ test("--allow-protected without --reason is decision usage", () => {
   assert.equal(hidden.decision, "usage");
 });
 
+test("a reason of Hangul fillers, U+034F or variation selectors only meets neither reason requirement (FIX-067)", () => {
+  for (const reason of ["\u3164", "\uFFA0", "\u115F\u1160", "\u034F", "\u180B\u180F", "\uFE0F", "\u{E0100}\u{E01EF}", " \u3164 \uFE0E "]) {
+    const write = decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason } });
+    assert.deepEqual([write.decision, write.usage.length], ["usage", 1], JSON.stringify(reason));
+    assert.match(write.usage[0], /--write needs --reason/);
+    const confirmed = decide({ findings: [], flags: { allowProtected: true, reason }, context: { protected: true } });
+    assert.deepEqual([confirmed.decision, confirmed.usage.length], ["usage", 1], JSON.stringify(reason));
+    assert.match(confirmed.usage[0], /protected instance needs --reason/);
+  }
+});
+
 test("--allow with an unknown rule ID is decision usage", () => {
   const r = decide({ findings: [], flags: { allow: ["WRITE-NOPE"] } });
   assert.equal(r.decision, "usage");

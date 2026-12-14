@@ -11,6 +11,7 @@ import { DATASETS, extract, INSTANCE_SCRIPT, pageScript } from "../../build/know
 import { attributionTrailer, findTrailer, newNonce, nonceTag, sanitiseReason, withTrailer } from "../../build/protocol.js";
 import { POSTED_NONCE } from "../../build/input-hash.js";
 import { probe, runScript, withExecutor } from "../../build/runner.js";
+import { hiddenCharacters } from "../../build/untrusted.js";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
@@ -238,6 +239,55 @@ test("a --reason of invisible characters only exits 64 with zero requests, under
       assert.match(json.message, /--reason/);
       assert.deepEqual(instance.calls, []);
     }
+  }
+});
+
+// FIX-067 (review round 1): the hidden set's characters that are no format characters, the Hangul
+// fillers, U+034F and the variation selectors, are no reason either, and never reach the trailer or the journal.
+test("a --reason of Hangul fillers, U+034F or variation selectors only exits 64 with zero requests, under --write and --allow-protected", async () => {
+  const hidden = ["\u3164", "\uFFA0", "\u115F\u1160", "\u034F", "\u180B\u180C\u180D\u180F", "\uFE00\uFE0F", "\u{E0100}\u{E01EF}", " \u3164\uFE0F\u034F "];
+  for (const reason of hidden) {
+    // The protected confirmation carries its ticket, so the reason is all that is missing.
+    for (const [protectedInstance, flags] of [
+      [true, ["--allow-protected", "--ticket", "CHG0000001"]],
+      [false, ["--write"]],
+    ]) {
+      const { env, script } = setup({ protected: protectedInstance });
+      if (!protectedInstance) writeFileSync(script, "var gr = new GlideRecord('incident');\ngr.setValue('short_description', 'X');\ngr.update();\nreturn 1;");
+      const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+      const { exit, json } = await runCli(["run", script, "-i", "dev", ...flags, "--reason", reason], { env, fetchImpl: instance.fetchImpl });
+      assert.equal(exit, 64, `${flags[0]} ${JSON.stringify(reason)}`);
+      assert.match(json.message, /--reason/);
+      assert.deepEqual(instance.calls, []);
+    }
+  }
+});
+
+test("a --write reason and a protected confirmation's reason reach the trailer and the journal without a character of the hidden set", async () => {
+  const reason = "fix\u3164 the\uFE0F record\u034F of\u{E0100} INC1\u180B\uFFA0";
+  const write =
+    "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn 1;";
+  for (const [protectedInstance, args, body] of [
+    [false, ["--write"], write],
+    [true, ["--allow-protected", "--ticket", "CHG0000001"], "var n = 1;\nreturn n;"],
+  ]) {
+    const { env, script } = setup({ protected: protectedInstance });
+    writeFileSync(script, body);
+    const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+    // B-931: the write runs as the user approved its dry run.
+    const { exit, stdout } = await runCli(["run", script, "-i", "dev", ...args, "--reason", reason], { env, fetchImpl: instance.fetchImpl, approve: true });
+    assert.equal(exit, 0, stdout);
+    const trailer = postedScripts(instance)[0]
+      .split("\n")
+      .find((line) => line.startsWith("// ai-4-snow "));
+    const journal = readFileSync(historyFile("dev", dataDir(env)), "utf8");
+    assert.match(trailer, / reason: fix the record of INC1 /, args[0]);
+    assert.deepEqual(
+      Array.from(hiddenCharacters(`${trailer}\n${journal}`), (h) => h.codePoint),
+      [],
+      args[0],
+    );
+    assert.equal(readHistory("dev", dataDir(env)).at(-1).started.reason, "fix the record of INC1", args[0]);
   }
 });
 

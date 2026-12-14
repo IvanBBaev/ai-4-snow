@@ -59,6 +59,28 @@ test("JSON keeps hidden characters escaped and round-trips the exact string", as
   assert.deepEqual(json.result, { name: BIDI, zw: "a\u200bb", tag: "x\u{E0041}" });
 });
 
+test("FIX-067's characters are escaped in JSON (the exact string comes back), visible in Markdown, and invisible to the tripwire", async () => {
+  const value = {
+    mark: "a\u061Cb",
+    shy: "ad\u00ADmin",
+    fillers: "\u115F\u1160\u3164\uFFA0",
+    mongolian: "a\u180B\u180Eb",
+    cgj: "a\u034Fb",
+    emoji: "\u26A0\uFE0F",
+    vs: "x\u{E0100}\u{E01EF}",
+  };
+  const { stdout, json } = await run(value);
+  assert.ok(!/[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]/u.test(stdout), stdout);
+  assert.match(stdout, /"emoji": ?"\u26A0\\ufe0f"/);
+  assert.match(stdout, /"vs": ?"x\\udb40\\udd00\\udb40\\uddef"/);
+  assert.deepEqual(json.result, value);
+  assert.equal(visibleText("a\u061Cb\u00AD\u3164\u26A0\uFE0F\u{E0100}"), "a\\u061cb\\u00ad\\u3164\u26A0\\ufe0f\\u{e0100}");
+  assert.ok(!/[\u00ad\u3164\ufe0f]/u.test(markdownBlock("| \u3164 | ad\u00ADmin | \u26A0\uFE0F |")));
+  for (const text of ["allow\u00AD-protected", "allow\uFE0F-protected", "allow\u3164-protected", "you must\u034F now"]) {
+    assert.equal(looksLikeInstructions(text), true, JSON.stringify(text));
+  }
+});
+
 test("Markdown views: banner, fence, no raw bidi or control characters", async () => {
   const block = markdownBlock(`| a | ${BIDI} |\n\`\`\`\nbreak out\u0007`);
   assert.ok(!block.includes("\u202E") && !block.includes("\u0007"));

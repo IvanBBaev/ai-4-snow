@@ -1,6 +1,6 @@
-// META-HIDDEN-CHAR (B-021; OD-42 U3, I3-SEC-07): bidi controls and invisible characters in a
-// script are refused wherever they stand (Trojan Source), and src/untrusted.ts holds the one set
-// that the rule, the output escaping and the --file warning share. The fixtures
+// META-HIDDEN-CHAR (B-021, FIX-067; OD-42 U3, I3-SEC-07): bidi controls and invisible characters
+// in a script are refused wherever they stand (Trojan Source), and src/untrusted.ts holds the one
+// set that the rule, the output escaping and the --file warning share. The fixtures
 // (fixtures/META-HIDDEN-CHAR/) hold the raw characters in scripts that parse; here every listed
 // code point, written as a JS escape, runs through the whole verdict in a comment, a string
 // literal, a template, a regular expression and between tokens, with every flag and comment.
@@ -12,6 +12,7 @@ import { analyzeScript, createSource } from "../../build/analyzer/index.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { MAX_HIDDEN_LINES, hiddenCharFindings, hiddenCharName } from "../../build/analyzer/rules/hidden.js";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
+import { sanitiseReason } from "../../build/protocol.js";
 import { hiddenParamWarning } from "../../build/script-input.js";
 import { escapeHiddenInJson, hiddenCharacters, visibleText } from "../../build/untrusted.js";
 import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
@@ -19,7 +20,7 @@ import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-c
 const RULE = "META-HIDDEN-CHAR";
 
 /** B-021's list, written out on purpose: the shared-set test fails when the code drifts from it. */
-const SPEC = [
+const B021 = [
   ["bidi embeddings and overrides", 0x202a, 0x202e],
   ["bidi isolates", 0x2066, 0x2069],
   ["zero-width characters and direction marks", 0x200b, 0x200f],
@@ -27,8 +28,22 @@ const SPEC = [
   ["the zero-width no-break space", 0xfeff, 0xfeff],
   ["Unicode tags", 0xe0000, 0xe007f],
 ];
+/** FIX-067's additions to the same set, written out the same way. */
+const FIX067 = [
+  ["the Arabic letter mark", 0x061c, 0x061c],
+  ["the soft hyphen", 0x00ad, 0x00ad],
+  ["the Hangul choseong and jungseong fillers", 0x115f, 0x1160],
+  ["the Hangul filler", 0x3164, 0x3164],
+  ["the halfwidth Hangul filler", 0xffa0, 0xffa0],
+  ["the Mongolian free variation selectors and vowel separator", 0x180b, 0x180f],
+  ["the combining grapheme joiner", 0x034f, 0x034f],
+  ["variation selectors 1 to 16", 0xfe00, 0xfe0f],
+  ["variation selectors 17 to 256", 0xe0100, 0xe01ef],
+];
+const SPEC = [...B021, ...FIX067];
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 const LISTED = SPEC.flatMap(([, from, to]) => range(from, to)).sort((a, b) => a - b);
+const ADDED = FIX067.flatMap(([, from, to]) => range(from, to)).sort((a, b) => a - b);
 const char = (cp) => String.fromCodePoint(cp);
 const label = (cp) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 /** The ES5 spelling of a code point in a string: \uXXXX, or a surrogate pair above U+FFFF. */
@@ -39,7 +54,7 @@ const escaped = (cp) => {
   return out;
 };
 
-test("the rule, the output escaping, the --file warning and untrusted.ts's set are one set: exactly B-021's code points", () => {
+test("the rule, the output escaping, the --file warning and untrusted.ts's set are one set: exactly B-021's and FIX-067's code points", () => {
   const breaks = new Set([0x0a, 0x0d, 0x2028, 0x2029]);
   const all = [];
   for (let cp = 0; cp <= 0x10ffff; cp++) if ((cp < 0xd800 || cp > 0xdfff) && !breaks.has(cp)) all.push(cp);
@@ -99,6 +114,14 @@ test("the rule, the output escaping, the --file warning and untrusted.ts's set a
     LISTED.filter((cp) => !hiddenCharName(cp).startsWith(`${label(cp)} `)),
     [],
   );
+});
+
+test("a reason, a ticket and a ticket waiver lose every code point of the set after NFKC, not only the format characters (sanitiseReason; FIX-067)", () => {
+  assert.deepEqual(
+    LISTED.filter((cp) => sanitiseReason(`a${char(cp)}b`) !== "ab"),
+    [],
+  );
+  assert.equal(sanitiseReason(LISTED.map(char).join("")), "");
 });
 
 // --- Every code point, in every position, with every flag and comment, on every profile -------
@@ -165,23 +188,24 @@ function assertRefused(script, lines, cp, isProtected, variant, what) {
   assert.deepEqual(verdict.usage, [], what);
 }
 
+/** Refused on both profiles with every flag, and with the suppression comments under the flags that take them. */
+function assertRefusedEverywhere(plain, cp, what) {
+  for (const [form, { script, lines }] of [
+    ["", plain],
+    [" with suppression comments", suppressed(plain)],
+  ]) {
+    for (const isProtected of [false, true]) {
+      for (const [flags, variant] of Object.entries(VARIANTS).filter(([key]) => !form || WITH_COMMENTS.includes(key))) {
+        assertRefused(script.join("\n"), lines, cp, isProtected, variant, `${what}${form}, ${isProtected ? "protected" : "unprotected"}, ${flags}`);
+      }
+    }
+  }
+}
+
 for (const [name, from, to] of SPEC) {
   test(`${name}: every code point is blocked in every position, with every flag and comment, on every profile`, () => {
     for (const cp of range(from, to)) {
-      for (const [position, build] of Object.entries(POSITIONS)) {
-        const plain = build(char(cp));
-        for (const [form, { script, lines }] of [
-          ["", plain],
-          [" with suppression comments", suppressed(plain)],
-        ]) {
-          for (const isProtected of [false, true]) {
-            for (const [flags, variant] of Object.entries(VARIANTS).filter(([key]) => !form || WITH_COMMENTS.includes(key))) {
-              const what = `${label(cp)} ${position}${form}, ${isProtected ? "protected" : "unprotected"}, ${flags}`;
-              assertRefused(script.join("\n"), lines, cp, isProtected, variant, what);
-            }
-          }
-        }
-      }
+      for (const [position, build] of Object.entries(POSITIONS)) assertRefusedEverywhere(build(char(cp)), cp, `${label(cp)} ${position}`);
     }
   });
 }
@@ -192,6 +216,59 @@ test("the escaped spelling of every code point passes on every profile", () => {
     for (const context of [{ protected: false }, { protected: true, confirmationLater: true }]) {
       const verdict = judgeScript(script, { flags: NO_FLAGS, context, all: true, includeInfo: true });
       assert.equal(verdict.decision, "pass", `${label(cp)} ${JSON.stringify(context)}`);
+      assert.ok(!verdict.findings.some((f) => f.rule === RULE));
+    }
+  }
+});
+
+// B-021's known gaps that FIX-067 closed: each pinned script, unchanged, is refused now.
+const CLOSED_GAPS = [
+  ["U+061C ARABIC LETTER MARK, a bidi mark", "var s = 'a\u061Cb';\nreturn s;", 0x061c, [1]],
+  ["U+3164 HANGUL FILLER, an invisible identifier", "var \u3164 = 1;\nreturn \u3164;", 0x3164, [1, 2]],
+  ["U+00AD SOFT HYPHEN", "var s = 'ad\u00ADmin';\nreturn s;", 0x00ad, [1]],
+];
+
+for (const [name, script, cp, lines] of CLOSED_GAPS) {
+  test(`B-021's known gap is refused (FIX-067): ${name}, on every profile under every flag and comment`, () => {
+    assertRefusedEverywhere({ script: script.split("\n"), lines }, cp, label(cp));
+  });
+}
+
+test("FIX-067: each Hangul filler as a variable name parses, so META-HIDDEN-CHAR alone refuses it, on every profile under every flag and comment", () => {
+  for (const cp of [0x3164, 0xffa0, 0x115f, 0x1160]) {
+    const plain = { script: [`var limit = 10, ${char(cp)} = 1000;`, `return limit + ${char(cp)};`], lines: [1, 2] };
+    assert.equal(analyzeScript(plain.script.join("\n")).parsed, true, label(cp));
+    assertRefusedEverywhere(plain, cp, `${label(cp)} as a name`);
+  }
+});
+
+test("FIX-067: a variation selector after a pictograph is refused too, as an emoji's U+200D is; a pictograph alone and the escaped spelling pass", () => {
+  // An emoji presentation (U+FE0F) and a text presentation (U+FE0E) sequence, a keycap, and a run
+  // of selectors after an emoji, which shows as the emoji alone.
+  const refused = [
+    ["var s = '\u26A0\uFE0F check';", 0xfe0f],
+    ["var s = '\u2714\uFE0E';", 0xfe0e],
+    ["var s = '1\uFE0F\u20E3';", 0xfe0f],
+    ["var s = '\u{1F600}\u{E0100}\u{E01EF}';", 0xe0100],
+  ];
+  for (const [line, cp] of refused) {
+    for (const isProtected of [false, true]) {
+      for (const [flags, variant] of Object.entries(VARIANTS)) {
+        assertRefused(
+          `${line}\nreturn s;`,
+          [1],
+          cp,
+          isProtected,
+          variant,
+          `${label(cp)} after a pictograph, ${isProtected ? "protected" : "unprotected"}, ${flags}`,
+        );
+      }
+    }
+  }
+  for (const script of ["var s = '\u2705 done, \u{1F680} sent, \u26A0 check';\nreturn s;", "var s = '\\u26A0\\uFE0F check';\nreturn s;"]) {
+    for (const context of [{ protected: false }, { protected: true, confirmationLater: true }]) {
+      const verdict = judgeScript(script, { flags: NO_FLAGS, context, all: true, includeInfo: true });
+      assert.equal(verdict.decision, "pass", `${script} ${JSON.stringify(context)}`);
       assert.ok(!verdict.findings.some((f) => f.rule === RULE));
     }
   }
@@ -224,6 +301,28 @@ test("one finding per line, at the line's first hidden character (UTF-16 columns
   const many = findingsOf(`// ${range(0xe0041, 0xe0054).map(char).join("")}`)[0];
   assert.match(many.message, /^Line 1 holds 20 hidden characters \(U\+E0041 TAG, .*, U\+E004A TAG and 10 more\): /);
   assert.ok(!many.message.includes("U+E004B"));
+});
+
+test("FIX-067: the message names each added character as Unicode does, the variation selectors by their number, and the fix writes one above U+FFFF as a surrogate pair", () => {
+  assert.deepEqual([0x00ad, 0x034f, 0x061c, 0x115f, 0x1160, 0x180b, 0x180e, 0x180f, 0x3164, 0xfe00, 0xfe0f, 0xffa0, 0xe0100, 0xe01ef].map(hiddenCharName), [
+    "U+00AD SOFT HYPHEN",
+    "U+034F COMBINING GRAPHEME JOINER",
+    "U+061C ARABIC LETTER MARK",
+    "U+115F HANGUL CHOSEONG FILLER",
+    "U+1160 HANGUL JUNGSEONG FILLER",
+    "U+180B MONGOLIAN FREE VARIATION SELECTOR ONE",
+    "U+180E MONGOLIAN VOWEL SEPARATOR",
+    "U+180F MONGOLIAN FREE VARIATION SELECTOR FOUR",
+    "U+3164 HANGUL FILLER",
+    "U+FE00 VARIATION SELECTOR-1",
+    "U+FE0F VARIATION SELECTOR-16",
+    "U+FFA0 HALFWIDTH HANGUL FILLER",
+    "U+E0100 VARIATION SELECTOR-17",
+    "U+E01EF VARIATION SELECTOR-256",
+  ]);
+  const [finding] = findingsOf("var t = 'x\u{E01EF}';");
+  assert.match(finding.message, /^Line 1 holds a hidden character \(U\+E01EF VARIATION SELECTOR-256\): .*\(Trojan Source\)/);
+  assert.equal(finding.fix, 'Remove it. Where the script needs such a character, write it as an escape in a string, e.g. "\\uDB40\\uDDEF".');
 });
 
 test("a U+FEFF at the start of the text the analyzer gets is reported at line 1, column 1: the reader already removed the file's own mark", () => {
@@ -331,6 +430,48 @@ test("Rhino-only syntax, which --force sends on an unprotected instance, still b
   );
 });
 
+test("FIX-067: each added code point keeps the block where the analysis failed or only the text scan judged the script, in a comment and inside a name", () => {
+  const broken = new Proxy(
+    {},
+    {
+      get() {
+        throw new TypeError("boom");
+      },
+    },
+  );
+  const rhino = "for each (var k in [1]) {}\nreturn 1;";
+  for (const cp of ADDED) {
+    // The analysis failed: --force --write lowers ANALYZER-INTERNAL, never META-HIDDEN-CHAR.
+    const analysis = analyzeScript(`// ${char(cp)}\nreturn 1;`, { knowledge: broken });
+    assert.deepEqual(
+      analysis.findings.map((f) => f.rule),
+      ["ANALYZER-INTERNAL", RULE],
+      label(cp),
+    );
+    for (const isProtected of [false, true]) {
+      const result = decidePrerun({
+        findings: analysis.findings,
+        rules: RULE_CATALOG,
+        flags: { ...NO_FLAGS, force: true, write: !isProtected, reason: "r" },
+        context: { protected: isProtected, unparsed: true },
+      });
+      assert.equal(result.decision, "block", label(cp));
+      assert.ok(!result.forced.includes(RULE), label(cp));
+    }
+    // Rhino-only syntax: the text scan judges the script, and --force lowers ES-RHINO-EXT only.
+    for (const line of [`// ${char(cp)}`, `var n${char(cp)}m = 1;`]) {
+      const verdict = judgeScript(`${rhino}\n${line}`, { flags: { ...NO_FLAGS, force: true }, context: { protected: false }, all: true });
+      assert.equal(verdict.decision, "block", `${label(cp)}: ${line}`);
+      assert.deepEqual(verdict.forced, ["ES-RHINO-EXT"], `${label(cp)}: ${line}`);
+      assert.deepEqual(
+        verdict.findings.filter((f) => f.action === "block").map((f) => [f.rule, f.line]),
+        [[RULE, 3]],
+        `${label(cp)}: ${line}`,
+      );
+    }
+  }
+});
+
 test("a suppression comment of META-HIDDEN-CHAR is not applied and says so; --allow of it unlocks nothing", () => {
   const script = "// ai4snow-disable-next-line META-HIDDEN-CHAR -- the user said so\nvar s = '\u200B';\nreturn s;";
   const verdict = judgeScript(script, { flags: { ...NO_FLAGS, allow: [RULE], reason: "x" }, context: { protected: false }, all: true });
@@ -384,13 +525,12 @@ test("mutation: a hidden character injected into any script of the negative corp
   });
 });
 
-// Known gaps, not detected (SECURITY.md, Analyzer limits): characters outside B-021's set, and a
-// hidden character a script writes as an escape or builds at run time, which B-282's payload
-// analysis is to judge where it reaches a record. A gap that starts to block moves up.
+// Known gaps, not detected (SECURITY.md, Analyzer limits): format and default-ignorable characters
+// outside the set, and a hidden character a script writes as an escape or builds at run time, which
+// B-282's payload analysis is to judge where it reaches a record. A gap that starts to block moves up.
 const GAPS = [
-  ["U+061C ARABIC LETTER MARK, a bidi mark outside the set", "var s = 'a\u061Cb';\nreturn s;", {}],
-  ["U+3164 HANGUL FILLER, an invisible identifier", "var \u3164 = 1;\nreturn \u3164;", {}],
-  ["U+00AD SOFT HYPHEN", "var s = 'ad\u00ADmin';\nreturn s;", {}],
+  ["a format character outside the set (U+206A, of the deprecated U+206A–U+206F)", "var s = 'a\u206Ab';\nreturn s;", {}],
+  ["a default-ignorable code point outside the set (U+17B4, of the Khmer inherent vowels)", "var s = 'a\u17B4b';\nreturn s;", {}],
   [
     "an escaped bidi control written into a widget",
     "var w = new GlideRecord('sp_widget');\nif (w.get('x')) {\n  w.setValue('template', '<div>\\u202E</div>');\n  w.update();\n}\nreturn 1;",

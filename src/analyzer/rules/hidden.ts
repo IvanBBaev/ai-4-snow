@@ -1,13 +1,13 @@
-// META-HIDDEN-CHAR (B-021; OD-42 U3, I3-SEC-07): bidi controls and invisible characters anywhere
-// in a script, comments and literals included, make the code a person reads differ from the code
-// that runs (Trojan Source, CVE-2021-42574), so the script is refused. The set is untrusted.ts's,
-// the one the output escapes. A text scan of the source, plus the U+FEFF that source.ts drops from
-// the start (`leadingMark`): the reader already removed the file's own byte-order mark, so one
-// still there is sent. It judges a script that does not parse as well; index.ts adds it after the
-// fail-closed analysis, so neither a parse error nor an analyzer failure skips it. A certain block
-// with `resolve: "fix"`: no --force, comment or flag lowers it, on any profile. Bounded: the first
-// MAX_HIDDEN_LINES lines that hold one get a finding each, and one more finding covers the rest.
-// Pure: no I/O.
+// META-HIDDEN-CHAR (B-021, FIX-067; OD-42 U3, I3-SEC-07): bidi controls and invisible characters
+// anywhere in a script, comments, literals and names included, make the code a person reads differ
+// from the code that runs (Trojan Source, CVE-2021-42574), so the script is refused. The set is
+// untrusted.ts's, the one the output escapes. A text scan of the source, plus the U+FEFF that
+// source.ts drops from the start (`leadingMark`): the reader already removed the file's own
+// byte-order mark, so one still there is sent. It judges a script that does not parse as well;
+// index.ts adds it after the fail-closed analysis, so neither a parse error nor an analyzer failure
+// skips it. A certain block with `resolve: "fix"`: no --force, comment or flag lowers it, on any
+// profile. Bounded: the first MAX_HIDDEN_LINES lines that hold one get a finding each, and one more
+// finding covers the rest. Pure: no I/O.
 
 import { codePointLabel, hiddenCharacters } from "../../untrusted.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
@@ -20,6 +20,16 @@ export const HIDDEN_CHAR_RULES: readonly RuleDef[] = [{ id: HIDDEN_CHAR_RULE, ti
 
 /** The Unicode names of the hidden characters, for the message only; the set is untrusted.ts's. */
 const NAMES: ReadonlyMap<number, string> = new Map([
+  [0x00ad, "SOFT HYPHEN"],
+  [0x034f, "COMBINING GRAPHEME JOINER"],
+  [0x061c, "ARABIC LETTER MARK"],
+  [0x115f, "HANGUL CHOSEONG FILLER"],
+  [0x1160, "HANGUL JUNGSEONG FILLER"],
+  [0x180b, "MONGOLIAN FREE VARIATION SELECTOR ONE"],
+  [0x180c, "MONGOLIAN FREE VARIATION SELECTOR TWO"],
+  [0x180d, "MONGOLIAN FREE VARIATION SELECTOR THREE"],
+  [0x180e, "MONGOLIAN VOWEL SEPARATOR"],
+  [0x180f, "MONGOLIAN FREE VARIATION SELECTOR FOUR"],
   [0x200b, "ZERO WIDTH SPACE"],
   [0x200c, "ZERO WIDTH NON-JOINER"],
   [0x200d, "ZERO WIDTH JOINER"],
@@ -39,15 +49,24 @@ const NAMES: ReadonlyMap<number, string> = new Map([
   [0x2067, "RIGHT-TO-LEFT ISOLATE"],
   [0x2068, "FIRST STRONG ISOLATE"],
   [0x2069, "POP DIRECTIONAL ISOLATE"],
+  [0x3164, "HANGUL FILLER"],
   [0xfeff, "ZERO WIDTH NO-BREAK SPACE"],
+  [0xffa0, "HALFWIDTH HANGUL FILLER"],
 ]);
 
 /** At most this many distinct characters are named per line; the rest are counted. */
 const MAX_NAMED = 10;
 
-/** `U+202E RIGHT-TO-LEFT OVERRIDE`; a Unicode tag (U+E0000–U+E007F) is a `TAG`. */
+/** The name in a range of the set: a Unicode tag is a `TAG`; the variation selectors are numbered 1 to 256, as Unicode names them. */
+function rangeName(codePoint: number): string | undefined {
+  if (codePoint >= 0xfe00 && codePoint <= 0xfe0f) return `VARIATION SELECTOR-${codePoint - 0xfe00 + 1}`;
+  if (codePoint >= 0xe0100 && codePoint <= 0xe01ef) return `VARIATION SELECTOR-${codePoint - 0xe0100 + 17}`;
+  return codePoint >= 0xe0000 && codePoint <= 0xe007f ? "TAG" : undefined;
+}
+
+/** `U+202E RIGHT-TO-LEFT OVERRIDE`; a Unicode tag (U+E0000–U+E007F) is a `TAG`, U+FE0F `VARIATION SELECTOR-16`. */
 export function hiddenCharName(codePoint: number): string {
-  const name = NAMES.get(codePoint) ?? (codePoint >= 0xe0000 && codePoint <= 0xe007f ? "TAG" : undefined);
+  const name = NAMES.get(codePoint) ?? rangeName(codePoint);
   return name ? `${codePointLabel(codePoint)} ${name}` : codePointLabel(codePoint);
 }
 

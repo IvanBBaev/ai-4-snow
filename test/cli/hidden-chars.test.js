@@ -1,7 +1,7 @@
-// B-021 (OD-42 U3, I3-SEC-07): a script with bidi controls or invisible characters is refused on
-// every path (run, its dry run, check, --raw, --force, --write, --allow, a suppression comment,
-// stale knowledge) on an unprotected, a protected and a missing profile, and nothing is sent; a
-// --file that holds them runs, with one warning per parameter. Stdout never carries one raw
+// B-021 (OD-42 U3, I3-SEC-07) and FIX-067: a script with bidi controls or invisible characters is
+// refused on every path (run, its dry run, check, --raw, --force, --write, --allow, a suppression
+// comment, stale knowledge) on an unprotected, a protected and a missing profile, and nothing is
+// sent; a --file that holds them runs, with one warning per parameter. Stdout never carries one raw
 // (B-214 escapes them).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,8 +14,9 @@ import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const RULE = "META-HIDDEN-CHAR";
-/** B-021's set, as the test sees it: no raw one may reach stdout or stderr. */
-const RAW = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+/** B-021's set with FIX-067's additions, as the test sees it: no raw one may reach stdout or stderr. */
+const RAW =
+  /[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
 
 const READ = "var ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;";
 /**
@@ -29,6 +30,16 @@ const SCRIPTS = {
   "U+2062 in a regular expression": [`var re = /a\u2062b/;\n${READ}`, 1, false],
   "U+FEFF between tokens, where the parser reads white space": [READ.replace("? Number", "?\uFEFF Number"), 4, false],
   "Unicode tags in a comment": [`// \u{E0001}\u{E0061}\u{E0064}\u{E006D}\n${READ}`, 1, false],
+  // FIX-067: a name nobody sees, which parses, and a soft hyphen inside a name, which does not.
+  "U+3164 as a variable name": [`var \u3164 = 1;\n${READ}`, 1, true],
+  "U+00AD inside a name": [`var dele\u00ADted = 0;\n${READ}`, 1, true],
+  "U+061C in a string literal": [`var who = 'admin\u061C';\n${READ}`, 1, false],
+  "U+FFA0, U+115F and U+1160 as names": [`var \uFFA0 = 1, \u115F\u1160 = 2;\n${READ}`, 1, false],
+  "U+180E in a comment": [`// read only\u180E\n${READ}`, 1, false],
+  "U+034F inside a name": [`var is\u034FAdmin = true;\n${READ}`, 1, false],
+  "U+FE0F after a pictograph in a string literal": [`var note = '\u26A0\uFE0F check';\n${READ}`, 1, false],
+  "Mongolian free variation selectors in a regular expression": [`var re = /a\u180B\u180C\u180D\u180Fb/;\n${READ}`, 1, false],
+  "variation selectors 17 to 256 in a template": [`var t = \`x\u{E0100}\u{E01EF}\`;\n${READ}`, 1, false],
 };
 
 const CONFIRM = ["--allow-protected", "--reason", "the user confirmed in chat", "--ticket", "CHG0000001"];
@@ -286,4 +297,22 @@ test("a --file with hidden characters runs with one warning naming the parameter
   assert.deepEqual(mixed.json.warnings, [
     "--file notes: 4 hidden characters (U+200B, U+202E, U+E0041); right-to-left text carries them legitimately, but they can also hide or reorder text: check the file",
   ]);
+});
+
+test("FIX-067: a --file with an Arabic letter mark, a soft hyphen, a Hangul filler and an emoji's variation selector runs with the warning, its data unchanged", async () => {
+  const { env, dir } = setup();
+  const file = scriptFile(dir, "return A4S.params.notes.length;");
+  const notes = "\u0645\u0631\u062d\u0628\u0627\u061C 42, \u26A0\uFE0F soft\u00ADhyphen \u3164\n";
+  writeFileSync(path.join(dir, "notes.txt"), notes);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, json, stdout, stderr } = await runCli(["run", file, "-i", "dev", "--file", `notes=${path.join(dir, "notes.txt")}`], {
+    env,
+    fetchImpl: instance.fetchImpl,
+  });
+  assert.equal(exit, 0, stdout);
+  assert.deepEqual(json.warnings, [
+    "--file notes: 4 hidden characters (U+00AD, U+061C, U+3164, U+FE0F); right-to-left text carries them legitimately, but they can also hide or reorder text: check the file",
+  ]);
+  assert.deepEqual(postedParams(instance), { notes });
+  assert.ok(!RAW.test(stdout) && !RAW.test(stderr));
 });

@@ -352,6 +352,20 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- `discover --resume` no longer continues across a changed instance identity. The checkpoint
+  records the instance's `instance_name` and `instance_id`; when either differs from what the
+  instance on the same host reports now (a clone or reset), the resume exits 2 with
+  `failure: "extract"`, deletes the staged rows, publishes nothing and asks to re-check the
+  profile's credentials and data class before a full `discover`. Rows that an open handle holds
+  are left in place, and the message says so; a later `--resume` stops again while the checkpoint
+  is among the rows left and the identity differs, and otherwise starts over. The stop records the identity it read as a run does (`live.json`, `STALE.md`) when
+  the current build is of that host, so `kb` flags a current build of the other instance stale
+  at once. A checkpoint of another host starts over as before, and so does one that cannot show
+  the same instance (written by an older version, or a name or id only one side reports); an
+  instance that reports neither value still resumes on host, build tag and specs alone, as
+  before. `discover --incremental` reads everything when only one of the instance and the
+  current build reports a name or id, instead of merging into that build. Before, a resume after
+  a clone published the rows of both instances under the second one (FIX-021).
 - Through an `HTTPS_PROXY` tunnel, the certificate of an instance addressed by IP is checked
   against that IP address; it was checked against the proxy's host name, so a proxy with a valid
   certificate for its own name received the sign-in. An `https://` proxy setting, which received

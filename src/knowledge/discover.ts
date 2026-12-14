@@ -3,8 +3,11 @@
 // deadline plus 60 s, renewed before each page and before the publish, so a discover that died
 // frees it at its TTL at the latest, and one that lost it stops before its next write (B-022).
 // Pages stream to the staging folder with a checkpoint after each one (staging.ts): an
-// interrupted discover can be continued with `resume`, as long as the instance build and the
-// dataset specs are the same.
+// interrupted discover can be continued with `resume`, as long as the instance, its build and the
+// dataset specs are the same. A resume across a changed instance_name or instance_id on the same
+// host (a clone or reset) stops: the staged rows are deleted, nothing is published, and the
+// identity read is recorded as after a run when the current build is of that host (live.json,
+// STALE.md; FIX-021).
 // With `incremental`, only the rows changed since the current build are read and merged into
 // it (incremental.ts); anything that a timestamp cannot show makes it a full discover. Every
 // new build starts its page cache from the previous build's pages (carryPages, KNW-13).
@@ -17,13 +20,13 @@ import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution } from "../protocol.js";
 import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type ScriptExecutor, type SessionOutcome } from "../runner.js";
 import type { FetchLike } from "../session.js";
-import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec, type PageTarget } from "./extract.js";
+import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec, type InstanceInfo, type PageTarget } from "./extract.js";
 import type { InstanceIdentity } from "./identity.js";
-import { DEFAULT_KB_MAX_AGE_DAYS } from "./identity.js";
+import { assessStaleness, DEFAULT_KB_MAX_AGE_DAYS, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
 import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
-import { hasCheckpoint, maskingReason, purgeStaleStaging, Staging, stagedMasking, type ResumePoint } from "./staging.js";
+import { discardStaging, hasCheckpoint, maskingReason, purgeStaleStaging, Staging, stagedByAnother, stagedMasking, type ResumePoint } from "./staging.js";
 import {
   currentBuild,
   knowledgeDir,
@@ -100,7 +103,7 @@ export interface DiscoverOptions {
   retryAuth?: boolean;
   /** Clock of the auth backoff (default Date.now). */
   now?: () => number;
-  /** Continue an interrupted discover from its checkpoint (same host, build and specs). */
+  /** Continue an interrupted discover from its checkpoint (same host, instance, build and specs). */
   resume?: boolean;
   /** Read only the rows changed since the current build, when that is safe (B-802). */
   incremental?: boolean;
@@ -206,10 +209,13 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const previous = currentBuild(profile.name, home);
   const previousMeta = previous ? readMeta(profile.name, home, previous) : undefined;
   const notes: string[] = stale && resume ? [`cannot resume: ${stale}, and they were deleted; starting from the first page`] : [];
+  const resuming = Boolean(resume) && !stale;
   const open = options.session ?? (<T>(work: (executor: ScriptExecutor) => Promise<T>) => withExecutor(profile, session, work));
   const outcome = await open(async (executor) => {
     try {
       const info = await instanceInfo(executor, attribution);
+      // FIX-021: before any page, rows another instance staged on this host (a clone or reset) stop the resume.
+      if (resuming && stagedByAnother(root, host, info)) return { another: true as const, info };
       // A domain-separated instance reads every domain and the domain columns (B-611).
       const specs = datasetsFor(info, datasets);
       let refresh: RefreshResult = { mode: "full" };
@@ -231,7 +237,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       }
       let read = plan ? incrementalSpecs(specs, plan) : specs;
       lock.renew();
-      const opened = Staging.open(root, { host, info, datasets: read, resume: Boolean(resume) && !stale, ...(plan ? { base: plan.base.id } : {}) });
+      const opened = Staging.open(root, { host, info, datasets: read, resume: resuming, ...(plan ? { base: plan.base.id } : {}) });
       if (opened.notice) notes.push(opened.notice);
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
       let staging = opened.staging;
@@ -277,6 +283,19 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     });
   if ("lost" in outcome.value) throw outcome.value.lost;
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
+  if ("another" in outcome.value) {
+    // Its writes are fenced as every other (B-022): a discover that lost the lock deletes and records nothing.
+    lock.renew();
+    // Never through failed(): rows an open handle keeps are not offered for --resume either.
+    const deleted = discardStaging(root);
+    const current = previous && previousMeta ? { build: previous, meta: previousMeta } : undefined;
+    recordLiveIdentity(profile.name, home, host, outcome.value.info, (now ?? Date.now)(), current, notes);
+    return withNotes({
+      ok: false,
+      failure: "extract",
+      message: `cannot resume: the instance behind profile "${profile.name}" no longer matches the one the interrupted discover read (clone or reset suspected). Its staged rows ${deleted ? "were deleted" : "could not all be deleted"} and nothing was published. The user should re-check the profile's credentials and data class (it may now hold another instance's data), then run a full discover: ai-4-snow discover -i ${profile.name}`,
+    });
+  }
   const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;
   let meta: KnowledgeMeta;
   try {
@@ -330,5 +349,44 @@ function carryForward(
   } catch (error) {
     notes.push(`the cached pages of build ${previous.build.id} were not carried forward: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
+  }
+}
+
+/**
+ * After a clone stop (FIX-021), what a run records (B-312, markLive in cli.ts): the identity the
+ * instance reported goes to live.json, and the current build is judged by it, so STALE.md and
+ * `kb` flag a build of the other instance at once. Nothing without a current build, nor for a
+ * build of another host: assessStaleness ignores such a record, and writing it would delete the
+ * STALE.md of a clone recorded for the build's own host. Best effort, as after a run: a failure
+ * is a note, never another outcome.
+ */
+function recordLiveIdentity(
+  instance: string,
+  home: string | undefined,
+  host: string,
+  info: InstanceInfo,
+  at: number,
+  current: { build: Snapshot; meta: KnowledgeMeta } | undefined,
+  notes: string[],
+): void {
+  if (!current || !sameInstanceKey(host, current.meta.host)) return;
+  try {
+    const live = liveRecord(host, at, info.build, { instanceName: info.instanceName, instanceId: info.instanceId });
+    const identity = readIdentity(instance, home, current.build);
+    const stale = assessStaleness({ meta: current.meta, identity, live, now: at });
+    const key = identity?.key ?? instance;
+    recordLive(knowledgeDir(instance, home), live, stale ? staleMarkdown(instance, key, host, current.meta.buildId || current.build.id, stale) : undefined);
+  } catch (error) {
+    const code = (error as { code?: unknown } | undefined)?.code;
+    notes.push(`knowledge marker not written: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** The same instance key (B-301), as assessStaleness matches a live record's host; false when either has none. */
+function sameInstanceKey(a: string, b: string): boolean {
+  try {
+    return instanceKey(a) === instanceKey(b);
+  } catch {
+    return false;
   }
 }

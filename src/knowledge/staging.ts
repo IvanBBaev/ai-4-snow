@@ -2,12 +2,14 @@
 // page by page, and a checkpoint that lets `discover --resume` continue after an
 // interruption instead of starting over.
 //   <knowledge root>/staging/
-//     checkpoint.json     host, instance build tag, dataset-spec hash, each dataset's state
+//     checkpoint.json     host, instance identity and build tag, dataset-spec hash, each dataset's state
 //     <dataset>.tsv       raw rows as the page scripts return them (escaped TSV, no header)
 // A page is appended first, then the checkpoint is replaced atomically (temp + rename). On
 // resume each file is cut back to the length the checkpoint recorded, which drops a page
 // appended after the last checkpoint. A checkpoint resumes only for the same host, the same
-// instance build tag, the same dataset specs and masking version; anything else starts over.
+// instance (instance_name and instance_id, FIX-021), the same instance build tag, the same
+// dataset specs and masking version; anything else starts over. Rows that another instance on the
+// same host proves to have staged (a clone or reset) stop the discover instead (stagedByAnother).
 // Rows staged by another masking version are deleted before a discover reads anything
 // (purgeStaleStaging, B-250, OD-36).
 // An incremental refresh (B-802) stages the changed rows only, records the build it started
@@ -36,6 +38,9 @@ import type { DatasetSpec, DatasetState, InstanceInfo, PageTarget } from "./extr
 
 export const STAGING_DIR = "staging";
 export const CHECKPOINT_FILE = "checkpoint.json";
+// Still 1 with the identity fields (FIX-021): stagedMasking and purgeStaleStaging read only this
+// format, so a new number would leave an older masking's staged rows unpurged before the first
+// read (B-250). A checkpoint without them is never resumed (Staging.open).
 const CHECKPOINT_FORMAT = 1;
 const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
 const CHUNK = 256 * 1024;
@@ -129,6 +134,9 @@ interface StagedDataset extends DatasetState {
 interface Checkpoint {
   format: number;
   host: string;
+  /** The instance the rows were read from, "" for a value it did not report; absent before FIX-021. */
+  instanceName?: string;
+  instanceId?: string;
   build: string;
   specs: string;
   /** The masking version the staged rows were masked with (B-250); absent before it. */
@@ -213,6 +221,53 @@ export function purgeStaleStaging(root: string): string | undefined {
   return maskingReason(masking);
 }
 
+/** Trimmed and case-insensitive, as identity.ts compares an identity: both values known and different. */
+const differs = (a: string, b: string): boolean => Boolean(a && b && a.trim().toLowerCase() !== b.trim().toLowerCase());
+
+/**
+ * Why the rows of checkpoint `found` may not be of the instance `info` describes (FIX-021), or
+ * undefined for the same instance. `changed`: its instance_name or instance_id, known on both
+ * sides, differ (a clone or reset). Otherwise it cannot tell: the checkpoint predates FIX-021,
+ * or a value is known on one side only.
+ */
+function otherInstance(found: Checkpoint, info: InstanceInfo): { changed: boolean; why: string } | undefined {
+  const { instanceName, instanceId = "" } = found;
+  if (typeof instanceName !== "string" || typeof instanceId !== "string")
+    return { changed: false, why: "the checkpoint does not record which instance its rows were read from (an older version wrote it)" };
+  if (differs(instanceName, info.instanceName) || differs(instanceId, info.instanceId))
+    return { changed: true, why: "the instance's name or id changed since the checkpoint (clone or reset suspected)" };
+  for (const [name, staged, live] of [
+    ["instance_name", instanceName, info.instanceName],
+    ["instance_id", instanceId, info.instanceId],
+  ] as const) {
+    if (!staged !== !live) return { changed: false, why: `the checkpoint cannot be matched with the instance: only one of them reports an ${name}` };
+  }
+  return undefined;
+}
+
+/**
+ * True when the rows staged under `root` were read from another instance than `info` describes:
+ * their instance_name or instance_id, known on both sides, differ (a clone or reset; FIX-021).
+ * Such rows are never resumed. False without a readable checkpoint, for a checkpoint of another
+ * host than `host` (Staging.open then starts over with its host notice), and when it cannot tell
+ * (Staging.open then starts over too).
+ */
+export function stagedByAnother(root: string, host: string, info: InstanceInfo): boolean {
+  const found = readCheckpoint(stagingDir(root));
+  return found !== undefined && found.host === host && otherInstance(found, info)?.changed === true;
+}
+
+/** Deletes the staging area under `root`; false when part of it is left (an open handle on Windows). */
+export function discardStaging(root: string): boolean {
+  const dir = stagingDir(root);
+  try {
+    rmSync(dir, RM);
+  } catch {
+    /* told by the result */
+  }
+  return !existsSync(dir);
+}
+
 /** The raw rows of a discover in progress; a PageTarget that survives an interruption. */
 export class Staging implements PageTarget {
   /** Datasets merged into a base build's raw rows: the merged file. */
@@ -235,17 +290,17 @@ export class Staging implements PageTarget {
       const why = !found
         ? "nothing to resume"
         : (maskingReason(found.masking ?? 1) ??
-          (found.host !== options.host
-            ? `the checkpoint is of host ${found.host}`
-            : found.build !== options.info.build
-              ? `the instance build changed since the checkpoint (${found.build} → ${options.info.build})`
-              : found.base !== options.base
-                ? found.base
-                  ? `the checkpoint is of an incremental refresh of build ${found.base}`
-                  : "the checkpoint is of a full discover"
-                : found.specs !== specs
-                  ? "the checkpoint is of another version of the discovery"
-                  : undefined));
+          (found.host !== options.host ? `the checkpoint is of host ${found.host}` : undefined) ??
+          otherInstance(found, options.info)?.why ??
+          (found.build !== options.info.build
+            ? `the instance build changed since the checkpoint (${found.build} → ${options.info.build})`
+            : found.base !== options.base
+              ? found.base
+                ? `the checkpoint is of an incremental refresh of build ${found.base}`
+                : "the checkpoint is of a full discover"
+              : found.specs !== specs
+                ? "the checkpoint is of another version of the discovery"
+                : undefined));
       if (!why && found) {
         const staging = new Staging(dir, found);
         if (staging.trim()) {
@@ -265,6 +320,8 @@ export class Staging implements PageTarget {
     const staging = new Staging(dir, {
       format: CHECKPOINT_FORMAT,
       host: options.host,
+      instanceName: options.info.instanceName,
+      instanceId: options.info.instanceId,
       build: options.info.build,
       specs,
       masking: MASK_VERSION,

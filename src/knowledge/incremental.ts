@@ -8,6 +8,8 @@
 // the refresh falls back to a full discover when:
 // - the current build was masked by another masking version (B-250): no row keeps older masking;
 // - the instance's build tag, name or id (a clone or reset), or its domain separation changed;
+// - only one of the instance and the current build reports an instance_name or instance_id
+//   (FIX-021): nothing then shows that the build is of this instance;
 // - the applications (sys_scope) or the active plugins changed: both are read in full every
 //   time, and loads bring records with package timestamps;
 // - a dataset has fewer rows on the instance than after the merge: rows were deleted;
@@ -87,8 +89,16 @@ export function planIncremental({ base, meta, host, info, specs, now, maxAgeDays
     };
   }
   if (meta.platformBuild !== info.build) return { reason: `the instance build changed (${meta.platformBuild} → ${info.build})` };
-  if (differs(info.instanceName, meta.identity?.instanceName) || differs(info.instanceId, meta.identity?.instanceId)) {
+  const built = { instance_name: meta.identity?.instanceName ?? "", instance_id: meta.identity?.instanceId ?? "" };
+  if (differs(info.instanceName, built.instance_name) || differs(info.instanceId, built.instance_id)) {
     return { reason: "the instance name or id changed since the current build (a clone or reset is suspected)" };
+  }
+  // FIX-021, as for a resumed discover: a value known on one side only shows nothing.
+  for (const [name, live] of [
+    ["instance_name", info.instanceName],
+    ["instance_id", info.instanceId],
+  ] as const) {
+    if (!live !== !built[name]) return { reason: `the current build cannot be matched with the instance: only one of them reports an ${name}` };
   }
   if ((meta.domainSeparated ?? null) !== info.domainSeparated) return { reason: "domain separation changed since the current build" };
   const fullAt = Date.parse(refresh.fullAt ?? meta.discoveredAt);

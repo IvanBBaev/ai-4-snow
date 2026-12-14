@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeKnowledge } from "../../build/knowledge/store.js";
@@ -88,12 +88,12 @@ test("README and SKILL no longer promise an automatic build on first use", () =>
   }
 });
 
-/** A fake instance that pages through KNOWLEDGE; `fail(file, start)` may answer a page with garbage. */
-function pagingInstance(fail = () => false, page = {}) {
+/** A fake instance that pages through KNOWLEDGE and answers `info`; `fail(file, start)` may answer a page with garbage. */
+function pagingInstance(fail = () => false, page = {}, info = KNOWLEDGE.info) {
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
-      if (script.includes("glide.sys.default.tz")) return scriptResult(KNOWLEDGE.info)(call);
+      if (script.includes("glide.sys.default.tz")) return scriptResult(info)(call);
       const { table, after } = pageRequest(script);
       const { file } = DATASETS.find((d) => d.table === table);
       const rows = KNOWLEDGE.datasets[file] ?? [];
@@ -136,6 +136,34 @@ test("discover --resume continues an interrupted discover; progress goes to stde
 
   const help = await runCli(["discover", "--help"], { env });
   assert.match(help.stdout, /--resume\s+Continue an interrupted discover/);
+});
+
+test("discover --resume, with or without --incremental, stops at a changed instance identity: exit 2, the staged rows deleted, nothing published, no resume offered", async () => {
+  const { env } = setup();
+  const updated = { updated: "2026-11-01 10:00:00" };
+  const built = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance(undefined, updated).fetchImpl });
+  assert.equal(built.exit, 0, built.stdout);
+  const root = path.join(dataDir(env), "knowledge", "dev");
+  const published = () => [readFileSync(path.join(root, "current.txt"), "utf8"), readdirSync(path.join(root, "builds")).sort()];
+  for (const flags of [[], ["--incremental"]]) {
+    const failed = await runCli(["discover", "-i", "dev", ...flags], { env, fetchImpl: pagingInstance((file) => file === "fields", updated).fetchImpl });
+    assert.deepEqual([failed.exit, failed.json.resumable], [2, true], failed.stdout);
+    const checkpoint = JSON.parse(readFileSync(path.join(root, "staging", "checkpoint.json"), "utf8"));
+    assert.equal(checkpoint.base, flags.length ? built.json.buildId : undefined, "an incremental refresh stages on its base build");
+    const before = published();
+    const cloned = pagingInstance(undefined, updated, { ...KNOWLEDGE.info, instanceName: "dev-beta" });
+    const resumed = await runCli(["discover", "-i", "dev", "--resume", ...flags], { env, fetchImpl: cloned.fetchImpl });
+    assert.equal(resumed.exit, 2, resumed.stdout);
+    assert.deepEqual([resumed.json.ok, resumed.json.failure, resumed.json.resumable, resumed.json.hint], [false, "extract", undefined, undefined]);
+    assert.match(
+      resumed.json.message,
+      /^cannot resume: the instance behind profile "dev" no longer matches the one the interrupted discover read \(clone or reset suspected\)\. Its staged rows were deleted and nothing was published\..* ai-4-snow discover -i dev$/,
+    );
+    assert.match(resumed.stderr, /^ai-4-snow: extract: cannot resume: the instance behind profile "dev"/m);
+    assert.equal(cloned.calls.filter((call) => call.key === "POST sys.scripts.do").length, 1, "only the instance info was read");
+    assert.equal(existsSync(path.join(root, "staging")), false, "the staged rows are deleted");
+    assert.deepEqual(published(), before, "no build was published");
+  }
 });
 
 test("discover --incremental reports how the rows were read and what became of the cached pages", async () => {

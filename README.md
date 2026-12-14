@@ -743,7 +743,9 @@ point, so output is the same whatever the locale.
 Staleness: every run's meta marker reports the build tag, `instance_name` and `instance_id`
 (cheap property reads, never a database query; the property names are provisional until
 B-219). The CLI keeps the last one in `<data>/knowledge/<instance>/live.json` and compares it
-with the knowledge build; the build itself is never changed. `run` (when the instance has
+with the knowledge build; the build itself is never changed. A `discover --resume` that stops at
+a changed identity records the one it read the same way, when the current build is of the
+profile's host (FIX-021). `run` (when the instance has
 knowledge) and `kb status` carry `kb.stale`: `false`, or `{reason, detail}` with the most severe
 reason, and the tag shows `stale=<reason>` plus a second line saying what to do:
 
@@ -892,7 +894,20 @@ checkpoint after it, so memory stays bounded by one page (under 150 MB for 300k 
 discover fails or is interrupted (network, Ctrl+C, a bad page), the output says
 `resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it
 stopped. It resumes only for the same host, instance build tag, discovery version and
-masking version; otherwise it warns and starts over. A plain `discover` always starts over. Progress lines go
+masking version, and only when the checkpoint's `instance_name` and `instance_id` match the
+instance's (a value that only one side reports, or a checkpoint of an older version, does not);
+otherwise it warns and starts over. An instance that reports neither value, at the interrupted
+discover and now, still resumes on host, build tag and specs alone, as before: a gap, since
+nothing then shows which instance it is. When either of them changed on the same host since the
+interrupted discover (a clone or reset is suspected), `--resume` stops instead: exit 2 with
+`failure: "extract"`, the staged rows deleted and nothing published, and the message asks to
+re-check the profile's credentials and data class before a full `discover`. Staged rows that an
+open handle holds (Windows) are left in place, and the message says so; a later `--resume` stops
+again while the checkpoint is among the rows left and the identity still differs, and otherwise
+starts over. The stop records the identity it read as a run does
+(`live.json`, `STALE.md`) when the current build is of that host, so `kb` flags a current build
+of the other instance stale at once (FIX-021). A plain
+`discover` always starts over. Progress lines go
 to stderr only when it is a terminal; the JSON summary comes at the end. The keyset relies on
 platform behaviour that is still provisional until it is checked on live instances (B-219).
 
@@ -903,7 +918,8 @@ write. The applications (`sys_scope`) and the active plugins are read in full ea
 reads everything instead, and says why in `refresh.reason`, when there is no knowledge yet or
 it is from an older version or was masked by one, the build tag,
 `instance_name`/`instance_id` (a clone or reset) or
-domain separation changed, an application or plugin changed (loads bring records with old
+domain separation changed, only one of the instance and the current build reports an
+`instance_name` or `instance_id` (FIX-021), an application or plugin changed (loads bring records with old
 timestamps), a dataset has fewer rows on the instance than after the merge (rows were deleted),
 or the last full discover is older than `AI4SNOW_KB_MAX_AGE_DAYS` (default 30). The output
 says `refresh: {mode: "incremental", base, changed}` or `{mode: "full", reason}`. Each build

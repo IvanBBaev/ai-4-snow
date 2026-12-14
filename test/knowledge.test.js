@@ -14,6 +14,7 @@ import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/ex
 import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
 import { acquireLock } from "../build/lock.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
+import { LIVE_FILE, STALE_FILE } from "../build/knowledge/identity.js";
 import { CHECKPOINT_FILE, Staging, STAGING_DIR } from "../build/knowledge/staging.js";
 import { MASK_VERSION } from "../build/mask.js";
 import {
@@ -757,6 +758,184 @@ test("--resume starts over when the build changed, and a plain discover discards
   assert.match(nothing.warnings[0], /cannot resume: nothing to resume/);
 });
 
+// --- FIX-021: the checkpoint keeps the instance's identity ---
+
+const ALPHA = { instanceName: "dev-alpha", instanceId: fakeSysId(0xa1) };
+/** An instance that answers `info` and lists a field of its own first, so a build that mixes two instances holds both. */
+const instanceOf = (info, field) => ({
+  ...extracted,
+  info: { ...extracted.info, ...info },
+  datasets: { ...extracted.datasets, fields: [["incident", field, "Marker", "string", "", "40", "0", "0", "1", "0", "global"], ...extracted.datasets.fields] },
+});
+const alpha = instanceOf(ALPHA, "u_alpha");
+/** Page 3 of fields is malformed: two pages of it stay staged. */
+const failingAtPage3 = (file, start, value) => (file === "fields" && start === 50 ? scriptResult("not a page") : scriptResult(value));
+const fieldNames = () => readTsv("dev", "fields").map((f) => f.field);
+const CLONE_MESSAGE =
+  "cannot resume: the instance behind profile \"dev\" no longer matches the one the interrupted discover read (clone or reset suspected). Its staged rows were deleted and nothing was published. The user should re-check the profile's credentials and data class (it may now hold another instance's data), then run a full discover: ai-4-snow discover -i dev";
+
+test("--resume after the instance_name or instance_id changed stops with the clone message: the staged rows go, no build is published, no resume is offered, and kb flags the current build", async () => {
+  for (const changed of [{ instanceName: "dev-beta" }, { instanceId: fakeSysId(0xb2) }]) {
+    const env = { AI4SNOW_HOME: tempDir("ai4snow-kb-") };
+    process.env.AI4SNOW_HOME = env.AI4SNOW_HOME;
+    writeInstance(env, "dev");
+    assert.equal((await discover(PROFILE, { fetchImpl: fakeInstance(alpha).fetchImpl, datasets: small(25) })).ok, true);
+    assert.equal((await discover(PROFILE, { fetchImpl: fakeInstance(alpha, failingAtPage3).fetchImpl, datasets: small(25) })).resumable, true);
+    const [current, before] = [pointer(), builds()];
+    const reported = { ...ALPHA, ...changed };
+    const cloned = fakeInstance(instanceOf(reported, "u_beta"));
+    const result = await discover(PROFILE, { fetchImpl: cloned.fetchImpl, datasets: small(25), resume: true });
+    const label = JSON.stringify(changed);
+    assert.deepEqual([result.ok, result.failure, result.message], [false, "extract", CLONE_MESSAGE], label);
+    assert.deepEqual([result.resumable, result.hint, result.warnings], [undefined, undefined, undefined], label);
+    assert.deepEqual(pagesPosted(cloned), [], "no page was read");
+    assert.equal(existsSync(path.join(knowledgeDir("dev"), STAGING_DIR)), false, "the staged rows are deleted");
+    assert.deepEqual([pointer(), builds()], [current, before], "no build was published");
+    // B-312, as after a run: live.json holds what the instance reported, and the current build is stale.
+    const live = JSON.parse(readFileSync(path.join(knowledgeDir("dev"), LIVE_FILE), "utf8"));
+    assert.deepEqual([live.instanceName, live.instanceId], [reported.instanceName, reported.instanceId], label);
+    assert.match(readFileSync(path.join(knowledgeDir("dev"), STALE_FILE), "utf8"), new RegExp(`build=${current} stale=identity`), label);
+    const status = await runCli(["kb", "status", "-i", "dev"], { env });
+    assert.deepEqual([status.exit, status.json.kb.stale.reason], [0, "identity"], label);
+    assert.equal((await runCli(["kb", "table", "incident", "-i", "dev"], { env })).exit, 64, "kb no longer serves the build");
+  }
+  // An open handle (Windows) keeps the staged rows and live.json cannot be written: the clone failure stands, says
+  // the rows could not all be deleted, warns as a run does, and still offers no --resume.
+  const staged = path.join(knowledgeDir("dev"), STAGING_DIR);
+  const liveFile = path.join(knowledgeDir("dev"), LIVE_FILE);
+  await discover(PROFILE, { fetchImpl: fakeInstance(alpha, failingAtPage3).fetchImpl, datasets: small(25) });
+  const { rmSync: realRm, writeFileSync: realWrite } = fs;
+  fs.rmSync = function (file, ...rest) {
+    if (file === staged) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    return realRm.call(this, file, ...rest);
+  };
+  fs.writeFileSync = function (file, ...rest) {
+    if (String(file).startsWith(liveFile)) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    return realWrite.call(this, file, ...rest);
+  };
+  syncBuiltinESMExports();
+  let kept;
+  try {
+    const cloned = fakeInstance(instanceOf({ ...ALPHA, instanceName: "dev-beta" }, "u_beta"));
+    kept = await discover(PROFILE, { fetchImpl: cloned.fetchImpl, datasets: small(25), resume: true });
+  } finally {
+    fs.rmSync = realRm;
+    fs.writeFileSync = realWrite;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual([kept.ok, kept.failure, kept.resumable, kept.hint], [false, "extract", undefined, undefined]);
+  assert.match(kept.message, /\(clone or reset suspected\)\. Its staged rows could not all be deleted and nothing was published\. The user should/);
+  assert.deepEqual(kept.warnings, ["knowledge marker not written: EACCES"]);
+  assert.ok(existsSync(path.join(staged, CHECKPOINT_FILE)));
+});
+
+test("--resume with the same instance_name and instance_id continues where it stopped; they compare trimmed and case-insensitive", async () => {
+  for (const same of [ALPHA, { ...ALPHA, instanceName: " DEV-Alpha " }]) {
+    await discover(PROFILE, { fetchImpl: fakeInstance(alpha, failingAtPage3).fetchImpl, datasets: small(25) });
+    const instance = fakeInstance(instanceOf(same, "u_alpha"));
+    const resumed = await discover(PROFILE, { fetchImpl: instance.fetchImpl, datasets: small(25), resume: true });
+    assert.equal(resumed.ok, true, resumed.message);
+    assert.deepEqual(resumed.resumedAt, { dataset: "fields", page: 3 }, JSON.stringify(same));
+    assert.equal(pagesPosted(instance)[0], "fields 50", "page 3 of fields is the first page read");
+    assert.ok(!resumed.warnings?.some((warning) => warning.startsWith("cannot resume")), JSON.stringify(resumed.warnings));
+    assert.equal(resumed.meta.counts.fields, alpha.datasets.fields.length);
+  }
+});
+
+test("a checkpoint that cannot show which instance its rows came from is not resumed: the discover starts over and publishes the live instance's rows only", async () => {
+  const withoutIdentity = () => {
+    const file = path.join(knowledgeDir("dev"), STAGING_DIR, CHECKPOINT_FILE);
+    const { instanceName: _name, instanceId: _id, ...older } = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify(older));
+  };
+  const cases = [
+    {
+      // As a version before FIX-021 wrote it.
+      staged: alpha,
+      edit: withoutIdentity,
+      live: instanceOf({ instanceName: "dev-beta", instanceId: fakeSysId(0xb2) }, "u_beta"),
+      reason: "the checkpoint does not record which instance its rows were read from (an older version wrote it)",
+    },
+    {
+      // The instance now reports an instance_id that the interrupted discover did not get.
+      staged: instanceOf({ ...ALPHA, instanceId: "" }, "u_alpha"),
+      live: instanceOf(ALPHA, "u_beta"),
+      reason: "the checkpoint cannot be matched with the instance: only one of them reports an instance_id",
+    },
+    {
+      // Nothing is known on both sides: nothing shows it is the same instance.
+      staged: instanceOf({ ...ALPHA, instanceId: "" }, "u_alpha"),
+      live: instanceOf({ instanceName: "", instanceId: "" }, "u_beta"),
+      reason: "the checkpoint cannot be matched with the instance: only one of them reports an instance_name",
+    },
+  ];
+  for (const { staged, edit, live, reason } of cases) {
+    process.env.AI4SNOW_HOME = tempDir("ai4snow-kb-");
+    await discover(PROFILE, { fetchImpl: fakeInstance(staged, failingAtPage3).fetchImpl, datasets: small(25) });
+    edit?.();
+    const instance = fakeInstance(live);
+    const result = await discover(PROFILE, { fetchImpl: instance.fetchImpl, datasets: small(25), resume: true });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.resumedAt, undefined);
+    assert.equal(result.warnings[0], `cannot resume: ${reason}; starting from the first page`);
+    assert.equal(pagesPosted(instance)[0], "scopes 0");
+    assert.deepEqual([fieldNames().includes("u_beta"), fieldNames().includes("u_alpha")], [true, false], reason);
+    assert.equal(result.identity.fingerprint.instanceName, live.info.instanceName);
+  }
+});
+
+/** The profile `dev` once it points to another host: its knowledge folder stays the same. */
+const MOVED = { ...PROFILE, baseUrl: "https://example.service-now.com" };
+
+test("a checkpoint of another host is no clone stop: --resume starts over with the host notice, as before FIX-021", async () => {
+  await discover(PROFILE, { fetchImpl: fakeInstance(alpha, failingAtPage3).fetchImpl, datasets: small(25) });
+  const instance = fakeInstance(instanceOf({ instanceName: "dev-beta", instanceId: fakeSysId(0xb2) }, "u_beta"));
+  const result = await discover(MOVED, { fetchImpl: instance.fetchImpl, datasets: small(25), resume: true });
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.resumedAt, undefined);
+  assert.equal(result.warnings[0], "cannot resume: the checkpoint is of host dev1.service-now.com; starting from the first page");
+  assert.equal(pagesPosted(instance)[0], "scopes 0");
+  assert.deepEqual([fieldNames().includes("u_beta"), fieldNames().includes("u_alpha")], [true, false]);
+});
+
+test("a clone stop seen through another host leaves the clone recorded for the build's own host: STALE.md stays and kb status still says identity", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const root = knowledgeDir("dev");
+  const markers = () => [LIVE_FILE, STALE_FILE].map((file) => readFileSync(path.join(root, file), "utf8"));
+  // On the build's host: a build of dev-alpha, then a clone stop that records dev-beta.
+  assert.equal((await discover(PROFILE, { fetchImpl: fakeInstance(alpha).fetchImpl, datasets: small(25) })).ok, true);
+  await discover(PROFILE, { fetchImpl: fakeInstance(alpha, failingAtPage3).fetchImpl, datasets: small(25) });
+  const cloned = fakeInstance(instanceOf({ ...ALPHA, instanceName: "dev-beta" }, "u_beta"));
+  assert.equal((await discover(PROFILE, { fetchImpl: cloned.fetchImpl, datasets: small(25), resume: true })).failure, "extract");
+  const recorded = markers();
+  // The profile then points to another host, whose identity changes between a discover there and its --resume.
+  const other = { instanceName: "dev-gamma", instanceId: fakeSysId(0xc3) };
+  await discover(MOVED, { fetchImpl: fakeInstance(instanceOf(other, "u_gamma"), failingAtPage3).fetchImpl, datasets: small(25) });
+  const changed = fakeInstance(instanceOf({ ...other, instanceName: "dev-delta" }, "u_delta"));
+  const stopped = await discover(MOVED, { fetchImpl: changed.fetchImpl, datasets: small(25), resume: true });
+  assert.deepEqual([stopped.ok, stopped.failure, stopped.warnings], [false, "extract", undefined]);
+  assert.deepEqual(markers(), recorded, "live.json and STALE.md of the build's host stay");
+  const status = await runCli(["kb", "status", "-i", "dev"], { env });
+  assert.deepEqual([status.exit, status.json.kb.stale.reason], [0, "identity"]);
+});
+
+test("a clone stop whose instance lock was taken over deletes and records nothing (B-022): busy, the staged rows stay for the new holder", async () => {
+  assert.equal((await discover(PROFILE, { fetchImpl: fakeInstance(alpha).fetchImpl, datasets: small(25) })).ok, true);
+  await discover(PROFILE, { fetchImpl: fakeInstance(alpha, failingAtPage3).fetchImpl, datasets: small(25) });
+  const cloned = gated(fakeInstance(instanceOf({ ...ALPHA, instanceName: "dev-beta" }, "u_beta")).fetchImpl);
+  const running = discover(PROFILE, { fetchImpl: cloned.fetchImpl, datasets: small(25), resume: true });
+  // Meanwhile another discover, whose clock is past this one's TTL, takes the lock over.
+  const taker = acquireLock(lockFile("dev"), { now: () => Date.now() + DISCOVER_LOCK_TTL_MS + 1000, pid: process.ppid });
+  cloned.open();
+  const result = await running;
+  assert.deepEqual([result.ok, result.failure, result.startedAt], [false, "busy", taker.info.startedAt]);
+  assert.ok(existsSync(path.join(knowledgeDir("dev"), STAGING_DIR, CHECKPOINT_FILE)), "the staged rows stay");
+  assert.equal(existsSync(path.join(knowledgeDir("dev"), LIVE_FILE)), false, "no live identity was recorded");
+  assert.equal(taker.held(), true, "the new holder's lock is left alone");
+  taker.release();
+});
+
 // --- B-802: incremental refresh ---
 
 /**
@@ -912,6 +1091,30 @@ test("an incremental refresh reads everything when a timestamp cannot show the c
   writeKnowledge("dev", "dev1", extracted, 10);
   const older = await discover(PROFILE, { session: liveInstance(extracted).session, datasets: small(25), incremental: true });
   assert.match(older.refresh.reason, /keeps no rows to merge into/);
+});
+
+test("an incremental refresh reads everything when an instance_id or instance_name is known on one side only: nothing is merged into the base (FIX-021)", async () => {
+  for (const [before, after, name] of [
+    [{ instanceId: "" }, { instanceId: fakeSysId(0xa1) }, "instance_id"],
+    [{ instanceId: fakeSysId(0xa1) }, { instanceId: "" }, "instance_id"],
+    [{ instanceName: "dev1" }, { instanceName: "" }, "instance_name"],
+  ]) {
+    process.env.AI4SNOW_HOME = tempDir("ai4snow-kb-");
+    const live = liveInstance({ ...extracted, info: { ...extracted.info, ...before } });
+    const base = await discover(PROFILE, { session: live.session, datasets: small(25) });
+    assert.equal(base.ok, true, base.message);
+    live.info = { ...live.info, ...after };
+    const label = JSON.stringify([before, after]);
+    const refreshed = await discover(PROFILE, { session: live.session, datasets: small(25), incremental: true });
+    assert.equal(refreshed.ok, true, refreshed.message);
+    assert.deepEqual(
+      refreshed.refresh,
+      { mode: "full", reason: `the current build cannot be matched with the instance: only one of them reports an ${name}` },
+      label,
+    );
+    assert.deepEqual(live.changed, [], `no page was read from a point in time: ${label}`);
+    assert.deepEqual([refreshed.meta.refresh.mode, refreshed.meta.refresh.base], ["full", undefined], label);
+  }
 });
 
 test("a build masked before B-250 is read in full by --incremental; its pages are not carried, the build stays for readers in flight", async () => {

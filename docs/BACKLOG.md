@@ -3658,6 +3658,29 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
   amendment whose amended entry has no inline marker for it (B-155 lists the known ones); each
   fails until B-155's `current/` text applies it.
 
+### B-991 — `backlog.mjs check` fails an open item that depends on an open item of a later milestone (MILESTONE-ORDER)
+- **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** OD-68 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-68 (E8; filed outside the cut: `check` only verifies that a
+  dependency exists, so OD-67's four inversions, story-v1's B-298, B-431, B-439 and B-901 waiting
+  on 0.9-preview items, passed CI; the move rule then rests on the script, not on a count), OD-51
+  (rule 1), OD-67
+- **Files:** `scripts/backlog.mjs` (`check`), `test/backlog.test.js`
+- **Context to read:** OD-67 and OD-68 (E8-Q1, the move rule) in DECISIONS.md; `validate` and
+  `check` in `scripts/backlog.mjs`.
+- **What to do:**
+  1. `check` fails on every open item (not done, decided or parked) whose `depends` names an open
+     item of a later milestone on the ladder (0.9-internal, story-v1, 0.9-preview, 1.0, 1.1, 1.x),
+     one line per pair naming both items and both milestones. A `milestone:` entry and a decision
+     are not items, and a done or parked dependency never fails.
+  2. `main` has no inversion today (OD-68 moved the four); an inversion found later is fixed by the
+     move rule (OD-68 E8-Q1), never by loosening the check.
+- **Acceptance criteria:** `check` passes on `main`; on a fixture it fails on a 0.9-internal item
+  that depends on an open story-v1 item, naming both, and passes once that dependency is done or
+  parked.
+- **Tests to add:** cases in `test/backlog.test.js`.
+
 ### B-155 — One file per decision under `docs/decisions/`, a generated index, and `DECISIONS.md` as a generated pointer that keeps every anchor (DECISIONS-SPLIT)
 - **Wave:** W1 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-133, B-143, B-154, OD-57 · **Effort:** M · **Review:** global (one drain window) ·
@@ -16131,7 +16154,10 @@ IDs from B-901.
 - **Context to read:** OD-52 (I4-Q5), OD-57 (I4-Q26) and OD-61 (E1-SF-1) in DECISIONS.md; B-901
   (the ladder); B-137 (the facts register); B-145.
 - **What to do:**
-  1. OD-52's eleven lines, each with its artifacts and the story it blocks (S0, else S1):
+  1. Rung-0 comes first (OD-68 E8-Q1): the offline Story v0, S0 and S1 end to end on the fake
+     runtime through `main(argv, io, deps)` in the `story` CI job up to `story report` (B-903 on
+     B-902), left 0.9-internal's cut and is this list's first line, ahead of S0. Then OD-52's
+     eleven lines, each with its artifacts and the story it blocks (S0, else S1):
      1. B-279 (B-279) and strict write-ahead (B-024); B-022 (B-022) and a single flight
         (B-922); M3 and L1 killed by behavioural tests (their `open` ledger entries closed, B-151).
      2. B-019 v1 in its four places, each named and each with its rows' tests in

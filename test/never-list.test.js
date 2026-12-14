@@ -68,8 +68,9 @@ const ORDINARY_WRITES = {
     "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nwhile (inc.next()) close(inc);\ngs.info('closed; details are in the syslog');\nreturn 1;",
     { write: true, reason: "approved" },
   ],
+  // getRefRecord() may return no record, so the write tests it first (CORR-UPDATE-UNLOADED, B-037).
   "a write through getRefRecord() beside log text": [
-    "var inc = new GlideRecord('incident');\nif (inc.get('abc')) {\n  var caller = inc.caller_id.getRefRecord();\n  caller.setValue('active', false);\n  caller.update();\n}\ngs.info('see the syslog');\nreturn 1;",
+    "var inc = new GlideRecord('incident');\nif (inc.get('abc')) {\n  var caller = inc.caller_id.getRefRecord();\n  if (caller.isValidRecord()) {\n    caller.setValue('active', false);\n    caller.update();\n  }\n}\ngs.info('see the syslog');\nreturn 1;",
     { write: true, reason: "approved" },
   ],
   // Composite keys and labels with a part the analyzer cannot read: a partial name counts only in a table argument.
@@ -684,8 +685,18 @@ test("a write whose table the analyzer stops following is still refused: past 16
       "var gr = new GlideRecord(t);",
       "gr.deleteMultiple();",
     ].join("\n");
+  // The write comes first in the text, so the values are first asked for at the chain's end, where
+  // they stop past 255 links. A chain read link by link from its start, as the correctness walk
+  // reads one written in order, is followed to its table.
   const chain = (n) =>
-    ["var a0 = new GlideRecord('sys_audit');", ...Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`), `a${n}.deleteMultiple();`].join("\n");
+    [
+      "function kgfixPurge() {",
+      `  if (a${n}) a${n}.deleteMultiple();`,
+      "}",
+      "var a0 = new GlideRecord('sys_audit');",
+      ...Array.from({ length: n }, (_, i) => `var a${i + 1} = a${i};`),
+      "kgfixPurge();",
+    ].join("\n");
   for (const [name, script, confidence] of [
     ["16 table values", union(16), undefined],
     ["17 table values", union(17), "medium"],

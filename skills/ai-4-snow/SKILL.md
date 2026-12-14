@@ -136,7 +136,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
   ([glide-reference.md](glide-reference.md)): GlideRecord, GlideAggregate, GlideDateTime, ES5 traps.
 - `A4S` is the wrapper's object; never define it, nor use `__a4s`, `.__parent__`, `.__proto__` or `.caller`. `A4S.count(table, encodedQuery)` counts;
   `A4S.table(name)` is a GlideRecord that throws on an unknown table; for approved writes use
-  `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` (they throw with the platform's messages).
+  `A4S.mustInsert(gr)` / `A4S.mustUpdate(gr)` (they throw with the platform's messages). `update()`/`deleteRecord()` only on a record you loaded (`if (!gr.get(id)) { return 'not found'; }`); `A4S.mustUpdate` refuses an unloaded or new record.
   `--file name=path` passes a local text file (≤ 1 MB in total) as `A4S.params.name`.
 
 ## The analyzer gate
@@ -154,7 +154,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
 - `KB-*` findings check names and choice values against the knowledge: use `suggestions`. A name it lacks
   may be newer: `run` checks it on the instance before line 1 (unless `isValidField` on that table guards it). Exit 1
   `precondition.kind: "schema"` (`A4S_SCHEMA`), `ran: "no"`: nothing ran; fix the name. Exit 3 `failure: "precondition"`: do not retry unchanged.
-- `--force` turns fixable findings into warnings (never a write, a call-out, `PERF-HUGE-TABLE`, a hidden character, or on a protected instance a script that did not parse). Use it only when
+- `--force` turns fixable findings into warnings (never a write, a call-out, `PERF-HUGE-TABLE`, a hidden character, an `update()` of a new record the script never loads, tests or passes on (within the analyzer's bounds), or on a protected instance a script that did not parse). Use it only when
   the user says the analyzer is wrong (for example a field added after `discover`). `PERF-HUGE-TABLE` (syslog, sys_audit, …): add a `sys_created_on` window; `--allow-heavy` only if the user asks.
 - `run --dry-run` contacts nothing and prints the target, `mode` (`read` / `write`), the
   verdict, the exact `wrapped` script and `scriptHash` (SHA-256 of your script). Show it to the

@@ -14,7 +14,7 @@ import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetc
 import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
-const WRITE = "var gr = new GlideRecord('incident');\ngr.get('number', 'INC1');\ngr.update();\nreturn 1;";
+const WRITE = "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC1')) gr.update();\nreturn 1;";
 
 function setup() {
   const env = testEnv();

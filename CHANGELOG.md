@@ -233,6 +233,22 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   zeros and the run id as `<run id>`. The script and every `--file` are read once and the hash
   and the POST come from that read. It binds content and proves no person; nothing approves by
   it yet (B-017).
+- `CORR-UPDATE-UNLOADED` in the analyzer gate (read tier, no knowledge needed): an `update()`,
+  `updateWithReferences()`, `deleteRecord()` or `A4S.mustUpdate()` on a GlideRecord or
+  GlideRecordSecure that nothing loaded on the path to it (no `get()` whose result is tested, no
+  `next()` in a loop or an `if`, no `insert()`, no `isValidRecord()` test) is blocked in a script
+  that writes (exit 3, `resolve: "fix"`, the fix `if (!gr.get(id)) { return 'not found'; }`): on
+  such a record an update inserts a new one, so an `update()` after an unchecked `get()` that
+  matched nothing passed `check --write` and created a record. An unload in the other branch of
+  an `if` than the update, or in a branch that always returns or throws first with no `try`
+  between them, does not count unless a loop runs both (create or update with the not-found
+  branch first passes). `--force` and a suppression comment
+  lower it only when the script may load the record, or hand it to other code, before the write,
+  or the variable may hold something there other than a record made in place or no record, or the
+  script passes the rule's bounds (64 variables for one record, 32 levels of an expression);
+  otherwise neither lowers it.
+  `A4S.mustUpdate(gr)` now throws `update of <table> refused: the record was not loaded …` before
+  `update()` unless `isValidRecord()` is true and `isNewRecord()` false (B-037).
 
 ### Changed
 

@@ -265,7 +265,7 @@ The script can call these helpers on `A4S` (ES5, part of the wrapper):
 | `A4S.table(name)` | `new GlideRecord(name)`, or throws `unknown table: <name>` |
 | `A4S.count(table, encodedQuery)` | The number of matching records (a `GlideAggregate` COUNT) |
 | `A4S.mustInsert(gr)` | `gr.insert()`, returning the sys_id; throws when the insert returns nothing, with the record's and the session's error messages (business rule abort, data policy, ACL) |
-| `A4S.mustUpdate(gr)` | The same for `gr.update()` |
+| `A4S.mustUpdate(gr)` | The same for `gr.update()`; before it, throws `update of <table> refused: the record was not loaded …` unless `gr.isValidRecord()` is true and `gr.isNewRecord()` false (a value without them, or whose test throws, is refused too), as `update()` on a record nothing loaded inserts a new one |
 | `A4S.assertSchema({table: [fields]})` | Throws `A4S_SCHEMA: <table>.<field> does not exist on this instance` for each missing table or field (`isValid()` / `isValidField()`) |
 
 Whenever the instance's knowledge does not list a table or field the script uses (the
@@ -480,7 +480,23 @@ stop the run; they come back in `analysis`.
   loop or without `setLimit`, a scan of a large table, `getRowCount()`, `gs.sleep`). On a
   protected instance `PERF-UNBOUNDED-QUERY`, `PERF-HOT-TABLE-SCAN`, `PERF-NESTED-QUERY` and
   `PERF-GETROWCOUNT` block (`--force` or a suppression comment still lowers them, until
-  B-273); in a script that writes, the CORR rules that predict a runtime error block too. With
+  B-273); in a script that writes, the CORR rules that predict a runtime error block too, and so
+  does `CORR-UPDATE-UNLOADED`: an `update()`, `updateWithReferences()`, `deleteRecord()` or
+  `A4S.mustUpdate()` on a GlideRecord or GlideRecordSecure (a variable that may hold one) that
+  nothing loaded on the path to it (no `get()` whose result is tested, no `next()` in a loop or an
+  `if`, no `insert()`, no `isValidRecord()` test, in the write's own function), since an update
+  there inserts a new record. Its fix is `if (!gr.get(id)) { return 'not found'; }`. An unload
+  in the other branch of an `if` than the write, or in a branch that always returns or throws
+  before it with no `try` between them, does not count unless a loop runs both (create or update
+  with the not-found branch first passes). `--force` and a
+  suppression comment lower it only when the script may load the record before the write (a load
+  call on it or on another variable that may hold it, earlier in the write's function, in a loop
+  around it or in another function, or the record handed to other code as an argument, a tagged
+  template's values too, a property or array value, or a returned, thrown or assigned value) or
+  the variable may hold something there other than a record made in place
+  (`new GlideRecord(…)`, `A4S.table(…)`, a `?:` of them) or a value that is no record; otherwise
+  neither lowers it (past the rule's bounds, 64 variables for one record and 32 levels of an
+  expression, it is uncertain). With
   knowledge they also use its script includes (an unknown capitalised name is
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);

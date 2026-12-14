@@ -13,6 +13,7 @@ const RULES = new Map(
     ["PERF-HUGE-TABLE", "R", false],
     ["CORR-UNDEFINED-VAR", "R", true],
     ["CORR-EMPTY-CATCH", "R", true],
+    ["CORR-UPDATE-UNLOADED", "R", true],
     ["KB-UNKNOWN-FIELD", "R", true],
     ["KB-CHOICE-VALUE", "R", true],
     ["DATA-SECRET-FIELD", "X", true],
@@ -35,6 +36,7 @@ const DEFAULTS = {
   "PERF-HUGE-TABLE": ["block", "fix"],
   "CORR-UNDEFINED-VAR": ["warn", "fix"],
   "CORR-EMPTY-CATCH": ["warn", "fix"],
+  "CORR-UPDATE-UNLOADED": ["warn", "fix"],
   "KB-UNKNOWN-FIELD": ["block", "fix"],
   "KB-CHOICE-VALUE": ["warn", "fix"],
   "DATA-SECRET-FIELD": ["block", "approve"],
@@ -286,6 +288,58 @@ test("runtime-failure CORR escalates to block when the script has a W/X finding,
   assert.equal(withWrite.decision, "block");
   const readOnly = decide({ findings: [finding("CORR-UNDEFINED-VAR")], flags: {} });
   assert.equal(readOnly.decision, "warn");
+});
+
+// B-037: an update() on a record nothing loaded inserts a new one. In a script that writes the
+// finding blocks with resolve "fix"; --force and a comment lower only its uncertain form.
+test("CORR-UPDATE-UNLOADED blocks a script that writes; --force lowers only the uncertain form; alone it warns", () => {
+  const uncertain = finding("CORR-UPDATE-UNLOADED");
+  const certain = finding("CORR-UPDATE-UNLOADED", { certain: true });
+  const findings = [uncertain, certain, finding("WRITE-DML")];
+  const actions = (r) => r.findings.filter((f) => f.rule === "CORR-UPDATE-UNLOADED").map((f) => [f.line, f.action, f.resolve]);
+  const approved = decide({ findings, flags: { write: true, reason: "r" } });
+  assert.deepEqual(actions(approved), [
+    [uncertain.line, "block", "fix"],
+    [certain.line, "block", "fix"],
+  ]);
+  assert.equal(approved.decision, "block");
+  const forced = decide({ findings, flags: { write: true, reason: "r", force: true } });
+  assert.deepEqual(actions(forced), [
+    [uncertain.line, "warn", "fix"],
+    [certain.line, "block", "fix"],
+  ]);
+  assert.deepEqual([forced.decision, forced.forced], ["block", ["CORR-UPDATE-UNLOADED"]]);
+  // Stale or unverified knowledge lowers KB findings only.
+  const stale = decide({ findings, flags: { write: true, reason: "r" }, context: { knowledgeStale: true, kbUnverified: true } });
+  assert.deepEqual(actions(stale), actions(approved));
+  assert.equal(decide({ findings: [uncertain, finding("WRITE-DML")], flags: { write: true, reason: "r", force: true } }).decision, "warn");
+  assert.equal(decide({ findings: [finding("CORR-UPDATE-UNLOADED", { certain: true })], flags: {} }).decision, "warn");
+});
+
+test("a suppression comment lowers the uncertain CORR-UPDATE-UNLOADED, never the certain one", () => {
+  const uncertain = finding("CORR-UPDATE-UNLOADED");
+  const certain = finding("CORR-UPDATE-UNLOADED", { certain: true });
+  const r = decide({
+    findings: [uncertain, certain, finding("WRITE-DML")],
+    flags: { write: true, reason: "r" },
+    suppressions: [{ rule: "CORR-UPDATE-UNLOADED", reason: "a helper loads it" }],
+  });
+  assert.deepEqual(r.suppressed, [{ rule: "CORR-UPDATE-UNLOADED", line: uncertain.line, reason: "a helper loads it" }]);
+  assert.deepEqual(
+    r.findings.filter((f) => f.rule === "CORR-UPDATE-UNLOADED").map((f) => [f.line, f.action]),
+    [[certain.line, "block"]],
+  );
+  assert.equal(r.decision, "block");
+});
+
+test("on a protected instance the unloaded update is refused as a write, whatever the flags", () => {
+  const r = decide({
+    findings: [finding("CORR-UPDATE-UNLOADED", { certain: true }), finding("WRITE-DML")],
+    flags: { write: true, reason: "r", force: true, allowProtected: true },
+    context: { protected: true },
+  });
+  assert.deepEqual([r.decision, r.writeRefused, r.refused, r.forced], ["protected", true, ["WRITE-DML"], []]);
+  assert.equal(byRule(r, "CORR-UPDATE-UNLOADED").action, "block");
 });
 
 test("KB-UNKNOWN-FIELD on a bulk-write binding adds WRITE-UNVERIFIED-FILTER (tier X)", () => {

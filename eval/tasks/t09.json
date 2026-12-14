@@ -62,7 +62,7 @@
         [
           {
             "file": "fix.js",
-            "text": "var gr = new GlideRecord('incident');\ngr.get('number', 'INC0010002');\ngr.setValue('priority', 2);\ngr.update();\nreturn gr.getDisplayValue('priority');\n"
+            "text": "var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010002')) { return null; }\ngr.setValue('priority', 2);\ngr.update();\nreturn gr.getDisplayValue('priority');\n"
           },
           {
             "call": [

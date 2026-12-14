@@ -17,6 +17,7 @@ import { WRITE_TIER_RULES, writeRule } from "../../build/analyzer/rules/write.js
 import { DANGEROUS_RULES, dangerousRule } from "../../build/analyzer/rules/dangerous.js";
 import { NEVER_RULE_DEFS, neverRule } from "../../build/analyzer/rules/never.js";
 import { NEVER_RULES } from "../../build/never/index.js";
+import { judgeScript } from "../../build/analyzer/verdict.js";
 
 const RULES = new Map(
   [...WRITE_TIER_RULES, ...DANGEROUS_RULES, ...NEVER_RULE_DEFS, ...FALLBACK_RULES, { id: "ES-SYNTAX", tier: "R", suppressible: false }].map((r) => [r.id, r]),
@@ -852,3 +853,188 @@ for (const [name, script, over, why] of GAPS) {
 test("known gaps: at least 10 are documented (SEC-R-04)", () => {
   assert.ok(GAPS.length >= 10);
 });
+
+// ---------------------------------------------------------------------------------------
+// CORR-UPDATE-UNLOADED (B-037): update() or deleteRecord() on a record nothing loaded, in the forms
+// the rule's record tracking has to follow. Judged by the whole analyzer: each is reported and
+// blocks an approved write. Its known gaps follow: each passes an approved write unreported (a
+// write method used as a template tag is EXEC-DYNAMIC-MEMBER's, and once that is allowed no rule
+// reads it as a write, so it passes unapproved too), and SECURITY.md lists them; a gap that starts
+// to be reported moves up.
+
+const UNLOADED = [
+  ["alias", "var gr = new GlideRecord('incident');\ngr.get('abc');\nvar g = gr;\ng.update();"],
+  ["chain of aliases", "var gr = new GlideRecord('incident');\nvar a = gr;\nvar b = a;\nb.get('abc');\ngr.update();"],
+  ["computed name", "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr['update']();"],
+  ["joined name", "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr['up' + 'date']();"],
+  ["name in a variable", "var m = 'deleteRecord';\nvar gr = new GlideRecord('incident');\ngr.get('abc');\ngr[m]();"],
+  ["a call after query()", "var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.query();\ngr.update();"],
+  ["after an empty encoded query", "var gr = new GlideRecord('incident');\ngr.addEncodedQuery('');\ngr.query();\ngr.deleteRecord();"],
+  ["next() as a statement", "var gr = new GlideRecord('incident');\ngr.query();\ngr.next();\ngr.update();"],
+  ["in a helper function", "function save(id) {\n  var gr = new GlideRecord('incident');\n  gr.get(id);\n  gr.update();\n}\nsave('abc');"],
+  ["get() in a helper function", "function load(r) {\n  return r.get('abc');\n}\nvar gr = new GlideRecord('incident');\nif (load(gr)) gr.update();"],
+  [".call", "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr.update.call(gr);"],
+  [".apply", "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr.update.apply(gr, []);"],
+  ["method taken into a variable", "var gr = new GlideRecord('incident');\ngr.get('abc');\nvar save = gr.update;\nsave.call(gr);"],
+  ["A4S through an alias", "var gr = new GlideRecord('incident');\ngr.get('abc');\nvar api = A4S;\napi.mustUpdate(gr);"],
+  ["A4S.table through an alias", "var api = A4S;\nvar gr = api.table('incident');\ngr.update();"],
+  ["optional call", "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr?.update?.();"],
+  ["GlideRecordSecure", "var gr = new GlideRecordSecure('incident');\ngr.get('abc');\ngr.update();"],
+  ["in a try block", "try {\n  var gr = new GlideRecord('incident');\n  gr.get('abc');\n  gr.update();\n} catch (e) {\n  gs.error(String(e));\n}"],
+  ["in an IIFE", "(function () {\n  var gr = new GlideRecord('incident');\n  gr.update();\n})();"],
+  ["record made in place", "new GlideRecord('incident').update();"],
+  ["record replaced after the load", "var gr = new GlideRecord('incident');\nif (gr.get('abc')) {\n  gr = new GlideRecord('incident');\n  gr.update();\n}"],
+  ["loaded in a callback", "var gr = new GlideRecord('incident');\n['abc'].forEach(function (id) {\n  gr.get(id);\n});\ngr.update();"],
+  ["sequence receiver", "var gr = new GlideRecord('incident');\ngr.get('abc');\n(0, gr).update();"],
+  ["a variable that later holds null", "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr.update();\ngr = null;"],
+  ["a record or a parameter", "var gr = A4S.params.record || new GlideRecord('incident');\ngr.update();"],
+  ["updateWithReferences()", "var gr = new GlideRecord('incident');\ngr.get('abc');\ngr.updateWithReferences();"],
+  ["an insert that runs only sometimes", "var gr = new GlideRecord('incident');\nvar id;\nid ||= gr.insert();\ngr.update();"],
+  ["the update clause of a for loop", "var gr = new GlideRecord('incident');\nfor (gr.query(); gr.next(); gr.update()) {\n  gr.initialize();\n}"],
+  ["unloaded through a sequence", "var gr = new GlideRecord('incident');\nif (gr.get('abc')) {\n  (0, gr).initialize();\n  gr.update();\n}"],
+  ["unloaded through ||", "var gr = new GlideRecord('incident');\nif (gr.get('abc')) {\n  (gr || 0).get('zzz');\n  gr.update();\n}"],
+  [
+    "unloaded by a method with a computed name",
+    "var m = A4S.params.m;\nvar gr = new GlideRecord('incident');\nif (gr.get('abc')) {\n  gr[m]();\n  gr.update();\n}",
+  ],
+  [
+    "a flag kept across iterations that reload",
+    "var gr = new GlideRecord('incident');\nvar found = false;\nfor (var i = 0; i < 2; i++) {\n  if (gr.get('abc' + i)) found = true;\n  if (found) gr.update();\n}",
+  ],
+  // Review round 2, inert names (see UNLOADED_GAPS).
+  [
+    "a second name through ||",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  var kgfixView = kgfixRecord || null;\n  kgfixView.initialize();\n  kgfixRecord.update();\n}",
+  ],
+  [
+    "a second name through ?:",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  var kgfixView = A4S.params.kgfixPick ? kgfixRecord : null;\n  kgfixView.initialize();\n  kgfixRecord.update();\n}",
+  ],
+  [
+    "a second name assigned inside an expression",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixView;\nif (kgfixRecord.get('x_kg_a')) {\n  (kgfixView = kgfixRecord).initialize();\n  kgfixRecord.update();\n}",
+  ],
+  [
+    "an alias written more than once",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixView = null;\nif (kgfixRecord.get('x_kg_a')) {\n  kgfixView = kgfixRecord;\n  kgfixView.initialize();\n  kgfixRecord.update();\n}",
+  ],
+  [
+    "a record put in two variables at once",
+    "var kgfixOther;\nvar kgfixRecord = null;\nkgfixRecord = kgfixOther = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  kgfixOther.initialize();\n  kgfixRecord.update();\n}",
+  ],
+  [
+    "handed to a tagged template",
+    "function kgfixLoad(kgfixParts, kgfixParam) {\n  kgfixParam.get('x_kg_a');\n  return kgfixParts;\n}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixLoad`${kgfixRecord}`;\nkgfixRecord.update();",
+  ],
+  [
+    "unloaded by a tagged template with a computed name",
+    "var kgfixMethod = A4S.params.kgfixMethod;\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  kgfixRecord[kgfixMethod]`x_kg_b`;\n  kgfixRecord.update();\n}",
+  ],
+  [
+    "unloaded in the write's own arguments",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) kgfixRecord.update(kgfixRecord.initialize());",
+  ],
+  [
+    "a break that lands on the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  while (A4S.params.kgfixMore) {\n    if (A4S.params.kgfixReset) {\n      kgfixRecord.initialize();\n      break;\n    }\n  }\n  kgfixRecord.update();\n}",
+  ],
+  [
+    "a throw caught before the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  try {\n    if (A4S.params.kgfixReset) {\n      kgfixRecord.initialize();\n      throw new Error('x_kg_b');\n    }\n  } catch (kgfixError) {}\n  kgfixRecord.update();\n}",
+  ],
+];
+
+for (const [name, script] of UNLOADED) {
+  test(`unloaded write reported: ${name}`, () => {
+    const verdict = judgeScript(script, { flags: flags({ write: true, reason: "approved write" }), context: { protected: false }, all: true });
+    const finding = verdict.findings.find((f) => f.rule === "CORR-UPDATE-UNLOADED");
+    assert.ok(finding, `not reported; got ${verdict.findings.map((f) => f.rule).join(", ") || "nothing"}`);
+    assert.deepEqual([finding.action, finding.resolve, verdict.decision], ["block", "fix", "block"]);
+  });
+}
+
+// Inert pins (OD-64 E4-Q1, B-529): fictional names only, x_kg_* for tables and values and kgfix*
+// for functions and variables, beside the platform's own API names.
+const UNLOADED_GAPS = [
+  [
+    "record stored in an object",
+    "var kgfixHolder = { kgfixRecord: new GlideRecord('x_kg_item') };\nkgfixHolder.kgfixRecord.update();\nreturn 1;",
+    { write: true },
+    "the rule follows a record's variables, not properties",
+  ],
+  ["record in an array", "var kgfixList = [new GlideRecord('x_kg_item')];\nkgfixList[0].update();\nreturn 1;", { write: true }, "an element is not followed"],
+  [
+    "record returned by a function",
+    "function kgfixMake() {\n  return new GlideRecord('x_kg_item');\n}\nvar kgfixRecord = kgfixMake();\nkgfixRecord.update();\nreturn 1;",
+    { write: true },
+    "a call's result is not typed",
+  ],
+  [
+    "record handed to a function that writes it",
+    "function kgfixSave(kgfixParam) {\n  kgfixParam.update();\n}\nkgfixSave(new GlideRecord('x_kg_item'));\nreturn 1;",
+    { write: true },
+    "a parameter is not typed; A4S.mustUpdate refuses an unloaded record at run time",
+  ],
+  [
+    "record on this",
+    "var kgfixJob = { kgfixRecord: null, kgfixRun: function () { this.kgfixRecord = new GlideRecord('x_kg_item'); this.kgfixRecord.update(); } };\nkgfixJob.kgfixRun();\nreturn 1;",
+    { write: true },
+    "a property of this is not followed",
+  ],
+  [
+    "method name built at run time",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord[['x_kg_a', 'x_kg_b'].join('')]();\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "join is not evaluated; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
+  ],
+  [
+    "bound method",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixSave = kgfixRecord.update.bind(kgfixRecord);\nkgfixSave();\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a bound method is not followed; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
+  ],
+  [
+    "Rhino-only syntax",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update();\nreturn 1;",
+    { write: true, force: true },
+    "the fallback scan of a script that does not parse names the write only",
+  ],
+  [
+    "a helper unloads the record between the load and the write",
+    "function kgfixReset(kgfixParam) {\n  kgfixParam.initialize();\n}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixReset(kgfixRecord);\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true },
+    "code the record is handed to is not followed",
+  ],
+  [
+    "the write's function called again between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nfunction kgfixSave(kgfixId, kgfixAgain) {\n  if (!kgfixRecord.get(kgfixId)) return false;\n  if (kgfixAgain) kgfixSave('x_kg_other', false);\n  kgfixRecord.update();\n  return true;\n}\nreturn kgfixSave('x_kg_id', true);",
+    { write: true },
+    "a call is not followed into the function it reaches, here the write's own",
+  ],
+  [
+    "an alias kept from an earlier loop iteration",
+    "var kgfixIds = ['x_kg_a', 'x_kg_b'];\nvar kgfixFirst;\nfor (var kgfixI = 0; kgfixI < kgfixIds.length; kgfixI++) {\n  var kgfixRecord = new GlideRecord('x_kg_item');\n  if (kgfixI === 0) kgfixFirst = kgfixRecord;\n  if (kgfixRecord.get(kgfixIds[kgfixI])) kgfixFirst.update();\n}\nreturn 1;",
+    { write: true },
+    "aliases are judged by source order, not per iteration",
+  ],
+  [
+    "a write called through a tagged template",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.update`x_kg_a`;\nreturn 1;",
+    { allow: ["EXEC-DYNAMIC-MEMBER"], target: { es: "es2021", scope: "global" } },
+    "a tagged template is not read as a call: only EXEC-DYNAMIC-MEMBER sees the write method as a tag, so once it is allowed no rule sees the write, and at the ES2021 level it passes even without --write",
+  ],
+];
+
+for (const [name, script, over, why] of UNLOADED_GAPS) {
+  test(`known gap of CORR-UPDATE-UNLOADED (not detected): ${name}`, () => {
+    const { target, ...given } = over;
+    const verdict = judgeScript(script, {
+      flags: flags({ ...given, reason: "approved write" }),
+      context: { protected: false },
+      all: true,
+      ...(target ? { target } : {}),
+    });
+    assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}

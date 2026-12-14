@@ -14,16 +14,30 @@
 // CORR-AGG-IMPLICIT-GROUP blocks a wrong answer rather than a failure, without knowledge (OD-34,
 // U15): an aggregate on a field groups the rows by that field unless the script calls
 // setGroup(false), so a single next() reads one group's value, not the whole result's.
+// CORR-UPDATE-UNLOADED (B-037) predicts a write to the wrong record: update() on a record nothing
+// loaded inserts a new one. It escalates like the runtime failures, and its certain form (a record
+// made in place that no load call or hand-over may reach before the write) is a block that neither
+// --force nor a comment lowers.
 
-import type { AnyNode, BinaryExpression, CallExpression, CatchClause, Expression, MemberExpression, ReturnStatement } from "../../../vendor/acorn/acorn.mjs";
+import type {
+  AnyNode,
+  AssignmentExpression,
+  BinaryExpression,
+  CallExpression,
+  CatchClause,
+  Expression,
+  Identifier,
+  MemberExpression,
+  ReturnStatement,
+} from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal } from "../api.js";
-import { isVariableName, staticPropertyName } from "../ast.js";
+import { childrenOf, isFunction, isLoop, isVariableName, staticPropertyName } from "../ast.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
-import type { Binding } from "../scope.js";
+import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
-import { aliasedGlobalName, globalName, type AbstractValue, type Values } from "../values.js";
+import { aliasedGlobalName, globalName, type AbstractValue, type Values, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
-import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordUse } from "./records.js";
+import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordTracker, type RecordUse } from "./records.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
 export const CORRECTNESS_RULES: readonly RuleDef[] = [
@@ -40,6 +54,7 @@ export const CORRECTNESS_RULES: readonly RuleDef[] = [
   { id: "CORR-AGG-NO-AGGREGATE", tier: "R", suppressible: true },
   { id: "CORR-AGG-IMPLICIT-GROUP", tier: "R", suppressible: true },
   { id: "CORR-GET-UNCHECKED", tier: "R", suppressible: true },
+  { id: "CORR-UPDATE-UNLOADED", tier: "R", suppressible: true },
   { id: "CORR-NO-OUTPUT", tier: "R", suppressible: true },
   { id: "CORR-EMPTY-CATCH", tier: "R", suppressible: true },
   { id: "CORR-DOTWALK-UNKNOWN", tier: "R", suppressible: true },
@@ -384,11 +399,14 @@ interface Reported {
   position: Position;
   fix?: string;
   suggestions?: string[];
+  /** The finding holds whatever the flags: neither --force nor a comment lowers it (PolicyFinding.certain). */
+  certain?: boolean;
 }
 
 /** The CORR-* rules, as one rule of the shared walk. */
 export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule {
   const tracker = recordTracker();
+  const unloaded = unloadedWriteRule(tracker);
   const reported = new Set<string>();
   const undefinedNames = new Set<string>();
   // Undeclared names, reported in finish: a `typeof name` guard anywhere in the script means
@@ -415,6 +433,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     };
     if (r.fix) finding.fix = r.fix;
     if (r.suggestions?.length) finding.suggestions = r.suggestions;
+    if (r.certain) finding.certain = true;
     ctx.report(finding);
   };
 
@@ -851,6 +870,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     }
     for (const use of undefinedUses) if (!guarded.has(use.name)) report(ctx, use);
     for (const record of tracker.records(ctx)) recordRules(record, ctx);
+    for (const finding of unloaded.findings(ctx)) report(ctx, finding);
     if (!output && !options.raw) {
       const at = lastStatement ?? ctx.program;
       report(ctx, {
@@ -993,5 +1013,1045 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     },
     finish,
   };
-  return composeRules("correctness", [tracker.rule, own]);
+  return composeRules("correctness", [tracker.rule, own, unloaded.rule]);
+}
+
+// ---------------------------------------------------------------------------------------
+// CORR-UPDATE-UNLOADED (B-037; OD-54 I4-U5, OD-34 Q6)
+//
+// update(), updateWithReferences() or deleteRecord() on a GlideRecord or GlideRecordSecure that
+// nothing loaded on the path to the call: an update then inserts a new record (I4-SCR-04's p17),
+// and deleteRecord() has no record to delete. A4S.mustUpdate(gr) is judged as gr.update(): it
+// throws at run time, and the agent learns it before anything is sent. A variable is judged when
+// it may hold such a record; its other values (null, a string, …) throw on update(). "Loaded on
+// the path" is read from source order and structure, within the write's own function, not from a
+// control-flow graph:
+// - a guard around the write (if, ?:, &&, ||, the body or update clause of a while or for loop)
+//   whose test holds only once a get(), next() or isValidRecord() returned true or an insert() or
+//   update() ran; `!`, `&&`, `||`, a comparison with true or false, a result stored in a variable
+//   and a flag (a declared variable set only where such a load holds) are followed;
+// - an exit before the write in its block or an enclosing one: `if (!gr.get(id)) return;`
+//   (return, throw, break or continue), or the same with an else;
+// - an insert() or an earlier update() that always runs before the write in such a block;
+// and no call that may unload the record between that load and the write: another get() or
+// next(), query(), initialize(), newRecord(), deleteRecord(), a method called by a name the
+// analyzer cannot read (a tagged template calls its tag), one called through `(0, gr)`, `gr || x`
+// or `(x = gr)`, a new value of the variable, one in the write's own arguments, one of these in a
+// loop around the write that the load is outside of (in a for loop's body, for a write in its
+// update clause), or one in another function (except the function that declares the variable and
+// encloses the write's). An unload in the other branch of an if or ?: than the write, or in an
+// if's branch that always leaves before it (return, throw, or a break or continue out of a
+// statement around the write, with no try between), cannot come between them on one run of the
+// code around both. A variable written once with another record variable, or with an assignment
+// to one (`var g = gr`, `var gr = g2 = new GlideRecord(t)`), is that record; another variable
+// that may hold it (`var g = gr || null`, `x = gr` in an expression, one written more than once)
+// counts with its calls, though its loads prove nothing; code the record is handed to is not
+// followed. The finding is certain when no load call and no hand-over of the record (as an
+// argument, a tagged template's value too, a property or array value, a returned, thrown or
+// assigned value) can come before the write, and every value the variable can hold there is a
+// record made in place (new GlideRecord(…), A4S.table(…), a ?: of them) or no record at all;
+// otherwise it is uncertain, and --force lowers it.
+
+/** The record methods CORR-UPDATE-UNLOADED judges; A4S.mustUpdate(gr) runs gr.update(). */
+const UNLOADED_WRITES: ReadonlySet<string> = new Set(["update", "updateWithReferences", "deleteRecord"]);
+/** Calls whose true result means the record is loaded. */
+const TESTED_LOADS: ReadonlySet<string> = new Set(["get", "_get", "next", "_next", "isValidRecord"]);
+/** Calls after which the record is loaded: an insert, and an update (it inserts a record nothing loaded). */
+const RUN_LOADS: ReadonlySet<string> = new Set(["insert", "insertWithReferences", "update", "updateWithReferences"]);
+/** Calls after which an earlier load may no longer hold: another row or none, or a new record. */
+const UNLOADS: ReadonlySet<string> = new Set(["get", "_get", "next", "_next", "query", "_query", "initialize", "newRecord", "deleteRecord"]);
+/** Assignments whose right side runs only sometimes. */
+const LOGICAL_ASSIGNMENTS: ReadonlySet<string> = new Set(["||=", "&&=", "??="]);
+/** How far a guard's test is followed (`!`, `&&`, `||`, a comparison, a stored result, a flag); deeper proves no load (fail closed). */
+export const MAX_GUARD_DEPTH = 32;
+/**
+ * The variables one record may have, itself and its plain aliases; past it no load is proven and no
+ * write is certain (fail closed). A variable past it whose value the values do not know is still a
+ * record, and A4S past it still makes one with table().
+ */
+export const MAX_RECORD_ALIASES = 64;
+/** The earlier statements searched for one write's load; past it no load is proven (fail closed). */
+export const MAX_PATH_STATEMENTS = 1000;
+/** The steps (tests read, statements searched) spent reading the variables of one write's guards; past it they prove no load (fail closed). */
+export const MAX_GUARD_WORK = 10_000;
+/** The resets skipped for one write as unable to run between a load and it (`apart`); past it the next one counts (fail closed). */
+export const MAX_SKIPPED_RESETS = 64;
+
+/** What a call does to a record. */
+interface RecordCall {
+  /** The method that runs on the record: A4S.mustInsert(gr) runs insert(), A4S.mustUpdate(gr) update(). */
+  method: string;
+  record: AnyNode;
+  /** The method's name in the source, where a finding points. */
+  at: AnyNode;
+  /** `A4S.mustInsert` or `A4S.mustUpdate`, when the wrapper's helper makes the call. */
+  helper?: string;
+}
+
+/** A write the walk saw. */
+interface UnloadedWrite {
+  call: CallExpression;
+  /** `update`, `updateWithReferences`, `deleteRecord` or `A4S.mustUpdate`. */
+  method: string;
+  record: AnyNode;
+  /** The record's variable; undefined for a record the call makes in place. */
+  binding: Binding | undefined;
+  at: AnyNode;
+  /** The call's enclosing nodes, outermost first. */
+  ancestors: readonly AnyNode[];
+  /** The function the call is in; the program for the script body. */
+  fn: AnyNode;
+}
+
+/** A use of a record variable other than as the object of its own member. */
+interface RecordRef {
+  binding: Binding;
+  node: AnyNode;
+  /** Where it acts, for its position: the call or member it is the record of, else the reference. */
+  site: AnyNode;
+  fn: AnyNode;
+  /**
+   * `alias`: only stored in the variables `holders`. `handed`: given to other code, as an argument
+   * (a tagged template's value too), a property or array value, or a returned, thrown or assigned
+   * value. `call`: the record a wrapper helper or `.call` runs `method` on. `member`: the object of
+   * a member called through `(0, gr)`, `gr || x`, `c ? gr : x` or `(x = gr)`, or inside
+   * `with (gr)`, or a value past MAX_GUARD_DEPTH; `method` undefined when unknown.
+   */
+  use: "alias" | "handed" | "call" | "member";
+  method?: string;
+  /** Where the method is named; the write's own `at` for the write itself. */
+  at?: AnyNode;
+  /** The variables the record is stored in on the way: `var g2 = gr || null`, `(x = gr).initialize()`. */
+  holders: Binding[];
+}
+
+/** A place that may load or unload a record. */
+interface Point {
+  start: number;
+  node: AnyNode;
+  fn: AnyNode;
+  /** The method's name of a call (the write's own `at` for the write itself), else the reference. */
+  self: AnyNode;
+  /** The function that declares the variable it acts on; the program for the script body's. */
+  owner: AnyNode;
+}
+
+/** A record variable with its plain aliases. */
+interface RecordGroup {
+  root: Binding;
+  members: Set<Binding>;
+  /** Past MAX_RECORD_ALIASES, or a cycle: no load is proven and no write is certain. */
+  overflow: boolean;
+  /** What may unload the record (UNLOADS calls, unknown methods, the root's writes), by function, each by position. */
+  resets: Map<AnyNode, Point[]>;
+  /** What may load it (loads of any kind, unknown methods, hand-overs to other code), by position. */
+  loads: Point[];
+}
+
+/** What an expression's value is, for a record: `fresh` when it may be a record made in place, `unloaded` when every value is one or no record at all. */
+interface Made {
+  fresh: boolean;
+  unloaded: boolean;
+}
+
+const methodName = (member: MemberExpression, values: Values): string | undefined =>
+  staticPropertyName(member) ?? (member.computed ? values.stringOf(member.property) : undefined);
+
+/** A value that may be a GlideRecord or GlideRecordSecure; a GlideAggregate's or GlideQuery's write is other rules'. */
+const mayBeRecord = (values: ValueSet): boolean => values.some((v) => v.kind === "GR" && v.class !== "GlideAggregate");
+
+/** The expression whose value `expr` is: `(0, gr)` and `(gr)` are `gr`. */
+function valueNode(expr: AnyNode): AnyNode {
+  let e = unwrap(expr);
+  for (let i = 0; i < MAX_GUARD_DEPTH && e.type === "SequenceExpression"; i++) e = unwrap(e.expressions[e.expressions.length - 1]!);
+  return e;
+}
+
+/**
+ * What `globalThrough` gives when it stops at a bound while the chain goes on (more than
+ * MAX_RECORD_ALIASES variables, or more than MAX_GUARD_DEPTH sequences): any global may lie past
+ * it, so its callers read it as A4S where that fails closed.
+ */
+const PAST_BOUND = "(past the bound)";
+
+/** The global `expr` names, through a chain of variables each written once with the next (`var api = A4S`); PAST_BOUND past the bounds. */
+function globalThrough(expr: AnyNode, scopes: ScopeAnalysis): string | undefined {
+  let e = valueNode(expr);
+  for (let i = 0; i < MAX_RECORD_ALIASES; i++) {
+    if (e.type === "SequenceExpression") return PAST_BOUND;
+    const name = globalName(e, scopes) ?? aliasedGlobalName(e, scopes);
+    if (name !== undefined || e.type !== "Identifier") return name;
+    const d = scopes.resolve(e)?.definitions;
+    if (d?.length !== 1 || (d[0]!.kind !== "init" && d[0]!.kind !== "assign") || !d[0]!.value) return undefined;
+    e = valueNode(d[0]!.value);
+  }
+  return PAST_BOUND;
+}
+
+/**
+ * The record call of `call`: `rec.m(…)`, `rec.m.call(r, …)` and `.apply(r, …)` on a record (they run
+ * on `r`), and the wrapper's `A4S.mustInsert(r)` and `A4S.mustUpdate(r)`, through aliases of A4S
+ * too; a `mustUpdate(r)` on a value the analyzer cannot type counts as A4S's, as for the write
+ * rules (fail closed). Receivers and records are read through `(0, gr)`. Undefined for any other call.
+ */
+function recordCall(call: CallExpression, scopes: ScopeAnalysis, values: Values): RecordCall | undefined {
+  const callee = unwrap(call.callee);
+  if (callee.type !== "MemberExpression") return undefined;
+  const name = methodName(callee, values);
+  if (name === undefined) return undefined;
+  const first = call.arguments[0];
+  const arg = first && first.type !== "SpreadElement" ? valueNode(first) : undefined;
+  const untyped = name === "mustUpdate" && values.valueOf(callee.object).some((v) => v.kind === "Unknown");
+  const through = globalThrough(callee.object, scopes);
+  // Past the bounds a mustUpdate is still judged (a write); a mustInsert is not taken for a load.
+  if (untyped || through === "A4S" || (through === PAST_BOUND && name === "mustUpdate")) {
+    const method = name === "mustInsert" ? "insert" : name === "mustUpdate" ? "update" : undefined;
+    return method && arg ? { method, record: arg, at: callee.property, helper: `A4S.${name}` } : undefined;
+  }
+  let inner = valueNode(callee.object);
+  if (name === "call" || name === "apply") {
+    // The method taken into a variable first: `var f = gr.update; f.call(gr)`.
+    const taken = inner.type === "Identifier" ? scopes.resolve(inner)?.definitions : undefined;
+    if (taken?.length === 1 && (taken[0]!.kind === "init" || taken[0]!.kind === "assign") && taken[0]!.value) inner = valueNode(taken[0]!.value);
+    if (inner.type !== "MemberExpression" || !arg || !mayBeRecord(values.valueOf(inner.object))) return undefined;
+    const method = methodName(inner, values);
+    return method === undefined ? undefined : { method, record: arg, at: inner.property };
+  }
+  return { method: name, record: inner, at: callee.property };
+}
+
+/** True for `x = v`, `x ||= v`, `x &&= v` and `x ??= v` on a variable: the expression's value is x's. */
+const storesIn = (node: AnyNode): node is AssignmentExpression & { left: Identifier } =>
+  node.type === "AssignmentExpression" && node.left.type === "Identifier" && (node.operator === "=" || LOGICAL_ASSIGNMENTS.has(node.operator));
+
+/**
+ * The variable `binding` is written with, when it is written once, with another variable
+ * (`var g = gr`) or with an assignment to one (`var gr = g2 = new GlideRecord(…)`: both hold it).
+ */
+function plainAlias(binding: Binding, scopes: ScopeAnalysis): Binding | undefined {
+  const d = binding.definitions.length === 1 ? binding.definitions[0]! : undefined;
+  const value = d && (d.kind === "init" || d.kind === "assign") && d.value ? valueNode(d.value) : undefined;
+  if (value && storesIn(value)) return scopes.resolve(value.left);
+  return value?.type === "Identifier" ? scopes.resolve(value) : undefined;
+}
+
+/**
+ * Calls `hold` with each variable that `expr`'s value is also stored in on the way
+ * (`gr = g2 = new GlideRecord(…)`, through ?:, ||, && and sequences); false past MAX_GUARD_DEPTH.
+ */
+function storedAlong(expr: AnyNode, scopes: ScopeAnalysis, hold: (binding: Binding) => void, depth = 0): boolean {
+  if (depth > MAX_GUARD_DEPTH) return false;
+  const e = unwrap(expr);
+  switch (e.type) {
+    case "AssignmentExpression": {
+      const held = storesIn(e) ? scopes.resolve(e.left) : undefined;
+      if (held) hold(held);
+      return storedAlong(e.right, scopes, hold, depth + 1);
+    }
+    case "ConditionalExpression":
+      return storedAlong(e.consequent, scopes, hold, depth + 1) && storedAlong(e.alternate, scopes, hold, depth + 1);
+    case "LogicalExpression":
+      return storedAlong(e.left, scopes, hold, depth + 1) && storedAlong(e.right, scopes, hold, depth + 1);
+    case "SequenceExpression":
+      return storedAlong(e.expressions[e.expressions.length - 1]!, scopes, hold, depth + 1);
+    default:
+      return true;
+  }
+}
+
+/** A record made in place, which nothing loaded yet: new GlideRecord(…), new GlideRecordSecure(…), A4S.table(…). */
+function freshRecord(expr: AnyNode, scopes: ScopeAnalysis, values: Values): boolean {
+  const e = valueNode(expr);
+  if (e.type === "NewExpression") return mayBeRecord(values.valueOf(e));
+  if (e.type !== "CallExpression" || e.callee.type !== "MemberExpression") return false;
+  const through = globalThrough(e.callee.object, scopes);
+  return (through === "A4S" || through === PAST_BOUND) && methodName(e.callee, values) === "table";
+}
+
+/**
+ * Whether `expr` may be a record made in place, and whether every value it may have is one or is
+ * no record at all (null, undefined, a literal, an object or array, an operator's result), for
+ * `c ? new GlideRecord(t) : null` and the like.
+ */
+function made(expr: AnyNode, scopes: ScopeAnalysis, values: Values, depth = 0): Made {
+  const none: Made = { fresh: false, unloaded: false };
+  if (depth > MAX_GUARD_DEPTH) return none;
+  const e = valueNode(expr);
+  if (freshRecord(e, scopes, values)) return { fresh: true, unloaded: true };
+  const both = (a: AnyNode, b: AnyNode): Made => {
+    const x = made(a, scopes, values, depth + 1);
+    const y = made(b, scopes, values, depth + 1);
+    return { fresh: x.fresh || y.fresh, unloaded: x.unloaded && y.unloaded };
+  };
+  switch (e.type) {
+    case "ConditionalExpression":
+      return both(e.consequent, e.alternate);
+    case "LogicalExpression":
+      return both(e.left, e.right);
+    case "AssignmentExpression": {
+      if (e.operator !== "=") return LOGICAL_ASSIGNMENTS.has(e.operator) ? none : { fresh: false, unloaded: true };
+      const right = made(e.right, scopes, values, depth + 1);
+      // A record also stored in an object or array may be loaded through it; a variable is followed (storedAlong).
+      return e.left.type === "Identifier" ? right : { fresh: right.fresh, unloaded: right.unloaded && !right.fresh };
+    }
+    case "Literal":
+    case "TemplateLiteral":
+    case "ObjectExpression":
+    case "ArrayExpression":
+    case "UnaryExpression":
+    case "BinaryExpression":
+    case "UpdateExpression":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+    case "ClassExpression":
+      return { fresh: false, unloaded: true };
+    case "Identifier":
+      return e.name === "undefined" && !scopes.resolve(e) ? { fresh: false, unloaded: true } : none;
+    default:
+      return none;
+  }
+}
+
+/** A value that is always false: false, 0, '', null, undefined, void …. */
+function falsy(expr: AnyNode, scopes: ScopeAnalysis): boolean {
+  const e = unwrap(expr);
+  if (e.type === "Literal") return !e.value && e.regex === undefined && e.bigint === undefined;
+  if (e.type === "UnaryExpression") return e.operator === "void";
+  return e.type === "Identifier" && e.name === "undefined" && !scopes.resolve(e);
+}
+
+/** True when `inner` lies within `outer`. */
+const inside = (outer: AnyNode | null | undefined, inner: AnyNode): boolean =>
+  outer !== null && outer !== undefined && outer.start <= inner.start && inner.end <= outer.end;
+
+/** True when `node` is in the part of `loop` that runs again on every iteration (not a for loop's init, nor a for-in's object). */
+function repeats(loop: AnyNode, node: AnyNode): boolean {
+  switch (loop.type) {
+    case "ForStatement":
+      return inside(loop.test, node) || inside(loop.update, node) || inside(loop.body, node);
+    case "ForInStatement":
+    case "ForOfStatement":
+      return inside(loop.body, node);
+    default:
+      return inside(loop, node);
+  }
+}
+
+/** True when the statement always leaves its block: return, throw, break or continue, at its top level. */
+function exits(node: AnyNode, depth = 0): boolean {
+  if (depth > MAX_GUARD_DEPTH) return false;
+  switch (node.type) {
+    case "ReturnStatement":
+    case "ThrowStatement":
+    case "BreakStatement":
+    case "ContinueStatement":
+      return true;
+    case "BlockStatement":
+      return node.body.some((statement) => exits(statement, depth + 1));
+    case "IfStatement":
+      return node.alternate !== null && node.alternate !== undefined && exits(node.consequent, depth + 1) && exits(node.alternate, depth + 1);
+    default:
+      return false;
+  }
+}
+
+const byStart = (a: Point, b: Point): number => a.start - b.start;
+
+/** The index of the first point at or after `position` in points sorted by start. */
+function firstFrom(points: readonly Point[], position: number): number {
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (points[mid]!.start < position) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** True when a point of `points` (sorted by start) starts within `part`. */
+const anyWithin = (points: readonly Point[], part: AnyNode): boolean => (points[firstFrom(points, part.start)]?.start ?? Infinity) < part.end;
+
+/** CORR-UPDATE-UNLOADED as a part of the correctness walk: what it collects, and its findings after the walk. */
+function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(ctx: FinishContext): Reported[] } {
+  const writes: UnloadedWrite[] = [];
+  const refs: RecordRef[] = [];
+  const functions: AnyNode[] = [];
+  const tagged = new Set<AnyNode>();
+  const noteFunction = (node: AnyNode): void => {
+    functions.push(node);
+  };
+  const recordVariables = new Map<Binding, boolean>();
+  /**
+   * A value that may be a GlideRecord or GlideRecordSecure: typed so, or a variable whose record
+   * (through its plain aliases) may be one made in place, A4S.table(…) through an alias of A4S too.
+   * A chain of aliases longer than the walk (MAX_RECORD_ALIASES) whose value the values do not know
+   * (they stop at their own bound) may still lead to one: a record, so its overflow makes the
+   * finding uncertain (fail closed).
+   */
+  const isRecord = (expr: AnyNode, ctx: WalkContext): boolean => {
+    if (expr.type !== "Identifier") return mayBeRecord(ctx.valueOf(expr)) || made(expr, ctx.scopes, ctx.values).fresh;
+    const binding = ctx.binding(expr);
+    if (!binding) return false;
+    let known = recordVariables.get(binding);
+    if (known === undefined) {
+      let root = binding;
+      let source = plainAlias(root, ctx.scopes);
+      for (let i = 0; source && source !== root && i < MAX_RECORD_ALIASES; i++) {
+        root = source;
+        source = plainAlias(root, ctx.scopes);
+      }
+      const value = ctx.values.bindingValue(binding);
+      const beyond = source !== undefined && source !== root && value.some((v) => v.kind === "Unknown");
+      known = beyond || mayBeRecord(value) || root.definitions.some((d) => d.value !== undefined && made(d.value, ctx.scopes, ctx.values).fresh);
+      recordVariables.set(binding, known);
+    }
+    return known;
+  };
+
+  /** True when `p` passes the value of its child `child` on: (a, gr), c ? gr : x, gr || x, x = gr. */
+  const passes = (p: AnyNode, child: AnyNode): boolean =>
+    p.type === "LogicalExpression" ||
+    p.type === "ParenthesizedExpression" ||
+    p.type === "ChainExpression" ||
+    (p.type === "ConditionalExpression" && p.test !== child) ||
+    (p.type === "SequenceExpression" && p.expressions[p.expressions.length - 1] === child) ||
+    (storesIn(p) && p.right === child);
+
+  /** What a reference to a record variable does with the record; undefined when it only reads or tests it. */
+  const classify = (node: AnyNode, binding: Binding, ctx: WalkContext): RecordRef | undefined => {
+    const ancestors = ctx.ancestors;
+    const holders: Binding[] = [];
+    const ref = { binding, node, site: node, fn: ctx.fn.node, holders };
+    let child: AnyNode = node;
+    let i = ancestors.length - 1;
+    // Up through what passes the value on, noting the variables it is stored in: x = gr, var y = (x = gr).
+    for (let steps = 0; i >= 0 && passes(ancestors[i]!, child); i--, steps++) {
+      // Past the bound the value may still reach anything: as a call of a method the analyzer cannot read.
+      if (steps === MAX_GUARD_DEPTH) return { ...ref, use: "member", at: node };
+      const p = ancestors[i]!;
+      const held = storesIn(p) ? ctx.binding(p.left) : undefined;
+      if (held) holders.push(held);
+      child = p;
+    }
+    const parent = ancestors[i];
+    // Only stored in variables (`g = gr;`, `if ((g = gr))`), or only read or tested.
+    const stored: RecordRef | undefined = holders.length > 0 ? { ...ref, use: "alias" } : undefined;
+    switch (parent?.type) {
+      case undefined:
+        return stored;
+      case "MemberExpression": {
+        // A member called through (0, gr), gr || x or (x = gr) (a tagged template calls its tag); reading or writing a field does not load.
+        const outer = ancestors[i - 1];
+        const called = (outer?.type === "CallExpression" && outer.callee === parent) || (outer?.type === "TaggedTemplateExpression" && outer.tag === parent);
+        if (parent.object !== child || !called) return stored;
+        return { ...ref, site: parent, use: "member", method: methodName(parent, ctx.values), at: parent.property };
+      }
+      case "CallExpression":
+      case "NewExpression": {
+        if (parent.callee === child) return stored;
+        const call = parent.type === "CallExpression" ? recordCall(parent, ctx.scopes, ctx.values) : undefined;
+        return call?.record === node ? { ...ref, site: parent, use: "call", method: call.method, at: call.at } : { ...ref, use: "handed" };
+      }
+      // `var g = gr`: an alias when g is written once (plainAlias), else another variable that may hold the record.
+      case "VariableDeclarator": {
+        const held = parent.id.type === "Identifier" ? ctx.binding(parent.id) : undefined;
+        return held ? { ...ref, holders: [...holders, held], use: "alias" } : { ...ref, use: "handed" };
+      }
+      // `obj.r = gr` stores it where the analyzer does not follow it; `s += gr` makes a string of it.
+      case "AssignmentExpression":
+        return parent.operator === "=" || LOGICAL_ASSIGNMENTS.has(parent.operator) ? { ...ref, use: "handed" } : stored;
+      // A tagged template hands its values to the tag function; a plain one makes a string of them.
+      case "TemplateLiteral": {
+        const outer = ancestors[i - 1];
+        return outer?.type === "TaggedTemplateExpression" && outer.quasi === parent ? { ...ref, use: "handed" } : stored;
+      }
+      case "WithStatement":
+        return { ...ref, use: "member", at: node };
+      // A test, an operand, a key, a value left unused or a string reads the record or turns it into a value.
+      case "IfStatement":
+      case "WhileStatement":
+      case "DoWhileStatement":
+      case "ForStatement":
+      case "ForInStatement":
+      case "ForOfStatement":
+      case "ConditionalExpression":
+      case "SwitchStatement":
+      case "SwitchCase":
+      case "UnaryExpression":
+      case "BinaryExpression":
+      case "UpdateExpression":
+      case "SequenceExpression":
+      case "ExpressionStatement":
+        return stored;
+      default:
+        return { ...ref, use: "handed" };
+    }
+  };
+
+  const rule: WalkRule = {
+    name: "update-unloaded",
+    enter: {
+      CallExpression(node, ctx) {
+        const call = recordCall(node, ctx.scopes, ctx.values);
+        if (!call || !UNLOADED_WRITES.has(call.method) || !isRecord(call.record, ctx)) return;
+        const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
+        if (call.record.type === "Identifier" && !binding) return;
+        writes.push({ call: node, method: call.helper ?? call.method, record: call.record, binding, at: call.at, ancestors: ctx.ancestors, fn: ctx.fn.node });
+      },
+      Identifier(node, ctx) {
+        const parent = ctx.parent;
+        const key = ctx.key;
+        if (!parent || !isVariableName(parent, key) || (parent.type === "MemberExpression" && key === "object")) return;
+        if ((parent.type === "VariableDeclarator" && key === "id") || (parent.type === "AssignmentExpression" && key === "left")) return;
+        const binding = ctx.binding(node);
+        if (!binding || !isRecord(node, ctx)) return;
+        const ref = classify(node, binding, ctx);
+        if (ref) refs.push(ref);
+      },
+      FunctionDeclaration: noteFunction,
+      FunctionExpression: noteFunction,
+      ArrowFunctionExpression: noteFunction,
+      // `gr[m]`…`` calls the member, as `gr[m]()` does.
+      TaggedTemplateExpression(node) {
+        if (node.tag.type === "MemberExpression") tagged.add(node.tag);
+      },
+    },
+  };
+
+  const findings = (ctx: FinishContext): Reported[] => {
+    if (writes.length === 0) return [];
+    const { scopes, values, program } = ctx;
+
+    const functionOf = (node: AnyNode): AnyNode => {
+      let best: AnyNode = program;
+      for (const f of functions) if (f.start <= node.start && node.end <= f.end && (best === program || f.start > best.start)) best = f;
+      return best;
+    };
+    let parents: Map<AnyNode, AnyNode> | undefined;
+    /** The node `node` is a child of (a parent map, built once when needed). */
+    const parentOf = (node: AnyNode): AnyNode | undefined => {
+      if (!parents) {
+        const map = new Map<AnyNode, AnyNode>();
+        const stack: AnyNode[] = [program];
+        while (stack.length) {
+          const n = stack.pop()!;
+          for (const { node: c } of childrenOf(n)) {
+            map.set(c, n);
+            stack.push(c);
+          }
+        }
+        parents = map;
+      }
+      return parents.get(node);
+    };
+    /** The enclosing nodes of `node` within its function, outermost first. */
+    const pathTo = (node: AnyNode): AnyNode[] => {
+      const out: AnyNode[] = [];
+      for (let p = parentOf(node); p && !isFunction(p); p = parentOf(p)) out.push(p);
+      return out.reverse();
+    };
+
+    const aliasSource = (binding: Binding): Binding | undefined => plainAlias(binding, scopes);
+    const aliases = new Map<Binding, Binding[]>();
+    for (const binding of scopes.bindings) {
+      const source = aliasSource(binding);
+      if (!source || source === binding) continue;
+      const list = aliases.get(source) ?? [];
+      list.push(binding);
+      aliases.set(source, list);
+    }
+
+    const refsOf = new Map<Binding, RecordRef[]>();
+    for (const ref of refs) {
+      const list = refsOf.get(ref.binding) ?? [];
+      list.push(ref);
+      refsOf.set(ref.binding, list);
+    }
+
+    /** The function whose scope declares `binding`; the program for the script body and an undeclared name. */
+    const declaredIn = (binding: Binding): AnyNode => {
+      let scope: Scope | null = binding.scope;
+      while (scope && scope.kind !== "function" && scope.kind !== "program") scope = scope.parent;
+      return scope?.node ?? program;
+    };
+    const point = (node: AnyNode, fn: AnyNode, self: AnyNode, on: Binding): Point => ({ start: node.start, node, fn, self, owner: declaredIn(on) });
+    const build = (root: Binding, members: Set<Binding>, overflowing: boolean): RecordGroup => {
+      let overflow = overflowing;
+      const resets = new Map<AnyNode, Point[]>();
+      const loads: Point[] = [];
+      const reset = (p: Point): void => {
+        const list = resets.get(p.fn) ?? [];
+        list.push(p);
+        resets.set(p.fn, list);
+      };
+      const called = (p: Point, method: string | undefined): void => {
+        if (method === undefined || UNLOADS.has(method)) reset(p);
+        if (method === undefined || TESTED_LOADS.has(method) || RUN_LOADS.has(method)) loads.push(p);
+      };
+      // Other variables that may hold the record: written with it through ||, ?: or an assignment in
+      // an expression, or more than once (`g = gr` where g is also written with something else). Their
+      // calls count as the record's; their loads prove nothing (they are not `evidence`).
+      const holders = new Set<Binding>();
+      const queue: Binding[] = [];
+      const hold = (binding: Binding): void => {
+        if (members.has(binding) || holders.has(binding)) return;
+        if (members.size + holders.size >= MAX_RECORD_ALIASES) {
+          overflow = true;
+          return;
+        }
+        holders.add(binding);
+        queue.push(binding);
+      };
+      const visit = (binding: Binding): void => {
+        for (const use of tracker.membersOf(binding)) {
+          // A computed member only read or written is a field (`gr[f] = v`); called, it may be any method.
+          if (use.name === undefined && !use.call && !tagged.has(use.member)) continue;
+          called(point(use.member, use.fn, use.member.property, binding), use.name);
+        }
+        for (const ref of refsOf.get(binding) ?? []) {
+          for (const held of ref.holders) hold(held);
+          const p = point(ref.site, ref.fn, ref.at ?? ref.node, binding);
+          // Handed to other code, or stored in a variable that is not one of the record's: it may be loaded there.
+          if (ref.use === "handed" || (ref.use === "alias" && !ref.holders.every((held) => members.has(held)))) loads.push(p);
+          else if (ref.use === "member" || ref.use === "call") called(p, ref.method);
+        }
+      };
+      for (const member of members) visit(member);
+      for (const d of root.definitions) {
+        reset(point(d.node, functionOf(d.node), d.node, root));
+        // `gr = g2 = new GlideRecord(…)`: g2 holds the record too.
+        if (d.value && !storedAlong(d.value, scopes, hold)) overflow = true;
+      }
+      for (let binding = queue.shift(); binding; binding = queue.shift()) {
+        visit(binding);
+        for (const alias of aliases.get(binding) ?? []) hold(alias);
+      }
+      for (const list of resets.values()) list.sort(byStart);
+      return { root, members, overflow, resets, loads: loads.sort(byStart) };
+    };
+
+    const groups = new Map<Binding, RecordGroup>();
+    const groupOf = (binding: Binding): RecordGroup => {
+      let root = binding;
+      const chain = new Set<Binding>([binding]);
+      for (let source = aliasSource(root); source; source = aliasSource(root)) {
+        // A cycle or a chain too long to follow: fail closed.
+        if (chain.has(source) || chain.size >= MAX_RECORD_ALIASES) return build(root, chain, true);
+        chain.add(source);
+        root = source;
+      }
+      const known = groups.get(root);
+      if (known) return known;
+      const members = new Set<Binding>([root]);
+      const queue = [root];
+      let overflow = false;
+      while (queue.length && !overflow) {
+        for (const alias of aliases.get(queue.shift()!) ?? []) {
+          if (members.has(alias)) continue;
+          if (members.size >= MAX_RECORD_ALIASES) {
+            overflow = true;
+            break;
+          }
+          members.add(alias);
+          queue.push(alias);
+        }
+      }
+      const group = build(root, members, overflow);
+      groups.set(root, group);
+      return group;
+    };
+
+    const jumps = new Map<AnyNode, { exits: boolean; targets: AnyNode[] }>();
+    /** Whether `branch` always leaves its if statement, and the statements outside it that its break and continue statements leave. */
+    const jumpsOf = (branch: AnyNode): { exits: boolean; targets: AnyNode[] } => {
+      let known = jumps.get(branch);
+      if (known) return known;
+      const targets: AnyNode[] = [];
+      const stack: AnyNode[] = [branch];
+      while (stack.length) {
+        const n = stack.pop()!;
+        if (n.type === "BreakStatement" || n.type === "ContinueStatement") {
+          // The labelled statement, else the innermost loop (or switch, for a break).
+          let target: AnyNode | undefined;
+          for (let p = parentOf(n); p && !isFunction(p) && !target; p = parentOf(p)) {
+            if (
+              n.label
+                ? p.type === "LabeledStatement" && p.label.name === n.label.name
+                : isLoop(p) || (n.type === "BreakStatement" && p.type === "SwitchStatement")
+            )
+              target = p;
+          }
+          if (!target || !inside(branch, target)) targets.push(target ?? n);
+          continue;
+        }
+        for (const { node: c } of childrenOf(n)) if (!isFunction(c)) stack.push(c);
+      }
+      known = { exits: exits(branch), targets };
+      jumps.set(branch, known);
+      return known;
+    };
+    /**
+     * The part of the code around `node` (a reset before the write `call`, in its function) that cannot
+     * run between a load and the write on one run of the code around both: the other branch of an if
+     * or ?: than the write's, or an if's branch that always leaves before the write (by return, throw,
+     * or a break or continue out of a statement around the write) with no try between it and the
+     * write. Undefined when there is none. A loop around both is resetLoops' to judge.
+     */
+    const apart = (node: AnyNode, call: AnyNode): AnyNode | undefined => {
+      let part: AnyNode | undefined;
+      let child = node;
+      for (let p = parentOf(node); p && !isFunction(p); child = p, p = parentOf(p)) {
+        if (inside(p, call)) {
+          if ((p.type === "IfStatement" || p.type === "ConditionalExpression") && (child === p.consequent || child === p.alternate)) {
+            const other = child === p.consequent ? p.alternate : p.consequent;
+            if (other && inside(other, call)) return child;
+          }
+          return p.type === "TryStatement" ? undefined : part;
+        }
+        // An exception caught by a try between the branch and the write runs on towards the write.
+        if (p.type === "TryStatement") part = undefined;
+        else if (p.type === "IfStatement" && (child === p.consequent || child === p.alternate)) {
+          const leaves = jumpsOf(child);
+          if (leaves.exits && leaves.targets.every((target) => inside(target, call))) part = child;
+        }
+      }
+      return undefined;
+    };
+
+    type Proven = readonly [Map<Binding, AnyNode | null>, Map<Binding, AnyNode | null>];
+    const newProven = (): Proven => [new Map(), new Map()];
+    const sharedProven = new Map<RecordGroup, Map<string, Proven>>();
+    const provenFor = (group: RecordGroup, key: string): Proven => {
+      let byKey = sharedProven.get(group);
+      if (!byKey) sharedProven.set(group, (byKey = new Map()));
+      let found = byKey.get(key);
+      if (!found) byKey.set(key, (found = newProven()));
+      return found;
+    };
+
+    /** True when a load on the write's path holds at the write (see the section's comment). */
+    const loaded = (write: UnloadedWrite, group: RecordGroup, path: readonly AnyNode[], loops: readonly AnyNode[]): boolean => {
+      const { call } = write;
+      if (group.overflow || group.loads.length === 0 || group.loads[0]!.start >= call.start) return false;
+      // A call that may unload the record in another function may run between any load and the
+      // write, unless that function declares the record's variables and encloses the write's: it
+      // waits while the write's function runs, so its own calls come before or after the whole call.
+      for (const [fn, points] of group.resets) {
+        const suspended = (fn === program || write.ancestors.includes(fn)) && points.every((p) => p.owner === fn);
+        if (fn !== write.fn && !suspended) return false;
+      }
+      const own = group.resets.get(write.fn) ?? [];
+      // The last reset that may run between a load and the write: before the write or within its call
+      // (its arguments run first), not the write's own, and not one in a part of the code that cannot
+      // run between them (apart; loops are resetLoops').
+      let lastReset = -1;
+      for (let k = firstFrom(own, call.end) - 1, seen = 0; k >= 0;) {
+        const r = own[k]!;
+        if (r.self === write.at) {
+          k--;
+          continue;
+        }
+        const part = ++seen <= MAX_SKIPPED_RESETS ? apart(r.node, call) : undefined;
+        if (!part) {
+          lastReset = r.start;
+          break;
+        }
+        k = firstFrom(own, part.start) - 1;
+      }
+      const resetLoops = loops.filter((loop) => {
+        for (let i = firstFrom(own, loop.start); i < own.length && own[i]!.start < loop.end; i++) if (repeats(loop, own[i]!.node)) return true;
+        return false;
+      });
+      const holds = (load: AnyNode): boolean => load.start >= lastReset && resetLoops.every((loop) => repeats(loop, load));
+      // Shared only when the root holds one record: one of its values may be a record object at all.
+      const objects = group.root.definitions.filter((d) => {
+        const m = d.value === undefined ? undefined : made(d.value, scopes, values);
+        return m === undefined || m.fresh || !m.unloaded;
+      });
+      const evidence = objects.length <= 1 ? group.members : new Set<Binding>([write.binding!]);
+      const loadCall = (node: AnyNode, names: ReadonlySet<string>): boolean => {
+        if (node.type !== "CallExpression") return false;
+        const c = recordCall(node, scopes, values);
+        const binding = c && names.has(c.method) && c.record.type === "Identifier" ? scopes.resolve(c.record) : undefined;
+        return binding !== undefined && evidence.has(binding);
+      };
+      // A variable's value is evidence only when it was written on this run of the path: never in a
+      // loop the write is not in, and, while a loop around the write unloads the record, by a
+      // statement of a block on the write's path.
+      const onPath = (definition: AnyNode): boolean => {
+        const at = pathTo(definition);
+        if (at.some((n) => isLoop(n) && !path.includes(n))) return false;
+        if (resetLoops.length === 0) return true;
+        const statement = at[at.length - 1];
+        const block = at[at.length - 2];
+        const list = block?.type === "BlockStatement" || block?.type === "Program" || block?.type === "SwitchCase" || block?.type === "StaticBlock";
+        return (statement?.type === "VariableDeclaration" || statement?.type === "ExpressionStatement") && list && path.includes(block);
+      };
+
+      let work = 0;
+      // Per truth value, what testing a variable proves (null: nothing, or still being read). Writes
+      // that see the same code before them share it: the same record and function, the same last
+      // reset and loops around them, the record's variables as evidence, and no loop around them
+      // that unloads it (then a variable's reading depends on nothing else of the write).
+      const proven =
+        evidence === group.members && resetLoops.length === 0
+          ? provenFor(group, `${write.fn.type}:${write.fn.start}:${write.fn.end}:${lastReset}:${path.filter((n) => isLoop(n)).map((n) => n.start)}`)
+          : newProven();
+      /**
+       * What testing a variable proves: its stored result (`var found = gr.get(id);`), or, as a flag
+       * that starts undefined (a declared variable, not a parameter or a global), a load holding
+       * wherever a value that can make it true is set (`var ok; if (gr.get(id)) ok = true;`).
+       */
+      const variable = (binding: Binding, defs: readonly Definition[], truth: boolean, depth: number): AnyNode | undefined => {
+        const stored = defs.length === 1 && defs[0]!.value ? implies(defs[0]!.value, truth, depth + 1) : undefined;
+        if (stored || !truth || resetLoops.length > 0 || (binding.kind !== "var" && binding.kind !== "let" && binding.kind !== "const")) return stored;
+        let earliest: AnyNode | undefined;
+        for (const d of defs) {
+          if (!d.value || (d.kind !== "init" && d.kind !== "assign")) return undefined;
+          if (falsy(d.value, scopes)) continue;
+          const load = implies(d.value, true, depth + 1) ?? search(pathTo(d.node), d.node, depth + 1);
+          if (!load) return undefined;
+          if (!earliest || load.start < earliest.start) earliest = load;
+        }
+        return earliest;
+      };
+
+      /** The load call that `test` evaluating to `truth` proves ran on a loaded record, if any. */
+      const implies = (test: AnyNode, truth: boolean, depth: number): AnyNode | undefined => {
+        if (depth > MAX_GUARD_DEPTH || (depth > 0 && ++work > MAX_GUARD_WORK)) return undefined;
+        const t = unwrap(test);
+        switch (t.type) {
+          case "UnaryExpression":
+            return t.operator === "!" ? implies(t.argument, !truth, depth + 1) : undefined;
+          case "LogicalExpression": {
+            if (t.operator === "??") return undefined;
+            const left = implies(t.left, truth, depth + 1);
+            const right = implies(t.right, truth, depth + 1);
+            // `a && b` is true only when both are and false when either is; `a || b` the other way round.
+            if ((t.operator === "&&") === truth) return left && right ? (left.start > right.start ? left : right) : (left ?? right);
+            return left && right ? (left.start < right.start ? left : right) : undefined;
+          }
+          case "BinaryExpression": {
+            const flag = (n: AnyNode): boolean | undefined => (n.type === "Literal" && typeof n.value === "boolean" ? n.value : undefined);
+            if (!["==", "===", "!=", "!=="].includes(t.operator)) return undefined;
+            const value = flag(t.right) ?? flag(t.left);
+            if (value === undefined) return undefined;
+            const other = flag(t.right) === undefined ? t.right : t.left;
+            // `x === true` holds when x does, `x !== false` too.
+            return implies(other, (t.operator === "==" || t.operator === "===") === truth ? value : !value, depth + 1);
+          }
+          case "SequenceExpression":
+            return implies(t.expressions[t.expressions.length - 1]!, truth, depth + 1);
+          case "AssignmentExpression":
+            return t.operator === "=" ? implies(t.right, truth, depth + 1) : undefined;
+          case "CallExpression":
+            return truth && (loadCall(t, TESTED_LOADS) || loadCall(t, RUN_LOADS)) ? t : undefined;
+          case "Identifier": {
+            // A variable written only in this function before the test, on this run of the path.
+            const binding = scopes.resolve(t);
+            const defs = binding?.definitions ?? [];
+            if (!binding || defs.length === 0 || defs.some((d) => d.node.end > t.start || functionOf(d.node) !== write.fn || !onPath(d.node))) return undefined;
+            // Read once per write and truth value; a variable whose proof needs itself proves nothing.
+            const cache = proven[truth ? 1 : 0];
+            const known = cache.get(binding);
+            if (known !== undefined) return known ?? undefined;
+            cache.set(binding, null);
+            const load = variable(binding, defs, truth, depth);
+            cache.set(binding, load ?? null);
+            return load;
+          }
+          default:
+            return undefined;
+        }
+      };
+      /** `if (!gr.get(id)) return;`, or an else that exits: the load the code after it may rely on. */
+      const exitGuard = (statement: AnyNode, depth: number): AnyNode | undefined => {
+        if (statement.type !== "IfStatement") return undefined;
+        const viaThen = exits(statement.consequent) ? implies(statement.test, false, depth) : undefined;
+        return viaThen ?? (statement.alternate && exits(statement.alternate) ? implies(statement.test, true, depth) : undefined);
+      };
+      /** The last insert() or update() of the record that always runs in `statement`. */
+      const ranLoad = (statement: AnyNode): AnyNode | undefined => {
+        let found: AnyNode | undefined;
+        const stack: AnyNode[] = [statement];
+        const push = (...nodes: Array<AnyNode | null | undefined>): void => {
+          for (const n of nodes) if (n && n.type !== "SpreadElement") stack.push(n);
+        };
+        while (stack.length) {
+          const n = stack.pop()!;
+          switch (n.type) {
+            case "ExpressionStatement":
+              push(n.expression);
+              break;
+            case "VariableDeclaration":
+              push(...n.declarations.map((d) => d.init));
+              break;
+            case "IfStatement":
+              push(n.test);
+              break;
+            case "SwitchStatement":
+              push(n.discriminant);
+              break;
+            case "CallExpression":
+              if (loadCall(n, RUN_LOADS) && (!found || n.start > found.start)) found = n;
+              push(n.callee, ...n.arguments);
+              break;
+            case "NewExpression":
+              push(...n.arguments);
+              break;
+            case "MemberExpression":
+              push(n.object, n.computed ? n.property : undefined);
+              break;
+            case "AssignmentExpression":
+              // `x ||= gr.insert()` runs the insert only sometimes.
+              push(LOGICAL_ASSIGNMENTS.has(n.operator) ? undefined : n.right, n.left.type === "MemberExpression" ? n.left : undefined);
+              break;
+            case "LogicalExpression":
+              push(n.left);
+              break;
+            case "ConditionalExpression":
+              push(n.test);
+              break;
+            case "BinaryExpression":
+              push(n.left, n.right);
+              break;
+            case "UnaryExpression":
+              push(n.argument);
+              break;
+            case "SequenceExpression":
+              push(...n.expressions);
+              break;
+            case "ArrayExpression":
+              push(...n.elements);
+              break;
+            case "ObjectExpression":
+              for (const p of n.properties) if (p.type === "Property") push(p.value);
+              break;
+            case "TemplateLiteral":
+              push(...n.expressions);
+              break;
+          }
+        }
+        return found;
+      };
+
+      // No load before this point can hold: the first load of the record, or the last reset.
+      const floor = Math.max(lastReset, group.loads[0]!.start);
+      /** A load on the path to `target` (`nodes`: its enclosing nodes in the write's function) that holds at the write. */
+      const search = (nodes: readonly AnyNode[], target: AnyNode, depth: number): AnyNode | undefined => {
+        let scanned = 0;
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const node = nodes[i]!;
+          const child = i === nodes.length - 1 ? target : nodes[i + 1]!;
+          let found: AnyNode | undefined;
+          switch (node.type) {
+            case "IfStatement":
+            case "ConditionalExpression":
+              if (child === node.consequent) found = implies(node.test, true, depth);
+              else if (child === node.alternate) found = implies(node.test, false, depth);
+              break;
+            case "LogicalExpression":
+              if (child === node.right && node.operator !== "??") found = implies(node.left, node.operator === "&&", depth);
+              break;
+            case "WhileStatement":
+              if (child === node.body) found = implies(node.test, true, depth);
+              break;
+            case "ForStatement":
+              if (node.test && (child === node.body || child === node.update)) found = implies(node.test, true, depth);
+              // In the update clause the body has run since the test: an unload there comes between them.
+              if (child === node.update && anyWithin(own, node.body)) found = undefined;
+              break;
+            case "Program":
+            case "BlockStatement":
+            case "StaticBlock":
+            case "SwitchCase": {
+              const list: readonly AnyNode[] = node.type === "SwitchCase" ? node.consequent : node.body;
+              for (let k = list.indexOf(child) - 1; k >= 0 && !found; k--) {
+                const statement = list[k]!;
+                if (statement.end <= floor) break;
+                if (++scanned > MAX_PATH_STATEMENTS || (depth > 0 && ++work > MAX_GUARD_WORK)) return undefined;
+                found = exitGuard(statement, depth) ?? ranLoad(statement);
+                if (found && !holds(found)) found = undefined;
+              }
+              break;
+            }
+          }
+          if (found && holds(found)) return found;
+          if (node.start <= floor) break;
+        }
+        return undefined;
+      };
+      return search(path, call, 0) !== undefined;
+    };
+
+    const out: Reported[] = [];
+    for (const write of writes) {
+      let certain: boolean;
+      if (write.binding) {
+        const group = groupOf(write.binding);
+        // The write's own function: its enclosing nodes from the innermost function on.
+        let first = 0;
+        for (let i = write.ancestors.length - 1; i >= 0; i--) {
+          if (isFunction(write.ancestors[i]!)) {
+            first = i + 1;
+            break;
+          }
+        }
+        const path = write.ancestors.slice(first);
+        const loops = path.filter((n) => isLoop(n) && repeats(n, write.call));
+        if (loaded(write, group, path, loops)) continue;
+        // Certain when nothing may load the record before the write (earlier in its function, in a
+        // loop around it, in another function, or in code it is handed to), and every value the
+        // variable may hold there is a record made in place or no record at all.
+        const precedes = (node: AnyNode, fn: AnyNode): boolean => fn !== write.fn || node.start < write.call.end || loops.some((loop) => repeats(loop, node));
+        const mayLoad = group.loads.some((p) => p.self !== write.at && precedes(p.node, p.fn));
+        const madeHere = group.root.definitions.every(
+          (d) => !precedes(d.node, functionOf(d.node)) || (d.value !== undefined && made(d.value, scopes, values).unloaded),
+        );
+        certain = !group.overflow && !mayLoad && madeHere;
+      } else {
+        certain = made(write.record, scopes, values).unloaded;
+      }
+      out.push(unloadedFinding(write, certain));
+    }
+    return out;
+  };
+
+  return { rule, findings };
+}
+
+/** The CORR-UPDATE-UNLOADED finding of one write. */
+function unloadedFinding(write: UnloadedWrite, certain: boolean): Reported {
+  const name = write.binding?.name;
+  const effect =
+    write.method === "deleteRecord"
+      ? "deleteRecord() has no record to delete"
+      : write.method === "A4S.mustUpdate"
+        ? "A4S.mustUpdate() throws at run time instead of updating"
+        : `${write.method}() inserts a new record instead of changing one`;
+  // A certain update may be meant to create the record.
+  const insert = write.method === "A4S.mustUpdate" ? "A4S.mustInsert()" : write.method === "updateWithReferences" ? "insertWithReferences()" : "insert()";
+  const create = certain && write.method !== "deleteRecord" ? ` To create a record, call ${insert} instead.` : "";
+  let message: string;
+  if (name === undefined) {
+    const call = `${write.method}()`;
+    message = certain
+      ? `${call} runs on a record made in place, which nothing loaded, so ${effect}.${create}`
+      : `${call} may run on a record nothing loaded: nothing on the path to it tests the record it is called on. If it is not loaded, ${effect}.`;
+  } else {
+    const call = write.method === "A4S.mustUpdate" ? `A4S.mustUpdate(${name})` : `${name}.${write.method}()`;
+    message = certain
+      ? `${call} runs on a record nothing loaded: no get(), next(), insert() or isValidRecord() call can come before it, so ${effect}.${create}`
+      : `${call} may run on a record nothing loaded: on the path to it no get() whose result is tested, no next() in a loop or an if, ` +
+        `no insert() and no isValidRecord() test guards it. If ${name} is not loaded, ${effect}.`;
+  }
+  return {
+    rule: "CORR-UPDATE-UNLOADED",
+    action: "warn",
+    message,
+    position: positionOf(write.at),
+    fix: `if (!${name ?? "gr"}.get(id)) { return 'not found'; }`,
+    ...(certain ? { certain: true } : {}),
+  };
 }

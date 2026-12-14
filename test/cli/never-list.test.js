@@ -262,7 +262,8 @@ test("reads of the never list's tables, gs.info and gs.log are sent", async () =
 test("a create_access update is refused; a label update of sys_db_object stays WRITE-SCHEMA, which the user's flags unlock", async () => {
   const access = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"], SCRIPTS["NEVER-TABLE-ACCESS"]);
   assertRefused("NEVER-TABLE-ACCESS", access, "create_access");
-  const LABEL = "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('label', 'Requests');\nt.update();\nreturn 1;";
+  const LABEL =
+    "var t = new GlideRecord('sys_db_object');\nif (t.get('name', 'x_acme_request')) {\n  t.setValue('label', 'Requests');\n  t.update();\n}\nreturn 1;";
   const blocked = await cli(["run"], LABEL);
   assert.deepEqual([blocked.exit, blocked.json.failure], [3, "blocked"]);
   assert.ok(!blocked.json.analysis.findings.some((f) => f.never));

@@ -19,7 +19,7 @@ const FAKE_KB = { ...MINI, info: { ...MINI.info, instanceName: SEED.instance_nam
 const TAKEN = Date.parse("2026-01-01T00:00:00.000Z");
 const DAY = 86_400_000;
 const READ = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(5);\ngr.query();\nreturn gr.getRowCount();\n";
-const WRITE = "var gr = new GlideRecord('incident');\ngr.get('number', 'INC0010001');\ngr.u_missing = 'x';\ngr.update();\n";
+const WRITE = "var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010001')) return null;\ngr.u_missing = 'x';\ngr.update();\n";
 
 function setup({ protected: isProtected = false, stale = false, extracted = MINI } = {}) {
   const env = testEnv();

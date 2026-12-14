@@ -159,7 +159,7 @@ test("every flagged name is asserted with its did-you-mean, current or stale, wa
   assert.deepEqual(pick(judge(read, { stale: "build" })), expected);
   const suppressed = judge(read.replace("gr.addQuery", "// ai4snow-disable-next-line KB-UNKNOWN-FIELD -- added in Studio today\ngr.addQuery"));
   assert.deepEqual([suppressed.suppressed.map((s) => s.rule), pick(suppressed)], [["KB-UNKNOWN-FIELD"], expected]);
-  const write = "var gr = new GlideRecord('incident');\ngr.get('x');\ngr.u_missing = 'x';\ngr.update();";
+  const write = "var gr = new GlideRecord('incident');\nif (!gr.get('x')) return;\ngr.u_missing = 'x';\ngr.update();";
   const forced = judge(write, { flags: { write: true, reason: "r", force: true } });
   assert.deepEqual([forced.forced, forced.schemaAssertions], [["KB-UNKNOWN-FIELD"], { incident: ["u_missing"] }]);
   const raw = judgeScript(read.replace("return gr.next();", "gs.print(gr.next());"), { raw: true, flags: flags(), context: { protected: false }, knowledge });

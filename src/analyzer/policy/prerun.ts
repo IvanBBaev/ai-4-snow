@@ -130,13 +130,17 @@ export interface PolicyResult {
 /** PERF rules that escalate warn → block on a protected instance (§5.3). */
 export const PROTECTED_PERF_ESCALATION: ReadonlySet<string> = new Set(["PERF-UNBOUNDED-QUERY", "PERF-HOT-TABLE-SCAN", "PERF-NESTED-QUERY", "PERF-GETROWCOUNT"]);
 
-/** CORR rules that predict a runtime exception; they block when the script also writes (§4.4). */
+/**
+ * CORR rules that predict a runtime exception, or a write to the wrong record (CORR-UPDATE-UNLOADED,
+ * B-037); they block when the script also writes (§4.4).
+ */
 export const RUNTIME_FAILURE_CORR: ReadonlySet<string> = new Set([
   "CORR-UNDEFINED-VAR",
   "CORR-BR-CONTEXT",
   "CORR-CLIENT-API",
   "CORR-NEXT-BEFORE-QUERY",
   "CORR-AGG-NO-AGGREGATE",
+  "CORR-UPDATE-UNLOADED",
 ]);
 
 /** KB rules that refuse a run with --write: the script would write with fields the instance may not have (B-315). */

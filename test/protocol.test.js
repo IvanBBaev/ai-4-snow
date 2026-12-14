@@ -317,7 +317,9 @@ test("A4S.mustInsert throws on a null insert, with the platform's messages", () 
   );
   assert.equal(out.result, undefined);
   assert.equal(out.error.message, "insert into incident failed: Data policy: Caller is mandatory");
-  const update = runHelpers("var gr = { update: function () { return null; }, getTableName: function () { return 'incident'; } };\nA4S.mustUpdate(gr);");
+  const update = runHelpers(
+    "var gr = { isValidRecord: function () { return true; }, isNewRecord: function () { return false; }, update: function () { return null; }, getTableName: function () { return 'incident'; } };\nA4S.mustUpdate(gr);",
+  );
   assert.match(update.error.message, /^update of incident failed \(no platform message; a business rule, data policy or ACL may have stopped it\)$/);
 });
 

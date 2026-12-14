@@ -25,8 +25,8 @@ while (gr.next()) {
 return rows;
 ```
 
-- `gr.get(sysId)` / `gr.get('number', 'INC0010001')` return `false` when nothing matches:
-  check it. `isValidField(f)` / `new GlideRecord(t).isValid()` confirm a field / table live.
+- `gr.get(sysId)` / `gr.get('number', 'INC0010001')` return `false` when nothing matches: check it
+  (`update()` on a record nothing loaded inserts one). `isValidField(f)` / `new GlideRecord(t).isValid()` confirm a field / table live.
 - `addQuery(field, value)` means `=`; `addQuery(field, op, value)` takes `=`, `!=`, `>`, `>=`,
   `<`, `<=`, `IN`, `NOT IN`, `STARTSWITH`, `ENDSWITH`, `CONTAINS`, `LIKE`, `SAMEAS`.
   `addNullQuery(f)` / `addNotNullQuery(f)` test for empty. `addOrCondition` binds to the

@@ -4397,7 +4397,7 @@ R-xx resolutions.
 - **Tests to add:** none (spike).
 
 ### B-222 — readOnly mode
-- **Wave:** W2 · **Depends on:** OD-07, B-210, B-217, B-916 · **Effort:** M ·
+- **Wave:** W2 · **Depends on:** OD-07, B-210, B-217, B-916, B-221 · **Effort:** M ·
   **Needs owner / live instance:** no
 - **Sources:** S1, ARCH-06, SEC-R-04, PRD-06; the implementation plan's §3.1 (`src/protocol.ts`
   after B-138: B-916, then this item and B-960; B-982 follows B-960 and does not wait for this

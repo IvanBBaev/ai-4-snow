@@ -18817,6 +18817,41 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   4. A discover whose expired lock a purge took over stops with a message that names the purge.
 - **Tests to add:** the four cases, in the lock and discover tests.
 
+### FIX-055 — `agent install` and `agent uninstall` treat a marked copy of another version with an unlisted hash as foreign
+- **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-015 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-015's review (its draft, low). FIX-015 makes `doctor` fail a marked skill file or
+  AGENTS.md block whose version is not the installed one and whose hash is not in
+  `released-hashes.json`; `install` and `uninstall` in `src/agent-install.ts` still look only at
+  `intact`, so a forged older marker is replaced or removed as ours.
+- **Files:** `src/agent-install.ts`, the agent install tests.
+- **What to do:** `install` and `uninstall` treat a marked copy whose version is not the installed
+  one and whose hash is not in `released-hashes.json` as foreign, as `doctor` does: they leave it in
+  place and say why, with the do-not-follow hint.
+- **Acceptance criteria:** a forged older marker survives `agent install` and `agent uninstall`,
+  each saying so; a released older copy is still replaced or removed as ours.
+- **Tests to add:** both cases, for the skill file and the AGENTS.md block.
+
+### FIX-056 — `test/lock-stress.test.js` is bounded by work, not by the clock, and keeps every assertion of B-022's criteria
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-022 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-022's stress test ("50 processes, over 1,000 acquisitions, a tenth killed") failed
+  twice under load on 2026-12-14 and passed on a rerun: at its 3 s timeout on a `check` job, and
+  on a macOS test leg with "every killed holder was taken over" (4 of 5). A flaky gating test can
+  keep the full tier and the nightly from going green on the cut SHA.
+- **Files:** `test/lock-stress.test.js`, `test/support/lock-contender.mjs`.
+- **What to do:** bound the run by work, not by wall-clock time: a fixed number of acquisitions and
+  killed holders, then wait until every killed holder's lock has been taken over before the
+  assertions, under a limit scaled for CI and a loaded machine. Keep every assertion of B-022's
+  acceptance criteria: one holder at a time, epochs up by one each, every killed holder taken
+  over, and the files beside the lock bounded.
+- **Acceptance criteria:**
+  1. The test passes 20 runs in a row with `--test-concurrency=4` on a loaded machine, and on every
+     CI leg.
+  2. A lock broken on purpose (two holders at once, a skipped epoch, a killed holder never taken
+     over) still fails it; the Outcome shows each case.
+- **Tests to add:** none beyond the rewrite.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

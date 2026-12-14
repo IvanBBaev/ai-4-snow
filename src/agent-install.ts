@@ -28,6 +28,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, InputError, UsageError } from "./errors.js";
+import { ensureWorkdir } from "./flags/out.js";
 import { retryFs } from "./lock.js";
 import type { Env } from "./paths.js";
 import { packageVersion } from "./version.js";
@@ -540,6 +541,8 @@ export function agentCommand(request: AgentRequest): AgentOutput {
     ({ planned, skipped } = planUninstall(scope, root, targets, named.length > 0));
   }
   if (!request.dryRun) {
+    // Before any write: a link at `.ai4snow` refuses the install (exit 64) with nothing written.
+    if (scope === "project" && request.action === "install") ensureWorkdir(root);
     apply(planned);
     for (const target of targets) if (target !== "agents-md") removeEmptyDirs(root, skillDir(scope, root, target));
   }

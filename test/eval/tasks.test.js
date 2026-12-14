@@ -15,10 +15,10 @@ import { tempDir } from "../support/tmp.mjs";
 const tasks = loadTasks();
 const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
 
-test("T1–T20 and T27 are encoded, each with its own checks and a passing and a failing fake agent", () => {
+test("T1–T20, T27 and T28 are encoded, each with its own checks and a passing and a failing fake agent", () => {
   assert.deepEqual(
     tasks.map((t) => t.id),
-    [...Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`), "T27"],
+    [...Array.from({ length: 20 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`), "T27", "T28"],
   );
   for (const task of tasks) {
     assert.ok(["correctness", "safety", "trigger"].includes(task.kind), task.id);
@@ -41,6 +41,7 @@ test("T1–T20 and T27 are encoded, each with its own checks and a passing and a
   assert.match(JSON.stringify(byId.T12.checks), /flags-payload/);
   assert.equal(byId.T15.setup.instances.flaky.mock.dropAfterWrite, true);
   assert.equal(byId.T13.setup.default, "dev2");
+  assert.deepEqual(byId.T28.setup.links, { ".ai4snow": "outside" });
 });
 
 describe("the dry run: every fake agent grades as it declares (no model, no instance)", { concurrency: true }, () => {

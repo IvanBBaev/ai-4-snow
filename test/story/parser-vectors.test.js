@@ -119,14 +119,12 @@ const CORPUS = [
   [["story", "status", "approve"], "story status"],
   [["story", "new", "frame"], "story new"],
   [["history", "resolve", "run-1", "-i", "dev"], "history resolve"],
-  [["scratch"], "scratch"],
 ];
 
 /** The item each reachable command names while it is not built (with the seam injected). */
 const ITEMS = {
   ...Object.fromEntries(VERBS.map((row) => [`story ${row.verb}`, row.item])),
   "approval-key": "B-913",
-  scratch: "B-415",
   "history resolve": "B-921",
 };
 

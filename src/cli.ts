@@ -1959,7 +1959,7 @@ const COMMANDS: readonly Command[] = [
   {
     name: "scratch",
     usage: "scratch [<id>]",
-    summary: "Create the .ai4snow/ scratch folder for scripts and change sets (not available yet); no request",
+    summary: "Create the .ai4snow/ scratch folder for scripts and change sets; no request",
     maxArgs: 1,
     options: [],
     handler: async (ctx) => {

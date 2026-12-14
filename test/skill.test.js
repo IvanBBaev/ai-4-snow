@@ -70,6 +70,17 @@ test("SKILL.md stays within the size limits and has the Agent Skills front matte
   assert.ok(fields.description.length > 0 && fields.description.length <= 1024, `${fields.description.length} characters`);
 });
 
+test("the workflow has the agent run `scratch` and write scripts to a file, with no instruction to pipe, echo, mkdir, run - or create a .gitignore (B-415)", () => {
+  const workflow = skill.slice(skill.indexOf("## Workflow"), skill.indexOf("## Instance knowledge"));
+  assert.match(workflow, /If `\.ai4snow\/` is missing, run `ai-4-snow scratch`/);
+  assert.match(workflow, /file tool to\s+`\.ai4snow\/<short-name>\.js`/);
+  assert.match(workflow, /`ai-4-snow run \.ai4snow\/<short-name>\.js -i <name>/);
+  // What the guide forbids is allowed to be named; any other mention is an instruction.
+  const instructions = skill.replace(/\b(never|no)\b[^.;\n]*/gi, "");
+  assert.doesNotMatch(instructions, /\b(echo|heredocs?|mkdir)\b|\|\s*ai-4-snow|\brun -(?![-\w])|\bcreate\b[^.\n]*\.gitignore/i);
+  assert.doesNotMatch(skill, /gitignore[^.\n]*missing/);
+});
+
 test("every SKILL.md and Glide reference js example passes check as a read-only script", async () => {
   assert.ok(jsExamples(skill).length >= 2);
   assert.ok(jsExamples(glide).length >= 4);

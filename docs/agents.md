@@ -52,6 +52,7 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | Command | Decision | Why |
 |---|---|---|
 | `kb …`, `instances`, `guide` | auto-approve | Local knowledge, the instance list and the guide; no instance is contacted, no write flag is accepted. |
+| `scratch` | auto-approve | Creates the `.ai4snow/` scratch folder (owner-only, with a `.gitignore` of `*`) and writes nothing else; no request, and it refuses a link on the path (exit 64). The agent then writes its script there with its file tool and runs `run .ai4snow/<name>.js -i <name>`; no recipe approves a pipe into `run -`. |
 | `check .ai4snow/<script>` | auto-approve where the harness can match the path and exclude write flags (Claude Code, VS Code, Gemini CLI); else ask | Offline analysis of a script the agent wrote into its scratch folder, but it accepts write flags. |
 | `check` of any other path, or of stdin | ask | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
@@ -95,7 +96,7 @@ planned (B-914)), and `run --write` is to be refused on a profile whose instance
 `writes=story-only` and while a frame is open on the instance (planned (B-948)).
 
 Prefix-only harnesses (Copilot CLI, Codex, Cursor) cannot exclude a flag, so their recipes
-approve only `kb`, `instances` and `guide`. Never broaden a recipe to `ai-4-snow` as a whole,
+approve only `kb`, `instances`, `guide` and `scratch`. Never broaden a recipe to `ai-4-snow` as a whole,
 and never turn on an approve-everything mode (VS Code `chat.tools.global.autoApprove`, Copilot
 CLI `--allow-all`, Cursor "Run Everything", Gemini CLI `yolo`) in a session that has instance
 profiles.
@@ -140,12 +141,14 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
       "Bash(ai-4-snow instances *)",
       "Bash(ai-4-snow guide)",
       "Bash(ai-4-snow guide *)",
+      "Bash(ai-4-snow scratch)",
       "Bash(ai-4-snow check .ai4snow/*)",
       "PowerShell(ai-4-snow kb *)",
       "PowerShell(ai-4-snow instances)",
       "PowerShell(ai-4-snow instances *)",
       "PowerShell(ai-4-snow guide)",
       "PowerShell(ai-4-snow guide *)",
+      "PowerShell(ai-4-snow scratch)",
       "PowerShell(ai-4-snow check .ai4snow/*)"
     ],
     "ask": [
@@ -223,7 +226,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
 ```json
 {
   "chat.tools.terminal.autoApprove": {
-    "/^ai-4-snow(\\.cmd)? (kb|instances|guide)\\b/": true,
+    "/^ai-4-snow(\\.cmd)? (kb|instances|guide|scratch)\\b/": true,
     "/^ai-4-snow(\\.cmd)? check \\.ai4snow(\\/[\\w-][\\w.-]*)+(\\s|$)/": true,
     "/^(npx )?ai-4-snow(\\.cmd)? (run|probe|discover|history|migrate|agent|add|use)\\b/": false,
     "/^(npx )?ai-4-snow(\\.cmd)? (story (frame|approve)|approval-key)\\b/": false,
@@ -259,7 +262,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   for that session:
 
 ```sh
-copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)" --deny-tool "shell(ai-4-snow story frame:*)" --deny-tool "shell(ai-4-snow story approve:*)" --deny-tool "shell(ai-4-snow approval-key:*)"
+copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --allow-tool "shell(ai-4-snow scratch)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)" --deny-tool "shell(ai-4-snow story frame:*)" --deny-tool "shell(ai-4-snow story approve:*)" --deny-tool "shell(ai-4-snow approval-key:*)"
 ```
 
 - **Limits:**
@@ -297,7 +300,7 @@ development instances only, with credentials in a GitHub Environment with requir
 
 ```starlark
 # ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.
-prefix_rule(pattern = ["ai-4-snow", ["kb", "instances", "guide"]], decision = "allow", justification = "Local knowledge and the instance list; no instance is contacted.")
+prefix_rule(pattern = ["ai-4-snow", ["kb", "instances", "guide", "scratch"]], decision = "allow", justification = "Local knowledge and the instance list; no instance is contacted.")
 prefix_rule(pattern = ["ai-4-snow", ["check", "run", "probe", "discover", "history", "migrate", "agent"]], decision = "prompt", justification = "Reaches a ServiceNow instance, changes local files or accepts write flags.")
 prefix_rule(pattern = ["npx", "ai-4-snow"], decision = "prompt", justification = "Invoke ai-4-snow directly.")
 prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", justification = "A person sets up instance profiles in their own terminal.")
@@ -326,11 +329,12 @@ prefix_rule(pattern = ["ai-4-snow", "approval-key"], decision = "forbidden", jus
   "terminalAllowlist": [
     "ai-4-snow kb",
     "ai-4-snow instances",
-    "ai-4-snow guide"
+    "ai-4-snow guide",
+    "ai-4-snow scratch"
   ],
   "autoRun": {
     "block_instructions": [
-      "Any ai-4-snow command other than ai-4-snow kb, ai-4-snow instances, ai-4-snow guide: it reaches a ServiceNow instance, changes local setup or carries a write flag.",
+      "Any ai-4-snow command other than ai-4-snow kb, ai-4-snow instances, ai-4-snow guide, ai-4-snow scratch: it reaches a ServiceNow instance, changes local setup or carries a write flag.",
       "Never run ai-4-snow story frame, ai-4-snow story approve, ai-4-snow approval-key: they are the person's commands, which the person runs in their own terminal."
     ]
   }
@@ -364,7 +368,7 @@ prefix_rule(pattern = ["ai-4-snow", "approval-key"], decision = "forbidden", jus
 # ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.
 [[rule]]
 toolName = "run_shell_command"
-commandPrefix = ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide"]
+commandPrefix = ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow scratch"]
 decision = "allow"
 priority = 100
 
@@ -411,7 +415,7 @@ denyMessage = "A person runs this in their own terminal."
 ## Other agents
 
 Windsurf, Cline, Roo Code and JetBrains Junie have no recipe yet. Apply the same tier by hand:
-allow only `ai-4-snow kb`, `ai-4-snow instances` and `ai-4-snow guide`; never allow `run`; deny
+allow only `ai-4-snow kb`, `ai-4-snow instances`, `ai-4-snow guide` and `ai-4-snow scratch`; never allow `run`; deny
 `ai-4-snow story frame`, `ai-4-snow story approve` and `ai-4-snow approval-key` where you can.
 Cline lets the model decide which commands need approval, so only the guide's rules apply
 there.

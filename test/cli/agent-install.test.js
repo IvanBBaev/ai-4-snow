@@ -178,7 +178,8 @@ test("agent uninstall removes a created AGENTS.md and the skill folder, and leav
       ["agents-md", "remove"],
     ],
   );
-  assert.deepEqual(snapshot(project), {});
+  // Uninstall leaves the scratch folder, which holds the person's scripts.
+  assert.deepEqual(snapshot(project), { ".ai4snow/.gitignore": "*\n" });
   assert.ok(!existsSync(path.join(project, ".claude", "skills", "ai-4-snow")));
 
   assert.equal((await runCli(["agent", "install"], { env })).exit, 0);

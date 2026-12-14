@@ -1,7 +1,8 @@
 // `agent recipe <agent>` (B-404): prints the auto-approve snippet for one agent harness, in that
 // harness's own format, for a person to paste into its settings. ai-4-snow never edits agent
 // settings itself. Tier "safe-read" (R-09): only commands that never reach an instance or change
-// local setup run without a prompt (`kb`, `instances`, `guide`, and `check` of a script in the
+// local setup run without a prompt (`kb`, `instances`, `guide`, `scratch`, which only creates the
+// `.ai4snow/` folder (B-415), and `check` of a script in the
 // `.ai4snow/` scratch folder where the harness can match that path and exclude the write flags,
 // B-251, OD-37); `run`, `probe` and `discover` ask, `add` and `use` are denied. `check` elsewhere
 // asks: it reads the file it is given. An auto-approved command makes no request, prints no
@@ -41,7 +42,7 @@ export interface RecipeOutput {
 }
 
 /** Commands that never reach an instance and never change local setup. */
-const READ = ["kb", "instances", "guide"];
+const READ = ["kb", "instances", "guide", "scratch"];
 /** Commands that reach an instance or change local files: always a prompt. */
 const ASK = ["run", "probe", "discover", "history", "migrate", "agent"];
 /** Instance setup is for a person in their own terminal (R-02). */
@@ -88,7 +89,15 @@ function claudeCode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   const rules = (patterns: string[]): string[] => tools.flatMap((tool) => patterns.map((pattern) => `${tool}(${pattern})`));
   const settings = {
     permissions: {
-      allow: rules(["ai-4-snow kb *", "ai-4-snow instances", "ai-4-snow instances *", "ai-4-snow guide", "ai-4-snow guide *", "ai-4-snow check .ai4snow/*"]),
+      allow: rules([
+        "ai-4-snow kb *",
+        "ai-4-snow instances",
+        "ai-4-snow instances *",
+        "ai-4-snow guide",
+        "ai-4-snow guide *",
+        "ai-4-snow scratch",
+        "ai-4-snow check .ai4snow/*",
+      ]),
       ask: rules([
         ...WRITE_FLAGS.map((flag) => `ai-4-snow * --${flag}*`),
         "ai-4-snow check *..*",
@@ -155,7 +164,7 @@ function copilotVscode(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
 }
 
 function copilotCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
-  const allow = ["shell(ai-4-snow kb:*)", "shell(ai-4-snow instances)", "shell(ai-4-snow guide)", "shell(ai-4-snow guide glide)"];
+  const allow = ["shell(ai-4-snow kb:*)", "shell(ai-4-snow instances)", "shell(ai-4-snow guide)", "shell(ai-4-snow guide glide)", "shell(ai-4-snow scratch)"];
   const deny = [...DENY, ...PERSON].map((command) => `shell(ai-4-snow ${command}:*)`);
   const snippet = `copilot ${[...allow.map((rule) => `--allow-tool "${rule}"`), ...deny.map((rule) => `--deny-tool "${rule}"`)].join(" ")}\n`;
   return {
@@ -254,7 +263,7 @@ function geminiCli(): Omit<RecipeOutput, "v" | "command" | "ok" | "agent"> {
   const snippet = [
     "# ai-4-snow: knowledge and listing run without a prompt; everything that reaches an instance asks.",
     rule([
-      ["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide"]],
+      ["commandPrefix", ["ai-4-snow kb ", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow scratch"]],
       ["decision", "allow"],
       ["priority", 100],
     ]),

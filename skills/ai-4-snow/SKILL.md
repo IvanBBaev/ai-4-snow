@@ -41,13 +41,13 @@ prints one JSON document; `kb` answers schema questions offline. On Windows, if 
 1. Choose the instance (rule 1). One task = one instance: pass `-i <name>` on every command.
 2. Look up the schema (next section); never guess table or field names. Schema-only
    questions end here: answer from `kb`, no `run` needed.
-3. Write the script with your file tool (no heredocs, no `echo`) to `.ai4snow/<short-name>.js`
-   in the workspace, UTF-8; if `.ai4snow/.gitignore` is missing, create it containing `*`.
+3. If `.ai4snow/` is missing, run `ai-4-snow scratch`; it creates the folder and its
+   `.gitignore`, which you never create yourself. Write the script with your file tool to
+   `.ai4snow/<short-name>.js`, UTF-8; never through a pipe, `echo`, a heredoc or `mkdir`.
 4. `ai-4-snow check .ai4snow/<short-name>.js -i <name>` (path exactly so; other paths need the
    user's approval) analyses it offline. Exit 3 means it would be blocked: "The analyzer gate".
 5. `ai-4-snow run .ai4snow/<short-name>.js -i <name> --kb <build> --timeout 90`, with the
-   `build=` of the `kb` tag line. `run -` reads stdin instead; never pipe in Windows
-   PowerShell 5.1 (it re-encodes non-ASCII text).
+   `build=` of the `kb` tag line. Always a file: never `run -`, never a pipe.
 6. Read the JSON and act on it (the exit table under "Output"). At most 3 runs per question.
 7. Answer with the instance name, the table and encoded query used, and the numbers. Link
    records as `https://<host>/<table>.do?sys_id=<sys_id>` when useful.

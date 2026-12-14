@@ -178,6 +178,7 @@ const READ_ROWS = [
   ["instances"],
   ["guide"],
   ["guide", "glide"],
+  ["scratch"],
   ["check", SCRIPT, "-i", DEV.profile],
   ["doctor", "--offline"],
   ["doctor", "--offline", "-i", DEV.profile],

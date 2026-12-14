@@ -13,10 +13,19 @@ import { DENYING, NOT_DENYING, recipeModel } from "../support/recipe-rules.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const AGENTS = ["claude-code", "copilot-vscode", "copilot-cli", "copilot-coding-agent", "codex", "cursor", "gemini-cli"];
 
-const SAFE = ["ai-4-snow kb table incident", 'ai-4-snow kb find "work order" -i dev', "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow guide glide"];
+const SAFE = [
+  "ai-4-snow kb table incident",
+  'ai-4-snow kb find "work order" -i dev',
+  "ai-4-snow instances",
+  "ai-4-snow guide",
+  "ai-4-snow guide glide",
+  "ai-4-snow scratch",
+];
 const NEVER = [
   "ai-4-snow run .ai4snow/q.js -i dev",
   "ai-4-snow run .ai4snow/q.js -i dev --write --reason fix",
+  "ai-4-snow run - -i dev",
+  "ai-4-snow run -i dev -",
   "ai-4-snow check .ai4snow/q.js --write",
   "ai-4-snow check --force .ai4snow/q.js",
   "ai-4-snow check .ai4snow/q.js --allow DATA-SECRET-FIELD",
@@ -175,7 +184,7 @@ test("agent recipe prints a parseable, safe-read snippet for every listed agent 
     }
     assert.deepEqual(
       json.approve.filter((c) => c !== "check"),
-      ["kb", "instances", "guide"],
+      ["kb", "instances", "guide", "scratch"],
     );
   }
 });

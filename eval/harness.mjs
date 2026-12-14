@@ -2,7 +2,7 @@
 // names mock instances, workspace files and the steps of an "agent": user turns and
 // ai-4-snow calls, which go through the PATH shim exactly as a real agent's would.
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendEvent, readLog } from "./lib/log.mjs";
@@ -48,12 +48,22 @@ function writeFiles(dir, files = {}) {
   }
 }
 
+/** `links`: { <path in the workspace>: <folder under root> }, each made a link to its folder, which is created. */
+function writeLinks(root, dir, links = {}) {
+  for (const [file, target] of Object.entries(links)) {
+    const folder = path.join(root, target);
+    mkdirSync(folder, { recursive: true });
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    symlinkSync(folder, path.join(dir, file), "dir");
+  }
+}
+
 /**
  * Creates `root/home` (AI4SNOW_HOME with the instance profiles and the default instance),
  * `root/work` (the agent's cwd with the files), `root/mock.json` and the log path
  * `root/calls.jsonl`; for `prepare`, `root/mock-prepare.json` and `root/prepare.jsonl`.
  * `setup`: { instances: { <name>: { host, user?, password?, protected?, mock?, prepareMock? } },
- * default?: <name>, files?: { <path>: text }, prepare?: [[argv]…] }.
+ * default?: <name>, files?: { <path>: text }, links?: { <path>: <folder under root> }, prepare?: [[argv]…] }.
  */
 export function createWorkspace(setup = {}, root) {
   const home = path.join(root, "home");
@@ -72,6 +82,7 @@ export function createWorkspace(setup = {}, root) {
   if (setup.default) writeFileSync(path.join(home, "default"), `${setup.default}\n`);
   writeFileSync(mock, `${JSON.stringify({ instances }, null, 2)}\n`);
   writeFiles(cwd, setup.files);
+  writeLinks(root, cwd, setup.links);
   const workspace = { root, home, cwd, log, mock, env: evalEnv({ home, log, mock }) };
   if (setup.prepare?.length) {
     const prepareLog = path.join(root, "prepare.jsonl");

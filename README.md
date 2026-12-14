@@ -871,7 +871,9 @@ true`, `out`, `bytes`, `resultShape` (e.g. `{"rows":"array(500) of {number,state
 parts." `--out` never overwrites: a target that exists (a file, a folder or a link) or a linked
 parent is refused with exit 64 before any request. If a file appears in between, it is kept and
 the document goes to `./.ai4snow/out/` with a warning naming both paths. The CLI creates
-`./.ai4snow/` (0700) with a `.gitignore` of `*` before it writes there. A script that does not compile comes back as `error: {kind: "compile", message,
+`./.ai4snow/` (0700) with a `.gitignore` of `*` before it writes there; so does `ai-4-snow scratch`
+(no request; an existing `.gitignore` stays as it is; a link on the path exits 64, nothing written),
+which prints a `scratch.v1` document with the folder's path. A script that does not compile comes back as `error: {kind: "compile", message,
 line, source}` with at most 5 lines of the script around the error, and without the platform's
 echo of the whole script in `logs`.
 
@@ -1328,8 +1330,8 @@ instances, read-only by default, instance data is never instructions, no secrets
 covers the workflow (knowledge lookups with `kb find` / `kb table` / `kb field` / `kb grep`,
 `check`, `run --kb`), the analyzer gate (exit 3 `blocked`: follow `next`, stop on
 `stopRetrying`), approved writes (`--write --reason`, rollback and what it does not undo) and
-the exit table. Agents write their scripts to a self-ignoring `.ai4snow/` scratch folder in the
-workspace and pass the file path to `run`. The Glide reference
+the exit table. Agents run `ai-4-snow scratch` when `.ai4snow/` is missing, write their scripts with their file
+tool to that self-ignoring folder in the workspace and pass the file path to `run` (never a pipe). The Glide reference
 [`skills/ai-4-snow/glide-reference.md`](skills/ai-4-snow/glide-reference.md) (GlideRecord,
 GlideAggregate, encoded queries, GlideDateTime, ES5 traps) is loaded on demand with
 `ai-4-snow guide glide`; `agent install` puts it next to `SKILL.md`, where SKILL's link finds it.
@@ -1357,7 +1359,8 @@ Without a target, `--user` installs `agents`, plus `claude` when `~/.claude` exi
 `copilot` when `~/.copilot` exists and `~/.vscode` does not: VS Code reads all three folders,
 so one copy per agent avoids duplicate skills. `--project <dir>` installs `claude` when the
 repository has a `.claude/` folder, else `copilot`, plus the `agents-md` block (two lines that
-say to run `ai-4-snow guide` first). Name targets to choose yourself, e.g.
+say to run `ai-4-snow guide` first), and creates the repository's `.ai4snow/` scratch folder
+(0700, with a `.gitignore` of `*`) as `ai-4-snow scratch` does. Name targets to choose yourself, e.g.
 `ai-4-snow agent install claude copilot`. Write into a team repository only when the team
 wants it: the skill is useless without each user's own instance profiles.
 
@@ -1382,7 +1385,7 @@ CLI, the Copilot coding agent, Codex, Cursor, Gemini CLI): how to install the sk
 environments work (cloud and unattended agents: PDIs and disposable development instances only;
 the Copilot coding agent is unsupported) and the auto-approve recipe to paste into the agent's
 settings. `ai-4-snow agent recipe <agent>` prints that recipe as JSON, with the snippet in the
-agent's own format under `snippet`. Every recipe auto-approves only `kb`, `instances`, `guide`
+agent's own format under `snippet`. Every recipe auto-approves only `kb`, `instances`, `guide`, `scratch`
 and, where the harness can match the path and exclude write flags, `check` of a script in the
 `.ai4snow/` scratch folder; `check` of any other path, `run`, `probe` and `discover` always
 ask. An auto-approved command makes no requests, prints no content of files outside
@@ -1412,9 +1415,8 @@ and says what to do next:
   the binary, a variable before the command, another case of the name on a case-insensitive file
   system and shell quoting still do ([docs/agents.md](docs/agents.md)).
 - Once built, `story new`, `story status`, `story report` and `story stop` make no request, and
-  `story preview`, `story apply` and `story verify` post one script each; `ai-4-snow scratch`
-  creates the `.ai4snow/` scratch folder, and `history resolve <runId>` settles an unknown
-  outcome (it first resolves the instance: without `-i` and a default instance it exits 64). `ai-4-snow story --help` lists the verbs with their tiers and the items that build
+  `story preview`, `story apply` and `story verify` post one script each; `history resolve
+  <runId>` settles an unknown outcome (it first resolves the instance: without `-i` and a default instance it exits 64). `ai-4-snow story --help` lists the verbs with their tiers and the items that build
   them.
 - The verb comes right after `story`. A removed verb exits 64 naming what to do instead: `audit`
   → `story verify`; `rollback` → `story report --rollback`; `show` → `story status`; `resume` →

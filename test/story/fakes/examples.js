@@ -127,7 +127,15 @@ export const approvalKey = {
 export const historyResolve = { v: 1, step: "one", ran: "yes", applied: 3, historyId: "h-1", reserved: { file: null } };
 
 /** @type {import("../../../src/scratch.js").ScratchRecord} */
-export const scratchRecord = { v: 1, story: "demo-story", files: ["notes.txt"], reserved: { file: null } };
+export const scratchRecord = {
+  v: 1,
+  command: "scratch",
+  ok: true,
+  path: "/work/.ai4snow",
+  story: "demo-story",
+  files: ["notes.txt"],
+  reserved: { file: null },
+};
 
 /** @type {import("../../../src/story/preview.js").PreviewResult} */
 export const previewResult = {

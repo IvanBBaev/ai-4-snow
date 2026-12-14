@@ -13,7 +13,7 @@ import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, 
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readHistory } from "../../build/history.js";
-import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { approvedArgv, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { assertSchema, SCHEMAS } from "../support/schema.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -28,6 +28,14 @@ const OTHER = "return 2;";
 const WRITE =
   "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn 1;";
 const WRITE_FLAGS = ["--write", "--reason", "fix"];
+
+/** B-931: a write is sent only with the approveHash its dry run printed: the flags of `run <file> --write` as the user approved it. */
+async function approvedFlags(env, file, instance = "dev") {
+  const argv = await approvedArgv(["run", file, "-i", instance, ...WRITE_FLAGS], { env });
+  const at = argv.indexOf("--approve");
+  assert.ok(at > 0, "the dry run printed an approveHash");
+  return [...WRITE_FLAGS, "--approve", argv[at + 1]];
+}
 /** The in-flight lock's TTL of a run with the default --timeout: its 110 s plus B-022's 60 s. */
 const TTL = 170_000;
 const NO_MARKER = { body: "Script completed in scope global: script<PRE></PRE>" };
@@ -270,7 +278,7 @@ test(
   HELD,
   async () => {
     const { env, files } = setup();
-    const holder = hungRun(env, files.write, WRITE_FLAGS);
+    const holder = hungRun(env, files.write, await approvedFlags(env, files.write));
     await holder.reached(POST);
     const runId = pendingRun(env);
     // Written durably before the sign-in, apart from the lock.
@@ -279,7 +287,7 @@ test(
     assert.deepEqual([marker.runId, marker.scriptHash, marker.instance], [runId, sha256(WRITE), "dev"]);
     holder.child.kill("SIGKILL");
     await holder.closed;
-    const write = ["run", files.write, "-i", "dev", ...WRITE_FLAGS];
+    const write = ["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))];
     // Within the TTL the lock answers first.
     const earlyFetch = fakeFetch({});
     const early = await runCli(write, { env, fetchImpl: earlyFetch.fetchImpl, now: () => Date.now() });
@@ -314,14 +322,14 @@ test(
     }
     // Another profile of the same instance is refused too; another instance and another script run.
     const aliasFetch = fakeFetch({});
-    const alias = await runCli(["run", files.write, "-i", "alias", ...WRITE_FLAGS], {
+    const alias = await runCli(["run", files.write, "-i", "alias", ...(await approvedFlags(env, files.write, "alias"))], {
       env,
       fetchImpl: aliasFetch.fetchImpl,
       now: () => Date.now() + TTL + 1_000,
     });
     assert.deepEqual([alias.exit, alias.json.failure, aliasFetch.calls], [3, "unresolved", []]);
     for (const argv of [
-      ["run", files.write, "-i", "other", ...WRITE_FLAGS],
+      ["run", files.write, "-i", "other", ...(await approvedFlags(env, files.write, "other"))],
       ["run", files.read, "-i", "dev"],
     ]) {
       const instance = fakeFetch(scriptsBackground(scriptResult(1)));
@@ -340,7 +348,7 @@ test(
   HELD,
   async () => {
     const { env, files } = setup();
-    const write = ["run", files.write, "-i", "dev", ...WRITE_FLAGS];
+    const write = ["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))];
     const post = held();
     const first = watched(env, scriptsBackground(post.handler));
     const running = runCli(write, { env, fetchImpl: first.fetchImpl });
@@ -376,7 +384,7 @@ test(
     ]) {
       const own = setup();
       const instance = watched(own.env, answers);
-      const out = await runCli(["run", own.files.write, "-i", "dev", ...WRITE_FLAGS], {
+      const out = await runCli(["run", own.files.write, "-i", "dev", ...(await approvedFlags(own.env, own.files.write))], {
         env: own.env,
         fetchImpl: instance.fetchImpl,
         ...(seams ? { seams } : {}),
@@ -404,6 +412,41 @@ test(
       help.stdout,
       /the user checks on the instance, with a read-only script, whether that write applied, then\s+the user removes its marker, state\/<instance-key>\/unresolved\/<runId> in the data folder/,
     );
+  },
+);
+
+test(
+  "a write that B-931's gate refuses (no --approve, another hash, a never block) takes no lock, writes no marker and sends nothing; the approved write takes both (B-023)",
+  HELD,
+  async () => {
+    const { env, files } = setup();
+    const control = path.join(path.dirname(files.write), "control.js");
+    writeFileSync(control, "gs.setProperty('glide.rollback.x_acme', 'x');\nreturn 1;\n");
+    for (const [label, argv, failure] of [
+      ["no --approve", ["run", files.write, "-i", "dev", ...WRITE_FLAGS], "precondition"],
+      ["another hash", ["run", files.write, "-i", "dev", ...WRITE_FLAGS, "--approve", "0".repeat(64)], "precondition"],
+      ["a never block", ["run", control, "-i", "dev", "--allow", "WRITE-PROPERTY", "--reason", "fix"], "blocked"],
+    ]) {
+      const instance = fakeFetch({});
+      const out = await runCli(argv, { env, fetchImpl: instance.fetchImpl });
+      assert.deepEqual([out.exit, out.json.failure, out.json.ran, instance.calls], [3, failure, "no", []], `${label}: ${out.stdout}`);
+      assert.equal(existsSync(state(env)), false, `${label}: no lock and no marker`);
+    }
+    // Approved, the same write takes the lock and its marker before its sign-in, and its final outcome removes both.
+    const lock = path.join(state(env), "inflight", sha256(WRITE), "lock");
+    const post = held();
+    const instance = fakeFetch(scriptsBackground(post.handler));
+    let atSignIn;
+    const fetchImpl = (url, init) => {
+      atSignIn ??= { lock: existsSync(lock), markers: markersOf(env) };
+      return instance.fetchImpl(url, init);
+    };
+    const running = runCli(["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))], { env, fetchImpl });
+    const runId = trailerId(await post.reached);
+    assert.deepEqual(atSignIn, { lock: true, markers: [runId] });
+    post.release(scriptResult(1));
+    assert.equal((await running).exit, 0);
+    assert.equal(existsSync(state(env)), false, "nothing left once the outcome is final");
   },
 );
 
@@ -466,7 +509,7 @@ test(
     chmodSync(folder, 0o500);
     try {
       const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-      const out = await runCli(["run", files.write, "-i", "dev", ...WRITE_FLAGS], { env, fetchImpl: instance.fetchImpl });
+      const out = await runCli(["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))], { env, fetchImpl: instance.fetchImpl });
       assert.deepEqual([out.exit, out.json.failure, out.json.ran], [2, "io", "no"], out.stdout);
       assert.deepEqual(instance.calls, [], "no request: neither the sign-in nor the POST");
       assert.match(out.json.io.path, /^state\/dev1\/unresolved\/[0-9a-f-]{36}$/);
@@ -490,7 +533,7 @@ test(
   { ...HELD, skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX permissions" : false },
   async () => {
     const { env, files } = setup();
-    const write = ["run", files.write, "-i", "dev", ...WRITE_FLAGS];
+    const write = ["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))];
     assert.equal((await runCli(write, { env, fetchImpl: fakeFetch(scriptsBackground(NO_MARKER)).fetchImpl })).exit, 4);
     const [kept] = markersOf(env);
     chmodSync(state(env), 0o500);
@@ -550,7 +593,7 @@ test(
   { ...HELD, skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX permissions" : false },
   async () => {
     const { env, files } = setup();
-    const write = ["run", files.write, "-i", "dev", ...WRITE_FLAGS];
+    const write = ["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))];
     assert.equal((await runCli(write, { env, fetchImpl: fakeFetch(scriptsBackground(NO_MARKER)).fetchImpl })).exit, 4);
     const [kept] = markersOf(env);
     const folder = path.join(state(env), "unresolved");
@@ -741,7 +784,7 @@ test("with --out, a refusal that sent nothing is printed whole, its io, kind and
   post.release(scriptResult(1));
   assert.equal((await running).exit, 0);
   // unresolved: a write of the script whose outcome is unknown.
-  const write = ["run", files.write, "-i", "dev", ...WRITE_FLAGS];
+  const write = ["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))];
   assert.equal((await runCli(write, { env, fetchImpl: fakeFetch(scriptsBackground(NO_MARKER)).fetchImpl })).exit, 4);
   const [kept] = markersOf(env);
   const unresolvedFetch = fakeFetch({});

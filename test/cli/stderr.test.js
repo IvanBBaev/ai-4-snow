@@ -278,11 +278,12 @@ test("the early line comes once for every run whose POST went out, and never for
   const env = devEnv();
   const file = scriptFile(WRITE);
   const write = ["run", file, "-i", "dev", "--write", "--reason", "fix"];
-  const unknown = await runCli(write, { env, fetchImpl: fakeFetch(scriptsBackground(NO_MARKER)).fetchImpl });
+  // B-931: the write goes as the user approved its dry run.
+  const unknown = await runCli(write, { env, fetchImpl: fakeFetch(scriptsBackground(NO_MARKER)).fetchImpl, approve: true });
   assert.equal(unknown.exit, 4, unknown.stderr);
   assert.match(unknown.stderr, EARLY);
   const refusedFetch = fakeFetch({});
-  const refused = await runCli(write, { env, fetchImpl: refusedFetch.fetchImpl });
+  const refused = await runCli(write, { env, fetchImpl: refusedFetch.fetchImpl, approve: true });
   assert.deepEqual([refused.exit, refused.json.failure, refusedFetch.calls], [3, "unresolved", []]);
   assert.doesNotMatch(refused.stderr, EARLY, "unresolved");
   const post = heldAnswer();

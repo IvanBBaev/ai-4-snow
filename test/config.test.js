@@ -46,6 +46,43 @@ test("rejects userinfo, paths, queries, fragments and non-443 ports in hosts", (
   }
 });
 
+test("a rejected host is never echoed; a message shows at most a plain host name (FIX-014)", () => {
+  const cases = [
+    ["https://someone:s3cret@x.service-now.com", /^SN_INSTANCE must not contain user info/],
+    ["http://someone:s3cret@x.service-now.com", /^SN_INSTANCE must not contain user info/],
+    ["https://someone:s3/cret@x.service-now.com", /^SN_INSTANCE must not contain user info/],
+    ["https://someone:s3cret", /^SN_INSTANCE is not a valid host or URL \(the value is not shown\)$/],
+    ["someone:s3cret", /^SN_INSTANCE is not a valid host or URL \(the value is not shown\)$/],
+    ["https://someone:s3cret%40x.acme.service-now.com", /^SN_INSTANCE is not a valid host or URL/],
+    ["https://someone:12345", /^SN_INSTANCE must use the default https port 443 \(the value is not shown\)$/],
+    ["https://x.service-now.com/oauth/s3cret", /^SN_INSTANCE must not contain a path, query or fragment; give the host only: x\.service-now\.com$/],
+    ["https://x.service-now.com/?token=s3cret", /^SN_INSTANCE must not contain a path, query or fragment; give the host only: x\.service-now\.com$/],
+    ["https://x.service-now.com#s3cret", /^SN_INSTANCE must not contain a path, query or fragment/],
+    ["https://exa mple.com?token=s3cret", /^SN_INSTANCE is not a valid host or URL/],
+    ["http://x.service-now.com?token=s3cret", /^SN_INSTANCE must be an https host \(the value is not shown\)$/],
+    ["https://x.service-now.com:8443", /^SN_INSTANCE must use the default https port 443/],
+    ["sn.example.com", /^SN_INSTANCE: host sn\.example\.com is not under/],
+    ["s3cret!someone", /^SN_INSTANCE: host \(not shown\) is not under/],
+    ["someone/s3cret", /^SN_INSTANCE must not contain a path, query or fragment; give the host only: \(not shown\)$/],
+    ["someone#s3cret", /^SN_INSTANCE must not contain a path, query or fragment; give the host only: \(not shown\)$/],
+    ["https://p\u00e4someone.example.com/x", /^SN_INSTANCE must not contain a path, query or fragment; give the host only: \(not shown\)$/],
+    ["7.123456/x", /^SN_INSTANCE must not contain a path, query or fragment; give the host only: \(not shown\)$/],
+    ["12.345678", /^SN_INSTANCE: host \(not shown\) is not under/],
+    ["https://12345678", /^SN_INSTANCE: host \(not shown\) is not under/],
+  ];
+  for (const [host, expected] of cases) {
+    assert.throws(
+      () => normalizeBaseUrl(host),
+      (error) => error instanceof ConfigError && expected.test(error.message) && !/someone|s3cret|12345/.test(`${error.message} ${error.hint ?? ""}`),
+      host,
+    );
+  }
+  assert.throws(
+    () => addInstance("leak", "https://someone:s3cret@x.service-now.com", "admin", false),
+    (error) => error instanceof ConfigError && /^--host must not contain user info/.test(error.message) && !/s3cret/.test(error.message),
+  );
+});
+
 test("a host outside the ServiceNow domains needs the custom-domain flag", () => {
   for (const host of ["sn.example.com", "service-now.com", "x.service-now.com.evil.example", "x.service-now.com."]) {
     assert.throws(

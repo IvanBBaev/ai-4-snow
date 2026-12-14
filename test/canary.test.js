@@ -251,3 +251,56 @@ test("credential canary: a successful run and discover leave the password only i
     "the canary is the password sent",
   );
 });
+
+// FIX-014 (RETRO-2c6ae2e finding 1): a password or a token written into SN_INSTANCE is never
+// printed, whichever command reads the profile; every message still names SN_INSTANCE.
+const URL_USER = `PLANTED-${randomBytes(6).toString("hex")}`;
+const PLANTED_HOSTS = [
+  `https://${URL_USER}:${CANARY}@example.service-now.com`,
+  `http://${URL_USER}:${CANARY}@example.service-now.com`,
+  `${URL_USER}:${CANARY}@example.service-now.com`,
+  `https://${URL_USER}:${CANARY}/x@example.service-now.com`,
+  `https://${URL_USER}:${CANARY}@example.service-now.com:8443/nav?x=1`,
+  `https://example.service-now.com/?token=${CANARY}`,
+  `https://example.service-now.com#${CANARY}`,
+  `https://exa mple.com?token=${CANARY}`,
+  `https://${URL_USER}:${CANARY}`,
+  `${URL_USER}:${CANARY}`,
+  `https://${URL_USER}:${CANARY}%40x.acme.service-now.com`,
+  `https://${URL_USER}:${CANARY}\uFF20x.acme.service-now.com`,
+  `https://example.service-now.com/oauth/${CANARY}`,
+  `${CANARY}!${URL_USER}`,
+  `${URL_USER}/${CANARY}`,
+  `${URL_USER}?${CANARY}`,
+];
+const PLANTED_COMMANDS = [
+  { argv: () => run(), exit: EXIT.usage },
+  { argv: () => ["probe", "-i", "dev"], exit: EXIT.usage },
+  { argv: () => ["discover", "-i", "dev"], exit: EXIT.usage },
+  { argv: () => ["doctor", "-i", "dev"], exit: EXIT.usage },
+  { argv: () => ["instances"], exit: EXIT.ok },
+  { argv: (host) => ["add", "leak", "--host", host, "--user", "admin"], exit: EXIT.usage, names: /--host/ },
+];
+
+for (const { argv: argvOf, exit, names = /SN_INSTANCE/ } of PLANTED_COMMANDS) {
+  const argv = argvOf("HOST");
+  test(`credential canary: ${argv[0]} never prints a password or user name planted in ${argv[0] === "add" ? "--host" : "SN_INSTANCE"}`, async () => {
+    for (const host of PLANTED_HOSTS) {
+      const result = await check({ argv: argvOf(host), answers: {}, exit, profile: argv[0] === "add" ? {} : { host } });
+      // The URL parser lower-cases a host, so a leak through a shown host is found only in lower case.
+      const output = (result.stdout + result.stderr).toLowerCase();
+      assert.equal(output.includes(URL_USER.toLowerCase()), false, `the planted user name leaked for ${host}`);
+      assert.equal(output.includes(CANARY.toLowerCase()), false, `the planted password leaked for ${host}`);
+      assert.equal(result.instance.calls.length, 0, `no request for ${host}`);
+      if (argv[0] === "instances") {
+        const [entry] = result.json.instances;
+        assert.equal(entry.host, "", host);
+        assert.equal(entry.ready, false, host);
+        assert.equal(entry.protected, true, "a profile with a problem counts as protected");
+        assert.match(entry.problem, /^SN_INSTANCE\b/, host);
+      } else {
+        assert.match(result.stdout + result.stderr, names, `${argv[0]} names the source for ${host}`);
+      }
+    }
+  });
+}

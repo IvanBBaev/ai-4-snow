@@ -154,30 +154,44 @@ export function parseEnvFile(text: string): Record<string, string> {
 }
 
 /**
- * The https origin of an instance. Rejects userinfo, paths, queries, fragments, ports other than
- * 443 and hosts outside the ServiceNow domains unless `customDomain` is set.
+ * A parsed host name as messages show it: only a plain DNS name with a dot, no punycode label and
+ * a last label that is not a number; anything else may be a pasted secret (a dotless value cut at
+ * "/", "?", "#" or a backslash is the start of one, punycode spells out the letters it replaced, and the
+ * parser rewrites a numeric value as an IPv4 address that encodes it).
  */
-export function normalizeBaseUrl(instance: string, options: { customDomain?: boolean } = {}): string {
+function shownHost(hostname: string): string {
+  const plain = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(hostname) && hostname.length <= 253;
+  return plain && !/(^|\.)xn--/i.test(hostname) && !/\.\d+$/.test(hostname) ? hostname : "(not shown)";
+}
+
+/**
+ * The https origin of an instance. Rejects userinfo, paths, queries, fragments, ports other than
+ * 443 and hosts outside the ServiceNow domains unless `customDomain` is set. `label` names the
+ * value's source in the messages (SN_INSTANCE, or `--host` for `add`). A message never repeats
+ * the value as written, which may hold a password (FIX-014): it shows at most the parsed host
+ * name, and only when that is a plain DNS name.
+ */
+export function normalizeBaseUrl(instance: string, options: { customDomain?: boolean; label?: string } = {}): string {
+  const label = options.label ?? "SN_INSTANCE";
   const trimmed = instance.trim().replace(/\/+$/, "");
-  if (!trimmed) throw new ConfigError("SN_INSTANCE is empty");
+  if (!trimmed) throw new ConfigError(`${label} is empty`);
+  if (trimmed.includes("@")) throw new ConfigError(`${label} must not contain user info ("@"); give the instance host only`);
   const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : trimmed.includes(".") ? `https://${trimmed}` : `https://${trimmed}.service-now.com`;
   let url: URL;
   try {
     url = new URL(withScheme);
   } catch {
-    throw new ConfigError(`SN_INSTANCE is not a valid host or URL: ${instance}`);
+    throw new ConfigError(`${label} is not a valid host or URL (the value is not shown)`);
   }
-  if (url.protocol !== "https:") throw new ConfigError(`Only https instances are allowed: ${instance}`);
-  if (withScheme.includes("@") || url.username || url.password) {
-    throw new ConfigError(`Instance host must not contain user info ("@"): ${instance}`);
-  }
+  if (url.protocol !== "https:") throw new ConfigError(`${label} must be an https host (the value is not shown)`);
+  if (url.username || url.password) throw new ConfigError(`${label} must not contain user info ("@"); give the instance host only`);
   if (url.pathname !== "/" || url.search || url.hash || /[?#]/.test(withScheme)) {
-    throw new ConfigError(`Instance host must not contain a path, query or fragment: ${instance}`);
+    throw new ConfigError(`${label} must not contain a path, query or fragment; give the host only: ${shownHost(url.hostname)}`);
   }
-  if (url.port) throw new ConfigError(`Instance host must use the default https port 443: ${instance}`);
+  if (url.port) throw new ConfigError(`${label} must use the default https port 443 (the value is not shown)`);
   if (!SERVICENOW_HOST.test(url.hostname) && !options.customDomain) {
     throw new ConfigError(
-      `Host ${url.hostname} is not under *.service-now.com or *.servicenowservices.com`,
+      `${label}: host ${shownHost(url.hostname)} is not under *.service-now.com or *.servicenowservices.com`,
       "If it is the instance's custom domain, pass --custom-domain to add (stores SN_CUSTOM_DOMAIN=true)",
     );
   }
@@ -267,7 +281,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   };
 }
 
-/** Every configured instance without its secrets; an unparsable host is shown as written. */
+/** Every configured instance without its secrets; an invalid host is shown empty, with the problem. */
 export function describeInstances(env: Env = process.env): InstanceSummary[] {
   const fallback = defaultInstanceName(env);
   return listInstanceNames(env).map((name) => {
@@ -284,11 +298,16 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
       values = parseEnvFile(readFileSync(file, "utf8"));
       problem = error.message;
     }
-    let host = values.SN_INSTANCE ?? "";
-    try {
-      host = new URL(normalizeBaseUrl(host, { customDomain: customDomainFlag(values) })).host;
-    } catch {
-      /* keep the raw value */
+    let host = "";
+    if (values.SN_INSTANCE) {
+      try {
+        host = new URL(normalizeBaseUrl(values.SN_INSTANCE, { customDomain: customDomainFlag(values) })).host;
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        // FIX-014: the value is never shown (it may hold a password); the message names SN_INSTANCE.
+        isProtected = true;
+        problem ??= error.message;
+      }
     }
     const ticketWaiver = ticketWaiverOf(values);
     return {
@@ -336,7 +355,7 @@ export function addInstance(
   assertPlainValue("--host", "host", host);
   assertPlainValue("--user", "user name", user);
   const customDomain = Boolean(options.customDomain);
-  const baseUrl = normalizeBaseUrl(host, { customDomain });
+  const baseUrl = normalizeBaseUrl(host, { customDomain, label: "--host" });
   const file = path.join(instancesDir(env), `${name}.env`);
   const dir = instancesDir(env);
   const clash = existsSync(dir) ? readdirSync(dir).find((entry) => entry.toLowerCase() === `${name}.env`) : undefined;

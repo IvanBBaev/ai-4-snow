@@ -525,6 +525,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   agent; the rules' own words and the script never raise it. Before, a choice label planted with
   an instruction reached the agent in a finding's `fix` with neither, also in `check`, which an
   agent may run without asking (FIX-011).
+- A password or token written into `SN_INSTANCE` (`https://user:<password>@host`, a path or a
+  query) is never printed. `run`, `probe`, `discover`, `doctor` and `add --host` name
+  `SN_INSTANCE` (or `--host`) as the problem and show at most the parsed host name, only when it
+  is a plain dotted DNS name (a value that is itself one shows); `instances` shows such a host
+  empty, with the `problem`, as protected and not ready (FIX-014).
 - `run --kb` no longer reads a build that an older masking version masked while it is kept for
   readers in flight. Until the first command that asks an hour after the replacement deletes it
   (FIX-032), `run --kb <id>` of it was accepted, and the analyzer, the run's domain and its

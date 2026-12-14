@@ -168,6 +168,9 @@ SN_PROTECTED=false
   comes with B-226.
 - With no `-i` and no default, nothing runs: the CLI never guesses the instance.
 - The host is a bare `https` host: no user info, path, query, fragment or port other than 443.
+  A rejected host is never echoed, as it may hold a password: a message shows at most its
+  parsed host name, and only a plain dotted one (a value that is itself a dotted host name
+  shows); `instances` shows it empty, with the `problem`.
   A host outside `*.service-now.com` / `*.servicenowservices.com` needs `add --custom-domain`,
   which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`.
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,

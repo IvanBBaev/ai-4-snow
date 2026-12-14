@@ -618,7 +618,8 @@ export function profileCheck(name: string, env: Env): { check: DoctorCheck; host
     host = new URL(normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: /^(1|true|yes)$/i.test(values.SN_CUSTOM_DOMAIN ?? "") })).host;
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    return { check: fail("profile", `SN_INSTANCE: ${message(error)}`, "the user fixes SN_INSTANCE in the instance file", at) };
+    // The message names SN_INSTANCE and never repeats a value that holds user info (FIX-014).
+    return { check: fail("profile", message(error), "the user fixes SN_INSTANCE in the instance file", at) };
   }
   const missing = ["SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   const protection = values.SN_PROTECTED === undefined ? "protected (SN_PROTECTED missing: protected by default)" : isProtected ? "protected" : "not protected";

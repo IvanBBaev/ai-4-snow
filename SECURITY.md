@@ -76,7 +76,9 @@ These hold today, on `main`:
 - **No accidental run on the wrong instance.** With no `-i` and no default instance, nothing
   runs. Hosts must be bare `https` hosts: user info, paths, queries, fragments and ports other
   than 443 are rejected, and hosts outside `*.service-now.com` / `*.servicenowservices.com`
-  need `add --custom-domain` (B-012). Instance names are validated for every command.
+  need `add --custom-domain` (B-012). A rejected host is never echoed: a message shows at most
+  its parsed host name, and only a plain dotted one, so a value that is itself a dotted host name
+  shows (FIX-014). Instance names are validated for every command.
 - **No accidental run on a protected instance** (B-011). New profiles are protected unless
   `add --unprotected` is given. `SN_PROTECTED` accepts only `true` or `false`; anything else,
   a missing value or a duplicate key is treated as protected or as a configuration error (fail

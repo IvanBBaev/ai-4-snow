@@ -22,7 +22,8 @@
             "type": "string"
           },
           "host": {
-            "type": "string"
+            "type": "string",
+            "description": "The profile's instance host. Empty when SN_INSTANCE is missing or invalid: an invalid value is never shown, as it may hold a password (FIX-014); problem then says why the profile is unusable."
           },
           "user": {
             "type": "string"

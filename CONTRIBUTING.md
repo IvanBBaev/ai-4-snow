@@ -54,6 +54,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`). |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
 | `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)). The `check` also runs in `npm test` (`test/backlog.test.js`). |
+| `node scripts/fact-script.mjs <id>` | A platform fact's script, generated from the shipped code, with its sha256 (`check`'s `scriptHash`), its oracle and its control; `--script` prints the script alone, `--list` the entries. Contacts nothing; needs a build (see [Platform facts](#platform-facts)). |
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
 | `npm run bench` | Knowledge timings on a seeded synthetic snapshot (`scripts/gen-snapshot.mjs`, under the git-ignored `.bench/`), printed as JSON. Not part of `check`; it always exits 0. |
@@ -173,6 +174,22 @@ The format, the sanitizer and the guard are described in
   tokens, passwords, foreign email addresses, entries of the identifier gate's hashed deny-list
   and files over 2 MB. Names that must never be committed go into that list, outside the
   repository ([Identifier gate](#identifier-gate)).
+
+## Platform facts
+
+What the code, the guide and the fake Glide runtime assume about the platform is in
+[docs/verification/platform-facts.md](docs/verification/platform-facts.md), one row per fact; its
+rules are in [docs/verification/README.md](docs/verification/README.md) (OD-28, OD-39 C17).
+
+- Facts are written into the register by hand, in your own words and in register form, never
+  copied from result files: a run's output, a result file and a recording stay outside the
+  repository, like any other instance data.
+- A finding rests on a script that `node scripts/fact-script.mjs <id>` generates from the
+  shipped code, with the oracle and the control the entry fixes before the run, on a PDI of a
+  supported family (OD-06, E5-Q3). A hand-written probe never makes a row `observed`.
+- A comment in `src/` that says `provisional` names its row (`verify: PF-c-37`); a fact without a
+  row says `unobserved` and names the item that observes it (`unobserved: B-138`).
+  `test/platform-facts.test.js` checks the register, these markers and the kit.
 
 ## Identifier gate
 

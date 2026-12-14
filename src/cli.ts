@@ -1564,7 +1564,8 @@ function dryRunOutput(
  * `probe --capabilities` (SAN-18, §3.3): signs in and posts ES_PROBE_SCRIPT, a compile test with
  * no table and no write, in the global scope. Compiled and returned → es2021, a compilation
  * error → es5; either is kept in capabilities.json with the run's build tag. Run only when the
- * user asks (whether it may run automatically is open: SAN Q8). Platform wording: verify with B-219.
+ * user asks (whether it may run automatically is open: SAN Q8). That the level it records is the
+ * page's own is unobserved: FIX-051.
  */
 async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promise<number> {
   const flags = { capabilities: true, allowProtected: Boolean(ctx.values["allow-protected"]) };

@@ -21,15 +21,15 @@ export const IDENTITY_FILE = "instance.json";
 export const IDENTITY_FORMAT = 1;
 export { instanceKey, KEY_MAX } from "../identity.js";
 
-/** ARCH-16 fingerprint. Optional fields need a platform property that is not verified yet. */
+/** ARCH-16 fingerprint. Its optional fields stay absent until a script reads them. */
 export interface Fingerprint {
   /** glide property instance_name */
   instanceName: string;
-  /** The instance's sys_id; property unverified, so absent until it is read. */
+  /** The instance's sys_id; property provisional (verify: PF-a-10), so absent until it is read. */
   instanceId?: string;
   /** glide.buildtag */
   build: string;
-  /** Last clone marker (target-side clone history); unverified, so absent until it is read. */
+  /** Last clone marker (target-side clone history); no script reads it yet, so it is absent. */
   lastClone?: string;
   /** sys_dictionary rows in the build. */
   dictionaryCount: number;

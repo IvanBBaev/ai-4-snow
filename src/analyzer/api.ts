@@ -64,7 +64,7 @@ interface EntryBase {
   readonly id: string;
   /** What the call does, as a phrase for messages. */
   readonly effect: string;
-  /** False for behaviour not taken from the product documentation (B-219 confirms it). */
+  /** False for behaviour not taken from the product documentation (B-139 confirms it per family on a PDI). */
   readonly verified: boolean;
 }
 

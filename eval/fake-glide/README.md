@@ -65,9 +65,9 @@ runtime.rows("incident");                              // current rows, for a gr
 
 Records report `[object GlideRecord]` / `[object GlideElement]`, so the wrapper's replacer
 converts a returned record as it would on the platform. Wording of the platform's compile,
-runtime and timeout lines is provisional (B-219). Not modelled: ACLs, business rules
-(except the rules a test seeds), transactions and rollback; applications and table access only as
-the story behaviours below.
+runtime and timeout lines is unobserved (B-138 and B-140 record it on a PDI). Not modelled: ACLs,
+business rules (except the rules a test seeds), transactions and rollback; applications and table
+access only as the story behaviours below.
 
 ## Story behaviours (B-904)
 
@@ -114,6 +114,15 @@ counterpart).
 Not modelled in v0 (1): `GlideFilter`, `GlideDigest` and the REST facade (OD-54), the execution
 history of every POST, capture rows, a cancel, a locked account, the history's expiry and
 rollback (B-905).
+
+## Conformance to the platform facts
+
+`test/fake-glide-conformance.test.js` runs the scripts `scripts/fact-script.mjs` generates for a
+PDI against this runtime, one case per fact of
+[docs/verification/platform-facts.md](../../docs/verification/platform-facts.md): first implicit
+grouping, `getValue` in UTC, the content of execution history and the print prefix (OD-28, B-137).
+A case gates once its row is `observed` or `verified-family`, and runs as a todo before: a change
+to the runtime that fails a gating case departs from the platform.
 
 ## The default seed (`seed.json`)
 

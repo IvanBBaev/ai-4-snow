@@ -5,7 +5,7 @@
     "methods: an effect of calling `method` on a receiver of `class` (a value class, or a global such as `gs`). A method ending in `*` matches by prefix. `when` limits the match to an argument value; a non-literal argument matches (fail closed). `dml: true` persists records, so the table rules apply too.",
     "globals: any reference to the global name; `prefix: true` also covers every member below it. `tableArg` names the argument that holds a table.",
     "tables: record writes on matching tables; a pattern ending in `*` matches by prefix.",
-    "verified: false marks behaviour taken from community sources or internal classes, not from the product documentation. B-219 confirms it on a PDI.",
+    "verified: false marks behaviour taken from community sources or internal classes, not from the product documentation. B-139 confirms it per family on a PDI.",
     "A4S: the wrapper's own write helpers (B-614). A call on A4S itself is judged as the record's insert() or update() (api.ts); these entries catch one through an alias or an untyped receiver (B-227)."
   ],
   "classes": [

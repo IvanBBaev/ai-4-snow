@@ -18901,6 +18901,21 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   does.
 - **Tests to add:** the oversized line with both members.
 
+### FIX-060 — A current build of an older masking reaches no reader with a masked column, and a test pins it
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-040 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-040's implementation (its draft). After a masking version bump, the current build
+  is of an older masking until a discover replaces it, and every run reads it, with or without
+  `--kb`, through the analyzer's knowledge, the domain and the staleness check, without masking
+  it again. None of them reads a masked column today, but nothing pins that: FIX-040's second
+  option, for the current build.
+- **Files:** `src/knowledge/store.ts`, `test/knowledge.test.js`.
+- **What to do:** a test pins that no stored column B-250's masking covers reaches the analyzer, the
+  domain or the staleness check from a current build of an older masking, and fails when one of
+  them starts reading such a column; or those readers mask again what they read from such a build.
+- **Acceptance criteria:** adding a masked column to any of the three readers fails the test.
+- **Tests to add:** the pinning test.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

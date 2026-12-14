@@ -70,6 +70,53 @@ const BLOCKED = [
   ["constructor aliased", "function F(k) { return this[k]; } new F('x'); var G = F; G('eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
   ["constructor called with .call", "function F(k) { return this[k]; } new F('x'); F.call(null, 'eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
   ["constructor in a variable, called plainly", "var F = function (k) { return this[k]; }; new F('x'); F('eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "named function expression calls itself plainly (constructor)",
+    "var F = function G(n) { if (n) return this.eval; return G.call(null, 1); }; new F(0);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "named function expression calls itself plainly (method)",
+    "var o = { m: function g(n) { if (n) return this.eval; return g(1); } }; o.m(0);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "method read through a variable key",
+    "var o = { m: function (k) { return this[k]; } }; var k = 'm'; var f = o[k]; f('eval')('1');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["method shorthand read through a variable key", "var o = { m(k) { return this[k]; } }; var n = 'm'; var f = o[n]; f('eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["method read with Reflect.get", "var o = { m: function (k) { return this[k]; } }; Reflect.get(o, 'm')('eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "methods handed out by Object.values",
+    "var o = { m: function (k) { return this[k]; } }; Object.values(o).forEach(function (f) { f('eval')('1'); });",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "method defined by Object.defineProperty",
+    "var o = {}; Object.defineProperty(o, 'm', { value: function (k) { return this[k]; } }); Reflect.get(o, 'm')('eval')('1');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "method behind an object rest",
+    "var o = { m: function (k) { return this[k]; } }; var { ...r } = o; Reflect.get(r, 'm')('eval')('1');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["method read in a with block", "var o = { m: function (k) { return this[k]; } }; with (o) { var f = m; } f('eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "prototype member read with Reflect.get",
+    "function F() {} F.prototype = { m: function (k) { return this[k]; } }; Reflect.get(F.prototype, 'm')('eval')('1');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["method reached by arguments.callee", "var o = { m: function (k) { return k ? arguments.callee('eval') : this[k]; } }; o.m(0);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["method defined on the global object", "global.m = function (k) { return this[k]; }; m('eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["method defined on an alias of the global object", "var o = global; o.m = function (k) { return this[k]; }; o.m('eval')('1');", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "method defined by a plainly called constructor",
+    "function F() { this.m = function (k) { return this[k]; }; } F(); m('eval')('1');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["method read in a loop over keys", "var o = { m: function (k) { return this[k]; } }; for (var n in o) { o[n]('eval')('1'); }", ["EXEC-DYNAMIC-MEMBER"]],
   ["global[name]", "var f = global[name]; f();", ["EXEC-DYNAMIC-MEMBER"]],
   ["global.eval", "global.eval(code);", ["EXEC-DYNAMIC"]],
   ["global.Packages", "global.Packages.java.lang.Runtime.getRuntime();", ["EXEC-JAVA"]],
@@ -147,6 +194,16 @@ const BLOCKED = [
   ["unparseable script with a write", "var gr = new GlideRecord('incident')\ngr.deleteMultiple(\n", ["ES-SYNTAX", "WRITE-BULK"]],
   ["unparseable script with eval", "eval(code\nvar x = ;", ["ES-SYNTAX", "EXEC-DYNAMIC"]],
 ];
+
+// A read of this[k] already switches the relaxation off for the whole script, so each escape of a
+// function is also tried with a fixed name (`this.eval`), which only the escape analysis keeps blocked.
+BLOCKED.push(
+  ...BLOCKED.filter(([, script]) => script.includes("this[k]")).map(([name, script]) => [
+    `${name}, with this.eval`,
+    script.replaceAll("this[k]", "this.eval"),
+    ["EXEC-DYNAMIC"],
+  ]),
+);
 
 for (const [name, script, expected] of BLOCKED) {
   test(`bypass blocked: ${name}`, () => {

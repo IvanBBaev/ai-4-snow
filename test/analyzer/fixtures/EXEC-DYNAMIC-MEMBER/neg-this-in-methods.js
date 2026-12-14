@@ -6,7 +6,7 @@ Opts.prototype = {
     for (var k in o) this[k] = o[k];
   },
   get: function (k) {
-    return this[k];
+    return this['total'] + k;
   },
 };
 function Plain(v) {

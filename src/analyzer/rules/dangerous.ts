@@ -32,7 +32,7 @@ import {
   type EffectMatch,
   type TableEntry,
 } from "../api.js";
-import { childrenOf, isFunction, staticPropertyName, valueFlow } from "../ast.js";
+import { childrenOf, isFunction, isVariableName, staticPropertyName, valueFlow } from "../ast.js";
 import dangerousData from "../data/dangerous.json" with { type: "json" };
 import { parseEncodedQuery } from "../encoded-query.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
@@ -199,13 +199,15 @@ function isGlobalObject(node: AnyNode, scopes: ScopeAnalysis): boolean {
  * provably calls as `obj.m(…)` or `new F(…)` and in no other way.
  */
 interface EscapeTrace {
-  /** Member names read, assigned, destructured or called in any way but `obj.name(…)` and `obj.name = function`. */
+  /** Member names read, assigned, destructured or called in any way but `obj.name(…)` and `obj.name = function`. The names are script-wide, not per object. */
   readonly names: ReadonlySet<string>;
-  /** Parents of the nodes, for the references of a constructor. */
+  /** Parents of the nodes, for the references of a function. */
   readonly parents: WeakMap<AnyNode, AnyNode>;
+  /** The script has a construct that can reach a member by a name the analyzer cannot follow: no `this` is relaxed. */
+  readonly untracked: boolean;
 }
 
-const EMPTY_TRACE: EscapeTrace = { names: new Set(), parents: new WeakMap() };
+const EMPTY_TRACE: EscapeTrace = { names: new Set(), parents: new WeakMap(), untracked: true };
 
 /** A member name the code states: `.m`, `['m']`. */
 function statedName(node: MemberExpression): string | undefined {
@@ -213,24 +215,103 @@ function statedName(node: MemberExpression): string | undefined {
   return node.property.type === "Literal" && typeof node.property.value === "string" ? node.property.value : undefined;
 }
 
-function traceEscapes(program: AnyNode): EscapeTrace {
+/** Member names that reach a function or a holder of functions without a name the code states. */
+const UNTRACKED_NAMES = new Set([
+  "callee",
+  "caller",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "Reflect",
+  "Proxy",
+  "Object",
+]);
+
+/** The `Object` members that cannot hand out a member by an unstated name (`Object.create` only without a descriptor map). */
+const PLAIN_OBJECT_MEMBERS = new Set(["create", "keys", "extendsObject"]);
+
+/** A key that is a number whatever the data: a literal, arithmetic that is not `+`, or a counter the script only steps by numbers. */
+function numericKey(key: AnyNode, scopes: ScopeAnalysis): boolean {
+  switch (key.type) {
+    case "Literal":
+      return typeof key.value === "number";
+    case "UnaryExpression":
+      return key.operator === "-" || key.operator === "+" || key.operator === "~";
+    case "UpdateExpression":
+      return true;
+    case "BinaryExpression":
+      if (["-", "*", "/", "%", "**", "|", "&", "^", "<<", ">>", ">>>"].includes(key.operator)) return true;
+      return key.operator === "+" && numericKey(key.left, scopes) && numericKey(key.right, scopes);
+    case "Identifier": {
+      const binding = scopes.resolve(key);
+      if (!binding || binding.definitions.length === 0) return false;
+      return binding.definitions.every((d) => {
+        if (d.kind === "update") return true;
+        if (d.kind === "compound") return d.operator !== "+=" || (d.value !== undefined && numericKey(d.value, scopes));
+        return (d.kind === "init" || d.kind === "assign") && d.value !== undefined && numericKey(d.value, scopes);
+      });
+    }
+    default:
+      return false;
+  }
+}
+
+function traceEscapes(program: AnyNode, scopes: ScopeAnalysis): EscapeTrace {
   const names = new Set<string>();
   const parents = new WeakMap<AnyNode, AnyNode>();
-  const scan = (node: AnyNode, parent: AnyNode | undefined): void => {
+  let untracked = false;
+  const scan = (node: AnyNode, parent: AnyNode | undefined, key: string | undefined): void => {
     if (parent) parents.set(node, parent);
     if (node.type === "MemberExpression") {
       const name = statedName(node);
       const called = (parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node;
       const defined = parent?.type === "AssignmentExpression" && parent.left === node && parent.right.type === "FunctionExpression";
       if (name !== undefined && !called && !defined) names.add(name);
-    } else if (node.type === "Property" && parent?.type === "ObjectPattern" && !node.computed) {
-      if (node.key.type === "Identifier") names.add(node.key.name);
+      if (name !== undefined && UNTRACKED_NAMES.has(name)) {
+        untracked = true;
+      }
+      if (name === undefined && !numericKey(node.property, scopes)) {
+        const written = parent?.type === "AssignmentExpression" && parent.operator === "=" && parent.left === node;
+        // The idiom `this[k] = opts[k]` copies each member to the instance under its own name.
+        const copy =
+          parent?.type === "AssignmentExpression" &&
+          parent.operator === "=" &&
+          parent.right === node &&
+          parent.left.type === "MemberExpression" &&
+          parent.left.object.type === "ThisExpression" &&
+          parent.left.computed &&
+          parent.left.property.type === "Identifier" &&
+          node.property.type === "Identifier" &&
+          parent.left.property.name === node.property.name;
+        if (!written && !copy) untracked = true;
+      }
+    } else if (node.type === "Identifier") {
+      if (isVariableName(parent, key ?? "")) {
+        if (node.name === "Reflect" || node.name === "Proxy") untracked = true;
+        else if (node.name === "Object") {
+          const member = parent?.type === "MemberExpression" && parent.object === node ? statedName(parent) : undefined;
+          const call = parents.get(parent as AnyNode);
+          const argc = call?.type === "CallExpression" ? call.arguments.length : 0;
+          if (member === undefined || !PLAIN_OBJECT_MEMBERS.has(member) || (member === "create" && argc > 1)) untracked = true;
+        }
+      }
+    } else if (node.type === "Property" && parent?.type === "ObjectPattern") {
+      if (node.computed && !(node.key.type === "Literal")) untracked = true;
+      else if (node.key.type === "Identifier") names.add(node.key.name);
       else if (node.key.type === "Literal") names.add(String(node.key.value));
+    } else if (
+      node.type === "WithStatement" ||
+      (node.type === "RestElement" && parent?.type === "ObjectPattern") ||
+      (node.type === "SpreadElement" && parent?.type === "ObjectExpression")
+    ) {
+      untracked = true;
     }
-    for (const child of childrenOf(node)) scan(child.node, node);
+    for (const child of childrenOf(node)) scan(child.node, node, child.key);
   };
-  scan(program, undefined);
-  return { names, parents };
+  scan(program, undefined, undefined);
+  return { names, parents, untracked };
 }
 
 /** A function the script only ever calls as `new F(…)`: its one definition, no other reference. */
@@ -244,20 +325,36 @@ function onlyConstructed(binding: Binding, fn: AnyNode, trace: EscapeTrace): boo
   });
 }
 
+/** A named function expression whose own name is used for anything but `new G(…)` can call itself plainly. */
+function innerNameEscapes(fn: AnyNode, ctx: WalkContext, trace: EscapeTrace): boolean {
+  if (fn.type !== "FunctionExpression" || !fn.id) return false;
+  const binding = ctx.scopes.resolve(fn.id);
+  if (!binding) return true;
+  return binding.references.some((id) => {
+    if (binding.declarations.includes(id)) return false;
+    const parent = trace.parents.get(id);
+    return !(parent?.type === "NewExpression" && parent.callee === id);
+  });
+}
+
 /**
  * Whether `this` at the walk's current position may be the global object. It is at the top level
  * and in any function that can be called plainly. It is an ordinary member only in a function the
  * script provably never lets escape (B-234): a method of an object literal or a prototype member
- * whose name is used only as `obj.name(…)`, or a function used only as `new F(…)`. A function
- * taken as a value, passed on, aliased, called with `.call`/`.apply`/`.bind` or called plainly
- * keeps the block. Arrow functions take the `this` of the code around them. This is a static
- * guess: a member reached through a computed name the analyzer cannot resolve is not tracked.
+ * whose name is used only as `obj.name(…)`, or a function used only as `new F(…)`, whose own name
+ * (a named function expression) is not used either. A function taken as a value, passed on,
+ * aliased, called with `.call`/`.apply`/`.bind` or called plainly keeps the block, and so does
+ * every function of a script that can reach a member by a name the analyzer cannot follow
+ * (`o[k]` with an unknown `k`, `Reflect`, `Object.values`/`defineProperty`/…, a rest or spread of
+ * an object, `with`). Arrow functions take the `this` of the code around them. The names are
+ * tracked script-wide and not per object, which is deliberately conservative.
  */
-function thisIsGlobal(ctx: WalkContext, trace: EscapeTrace): boolean {
-  const chain = ctx.ancestors;
+function thisIsGlobal(chain: readonly AnyNode[], ctx: WalkContext, trace: EscapeTrace): boolean {
+  if (trace.untracked) return true;
   for (let i = chain.length - 1; i >= 0; i--) {
     const fn = chain[i]!;
     if (!isFunction(fn) || fn.type === "ArrowFunctionExpression") continue;
+    if (innerNameEscapes(fn, ctx, trace)) return true;
     const parent = chain[i - 1];
     if (parent?.type === "Property" && parent.value === fn && parent.kind === "init" && !parent.computed) {
       const key = parent.key.type === "Identifier" ? parent.key.name : parent.key.type === "Literal" ? String(parent.key.value) : undefined;
@@ -265,7 +362,8 @@ function thisIsGlobal(ctx: WalkContext, trace: EscapeTrace): boolean {
     }
     if (parent?.type === "AssignmentExpression" && parent.right === fn && parent.left.type === "MemberExpression") {
       const name = statedName(parent.left);
-      return name === undefined || trace.names.has(name);
+      if (name === undefined || trace.names.has(name)) return true;
+      return !freshReceiver(parent.left.object, chain.slice(0, i - 1), ctx, trace);
     }
     let binding: Binding | undefined;
     if (fn.type === "FunctionDeclaration" && fn.id) binding = ctx.scopes.resolve(fn.id);
@@ -274,6 +372,17 @@ function thisIsGlobal(ctx: WalkContext, trace: EscapeTrace): boolean {
     return !(binding && onlyConstructed(binding, fn, trace));
   }
   return true;
+}
+
+/** The object a member function is assigned to is never the global object: a prototype, a fresh object or an instance. */
+function freshReceiver(object: AnyNode, outer: readonly AnyNode[], ctx: WalkContext, trace: EscapeTrace): boolean {
+  if (object.type === "ThisExpression") return !thisIsGlobal(outer, ctx, trace);
+  if (object.type === "MemberExpression")
+    return statedName(object) === "prototype" && object.object.type === "Identifier" && !GLOBAL_OBJECTS.has(object.object.name);
+  if (object.type !== "Identifier") return false;
+  const binding = ctx.scopes.resolve(object);
+  const only = binding?.definitions.length === 1 ? binding.definitions[0] : undefined;
+  return only?.kind === "init" && (only.value?.type === "ObjectExpression" || only.value?.type === "NewExpression");
 }
 
 const isEcmaScriptGlobal = (name: string): boolean => serverGlobal(name)?.id === "ecmascript";
@@ -614,7 +723,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     const position = positionOf(node.computed ? node : node.property);
 
     // this[…], global[…], and the globals reached through `this.eval`, `globalThis.Packages`.
-    const globalObject = isGlobalObject(node.object, ctx.scopes) && (unwrap(node.object).type !== "ThisExpression" || thisIsGlobal(ctx, trace));
+    const globalObject = isGlobalObject(node.object, ctx.scopes) && (unwrap(node.object).type !== "ThisExpression" || thisIsGlobal(ctx.ancestors, ctx, trace));
     if (globalObject) {
       const objectName = sourceName(unwrap(node.object));
       const globals = name === undefined ? [] : lookupGlobal(name).filter((g) => g.rule !== null && (g.name === name || g.prefix));
@@ -699,8 +808,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   return {
     name: "dangerous",
     enter: {
-      Program(node) {
-        trace = traceEscapes(node);
+      Program(node, ctx) {
+        trace = traceEscapes(node, ctx.scopes);
       },
       CallExpression: visitCall,
       NewExpression(node, ctx) {

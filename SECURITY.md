@@ -223,12 +223,19 @@ suite (`test/analyzer/bypass.test.js`, B-208) holds over 70 evasion attempts tha
 These known gaps are **not** detected, and pass once the visible part of the script is approved:
 
 `this` is taken as the global object at the top level and in any function that may be called
-plainly, so `this[k]` there blocks. It is an ordinary member only in a function the script
-provably never lets escape: an object-literal, prototype or `initialize` member whose name is used
-only as `obj.name(…)` (or assigned a function), or a function used only as `new F(…)`. Taking it as
-a value, passing it, aliasing it, `.call`/`.apply`/`.bind`, a plain call, or destructuring it keeps
-the block (`Base.prototype.initialize.call(this)` therefore blocks every `initialize`). Reaching a
-member through a computed name the analyzer cannot resolve is not tracked. A plain
+plainly, so `this[k]` and `this.eval` there block. It is an ordinary member only in a function the
+script provably never lets escape: an object-literal, prototype or `initialize` member whose name
+is used only as `obj.name(…)` (or assigned a function to a fresh object, a prototype or an
+instance), or a function used only as `new F(…)`. Taking it as a value, passing it, aliasing it,
+`.call`/`.apply`/`.bind`, a plain call, destructuring it, or a named function expression that
+uses its own name keeps the block (`Base.prototype.initialize.call(this)` therefore blocks every
+`initialize`). The names are tracked script-wide, not per object, and deliberately conservatively:
+a member `m` used as a value anywhere keeps every function named `m` blocked. A script that can
+reach a member by a name the analyzer cannot follow gets no relaxation at all: a computed access
+with a key that is not a literal or a provably numeric counter (so a read `this[k]` blocks, a write
+`this[k] = v` and the copy `this[k] = opts[k]` do not), `Reflect`, `Proxy`, `Object.values` /
+`entries` / `defineProperty` / `assign` / `setPrototypeOf` and the like, `arguments.callee`,
+`__proto__`, an object rest or spread, and `with`. A plain
 `global.X` is judged as `X` (`global.eval` is `EXEC-DYNAMIC`); only a computed `global[…]` blocks.
 
 | Gap                                                                                                                                                                              | Why it passes                                                                                                                                                                                                                                                         |

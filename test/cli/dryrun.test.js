@@ -204,9 +204,10 @@ test("B-017 (AC 2): one inputHash across line endings, encodings, locales, time 
     { LANG: "de_DE.UTF-8", LC_ALL: "de_DE.UTF-8", TZ: "America/St_Johns" },
     { LANG: "C", LC_ALL: "C", TZ: "UTC" },
   ]) {
-    const child = spawnSync(process.execPath, ["--import", guard, bin, ...argv(utf16), "--dry-run"], {
+    // Through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
+    const child = spawnSync(process.execPath, [bin, ...argv(utf16), "--dry-run"], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH, ...env, ...locale, AI4SNOW_TRANSPORT: "fetch" },
+      env: { PATH: process.env.PATH, ...env, ...locale, AI4SNOW_TRANSPORT: "fetch", NODE_OPTIONS: `--import=${guard}` },
     });
     assert.equal(child.status, 0, child.stdout + child.stderr);
     assert.equal(JSON.parse(child.stdout).inputHash, inputHash, JSON.stringify(locale));

@@ -56,6 +56,24 @@ test("the bin passes node's own flags in: an allowed one reaches the protected r
   for (const output of [allowed, refused]) assert.doesNotMatch(output.stdout + output.stderr, /fetch-guard/, "the flag's value is never shown");
 });
 
+/** The JSON object that starts at `at` in `text`, whatever follows it on its line. */
+function jsonObjectAt(text, at) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return JSON.parse(text.slice(at, i + 1));
+  }
+  throw new Error("no whole JSON object at " + at);
+}
+
 test("FIX-017: node's own flags outside the allow-list exit 64 before any profile is read, on every command; none or an allowed one starts the CLI", () => {
   const env = testEnv();
   const home = tempDir("ai4snow-bin-home-");
@@ -79,9 +97,11 @@ test("FIX-017: node's own flags outside the allow-list exit 64 before any profil
       const out = spawn(flags, args);
       assert.equal(out.status, 64, label);
       assert.ok(!out.stdout.includes(password) && !out.stderr.includes(password), `${label}: the password is never printed`);
-      // The trace's own lines come before and after the envelope.
-      const line = out.stdout.split("\n").find((text) => text.startsWith('{"v":1,"command":"bin"'));
-      const envelope = JSON.parse(line);
+      // The trace's own output comes before and after the envelope, also on its line: the trace
+      // prints the calls that write it, and on Windows its buffer can end without a line break.
+      const at = out.stdout.indexOf('{"v":1,"command":"bin"');
+      assert.ok(at >= 0, `${label}: the envelope is on stdout (${out.stdout.length} bytes)`);
+      const envelope = jsonObjectAt(out.stdout, at);
       assert.deepEqual([envelope.ok, envelope.failure], [false, "usage"], label);
       assert.ok(envelope.message.startsWith(`node was started with ${named}, `), `${label}: ${envelope.message}`);
       assert.match(envelope.hint, /^run ai-4-snow without node flags/);

@@ -97,7 +97,7 @@ export interface CaptureContext {
 
 /**
  * The instance's identity as the meta marker read it (B-312): property and session reads,
- * no database query. Property names provisional: verify with B-219.
+ * no database query. Property names provisional (verify: PF-a-10, PF-b-3).
  */
 export interface LiveIdentity {
   /** glide property instance_name. */
@@ -260,11 +260,11 @@ export function scriptLiteral(value: unknown): string {
 // has no mustInsert or mustUpdate at all (B-227). Global scope only: gs.print is the printer,
 // since scoped runs are refused until B-220 (R-03). The replacer uses no Java
 // reflection (R-03): host objects are told apart by their [[Class]] tag and by
-// duck typing. verify with B-219: Rhino's [[Class]] of Java/Glide objects
-// ("JavaObject", "GlideRecord", ...), GlideUpdateSet.get(), gs.getCurrentApplicationId(),
-// the instance_name/instance_id properties, gs.getSession().getCurrentDomainID(),
-// gs.getErrorMessages()/getInfoMessages() in global, and that a 500 KB gs.print line
-// and a 2 MB page answer come back whole.
+// duck typing. Provisional (verify: PF-a-10, PF-b-3, PF-b-4): GlideUpdateSet.get(),
+// gs.getCurrentApplicationId() and the instance_name/instance_id properties. Unobserved:
+// B-138 observes Rhino's [[Class]] of Java/Glide objects ("JavaObject", "GlideRecord", ...),
+// gs.getSession().getCurrentDomainID(), gs.getErrorMessages()/getInfoMessages() in global,
+// and that a 500 KB gs.print line and a 2 MB page answer come back whole.
 //
 // B-227: what the script does to built-ins and globals must not change the wrapper's own
 // markers (error, capped, meta, and the records a result converts). Before the script's first
@@ -276,8 +276,8 @@ export function scriptLiteral(value: unknown): string {
 // capped and meta markers by hand from strings, so no toJSON, setter or replaced global
 // reaches them, and prints nothing for a non-string E or M (only its own epilogue calls emit).
 // The script's result goes through the captured JSON.stringify, so a toJSON of its own still
-// applies to it. verify with B-219: Function.prototype.bind in the global scope (without it,
-// the uncurried calls fall back to .call) and bound Java methods.
+// applies to it. Unobserved: B-138 observes Function.prototype.bind in the global scope
+// (without it, the uncurried calls fall back to .call) and bound Java methods.
 const PRELUDE_START = [
   "(function (P, COMPILER) {",
   "var NONCE = P.nonce, CHUNK = P.chunk, MAX = P.max, converted = 0;",
@@ -478,9 +478,9 @@ function prelude(params: PreludeParams, slots?: WrapHooks["slots"]): string {
 // The user's script travels as a string in the run's literal (P.body) and is compiled by
 // `before()` with the global Function (a syntax check that cannot break out of the wrapper) and
 // then with eval in this function's scope, so its line numbers are its own; the platform's
-// first sight of it is the wrapper's, not a compile error of the page. verify with B-219:
-// Function and eval in the global scope, and the lineNumber of a SyntaxError and of a thrown
-// error from eval'd code.
+// first sight of it is the wrapper's, not a compile error of the page. Unobserved: FIX-051
+// observes Function and eval in the global scope, and the lineNumber of a SyntaxError and of a
+// thrown error from eval'd code.
 const WRAPPER_START = "(function () { var __a4s = ";
 const WRAPPER_COMPILER = "function (s) { return eval(s); }";
 const WRAPPER_INNER = "; var A4S = __a4s.api; try { __a4s.before(); var __ai4snowResult = __a4s.run();";

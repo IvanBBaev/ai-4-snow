@@ -5,7 +5,7 @@
     "glideQueryFilters: GlideQuery methods that filter the rows of the chain they are called on.",
     "notificationEvents: event names that look like notifications; gs.eventQueue with such a literal name gives SIDE-EMAIL.",
     "globalObjects: identifiers that name the global object, like `this` at the top of the script; a computed member on them is EXEC-DYNAMIC-MEMBER.",
-    "verified: false marks behaviour not taken from the product documentation. B-219 confirms it on a PDI."
+    "verified: false marks behaviour not taken from the product documentation. B-139 confirms it per family on a PDI."
   ],
   "recordFilters": [
     { "method": "addQuery", "kind": "query-or-field", "verified": true },

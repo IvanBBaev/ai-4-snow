@@ -4,24 +4,11 @@
 // Read-only only: the scripts return constants or read sys_* metadata.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync } from "node:fs";
 import { EXIT } from "../../build/errors.js";
-import { CHUNK_SIZE } from "../../build/protocol.js";
+import { DEFAULT_MAX_RESULT_KB } from "../../build/protocol.js";
 
-/** 3 MiB of "x": large enough to stress the transfer and the stdout cap (B-014). */
+/** 3 MiB of "x": three times the 1 MB `--max-result` cap (R-19, I2-PLAT-08). */
 export const LARGE_RESULT_CHARS = 3 * 1024 * 1024;
-
-/** The printed lines of the large result as wrapper v2 emits them: numbered chunks of its JSON (B-217), then the meta marker. */
-function largeResultLines() {
-  const json = JSON.stringify("x".repeat(LARGE_RESULT_CHARS));
-  const total = Math.ceil(json.length / CHUNK_SIZE);
-  return Array.from(
-    { length: total },
-    (_, i) => `*** Script: @@A4S:{{NONCE}}:R#${i + 1}/${total}@@${json.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).replace(/"/g, "&quot;")}<BR/>`,
-  )
-    .concat(`*** Script: @@A4S:{{NONCE}}:M@@{&quot;capture&quot;:{}}<BR/>`)
-    .join("");
-}
 
 export const SCENARIOS = [
   {
@@ -66,7 +53,7 @@ export const SCENARIOS = [
     async body(session) {
       // The analyzer never sends a script that does not parse; ES2015 syntax parses, but
       // the platform's ES5 mode refuses it. --force sends it (ES-LEVEL is a fix finding).
-      // The page carries no marker of the wrapper: its recording shows B-219 the platform's
+      // The page carries no marker of the wrapper: its recording (B-138) shows the platform's
       // wording, either of the two the CLI reads as a compile error (B-232).
       const { exit, json } = await session.cli(["run", "--no-history", "--force"], { stdin: "let x = 1;\nreturn x;" });
       // B-279: no marker of the wrapper proves nothing ran, so the page is unproven, not a compile error.
@@ -80,36 +67,28 @@ export const SCENARIOS = [
   },
   {
     id: "large-result",
-    title: "a 3 MB result",
-    replay: {
-      expand: (exchanges) =>
-        exchanges.map((e) =>
-          e.response.body.includes("{{LARGE_RESULT}}")
-            ? { ...e, response: { ...e.response, body: e.response.body.replace("{{LARGE_RESULT}}", largeResultLines()) } }
-            : e,
-        ),
-    },
+    title: "a 3 MB result against the 1 MB cap",
     async body(session) {
-      const { exit, json, stdout, stderr } = await session.cli(["run", "--no-history"], { stdin: `return new Array(${LARGE_RESULT_CHARS} + 1).join('x');` });
+      const stdin = `return new Array(${LARGE_RESULT_CHARS} + 1).join('x');`;
+      // I2-PLAT-08: `--max-result` caps the result's JSON at 1 MB by default, and the wrapper the
+      // CLI posts carries the cap, so the 3 MB never cross the wire.
+      const cap = DEFAULT_MAX_RESULT_KB * 1024;
+      const { exit, json, stdout, stderr } = await session.cli(["run", "--no-history"], { stdin });
       assert.equal(exit, EXIT.ok, stderr);
-      // Above the 16 KB stdout budget the document is spilled to a file; stdout gets a summary.
+      // The capped marker came back instead of the result: the result's length and shape only.
+      assert.deepEqual([json.ok, json.ran, json.returned, json.result], [true, "yes", false, undefined]);
+      assert.deepEqual(json.resultCapped, { chars: LARGE_RESULT_CHARS + 2, shape: "string", limit: cap });
+      assert.ok(
+        json.warnings?.some((warning) => warning.includes("above the --max-result cap")),
+        JSON.stringify(json.warnings),
+      );
+      assert.equal(json.truncated, undefined, "nothing to spill: the result stayed on the instance");
       assert.ok(Buffer.byteLength(stdout) <= 16_384, `stdout is ${Buffer.byteLength(stdout)} bytes`);
-      assert.equal(json.truncated, true);
-      assert.equal(json.returned, true);
-      assert.equal(json.result, undefined, "the result itself stays in the file");
-      assert.ok(json.bytes > LARGE_RESULT_CHARS, `bytes: ${json.bytes}`);
-      // The spill's advice is `spillHint`; `hint` stays the run's own (B-275).
-      assert.ok(json.resultShape !== undefined && typeof json.spillHint === "string" && json.hint === undefined);
-      try {
-        assert.ok(existsSync(json.out), "the spill file exists");
-        const spilled = JSON.parse(readFileSync(json.out, "utf8"));
-        assert.equal(Buffer.byteLength(readFileSync(json.out)), json.bytes);
-        assert.equal(spilled.ok, true);
-        assert.equal(spilled.result.length, LARGE_RESULT_CHARS);
-        assert.match(spilled.result, /^x+$/);
-      } finally {
-        rmSync(json.out, { force: true });
-      }
+      // The dry run comes last: a recording is described by its session's first run (harness.mjs).
+      // The wrapper alone is above the default stdout budget, which would spill it.
+      const dry = await session.cli(["run", "--dry-run", "--show-wrapped", "--max-stdout", "65536"], { stdin });
+      assert.equal(dry.exit, EXIT.ok, dry.stderr);
+      assert.ok(dry.json.wrapped?.includes(`"max":${cap}`), "the posted wrapper carries the 1 MB cap");
     },
   },
   {

@@ -104,7 +104,7 @@ export class UiSession {
 
   /**
    * Asks the instance to cancel this session's running transaction (the page the platform's
-   * "transaction in progress" screen uses). Unverified endpoint: B-219 confirms it.
+   * "transaction in progress" screen uses). The endpoint is unobserved: B-140 (PDI-9).
    */
   async cancelTransaction(deadlineMs: number): Promise<"requested" | "failed"> {
     const answer = await bounded(this.send("GET", "cancel_my_transaction.do", undefined, AbortSignal.timeout(deadlineMs), deadlineMs), deadlineMs);

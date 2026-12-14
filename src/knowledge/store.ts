@@ -97,7 +97,7 @@ export interface MetaIdentity {
   /** The instance key derived from the host (B-301); absent in v1 knowledge. */
   key?: string;
   instanceName: string;
-  /** The instance's sys_id; provisional (verify with B-219), absent when unknown. */
+  /** The instance's sys_id; provisional (verify: PF-a-10), absent when unknown. */
   instanceId?: string;
 }
 
@@ -115,7 +115,7 @@ export interface KnowledgeMeta {
   /** Family and patch, e.g. "xanadu-patch1-hotfix1"; "" when the build tag does not parse. */
   release: string;
   identity: MetaIdentity;
-  /** Domain separation was active at discover time; null when unknown (detection provisional). */
+  /** Domain separation was active at discover time; null when unknown (detection unobserved: B-139). */
   domainSeparated: boolean | null;
   /**
    * The domains the discover read (B-340, OD-31 Q4): `session` (the default; a plain query()) or

@@ -3,5 +3,5 @@
   "family": null,
   "buildTag": null,
   "sanitizerVersion": 1,
-  "description": "Synthetic stand-in for the live 3 MB result; the harness expands {{LARGE_RESULT}} into the chunked result lines wrapper v2 prints (fixtures are capped at 2 MB)."
+  "description": "Synthetic stand-in for the live 3 MB result against the 1 MB --max-result cap: the wrapper prints its start marker, the capped marker with the result's length and shape, then its meta marker (I2-PLAT-08)."
 }

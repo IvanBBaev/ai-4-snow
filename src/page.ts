@@ -11,7 +11,7 @@ export const SCRIPTS_PAGE = "sys.scripts.do";
 export const PRINT_PREFIX = "*** Script: ";
 
 const COMPLETION_MARKER = /Script completed in scope ([^:<]+):/;
-/** The platform's two wordings of a script that did not compile (B-232; verify with B-219). */
+/** The platform's two wordings of a script that did not compile (B-232; unobserved: B-140). */
 const COMPILE_ERROR = /^(Script compilation error|Javascript compiler exception)/i;
 const PLATFORM_ERROR = /^(Script compilation error|Javascript compiler exception|Script execution error|Evaluator:)/;
 const HISTORY_LINK = /sys_script_execution_history\.do\?sys_id=([0-9a-f]{32})/i;
@@ -37,12 +37,12 @@ export interface PageOutput {
  * The platform's status header: its own markup after the "Script completed in scope …" line
  * and before the first <pre>, where the output starts. The platform writes its links there,
  * with the completion line and ahead of the output: the execution history and recovery link,
- * and a rollback link (unverified). What the script printed (instance data, a business rule's
- * output) sits inside the <pre> blocks and cannot leave them, since the platform escapes "<";
+ * and a rollback link (unobserved: B-145). What the script printed (instance data, a business
+ * rule's output) sits inside the <pre> blocks and cannot leave them, as the platform escapes "<";
  * it may quote such a link, so links are read only from this header, the first one in it
  * being the platform's (B-255). "" when no completion line precedes the output, and when the
  * page has no <pre> at all: without it, nothing bounds the header, and every recorded page has
- * one. Layout provisional: verify with B-219.
+ * one. The history link is provisional (verify: PF-b-5), the layout unobserved: B-138.
  */
 function statusHeader(html: string): string {
   const output = html.search(/<pre\b/i);
@@ -55,8 +55,8 @@ function statusHeader(html: string): string {
 /**
  * A line the platform wrote itself that reports an error (`Evaluator: …`, `Script compilation
  * error …`, `Javascript compiler exception …`): not printed by a script, so it has no print
- * prefix. Which lines reach the page (a business rule's errors, for example) is provisional:
- * verify with B-219.
+ * prefix: a printed `Evaluator:` line keeps it (provisional, verify: PF-b-6). Which lines reach
+ * the page (a business rule's errors, for example) is unobserved: B-140.
  */
 export function isPlatformErrorLine(line: string): boolean {
   return !line.startsWith(PRINT_PREFIX) && PLATFORM_ERROR.test(line);
@@ -138,13 +138,13 @@ export function parseScriptResponse(html: string): PageOutput | null {
     scope: completed[1].trim(),
     historyId: header.match(HISTORY_LINK)?.[1] ?? "",
   };
-  // verify with B-145 (P6): the link the page shows when rollback recording is on. The run's context is the history row's, read after the run.
+  // unobserved: B-145 (P6) records the link the page shows when rollback recording is on. The run's context is the history row's, read after the run.
   const rollbackContext = header.match(ROLLBACK_LINK)?.[1];
   if (rollbackContext) result.rollbackContext = rollbackContext;
-  // A printed line ("*** Script: Evaluator: ...") is script output, not a platform error.
-  // verify: gs.print newline rendering (B-219). A gs.print of "a\nEvaluator: x" may still
-  // render its second line without the print prefix; once a wrapper marker was read, such a
-  // line no longer decides the outcome (runner, B-255).
+  // A printed line ("*** Script: Evaluator: ...") is script output, not a platform error
+  // (provisional, verify: PF-b-6). gs.print's newline rendering is unobserved: B-138. A gs.print
+  // of "a\nEvaluator: x" may still render its second line without the print prefix; once a
+  // wrapper marker was read, such a line no longer decides the outcome (runner, B-255).
   const failure = output.split("\n").find(isPlatformErrorLine);
   if (failure) result.platformError = failure;
   return result;
@@ -153,7 +153,7 @@ export function parseScriptResponse(html: string): PageOutput | null {
 // ---------------------------------------------------------------------------
 // Login and form classification (C3, ARCH-01, ARCH-02, QA-06). The instance answers a
 // failed sign-in or a refused form with a page, not an error code; these readers name it.
-// Every marker is provisional until B-219 checks it against a live instance.
+// Every marker is unobserved: B-138 records the pages a PDI can produce, B-223 the MFA pages.
 
 /** Why the sign-in failed: the user, the password or the login method must change. */
 export type AuthReason = "credentials" | "mfa" | "sso" | "locked" | "password_change" | "unknown";
@@ -170,33 +170,33 @@ export interface PageAnswer {
 }
 
 /** The developer portal a hibernating PDI redirects to. */
-// provisional: verify in B-219
+// unobserved: B-138
 export const HIBERNATING_HOST = /(^|\.)developer\.servicenow\.com$/i;
-// provisional: verify in B-219
+// unobserved: B-138
 export const HIBERNATING_MARKER = /\b(instance|it) (is|has been) hibernat|\bhibernating\b|\bwake (up )?(your|the) instance\b/i;
-// provisional: verify in B-219
+// unobserved: B-138
 export const MAINTENANCE_MARKER = /\b(undergoing|under|scheduled|for) maintenance\b|\btemporarily unavailable\b|\binstance is (currently )?unavailable\b/i;
 /** The MFA challenge and enrolment pages. */
-// provisional: verify in B-219
+// unobserved: B-223
 export const MFA_PAGE = /\b(validate_multifactor_auth_code|multifactor_auth_setup|mfa_enrol\w*|mfa_setup)\.do\b/i;
 /** A redirect into single sign-on, or an auto-posted SAML request. */
-// provisional: verify in B-219
+// unobserved: B-138
 export const SSO_LOCATION = /\b(login_with_sso|external_login_page|saml_redirector)\.do\b|\/saml2?\b|\/sso\b|\/oauth2?\/authorize\b/i;
-// provisional: verify in B-219
+// unobserved: B-138
 export const SSO_MARKER = /\bname\s*=\s*["']SAMLRequest["']/i;
-// provisional: verify in B-219
+// unobserved: B-138
 export const LOCKED_MARKER = /\b(user|account) (is |has been )?locked( out)?\b|\blocked out\b/i;
-// provisional: verify in B-219
+// unobserved: B-138
 export const PASSWORD_CHANGE_MARKER =
   /\b(change_password|password_change|sys_user_change_password)\.do\b|\bpassword (has )?expired\b|\bmust change (your )?password\b/i;
 /** Scripts - Background behind an elevated role (e.g. security_admin) that is not active at login. */
-// provisional: verify in B-219
+// unobserved: B-138
 export const ELEVATION_MARKER = /\belevat(e|ed|ion) (of )?(roles?|privileges?)\b|\brequires? (an )?elevated role\b/i;
 /** The form refused to a signed-in user without the role glide.script_processor.admin names. */
-// provisional: verify in B-219
+// unobserved: B-138
 export const NO_ACCESS_MARKER =
   /\bsecurity restricted\b|\bsecurity constraints prevent access\b|\bnot authori[sz]ed to (view|access)\b|\byou do not have (the )?(permission|access|rights?)\b|\binsufficient (rights|privileges)\b/i;
-// provisional: verify in B-219
+// unobserved: B-138
 export const LOGIN_LOCATION = /(^|\/)login\.do\b/i;
 
 /** Longest excerpt of an unrecognised page that the output carries. */

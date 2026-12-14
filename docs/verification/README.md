@@ -80,6 +80,62 @@ paused or resumed state and no date check, as nothing expires any more.
 - `contradicted`: observations of the family disagree; both rows stay, and what the fact would
   gate stays off for the family that disagrees (B-139).
 
+### A check
+
+What a check may be (OD-28 Q7, F1), on a PDI of a supported family, Yokohama and later with the
+UI in English (OD-06, E5-Q3):
+
+- Its script is generated from the shipped code by `scripts/fact-script.mjs`: today `pageScript`
+  and `INSTANCE_SCRIPT`, which `run` wraps in the wrapper and the prelude's slots
+  (`src/prelude/`, B-279), so every run observes those too. A hand-written probe alone never
+  makes a finding.
+- Its oracle, the expected outcome, and its control, the probe that tells the outcomes apart, are
+  fixed in its entry before the run, and the role that owns the area reviews them.
+- The script passes `check` (a read: `mode: read`, `decision: pass`; a control the analyzer
+  blocks is sent with `--force`, on a PDI only), then `run --dry-run`, and is read line by line
+  before it is sent. A write runs only on scratch records created and deleted in the run (B-140,
+  B-145).
+- A run leaves its script, its trailer and its result in the instance's execution history, so a
+  script returns counts, booleans and metadata only, a `--reason` or `--ticket` is neutral, and
+  only the CLI's own rows of execution history are read.
+
+```sh
+npm run build
+node scripts/fact-script.mjs --list         # the entries and the rows each observes
+node scripts/fact-script.mjs page-first     # its script, sha256, oracle and control
+mkdir -p .ai4snow && node scripts/fact-script.mjs page-first --script > .ai4snow/fact.js
+```
+
+The last line writes the script alone into the git-ignored `.ai4snow/` folder, where `check`
+reads it (OD-37).
+
+### The generator columns
+
+- `generator` names one or more `fact` entries of `fact-script` whose rows include the row's id.
+  A `control` entry is never a row's generator, and a hand-written probe has no entry, so a row
+  without a generated script stays `provisional` (rule 4).
+- `script sha256` holds the sha256 `fact-script` printed for each script the row rests on, its
+  generators' first: `check` reports the same value as `scriptHash` for that file. A change to
+  the shipped code changes the hash; the row keeps the one it ran with, of its `CLI commit`.
+- `oracle` and `control` restate the entry's in the writer's own words (rule 1).
+- An item adds the entry of its fact with the shipped code that runs it, before the run, and the
+  row's id to the entry's rows when it writes the row (B-138, B-139, B-140, B-145, B-146). A fact
+  checked inside the wrapper runs with a slot of `src/prelude/`, and the item that fills the slot
+  adds its entry.
+
+### Markers and conformance cases
+
+A comment in `src/` that says `provisional`, `unverified` or `verified: false` names the rows it
+rests on: `verify: PF-c-37`, or `verify: PF-a-10, PF-b-3`. A fact no row holds yet is
+`unobserved` and names the item that observes it, `unobserved: B-138`, and no comment points to
+a parked item. The analyzer's `verified` flags in `src/analyzer/data/` are switches, which B-139
+and B-140 raise per family (OD-61 E1-B-281). `test/platform-facts.test.js` checks the markers,
+the generator columns and `fact-script`'s output.
+[`test/fake-glide-conformance.test.js`](../../test/fake-glide-conformance.test.js) holds one case
+per fact the fake runtime follows, first implicit grouping, `getValue` in UTC, the content of
+execution history and the print prefix (OD-28); a case gates once its row is `observed` or
+`verified-family`, and runs as a todo before (rule 5).
+
 ## The cut checklists
 
 [cut-0.9-internal.md](cut-0.9-internal.md) is the checklist of milestone 0.9-internal (OD-39 C18;

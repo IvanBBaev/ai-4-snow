@@ -1,0 +1,227 @@
+// The script's literal write targets (B-034; OD-53 I4-U3). Pure: no I/O.
+//
+// One walk rule that reports nothing: it collects the tables a script writes records to (a table
+// the analyzer resolves to a literal, with the ops its write methods run), the fields the script
+// sets on records of those tables, and the system properties it sets by a literal name. The CLI
+// hands them to the wrapper, whose `before()` checks them against its copy of the never list
+// before the script's first line: a second place for the list (defence in depth), not a
+// replacement for the analyzer's rule (rules/never.ts), which also judges the writes it cannot
+// resolve. A target here is one the never rule sees as well, so `before()` refuses nothing the
+// analyzer lets through on its own.
+
+import type { AnyNode, AssignmentExpression, CallExpression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
+import { effectsAt, stripGlobal } from "../api.js";
+import { staticPropertyName } from "../ast.js";
+import { parseEncodedQuery } from "../encoded-query.js";
+import type { WriteOp, WriteTargets } from "../types.js";
+import { aliasedGlobalName, globalName, type AbstractValue } from "../values.js";
+import type { WalkContext, WalkRule } from "../walk.js";
+import { normalizeNeverName } from "../../never/index.js";
+import { isNeverMethod, neverGlobalOps, neverMethodOps } from "./never.js";
+
+/** Where the rule leaves its result: set in `finish`, when the walk ran to its end. */
+export interface TargetsSink {
+  targets?: WriteTargets;
+}
+
+const FIELD_SETTERS: ReadonlySet<string> = new Set(["setValue", "setDisplayValue"]);
+/** GlideQuery's writes whose first argument is the object of the fields they set. */
+const GLIDE_QUERY_WRITES: ReadonlySet<string> = new Set(["insert", "update", "insertOrUpdate", "updateMultiple"]);
+const OP_ORDER: readonly WriteOp[] = ["insert", "update", "delete"];
+
+const unwrap = (node: AnyNode): AnyNode => (node.type === "ChainExpression" || node.type === "ParenthesizedExpression" ? unwrap(node.expression) : node);
+
+/** The literal tables of the records a value may be. */
+const recordTables = (values: readonly AbstractValue[]): string[] =>
+  values.flatMap((v) => ((v.kind === "GR" || v.kind === "GQ") && v.table !== null ? [v.table] : []));
+
+interface TableTargets {
+  ops: Set<WriteOp>;
+  fields: Set<string>;
+  fieldsUnknown: boolean;
+}
+
+/** The literal write targets of a script, as one rule of the shared walk. */
+export function targetsRule(sink: TargetsSink): WalkRule {
+  const tables = new Map<string, TableTargets>();
+  const properties = new Set<string>();
+
+  const tableOf = (table: string): TableTargets => {
+    const name = normalizeNeverName(table);
+    let entry = tables.get(name);
+    if (!entry) {
+      entry = { ops: new Set(), fields: new Set(), fieldsUnknown: false };
+      tables.set(name, entry);
+    }
+    return entry;
+  };
+  const addOps = (names: Iterable<string | null>, ops: readonly WriteOp[]): void => {
+    for (const name of names) if (name !== null) for (const op of ops) tableOf(name).ops.add(op);
+  };
+  /** A field set on records of `names`; `undefined` is a field the analyzer cannot name. */
+  const addField = (names: readonly string[], field: string | undefined): void => {
+    for (const name of names) {
+      if (field === undefined) tableOf(name).fieldsUnknown = true;
+      else tableOf(name).fields.add(normalizeNeverName(field));
+    }
+  };
+  const argText = (node: AnyNode | undefined, ctx: WalkContext): string | undefined =>
+    node && node.type !== "SpreadElement" ? ctx.values.stringOf(node) : undefined;
+  const memberName = (node: MemberExpression, ctx: WalkContext): string | undefined =>
+    staticPropertyName(node) ?? (node.computed ? ctx.values.stringOf(node.property) : undefined);
+
+  /** The keys of a GlideQuery write's object literal; anything else sets fields named at run time. */
+  const objectFields = (names: readonly string[], arg: AnyNode | undefined, ctx: WalkContext): void => {
+    const object = arg ? unwrap(arg) : undefined;
+    if (object?.type !== "ObjectExpression") {
+      addField(names, undefined);
+      return;
+    }
+    for (const property of object.properties) {
+      if (property.type === "SpreadElement") addField(names, undefined);
+      else if (property.computed) addField(names, ctx.values.stringOf(property.key));
+      else addField(names, property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" ? String(property.key.value) : undefined);
+    }
+  };
+
+  /** The objects of the enclosing `with` statements, innermost last. */
+  const withObjects: AnyNode[] = [];
+  /** A name the script does not bind: inside `with`, it may be a member of the object. */
+  const unbound = (id: AnyNode, ctx: WalkContext): boolean => {
+    if (id.type !== "Identifier") return false;
+    const binding = ctx.scopes.resolve(id);
+    return !binding || binding.kind === "implicit";
+  };
+
+  /** `name(…)` inside `with (object)`: a write method or field setter of a record, or `setProperty` of `gs`. */
+  const withCall = (name: string, node: CallExpression, ctx: WalkContext): void => {
+    for (const object of withObjects) {
+      const values = ctx.values.valueOf(object);
+      if (isNeverMethod(name)) addOps(recordTables(values), neverMethodOps(name));
+      if (FIELD_SETTERS.has(name))
+        addField(
+          values.flatMap((v) => (v.kind === "GR" && v.table !== null ? [v.table] : [])),
+          argText(node.arguments[0], ctx),
+        );
+      if (name === "setProperty" && globalName(object, ctx.scopes) === "gs") {
+        const arg = node.arguments[0];
+        if (arg && arg.type !== "SpreadElement") for (const v of ctx.values.valueOf(arg)) if (v.kind === "Str") properties.add(normalizeNeverName(v.value));
+      }
+    }
+  };
+
+  /** Record writes, property writes and field setters of a call. */
+  const call = (node: CallExpression, ctx: WalkContext): void => {
+    for (const match of effectsAt(node, ctx)) {
+      const entry = match.entry;
+      if (entry.kind !== "method") continue;
+      if (entry.dml) {
+        addOps(match.tables, neverMethodOps(entry.method));
+        // The wrapper's helpers (`A4S.mustInsert(gr)`): the record is the argument.
+        if (entry.class === "A4S") {
+          const arg = node.arguments[0];
+          if (arg && arg.type !== "SpreadElement") addOps(recordTables(ctx.values.valueOf(arg)), neverMethodOps(entry.method));
+        }
+      }
+      if (entry.rule === "WRITE-PROPERTY") {
+        const arg = node.arguments[0];
+        if (arg && arg.type !== "SpreadElement") {
+          for (const v of ctx.values.valueOf(arg)) if (v.kind === "Str") properties.add(normalizeNeverName(v.value));
+        }
+      }
+    }
+    const callee = unwrap(node.callee);
+    // Inside `with (record) { … }`, a call of a name the script does not bind is a method of the record, as the never rule reads it.
+    if (callee.type === "Identifier") {
+      if (withObjects.length > 0 && unbound(callee, ctx)) withCall(callee.name, node, ctx);
+      return;
+    }
+    if (callee.type !== "MemberExpression") return;
+    const name = memberName(callee, ctx);
+    if (name === undefined) return;
+    const receiver = ctx.values.valueOf(callee.object);
+    // `GlideProperties.set(name, v)`, also through an alias: a property write the catalogue lacks.
+    if (name === "set" && stripGlobal(globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes) ?? "") === "GlideProperties") {
+      const arg = node.arguments[0];
+      if (arg && arg.type !== "SpreadElement") {
+        for (const v of ctx.values.valueOf(arg)) if (v.kind === "Str") properties.add(normalizeNeverName(v.value));
+      }
+    }
+    if (name === "applyEncodedQuery" || name === "applyTemplate") {
+      // An encoded query's fields are set; a template's, or a query the analyzer cannot read, are named at run time.
+      const records = receiver.flatMap((v) => (v.kind === "GR" && v.table !== null ? [v.table] : []));
+      const query = name === "applyEncodedQuery" ? argText(node.arguments[0], ctx) : undefined;
+      const parsed = query === undefined ? undefined : parseEncodedQuery(query);
+      if (records.length > 0) {
+        if (!parsed || parsed.errors.length > 0) addField(records, undefined);
+        for (const field of parsed?.fields ?? []) addField(records, field.path[0]);
+      }
+    }
+    if (FIELD_SETTERS.has(name)) {
+      // `gr.setValue(f, v)` on a record; `gr.f.setValue(v)` on an element.
+      const records = receiver.flatMap((v) => (v.kind === "GR" && v.table !== null ? [v.table] : []));
+      if (records.length > 0) addField(records, argText(node.arguments[0], ctx));
+      for (const v of receiver) if (v.kind === "Element" && v.table !== null) addField([v.table], v.path[0]);
+    }
+    if (GLIDE_QUERY_WRITES.has(name)) {
+      const queries = receiver.flatMap((v) => (v.kind === "GQ" && v.table !== null ? [v.table] : []));
+      if (queries.length > 0) objectFields(queries, node.arguments[0], ctx);
+    }
+  };
+
+  /**
+   * `gr.f = v`, `gr['f'] = v`: a field set on a record. Inside `with (gr) { … }`, a name the script
+   * does not bind may be a field of the record: it counts as one, as the never rule counts it.
+   */
+  const assignment = (node: AssignmentExpression, ctx: WalkContext): void => {
+    const left = unwrap(node.left);
+    if (left.type === "Identifier") {
+      if (withObjects.length === 0 || !unbound(left, ctx)) return;
+      for (const object of withObjects) {
+        const records = ctx.values.valueOf(object).flatMap((v) => (v.kind === "GR" && v.table !== null ? [v.table] : []));
+        if (records.length > 0) addField(records, left.name);
+      }
+      return;
+    }
+    if (left.type !== "MemberExpression") return;
+    const records = ctx.values.valueOf(left.object).flatMap((v) => (v.kind === "GR" && v.table !== null ? [v.table] : []));
+    if (records.length > 0) addField(records, memberName(left, ctx));
+  };
+
+  /** A global that takes its table as an argument (`new GlideMultipleDelete('t')`). */
+  const global = (node: AnyNode, ctx: WalkContext): void => {
+    for (const match of effectsAt(node, ctx)) {
+      if (match.entry.kind === "global" && match.entry.tableArg !== undefined) addOps(match.tables, neverGlobalOps(match.entry.name));
+    }
+  };
+
+  return {
+    name: "targets",
+    enter: {
+      CallExpression: call,
+      AssignmentExpression: assignment,
+      WithStatement(node) {
+        withObjects.push(node.object);
+      },
+      Identifier: global,
+      MemberExpression: global,
+    },
+    leave: {
+      WithStatement() {
+        withObjects.pop();
+      },
+    },
+    finish() {
+      const written = [...tables.entries()]
+        .filter(([, entry]) => entry.ops.size > 0)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([table, entry]) => ({
+          table,
+          ops: OP_ORDER.filter((op) => entry.ops.has(op)),
+          ...(entry.fields.size > 0 ? { fields: [...entry.fields].sort() } : {}),
+          ...(entry.fieldsUnknown ? { fieldsUnknown: true as const } : {}),
+        }));
+      if (written.length > 0 || properties.size > 0) sink.targets = { tables: written, properties: [...properties].sort() };
+    },
+  };
+}

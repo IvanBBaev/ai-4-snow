@@ -1,4 +1,57 @@
+import { neverRows, NEVER_LIST, type NeverList, type NeverRow } from "../never/index.js";
 import type { PreludeSlot } from "./types.js";
 
-/** The never slot: empty until its item fills it (B-279). */
-export const slot: PreludeSlot = () => ({});
+/**
+ * The never list as `before()` holds it (B-034; OD-53 I4-U3): the rows that apply outside a
+ * frame, each matcher without its `source` and `verified`, and the file's version. Generated from
+ * src/never/never-v1.json when the wrapper is built; test/prelude/never.test.js parses the copy
+ * back out of a posted script and compares it with the file's rows, and the write-mode golden
+ * wrapper (test/golden/wrapper-v2-write.js) pins its bytes.
+ */
+export function neverCopy(list: Pick<NeverList, "version"> & { rows: readonly NeverRow[] } = { version: NEVER_LIST.version, rows: neverRows() }): unknown {
+  return {
+    version: list.version,
+    rows: list.rows.map((row) => ({
+      id: row.id,
+      match: row.match.map(({ source: _source, verified: _verified, ...matcher }) => matcher),
+    })),
+  };
+}
+
+// The check, ES5 on one line each. A name is compared trimmed and in lower case, a pattern's
+// trailing `*` matches by prefix, as src/never/index.ts does. A table target matches a matcher
+// when the table and one of its ops do and, for a matcher narrowed to fields, when the run sets
+// one of them (or, with `fieldNamedAtRunTime`, a field the analysis could not name). A target
+// without ops counts as every op (fail closed). A property is taken by the first matcher, in file
+// order, that matches it, so `ai4snow.policy` is WRITE-POLICY-PROPERTY.
+const CHECK = [
+  "function neverName(x) { return str(x).replace(/^\\s+|\\s+$/g, '').toLowerCase(); }",
+  "function neverIn(list, n) { var i, p; for (i = 0; i < list.length; i++) { p = list[i]; if (p.charAt(p.length - 1) === '*' ? n.indexOf(p.substring(0, p.length - 1)) === 0 : n === p) { return true; } } return false; }",
+  "function neverField(w, m) { var f = w.fields || [], i; if (!m.fields) { return ''; } for (i = 0; i < f.length; i++) { if (neverIn(m.fields, neverName(f[i]))) { return '.' + neverName(f[i]); } } return m.fieldNamedAtRunTime && w.fieldsUnknown === true ? '.<a field named at run time>' : null; }",
+  "function neverTable(w) { var n = neverName(w.table), ops = w.ops && w.ops.length ? w.ops : ['insert', 'update', 'delete'], rows = NEVER_LIST.rows, r, k, j, m, f; for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; if (!m.tables || !neverIn(m.tables, n)) { continue; } for (j = 0; j < ops.length; j++) { if (neverIn(m.ops, neverName(ops[j]))) { f = neverField(w, m); if (f !== null) { return { row: rows[r].id, target: n + f, op: neverName(ops[j]) }; } } } } } return null; }",
+  "function neverProperty(name) { var n = neverName(name), rows = NEVER_LIST.rows, r, k, m; for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; if (m.properties && neverIn(m.properties, n)) { return { row: rows[r].id, target: n }; } } } return null; }",
+  "function neverCheck(t) { var tables = (t && t.tables) || [], props = (t && t.properties) || [], hit = null, i; for (i = 0; i < tables.length && !hit; i++) { hit = neverTable(tables[i]); } for (i = 0; i < props.length && !hit; i++) { hit = neverProperty(props[i]); } return hit; }",
+];
+
+const REFUSE =
+  "var neverHit = neverCheck(P.targets); if (neverHit) { refuse('never', '{\"message\":' + q(neverHit.row + ': ' + (neverHit.op ? (neverHit.op === 'delete' ? 'a ' : 'an ') + neverHit.op + ' of ' + neverHit.target : 'a write of the property ' + neverHit.target) + \" is on the never list (version \" + NEVER_LIST.version + '). No flag unlocks this. Nothing ran; tell the user.') + ',\"row\":' + q(neverHit.row) + ',\"target\":' + q(neverHit.target) + (neverHit.op ? ',\"op\":' + q(neverHit.op) : '') + ',\"version\":' + NEVER_LIST.version + '}'); }";
+
+/**
+ * The never slot (B-034): in a write-mode run only, an ES5 literal of the never list's table,
+ * field and property rows with its version, and the `before()` check of the run's targets
+ * (`P.targets`), first in `before()`, ahead of the body's compile: a match ends with `P` `never`
+ * before line 1. A read run carries none. The story
+ * targets (B-917) and the engine's operations (B-916) join in their own items.
+ */
+export const slot: PreludeSlot = ({ write }) =>
+  write
+    ? {
+        helpers: [
+          `var NEVER_LIST = ${JSON.stringify(neverCopy())
+            .replace(/\u2028/g, "\\u2028")
+            .replace(/\u2029/g, "\\u2029")};`,
+          ...CHECK,
+        ],
+        first: [REFUSE],
+      }
+    : {};

@@ -33,6 +33,22 @@ const SCENARIOS = {
     argv: ["--write", "--reason", "fix"],
     answers: scriptsBackground(scriptOutput((m) => [P(m, "schema", { message: "A4S_SCHEMA: u_x", missing: ["incident.u_x"] }), META(m)])),
   },
+  // B-034: before() found a target of the never list and refused before line 1.
+  "never-before-line-1": {
+    argv: ["--write", "--reason", "fix"],
+    answers: scriptsBackground(
+      scriptOutput((m) => [
+        P(m, "never", {
+          message: "NEVER-EVIDENCE: a delete of sys_audit is on ai-4-snow's never list (version 1). No flag unlocks this.",
+          row: "NEVER-EVIDENCE",
+          target: "sys_audit",
+          op: "delete",
+          version: 1,
+        }),
+        META(m),
+      ]),
+    ),
+  },
   "no-marker": { answers: scriptsBackground({ body: "Script completed in scope global: script<PRE></PRE>" }) },
   "compile-unproven": {
     answers: scriptsBackground(scriptOutput(() => [{ platform: "Javascript compiler exception: syntax error (script#1)" }])),

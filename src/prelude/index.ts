@@ -73,5 +73,5 @@ export const SLOTS: Readonly<Record<SlotName, PreludeSlot>> = {
 export function preludeParts(params: PreludeParams, fills: Partial<Record<SlotName, PreludeSlot>> = {}): Required<PreludePart> {
   const parts = SLOT_NAMES.map((name) => (fills[name] ?? SLOTS[name])(params));
   const gather = (key: keyof PreludePart): string[] => parts.flatMap((part) => part[key] ?? []);
-  return { helpers: gather("helpers"), before: gather("before"), line1: gather("line1"), meta: gather("meta"), api: gather("api") };
+  return { helpers: gather("helpers"), first: gather("first"), before: gather("before"), line1: gather("line1"), meta: gather("meta"), api: gather("api") };
 }

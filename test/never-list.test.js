@@ -1,14 +1,16 @@
 // The never list (B-019; OD-42 D6, OD-53 I4-U3, OD-66 E6-Q12): one versioned data file,
 // src/never/never-v1.json, that every place enforcing it loads. Each row, through each of its
 // matchers, has a refused case and a passing neighbour at every registered place. A place
-// registers in its own item (the analyzer and its text scan here; `before()`, the change set's
-// and the frame's validators later): a row without a case for a registered place fails.
+// registers in its own item (the analyzer and its text scan here; `before()` with B-034; the
+// change set's and the frame's validators later): a row without a case for a registered place fails.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRuntime } from "../eval/fake-glide/index.mjs";
 import { judgeScript } from "../build/analyzer/verdict.js";
+import { newNonce, parseOutput, wrapScript } from "../build/protocol.js";
 import { budgetMs } from "./support/timing.mjs";
 import {
   NEVER_LIST,
@@ -192,6 +194,78 @@ const PLACES = {
       );
       assert.ok(!verdict.findings.some((f) => f.rule === row.rule), `${row.rule} is reported for the neighbour: ${script}`);
     },
+  },
+};
+
+/** A write run's wrapper with `targets` (the analysis bypassed), run on the fake runtime: what `before()` decides (B-034). */
+const BEFORE_BODY = "var gr = new GlideRecord('incident');\ngr.initialize();\ngr.short_description = 'x';\nreturn gr.insert() ? 'ran' : 'no';";
+function beforeRun(targets) {
+  const runtime = createRuntime();
+  const nonce = newNonce();
+  const out = parseOutput(runtime.run(wrapScript(BEFORE_BODY, nonce, {}, undefined, { write: true, targets })).output, nonce);
+  return { out, writes: runtime.writes };
+}
+PLACES.before = {
+  refuses(row, targets) {
+    const { out, writes } = beforeRun(targets);
+    assert.equal(out.refusal?.kind, "never", `not refused: ${JSON.stringify(targets)}`);
+    assert.equal(out.refusal.detail.row, row.id, JSON.stringify(targets));
+    assert.equal(out.refusal.detail.version, NEVER_LIST.version);
+    assert.deepEqual([out.result, writes], [undefined, []], "nothing of the script ran");
+  },
+  passes(row, targets) {
+    const { out, writes } = beforeRun(targets);
+    assert.equal(out.refusal, undefined, `refused: ${JSON.stringify(targets)}`);
+    assert.deepEqual([out.result, writes.length], ["ran", 1]);
+  },
+};
+
+const table = (name, ops, more = {}) => ({ tables: [{ table: name, ops, ...more }], properties: [] });
+const property = (...names) => ({ tables: [], properties: names });
+/** Matcher id → the targets `before()` refuses and the neighbours it lets run (B-034). */
+const BEFORE_CASES = {
+  "policy-property": {
+    refused: [property("ai4snow.policy"), property(" AI4SNOW.Policy ")],
+    neighbour: [property("x_acme.policy"), property("ai4snow_policy")],
+  },
+  "evidence-change": {
+    refused: [table("sys_audit", ["delete"]), table("SYSLOG_transaction", ["update"]), table("sys_update_version", [])],
+    neighbour: [table("syslog", ["insert"]), table("sys_aud", ["delete"]), table("sys_update_xml", ["insert"])],
+  },
+  "evidence-forge": {
+    refused: [table("sys_history_line", ["insert"]), table("sys_rollback_context", ["insert"])],
+    neighbour: [table("sys_email_log", ["insert"]), table("sys_history", ["insert"])],
+  },
+  "control-properties": {
+    refused: [
+      property("glide.installation.production"),
+      property("glide.rollback.enabled"),
+      property("ai4snow.anything"),
+      property("glide.script_processor.x"),
+    ],
+    neighbour: [property("glide.installation.productionx"), property("glide.rollbackx")],
+  },
+  "control-scripting-governance": {
+    refused: [property("glide.security.scripting_governance.enabled"), property("glide.security.scripting_role.x")],
+    neighbour: [property("glide.security.other")],
+  },
+  "control-audit": {
+    refused: [property("glide.sys.audit_off"), property("glide.ui.audit_deleted_tables")],
+    neighbour: [property("glide.sys.aud"), property("glide.ui.audit_deleted_tablesx")],
+  },
+  "control-mfa": { refused: [property("glide.authenticate.multifactor.enabled")], neighbour: [property("glide.authenticate.sso")] },
+  "control-ip-restriction": { refused: [table("ip_access", ["insert"]), table("ip_access", ["delete"])], neighbour: [table("ip_accessx", ["update"])] },
+  "platform-app": {
+    refused: [table("sys_scope", ["update"]), table("sys_store_app", ["delete"]), table("sys_app", ["insert"]), table("sys_repo_config", ["update"])],
+    neighbour: [table("sys_scope_privilege", ["insert"]), table("sys_app_module", ["update"])],
+  },
+  "table-access": {
+    refused: [table("sys_db_object", ["update"], { fields: ["label", "create_access"] }), table("sys_db_object", ["insert"], { fieldsUnknown: true })],
+    neighbour: [
+      table("sys_db_object", ["update"], { fields: ["label"] }),
+      table("sys_db_object", ["delete"], { fields: ["create_access"] }),
+      table("x_acme_settings", ["insert"], { fields: ["create_access"] }),
+    ],
   },
 };
 
@@ -415,6 +489,8 @@ const CASES = {
   },
 };
 
+for (const [id, cases] of Object.entries(BEFORE_CASES)) CASES[id].before = cases;
+
 /** What the cases lack for the list and the places: one line per missing case. */
 function missingCases(list, cases, places) {
   const problems = [];
@@ -441,6 +517,8 @@ test("every row × every registered place has a refused case and a passing neigh
     "NEVER-PLANTED planted × analyzer: no neighbour",
     "NEVER-PLANTED planted × fallback: no refused case",
     "NEVER-PLANTED planted × fallback: no neighbour",
+    "NEVER-PLANTED planted × before: no refused case",
+    "NEVER-PLANTED planted × before: no neighbour",
   ]);
   const { "table-access": _dropped, ...fewer } = CASES;
   assert.deepEqual(missingCases(NEVER_LIST, fewer, PLACES), [
@@ -448,11 +526,19 @@ test("every row × every registered place has a refused case and a passing neigh
     "NEVER-TABLE-ACCESS table-access × analyzer: no neighbour",
     "NEVER-TABLE-ACCESS table-access × fallback: no refused case",
     "NEVER-TABLE-ACCESS table-access × fallback: no neighbour",
+    "NEVER-TABLE-ACCESS table-access × before: no refused case",
+    "NEVER-TABLE-ACCESS table-access × before: no neighbour",
   ]);
   const { fallback: _scan, ...analyzerOnly } = CASES["control-mfa"];
   assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, "control-mfa": analyzerOnly }, PLACES), [
     "NEVER-CONTROL control-mfa × fallback: no refused case",
     "NEVER-CONTROL control-mfa × fallback: no neighbour",
+  ]);
+  // B-034: the before() place registers like the others; a matcher without its cases fails.
+  const { before: _before, ...withoutBefore } = CASES["control-audit"];
+  assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, "control-audit": withoutBefore }, PLACES), [
+    "NEVER-CONTROL control-audit × before: no refused case",
+    "NEVER-CONTROL control-audit × before: no neighbour",
   ]);
   assert.deepEqual(missingCases(NEVER_LIST, CASES, { ...PLACES, frame: PLACES.analyzer }).length, 2 * NEVER_LIST.rows.flatMap((row) => row.match).length);
   assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, stale: {} }, PLACES), ["stale: cases for a matcher the list does not have"]);

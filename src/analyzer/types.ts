@@ -90,9 +90,26 @@ export interface AnalyzeOptions {
   frame?: boolean;
 }
 
+/** A record write's op, as the never list names it. */
+export type WriteOp = "insert" | "update" | "delete";
+
+/**
+ * The writes a script names with literals (B-034, rules/targets.ts): what `before()` checks
+ * against its copy of the never list. Names are trimmed and in lower case, each list sorted. A
+ * write the analyzer cannot resolve to a literal is not here; its own rules judge it.
+ */
+export interface WriteTargets {
+  /** A table written: the ops the script runs on its records, the fields it sets on them. */
+  tables: Array<{ table: string; ops: WriteOp[]; fields?: string[]; fieldsUnknown?: true }>;
+  /** System properties the script sets by a literal name. */
+  properties: string[];
+}
+
 export interface Analysis {
   engine: string;
   target: { es: EsLevel };
+  /** The script's literal write targets (B-034); absent when it did not parse or names none. */
+  targets?: WriteTargets;
   /**
    * False when the script did not parse or the analyzer failed. The findings are then
    * `ES-SYNTAX` / `ES-RHINO-EXT` or `ANALYZER-INTERNAL`, plus the fallback scan's safety

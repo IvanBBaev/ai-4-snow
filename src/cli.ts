@@ -28,7 +28,17 @@ import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { runDoctor, type DoctorProbeStop } from "./doctor.js";
 import { addCommand } from "./flags/add.js";
 import { domainChoice, profileNamesDomains, type DomainChoice } from "./flags/all-domains.js";
-import { APPROVE_HELP, approveFields, approveGate, CHECK_TAKES_NO_APPROVE, checkFiles, checkInput, refuseApprove, type ApproveInput } from "./flags/approve.js";
+import {
+  APPROVE_HELP,
+  approveFields,
+  approveGate,
+  CHECK_TAKES_NO_APPROVE,
+  checkFiles,
+  checkInput,
+  refuseApprove,
+  runHooks,
+  type ApproveInput,
+} from "./flags/approve.js";
 import { notBuiltFlag } from "./flags/not-built.js";
 import {
   checkBuild,
@@ -142,7 +152,7 @@ import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
 import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./rollback-text.js";
-import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitiseReason, type Attribution, type WrapHooks } from "./protocol.js";
+import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
@@ -2714,11 +2724,8 @@ const COMMANDS: readonly Command[] = [
       // B-255: write mode is --write, or a W/X write the analyzer found; a failed or unknown run in it is never re-run as it is.
       const writeMode = policyFlags.write || verdict.mode === "write";
       // A protected instance gets the read-only wrapper, without A4S's write helpers (B-227); the dry run shows it too.
-      const hooks: WrapHooks = {
-        maxResult: resultLimit,
-        ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}),
-        ...(profile.protected ? { readOnly: true } : {}),
-      };
+      // B-034: in write mode, before() checks the literal write targets against the never list.
+      const hooks = runHooks(verdict, { maxResult: resultLimit, protected: profile.protected, write: writeMode });
       // B-017: the run's canonical input (input.v0) from the one read of the script and of every
       // --file above, with the text the POST carries (a fixed nonce and run id); the dry run prints
       // that text and the hash, and the started line keeps the hash.

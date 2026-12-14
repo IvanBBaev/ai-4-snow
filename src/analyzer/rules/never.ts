@@ -89,6 +89,11 @@ export function neverMethodOps(method: string): readonly NeverOp[] {
   return Object.hasOwn(METHOD_OPS, method) ? METHOD_OPS[method]! : NEVER_OPS;
 }
 
+/** True for a method name the never rule maps to its ops (a write method of a record). */
+export function isNeverMethod(method: string): boolean {
+  return Object.hasOwn(METHOD_OPS, method);
+}
+
 export function neverGlobalOps(name: string): readonly NeverOp[] {
   return Object.hasOwn(GLOBAL_OPS, name) ? GLOBAL_OPS[name]! : NEVER_OPS;
 }

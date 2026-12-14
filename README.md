@@ -493,7 +493,10 @@ stop the run; they come back in `analysis`.
   arguments, `gs`'s log text and an error's message), and `next` says how to make the table
   visible; a script that only the text scan judges is refused when it writes and its code or
   strings name a listed table or property. It is an accident guard: a table name built at run
-  time, a property name the analyzer cannot resolve and code in a string are not seen.
+  time, a property name the analyzer cannot resolve and code in a string are not seen. A
+  write-mode run's wrapper checks the script's literal write targets against a copy of the list
+  once more before its first line (B-034): a match exits 3 with `failure: "precondition"`,
+  `precondition.kind: "never"`, `ran: "no"`.
 - Story frames ([SECURITY.md](SECURITY.md#strict-reads-in-a-story-frame-frame-read-strict),
   B-967): inside a story frame an agent's script passes only with FRAME-READ-STRICT's positive
   list of read APIs (GlideRecord, GlideRecordSecure and GlideAggregate reads, a field's reads,

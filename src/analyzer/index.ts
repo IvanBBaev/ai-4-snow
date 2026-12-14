@@ -17,6 +17,7 @@ import { kbRule } from "./rules/kb.js";
 import { neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
 import { queryScriptRule } from "./rules/query-script.js";
+import { targetsRule, type TargetsSink } from "./rules/targets.js";
 import { knowledgeHooks } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
 import { writeRule } from "./rules/write.js";
@@ -48,29 +49,27 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     if (parsed.ok) ({ comments, program } = parsed);
     const es = options.es ?? DEFAULT_ES_LEVEL;
     const hooks = options.knowledge ? knowledgeHooks(options.knowledge) : {};
-    return {
-      engine: ENGINE_VERSION,
-      target: { es },
-      parsed: parsed.ok,
-      findings: parsed.ok
-        ? walk(
-            parsed.program,
-            [
-              esRule({ es, source, global: options.scope === "global" }),
-              writeRule({ rollback: options.rollback, ...hooks }),
-              dangerousRule(),
-              neverRule(),
-              queryScriptRule(),
-              dataRule(),
-              kbRule(options.knowledge, { raw: options.raw }),
-              correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),
-              perfRule(hooks),
-              ...(options.frame ? [frameRule()] : []),
-            ],
-            { source },
-          ).findings
-        : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw })],
-    };
+    const sink: TargetsSink = {};
+    const findings = parsed.ok
+      ? walk(
+          parsed.program,
+          [
+            esRule({ es, source, global: options.scope === "global" }),
+            writeRule({ rollback: options.rollback, ...hooks }),
+            dangerousRule(),
+            neverRule(),
+            queryScriptRule(),
+            dataRule(),
+            kbRule(options.knowledge, { raw: options.raw }),
+            correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),
+            perfRule(hooks),
+            ...(options.frame ? [frameRule()] : []),
+            targetsRule(sink),
+          ],
+          { source },
+        ).findings
+      : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw })];
+    return { engine: ENGINE_VERSION, target: { es }, parsed: parsed.ok, findings, ...(sink.targets ? { targets: sink.targets } : {}) };
   });
   // In a frame, a script the analyzer could not read through is refused whole (B-967).
   if (options.frame && !analysis.parsed) analysis.findings.push(frameUnparsedFinding());

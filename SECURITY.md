@@ -338,8 +338,9 @@ These hold today, on `main`:
 
 One versioned data file, `src/never/never-v1.json`, names what never runs (version 1; `check`,
 the dry run and a run's `blocked` or `protected` refusal show it as `analysis.neverList.version`).
-Today the analyzer is its one place; `before()`, the change set's and the frame's validators load
-the same file in their own items (B-034, B-909, B-908). Its rows, each refused on every profile,
+Two places enforce it today: the analyzer, and the wrapper's `before()` of a write-mode run
+(B-034); the change set's and the frame's validators load the same file in their own items
+(B-909, B-908). Its rows, each refused on every profile,
 protected, unprotected and `confidential`, under any `--write`, `--allow`, `--force`,
 `--allow-heavy`, `--approve` (B-931), ticket or suppression comment:
 
@@ -414,6 +415,27 @@ codes, an object key), a property name the analyzer cannot resolve, code in a st
 evaluator, `new Function`), Java, and anything done outside a script sent through ai-4-snow are
 not stopped ([Analyzer limits](#analyzer-limits)). The owner's policy may only add rows (OD-42 D6); every row
 added or changed bumps the version.
+
+The second place is the wrapper's `before()` (B-034), a check on the instance after the script
+compiled and before its first line. In a write-mode run (`--write`, or a W or X finding) the
+posted wrapper carries an ES5 copy of the list's rows and version, generated from the same file;
+a test parses the copy back out of the committed write-mode golden wrapper and compares it with
+the file, so a row changed without the copy following fails CI. The run's literal write targets
+travel in the run's literal (`P.targets`): each table the analyzer resolves to a literal with the
+ops of its write methods and the fields the script sets on its records (`setValue`,
+`setDisplayValue`, an assignment, an element's `setValue`, the fields of an applied encoded query,
+a GlideQuery write's object, a name a `with` block on the record assigns or a field setter it
+calls; an applied template
+and a query or a key it cannot read count as a field it cannot name), and each property set by a literal name through
+`setProperty` or `GlideProperties.set`. The check runs first in `before()`, ahead of the
+script's compile. A target that matches a row ends `before()` with `failure: "precondition"`, `precondition.kind: "never"` (`detail`: `row`,
+`target`, `op` for a table, `version`), exit 3, `ran: "no"`, `needsUserConfirmation: false`,
+`stopRetrying: true`: nothing of the script ran. It is defence in depth: every target it checks is
+one the analyzer's rule sees too, so it refuses nothing the analyzer passes, and a write the
+analyzer cannot tie to a literal is not a target. Nor are the forms only the analyzer's rule
+reads: a record handed to code the walk does not follow, a write method taken with `.call` or
+`.bind`, and a `sys_properties` record write; for those this place adds nothing. A read run's wrapper carries no copy, and
+`--raw` posts no wrapper at all, so only the analyzer judges a `--raw` script.
 
 ### Strict reads in a story frame (FRAME-READ-STRICT)
 

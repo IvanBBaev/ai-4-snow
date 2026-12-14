@@ -18730,7 +18730,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 ---
 
 ### FIX-049 — Aliases of the global object are tracked: `var g = global; g['eval']`
-- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-234 ·
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-234 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** B-234 security review, finding 5 (low); its fifth round's global-alias draft (low),
   folded in here (OD-57).

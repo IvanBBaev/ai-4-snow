@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRuntime, hashId, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
 import { JOURNAL_FIELDS, readHistory } from "../build/history.js";
 import { HISTORY_PROPERTY, ROLLBACK_PROPERTY, HORIZON_DEFAULTS } from "../build/rollback-handles.js";
@@ -123,7 +124,7 @@ test("every family default cites a register row and is marked unverified until B
 });
 
 test("README, SKILL.md and SECURITY.md carry the rollback sentence from rollback-text, and none says Add --rollback", () => {
-  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   for (const file of ["README.md", "skills/ai-4-snow/SKILL.md", "SECURITY.md"]) {
     const text = readFileSync(path.join(root, file), "utf8").replace(/\s+/g, " ");
     assert.ok(text.includes(ROLLBACK_SENTENCE), `${file} does not carry: ${ROLLBACK_SENTENCE}`);

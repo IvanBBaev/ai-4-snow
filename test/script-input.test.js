@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseOutput, wrapScript } from "../build/protocol.js";
 import { createRuntime } from "../eval/fake-glide/index.mjs";
 import { NODE_GUARD_FS, readLocalFile, RefusedFileError } from "../build/local-file.js";
+// FIX-025's walk bounds and variables, read off the module so that this file also runs against a
+// guard that has none (What reviews keep finding, 6: a new test fails without the change).
+import * as localFile from "../build/local-file.js";
 import { decodeScript, readStdin } from "../build/script-input.js";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
@@ -132,9 +136,13 @@ function made(link) {
   }
 }
 
-async function refused(argv, env, reason, hint = /never reads its own folders, ~\/\.ssh, ~\/\.aws or secret files/) {
+/** The general hint of a refused file: what is never read, and the way out (FIX-025). */
+const REFUSED_HINT =
+  /never reads its own folders, hidden entries of a home folder .*; copy your own script or data file into the project \(for example \.ai4snow\/\)/;
+
+async function refused(argv, env, reason, hint = REFUSED_HINT, cwd = undefined) {
   const instance = fakeFetch({});
-  const out = await runCli(argv, { env, fetchImpl: instance.fetchImpl });
+  const out = await runCli(argv, { env, fetchImpl: instance.fetchImpl, ...(cwd ? { cwd: () => cwd } : {}) });
   assert.equal(out.exit, 64, `${argv.join(" ")}: ${out.stdout}`);
   assert.equal(out.json.failure, "input");
   assert.match(out.json.message, reason, argv.join(" "));
@@ -167,6 +175,392 @@ test("check, run and --file refuse ai-4-snow's folders, ~/.ssh, ~/.aws, AI4SNOW_
     await refused(["run", script, "-i", "dev", "--file", `p=${file}`], env, reason);
   }
   await refused(["run", path.join(env.AI4SNOW_HOME, "instances", "dev.env"), "-i", "dev", "--dry-run"], env, /secret file/);
+});
+
+// ---------------------------------------------------------------------------------------
+// FIX-025: every hidden entry directly below a home, the credential stores and files wherever
+// their variables put them, and where the stores' links lead; while a store cannot be walked
+// whole, only the working folder's .ai4snow folder.
+
+test("check, run and --file refuse every hidden entry directly below each home and all below it, but .ai4snow; a project's files still pass (FIX-025)", async () => {
+  const home = tempDir("ai4snow-home-");
+  // USERPROFILE need not be HOME (MSYS2 or Cygwin on Windows): the entries below both are refused.
+  const profile = tempDir("ai4snow-profile-");
+  const env = { ...devEnv(), HOME: home, USERPROFILE: profile };
+  const work = path.join(home, "src", "app");
+  const script = put(path.join(work, ".ai4snow", "q.js"), "return 1;");
+  const cases = [
+    [put(path.join(home, ".bash_history")), /it is ~\/\.bash_history \(a hidden entry of the home folder\)$/],
+    [put(path.join(home, ".terraform.d", "credentials.tfrc.json")), /it is in ~\/\.terraform\.d \(a hidden entry of the home folder\)$/],
+    [put(path.join(home, ".local", "share", "app", "token.txt")), /it is in ~\/\.local \(a hidden entry of the home folder\)$/],
+    [put(path.join(home, ".config", "app", "settings.json")), /it is in ~\/\.config \(a hidden entry of the home folder\)$/],
+    // A name that only starts like a store's is a hidden entry of its own.
+    [put(path.join(home, ".kube2", "config")), /it is in ~\/\.kube2 \(a hidden entry of the home folder\)$/],
+    [put(path.join(profile, ".vault-token")), /it is ~\/\.vault-token \(a hidden entry of the home folder\)$/],
+  ];
+  for (const [file, reason] of cases) {
+    await refused(["check", file], env, reason);
+    await refused(["run", file, "-i", "dev", "--dry-run"], env, reason);
+    await refused(["run", script, "-i", "dev", "--file", `p=${file}`], env, reason);
+  }
+  // ~/.ai4snow is the one hidden entry read: the scratch folder of an agent that works in the home.
+  put(path.join(home, ".ai4snow", "q.js"), "return 1;");
+  assert.equal((await runCli(["check", ".ai4snow/q.js"], { env, cwd: () => home })).exit, 0, "~/.ai4snow/q.js");
+  // A project below the home is read as before, its own hidden folders included.
+  for (const file of [put(path.join(work, "src", "q.js"), "return 1;"), put(path.join(work, ".github", "q.js"), "return 1;")]) {
+    assert.equal((await runCli(["check", file], { env })).exit, 0, file);
+  }
+  put(path.join(work, ".ai4snow", "data.txt"), "a,b\n");
+  assert.equal((await runCli(["check", ".ai4snow/q.js"], { env, cwd: () => work })).exit, 0, "check of a script in .ai4snow/");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const ran = await runCli(["run", ".ai4snow/q.js", ...RUN.slice(1), "--file", "p=.ai4snow/data.txt"], { env, cwd: () => work, fetchImpl: instance.fetchImpl });
+  assert.equal(ran.exit, 0, ran.stdout);
+  assert.equal(ran.json.result, 1);
+});
+
+test("check, run and --file refuse the credential stores below each home and below %APPDATA%, named as stores (FIX-025)", async () => {
+  const home = tempDir("ai4snow-home-");
+  const profile = tempDir("ai4snow-profile-");
+  const roaming = tempDir("ai4snow-appdata-");
+  const env = { ...devEnv(), HOME: home, USERPROFILE: profile, APPDATA: roaming };
+  const script = put(path.join(tempDir("ai4snow-work-"), "q.js"), "return 1;");
+  const cases = [
+    [put(path.join(home, ".config", "gcloud", "application_default_credentials.json")), /it is in ~\/\.config\/gcloud \(a credential store\)$/],
+    [put(path.join(home, ".azure", "msal_token_cache.json")), /it is in ~\/\.azure \(a credential store\)$/],
+    [put(path.join(home, ".kube", "config")), /it is in ~\/\.kube \(a credential store\)$/],
+    [put(path.join(home, ".docker", "config.json")), /it is in ~\/\.docker \(a credential store\)$/],
+    [put(path.join(home, ".gnupg", "trustdb.gpg")), /it is in ~\/\.gnupg \(a credential store\)$/],
+    [put(path.join(home, ".config", "gh", "hosts.yml")), /it is in ~\/\.config\/gh \(a credential store\)$/],
+    [put(path.join(profile, ".docker", "config.json")), /it is in ~\/\.docker \(a credential store\)$/],
+    [put(path.join(roaming, "gcloud", "credentials.db")), /it is in %APPDATA%\\gcloud \(a credential store\)$/],
+    [put(path.join(roaming, "gnupg", "pubring.kbx")), /it is in %APPDATA%\\gnupg \(a credential store\)$/],
+    [put(path.join(roaming, "GitHub CLI", "hosts.yml")), /it is in %APPDATA%\\GitHub CLI \(a credential store\)$/],
+    // The default below each home stays refused while APPDATA points elsewhere.
+    [put(path.join(home, "AppData", "Roaming", "GitHub CLI", "hosts.yml")), /it is in %APPDATA%\\GitHub CLI \(a credential store\)$/],
+    [put(path.join(profile, "AppData", "Roaming", "gcloud", "credentials.db")), /it is in %APPDATA%\\gcloud \(a credential store\)$/],
+  ];
+  for (const [file, reason] of cases) {
+    await refused(["check", file], env, reason);
+    await refused(["run", file, "-i", "dev", "--dry-run"], env, reason);
+    await refused(["run", script, "-i", "dev", "--file", `p=${file}`], env, reason);
+  }
+  // Only the store itself: a folder beside it whose name starts like it is read.
+  assert.equal((await runCli(["check", put(path.join(roaming, "GitHub CLI2", "q.js"), "return 1;")], { env })).exit, 0);
+});
+
+test("check, run and --file refuse what each credential variable names, wherever it is: the files of KUBECONFIG and of eight more, the folders of five, and gh's below XDG_CONFIG_HOME (FIX-025)", async () => {
+  const stores = tempDir("ai4snow-stores-");
+  const work = tempDir("ai4snow-work-");
+  const files = {
+    AWS_SHARED_CREDENTIALS_FILE: path.join(stores, "aws", "credentials"),
+    AWS_CONFIG_FILE: path.join(stores, "aws", "config"),
+    AWS_WEB_IDENTITY_TOKEN_FILE: path.join(stores, "eks", "token"),
+    GOOGLE_APPLICATION_CREDENTIALS: path.join(stores, "gcp", "service-account.json"),
+    REGISTRY_AUTH_FILE: path.join(stores, "containers", "auth.json"),
+    PGPASSFILE: path.join(stores, "pg", "pass.conf"),
+    TF_CLI_CONFIG_FILE: path.join(stores, "terraform", "cli.tfrc"),
+    // npm reads its variables in any letter case, and sets them in lower case for what it runs.
+    npm_config_userconfig: path.join(stores, "npm", "user.cfg"),
+  };
+  const env = {
+    ...devEnv(),
+    ...files,
+    // A relative entry of the list starts at the working folder.
+    KUBECONFIG: [path.join(stores, "kube", "prod.yaml"), path.join("conf", "kubeconfig")].join(path.delimiter),
+    DOCKER_CONFIG: path.join(stores, "docker"),
+    GNUPGHOME: path.join(stores, "gnupg"),
+    GH_CONFIG_DIR: path.join(stores, "gh"),
+    CLOUDSDK_CONFIG: path.join(stores, "gcloud"),
+    AZURE_CONFIG_DIR: path.join(stores, "azure"),
+    XDG_CONFIG_HOME: path.join(stores, "xdg"),
+    // Only the variables the guard lists count: a project's own *_FILE names its data.
+    DATA_FILE: path.join(work, "data.csv"),
+  };
+  const script = put(path.join(work, "q.js"), "return 1;");
+  const relative = put(path.join(work, "conf", "kubeconfig"), "return 1;");
+  const cases = [
+    [put(path.join(stores, "kube", "prod.yaml")), /it is a file KUBECONFIG names \(a credential file\)$/],
+    [relative, /it is a file KUBECONFIG names \(a credential file\)$/],
+    ...Object.entries(files).map(([name, file]) => [put(file), new RegExp(`it is a file ${name.toUpperCase()} names \\(a credential file\\)$`)]),
+    [put(path.join(stores, "docker", "config.json")), /it is in the folder DOCKER_CONFIG names \(a credential store\)$/],
+    [put(path.join(stores, "gnupg", "pubring.kbx")), /it is in the folder GNUPGHOME names \(a credential store\)$/],
+    [put(path.join(stores, "gh", "hosts.yml")), /it is in the folder GH_CONFIG_DIR names \(a credential store\)$/],
+    [put(path.join(stores, "gcloud", "credentials.db")), /it is in the folder CLOUDSDK_CONFIG names \(a credential store\)$/],
+    [put(path.join(stores, "azure", "msal_token_cache.json")), /it is in the folder AZURE_CONFIG_DIR names \(a credential store\)$/],
+    [put(path.join(stores, "xdg", "gh", "hosts.yml")), /it is in \$XDG_CONFIG_HOME\/gh \(a credential store\)$/],
+  ];
+  for (const [file, reason] of cases) {
+    await refused(["check", file], env, reason, undefined, work);
+    await refused(["run", file, "-i", "dev", "--dry-run"], env, reason, undefined, work);
+    await refused(["run", script, "-i", "dev", "--file", `p=${file}`], env, reason, undefined, work);
+  }
+  // From another working folder the relative entry names another file, and this one is read.
+  assert.equal((await runCli(["check", relative], { env, cwd: () => stores })).exit, 0);
+  // A file a variable outside the list names is read, beside one the list names in its folder.
+  put(env.DATA_FILE, "a,b\n");
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const ran = await runCli(["run", script, ...RUN.slice(1), "--file", `p=${env.DATA_FILE}`, "--file", `q=${put(path.join(stores, "aws", "notes.txt"), "x")}`], {
+    env,
+    fetchImpl: instance.fetchImpl,
+  });
+  assert.equal(ran.exit, 0, ran.stdout);
+});
+
+test("check, run and --file refuse ~/.config/git/credentials, $XDG_CONFIG_HOME/git/credentials and a .pypirc anywhere, as credential files (FIX-025)", async () => {
+  const home = tempDir("ai4snow-home-");
+  const xdg = tempDir("ai4snow-xdg-");
+  const work = tempDir("ai4snow-work-");
+  const env = { ...devEnv(), HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg };
+  const script = put(path.join(work, "q.js"), "return 1;");
+  const cases = [
+    [put(path.join(home, ".config", "git", "credentials")), /it is ~\/\.config\/git\/credentials \(a credential file\)$/],
+    [put(path.join(xdg, "git", "credentials")), /it is \$XDG_CONFIG_HOME\/git\/credentials \(a credential file\)$/],
+    [put(path.join(home, ".pypirc")), /its name marks a secret file \(\.pypirc\)$/],
+    [put(path.join(work, "pkg", ".pypirc")), /its name marks a secret file \(\.pypirc\)$/],
+  ];
+  for (const [file, reason] of cases) {
+    await refused(["check", file], env, reason);
+    await refused(["run", file, "-i", "dev", "--dry-run"], env, reason);
+    await refused(["run", script, "-i", "dev", "--file", `p=${file}`], env, reason);
+  }
+  // Only git's credential file: another file beside it is read.
+  assert.equal((await runCli(["check", put(path.join(xdg, "git", "config"), "return 1;")], { env })).exit, 0);
+});
+
+test("a link out of a credential store is refused where it leads: a file, a folder, and a link in the folder it leads to (FIX-025)", async () => {
+  const home = tempDir("ai4snow-home-");
+  const elsewhere = tempDir("ai4snow-elsewhere-");
+  const env = { ...devEnv(), HOME: home, USERPROFILE: home };
+  const script = put(path.join(tempDir("ai4snow-work-"), "q.js"), "return 1;");
+  for (const store of [".kube", ".aws", path.join(".config", "gcloud")]) mkdirSync(path.join(home, store), { recursive: true });
+  const kubeconfig = put(path.join(elsewhere, "kubeconfig"));
+  if (made(() => symlinkSync(kubeconfig, path.join(home, ".kube", "config")))) {
+    await refused(["check", kubeconfig], env, /it is the target of a link in ~\/\.kube \(a credential store\)$/);
+    await refused(["run", script, "-i", "dev", "--file", `p=${kubeconfig}`], env, /it is the target of a link in ~\/\.kube \(a credential store\)$/);
+  }
+  const credentials = put(path.join(elsewhere, "aws-credentials"));
+  if (made(() => symlinkSync(credentials, path.join(home, ".aws", "credentials")))) {
+    await refused(["run", credentials, "-i", "dev", "--dry-run"], env, /it is the target of a link in ~\/\.aws \(a credential store\)$/);
+  }
+  // gcloud's legacy_credentials linked to a folder: everything in it, and where a link in it leads.
+  const adc = put(path.join(elsewhere, "creds", "account", "adc.json"));
+  if (made(() => symlinkSync(path.join(elsewhere, "creds"), path.join(home, ".config", "gcloud", "legacy_credentials"), "junction"))) {
+    await refused(["check", adc], env, /it is in the target of a link in ~\/\.config\/gcloud \(a credential store\)$/);
+    const token = put(path.join(elsewhere, "token.json"));
+    if (made(() => symlinkSync(token, path.join(elsewhere, "creds", "account", "token.json")))) {
+      await refused(["check", token], env, /it is the target of a link in ~\/\.config\/gcloud \(a credential store\)$/);
+    }
+  }
+  // Beside those targets a file is read.
+  assert.equal((await runCli(["check", put(path.join(elsewhere, "notes.js"), "return 1;")], { env })).exit, 0);
+});
+
+test("a link to a store's file, a store that is a link, another letter case and a .. path are refused too (FIX-025)", async () => {
+  const home = tempDir("ai4snow-home-");
+  const roaming = tempDir("ai4snow-appdata-");
+  // A .. in APPDATA is resolved like any other spelling of the folder.
+  const env = { ...devEnv(), HOME: home, USERPROFILE: home, APPDATA: [roaming, "Local", ".."].join(path.sep) };
+  const work = tempDir("ai4snow-work-");
+  const kube = put(path.join(home, ".kube", "config"));
+  const hosts = put(path.join(roaming, "GitHub CLI", "hosts.yml"));
+  await refused(["check", hosts], env, /it is in %APPDATA%\\GitHub CLI \(a credential store\)$/);
+  if (made(() => symlinkSync(kube, path.join(work, "kube.js")))) {
+    await refused(["check", path.join(work, "kube.js")], env, /it is in ~\/\.kube \(a credential store\)$/);
+    await refused(
+      ["run", put(path.join(work, "q.js"), "return 1;"), "-i", "dev", "--file", `p=${path.join(work, "kube.js")}`],
+      env,
+      /it is in ~\/\.kube \(a credential store\)$/,
+    );
+  }
+  if (made(() => symlinkSync(path.join(roaming, "GitHub CLI"), path.join(work, "gh"), "junction"))) {
+    await refused(["check", path.join(work, "gh", "hosts.yml")], env, /it is in %APPDATA%\\GitHub CLI \(a credential store\)$/);
+  }
+  // A store kept elsewhere and linked into the home (a dotfiles manager): where it points is the store.
+  const dotfiles = tempDir("ai4snow-dotfiles-");
+  const docker = put(path.join(dotfiles, "docker", "config.json"));
+  if (made(() => symlinkSync(path.join(dotfiles, "docker"), path.join(home, ".docker"), "junction"))) {
+    await refused(["check", docker], env, /it is in ~\/\.docker \(a credential store\)$/);
+    await refused(["check", path.join(home, ".docker", "config.json")], env, /it is in ~\/\.docker \(a credential store\)$/);
+  }
+  const pypirc = put(path.join(dotfiles, "pypirc"));
+  if (made(() => symlinkSync(pypirc, path.join(home, ".pypirc")))) await refused(["check", pypirc], env, /it is ~\/\.pypirc \(a credential file\)$/);
+  // A case-insensitive file system (macOS, Windows) opens a store under another spelling.
+  for (const [file, reason] of [
+    [path.join(home, ".KUBE", "config"), /it is in ~\/\.kube \(a credential store\)$/],
+    [path.join(roaming, "github cli", "HOSTS.yml"), /it is in %APPDATA%\\GitHub CLI \(a credential store\)$/],
+  ]) {
+    if (existsSync(file)) await refused(["check", file], env, reason);
+  }
+  // A .. segment is refused as given, before it is resolved, also on its way into a store.
+  for (const file of [[home, "src", "..", ".kube", "config"].join(path.sep), [work, "..", path.basename(home), ".kube", "config"].join(path.sep)]) {
+    await refused(["check", file], env, /its path has a \.\. segment/, /name the file without \.\./);
+  }
+});
+
+test("a store or home the guard cannot check whole leaves only the working folder's .ai4snow readable: a folder it cannot list, past a bound, or moved away during the walk (FIX-025)", () => {
+  const home = tempDir("ai4snow-home-");
+  const work = tempDir("ai4snow-work-");
+  const env = { ...devEnv(), HOME: home, USERPROFILE: home };
+  const plain = put(path.join(work, "plain.js"), "return 1;");
+  const own = put(path.join(work, ".ai4snow", "q.js"), "return 2;");
+  mkdirSync(path.join(home, ".kube"));
+  const store = realpathSync.native(path.join(home, ".kube"));
+  const below = (dir) => dir === store || dir.startsWith(`${store}${path.sep}`);
+  const entry = (name, folder) => ({ name, isDirectory: () => folder, isSymbolicLink: () => false });
+  const entries =
+    (count, prefix = "f") =>
+    () =>
+      Array.from({ length: count }, (_, i) => entry(`${prefix}${i}`, false));
+  const denied = () => {
+    throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+  };
+  // `kube` lists the folders of ~/.kube, `homeList` the home; `more` replaces other calls of the file system.
+  const read = (file, { kube = entries(0), homeList, ...more } = {}) =>
+    readLocalFile(file, {
+      env,
+      platform: process.platform,
+      cwd: work,
+      fs: {
+        ...NODE_GUARD_FS,
+        list: (dir, limit) => (below(dir) ? kube(dir, limit) : dir === home && homeList ? homeList() : NODE_GUARD_FS.list(dir, limit)),
+        ...more,
+      },
+    }).bytes.toString();
+  const failsClosed =
+    (reason, hint = /^copy the script or file into the working folder's \.ai4snow folder/) =>
+    (error) =>
+      error instanceof RefusedFileError && reason.test(error.reason) && hint.test(error.hint);
+  // A folder it cannot list fails closed, unless this user cannot enter it either.
+  assert.throws(
+    () => read(plain, { kube: denied }),
+    failsClosed(/^it may be the target of a link in ~\/\.kube \(a credential store\), which has a folder that cannot be listed$/),
+  );
+  assert.equal(read(own, { kube: denied }), "return 2;");
+  assert.equal(read(plain, { kube: denied, stat: (file) => (file === `${store}${path.sep}.` ? denied() : NODE_GUARD_FS.stat(file)) }), "return 1;");
+  // A folder that goes away while the store is walked is a change: the walk fails closed, and the
+  // hint says to run the command again.
+  const cache = put(path.join(store, "cache", "config"), "x");
+  const moveAway = (dir, limit) => {
+    const found = NODE_GUARD_FS.list(dir, limit);
+    if (dir === store) renameSync(path.dirname(cache), path.join(work, "moved"));
+    return found;
+  };
+  const restore = () => renameSync(path.join(work, "moved"), path.dirname(cache));
+  assert.throws(
+    () => read(plain, { kube: moveAway }),
+    failsClosed(/^it may be the target of a link in ~\/\.kube \(a credential store\), which changed while it was checked$/, /^run the command again/),
+  );
+  restore();
+  assert.equal(read(own, { kube: moveAway }), "return 2;");
+  restore();
+  assert.equal(read(plain, { kube: (dir, limit) => NODE_GUARD_FS.list(dir, limit) }), "return 1;");
+  // A home that can be entered but not listed fails closed too, with a reason and a hint that name it.
+  assert.throws(
+    () => read(plain, { homeList: denied }),
+    failsClosed(
+      /^it may be the target of a link among the hidden entries of the home folder in HOME, which cannot be listed \(a hidden entry of the home folder\)$/,
+      /\.ai4snow folder: while the home folder in HOME cannot be listed, ai-4-snow reads no other file$/,
+    ),
+  );
+  assert.equal(read(own, { homeList: denied }), "return 2;");
+  // At its entry bound a store is walked whole; one entry more, and only .ai4snow is read.
+  const { STORE_WALK } = localFile;
+  assert.equal(read(plain, { kube: entries(STORE_WALK.entries) }), "return 1;");
+  const tooMany = new RegExp(`in ~/\\.kube \\(a credential store\\), which holds more than ${STORE_WALK.entries} entries to check$`);
+  assert.throws(() => read(plain, { kube: entries(STORE_WALK.entries + 1) }), failsClosed(tooMany));
+  assert.equal(read(own, { kube: entries(STORE_WALK.entries + 1) }), "return 2;");
+  // The stores after a cut one are still walked: a link in ~/.docker into .ai4snow/ is refused there.
+  mkdirSync(path.join(home, ".docker"));
+  const linked = put(path.join(work, ".ai4snow", "docker.json"), `${SECRET}\n`);
+  if (made(() => symlinkSync(linked, path.join(home, ".docker", "config.json")))) {
+    assert.throws(
+      () => read(linked, { kube: entries(STORE_WALK.entries + 1) }),
+      (error) => error instanceof RefusedFileError && /^it is the target of a link in ~\/\.docker \(a credential store\)$/.test(error.reason),
+    );
+  }
+  // Folders down to its depth bound are walked; a folder one level deeper fails closed.
+  const nested = (levels) => (dir) => (path.relative(store, dir).split(path.sep).filter(Boolean).length < levels ? [entry("d", true)] : []);
+  assert.equal(read(plain, { kube: nested(STORE_WALK.depth) }), "return 1;");
+  assert.throws(
+    () => read(plain, { kube: nested(STORE_WALK.depth + 1) }),
+    failsClosed(new RegExp(`, which has folders more than ${STORE_WALK.depth} levels deep to check$`)),
+  );
+  assert.equal(read(own, { kube: nested(STORE_WALK.depth + 1) }), "return 2;");
+  // A home is listed under the same entry bound.
+  assert.equal(read(plain, { homeList: entries(STORE_WALK.entries, ".h") }), "return 1;");
+  assert.throws(
+    () => read(plain, { homeList: entries(STORE_WALK.entries + 1, ".h") }),
+    failsClosed(
+      new RegExp(
+        `^it may be the target of a link among the hidden entries of the home folder in HOME, which holds more than ${STORE_WALK.entries} entries to check`,
+      ),
+      new RegExp(`while the home folder in HOME holds more than ${STORE_WALK.entries} entries, ai-4-snow reads no other file$`),
+    ),
+  );
+});
+
+test("on Windows HOMEDRIVE+HOMEPATH names a home too: its hidden entries and stores are refused (FIX-025)", () => {
+  const home = tempDir("ai4snow-drive-");
+  // Split as Windows sets the two (C: and \Users\…); elsewhere at the first folder, for the stand-in.
+  const at = process.platform === "win32" ? 2 : home.indexOf(path.sep, 1);
+  const options = {
+    env: { AI4SNOW_HOME: tempDir("ai4snow-cli-"), HOMEDRIVE: home.slice(0, at), HOMEPATH: home.slice(at) },
+    platform: "win32",
+    cwd: tempDir("ai4snow-work-"),
+  };
+  for (const [file, reason] of [
+    [put(path.join(home, ".kube", "config")), /^it is in ~\/\.kube \(a credential store\)$/],
+    [put(path.join(home, ".vault-token")), /^it is ~\/\.vault-token \(a hidden entry of the home folder\)$/],
+  ]) {
+    assert.throws(
+      () => readLocalFile(file, options),
+      (error) => error instanceof RefusedFileError && reason.test(error.reason),
+      file,
+    );
+    // Elsewhere than on Windows the two variables name no home.
+    if (process.platform !== "win32") assert.ok(readLocalFile(file, { ...options, platform: "linux" }).bytes.length > 0, file);
+  }
+});
+
+test("a project kept in a hidden folder of the home keeps its own .ai4snow folder; the rest of it, a store and a link's target stay refused (FIX-025)", async () => {
+  const home = tempDir("ai4snow-home-");
+  const env = { ...devEnv(), HOME: home, USERPROFILE: home };
+  const project = path.join(home, ".local", "src", "app");
+  const own = put(path.join(project, ".ai4snow", "q.js"), "return 1;");
+  assert.equal((await runCli(["check", ".ai4snow/q.js"], { env, cwd: () => project })).exit, 0, "by its path from the project");
+  assert.equal((await runCli(["check", own], { env, cwd: () => project })).exit, 0, "by its full path");
+  const hidden = /it is in ~\/\.local \(a hidden entry of the home folder\)$/;
+  await refused(["check", put(path.join(project, "src", "q.js"))], env, hidden, undefined, project);
+  // From another working folder it is no scratch folder of that one.
+  await refused(["check", own], env, hidden, undefined, home);
+  // A project kept in a store gets nothing back, nor does the target of a store's link.
+  const inStore = path.join(home, ".kube", "app");
+  put(path.join(inStore, ".ai4snow", "q.js"), "return 1;");
+  await refused(["check", ".ai4snow/q.js"], env, /it is in ~\/\.kube \(a credential store\)$/, undefined, inStore);
+  mkdirSync(path.join(home, ".aws"));
+  const linked = put(path.join(project, ".ai4snow", "aws-credentials"));
+  if (made(() => symlinkSync(linked, path.join(home, ".aws", "credentials")))) {
+    await refused(["check", ".ai4snow/aws-credentials"], env, /it is the target of a link in ~\/\.aws \(a credential store\)$/, undefined, project);
+  }
+});
+
+test("the hint, SECURITY.md, README, docs/agents.md and the threat model name every variable whose place the guard refuses (FIX-025)", async () => {
+  const { CREDENTIAL_VARIABLES } = localFile;
+  const env = devEnv();
+  const { json } = await runCli(["check", put(path.join(env.AI4SNOW_HOME, "notes.txt"))], { env });
+  const read = (...parts) => readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ...parts), "utf8");
+  const security = read("SECURITY.md");
+  const places = {
+    "the hint": json.hint,
+    "SECURITY.md's summary": security.slice(security.indexOf("- **No local secret file"), security.indexOf("- **Supply chain.**")),
+    "SECURITY.md's local files": security.slice(security.indexOf("### Local files the CLI reads"), security.indexOf("### Rollback")),
+    README: read("README.md"),
+    "docs/agents.md": read("docs", "agents.md"),
+    "docs/threat-model.md": read("docs", "threat-model.md"),
+  };
+  for (const [place, text] of Object.entries(places)) {
+    for (const name of CREDENTIAL_VARIABLES) assert.ok(text.includes(name), `${place} names ${name}`);
+  }
 });
 
 test("a path with a .. segment is refused as given, before it is resolved: the script of check and run, and --file (OD-37)", async () => {
@@ -405,6 +799,7 @@ test("a short name the native resolver lengthens is the same folder, and a path'
     lstat: (file) => byPath(NODE_GUARD_FS.lstat(lengthen(file))),
     open: (file, flags) => NODE_GUARD_FS.open(lengthen(file), flags),
     readdir: (dir) => NODE_GUARD_FS.readdir(lengthen(dir)),
+    list: (dir, limit) => NODE_GUARD_FS.list(lengthen(dir), limit),
   };
   const options = { env: { AI4SNOW_HOME: path.join(short, "a4s"), HOME: short, USERPROFILE: short }, platform: process.platform, fs: windowsLike };
   const script = put(path.join(long, "AppData", "Local", "Temp", "work", "q.js"), "return 1;");
@@ -413,11 +808,15 @@ test("a short name the native resolver lengthens is the same folder, and a path'
   }
   const key = put(path.join(long, ".ssh", "id_test"), `${SECRET}\n`);
   const notes = put(path.join(long, "a4s", "notes.txt"));
+  put(path.join(long, ".kube", "config"));
+  put(path.join(long, "AppData", "Roaming", "GitHub CLI", "hosts.yml"));
   for (const [file, reason] of [
     [key, /in ~\/\.ssh/],
     [path.join(short, ".ssh", "id_test"), /in ~\/\.ssh/],
     [notes, /in ai-4-snow's config folder/],
     [path.join(short, "a4s", "notes.txt"), /in ai-4-snow's config folder/],
+    [path.join(short, ".kube", "config"), /in ~\/\.kube/],
+    [path.join(short, "AppData", "Roaming", "GitHub CLI", "hosts.yml"), /in %APPDATA%\\GitHub CLI/],
   ]) {
     assert.throws(
       () => readLocalFile(file, options),

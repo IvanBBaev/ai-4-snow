@@ -700,6 +700,26 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   used as one, is `EXEC-DYNAMIC-MEMBER` (tier X), so it is refused on a protected profile and
   needs `--allow` elsewhere: it was seen as a read, so a protected instance did not refuse a
   tagged write (B-019).
+- `check`, `run` and `run --file` refuse the usual credential stores, not only `~/.ssh` and
+  `~/.aws` (exit 64, nothing of the file printed or sent): every hidden entry directly below a home
+  folder and everything below it, except `~/.ai4snow` and the working folder's own `.ai4snow/`
+  (the homes are `HOME`, `USERPROFILE`, on Windows also `HOMEDRIVE`+`HOMEPATH`, and the
+  account's); the credential stores `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker`,
+  `~/.gnupg` and `~/.config/gh`, and on Windows `%APPDATA%\gcloud`, `%APPDATA%\gnupg` and
+  `%APPDATA%\GitHub CLI`, where `APPDATA` points and at its default below each home; the files that
+  `KUBECONFIG` (each of its list), `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`,
+  `AWS_WEB_IDENTITY_TOKEN_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`, `REGISTRY_AUTH_FILE`,
+  `PGPASSFILE`, `TF_CLI_CONFIG_FILE` and `NPM_CONFIG_USERCONFIG` name, the folders that
+  `DOCKER_CONFIG`, `GNUPGHOME`, `GH_CONFIG_DIR`, `CLOUDSDK_CONFIG` and `AZURE_CONFIG_DIR` name, and
+  `gh` and `git/credentials` below `XDG_CONFIG_HOME`, wherever they are;
+  `~/.config/git/credentials`, and a `.pypirc` anywhere; and where a link in such a store leads, a
+  file or a folder. Each store is walked for those links at most 12 folders deep and 10,000
+  entries; while one cannot be walked whole (past a bound, a folder that cannot be listed, or one
+  that goes away during the walk), or a home cannot be listed or holds more than 10,000 entries,
+  only files in the working folder's `.ai4snow/` are read. This holds through a link, in another
+  letter case and by an 8.3 short name. Each refusal names its class of path, and its hint says to
+  copy the script or file into the project, for example into `.ai4snow/`, or after a change to run
+  the command again (FIX-025).
 
 ## [0.1.0] - 2026-12-12
 

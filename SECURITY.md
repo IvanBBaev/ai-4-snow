@@ -247,15 +247,22 @@ These hold today, on `main`:
   off. The knowledge is masked before storage and again when shown. Both go by name and shape:
   see "Secrets in unusual shapes" under
   [What it does not protect against](#what-it-does-not-protect-against).
-- **No local secret file through `check`, `run` or `--file`** (B-251). The script file and every
-  `--file` pass one guard: ai-4-snow's own folders (also at their defaults, wherever
-  `AI4SNOW_*`, `XDG_*` or `LOCALAPPDATA` point them), files the profiles link to, absolute paths
-  in `AI4SNOW_*` variables, `~/.ssh`, `~/.aws`, secret files by name (`.env*`, `*.env`, `*.pem`,
-  `*.key`, `.netrc`, `.git-credentials`, `.npmrc`), anything but a regular file, any file with
-  other hard links and a path with a `..` segment are refused with exit 64, and nothing of the
-  file is printed or sent. Analyzer findings quote a script only when it is in the working
-  folder's `.ai4snow/` (OD-37), and show their snippet, message, fix and suggestions with
-  secrets masked. Details and limits: [Local files the CLI reads](#local-files-the-cli-reads).
+- **No local secret file through `check`, `run` or `--file`** (B-251, FIX-025). The script file
+  and every `--file` pass one guard, which refuses with exit 64 and prints or sends nothing of the
+  file: ai-4-snow's own folders (also at their defaults, wherever `AI4SNOW_*`, `XDG_*` or
+  `LOCALAPPDATA` point them), files the profiles link to and absolute paths in `AI4SNOW_*`
+  variables; every hidden entry directly below a home folder and all below it, but `~/.ai4snow`
+  and the working folder's own `.ai4snow/`; the credential stores and files below the home, below
+  `%APPDATA%` and where these variables put them: `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`,
+  `AWS_CONFIG_FILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`,
+  `REGISTRY_AUTH_FILE`, `PGPASSFILE`, `TF_CLI_CONFIG_FILE`, `NPM_CONFIG_USERCONFIG`,
+  `DOCKER_CONFIG`, `GNUPGHOME`, `GH_CONFIG_DIR`, `CLOUDSDK_CONFIG`, `AZURE_CONFIG_DIR` and
+  `XDG_CONFIG_HOME`; where a link in such a store leads; secret files by name (`.env*`, `*.env`,
+  `*.pem`, `*.key`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`); anything but a regular
+  file, any file with other hard links and a path with a `..` segment. Analyzer findings quote a
+  script only when it is in the working folder's `.ai4snow/` (OD-37), and show their snippet,
+  message, fix and suggestions with secrets masked. Details and limits:
+  [Local files the CLI reads](#local-files-the-cli-reads).
 - **Supply chain.** Zero runtime dependencies; the parser (acorn) is vendored and hash-pinned;
   `.npmrc` sets `ignore-scripts=true`; CI runs `npm ci --ignore-scripts` and
   `npm audit signatures`, with actions pinned to commit SHAs (B-101, B-201).
@@ -498,9 +505,37 @@ before anything of the file is printed or sent:
 - ai-4-snow's config, data and old folders, both as the environment resolves them and at their
   defaults, so pointing `AI4SNOW_HOME` elsewhere does not open the real profiles; the files the
   profiles link to; and every absolute path held by an `AI4SNOW_*` variable;
-- `~/.ssh` and `~/.aws`, for the home in the environment and the account's home;
+- every hidden entry (a name that starts with `.`) directly below a home folder, and everything
+  below it, except `~/.ai4snow`, the agents' scratch folder when the home is the working folder.
+  The homes are `HOME`, `USERPROFILE`, on Windows also `HOMEDRIVE`+`HOMEPATH`, and the account's
+  home, which no variable moves. That covers `~/.ssh`, `~/.aws`, `~/.config`, `~/.netrc`, shell
+  histories and every tool's dotfolder, also one this list does not know; a hidden entry that is a
+  link protects where it points, except inside the working folder's own `.ai4snow/`. That folder is
+  read inside a hidden folder too, so a project kept there keeps its scratch folder, and it stays
+  readable even where a hidden home entry links into it or is mounted there: a secret reaches it
+  only by being put there. The stores, the variables' places and the targets of the stores' links
+  below stay refused there (FIX-025);
+- the credential stores, also where they are no hidden entry of a home: `~/.ssh`, `~/.aws`,
+  `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.gnupg` and `~/.config/gh`; the
+  credential files `~/.pypirc` and `~/.config/git/credentials`; on Windows `%APPDATA%\gcloud`,
+  `%APPDATA%\gnupg` and `%APPDATA%\GitHub CLI`, where `APPDATA` points and at its default below
+  each home (`AppData\Roaming`); and wherever the CLI's environment moves them, by these
+  variables and no others: the files that `KUBECONFIG` (each of its list),
+  `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`,
+  `GOOGLE_APPLICATION_CREDENTIALS`, `REGISTRY_AUTH_FILE`, `PGPASSFILE`, `TF_CLI_CONFIG_FILE` and
+  `NPM_CONFIG_USERCONFIG` (in any letter case, as npm reads it) name; the folders that
+  `DOCKER_CONFIG`, `GNUPGHOME`, `GH_CONFIG_DIR`, `CLOUDSDK_CONFIG` and `AZURE_CONFIG_DIR` name; and
+  `gh` and `git/credentials` below `XDG_CONFIG_HOME`. A relative value starts at the working
+  folder; a project's own variables, such as one that ends in `_FILE`, do not count (FIX-025);
+- where a link in one of those stores leads out of it, a folder with everything below it. Each
+  store is walked for such links, at most 12 folders deep and 10,000 entries (the folders its
+  links lead to included). A store that cannot be walked whole (past either bound, with a folder
+  that can be entered but not listed, or with a folder that goes away while the store is walked)
+  fails closed, and so does a home with more than 10,000 entries or one that can be entered but
+  not listed: then only files in the working folder's `.ai4snow/` are read, the refusal names the
+  store or the home, and after a folder went away it says to run the command again (FIX-025);
 - secret files by name anywhere: `.env*`, `*.env`, `*.pem`, `*.key`, `.netrc` (`_netrc`),
-  `.git-credentials`, `.npmrc`;
+  `.git-credentials`, `.npmrc`, `.pypirc`;
 - anything but a regular file: devices, pipes, `/dev/fd/…` and `/proc` (a script can come from
   stdin with `-`);
 - any file with other hard links, since any of its names may be a secret file's (the hint says to
@@ -508,6 +543,12 @@ before anything of the file is printed or sent:
 - through a `.ai4snow` folder: a path that leaves it through a link, or a `.ai4snow` folder that
   is itself a link. The agent recipes auto-approve `check` only for `.ai4snow/<script>`, and
   this rule and the `..` rule keep that path inside the folder.
+
+Each refusal names its class of path (a hidden entry of the home folder, a credential store, a
+credential file, a store a variable names, the target of a link in a store), and its hint says to
+copy the script or data file into the project, for example into `.ai4snow/`; while a store or a
+home cannot be checked, into the working folder's `.ai4snow/`, or after a change to run the
+command again.
 
 A file the guard lets through is quoted in findings (`snippet`, `edits`, a suppression's
 `reason`) only when its resolved path is inside the working folder's `.ai4snow/` folder, itself
@@ -530,13 +571,33 @@ suggestions mask credential formats, quoted secret values and the words of the s
 the finding sits in; a finding whose edits would copy a secret value comes without them.
 
 Limits: this is an accident guard like the analyzer. A process running as you can copy a secret
-into an ordinary file first, and credential stores other than those listed are not refused by
-path. Without a way to open a file relative to an already checked folder, a process running as
-you that swaps a folder above the file between the checks and the open can still race them. On
-Windows with libuv before 1.51 (`process.versions.uv`; Node 22.13 has 1.49) a stat by path
-reports no usable volume, so the path's own stat is matched to the opened file by its file id
-only: a process that can make links and swaps the file for a link to a file with the same id on
-another volume could race the checks too.
+into an ordinary file first. Known issues, by class:
+
+- credential stores other than those listed are not refused by path: a key kept in a home folder
+  that is not hidden, or in the project, and container secret mounts (`/run/secrets`,
+  `/var/run/secrets`);
+- a store or file that a variable not listed above moves, such as `TERRAFORM_CONFIG`,
+  `HELM_REGISTRY_CONFIG`, `CARGO_HOME`, `PIP_CONFIG_FILE`, `PASSWORD_STORE_DIR` or
+  `SOPS_AGE_KEY_FILE`;
+- the stores of Windows tools below `%APPDATA%` and `%LOCALAPPDATA%` other than the three listed
+  and outside the variables above, and those of macOS tools below `~/Library`;
+- the Windows home as WSL sees it (`/mnt/c/Users/<name>`): a guard running in WSL protects the
+  Linux home only;
+- the stores of snap-installed tools, below `~/snap/<name>/` and not hidden;
+- where a link inside an unlisted hidden entry leads: the guard walks the listed stores only,
+  so such a target is refused only when it is below a hidden entry or a store itself.
+
+A project kept in a hidden folder of the home (below `~/.local`, for example) is refused but for
+its own `.ai4snow/` folder: keep projects elsewhere, or the scripts and data the CLI reads in
+`.ai4snow/`. Without a way to open a file relative to an already checked folder, a process running
+as you that swaps a folder above the file between the checks and the open can still race them; so
+can one that moves a folder out of a store while the store is walked and puts another in its
+place (a folder that only goes away fails closed). The protection is worked out again for each
+file read, the script and every `--file`: a store at the entry bound costs a listing of 10,000
+entries each time. On Windows with libuv before 1.51 (`process.versions.uv`; Node 22.13
+has 1.49) a stat by path reports no usable volume, so the path's own stat is matched to the
+opened file by its file id only: a process that can make links and swaps the file for a link to a
+file with the same id on another volume could race the checks too.
 The dry run still shows `--file` contents in its wrapped script until the name, size and hash
 view of OD-22 Q7 is built. A `--file`'s content is sent in clear text inside the posted script and
 stays in the instance's script execution history, and its length and SHA-256 are kept in the

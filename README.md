@@ -362,8 +362,23 @@ refuses with exit 64 (`failure: "input"`, nothing of the file printed or sent):
   resolves them and at their defaults, wherever `AI4SNOW_HOME`, `AI4SNOW_CONFIG`,
   `AI4SNOW_DATA`, `XDG_*` or `LOCALAPPDATA` point, files the profiles link to, and every
   absolute path an `AI4SNOW_*` variable holds;
-- anything in `~/.ssh` or `~/.aws`, and secret files by name wherever they are: `.env*`,
-  `*.env`, `*.pem`, `*.key`, `.netrc` (`_netrc`), `.git-credentials`, `.npmrc`;
+- anything in a hidden entry directly below a home folder (`~/.ssh`, `~/.aws`, `~/.config`,
+  `~/.netrc`, …; the homes are `HOME`, `USERPROFILE`, on Windows `HOMEDRIVE`+`HOMEPATH`, and the
+  account's), except `~/.ai4snow` and the working folder's own `.ai4snow/` (FIX-025);
+- anything in the credential stores and files: `~/.ssh`, `~/.aws`, `~/.config/gcloud`,
+  `~/.azure`, `~/.kube`, `~/.docker`, `~/.gnupg`, `~/.config/gh`, `~/.pypirc` and
+  `~/.config/git/credentials`; on Windows `%APPDATA%\gcloud`, `%APPDATA%\gnupg` and
+  `%APPDATA%\GitHub CLI`, also at their default below the home while `APPDATA` points elsewhere;
+  wherever these variables, and no others, put them: `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`,
+  `AWS_CONFIG_FILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`,
+  `REGISTRY_AUTH_FILE`, `PGPASSFILE`, `TF_CLI_CONFIG_FILE`, `NPM_CONFIG_USERCONFIG` (the files
+  they name), `DOCKER_CONFIG`, `GNUPGHOME`, `GH_CONFIG_DIR`, `CLOUDSDK_CONFIG`,
+  `AZURE_CONFIG_DIR` (the folders they name) and `XDG_CONFIG_HOME` (`gh`, `git/credentials`); and
+  where a link in such a store leads. A store or a home that cannot be checked whole (too large or
+  deep to walk for such links, unlistable, or changed during the walk) leaves only `.ai4snow/`
+  readable (FIX-025);
+- secret files by name wherever they are: `.env*`, `*.env`, `*.pem`, `*.key`, `.netrc`
+  (`_netrc`), `.git-credentials`, `.npmrc`, `.pypirc`;
 - anything but a regular file (a device, a pipe, `/dev/fd/…`; pipe a script into `-` instead);
 - a file with other hard links, since any of its names may be a secret file's (pass a plain copy
   instead);
@@ -373,8 +388,9 @@ refuses with exit 64 (`failure: "input"`, nothing of the file printed or sent):
 Paths are compared after resolving links (and Windows 8.3 short names), case-insensitively, and
 by device and inode. The file is opened without following a link in its last name or waiting on
 a pipe where the platform has those open flags (not on Windows), and the checks are about that
-opened file, which is the one read. Like the analyzer it is an accident guard: a process running
-as you can still copy a secret elsewhere
+opened file, which is the one read. A refusal names its class of path, and its hint says to copy
+the script or data file into the project, for example into `.ai4snow/`. Like the analyzer it is
+an accident guard: a process running as you can still copy a secret elsewhere
 ([SECURITY.md](SECURITY.md#local-files-the-cli-reads) lists the limits).
 
 Options follow the command, and each command accepts only its own: `ai-4-snow <command> --help`
@@ -397,7 +413,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, the wrapped script as it would be posted (nonce as zeros, run id as `<run id>`), `scriptHash` and `inputHash` |
-| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
+| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, a hidden entry of the home, a credential store or file, or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
 | `--timeout <seconds>` | Default 110; accepted range 1–290, since a load balancer cuts a request at 5 minutes (any other value exits 64 before any request); see [Timeouts and interrupts](#timeouts-and-interrupts) |
 | `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |

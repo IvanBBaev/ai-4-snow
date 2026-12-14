@@ -85,10 +85,18 @@ and never turn on an approve-everything mode (VS Code `chat.tools.global.autoApp
 CLI `--allow-all`, Cursor "Run Everything", Gemini CLI `yolo`) in a session that has instance
 profiles.
 
-Whatever the recipe, `check` and `run` refuse to read ai-4-snow's own folders, `~/.ssh`,
-`~/.aws` and secret files (`.env`, keys, `.netrc`, `.npmrc`, `.git-credentials`) as a script or
+Whatever the recipe, `check` and `run` refuse to read ai-4-snow's own folders, every hidden
+entry directly below a home folder but `~/.ai4snow` and the working folder's own `.ai4snow/`
+(`~/.ssh`, `~/.aws`, `~/.config`, …), the credential stores and files (also below `%APPDATA%` on
+Windows, wherever `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`,
+`AWS_WEB_IDENTITY_TOKEN_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`, `REGISTRY_AUTH_FILE`,
+`PGPASSFILE`, `TF_CLI_CONFIG_FILE`, `NPM_CONFIG_USERCONFIG`, `DOCKER_CONFIG`, `GNUPGHOME`,
+`GH_CONFIG_DIR`, `CLOUDSDK_CONFIG`, `AZURE_CONFIG_DIR` or `XDG_CONFIG_HOME` put them, and where a
+link in one leads) and secret files (`.env`, keys, `.netrc`, `.npmrc`, `.pypirc`,
+`.git-credentials`) as a script or
 `--file`, also through links, any file with other hard links, a path with a `..` segment, and a
-`.ai4snow/` path that leaves that folder through a link (exit 64; see
+`.ai4snow/` path that leaves that folder through a link (exit 64; while a credential store or a
+home cannot be checked whole, every file outside `.ai4snow/` is refused; see
 [SECURITY.md](../SECURITY.md#local-files-the-cli-reads)). Findings quote a script's lines
 (`snippet`, `edits`, a suppression's `reason`) only for a file in the working folder's
 `.ai4snow/`, never for another file or stdin (whose findings come without `suggestions` too),

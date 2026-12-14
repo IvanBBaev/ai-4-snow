@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { InputError, UsageError } from "./errors.js";
-import { readLocalFile, RefusedFileError, type FileGuardOptions } from "./local-file.js";
+import { CREDENTIAL_VARIABLES, readLocalFile, RefusedFileError, type FileGuardOptions } from "./local-file.js";
 import { codePointLabel, hiddenCharacters } from "./untrusted.js";
 
 /** Largest script accepted on stdin. */
@@ -103,10 +103,12 @@ const READ_ERRORS: Record<string, string> = {
   EPERM: "permission denied",
 };
 
-/** For a file the guard refuses: what is never read, and that a copy is no way around it. */
+/** For a file the guard refuses: what is never read, and that a copy is no way around it. It names every variable the guard counts. */
 const REFUSED_FILE_HINT =
-  "ai-4-snow never reads its own folders, ~/.ssh, ~/.aws or secret files (.env, keys, .netrc, .npmrc) as a script or --file; " +
-  "pass a file you wrote yourself, and never copy or link a secret file to get around this";
+  "ai-4-snow never reads its own folders, hidden entries of a home folder (~/.ssh, ~/.config, … but ~/.ai4snow), credential stores and files " +
+  `(also where ${CREDENTIAL_VARIABLES.slice(0, -1).join(", ")} or ${CREDENTIAL_VARIABLES.at(-1) ?? ""} put them, and where their links lead) ` +
+  "or secret files (.env, keys, .netrc, .npmrc, .pypirc) as a script or --file; " +
+  "copy your own script or data file into the project (for example .ai4snow/), and never copy or link a secret file there";
 
 export interface ScriptSource {
   stdin: AsyncIterable<string | Uint8Array>;

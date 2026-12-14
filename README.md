@@ -224,6 +224,11 @@ writes nothing and sends nothing unless `--online` is given with `-i`; a protect
 asks for the user's confirmation and the ticket like `probe`, and journals the sign-in first
 (OD-30): when that line cannot be written, doctor does not sign in and exits 2 with `failure: "io"`.
 
+`-i` takes a profile name, by the rule of every command: a path or `..` exits 64 with
+`failure: "config"` before anything is read, and a name without a profile gets the profile check
+only. Knowledge in the old flat layout, also one a failed conversion left with an empty `builds/`,
+is reported and read where it is, never converted (FIX-023).
+
 ## Authentication
 
 ai-4-snow signs in through `login.do` like a browser, so it needs a **local login** (user name

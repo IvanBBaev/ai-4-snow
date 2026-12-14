@@ -513,6 +513,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- `doctor --offline` writes nothing, and its `-i` is a profile name. Before, `-i` was not checked:
+  `-i ../../../x` made `x`, outside the data folder, the profile's knowledge and state folder, so
+  the auth check read a file there, and the knowledge check converted what it took for an old flat
+  layout there into a build, moving its files. The knowledge check also converted the old flat
+  layout of any profile once a failed conversion had left an empty `builds/` beside it. Now `-i`
+  takes a profile name by the rule of every command: anything else exits 64 with
+  `failure: "config"` before anything is read, and a name without a profile gets the profile check
+  only. The knowledge check reads an old flat layout where it is and reports it, and converts,
+  deletes, records and locks nothing, also while a replaced build is due for deletion (FIX-023).
 - With Node's own proxy support on (`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, from Node 22.21
   and 24), the tunnel's CONNECT, with the `Proxy-Authorization` of the proxy `HTTPS_PROXY` names,
   went through the proxy that `HTTP_PROXY` or `http_proxy` names, which the proxy parser never read

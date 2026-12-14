@@ -699,7 +699,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   return {
     name: "dangerous",
     enter: {
-      Program(node, ctx) {
+      Program(node) {
         trace = traceEscapes(node);
       },
       CallExpression: visitCall,

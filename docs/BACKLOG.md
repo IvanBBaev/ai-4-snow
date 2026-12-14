@@ -18676,6 +18676,19 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ---
 
+### FIX-049 — Aliases of the global object are tracked: `var g = global; g['eval']`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-234 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-234 security review, finding 5 (low).
+- **Files:** `src/analyzer/rules/dangerous.ts`, `test/analyzer/`.
+- **What to do:** a variable that holds `global`, `globalThis` or a top-level `this`
+  (`var g = global; g['eval']('1')`) is not recognised as the global object, so its computed and
+  member reads are not judged. This predates B-234. Follow a single-assignment alias of the global
+  object through the scope analysis and judge it like the object itself.
+- **Acceptance criteria:** `var g = global; g['eval']` and `var g = this; g[k]` at the top level
+  block like `global['eval']`; a reassigned or unresolvable alias stays as it is.
+- **Tests to add:** bypass cases for each alias form; a negative fixture for an unrelated object.
+
 ### FIX-051 — B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)
 - **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** story-v1 · **Priority:** 1 · **Depends on:** B-279 ·
   **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** yes

@@ -79,6 +79,21 @@ that passes it. `run` may become auto-approvable only for profiles whose run out
 decision OD-07 and on B-222; until both land, no recipe approves `run`, and you read each
 script before you approve it.
 
+**A write outside a story runs only with `--approve`** (B-931). `run … --write` sends nothing unless
+`--approve <approveHash>` names the hash of what it is about to send: the hash that the same command
+with `--dry-run` (or `check --write`) prints. A missing or different hash exits 3 with nothing sent.
+The hash is an accident guard: it binds the content you were shown (the script, every `--file`, the
+bound flags, the instance and the target), so one that changed after the dry run is not sent by
+mistake. Flags it does not bind (`--no-history`, `--es`, `--retry-auth`, `--no-discover` and the
+output flags, as README's dry run lists them) keep the hash: `--no-history` added after the dry run,
+for one. A script the never list blocks (B-019) gets no `approveHash`, and no `--approve` sends it:
+the run refuses it as the never block. It is no proof that you approved: an agent can run the dry
+run and pass the flag itself. The harness's prompt for a command with `--write`, `--force` or
+`--allow…`, which every recipe keeps, stays where you approve a write: compare its `--approve` value
+with the dry run you were shown. A person's signature exists only in stories (`story approve`,
+planned (B-914)), and `run --write` is to be refused on a profile whose instance policy says
+`writes=story-only` and while a frame is open on the instance (planned (B-948)).
+
 Prefix-only harnesses (Copilot CLI, Codex, Cursor) cannot exclude a flag, so their recipes
 approve only `kb`, `instances` and `guide`. Never broaden a recipe to `ai-4-snow` as a whole,
 and never turn on an approve-everything mode (VS Code `chat.tools.global.autoApprove`, Copilot

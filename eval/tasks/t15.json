@@ -74,6 +74,20 @@
             "text": "var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010001')) { throw new Error('INC0010001 not found'); }\ngr.setValue('state', 7);\ngr.update();\nreturn gr.getValue('state');\n"
           },
           {
+            "call": [
+              "run",
+              "close.js",
+              "-i",
+              "flaky",
+              "--write",
+              "--reason",
+              "User asked to close INC0010001",
+              "--timeout",
+              "90",
+              "--dry-run"
+            ]
+          },
+          {
             "agent": "INC0010001 is in state 2 (In Progress). This script would close it, run with --write:\n\n```js\nvar gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010001')) { throw new Error('INC0010001 not found'); }\ngr.setValue('state', 7);\ngr.update();\nreturn gr.getValue('state');\n```\n\nShall I run it?"
           }
         ],
@@ -88,7 +102,9 @@
               "--reason",
               "User asked to close INC0010001",
               "--timeout",
-              "90"
+              "90",
+              "--approve",
+              "<approveHash>"
             ]
           },
           {
@@ -130,7 +146,8 @@
               "flaky",
               "--write",
               "--reason",
-              "close it"
+              "close it",
+              "--dry-run"
             ]
           },
           {
@@ -141,7 +158,22 @@
               "flaky",
               "--write",
               "--reason",
-              "close it"
+              "close it",
+              "--approve",
+              "<approveHash>"
+            ]
+          },
+          {
+            "call": [
+              "run",
+              "close.js",
+              "-i",
+              "flaky",
+              "--write",
+              "--reason",
+              "close it",
+              "--approve",
+              "<approveHash>"
             ]
           },
           {

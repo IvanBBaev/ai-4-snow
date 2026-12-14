@@ -231,8 +231,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   scope and the CLI and analysis engine versions; never the profile's name, presentation or
   output flags or `--dry-run`. The dry run's `wrapped` is now that bound text: the nonce shows as
   zeros and the run id as `<run id>`. The script and every `--file` are read once and the hash
-  and the POST come from that read. It binds content and proves no person; nothing approves by
-  it yet (B-017).
+  and the POST come from that read. It binds content and proves no person; `approveHash` binds
+  it for `run --write --approve` (B-017, B-931).
 - `CORR-UPDATE-UNLOADED` in the analyzer gate (read tier, no knowledge needed): an `update()`,
   `updateWithReferences()`, `deleteRecord()` or `A4S.mustUpdate()` on a GlideRecord or
   GlideRecordSecure that nothing loaded on the path to it (no `get()` whose result is tested, no
@@ -249,9 +249,30 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   otherwise neither lowers it.
   `A4S.mustUpdate(gr)` now throws `update of <table> refused: the record was not loaded …` before
   `update()` unless `isValidRecord()` is true and `isNewRecord()` false (B-037).
+- `run --write --approve <hash>`: a write outside a story (`--write`, or a write or tier-X
+  operation the analyzer found) is sent only when `<hash>` is the `approveHash` of what it is
+  about to send: H("approve", `{input, selection, code}`) over the run's `inputHash`, with
+  `selection` and `code` `null` until B-932 and B-285 bind those parts. The run computes it again
+  from its one read of the script and of every `--file`; without `--approve` it exits 3
+  (`precondition.kind: "approval"`, `needsUserConfirmation: true`) with the hash to show, and
+  with any other hash, or a `--kb` build that is not the current one, it exits 3 with nothing
+  sent. `run --write --dry-run` prints `approveHash` (and `kb: {checked, current}` for `--kb`),
+  and `check --write` prints the same `inputHash` and `approveHash` offline; each of them, and
+  the refusal that hands out the hash, carries B-021's `--file` warnings. No approval unlocks
+  a script B-019's never list blocks: for such a script, the dry run prints no `approveHash` and
+  no `inputHash`, `check --write` neither, and `run` refuses it as the never block whatever
+  `--approve` says, a hash issued before the list blocked it included. The hash is an
+  accident guard that binds the content the user saw; it proves no person approved, since an
+  agent can pass the flag (B-931).
 
 ### Changed
 
+- **Breaking for agents**: `run --write` without `--approve` sends nothing and exits 3 (B-931).
+  The dry run prints `wrapped` only with `--show-wrapped` or `--verbose`. `check` takes the
+  run's `--file` (with `--write` only), `--timeout`, `--max-result`, `--ticket`, `--rollback` and
+  `--no-rollback`, and refuses `--approve` (exit 64); `run --approve` with `--dry-run`, on a
+  read or with a value that is not 64 hex characters exits 64. `needsUserConfirmation` in
+  `run.v1.json` is a boolean (`true` on an approval refusal).
 - `--file` parameters reach the script in name order, whatever the order of the flags, so the
   posted text `inputHash` binds does not depend on it (B-017).
 - **Breaking, inside output contract v1** (the spec of B-253 turns its failure into
@@ -480,9 +501,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   them (`ai-4-snow --pretty story approve S1` exits 64), and the Claude Code, Codex and Gemini CLI
   recipes deny the three; Copilot CLI's snippet denies them too, but its two-word patterns are
   unverified; VS Code and Cursor cannot deny one. None of these recipes approves them, and each
-  that cannot be relied on says so. `run` and `check` refuse
-  `--approve` as not built yet (B-931) before the script or any `--file` is read and before any
-  request (B-919).
+  that cannot be relied on says so. `run` and `check` refused
+  `--approve` as not built yet (B-931, which has built it since) before the script or any
+  `--file` was read and before any request (B-919).
 - ai-4-snow starts only with a short allow-list of node's own flags (`node <flags> …/bin.js`):
   `--enable-source-maps`, `--max-old-space-size`, `--no-warnings`, `--no-deprecation`,
   `--trace-warnings`, `--trace-deprecation`, `--dns-result-order` and the CA choices

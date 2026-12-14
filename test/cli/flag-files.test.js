@@ -1,5 +1,5 @@
 // B-919 (Variant B): the flag files. Each hook its package has not filled refuses `not-built`;
-// `--approve` is refused on every path until B-931; run's and probe's POSTs go through
+// B-931 filled `--approve` (its refusals: test/cli/approve-hash.test.js); run's and probe's POSTs go through
 // src/flags/timeout.ts; the code moved out of src/cli.ts stays out of it, and no flag file
 // reaches src/cli.ts or a story module.
 import { test } from "node:test";
@@ -57,7 +57,6 @@ test("each flag file's hook refuses not-built with its item, writing nothing (B-
   const { inFlight } = await import("../../build/flags/timeout.js");
   const { dataClass } = await import("../../build/flags/add.js");
   const { resolveOnce } = await import("../../build/flags/build.js");
-  const { refuseApprove } = await import("../../build/flags/approve.js");
   const home = tempDir("ai4snow-flags-");
   const ctx = {
     args: ["dev"],
@@ -74,22 +73,20 @@ test("each flag file's hook refuses not-built with its item, writing nothing (B-
     ["B-023", () => inFlight(ctx, profile, "0".repeat(64), 110_000)],
     ["B-271", () => dataClass(ctx, "dev")],
     ["FIX-033", () => resolveOnce(ctx, "dev", undefined)],
-    ["B-931", () => refuseApprove({ approve: "x" }, "run"), "run --approve"],
-    ["B-931", () => refuseApprove({ approve: "" }, "check"), "check --approve"],
   ]) {
     assertNotBuilt(call, item, subject);
   }
   assert.equal(lineBuilt, false, "writeModeStarted built no started line");
   assert.deepEqual(snapshot(home), {}, "no hook wrote a file");
-  assert.equal(refuseApprove({}, "run"), undefined, "without --approve, run and check go on");
 });
 
-test("--approve is refused not-built (B-931) by run and check with any value: zero requests, nothing read or written", async () => {
+test("B-931: an --approve that is no hash, one with --dry-run, and check's exit 64 before anything is read: zero requests, nothing written", async () => {
   const cases = [];
-  for (const approve of [["--approve", "x"], ["--approve="], ["--approve", ""]]) {
-    for (const mode of [[], ["--dry-run"], ["--write", "--reason", "fix INC0000001"]]) cases.push(["run", ...approve, ...mode, "--out", "result.json"]);
+  for (const approve of [["--approve", "x"], ["--approve="], ["--approve", ""], ["--approve", `${"0".repeat(64)} `]]) {
+    for (const mode of [[], ["--write", "--reason", "fix INC0000001"]]) cases.push(["run", ...approve, ...mode, "--out", "result.json"]);
     for (const mode of [[], ["--write"]]) cases.push(["check", ...approve, ...mode]);
   }
+  cases.push(["run", "--approve", "0".repeat(64), "--dry-run", "--write", "--reason", "fix INC0000001"]);
   for (const argv of cases) {
     for (const profile of ["protected", "unprotected", "missing"]) {
       const label = `${argv.join(" ")} on a ${profile} profile`;
@@ -106,36 +103,32 @@ test("--approve is refused not-built (B-931) by run and check with any value: ze
       };
       const instance = fakeFetch({});
       const { exit, json, stderr } = await runCli([...argv, "-i", "dev"], { env, fetchImpl: instance.fetchImpl, stdin, cwd: () => cwd });
-      assert.equal(exit, 3, label);
-      assert.deepEqual(
-        { command: json.command, ok: json.ok, failure: json.failure, reason: json.reason, notBuilt: json.notBuilt, ran: json.ran },
-        { command: argv[0], ok: false, failure: "precondition", reason: "not-built", notBuilt: "B-931", ran: "no" },
-        label,
-      );
-      assert.match(stderr, new RegExp(`not built yet: B-931 fills ${argv[0]} --approve`), label);
-      assert.match(json.next, new RegExp(`^${argv[0]} --approve is not built yet \\(B-931\\)`), label);
-      assert.equal(json.subject, undefined, `${label}: the subject words next and is not printed`);
+      assert.deepEqual([exit, json.command, json.ok, json.failure], [64, argv[0], false, "usage"], label);
+      const said =
+        argv[0] === "check" ? /^check takes no --approve/ : argv.includes("--dry-run") ? /^--approve and --dry-run exclude/ : /^--approve takes the 64 hex/;
+      assert.match(json.message, said, label);
+      assert.ok(stderr.includes(`ai-4-snow: ${json.message}`), label);
       assert.deepEqual(instance.calls, [], `${label}: zero requests`);
       assert.equal(stdinRead, false, `${label}: the script was not read`);
       assert.deepEqual({ home: snapshot(env.AI4SNOW_HOME), cwd: snapshot(cwd) }, before, `${label}: nothing written`);
     }
   }
-  // A script file is not read either: a missing one would be an input error (exit 64).
+  // A script file is not read either: a missing one would be an input error ("input", not "usage").
   for (const command of ["run", "check"]) {
     const { exit, json } = await runCli([command, path.join(tempDir("ai4snow-approve-"), "missing.js"), "--approve", "x"]);
-    assert.equal(exit, 3, command);
-    assert.equal(json.notBuilt, "B-931", command);
+    assert.deepEqual([exit, json.failure], [64, "usage"], command);
   }
 });
 
-test("--approve is accepted by run and check only, and no help text lists it", async () => {
-  for (const command of ["run", "check"]) {
-    const refused = await runCli([command, "--approve", "x"]);
-    assert.deepEqual([refused.exit, refused.json.failure, refused.json.notBuilt], [3, "precondition", "B-931"], command);
-    const { exit, stdout } = await runCli([command, "--help"]);
-    assert.equal(exit, 0);
-    assert.doesNotMatch(stdout, /--approve/, `${command} --help`);
-  }
+test("B-931: --approve is run's, and run --help lists it with --show-wrapped; check's parser refuses it and names run; no other command takes it", async () => {
+  const runHelp = await runCli(["run", "--help"]);
+  assert.match(runHelp.stdout, /^ {2}--approve <hash> {8}Send a write only if <hash> is the approveHash of what it sends/m);
+  assert.match(runHelp.stdout, /^ {2}--show-wrapped {10}With --dry-run: also print/m);
+  const checkHelp = await runCli(["check", "--help"]);
+  assert.doesNotMatch(checkHelp.stdout, /--approve|--show-wrapped/);
+  const refused = await runCli(["check", "--approve", "0".repeat(64)]);
+  assert.deepEqual([refused.exit, refused.json.failure], [64, "usage"]);
+  assert.match(refused.json.message, /^check takes no --approve: it prints the approveHash that run --write --approve <hash> checks/);
   const { stdout } = await runCli(["--help"]);
   assert.doesNotMatch(stdout, /--approve/);
   for (const command of ["probe", "discover", "kb"]) {
@@ -236,10 +229,6 @@ test("no flag file reaches src/cli.ts or a story module, so kb's import closure 
 });
 
 test("the flag files' calls carry what their packages need: the POST's context (B-023), the write mode (B-024), the input and verdict (B-931) (B-919)", async () => {
-  const { approveFields, approveGate } = await import("../../build/flags/approve.js");
-  const input = { command: "run", values: { write: true }, script: "return 1;", verdict: { decision: "pass", mode: "write" } };
-  assert.equal(approveGate(input), undefined, "approveGate refuses nothing until B-931");
-  assert.deepEqual(approveFields(input), {}, "approveFields adds nothing until B-931");
   const cli = readFileSync(path.join(root, "src", "cli.ts"), "utf8");
   for (const [call, count] of [
     [/sendRun\([\s\S]*?\{ command: "run", id: runId, writeMode, stderr: ctx\.io\.stderr \}/g, 1],

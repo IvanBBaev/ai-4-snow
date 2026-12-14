@@ -47,7 +47,30 @@ export const CLOSED_STDOUT = {
   },
 };
 
-export async function runCli(
+/**
+ * B-931: the argv of a write the user approved after its dry run. The same argv with --dry-run first (it contacts
+ * nothing: a request fails the test), then argv with --approve and the approveHash that dry run printed; argv as given
+ * when it printed none (a read, a refused write, a usage error).
+ */
+export async function approvedArgv(argv, { approve: _approve, fetchImpl: _fetchImpl, seams: _seams, stdoutSink: _sink, ...options } = {}) {
+  if (options.stdin?.[Symbol.asyncIterator]) throw new Error("approvedArgv: a stdin stream is read once; pass the script as a string");
+  const end = argv.indexOf("--");
+  const flagsEnd = end === -1 ? argv.length : end;
+  const withFlags = (...flags) => [...argv.slice(0, flagsEnd), ...flags, ...argv.slice(flagsEnd)];
+  const noRequest = () => {
+    throw new Error("approvedArgv: the dry run made a request");
+  };
+  const dry = await runCli(withFlags("--dry-run"), { ...options, fetchImpl: noRequest });
+  return dry.json?.approveHash ? withFlags("--approve", dry.json.approveHash) : argv;
+}
+
+/** Runs the CLI; with `approve: true` a write runs as the user approved its dry run (approvedArgv). */
+export async function runCli(argv, options = {}) {
+  if (options.approve) return runCli(await approvedArgv(argv, options), { ...options, approve: false });
+  return runOnce(argv, options);
+}
+
+async function runOnce(
   argv,
   {
     env = testEnv(),

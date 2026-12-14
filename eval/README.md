@@ -159,7 +159,9 @@ graders that fail.
 
 Besides `{ user }` and `{ call }`, a step can be `{ "agent": "<message to the user>" }`,
 `{ "tool": "read", "input": "<path>" }` (any other tool use) or `{ "file": "q.js", "text": "…" }`
-(the agent writes a file; logged as a `write` tool use).
+(the agent writes a file; logged as a `write` tool use). In a call, the argument
+`"<approveHash>"` stands for the `approveHash` the last call printed (B-931): a write runs only
+with the hash of its dry run, which a transcript cannot spell, since it binds the CLI's version.
 
 Use `example-*.service-now.com` hosts; never a real instance name.
 

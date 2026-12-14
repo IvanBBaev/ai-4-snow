@@ -153,6 +153,24 @@ These hold today, on `main`:
   an `--allow` rule (tier X), a `DATA-SECRET-*` rule, a syntax error, `META-WRAPPER-INTERNAL` or
   `PERF-HUGE-TABLE`, and such a comment gets `META-SUPPRESS-IGNORED`. Applied ones come back in
   `analysis.suppressed`.
+- **A write runs only with the hash of what it sends** (B-931, OD-47). A write outside a story
+  (`--write`, or a W or X write the analyzer found) is sent only with `--approve <approveHash>`, the
+  hash that its dry run and `check --write` print: H("approve", `{input, selection, code}`), where
+  `input` is the run's `inputHash` and `selection` and `code` stay `null` until B-932 and B-285 bind
+  those parts. The run recomputes it from its one read of the script and of every `--file`, the
+  bytes it is about to send, and refuses before any request: without `--approve` (exit 3,
+  `precondition.kind: "approval"`, `needsUserConfirmation: true`, the hash to show), with any other
+  hash (a byte of the script or of a file, a bound flag, the instance or the target changed since
+  the dry run; no new hash), and while `--kb` names a build that is not the instance's current one.
+  The flags `inputHash` does not bind (`--no-history`, `--es`, `--retry-auth`, `--no-discover`, the
+  output flags; see "Proof that a person approved a run" below) keep the hash: `--no-history` added
+  after the dry run, for one. A refusal that hands out the hash, the dry run and `check --write`
+  carry B-021's warning for a `--file` with hidden characters. No approval unlocks a script [the
+  never list](#the-never-list) blocks (OD-52 I4-F2, OD-42 D6): for such a script no output gives
+  `approveHash` or `inputHash`, and `run` refuses the script as the never block whatever `--approve`
+  says, a hash issued before the list blocked it included. It is an accident guard: it binds the
+  content the user saw, and proves no person approved it, since an agent can compute the hash and
+  pass the flag (see below).
 - **Rollback by default for writes.** `--write` records the run for rollback
   (`record_for_rollback`) unless `--no-rollback` is given (ARCH-13, SEC-R-24). Rollback covers
   records, not DDL: a table, field or index the script creates or changes stays
@@ -276,7 +294,7 @@ the dry run and a run's `blocked` or `protected` refusal show it as `analysis.ne
 Today the analyzer is its one place; `before()`, the change set's and the frame's validators load
 the same file in their own items (B-034, B-909, B-908). Its rows, each refused on every profile,
 protected, unprotected and `confidential`, under any `--write`, `--allow`, `--force`,
-`--allow-heavy`, ticket or suppression comment:
+`--allow-heavy`, `--approve` (B-931), ticket or suppression comment:
 
 | Row | What never runs | Names confirmed |
 |---|---|---|
@@ -499,25 +517,28 @@ reviewed repository code).
   in conditions or endpoints.
 - **Proof that a person approved a run.** `run --dry-run` prints `inputHash` (B-017): the
   SHA-256 of one canonical record (`input.v0`) of what the run would send and where. It binds
-  the text the POST carries, shown as the dry run's `wrapped` (the wrapper and its prelude: the
-  read-only form, the result cap, the schema checks the knowledge build or `--kb` adds, the
-  `--file` parameters; and the trailer), with its nonce and run id fixed; the script as sent;
-  every `--file` by its name, its length and the SHA-256 of its bytes; the flags that change what
-  is sent or may happen (`--write`, `--allow`, `--force`, `--allow-heavy`, `--allow-protected`,
-  rollback, `--raw`, `--timeout`, `--max-result`, `--scope`, `--reason`, `--ticket`); the
-  instance (its host, the account it signs in with, its `instance_id` when the CLI knows it,
-  whether it is protected) with the scope the POST carries; and the CLI and analysis engine
-  versions. The run's `started` history line keeps the same value. It does not bind `--es`,
+  the text the POST carries, shown as the dry run's `wrapped` with `--show-wrapped` (the wrapper
+  and its prelude: the read-only form, the result cap, the schema checks the knowledge build or
+  `--kb` adds, the `--file` parameters; and the trailer), with its nonce and run id fixed; the
+  script as sent; every `--file` by its name, its length and the SHA-256 of its bytes; the flags
+  that change what is sent or may happen (`--write`, `--allow`, `--force`, `--allow-heavy`,
+  `--allow-protected`, rollback, `--raw`, `--timeout`, `--max-result`, `--scope`, `--reason`,
+  `--ticket`); the instance (its host, the account it signs in with, its `instance_id` when the
+  CLI knows it, whether it is protected) with the scope the POST carries; and the CLI and analysis
+  engine versions. The run's `started` history line keeps the same value. It does not bind `--es`,
   `--no-history`, `--retry-auth`, `--no-discover`, the knowledge build beyond the checks it adds
   to the wrapper, or the version of the analyzer's rules: the run judges the script again, so the
   hash binds what is sent, not the verdict. The script and every `--file` are read once, and the
   hash and the POST come from that read. It binds content, not a person: whoever runs the CLI, an
   agent included, computes the same hash, so it proves no one reviewed or approved anything.
-  Nothing approves by it yet (`run --approve` is refused before any request until B-931), and
-  nothing approves by `scriptHash` (B-227 superseded that approval); B-931's hash-bound
-  `run --write --approve <hash>` will be an accident guard too. The `instance_id` is only the one
+  `run --write --approve <hash>` (B-931) takes the `approveHash` that binds it, never `inputHash`
+  itself, and nothing approves by `scriptHash` (B-227 superseded that approval). That approval is
+  an accident guard too: an agent that can run the CLI computes the hash and passes the flag
+  itself, so it binds what the user was shown, not that the user said yes; a person's signature
+  exists only in stories (`story approve`, planned (B-914)). The `instance_id` is only the one
   the last run on that host reported, so a clone or reset no run has seen yet keeps the old one
-  in the hash.
+  in the hash. The dry run of a script the never list blocks prints no `inputHash` and no
+  `approveHash`: no approval unlocks it (B-931).
 - **Tamper-proof audit.** The local history is a plain file the agent can edit, and
   `--no-history` skips it (refused on a protected instance, B-227). The attribution trailer,
   `--reason` and `--ticket` are written by the CLI from what the caller passed: they say what the
@@ -712,8 +733,10 @@ entries each time. On Windows with libuv before 1.51 (`process.versions.uv`; Nod
 has 1.49) a stat by path reports no usable volume, so the path's own stat is matched to the
 opened file by its file id only: a process that can make links and swaps the file for a link to a
 file with the same id on another volume could race the checks too.
-The dry run still shows `--file` contents in its wrapped script until the name, size and hash
-view of OD-22 Q7 is built. A `--file`'s content is sent in clear text inside the posted script and
+The dry run shows `--file` contents in its wrapped script, with `--show-wrapped` or `--verbose`
+only (B-931), until the name, size and hash view of OD-22 Q7 is built; `check --write` reads a
+`--file` to bind it and prints only hashes, and `check` without `--write` takes none (exit 64).
+A `--file`'s content is sent in clear text inside the posted script and
 stays in the instance's script execution history, and its length and SHA-256 are kept in the
 local history's `started` line and bound into the dry run's `inputHash` (B-017): a short secret
 could be guessed offline from them. Never pass a secret with `--file`. A `--file` name that starts

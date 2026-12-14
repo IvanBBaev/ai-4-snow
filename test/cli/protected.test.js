@@ -474,7 +474,7 @@ test("a protected instance gets the wrapper without A4S.mustInsert and A4S.mustU
     ["prod", CONFIRM],
     ["dev", []],
   ]) {
-    const dry = await runCli(["run", files.READ, "-i", name, ...flags, "--dry-run"], { env });
+    const dry = await runCli(["run", files.READ, "-i", name, ...flags, "--dry-run", "--show-wrapped"], { env });
     assert.equal(dry.exit, 0, dry.stdout);
     assert.equal(helpers.test(dry.json.wrapped), name === "dev", `dry run on ${name}`);
     for (const argv of [["run", files.READ], ["discover"], ["probe", "--capabilities"]]) {

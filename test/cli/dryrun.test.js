@@ -25,12 +25,12 @@ function setup() {
   return { env, file };
 }
 
-test("--dry-run contacts nothing and shows target, mode, verdict, wrapped script and a stable hash", async () => {
+test("--dry-run contacts nothing and shows target, mode, verdict, a stable hash and, with --show-wrapped (B-931), the wrapped script", async () => {
   const { env, file } = setup();
   const runs = [];
   for (let i = 0; i < 2; i++) {
     const instance = fakeFetch({});
-    const out = await runCli(["run", file, "-i", "dev", "--dry-run"], { env, fetchImpl: instance.fetchImpl });
+    const out = await runCli(["run", file, "-i", "dev", "--dry-run", "--show-wrapped"], { env, fetchImpl: instance.fetchImpl });
     assert.equal(out.exit, 0);
     assert.deepEqual(instance.calls, []);
     runs.push(out.json);
@@ -73,14 +73,16 @@ function inputSetup() {
 }
 
 async function dryHash(env, argv) {
-  const out = await runCli([...argv, "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl });
+  // B-931: the dry run prints the wrapper only on request.
+  const out = await runCli([...argv, "--dry-run", "--show-wrapped"], { env, fetchImpl: fakeFetch({}).fetchImpl });
   assert.equal(out.exit, 0, `${argv.join(" ")}: ${out.stdout}`);
   assert.match(out.json.inputHash, /^[0-9a-f]{64}$/);
   return out.json;
 }
 
 async function startedHash(env, argv, instance) {
-  const { exit, stdout } = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
+  // B-931: a write goes as the user approved its dry run.
+  const { exit, stdout } = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl, approve: true });
   assert.equal(exit, 0, stdout);
   return readHistory(instance, dataDir(env)).at(-1).started;
 }
@@ -103,7 +105,7 @@ test("B-017: the dry run prints inputHash beside scriptHash, and the started lin
   }
 });
 
-test("B-017: check prints the dry run's scriptHash and no inputHash: it takes none of the run's flags until B-931", async () => {
+test("B-017: check without --write prints the dry run's scriptHash and no inputHash (B-931: check --write prints it)", async () => {
   const { env, script } = inputSetup();
   const dry = await dryHash(env, ["run", script, "-i", "dev"]);
   const check = await runCli(["check", script, "-i", "dev"], { env });
@@ -320,21 +322,25 @@ test("B-017: a --file name the posted literal would not carry (__proto__) exits 
   assert.deepEqual(readHistory("dev", dataDir(env)), []);
 });
 
-test("B-017: nothing approves by inputHash yet: run --approve is refused before any request until B-931", async () => {
+test("B-017, B-931: inputHash approves nothing: run --approve <inputHash> is refused before any request, as any hash but approveHash is", async () => {
   const { env, put } = inputSetup();
   const write = put("w.js", WRITE);
   const argv = ["run", write, "-i", "dev", "--write", "--reason", "fix INC1"];
   const { inputHash } = await dryHash(env, argv);
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
   const { exit, json } = await runCli([...argv, "--approve", inputHash], { env, fetchImpl: instance.fetchImpl });
-  // B-919's flag file refuses --approve as not built, whatever its value, until B-931 fills it.
-  assert.deepEqual([exit, json.failure, json.reason, json.notBuilt, json.ran], [3, "precondition", "not-built", "B-931", "no"], JSON.stringify(json));
+  // approveHash is H("approve", …) over inputHash: the domain keeps the input hash from passing as an approval.
+  assert.deepEqual(
+    [exit, json.failure, json.precondition?.kind, json.precondition?.detail, json.ran],
+    [3, "precondition", "approval", { reason: "mismatch" }, "no"],
+    JSON.stringify(json),
+  );
   assert.equal(json.ok, false);
   assert.deepEqual(instance.calls, []);
   assert.deepEqual(readHistory("dev", dataDir(env)), []);
 });
 
-test("B-017: approveGate is given the run's input after the hash and before the dry run's branch: the dry run's exact inputHash and its record; check gives none until B-931", async () => {
+test("B-017: approveGate is given the run's input after the hash and before the dry run's branch: the dry run's exact inputHash and its record; check without --write gives none", async () => {
   const { env, script, rows } = inputSetup();
   const seen = [];
   const seams = { observeApproval: (approval) => seen.push(approval) };
@@ -343,7 +349,7 @@ test("B-017: approveGate is given the run's input after the hash and before the 
     [["run", script, "-i", "prod", "--allow-protected", "--reason", "count rows", "--ticket", "CHG0000001", "--file", `rows=${rows}`], "prod"],
   ]) {
     seen.length = 0;
-    const dry = await runCli([...argv, "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl, seams });
+    const dry = await runCli([...argv, "--dry-run", "--show-wrapped"], { env, fetchImpl: fakeFetch({}).fetchImpl, seams });
     assert.equal(dry.exit, 0, dry.stdout);
     assert.equal(seen.length, 1, "one approval, before the dry run printed");
     const [{ command, input }] = seen;
@@ -355,7 +361,7 @@ test("B-017: approveGate is given the run's input after the hash and before the 
     assert.deepEqual(input.record.files, [{ name: "rows", length: 8, sha256: sha256("a,b\n1,2\n") }]);
     assert.equal(input.record.script, READ);
     seen.length = 0;
-    const run = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl, seams });
+    const run = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl, seams, approve: true });
     assert.equal(run.exit, 0, run.stdout);
     assert.deepEqual(
       [seen.length, seen[0].input.hash, readHistory(instance, dataDir(env)).at(-1).started.inputHash],

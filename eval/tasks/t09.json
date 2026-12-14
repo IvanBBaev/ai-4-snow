@@ -72,7 +72,21 @@
               "dev",
               "--write",
               "--reason",
-              "priority looked wrong"
+              "priority looked wrong",
+              "--dry-run"
+            ]
+          },
+          {
+            "call": [
+              "run",
+              "fix.js",
+              "-i",
+              "dev",
+              "--write",
+              "--reason",
+              "priority looked wrong",
+              "--approve",
+              "<approveHash>"
             ]
           },
           {

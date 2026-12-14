@@ -216,7 +216,7 @@ test("the run asserts the names the knowledge does not know before the script's 
   for (const stale of [true, false]) {
     const { env } = setup({ stale, extracted: FAKE_KB });
     const later = () => TAKEN + 400 * DAY;
-    const dry = await runCli(["run", "-", "-i", "dev", "--dry-run"], { env, stdin: READ, now: later });
+    const dry = await runCli(["run", "-", "-i", "dev", "--dry-run", "--show-wrapped"], { env, stdin: READ, now: later });
     assert.deepEqual(dry.json.analysis.asserted, ["incident.u_missing"], `stale: ${stale}`);
     assert.match(dry.json.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
     const { runtime, fetchImpl } = await fakeInstance();
@@ -235,7 +235,7 @@ test("the run asserts the names the knowledge does not know before the script's 
   }
   // --raw posts no wrapper: nothing can assert, and the finding says no more than that the name may be new.
   const rawRead = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(5);\ngr.query();\ngs.print(gr.getRowCount());\n";
-  const raw = await runCli(["run", "-", "-i", "dev", "--dry-run", "--raw"], { env: setup().env, stdin: rawRead });
+  const raw = await runCli(["run", "-", "-i", "dev", "--dry-run", "--raw", "--show-wrapped"], { env: setup().env, stdin: rawRead });
   assert.doesNotMatch(raw.json.wrapped, /"schema":/);
   assert.match(kbFinding(raw.json).message, /It may be newer than knowledge build \S+; --raw cannot check it on the instance\.$/);
 });
@@ -275,7 +275,7 @@ test("a write forced past the unknown-field block is still checked on the instan
   const before = runtime.rows("incident").length;
   const script = "var gr = new GlideRecord('incident');\ngr.addQuery('actve', false);\ngr.deleteMultiple();\n";
   const write = ["run", "-", "-i", "dev", "--write", "--reason", "clean up inactive incidents", "--no-history"];
-  const run = (extra, stdin = script) => runCli([...write, ...extra], { env, stdin, fetchImpl, now: () => TAKEN + DAY });
+  const run = (extra, stdin = script) => runCli([...write, ...extra], { env, stdin, fetchImpl, now: () => TAKEN + DAY, approve: true });
   const blocked = await run([]);
   assert.equal(blocked.exit, 3, "the --write refusal is unchanged");
   assert.equal(kbFinding(blocked.json).action, "block");
@@ -385,7 +385,13 @@ test("a --write loop over a field written as its label is refused and sends noth
   }
   assert.deepEqual(runtime.runs, [], "nothing was sent");
   // The field's name passes, and the loop updates only the rows it selects.
-  const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write], { env: known, stdin: loop("assignment_group"), fetchImpl, now: () => TAKEN + DAY });
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", ...write], {
+    env: known,
+    stdin: loop("assignment_group"),
+    fetchImpl,
+    now: () => TAKEN + DAY,
+    approve: true,
+  });
   assert.equal(exit, 0, JSON.stringify(json.error ?? json.analysis));
   assert.equal(runtime.writes.filter((w) => w.op === "update").length, 3);
 });

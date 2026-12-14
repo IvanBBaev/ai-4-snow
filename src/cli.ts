@@ -27,7 +27,7 @@ import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { runDoctor, type DoctorProbeStop } from "./doctor.js";
 import { addCommand } from "./flags/add.js";
-import { approveFields, approveGate, refuseApprove, type ApproveInput } from "./flags/approve.js";
+import { APPROVE_HELP, approveFields, approveGate, CHECK_TAKES_NO_APPROVE, checkFiles, checkInput, refuseApprove, type ApproveInput } from "./flags/approve.js";
 import { notBuiltFlag } from "./flags/not-built.js";
 import {
   checkBuild,
@@ -260,8 +260,9 @@ const OPTIONS = {
   force: { type: "boolean" },
   "dry-run": { type: "boolean" },
   "no-rollback": { type: "boolean" },
-  // B-931's (src/flags/approve.ts): parsed, refused until it lands, so no help line lists it.
+  // B-931's (src/flags/approve.ts): run's only; check's parser refuses it (GUESSED_FLAGS).
   approve: { type: "string" },
+  "show-wrapped": { type: "boolean" },
   limit: { type: "string" },
   in: { type: "string" },
   kind: { type: "string" },
@@ -309,6 +310,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes or a hidden character, META-HIDDEN-CHAR)"],
   "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
+  "show-wrapped": ["--show-wrapped", "With --dry-run: also print wrapped, the exact text the run would post (--verbose does too)"],
+  approve: ["--approve <hash>", APPROVE_HELP],
   "no-rollback": ["--no-rollback", "With --write: do not record data changes for rollback"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
   "max-stdout": ["--max-stdout <bytes>", "Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)"],
@@ -321,7 +324,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   protected: ["--protected", "Mark the instance protected (the default)"],
   "custom-domain": ["--custom-domain", "Allow a host outside *.service-now.com"],
   pretty: ["--pretty", "Indent the JSON (default: one compact line)"],
-  verbose: ["--verbose", "Add host, scope, historyId and historyFile"],
+  verbose: ["--verbose", "Add host, scope, historyId and historyFile, and the dry run's wrapped"],
   ascii: ["--ascii", "Escape non-ASCII in the JSON as \\uXXXX (Windows PowerShell 5.1)"],
   quiet: ["--quiet", "No progress on stderr (shown on a terminal only)"],
   help: ["-h, --help", "Show this help"],
@@ -446,7 +449,7 @@ Run options:
 
 Output options (every JSON command):
   --pretty                Indent the JSON (default: one compact line)
-  --verbose               Add host, scope, historyId and historyFile
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
   --ascii                 Escape non-ASCII in the JSON as \\uXXXX (Windows PowerShell 5.1)
   --quiet                 No progress on stderr (shown on a terminal only)
 
@@ -587,7 +590,7 @@ async function notBuiltDocument(envelope: Envelope): Promise<Output | undefined>
   if (shown.reason !== "not-built" || typeof shown.notBuilt !== "string") return undefined;
   try {
     const { notBuiltEnvelope } = await import("./story/cli/index.js");
-    // A flag file names what is not built (`run --approve`); the field itself is not printed.
+    // A flag file names what is not built (`the frame guard of run`); the field itself is not printed.
     const { next, await: waiting } = notBuiltEnvelope(typeof subject === "string" ? subject : envelope.command, shown.notBuilt);
     return { ...shown, next, await: waiting } as unknown as Output;
   } catch {
@@ -1613,7 +1616,9 @@ function runTarget(profile: InstanceProfile, target: Target, verdict: Verdict, r
 
 /**
  * What `run --dry-run` prints: the target, the mode, the verdict, the script's hash, the run's input hash and
- * `wrapped`, the posted form that hash binds: the POST's text with a fixed nonce and run id (B-017).
+ * `wrapped`, the posted form that hash binds: the POST's text with a fixed nonce and run id (B-017). B-931's
+ * approveFields, spread after it, adds approveHash and drops `wrapped` unless --show-wrapped or --verbose asks for it;
+ * for a script the never list blocks it drops the input hash and adds no approveHash (B-019: no approval unlocks it).
  */
 function dryRunOutput(
   profile: InstanceProfile,
@@ -1783,22 +1788,49 @@ const GUESSED_FLAGS = new Map<string, [message: string, hint: string]>([
       "ai-4-snow discover -i <name> --incremental",
     ],
   ],
+  ["check --approve", [CHECK_TAKES_NO_APPROVE, "ai-4-snow run --help"]],
 ]);
 
 const COMMANDS: readonly Command[] = [
   {
     name: "check",
-    usage: "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>]",
+    usage:
+      "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] " +
+      "[--file <name>=<path>] [--timeout <s>] [--max-result <KB>] [--ticket <id>] [--no-rollback]",
     summary: "Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked",
     maxArgs: 1,
-    options: ["instance", "raw", "write", "allow", "allow-heavy", "force", "reason", "allow-protected", "all", "scope", "es", "approve"],
+    options: [
+      "instance",
+      "raw",
+      "write",
+      "allow",
+      "allow-heavy",
+      "force",
+      "reason",
+      "allow-protected",
+      "all",
+      "scope",
+      "es",
+      // B-931: what a run's approveHash binds, so that check --write prints the dry run's hash.
+      "file",
+      "timeout",
+      "max-result",
+      "ticket",
+      "rollback",
+      "no-rollback",
+    ],
     handler: async (ctx) => {
       refuseApprove(ctx.values, "check");
+      // B-931: run's flags, checked as run checks them, before anything is read.
+      const timeoutMs = timeoutSeconds(ctx.values) * 1000;
+      const resultLimit = maxResult(ctx);
+      if (ctx.values.ticket !== undefined) checkTicket(ctx.values.ticket);
       const input = await readScript(ctx.args[0], ctx.io, fileGuard(ctx));
       const script = input.text;
       const targetFlags = checkTargetFlags(ctx);
       const isProtected = targetFlags.protected;
       refuseOnProtected(ctx, isProtected);
+      const files = checkFiles(ctx.values, fileGuard(ctx));
       const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
       const host = name ? profileHost(name, ctx.deps.env) : undefined;
       // `check -i <name>` (or the default instance): that instance's current knowledge, if any.
@@ -1810,7 +1842,7 @@ const COMMANDS: readonly Command[] = [
         judgeScript(script, {
           target,
           raw: Boolean(ctx.values.raw),
-          rollback: Boolean(ctx.values.write),
+          rollback: ctx.values.write ? !ctx.values["no-rollback"] : Boolean(ctx.values.rollback),
           flags: policyFlagsOf(ctx),
           // OD-30 (U16): check judges the script; the protected confirmation is named, not a block.
           context: { protected: isProtected, ...(isProtected ? { confirmationLater: true } : {}) },
@@ -1820,7 +1852,23 @@ const COMMANDS: readonly Command[] = [
         }),
       );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
-      const approval: ApproveInput = { command: "check", values: ctx.values, script, verdict };
+      // B-931: check --write binds the run it judges, its input built offline as run builds it.
+      const runInput =
+        name && ctx.values.write
+          ? checkInput({
+              instance: { name, env: ctx.deps.env, home: ctx.home },
+              script,
+              files,
+              values: ctx.values,
+              flags: policyFlagsOf(ctx),
+              timeoutMs,
+              maxResult: resultLimit,
+              verdict,
+              scope: target.scope,
+            })
+          : undefined;
+      const checkWarnings = files?.warnings.length ? { warnings: files.warnings } : {};
+      const approval: ApproveInput = { command: "check", values: ctx.values, script, verdict, ...(runInput ? { input: runInput } : {}), ...checkWarnings };
       ctx.deps.observeApproval?.(structuredClone(approval));
       approveGate(approval);
       const sendable = verdict.decision === "pass" || verdict.decision === "warn";
@@ -2512,6 +2560,7 @@ const COMMANDS: readonly Command[] = [
       "max-result",
       "es",
       "approve",
+      "show-wrapped",
     ],
     handler: async (ctx) => {
       refuseApprove(ctx.values, "run");
@@ -2618,9 +2667,11 @@ const COMMANDS: readonly Command[] = [
       });
       const inputHash = hashOfInput(record);
       // B-931's gate and fields get the bytes about to be sent (B-017's input), before anything is printed or sent,
-      // and of the profile its name and protection only, never its credentials.
+      // and of the profile its name and protection only, never its credentials; with --kb, whether it is the current build, and
+      // B-021's --file warnings, which its refusal carries.
       const approvalProfile = { name: profile.name, protected: profile.protected };
-      const approval: ApproveInput = { command: "run", values, script, verdict, profile: approvalProfile, input: { hash: inputHash, record } };
+      const approvalWith = { ...(kb ? { kb: kb.check } : {}), ...(fileWarnings.length ? { warnings: fileWarnings } : {}) };
+      const approval: ApproveInput = { command: "run", values, script, verdict, profile: approvalProfile, input: { hash: inputHash, record }, ...approvalWith };
       ctx.deps.observeApproval?.(structuredClone(approval));
       approveGate(approval);
       if (values["dry-run"]) {

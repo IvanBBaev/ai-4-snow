@@ -404,7 +404,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--scope global` | Only `global` for now: scoped runs are not supported yet (`gs.print` is not allowed in scoped apps), so any other value exits 64 with no request. `check --scope <sys_id\|namespace>` judges a script for that scope ([Analyzer gate](#analyzer-gate)) |
 | `--es es5\|es2021` | Target ES level of the analysis (`run`, `check`); `es2021` in the global scope is refused (exit 64) unless `probe --capabilities` proved it on this instance |
 | `--max-result <KB>` | A result whose JSON is longer stays on the instance (default 1024); see [Large results](#large-results-and-compile-errors) |
-| `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)) |
+| `--write` | The script writes; needs `--reason` and records rollback by default ([Analyzer gate](#analyzer-gate)), and is sent only with `--approve` ([Writes outside a story](#writes-outside-a-story---approve)) |
 | `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the trailer of every script the command posts) |
 | `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts |
 | `--no-rollback` | With `--write`: do not record the run for rollback |
@@ -412,19 +412,21 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
-| `--dry-run` | Contact nothing: print target, mode, verdict, the wrapped script as it would be posted (nonce as zeros, run id as `<run id>`), `scriptHash` and `inputHash` |
+| `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` whether that build is the current one |
+| `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, run id as `<run id>`); `--verbose` prints it too |
+| `--approve <hash>` | Send a write only if `<hash>` is the `approveHash` of what the run is about to send ([Writes outside a story](#writes-outside-a-story---approve)); not with `--dry-run`, not for a read, and `check` takes none (exit 64) |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, a hidden entry of the home, a credential store or file, or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
 | `--timeout <seconds>` | Default 110; accepted range 1–290, since a load balancer cuts a request at 5 minutes (any other value exits 64 before any request); see [Timeouts and interrupts](#timeouts-and-interrupts) |
 | `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file; refused on a protected instance |
-| `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` and is the build the analyzer's KB rules check the script against |
+| `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); a build of another instance exits 64 before any request, a match is echoed as `kb: {checked, current}` (the dry run too) and is the build the analyzer's KB rules check the script against; a write whose `--kb` build is not the current one is refused (exit 3) |
 | `--resume` | `discover` only: continue an interrupted discover from its last stored page |
 | `--incremental` | `discover` only: read only the rows changed since the current build (a full discover when that is not safe) |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
-| `--verbose` | Add `host`, `scope`, `historyId`, `historyFile` |
+| `--verbose` | Add `host`, `scope`, `historyId`, `historyFile`, and the dry run's `wrapped` |
 | `--ascii` | Escape non-ASCII in the JSON as `\uXXXX` (any JSON command; see [Console encoding](#console-encoding-and-stderr)) |
 | `--quiet` | No progress on stderr (any command) |
 
@@ -434,7 +436,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | 1 | the script ran and threw (`failure: "script"`, `ran: "yes"`), or the wrapper proved with the run's nonce that it did not compile (`error.kind: "compile"`) or names a table or field the instance lacks (`failure: "precondition"`, `precondition.kind: "schema"`), both `ran: "no"`: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `ran: "no"` |
-| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
+| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
@@ -597,7 +599,8 @@ stop the run; they come back in `analysis`.
   kept in `<data>/state/attempts.json`, so it works with `--no-history` too.
 - `ai-4-snow check [file|-]` runs the same analysis offline, with no credentials (`-i <name>`
   adds that instance's protection and knowledge): exit 0 for pass or warn, 3 for block, 64 for
-  usage errors. It sends nothing and writes nothing, not even a knowledge cache. On a protected
+  usage errors. `check --write` takes the run's flags too and prints the `inputHash` and
+  `approveHash` of the run it judges ([Writes outside a story](#writes-outside-a-story---approve)). It sends nothing and writes nothing, not even a knowledge cache. On a protected
   instance a read passes too, and the document names the `consent` the run will need (OD-30). A
   finding's `snippet`, `message`, `fix` and `suggestions` show secrets masked
   ([Secret redaction](#secret-redaction)), in every output that carries findings.
@@ -618,9 +621,10 @@ stop the run; they come back in `analysis`.
   (`capabilities` in its output). Even at es2021, `let`/`const` stay `ES-LEVEL` in the global
   scope: Rhino compiles them there function-scoped, without the temporal dead zone.
 - `run --dry-run` never contacts the instance and prints the target (host, scope, protected,
-  rollback), the mode (`read` / `write`), the verdict, `wrapped`, `scriptHash` (SHA-256 of the
-  decoded script; identical input, identical hash; `check` prints the same value) and `inputHash`
-  (B-017). `wrapped` is the text the run would post, byte for byte, but for the two parts each
+  rollback), the mode (`read` / `write`), the verdict, `scriptHash` (SHA-256 of the decoded
+  script; identical input, identical hash; `check` prints the same value), `inputHash` (B-017)
+  and, for a write it would send, `approveHash` (B-931). With `--show-wrapped` or `--verbose` it
+  also prints `wrapped`, the text the run would post, byte for byte, but for the two parts each
   run makes new: its nonce, shown as zeros, and its run id in the trailer, shown as `<run id>`.
   `inputHash` is the SHA-256 of one canonical record of what the run would send and where
   (`input.v0`, `src/input-hash.ts`). It binds `wrapped` itself, so the wrapper and its prelude
@@ -641,9 +645,57 @@ stop the run; they come back in `analysis`.
   both hashes and the POST take what they use from that read, so a file changed afterwards
   changes nothing that is sent. The run's `started` history line keeps the same `inputHash`. It
   binds content, not a person: anyone who can run the CLI, an agent included, computes the same
-  value, and nothing approves by it yet: `run --approve` is refused before any request until
-  B-931 builds a hash-bound `run --write --approve <hash>`. `check` does not print it, since it
-  takes none of the run's flags.
+  value. `run --write --approve` takes `approveHash`, which binds it, never `inputHash` itself.
+  `check --write` prints the same `inputHash`. Neither hash is printed for a script the never
+  list blocks ([Writes outside a story](#writes-outside-a-story---approve)).
+
+### Writes outside a story: `--approve`
+
+A write outside a story (`--write`, or a write or tier-X operation the analyzer found) is sent
+only with `--approve <hash>`, where `<hash>` is the `approveHash` of what the run is about to
+send (B-931; OD-47). `approveHash` is the SHA-256 of one canonical record `{input, selection,
+code}` under its own domain, `ai4snow/approve/v1` (`src/approve-hash.ts`): `input` is the run's
+`inputHash`, so it binds the script, every `--file` by its bytes, the bound flags (those that
+change what is sent or may happen, as the dry run's `inputHash` above lists them; not
+`--no-history`, `--es`, `--retry-auth`, `--no-discover` or the output flags), the instance and
+the target, and the posted wrapper; `selection` and `code` are for B-932's selection of records
+and B-285's code changes, and stay `null` until those are built. The flow:
+
+1. `ai-4-snow run <file> -i <name> --write --reason "…" --dry-run` contacts nothing and prints
+   `approveHash` (add `--show-wrapped` for the exact posted text). `ai-4-snow check <file> -i
+   <name> --write --reason "…"` prints the same `approveHash` for the same flags, offline.
+2. The user sees the script, the files it passes, the flags and the instance, and agrees.
+3. `ai-4-snow run <file> -i <name> --write --reason "…" --approve <approveHash>`: the same
+   command, `--approve` instead of `--dry-run`.
+
+The run computes the hash again from its one read of the script and of every `--file`, the bytes
+it is about to send, and refuses anything else before any request: without `--approve` it exits
+3 with `failure: "precondition"`, `precondition.kind: "approval"`, `needsUserConfirmation: true`
+and the `approveHash` to show; with another hash (one byte of the script or of a file, a bound
+flag, the instance, its account or `instance_id`, or the target changed since the dry run) it
+exits 3 without a new hash, while an unbound flag keeps the hash (`--no-history` added after the
+dry run, for one); and a write whose `--kb` build is not the current one is refused whatever
+`--approve` says, until B-281 checks fields without the knowledge. A refusal writes no history
+line, and carries the warning of each `--file` with hidden characters (B-021), as the dry run
+and `check --write` do. A read takes no `--approve` (exit 64), and the analyzer's and a
+protected instance's refusals come first.
+
+No approval unlocks a script the never list blocks (B-019; OD-52 I4-F2, OD-42 D6). For such a
+script, the dry run prints no `approveHash` and no `inputHash` (it still exits 0, with
+`analysis.decision: "block"` and the list's `next`), `check --write` prints neither, and `run`
+refuses the script as the never block (exit 3, `failure: "blocked"`) whatever `--approve` says, with
+zero requests. The run judges the script again, so a hash issued before the list blocked the script
+is refused too, though it matches what would be sent.
+
+The hash is an accident guard: it binds the content the user saw, so a script, a file or a bound
+flag that changed after the dry run is not sent by mistake. It is never stored, spent or expired, so
+the same hash can be passed again for the same input (a retry after a refusal before the POST, such
+as a sign-in, CSRF or transport failure, exit 2, included): it is no one-time approval. It is no
+proof that a person approved: an agent that can run the CLI can compute the hash and pass the flag
+itself. A person's signature exists only in stories (`story approve`, planned (B-914)). On a profile
+whose instance policy says `writes=story-only`, and while a frame is open on the instance,
+`run --write` is to be refused altogether (planned (B-948)). `--expect-update-set` (B-265) is not
+built: its value joins `inputHash` once it is.
 
 ## Secret redaction
 
@@ -752,7 +804,7 @@ the Markdown views `kb table` / `kb page` / `kb search` and `story report --md`
 ([Story commands](#story-commands-not-available-yet)). Each document starts with `"v": 1` and
 `"command"`, is one compact line (`--pretty` indents it), and validates against its JSON
 Schema in [`schemas/`](schemas/) (`run`, `probe`, `discover`, `instances`, `add`, `use`,
-`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, `doctor`, `not-built` for any document whose `reason` is `not-built`, whatever its command (a command, or a flag such as `run --approve`, that is not built yet; exit 3), and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
+`kb-status`, `kb-path`, `kb-pages-build`, `agent-install`, `agent-uninstall`, `agent-recipe`, `doctor`, `not-built` for any document whose `reason` is `not-built`, whatever its command (a command, or a hook of a flag, that is not built yet; exit 3), and `error` for exits 64 and 70). Keys come in a fixed order: `v, command, ok,
 failure, reason, message, cause, hint, excerpt, instance, ran, returned, result, redactions, error,
 platformMessages, logs, warnings, knowledge, hints, durationMs`, then the other fields (e.g.
 `build`, `live`, `capture`, `kb`). In `run`, `returned` tells "returned nothing"

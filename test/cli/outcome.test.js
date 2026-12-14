@@ -16,10 +16,11 @@ function setup() {
   return { env, script };
 }
 
+/** A run; a write goes as the user approved its dry run (B-931). */
 async function run(answers, extra = []) {
   const { env, script } = setup();
   const instance = fakeFetch(answers);
-  const out = await runCli(["run", script, "-i", "dev", "--no-history", ...extra], { env, fetchImpl: instance.fetchImpl });
+  const out = await runCli(["run", script, "-i", "dev", "--no-history", ...extra], { env, fetchImpl: instance.fetchImpl, approve: true });
   return { ...out, instance };
 }
 
@@ -167,7 +168,7 @@ test("a write that throws after its first insert exits 1 with writesMayHaveCommi
   const write = async (runtime, extra = [], links = {}) => {
     const fetchImpl = fakeFetch(scriptsBackground(platformPage(scriptsPageAnswer(runtime), links))).fetchImpl;
     const argv = ["run", "-", "-i", "dev", "--no-history", "--verbose", "--write", "--reason", "add the order", ...extra];
-    return runCli(argv, { env, stdin: INSERT_THEN_THROW, fetchImpl });
+    return runCli(argv, { env, stdin: INSERT_THEN_THROW, fetchImpl, approve: true });
   };
   const printedIds = (json) => [json.rollbackContext, json.historyId, json.next].filter((field) => /e{32}|f{32}/.test(field ?? ""));
   const runtime = createRuntime();
@@ -217,7 +218,7 @@ test("write mode is --write or a write the analyzer found; a failed read keeps t
   const failing = (script, extra) => {
     const { env } = setup();
     const fetchImpl = fakeFetch(scriptsBackground(scriptError({ message: "boom", line: 2 }))).fetchImpl;
-    return runCli(["run", "-", "-i", "dev", "--no-history", ...extra], { env, stdin: script, fetchImpl });
+    return runCli(["run", "-", "-i", "dev", "--no-history", ...extra], { env, stdin: script, fetchImpl, approve: true });
   };
   const flagged = await failing("var n = A4S.count('incident', 'active=true');\nreturn n;", ["--write", "--reason", "user asked"]);
   const allowed = await failing("gs.setProperty('x_acme.flag', 'on');\nreturn 1;", ["--allow", "WRITE-PROPERTY", "--reason", "user asked"]);
@@ -389,7 +390,7 @@ test("a phase × cause matrix: one cancel per unknown outcome after the POST, no
 test("in write mode an exit 4 with cancel says not to re-run but to check the effects, and names history resolve only as not available yet; its history line keeps cancel (B-233)", async () => {
   const { env, script } = setup();
   const instance = fakeFetch(scriptsBackground(page(502, "<html>Bad gateway</html>"), CANCEL_ANSWER));
-  const { exit, json } = await runCli(["run", script, "-i", "dev", ...WRITE], { env, fetchImpl: instance.fetchImpl });
+  const { exit, json } = await runCli(["run", script, "-i", "dev", ...WRITE], { env, fetchImpl: instance.fetchImpl, approve: true });
   assert.deepEqual([exit, json.failure, json.ran, json.cancel, json.writesMayHaveCommitted], [4, "unknown", "unknown", "requested", undefined]);
   assert.equal(json.next, unknownNext("Check their effects with a read-only script (no rollback context came back for this run)"));
   // Until B-921 builds it, history resolve answers not-built with ran "no", which reads as "make the change with run".

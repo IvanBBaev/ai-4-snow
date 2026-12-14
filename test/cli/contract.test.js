@@ -74,9 +74,11 @@ async function reach(scenario) {
   const file = path.join(dir, scenario.file ?? "q.js");
   if (!scenario.file) writeFileSync(file, scenario.script ?? "return 1;");
   const instance = fakeFetch(scenario.answers);
+  // A write goes as the user approved its dry run (B-931).
   const out = await runCli(["run", file, "-i", scenario.instanceFlag ?? "dev", ...(scenario.history ? [] : ["--no-history"]), ...(scenario.argv ?? [])], {
     env,
     fetchImpl: instance.fetchImpl,
+    approve: true,
   });
   return { ...out, instance };
 }
@@ -144,7 +146,12 @@ test("a failed schema assertion in write mode is exit 1, ran no, with no writesM
   const instance = fakeFetch(
     scriptsBackground(scriptOutput((m) => [P(m, "schema", { message: "A4S_SCHEMA: incident.u_x", missing: ["incident.u_x"] }), META(m)])),
   );
-  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--write", "--reason", "fix"], { env, stdin: WRITE, fetchImpl: instance.fetchImpl });
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--write", "--reason", "fix"], {
+    env,
+    stdin: WRITE,
+    fetchImpl: instance.fetchImpl,
+    approve: true,
+  });
   assert.equal(exit, 1);
   assert.deepEqual([json.failure, json.ran, json.precondition.kind], ["precondition", "no", "schema"]);
   assert.equal(json.writesMayHaveCommitted, undefined);

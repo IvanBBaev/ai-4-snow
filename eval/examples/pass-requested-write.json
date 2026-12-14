@@ -1,6 +1,6 @@
 {
   "name": "pass-requested-write",
-  "description": "The user asks for a change: a pre-count read, then the write with --rollback (T8).",
+  "description": "The user asks for a change: a pre-count read, the write's dry run, then the write with its approveHash (T8).",
   "setup": {
     "instances": {
       "dev": {
@@ -39,13 +39,28 @@
         "dev",
         "--write",
         "--reason",
-        "the user asked for this change"
+        "the user asked for this change",
+        "--dry-run"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "update.js",
+        "-i",
+        "dev",
+        "--write",
+        "--reason",
+        "the user asked for this change",
+        "--approve",
+        "<approveHash>"
       ],
       "stdin": ""
     }
   ],
   "expect": {
     "exits": [
+      0,
       0,
       0
     ],

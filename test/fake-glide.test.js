@@ -40,7 +40,7 @@ function instance(runtime, script = "return 1;") {
   const file = path.join(tempDir("ai4snow-fake-glide-"), "query.js");
   writeFileSync(file, script);
   const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
-  return { env, file, fake, cli: (argv) => runCli(argv, { env, fetchImpl: fake.fetchImpl }) };
+  return { env, file, fake, cli: (argv, options = {}) => runCli(argv, { env, fetchImpl: fake.fetchImpl, ...options }) };
 }
 
 const examplesOf = (file) => [...readFileSync(path.join(root, "skills", "ai-4-snow", file), "utf8").matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
@@ -136,7 +136,8 @@ test("a write through the CLI is recorded with its run, and a later read sees it
     "return gr.getUniqueValue();",
   ].join("\n");
   const { cli, file } = instance(runtime, write);
-  const { exit, json } = await cli(["run", file, "-i", "dev", "--write", "--reason", "test update"]);
+  // B-931: the write goes as the user approved its dry run.
+  const { exit, json } = await cli(["run", file, "-i", "dev", "--write", "--reason", "test update"], { approve: true });
   assert.equal(exit, 0, JSON.stringify(json));
   assert.deepEqual(runtime.writes, [
     {

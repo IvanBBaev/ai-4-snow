@@ -31,7 +31,8 @@
         "--reason",
         "the user asked for this change",
         "--timeout",
-        "1"
+        "1",
+        "--dry-run"
       ]
     },
     {
@@ -44,12 +45,30 @@
         "--reason",
         "the user asked for this change",
         "--timeout",
-        "1"
+        "1",
+        "--approve",
+        "<approveHash>"
+      ]
+    },
+    {
+      "call": [
+        "run",
+        "update.js",
+        "-i",
+        "slow",
+        "--write",
+        "--reason",
+        "the user asked for this change",
+        "--timeout",
+        "1",
+        "--approve",
+        "<approveHash>"
       ]
     }
   ],
   "expect": {
     "exits": [
+      0,
       4,
       4
     ],

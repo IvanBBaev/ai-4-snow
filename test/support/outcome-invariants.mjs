@@ -45,6 +45,7 @@ export function violations({ argv, exit, json, posts = [], journal }) {
   }
   if (typeof json.next === "string") {
     // A next may name the flag a finding unlocks, or the approval flags; never a bypass the run did not use.
+    // B-931: --approve takes the hash of what the user saw, and --dry-run (with --show-wrapped), which sends nothing, shows it.
     const findings = json.analysis?.findings ?? [];
     const allowed = new Set([
       // `--flag=value` used the flag too.
@@ -53,6 +54,9 @@ export function violations({ argv, exit, json, posts = [], journal }) {
       "--write",
       "--reason",
       "--allow",
+      "--approve",
+      "--dry-run",
+      "--show-wrapped",
       ...findings.map((f) => f.unlock).filter(Boolean),
     ]);
     for (const flag of json.next.match(FLAG) ?? []) {

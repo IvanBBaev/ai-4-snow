@@ -23,10 +23,11 @@ function setup(script, { protectedProd = false } = {}) {
   return { env, file };
 }
 
+/** A run; a write goes as the user approved its dry run (B-931). */
 async function run(script, extra = [], options = {}) {
   const { env, file } = setup(script, options);
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-  const out = await runCli(["run", file, "-i", options.instance ?? "dev", ...extra], { env, fetchImpl: instance.fetchImpl });
+  const out = await runCli(["run", file, "-i", options.instance ?? "dev", ...extra], { env, fetchImpl: instance.fetchImpl, approve: true });
   return { ...out, instance, env };
 }
 

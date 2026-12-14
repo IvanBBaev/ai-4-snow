@@ -24,7 +24,11 @@ const P17_HELPER = P17.replace("gr.update();", "A4S.mustUpdate(gr);");
 const CERTAIN = "var gr = new GlideRecord('incident');\ngr.short_description = 'Closed by script';\nA4S.mustUpdate(gr);\nreturn 1;";
 const WRITE = ["--write", "--reason", "close the incident"];
 
-/** A dev and a protected prod profile answered by one fake runtime, and the script in a file of its own. */
+/**
+ * A dev and a protected prod profile answered by one fake runtime, and the script in a file of its own. A run goes as
+ * the user approved its dry run (B-931: a write outside a story is sent only with its approveHash); a dry run and check
+ * as they are.
+ */
 function setup(script) {
   const env = testEnv();
   writeInstance(env, "dev");
@@ -34,7 +38,8 @@ function setup(script) {
   const runtime = createRuntime();
   const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
   const rows = runtime.rows("incident").length;
-  return { file, runtime, fake, rows, cli: (argv) => runCli(argv, { env, fetchImpl: fake.fetchImpl }) };
+  const approve = (argv) => argv[0] === "run" && !argv.includes("--dry-run");
+  return { file, runtime, fake, rows, cli: (argv) => runCli(argv, { env, fetchImpl: fake.fetchImpl, approve: approve(argv) }) };
 }
 
 const finding = (json) => (json.analysis?.findings ?? json.findings ?? []).find((f) => f.rule === RULE);

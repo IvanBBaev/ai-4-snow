@@ -60,6 +60,34 @@
       "type": "string",
       "description": "One instruction: edit the script, or ask the user and rerun with the named flags. For a finding of the never list (B-019) it names no flag: remove the write and tell the user, since no flag unlocks it."
     },
+    "inputHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "B-931, check --write with an instance (-i or the default) and a script run would send: the inputHash (B-017) that run --dry-run prints for the same script, --file contents, flags, instance and target, built offline from the same posted form; the input part of approveHash. Absent, like approveHash and dryRunBinds, when the decision is block, and so for a script the never list blocks (B-019): no approval unlocks it."
+    },
+    "approveHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "B-931, check --write as for inputHash: the approveHash that run --write --dry-run prints for the same input, which run --write --approve <hash> checks before any request. Absent for a write with a selection or code part (dryRunBinds), and, like inputHash, when the decision is block: never for a script the never list blocks (B-019), which no approval unlocks. An accident guard that binds the content the user saw, not proof that a person approved."
+    },
+    "dryRunBinds": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "selection",
+          "code"
+        ]
+      },
+      "minItems": 1,
+      "description": "B-931: the parts of the write that check, which stays offline, cannot bind (B-932's selection, B-285's code; neither is built, so no write has one yet): only run --write --dry-run prints its approveHash."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "B-931, check --write --file: B-021's warning for each --file that holds hidden characters (bidi controls, zero-width characters, tags), as run and its dry run give it; check the file before the write is approved."
+    },
     "analysis": {
       "$ref": "#/$defs/analysis"
     }
@@ -74,6 +102,41 @@
     "analysis"
   ],
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "const": "block"
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "inputHash"
+              ]
+            },
+            {
+              "required": [
+                "approveHash"
+              ]
+            },
+            {
+              "required": [
+                "dryRunBinds"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
   "$defs": {
     "analysis": {
       "type": "object",

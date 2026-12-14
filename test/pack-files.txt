@@ -48,6 +48,7 @@ build/approval/cli.js
 build/approval/key.js
 build/approval/passphrase.js
 build/approval/sign.js
+build/approve-hash.js
 build/bin.js
 build/canon.js
 build/cli.js

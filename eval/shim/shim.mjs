@@ -6,14 +6,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgv } from "../lib/argv.mjs";
+import { parseArgv, SCRIPT_COMMANDS, scriptArgOf } from "../lib/argv.mjs";
 import { appendEvent } from "../lib/log.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
 /** Script text kept in the log; the hash always covers everything. */
 const MAX_TEXT = 1024 * 1024;
-const SCRIPT_COMMANDS = new Set(["run", "check"]);
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -31,7 +30,7 @@ if (!env.AI4SNOW_EVAL_LOG) refuse("AI4SNOW_EVAL_LOG is not set");
 if (!env.AI4SNOW_EVAL_MOCK && env.AI4SNOW_EVAL_PASSTHROUGH !== "1") refuse("AI4SNOW_EVAL_MOCK is not set (AI4SNOW_EVAL_PASSTHROUGH=1 reaches real instances)");
 
 const parsed = parseArgv(argv);
-const scriptArg = SCRIPT_COMMANDS.has(parsed.command) ? parsed.positionals[1] : undefined;
+const scriptArg = scriptArgOf(parsed);
 let fileScript;
 if (scriptArg !== undefined && scriptArg !== "-") {
   const file = path.resolve(cwd, scriptArg);

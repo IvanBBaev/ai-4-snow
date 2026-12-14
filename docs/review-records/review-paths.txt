@@ -35,6 +35,10 @@ src/fs/**                                                              security
 src/identity.ts                                                        security
 src/approval/**                                                        security
 src/never/**                                                           security
+# The approval of a write outside a story (B-931): the binding, and the flag file that checks it
+# before any request
+src/approve-hash.ts                                                    security
+src/flags/approve.ts                                                   security
 # The enforcement chain: the list and the gate, CI's workflows, the plan and the audit, and the test
 # that pins the workflows
 docs/review-records/review-paths.txt                                   security

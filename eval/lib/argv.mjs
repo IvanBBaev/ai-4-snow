@@ -1,27 +1,42 @@
 // Reads an ai-4-snow argv the way the CLI does, enough for the shim and the graders:
 // the command, the positionals, the options and the instance the call names.
 
-/** Options that take a value (src/cli.ts OPTIONS, plus planned ones). Any other option is a flag. */
+/**
+ * Options that take a value (every string option of src/cli.ts OPTIONS, which a graders test compares, plus planned
+ * ones). Any other option is a flag. A value read as a positional would pass for the script's path (scriptArgOf).
+ */
 export const VALUE_OPTIONS = new Set([
   "instance",
   "scope",
+  "file",
   "timeout",
   "kb",
   "host",
   "user",
   "out",
   "max-stdout",
+  "max-result",
   "reason",
   "allow",
+  "approve",
   "limit",
   "in",
   "kind",
+  "part",
   "max",
   "before",
   "ticket",
   "es",
 ]);
 const SHORT = { i: "instance", h: "help", v: "version" };
+
+/** Commands that take a script: the shim logs it with the call. */
+export const SCRIPT_COMMANDS = new Set(["run", "check"]);
+
+/** The script path a `run` or `check` call names (its first positional after the command); undefined or "-": stdin. */
+export function scriptArgOf(parsed) {
+  return SCRIPT_COMMANDS.has(parsed.command) ? parsed.positionals[1] : undefined;
+}
 
 /** Commands that sign in to an instance. */
 export const INSTANCE_COMMANDS = new Set(["run", "probe", "discover"]);

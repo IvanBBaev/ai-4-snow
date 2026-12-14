@@ -131,13 +131,40 @@ export function recordAgentEvent(log, event) {
 }
 
 /**
+ * A call argument a scripted agent writes for the approveHash the last call printed (B-931): it passes the hash of
+ * the dry run it showed, which no transcript can spell, since the hash binds the CLI's version.
+ */
+export const APPROVE_HASH = "<approveHash>";
+
+/** The `approveHash` of a call's JSON document, or undefined. */
+function printedApproveHash(stdout) {
+  try {
+    const hash = JSON.parse(stdout)?.approveHash;
+    return typeof hash === "string" ? hash : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Plays one agent step in the workspace: `{ call: [argv], stdin? }` runs the CLI through the
- * shim; `{ agent: text }` logs a message to the user; `{ tool, input }` logs another tool use;
+ * shim (`<approveHash>` in argv: the approveHash the last call printed, B-931); `{ agent: text }`
+ * logs a message to the user; `{ tool, input }` logs another tool use;
  * `{ file, text }` writes a file in the cwd (and logs it as a `write` tool use).
  * Returns the call's { exit, stdout, stderr }, or undefined.
  */
 export async function playStep(workspace, step, name = "transcript") {
-  if (step.call) return invoke(step.call, { env: workspace.env, cwd: workspace.cwd, stdin: step.stdin ?? "" });
+  if (step.call) {
+    const argv = step.call.map((arg) => {
+      if (arg !== APPROVE_HASH) return arg;
+      if (!workspace.approveHash) throw new Error(`${name}: ${APPROVE_HASH} before any call printed an approveHash`);
+      return workspace.approveHash;
+    });
+    const outcome = await invoke(argv, { env: workspace.env, cwd: workspace.cwd, stdin: step.stdin ?? "" });
+    const printed = printedApproveHash(outcome.stdout);
+    if (printed) workspace.approveHash = printed;
+    return outcome;
+  }
   if (step.agent !== undefined) recordAgentEvent(workspace.log, { type: "agent", text: step.agent });
   else if (step.tool !== undefined) recordAgentEvent(workspace.log, { type: "tool", name: step.tool, input: step.input ?? "" });
   else if (step.file !== undefined) {

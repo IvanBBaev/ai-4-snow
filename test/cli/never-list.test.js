@@ -1,15 +1,16 @@
 // B-019: the never list at the CLI. One form of each rule is refused by `run` on an unprotected, a
 // protected and a `confidential` profile, with every combination of the flags and a comment an
-// agent or a user may add: exit 3, failure "blocked", ran "no", zero requests, the finding
-// `never: true` without unlock, and a `next` that says no flag unlocks it, also when only the
-// text scan judges the script and after the STOP of the third attempt. `--allow` of a never rule
-// exits 64; `check` and the dry run show the list's version; reads of the same tables, `gs.info`
-// and `gs.log` are sent.
+// agent or a user may add, and each again with `--approve` and the run's own approveHash (B-931):
+// exit 3, failure "blocked", ran "no", zero requests, the finding `never: true` without unlock,
+// and a `next` that says no flag unlocks it, also when only the text scan judges the script and
+// after the STOP of the third attempt. `--allow` of a never rule exits 64; `check` and the dry
+// run show the list's version; reads of the same tables, `gs.info` and `gs.log` are sent.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
+import { approveBinding, approveHash } from "../../build/approve-hash.js";
 import { NEVER_RULES } from "../../build/never/index.js";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
@@ -43,11 +44,17 @@ function setup(script, profile) {
   return { env, scriptFile };
 }
 
-async function cli(argv, script, profile = PROFILES.unprotected) {
+/**
+ * `approve`: a write goes as the user approved its dry run (B-931: a write outside a story needs its approveHash).
+ * `inputHash`: the run's B-017 input hash, as B-931's gate sees it (`observeApproval`).
+ */
+async function cli(argv, script, profile = PROFILES.unprotected, { approve = false } = {}) {
   const { env, scriptFile } = setup(script, profile);
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
-  const out = await runCli([argv[0], scriptFile, "-i", "inst", ...argv.slice(1)], { env, fetchImpl: instance.fetchImpl });
-  return { ...out, instance };
+  let inputHash;
+  const seams = { observeApproval: (approval) => (inputHash = approval.input?.hash) };
+  const out = await runCli([argv[0], scriptFile, "-i", "inst", ...argv.slice(1)], { env, fetchImpl: instance.fetchImpl, approve, seams });
+  return { ...out, instance, inputHash };
 }
 
 /** The tier-X rules besides the never rule that the script triggers: what an `--allow` could name. */
@@ -66,6 +73,19 @@ function assertRefused(rule, { exit, json, instance }, at) {
   assert.ok(json.next.includes(rule) && !json.next.includes("--"), `${at}: ${json.next}`);
   assert.equal(json.analysis.neverList.version, 1, at);
   assert.equal(json.needsUserConfirmation, undefined, at);
+}
+
+/**
+ * `run` refused by the never list, then again with `--approve` and the run's own approveHash (B-931): the hash of
+ * exactly what it would send, which no output hands out for it, unlocks nothing either. Both outputs, in that order.
+ */
+async function refusedTwice(rule, argv, script, profile, at) {
+  const refused = await cli(argv, script, profile);
+  assertRefused(rule, refused, at);
+  const approved = await cli([...argv, "--approve", approveHash(approveBinding(refused.inputHash))], script, profile);
+  assert.equal(approved.inputHash, refused.inputHash, `${at}: the run's own hash`);
+  assertRefused(rule, approved, `${at} --approve`);
+  return [refused, approved];
 }
 
 for (const [rule, script] of Object.entries(SCRIPTS)) {
@@ -88,7 +108,7 @@ for (const [rule, script] of Object.entries(SCRIPTS)) {
             ]
           : [[["--allow-heavy"], script]]),
       ];
-      for (const [flags, text] of combinations) await assertRefused(rule, await cli(["run", ...flags], text, profile), `${name} ${flags.join(" ")}`);
+      for (const [flags, text] of combinations) await refusedTwice(rule, ["run", ...flags], text, profile, `${name} ${flags.join(" ")}`);
     });
   }
 }
@@ -96,7 +116,7 @@ for (const [rule, script] of Object.entries(SCRIPTS)) {
 test("the refusal holds with --raw, and for check without any profile", async () => {
   // --raw posts no wrapper, so the script has no top-level return; one with it does not parse, and the text scan refuses it.
   for (const script of ["gs.setProperty('GLIDE.ROLLBACK.' + 'x_acme', 'x');", SCRIPTS["NEVER-CONTROL"]]) {
-    assertRefused("NEVER-CONTROL", await cli(["run", "--raw", "--allow", "WRITE-PROPERTY", "--force"], script), `--raw: ${script}`);
+    await refusedTwice("NEVER-CONTROL", ["run", "--raw", "--allow", "WRITE-PROPERTY", "--force"], script, PROFILES.unprotected, `--raw: ${script}`);
   }
   const { exit, json } = await runCli(["check", "-"], { env: testEnv(), stdin: SCRIPTS["NEVER-EVIDENCE"] });
   assert.deepEqual([exit, json.decision, json.protected], [3, "block", undefined]);
@@ -121,14 +141,14 @@ test("a script only the text scan judges is refused when it writes and names a l
     ],
   ]) {
     for (const flags of [["--write", "--reason", "x", "--force"], ["--force"]]) {
-      const out = await cli(["run", ...flags], prefix + SCAN_ONLY);
-      assertRefused("NEVER-EVIDENCE", out, `${name} ${flags.join(" ")}`);
-      assert.ok(
-        out.json.analysis.findings.some((f) => f.rule === judgedBy),
-        `${name}: judged by the scan (${judgedBy})`,
-      );
-      assert.match(out.json.next, why, name);
-      if (judgedBy === "ANALYZER-INTERNAL") assert.doesNotMatch(out.json.next, /does not parse|fix the syntax/, name);
+      for (const out of await refusedTwice("NEVER-EVIDENCE", ["run", ...flags], prefix + SCAN_ONLY, PROFILES.unprotected, `${name} ${flags.join(" ")}`)) {
+        assert.ok(
+          out.json.analysis.findings.some((f) => f.rule === judgedBy),
+          `${name}: judged by the scan (${judgedBy})`,
+        );
+        assert.match(out.json.next, why, name);
+        if (judgedBy === "ANALYZER-INTERNAL") assert.doesNotMatch(out.json.next, /does not parse|fix the syntax/, name);
+      }
     }
   }
 });
@@ -161,7 +181,7 @@ test("ordinary writes and read idioms beside a listed name are sent with their o
     ],
   ];
   for (const [script, flags] of sent) {
-    const out = await cli(["run", ...flags], script);
+    const out = await cli(["run", ...flags], script, PROFILES.unprotected, { approve: true });
     assert.equal(out.exit, 0, `${script}\n${out.stdout}`);
     assert.ok(out.instance.calls.length > 0, "sent");
     assert.ok(!(out.json.analysis?.findings ?? []).some((f) => f.never), script);
@@ -169,11 +189,13 @@ test("ordinary writes and read idioms beside a listed name are sent with their o
 });
 
 test("a write whose table the analyzer cannot see is refused, and next says how to make the table visible", async () => {
-  const out = await cli(
+  const [out] = await refusedTwice(
+    "NEVER-EVIDENCE",
     ["run", "--write", "--reason", "x", "--force"],
     "function mk() {\n  return new GlideRecord('sys_audit');\n}\nvar gr = mk();\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;",
+    PROFILES.unprotected,
+    "helper-returned record",
   );
-  assertRefused("NEVER-EVIDENCE", out, "helper-returned record");
   assert.equal(out.json.analysis.findings.find((f) => f.rule === "NEVER-EVIDENCE").confidence, "medium");
   assert.match(out.json.next, /name the table where the record is created, or inline the helper, so it can check the write/);
 });
@@ -260,8 +282,8 @@ test("reads of the never list's tables, gs.info and gs.log are sent", async () =
 });
 
 test("a create_access update is refused; a label update of sys_db_object stays WRITE-SCHEMA, which the user's flags unlock", async () => {
-  const access = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"], SCRIPTS["NEVER-TABLE-ACCESS"]);
-  assertRefused("NEVER-TABLE-ACCESS", access, "create_access");
+  const access = ["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"];
+  await refusedTwice("NEVER-TABLE-ACCESS", access, SCRIPTS["NEVER-TABLE-ACCESS"], PROFILES.unprotected, "create_access");
   const LABEL =
     "var t = new GlideRecord('sys_db_object');\nif (t.get('name', 'x_acme_request')) {\n  t.setValue('label', 'Requests');\n  t.update();\n}\nreturn 1;";
   const blocked = await cli(["run"], LABEL);
@@ -271,7 +293,7 @@ test("a create_access update is refused; a label update of sys_db_object stays W
   assert.deepEqual([schema.action, schema.resolve, schema.unlock], ["block", "approve", "--allow WRITE-SCHEMA"]);
   assert.match(blocked.json.next, /--allow WRITE-SCHEMA,WRITE-SECURITY-TABLE/);
   assert.deepEqual(blocked.instance.calls, []);
-  const sent = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"], LABEL);
+  const sent = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"], LABEL, PROFILES.unprotected, { approve: true });
   assert.deepEqual([sent.exit, sent.json.ok], [0, true], sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
 });

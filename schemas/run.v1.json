@@ -37,7 +37,7 @@
         "class",
         "mandate"
       ],
-      "description": "precondition (B-279): a check of the wrapper's before() failed with this run's nonce, so none of the script ran (see precondition). never, budget, stopped, frame, unresolved, busy, suspect, setup, class and mandate are reserved for the items that build them (docs/backlog), so the story's values need no change of this contract."
+      "description": "precondition (B-279): a check of the wrapper's before() failed with this run's nonce, so none of the script ran (see precondition); kind approval (B-931) is the CLI's own check, before any request. never, budget, stopped, frame, unresolved, busy, suspect, setup, class and mandate are reserved for the items that build them (docs/backlog), so the story's values need no change of this contract."
     },
     "reason": {
       "enum": [
@@ -277,7 +277,7 @@
     },
     "kb": {
       "type": "object",
-      "description": "The knowledge the run is judged against. With --kb: the build the script was written from (checked, current), checked against the selected instance before anything was sent. Without --kb, when the instance has knowledge: the current build (build_id). stale (B-312) compares it with the run's live identity marker, or the last one; its age never counts (OD-16).",
+      "description": "The knowledge the run is judged against. With --kb: the build the script was written from (checked, current), checked against the selected instance before anything was sent; run --dry-run prints both too (B-931), and a write whose --kb build is not the current one is refused (precondition approval). Without --kb, when the instance has knowledge: the current build (build_id). stale (B-312) compares it with the run's live identity marker, or the last one; its age never counts (OD-16).",
       "properties": {
         "checked": {
           "type": "string",
@@ -398,11 +398,11 @@
     "inputHash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "B-017, run --dry-run: H(\"input\", input.v0) of the run (src/input-hash.ts): the posted text (wrapped: the wrapper with its schema checks, read-only form, result cap and --file parameters, and the trailer), the script as sent, every --file by name, length and SHA-256 of its bytes, the flags that change what is sent or may happen (--write, --allow, --force, --allow-heavy, --allow-protected, rollback, --raw, --timeout, --max-result, --scope, --reason, --ticket), the instance (host, account, instance_id when known, protection) and the posted scope, the CLI and analysis engine versions; never the profile's name, presentation or output flags, --dry-run, --es, --no-history, --retry-auth, --no-discover or the analyzer's rules (the run judges the script again). The run's started history line keeps the same value. It binds content, not a person: nothing approves by it yet."
+      "description": "B-017, run --dry-run: H(\"input\", input.v0) of the run (src/input-hash.ts): the posted text (wrapped: the wrapper with its schema checks, read-only form, result cap and --file parameters, and the trailer), the script as sent, every --file by name, length and SHA-256 of its bytes, the flags that change what is sent or may happen (--write, --allow, --force, --allow-heavy, --allow-protected, rollback, --raw, --timeout, --max-result, --scope, --reason, --ticket), the instance (host, account, instance_id when known, protection) and the posted scope, the CLI and analysis engine versions; never the profile's name, presentation or output flags, --dry-run, --es, --no-history, --retry-auth, --no-discover or the analyzer's rules (the run judges the script again). The run's started history line keeps the same value. It binds content, not a person; approveHash binds it for run --write --approve (B-931), and check --write prints the same value. Absent from the dry run of a script the never list blocks (B-019, B-931): no flag and no approval unlocks it, so no output hands out the part an approval is computed from."
     },
     "wrapped": {
       "type": "string",
-      "description": "run --dry-run: the text the run would post, byte for byte, but for its nonce (zeros) and the run id of its trailer (<run id>): the posted form inputHash binds (B-017)."
+      "description": "run --dry-run with --show-wrapped or --verbose (B-931; never without one): the text the run would post, byte for byte, but for its nonce (zeros) and the run id of its trailer (<run id>): the posted form inputHash binds (B-017). For a script the never list blocks it is shown too, though no hash binds it and no flag sends it (B-019)."
     },
     "next": {
       "type": "string",
@@ -418,7 +418,7 @@
     },
     "precondition": {
       "type": "object",
-      "description": "B-279: the check of the wrapper's before() that failed, proven by the run's nonce: none of the script ran (ran no), nothing was written, so no writesMayHaveCommitted. Instance output, untrusted like error.",
+      "description": "B-279: the check of the wrapper's before() that failed, proven by the run's nonce: none of the script ran (ran no), nothing was written, so no writesMayHaveCommitted. Instance output, untrusted like error. Kind approval (B-931) is the CLI's own check before any request: nothing was sent.",
       "properties": {
         "kind": {
           "enum": [
@@ -439,7 +439,7 @@
             "atf-runner",
             "smtp"
           ],
-          "description": "schema: names the instance does not have (exit 1, fix the script and run again). Every other kind is a decision, exit 3, with stopRetrying; all but schema are reserved for the item that builds them."
+          "description": "schema: names the instance does not have (exit 1, fix the script and run again). Every other kind is a decision, exit 3, with stopRetrying; all but schema and approval are reserved for the item that builds them. approval (B-931): a write outside a story without --approve, with a hash that is not the approveHash of what it would send, or with a --kb build that is not the current one (detail.reason missing, mismatch or kb-not-current)."
         },
         "message": {
           "type": "string"
@@ -481,12 +481,17 @@
       "additionalProperties": false
     },
     "needsUserConfirmation": {
-      "const": false,
-      "description": "A precondition other than schema is a decision no confirmation changes."
+      "type": "boolean",
+      "description": "false: a precondition other than schema is a decision no confirmation changes. true (B-931, precondition approval): a write outside a story waits for the user, because --approve was missing (approveHash is the hash of what the run would send) or did not match what it would send now; nothing was sent."
     },
     "stopRetrying": {
       "const": true,
       "description": "A retry repeats the refusal (precondition other than schema)."
+    },
+    "approveHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "B-931: H(\"approve\", {input, selection, code}) (src/approve-hash.ts), where input is the run's inputHash and selection and code are null until B-932 and B-285 bind those parts. run --write --dry-run prints it for a write it would send (none while --kb names a build that is not the current one, and never for a script the never list blocks, B-019), and a write refused for a missing --approve carries it. run --write --approve <approveHash> sends only when the hash of what it is about to send, from the one read of the script and of every --file, is that hash; any other value is refused before any request. A script the never list blocks is refused as that block (failure blocked) whatever hash is given, one issued before the list blocked it included: the run judges the script again. An accident guard that binds the content the user saw, not proof that a person approved: an agent can pass the flag."
     }
   },
   "required": [
@@ -654,9 +659,63 @@
       },
       "then": {
         "required": [
-          "scriptHash",
-          "inputHash"
+          "scriptHash"
         ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "dryRun",
+          "analysis"
+        ],
+        "properties": {
+          "analysis": {
+            "type": "object",
+            "required": [
+              "findings"
+            ],
+            "properties": {
+              "findings": {
+                "type": "array",
+                "contains": {
+                  "type": "object",
+                  "required": [
+                    "never"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "inputHash"
+              ]
+            },
+            {
+              "required": [
+                "approveHash"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "if": {
+          "required": [
+            "dryRun"
+          ]
+        },
+        "then": {
+          "required": [
+            "inputHash"
+          ]
+        }
       }
     }
   ],

@@ -90,10 +90,16 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
   },
   locks: {
     id: "locks",
-    title: "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock)",
+    title: "locks (knowledge/<instance>/lock, history/<instance>.jsonl.lock, and beside each the claims and marks of its last epochs)",
     locations: ["data"],
-    raise: { sweep: false, keeps: "a lock holds a process id and a time; its holder releases it" },
-    forget: { sweep: false, keeps: "a lock holds a process id and a time; its holder releases it" },
+    raise: {
+      sweep: false,
+      keeps: "a lock and the claims and marks of its last epochs hold a process id, a host name and times, no instance data; its holder releases the lock",
+    },
+    forget: {
+      sweep: false,
+      keeps: "a lock and the claims and marks of its last epochs hold a process id, a host name and times, no instance data; its holder releases the lock",
+    },
   },
 };
 
@@ -109,6 +115,8 @@ const FLAT_FILE = /^(?:meta\.json|INDEX\.md|[a-z_]+\.tsv)$/;
 const SPILL_FILE = /^(.+)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-\d+)?\.json$/;
 const INDEX_DB = /^index\.db(?:-journal|-wal|-shm)?$/;
 const INSTANCE_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+/** Beside a lock (src/lock.ts, B-022): the claim of an epoch, its done mark, a holder renamed by a take-over. */
+const LOCK_SIBLING = /^\.(?:e[1-9][0-9]{0,14}|r[1-9][0-9]{0,14}|s[1-9][0-9]{0,14}-[0-9a-f]{16})$/;
 
 const own = (store: StoreId, instance?: string): Ownership => (instance === undefined ? { store } : { store, instance });
 const folder = (instance?: string): Ownership => (instance === undefined ? { container: true } : { container: true, instance });
@@ -119,9 +127,10 @@ function historyOwner([name, ...rest]: string[]): Ownership | undefined {
   if (name === undefined) return folder();
   if (rest.length) return undefined;
   if (name === ".legacy-scrubbed") return own("journal");
-  const match = /^([^.]+)\.jsonl(\.lock|\.tmp-\d+)?$/.exec(name);
+  const match = /^([^.]+)\.jsonl(\.lock(\.[^.]+)?|\.tmp-\d+)?$/.exec(name);
   if (!match?.[1]) return undefined;
-  return own(match[2] === ".lock" ? "locks" : "journal", match[1]);
+  if (match[3] !== undefined && !LOCK_SIBLING.test(match[3])) return undefined;
+  return own(match[2]?.startsWith(".lock") ? "locks" : "journal", match[1]);
 }
 
 function spillOwner([name, ...rest]: string[]): Ownership | undefined {
@@ -151,7 +160,7 @@ function knowledgeOwner([name, entry, ...rest]: string[]): Ownership | undefined
   if (rest.length) return undefined;
   if (named(entry, "live.json")) return own("live", name);
   if (named(entry, "capabilities.json")) return own("capabilities", name);
-  if (entry === "lock") return own("locks", name);
+  if (entry === "lock" || (entry.startsWith("lock.") && LOCK_SIBLING.test(entry.slice("lock".length)))) return own("locks", name);
   if (named(entry, "current.txt") || named(entry, "STALE.md") || FLAT_FILE.test(entry.replace(TEMP, ""))) return own("builds", name);
   return undefined;
 }

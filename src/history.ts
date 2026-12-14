@@ -33,7 +33,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "./config.js";
-import { acquireLock, LockBusyError, retryFs, type Lock } from "./lock.js";
+import { acquireLock, LOCK_GRACE_MS, LockBusyError, retryFs, type Lock, type LockOptions } from "./lock.js";
 
 export const HISTORY_VERSION = 2;
 
@@ -148,6 +148,8 @@ export interface HistoryOptions {
   now?: number;
   /** How long to wait for another process that holds a file's lock (a scrub or a purge). */
   lockWaitMs?: number;
+  /** The lock's clock, liveness check and file calls (tests inject them; B-022). */
+  lock?: LockOptions;
   /** A line longer than this many bytes is never built as a string. */
   maxLine?: number;
   /** Gets a warning for each file the sweep could not scrub (it is tried again later). */
@@ -157,6 +159,9 @@ export interface HistoryOptions {
 /** The scrub rule's version; a marker with a lower one makes the next write scrub again. */
 const SCRUB_VERSION = 1;
 export const HISTORY_LOCK_WAIT_MS = 10_000;
+/** A scrub or purge renews its file's lock at least this often while it streams; the lock's TTL is this plus LOCK_GRACE_MS (B-022). */
+const HISTORY_RENEW_MS = 10_000;
+export const HISTORY_LOCK_TTL_MS = HISTORY_RENEW_MS + LOCK_GRACE_MS;
 /** The install's secret for result fingerprints, in the config folder. */
 export const HISTORY_KEY_FILE = "history.key";
 /** In the history folder: the old layout's history folder has been swept. */
@@ -534,8 +539,11 @@ const COPY = Symbol("copy");
  * Rewrites a history file line by line, streamed, into a temporary file that is flushed to disk
  * and renamed over it (the folder is flushed too), so a crash leaves the old file or the new one.
  * `map` gives a line's new text, null to drop it, or COPY for an oversized line kept as it is.
+ * `lock` is the file's lock: renewed while the rewrite streams, and once more just before the
+ * rename, which never happens once the lock was lost (B-022).
  */
-function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null | typeof COPY, maxLine: number): void {
+function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null | typeof COPY, maxLine: number, lock: Lock): void {
+  const fence = renewing(lock);
   const temp = `${file}.tmp-${process.pid}`;
   const target = openSync(temp, "w", 0o600);
   let source: number | undefined;
@@ -544,6 +552,7 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
     source = existsSync(file) ? openSync(file, "r") : undefined;
     let pending = `${first}\n`;
     const flush = (): void => {
+      fence(false);
       writeAll(target, Buffer.from(pending, "utf8"));
       pending = "";
     };
@@ -563,6 +572,7 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
     }
     flush();
     fsyncSync(target);
+    fence(true);
   } catch (error) {
     closeSync(target);
     if (source !== undefined) closeSync(source);
@@ -632,24 +642,33 @@ function isScrubbed(file: string): boolean {
   return isCurrentMarker(firstLine(file));
 }
 
-function sleep(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/**
+ * Takes the history file's lock (B-022: a TTL of HISTORY_LOCK_TTL_MS, renewed while a rewrite
+ * streams), waiting while another process holds it.
+ */
+function lockHistory(file: string, options: HistoryOptions): Lock {
+  try {
+    // The data folder (history/<instance>.jsonl.lock below it) names the path of an I/O failure.
+    const root = path.dirname(path.dirname(file));
+    return acquireLock(`${file}.lock`, { ttlMs: HISTORY_LOCK_TTL_MS, waitMs: options.lockWaitMs ?? HISTORY_LOCK_WAIT_MS, root, ...options.lock });
+  } catch (error) {
+    if (!(error instanceof LockBusyError)) throw error;
+    throw new Error(`the history file is locked by another ai-4-snow process (pid ${error.holder.pid}) since ${error.holder.startedAt}`);
+  }
 }
 
-/** Takes the history file's lock, waiting while another process holds it. */
-function lockHistory(file: string, waitMs: number): Lock {
-  const deadline = Date.now() + waitMs;
-  for (;;) {
-    try {
-      return acquireLock(`${file}.lock`);
-    } catch (error) {
-      if (!(error instanceof LockBusyError)) throw error;
-      if (Date.now() >= deadline) {
-        throw new Error(`the history file is locked by another ai-4-snow process (pid ${error.holder.pid}) since ${error.holder.startedAt}`);
-      }
-      sleep(20);
-    }
-  }
+/**
+ * The fence of a rewrite: `renew()` once HISTORY_RENEW_MS passed since the last renewal, and
+ * always when `final` (just before the write that replaces the file). A lost lock throws
+ * LockLostError, and the rewrite stops with the file as it was.
+ */
+function renewing(lock: Lock): (final: boolean) => void {
+  let last = Date.now();
+  return (final) => {
+    if (!final && Date.now() - last < HISTORY_RENEW_MS) return;
+    lock.renew();
+    last = Date.now();
+  };
 }
 
 /**
@@ -659,10 +678,10 @@ function lockHistory(file: string, waitMs: number): Lock {
  */
 function scrubFile(file: string, options: HistoryOptions): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const lock = lockHistory(file, options.lockWaitMs ?? HISTORY_LOCK_WAIT_MS);
+  const lock = lockHistory(file, options);
   try {
     if (isScrubbed(file)) return;
-    rewriteFile(file, markerLine(options.now ?? Date.now()), (line) => scrubFileLine(line), options.maxLine ?? MAX_LINE_BYTES);
+    rewriteFile(file, markerLine(options.now ?? Date.now()), (line) => scrubFileLine(line), options.maxLine ?? MAX_LINE_BYTES, lock);
   } finally {
     lock.release();
   }
@@ -854,10 +873,11 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
   const file = historyFile(instance, home);
   sweepHistory(home, options, before === undefined ? file : undefined);
   if (!existsSync(file)) return { removed: 0, kept: 0 };
-  const lock = lockHistory(file, options.lockWaitMs ?? HISTORY_LOCK_WAIT_MS);
+  const lock = lockHistory(file, options);
   try {
     if (before === undefined) {
       const removed = countEntries(file);
+      lock.renew();
       retryFs(() => rmSync(file, { force: true }));
       return { removed, kept: 0 };
     }
@@ -878,6 +898,7 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
         return scrubFileLine(line, parsed);
       },
       options.maxLine ?? MAX_LINE_BYTES,
+      lock,
     );
     return { removed, kept };
   } finally {

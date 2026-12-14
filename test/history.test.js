@@ -2,10 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import * as nodeFs from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
-import { appendHistory, HISTORY_KEY_FILE, historyFile, purgeHistory, readHistory, scrubShape } from "../build/history.js";
+import { appendHistory, HISTORY_KEY_FILE, HISTORY_LOCK_TTL_MS, historyFile, purgeHistory, readHistory, scrubShape } from "../build/history.js";
+import { acquireLock, LockLostError } from "../build/lock.js";
 import { configHome } from "../build/config.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
@@ -497,6 +499,40 @@ test("an append to a file not yet scrubbed waits for the history lock; it fails 
     records.filter((record) => record.finished).map((record) => record.finished.result),
     [SCRUBBED_R1, SCRUBBED_R2],
   );
+});
+
+test("B-022: a purge whose lock was taken over refuses the write it fences: the file stays as it was", () => {
+  for (const before of [Date.parse("2026-01-03T00:00:00.000Z"), undefined]) {
+    const home = tempDir("ai4snow-hfence-");
+    const file = historyFile("dev", home);
+    for (const [id, at] of [
+      ["a", "2026-01-02T00:00:00.000Z"],
+      ["b", "2026-01-04T00:00:00.000Z"],
+    ])
+      appendHistory("dev", started(id, at), home);
+    const text = readFileSync(file, "utf8");
+    // The fence before the rename (or the removal) renews the lock: as it opens the lock file,
+    // another process whose clock is past the lock's TTL takes it over.
+    let taker;
+    const racing = {
+      ...nodeFs,
+      openSync: (name, flags, mode) => {
+        if (name === `${file}.lock` && (flags & nodeFs.constants.O_RDWR) === nodeFs.constants.O_RDWR && !taker) {
+          taker = acquireLock(`${file}.lock`, { now: () => Date.now() + HISTORY_LOCK_TTL_MS + 1000, pid: process.ppid });
+        }
+        return nodeFs.openSync(name, flags, mode);
+      },
+    };
+    assert.throws(() => purgeHistory("dev", home, before, { lock: { fs: racing } }), LockLostError);
+    assert.equal(readFileSync(file, "utf8"), text, "the file is as it was");
+    assert.deepEqual(
+      readdirSync(path.dirname(file)).filter((name) => name.includes(".tmp-")),
+      [],
+      "no temporary file is left",
+    );
+    assert.equal(taker.held(), true, "the purge that lost the lock left the new holder's lock alone");
+    taker.release();
+  }
 });
 
 test("writers that arrive during the one-time scrub wait for it: no line is lost", async () => {

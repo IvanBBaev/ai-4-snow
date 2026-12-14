@@ -921,10 +921,17 @@ readers in flight and goes at the next discover, and `run --kb` with a deleted b
 and names the current one (B-250, OD-36). A newer ai-4-snow's builds and staged rows are left
 alone: `kb` warns, and `--resume` of its rows exits 2 before anything is sent. A discover holds
 the instance's `lock` file: a second `discover` of the same instance exits 2 with
-`failure: "busy"` and the `startedAt` of the running one, and sends nothing. A lock left behind
-by a discover that died (its process is gone, or it is older than 2 hours) is taken over with a
-warning. A knowledge folder of an older version (files directly in `<instance>/`) moves into a
-build the first time it is read.
+`failure: "busy"` and the `startedAt` of the running one, and sends nothing. The lock expires
+31 minutes after the discover last renewed it (its 30-minute session deadline plus 60 s), and
+the discover renews it before each page it stores and before it publishes. A lock left behind by
+a discover that died is taken over with a warning: at once when its process is gone from this
+machine, otherwise once it has expired (a lock of a version before B-022: 2 hours after its
+start). Each new holder first claims the next epoch in a file beside the lock (`lock.e<n>`; the
+claims and the done marks `lock.r<n>` of the last 8 epochs stay), so two discovers never take
+the same lock over. A discover that held the lock past its expiry (a paused or stalled
+process) and lost it stops before its next write and publishes nothing: exit 2, `busy`. A
+knowledge folder of an older version (files directly in `<instance>/`) moves into a build the
+first time it is read.
 
 Each build also holds `instance.json`, the instance's identity: the host, the instance key
 derived from it (`acme-dev.service-now.com` → `acme-dev`; a custom domain such as

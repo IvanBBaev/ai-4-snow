@@ -338,6 +338,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   block after a warning), the `CORR-STRICT-EQ-ELEMENT` fix reads the element's field
   (`gr.getElement('state') === '6'` → `gr.getValue('state')`), and when the analyzer itself fails,
   `next` says so and to report it, naming `--force --write` only for a script that writes (FIX-026).
+- The instance lock of `discover` and the lock of each history file's scrub and purge let two
+  processes hold them at once when both took the same stale lock over: a stress test of 50
+  processes found two holders at once with the old lock. A contender now first claims the next
+  epoch in a file beside the lock (`<lock>.e<n>`; those of the last 8 epochs stay, with their done
+  marks `<lock>.r<n>`), and only that claimant renames the stale lock away, checks it and creates
+  its own. The lock holds `{pid, host, startedAt, expiresAt, epoch, token}`: it expires at the
+  operation's deadline plus 60 s, and its holder renews it as it works: a `discover` killed
+  mid-build frees the instance at once when its process is seen gone on this machine, as before,
+  and otherwise (another machine, its process id in use again) after at most 31 minutes instead
+  of 2 hours. A holder that lost its lock stops before its next write: `discover` exits 2 `busy`
+  and publishes nothing; a history scrub or purge leaves the file as it was (B-022).
 
 ### Security
 

@@ -1,19 +1,23 @@
 // Builds (or rebuilds) an instance's knowledge base in one signed-in session, holding the
-// instance lock so two discovers never build the same instance at once. Pages stream to the
-// staging folder with a checkpoint after each one (staging.ts): an interrupted discover can
-// be continued with `resume`, as long as the instance build and the dataset specs are the same.
+// instance lock so two discovers never build the same instance at once: its TTL is the session's
+// deadline plus 60 s, renewed before each page and before the publish, so a discover that died
+// frees it at its TTL at the latest, and one that lost it stops before its next write (B-022).
+// Pages stream to the staging folder with a checkpoint after each one (staging.ts): an
+// interrupted discover can be continued with `resume`, as long as the instance build and the
+// dataset specs are the same.
 // With `incremental`, only the rows changed since the current build are read and merged into
 // it (incremental.ts); anything that a timestamp cannot show makes it a full discover. Every
 // new build starts its page cache from the previous build's pages (carryPages, KNW-13).
 
+import path from "node:path";
 import type { InstanceProfile } from "../config.js";
-import { acquireLock, LockBusyError, type Lock, type LockOptions } from "../lock.js";
+import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, type Lock, type LockOptions } from "../lock.js";
 import { MASK_VERSION } from "../mask.js";
 import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution } from "../protocol.js";
 import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type ScriptExecutor, type SessionOutcome } from "../runner.js";
 import type { FetchLike } from "../session.js";
-import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec } from "./extract.js";
+import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec, type PageTarget } from "./extract.js";
 import type { InstanceIdentity } from "./identity.js";
 import { DEFAULT_KB_MAX_AGE_DAYS } from "./identity.js";
 import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
@@ -77,6 +81,8 @@ export type DiscoverResult =
     } & FailureDetail);
 
 const DISCOVER_TIMEOUT_MS = 30 * 60_000;
+/** The instance lock's TTL: the session's deadline plus the grace (B-022), renewed before each page and before the publish. */
+export const DISCOVER_LOCK_TTL_MS = DISCOVER_TIMEOUT_MS + LOCK_GRACE_MS;
 
 export interface DiscoverOptions {
   progress?: (line: string) => void;
@@ -87,7 +93,7 @@ export interface DiscoverOptions {
   datasets?: DatasetSpec[];
   /** Aborts the scan from outside (SIGINT/SIGTERM/SIGHUP). */
   signal?: AbortSignal;
-  /** Lock clock and liveness check; tests inject them. */
+  /** Lock clock, liveness check, file calls and the race hook; tests inject them. */
   lock?: LockOptions;
   hooks?: WriteHooks;
   /** Sign in even within the auth backoff window. */
@@ -113,7 +119,9 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
   const { home } = options;
   let lock: Lock;
   try {
-    lock = acquireLock(lockFile(profile.name, home), options.lock);
+    // The data folder (knowledge/<instance>/lock below it) names the path of an I/O failure.
+    const root = path.dirname(path.dirname(knowledgeDir(profile.name, home)));
+    lock = acquireLock(lockFile(profile.name, home), { ttlMs: DISCOVER_LOCK_TTL_MS, root, ...options.lock });
   } catch (error) {
     if (!(error instanceof LockBusyError)) throw error;
     const { startedAt } = error.holder;
@@ -128,14 +136,44 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
     ? [`took over a stale lock of a discover started ${lock.tookOver.startedAt} (process ${lock.tookOver.pid} on ${lock.tookOver.host})`]
     : [];
   try {
-    const result = await discoverLocked(profile, options);
+    const result = await discoverLocked(profile, options, lock);
     return warnings.length ? { ...result, warnings: [...warnings, ...(result.warnings ?? [])] } : result;
+  } catch (error) {
+    if (!(error instanceof LockLostError)) throw error;
+    return lostLock(profile.name, error, warnings);
   } finally {
     lock.release();
   }
 }
 
-async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions): Promise<DiscoverResult> {
+/**
+ * A discover whose instance lock expired or was taken over: it stopped before its next write, so
+ * nothing of it was published, and the staged pages are left to whoever holds the lock now.
+ */
+function lostLock(name: string, error: LockLostError, warnings: string[]): DiscoverResult {
+  const { holder } = error;
+  const message = holder
+    ? `another discover of "${name}" (process ${holder.pid}, started ${holder.startedAt}) took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing. Wait for that discover to finish, then check: ai-4-snow kb status -i ${name}`
+    : `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again; --resume continues from the last stored page: ai-4-snow discover -i ${name} --resume`;
+  return { ok: false, failure: "busy", message, ...(holder ? { startedAt: holder.startedAt } : {}), ...(warnings.length ? { warnings } : {}) };
+}
+
+/** The staging folder as extractInto's target, renewing the instance lock before each page it writes (B-022). */
+function fencedPages(staging: Staging, lock: Lock): PageTarget {
+  return {
+    state: (file) => staging.state(file),
+    page: (file, rows, state) => {
+      lock.renew();
+      staging.page(file, rows, state);
+    },
+    skip: (file, reason) => {
+      lock.renew();
+      staging.skip(file, reason);
+    },
+  };
+}
+
+async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions, lock: Lock): Promise<DiscoverResult> {
   const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume, incremental } = options;
   const attribution = options.attribution ?? freshAttribution("discover");
   const started = Date.now();
@@ -192,12 +230,13 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
         } else plan = planned;
       }
       let read = plan ? incrementalSpecs(specs, plan) : specs;
+      lock.renew();
       const opened = Staging.open(root, { host, info, datasets: read, resume: Boolean(resume) && !stale, ...(plan ? { base: plan.base.id } : {}) });
       if (opened.notice) notes.push(opened.notice);
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
       let staging = opened.staging;
       let resumedAt = opened.resumed;
-      let warnings = await extractInto(executor, staging, attribution, progress, read);
+      let warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read);
       if (plan) {
         const merged = mergeIncremental(staging, read, plan);
         if ("reason" in merged) {
@@ -206,13 +245,16 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           plan = undefined;
           resumedAt = undefined;
           read = specs;
+          lock.renew();
           staging = Staging.open(root, { host, info, datasets: read }).staging;
-          warnings = await extractInto(executor, staging, attribution, progress, read);
+          warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read);
         } else refresh = { mode: "incremental", base: plan.base.id, changed: merged.changed };
       }
       return { info, staging, read, plan, refresh, resumedAt, warnings };
     } catch (error) {
       if (error instanceof ExtractError) return { error: error.message };
+      // Carried out of the session (which would read it as a session failure) and reported by discover().
+      if (error instanceof LockLostError) return { lost: error };
       throw error;
     }
   });
@@ -233,6 +275,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       ...failureDetail(outcome),
       ...(outcome.cause ? { cause: outcome.cause } : {}),
     });
+  if ("lost" in outcome.value) throw outcome.value.lost;
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
   const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;
   let meta: KnowledgeMeta;
@@ -240,6 +283,11 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     const source = { info, warnings, rows: (file: string) => staging.rows(file), raw: rawFiles(staging, read), refresh: refreshMeta(staging, read, plan) };
     meta = writeKnowledgeFrom(profile.name, host, source, Date.now() - started, home, {
       ...hooks,
+      // The publish is the write the lock fences last: a discover that lost the lock publishes nothing.
+      beforePublish: (id) => {
+        lock.renew();
+        hooks?.beforePublish?.(id);
+      },
       notice: (message) => {
         notes.push(message);
         hooks?.notice?.(message);

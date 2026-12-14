@@ -3,7 +3,8 @@
 //     current.txt            build_id of the current build (written atomically: temp + rename)
 //     live.json, STALE.md    the last live identity a run reported, and the staleness notice
 //                            while the knowledge does not match it (identity.ts, B-312)
-//     lock                   {pid, host, startedAt} while a discover runs (src/lock.ts)
+//     lock                   {pid, host, startedAt, expiresAt, epoch, token} while a discover runs,
+//                            and beside it the claims and marks of its last epochs (src/lock.ts)
 //     builds/<build_id>/     one immutable build; the current one and the one before it are kept,
 //                            the one before only with the current masking version (B-250)
 //       meta.json, instance.json (identity: src/knowledge/identity.ts), INDEX.md, scopes.tsv,
@@ -43,7 +44,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "../config.js";
-import { retryFs, STALE_LOCK_MS } from "../lock.js";
+import { retryFs } from "../lock.js";
 import { MASK_VERSION, type MaskRule } from "../mask.js";
 import { DOMAIN_SCOPED, ExtractError, triggerTarget, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
@@ -135,6 +136,11 @@ export const BUILD_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const FLAT_FILE = /^(meta\.json|INDEX\.md|[a-z_]+\.tsv)$/;
 /** Leftovers of a crashed writer (staging folders, pointer temp files) are removed after this. */
 const LEFTOVER_AGE_MS = 60 * 60_000;
+/**
+ * A build writer's staging folder is removed by another discover once it is this old: a writer
+ * that lost the instance lock stops at its next fence (src/lock.ts), and two hours is far past it.
+ */
+const LOST_WRITER_AGE_MS = 2 * 60 * 60_000;
 const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
 
 /** One build of the knowledge base, resolved once per command. */
@@ -358,8 +364,8 @@ export function deletedForMasking(instance: string, id: string, home?: string): 
  * What an older masking left behind and nothing reads, deleted before a discover reads anything
  * (B-250, OD-36): every build but the current one that an older masking version masked (a newer
  * version's builds are left alone), once the current build has been current for an hour, the
- * build writer's leftovers older than a lock that may be taken over (a writer that lost its lock
- * may still write), and flat files that a build has replaced. A build that stopped being current
+ * build writer's leftovers older than two hours (a writer that lost its lock may still write
+ * until its next fence), and flat files that a build has replaced. A build that stopped being current
  * less than an hour ago may still have readers in flight, which resolved it before the pointer
  * moved: it stays, and the rotation of this discover's publish or the next discover deletes it.
  * The current build stays until a discover replaces it; until then kb masks what it shows again.
@@ -388,7 +394,7 @@ export function purgeOtherMasking(instance: string, home?: string, now = Date.no
   };
   const old = (file: string): boolean => {
     try {
-      return now - statSync(file).mtimeMs > STALE_LOCK_MS;
+      return now - statSync(file).mtimeMs > LOST_WRITER_AGE_MS;
     } catch {
       return false;
     }

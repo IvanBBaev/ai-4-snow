@@ -28,6 +28,7 @@ import { MANIFEST_FILE, PAGES_DIR } from "../build/knowledge/pages/core.js";
 import { CHECKPOINT_FILE, STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
 import { CELLS, cloneDecision, DATA_CLASSES, dataPolicy, ENVIRONMENT_ROLES, GATES, isPdiHost, proposeClass, RECORD_STATES } from "../build/policy.js";
+import { claimFile, markFile, takeOverFile } from "../build/lock.js";
 import { authFailFile } from "../build/session.js";
 import { ownerOf, STORE_IDS, STORES, sweepInstance } from "../build/stores.js";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
@@ -392,7 +393,8 @@ test("every file the CLI writes into the data and config folders belongs to a re
   // With AI4SNOW_HOME the data folder sits inside the config folder.
   const config = inventory("config", flow.configDir, (full) => full === flow.dataDir);
   const seen = new Set([...data, ...config].filter(({ owner }) => "store" in owner).map(({ owner }) => owner.store));
-  const expected = STORE_IDS.filter((id) => id !== "locks" && (id !== "index-db" || sqliteStatus().sqlite));
+  // The locks are released, but the claims and marks of their last epochs stay beside them (B-022).
+  const expected = STORE_IDS.filter((id) => id !== "index-db" || sqliteStatus().sqlite);
   assert.deepEqual([...seen].sort(), [...expected].sort());
   // Both instances' parts are told apart; the shared files belong to no instance.
   const instances = new Set(data.map(({ owner }) => owner.instance).filter(Boolean));
@@ -410,6 +412,11 @@ test("the registry's names are the owning modules' names", async () => {
     [rel(historyFile("dev", home)), "journal"],
     [`${rel(historyFile("dev", home))}.lock`, "locks"],
     [rel(lockFile("dev", home)), "locks"],
+    ...[lockFile("dev", home), `${historyFile("dev", home)}.lock`].flatMap((lock) => [
+      [rel(claimFile(lock, 12)), "locks"],
+      [rel(markFile(lock, 12)), "locks"],
+      [rel(takeOverFile(lock, 13, "0123456789abcdef")), "locks"],
+    ]),
     [`${knowledge}/${CURRENT_FILE}`, "builds"],
     [`${knowledge}/${STALE_FILE}`, "builds"],
     [`${knowledge}/${STAGING_DIR}/${CHECKPOINT_FILE}`, "builds"],
@@ -434,6 +441,10 @@ test("the registry's names are the owning modules' names", async () => {
     "out/notes.txt",
     "cache/x",
     "state/dev/slots.json",
+    `${knowledge}/lock.e0`,
+    `${knowledge}/lock.x1`,
+    "history/dev.jsonl.lock.e01",
+    "history/dev.jsonl.lock.s1-xyz",
   ])
     assert.equal(ownerOf("data", relative), undefined, relative);
 });
@@ -471,7 +482,13 @@ test("forget sweeps every store of one instance, touches no other instance, and 
     receipt.kept.map(({ store }) => store),
     ["profile", "locks"],
   );
-  assert.deepEqual(filesOf(copy.dataDir, "dev"), ["locks knowledge/dev/lock"], "only the caller's lock stays");
+  const left = filesOf(copy.dataDir, "dev");
+  assert.ok(left.includes("locks knowledge/dev/lock"), "the caller's lock stays");
+  assert.deepEqual(
+    left.filter((line) => !/^locks (knowledge\/dev\/lock|history\/dev\.jsonl\.lock)\.[er]\d+$/.test(line)),
+    ["locks knowledge/dev/lock"],
+    "only the locks stay: the caller's, and the claims and marks of the last epochs of the instance's locks (B-022)",
+  );
   assert.deepEqual(filesOf(copy.dataDir, "other"), other);
   assert.deepEqual(
     Object.keys(JSON.parse(readFileSync(attemptsFile(copy.dataDir), "utf8"))).map((key) => key.split("\n")[0]),

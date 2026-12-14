@@ -1,15 +1,18 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs, { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
-import { discover } from "../build/knowledge/discover.js";
+import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
+import { acquireLock } from "../build/lock.js";
 import { indexNotice, sqliteStatus } from "../build/knowledge/index-db.js";
 import { CHECKPOINT_FILE, Staging, STAGING_DIR } from "../build/knowledge/staging.js";
 import { MASK_VERSION } from "../build/mask.js";
@@ -666,7 +669,8 @@ test("a required dataset failing after 3 pages keeps the previous knowledge and 
   assert.match(result.message, /fields: page 4 is malformed/);
   assert.equal(readMeta("dev").discoveredAt, previous.discoveredAt);
   assert.deepEqual(readdirSync(kbParent()), ["dev"]);
-  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE, STAGING_DIR], "no lock");
+  // No lock: only the claim of its epoch and the mark that it is done stay (B-022).
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE, "lock.e1", "lock.r1", STAGING_DIR], "no lock");
   assert.equal(readdirSync(path.join(knowledgeDir("dev"), BUILDS_DIR)).length, 1);
 });
 
@@ -717,7 +721,7 @@ test("an interruption at page N resumes at page N, without fetching the finished
     readTsv("dev", "fields").map((f) => `${f.table}.${f.field}`),
     extracted.datasets.fields.map((r) => `${r[0]}.${r[1]}`),
   );
-  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE], "the staging is gone");
+  assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE, "lock.e1", "lock.e2", "lock.r1", "lock.r2"], "the staging is gone");
 });
 
 test("a page appended after the last checkpoint is dropped on resume", async () => {
@@ -1414,4 +1418,56 @@ test("a stale lock left by a dead discover is taken over with a warning", async 
   assert.match(json.warnings[0], new RegExp(`took over a stale lock of a discover started ${startedAt}`));
   assert.match(stderr, /warning: took over a stale lock/);
   assert.equal(existsSync(lockFile("dev")), false);
+});
+
+test("B-022: a discover whose lock was taken over after its TTL stops before its next write and publishes nothing", async () => {
+  const previous = writeKnowledge("dev", "dev1", extracted, 10);
+  const first = gated(fakeInstance(next).fetchImpl);
+  const running = discover(PROFILE, { fetchImpl: first.fetchImpl, datasets: small(25) });
+  // Meanwhile another discover, whose clock is past the first one's TTL, takes the lock over.
+  const taker = acquireLock(lockFile("dev"), { now: () => Date.now() + DISCOVER_LOCK_TTL_MS + 1000, pid: process.ppid });
+  first.open();
+  const result = await running;
+  assert.deepEqual([result.ok, result.failure, result.startedAt], [false, "busy", taker.info.startedAt]);
+  assert.match(
+    result.message,
+    /took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing/,
+  );
+  assert.equal(readMeta("dev").discoveredAt, previous.discoveredAt, "nothing was published");
+  assert.equal(taker.held(), true, "the stopped discover left the new holder's lock alone");
+  taker.release();
+});
+
+test("B-022 AC 3: a discover killed mid-build frees the instance lock at its TTL, not after 2 hours", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const log = path.join(tempDir("ai4snow-kill-"), "requests.log");
+  // The real CLI against an instance whose script POST never answers: killed while it builds.
+  const child = spawn(
+    process.execPath,
+    ["--import", pathToFileURL(path.join(root, "test", "support", "hung-instance.mjs")).href, path.join(root, "build", "bin.js"), "discover", "-i", "dev"],
+    { env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log }, stdio: "ignore" },
+  );
+  const exited = new Promise((resolve) => child.on("exit", resolve));
+  const deadline = Date.now() + 60_000;
+  while (!(existsSync(log) && readFileSync(log, "utf8").includes("POST sys.scripts.do"))) {
+    assert.ok(Date.now() < deadline, "the discover never sent its first script");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const held = JSON.parse(readFileSync(lockFile("dev"), "utf8"));
+  assert.equal(held.pid, child.pid);
+  child.kill("SIGKILL");
+  await exited;
+  const expires = Date.parse(held.expiresAt);
+  assert.equal(expires - Date.parse(held.startedAt), DISCOVER_LOCK_TTL_MS);
+  assert.ok(DISCOVER_LOCK_TTL_MS <= 31 * 60_000, "the session's 30-minute deadline plus 60 s");
+  // Seen from where its process cannot be checked (another host, or its pid in use again), the lock stays until its TTL.
+  const unseen = { isAlive: () => true };
+  const early = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, lock: { ...unseen, now: () => expires - 1000 } });
+  assert.equal(early.failure, "busy", early.message);
+  assert.equal(early.startedAt, held.startedAt);
+  const late = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, lock: { ...unseen, now: () => expires } });
+  assert.equal(late.ok, true, late.message);
+  assert.match(late.warnings[0], new RegExp(`took over a stale lock of a discover started ${held.startedAt} \\(process ${child.pid} on `));
 });

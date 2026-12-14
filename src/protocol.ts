@@ -545,14 +545,15 @@ const REASON_MAX = 120;
  * One line, no comment terminator, at most 120 characters (PRD-07, SEC-R-06). NFKC first, then
  * no invisible format character (Unicode Cf: zero-width spaces and joiners, the soft hyphen, the
  * BOM, bidi controls), so neither the trailer nor the history holds text that reads otherwise
- * than it compares (B-227). Its secrets are masked (B-250) before the cut, which keeps whole
+ * than it compares (B-227). The Unicode tag block (U+E0000–U+E007F) goes too, assigned or not,
+ * as B-021's hidden set has it (FIX-066). Its secrets are masked (B-250) before the cut, which keeps whole
  * code points (B-276).
  */
 export function sanitiseReason(reason: string): string {
   const flat = maskLogLine(
     reason
       .normalize("NFKC")
-      .replace(/\p{Cf}+/gu, "")
+      .replace(/[\p{Cf}\u{e0000}-\u{e007f}]+/gu, "")
       .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
       .replace(/\*\//g, "* /")
       .replace(/\s+/g, " ")

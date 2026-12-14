@@ -211,6 +211,25 @@ test("a protected confirmation without --reason exits 64 with zero requests", as
   }
 });
 
+// FIX-066: a reason of invisible characters only is no reason, with --write and with the protected confirmation.
+test("a --reason of invisible characters only exits 64 with zero requests, under --write and --allow-protected", async () => {
+  const hidden = ["\u200b", "\u{e0000}", "\u{e0002}\u{e001f}", "\u{e0001}\u{e0020}\u{e007f}", " \u200b\u2060 "];
+  for (const reason of hidden) {
+    for (const [protectedInstance, flag] of [
+      [true, "--allow-protected"],
+      [false, "--write"],
+    ]) {
+      const { env, script } = setup({ protected: protectedInstance });
+      if (flag === "--write") writeFileSync(script, "var gr = new GlideRecord('incident');\ngr.setValue('short_description', 'X');\ngr.update();\nreturn 1;");
+      const instance = fakeFetch({});
+      const { exit, json } = await runCli(["run", script, "-i", "dev", flag, "--reason", reason], { env, fetchImpl: instance.fetchImpl });
+      assert.equal(exit, 64, `${flag} ${JSON.stringify(reason)}`);
+      assert.match(json.message, /--reason/);
+      assert.deepEqual(instance.calls, []);
+    }
+  }
+});
+
 // B-276: a discover posts the reason and the ticket once, in the info script's trailer.
 test("a discover of 40 pages posts the reason and the ticket once; every page keeps its id", async () => {
   const spec = { ...DATASETS.find((d) => d.file === "tables"), pageSize: 1 };

@@ -18,6 +18,7 @@
 // done later by the output layer.
 
 import { NEVER_RULES } from "../../never/index.js";
+import { sanitiseReason } from "../../protocol.js";
 import type { Finding, Resolve } from "../types.js";
 
 /** Safety tier: R is allowed by default, W needs `--write`, X needs `--allow <RULE>`. */
@@ -322,7 +323,8 @@ function holdFrame(f: PolicyFinding): void {
 
 function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, context: PolicyContext): string[] {
   const errors: string[] = [];
-  const hasReason = (flags.reason ?? "").trim() !== "";
+  // A reason of invisible characters only is no reason (FIX-066): the requirement tests the cleaned text.
+  const hasReason = sanitiseReason(flags.reason ?? "") !== "";
   // A protected instance refuses the write itself (OD-11), so it never asks for its reason.
   if (flags.write && !hasReason && !context.protected) errors.push('--write needs --reason "<why the change is made>"');
   if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');

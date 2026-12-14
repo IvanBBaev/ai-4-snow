@@ -405,6 +405,11 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   assert.equal(helperRuntime.writes.length, writes + 1);
 });
 
+test("a reason loses the whole Unicode tag block, assigned or not (FIX-066)", () => {
+  assert.equal(sanitiseReason("a\u{e0000}b\u{e0001}c\u{e0002}\u{e001f}d\u{e0020}\u{e007f}e\u200bf"), "abcdef");
+  assert.equal(sanitiseReason("\u{e0000}\u{e0002}\u{e001f}"), "");
+});
+
 test("the trailer's reason is masked and its 120-character cut never splits a surrogate pair (B-276)", () => {
   assert.equal(sanitiseReason("rotate password=hunter2-planted AKIAIOSFODNN7EXAMPLE"), "rotate password=[REDACTED:secret] [REDACTED:secret]");
   const cut = sanitiseReason("x".repeat(118) + "😀😀😀");

@@ -193,7 +193,7 @@ test("protected: --write alone is a refused write, with a finding of its own; a 
 // --- Usage: --reason (R-26) and --allow validation -------------------------------------
 
 test("--write without --reason is decision usage", () => {
-  for (const reason of [undefined, "", "   "]) {
+  for (const reason of [undefined, "", "   ", "\u200b", "\u{e0000}", "\u{e0002}\u{e001f}"]) {
     const r = decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason } });
     assert.equal(r.decision, "usage");
     assert.match(r.usage[0], /--write needs --reason/);
@@ -218,6 +218,8 @@ test("--allow-protected without --reason is decision usage", () => {
   assert.equal(r.decision, "usage");
   assert.match(r.usage[0], /protected instance needs --reason/);
   assert.ok(!r.usage[0].includes("allow-protected"), "the message never names the flag (B-011)");
+  const hidden = decide({ findings: [], flags: { allowProtected: true, reason: "\u200b\u{e0000}" }, context: { protected: true } });
+  assert.equal(hidden.decision, "usage");
 });
 
 test("--allow with an unknown rule ID is decision usage", () => {

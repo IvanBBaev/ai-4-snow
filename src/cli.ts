@@ -818,7 +818,7 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
 }
 
 /** Run fields whose text comes from the instance (B-214). */
-const RUN_UNTRUSTED = ["result", "error", "precondition", "platformError", "platformLog", "platformMessages", "logs", "domain"] as const;
+const RUN_UNTRUSTED = ["result", "error", "precondition", "platformError", "platformLog", "platformMessages", "logs", "domain", "resultCapped"] as const;
 
 /**
  * B-255: what to do after a run in write mode failed (exit 1). Its writes before the failure

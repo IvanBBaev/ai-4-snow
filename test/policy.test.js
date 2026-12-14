@@ -31,6 +31,7 @@ import { BUILDS_DIR, CURRENT_FILE, currentBuild, DELETED_FILE, findBuild, knowle
 import { CELLS, cloneDecision, DATA_CLASSES, dataPolicy, ENVIRONMENT_ROLES, GATES, isPdiHost, proposeClass, RECORD_STATES } from "../build/policy.js";
 import { claimFile, markFile, takeOverFile } from "../build/lock.js";
 import { authFailFile } from "../build/session.js";
+import { BINDING_FILE, SALT_FILE, saltFile, bindingFile, storyKey, storyKeyFile } from "../build/keys.js";
 import { ownerOf, STORE_IDS, STORES, sweepInstance } from "../build/stores.js";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
@@ -383,6 +384,8 @@ async function fixtureFlow() {
   // Another build tag than the knowledge's: the run writes STALE.md.
   const seed = loadSeed();
   seed.properties["glide.buildtag"] = "glide-fake-02-02-2026__patch1-fake";
+  // B-025: the meta marker reports an instance_id, which binds dev's instance key (state/dev1/identity.json).
+  seed.properties.instance_id = "fake-instance-1";
   const moved = await cli(["run", scripts.one, "-i", "dev"], fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ seed })))).fetchImpl);
   assert.equal(moved.json.kb.stale.reason, "build");
   await cli(["run", scripts.one, "-i", "other"]);
@@ -395,6 +398,8 @@ async function fixtureFlow() {
   assert.equal(interrupted.json.resumable, true, interrupted.stdout);
   const rejected = { body: '<form action="login.do"><input name="user_password"></form>' };
   await cli(["probe", "-i", "other"], fakeFetch(scriptsBackground(undefined, { "POST login.do": rejected, "GET sys.scripts.do": rejected })).fetchImpl, 2);
+  // B-025: a story's key, as a story's creation (B-907) makes it; no command creates a story yet.
+  assert.ok(storyKey(dataDir(env), "dev1", "story-1"));
   return { env, cwd, ...pathsFor(env) };
 }
 
@@ -413,7 +418,8 @@ test("every file the CLI writes into the data and config folders belongs to a re
   assert.deepEqual([...seen].sort(), [...expected].sort());
   // Both instances' parts are told apart; the shared files belong to no instance.
   const instances = new Set(data.map(({ owner }) => owner.instance).filter(Boolean));
-  assert.deepEqual([...instances].sort(), ["dev", "other"]);
+  // The salt, the identity binding and the story keys are kept per instance key (B-025): dev1 and other1, the profiles' hosts.
+  assert.deepEqual([...instances].sort(), ["dev", "dev1", "other", "other1"]);
   const shared = data.filter(({ owner, folder }) => "store" in owner && !owner.instance && !folder).map(({ relative }) => relative);
   assert.deepEqual(shared.sort(), ["history/.legacy-scrubbed", "state/attempts.json"]);
 });
@@ -446,6 +452,20 @@ test("the registry's names are the owning modules' names", async () => {
   ];
   assert.ok(build.dir.startsWith(path.join(knowledgeDir("dev", home), BUILDS_DIR)));
   for (const [relative, store] of cases) assert.deepEqual(ownerOf("data", relative), { store, instance: "dev" }, relative);
+  // B-025: what src/keys.ts keeps per instance key, and the names it writes them under first.
+  assert.equal(path.basename(saltFile(home, "dev1")), SALT_FILE);
+  assert.equal(path.basename(bindingFile(home, "dev1")), BINDING_FILE);
+  for (const [relative, store] of [
+    [rel(saltFile(home, "dev1")), "instance-salt"],
+    ["state/dev1/.keys.salt.0123456789abcdef.tmp", "instance-salt"],
+    [rel(bindingFile(home, "dev1")), "store-identity"],
+    ["state/dev1/.identity.json.0123456789abcdef.tmp", "store-identity"],
+    [rel(storyKeyFile(home, "dev1", "story-1")), "story-key"],
+    ["stories/dev1/story-1/.story.key.0123456789abcdef.tmp", "story-key"],
+  ])
+    assert.deepEqual(ownerOf("data", relative), { store, instance: "dev1" }, relative);
+  for (const relative of ["state/dev1/keys.salt.bak", "stories/dev1/story-1/journal.jsonl", "stories/dev1/story-1/x/story.key", "stories/dev1/../story.key"])
+    assert.equal(ownerOf("data", relative), undefined, relative);
   assert.deepEqual(ownerOf("data", rel(attemptsFile(home))), { store: "attempts" });
   assert.deepEqual(ownerOf("config", HISTORY_KEY_FILE), { store: "history-key" });
   assert.deepEqual(ownerOf("config", "instances/dev.env"), { store: "profile", instance: "dev" });
@@ -521,6 +541,26 @@ test("forget sweeps every store of one instance, touches no other instance, and 
   assert.ok(existsSync(path.join(copy.configDir, "instances", "other.env")));
 });
 
+test("forget of an instance key sweeps its salt, its identity binding and its story keys; raising the class keeps them (B-025)", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const other = filesOf(copy.dataDir, "other1");
+  assert.deepEqual(filesOf(copy.dataDir, "dev1"), [
+    "instance-salt state/dev1/keys.salt",
+    "store-identity state/dev1/identity.json",
+    "story-key stories/dev1/story-1/story.key",
+  ]);
+  const raised = sweepInstance("dev1", { ...copy, reason: "raise" });
+  assert.equal(raised.complete, true);
+  assert.equal(filesOf(copy.dataDir, "dev1").length, 3, "raising the class keeps the keys and the binding");
+  const receipt = sweepInstance("dev1", { ...copy, reason: "forget" });
+  assert.deepEqual([receipt.complete, receipt.skipped], [true, []]);
+  const removed = Object.fromEntries(receipt.swept.map(({ store, files }) => [store, files]));
+  assert.deepEqual([removed["instance-salt"], removed["store-identity"], removed["story-key"]], [1, 1, 1]);
+  assert.deepEqual(filesOf(copy.dataDir, "dev1"), []);
+  assert.deepEqual(filesOf(copy.dataDir, "other1"), other, "another instance keeps its salt");
+  assert.ok(existsSync(path.join(copy.configDir, HISTORY_KEY_FILE)), "the installation key is shared and stays");
+});
+
 test("raising the class sweeps knowledge, spill files and markers, and keeps the journal, the guards and the key", async () => {
   const { cwd, ...copy } = await copyOfFlow();
   const before = filesOf(copy.dataDir, "dev");
@@ -532,7 +572,7 @@ test("raising the class sweeps knowledge, spill files and markers, and keeps the
   );
   assert.deepEqual(
     receipt.kept.map(({ store }) => store),
-    ["journal", "deleted-builds", "attempts", "auth-backoff", "history-key", "profile", "locks"],
+    ["journal", "deleted-builds", "attempts", "auth-backoff", "history-key", "instance-salt", "store-identity", "story-key", "profile", "locks"],
   );
   const kept = new Set(["journal", "deleted-builds", "attempts", "auth-backoff", "locks"]);
   assert.deepEqual(

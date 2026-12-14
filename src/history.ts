@@ -2,8 +2,8 @@
 // 0700). Write-ahead: a `started` line before anything is sent, a `finished` line after; a
 // started run without a finished line reads as ran "unknown" (the CLI died in between).
 // Refusals are `blocked` lines. Result values are never kept (B-252): only the result's shape by
-// type (every object a map, without its key names), its size and an HMAC under a key per
-// profile. Credentials are never written. The history is a journal that keeps every entry until
+// type (every object a map, without its key names), its size and an HMAC under the instance key's
+// history key, `<keyId>:<hex>` (B-025, src/keys.ts). Credentials are never written. The history is a journal that keeps every entry until
 // a person changes or purges it (`history purge`): nothing expires by age or size (OD-15).
 //
 // Lines written before B-252 are scrubbed: every history read or write first sweeps the files of
@@ -18,7 +18,7 @@
 // older version glued, is cut only where the JSON grammar shows that another line begins, and
 // readers, the scrub and the purge judge each piece on its own.
 
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -37,6 +37,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "./config.js";
+import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { maskLogLine } from "./mask.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, retryFs, type Lock, type LockOptions } from "./lock.js";
 
@@ -84,7 +85,11 @@ export interface ResultRecord {
   /** historyShape: types only; every object is a map, without its key names. */
   shape?: unknown;
   bytes?: number;
-  /** HMAC-SHA256 of the result's JSON under the profile's history key; absent without a key. */
+  /**
+   * `<keyId>:<hex>`: HMAC-SHA256 of the result's JSON under the instance key's history key (B-025);
+   * absent without a key. A line written before B-025 holds a bare hex HMAC under a key per
+   * profile, which compares `unknown` with every other (compareFingerprints).
+   */
   hmac?: string;
 }
 
@@ -206,8 +211,8 @@ export const HISTORY_LOCK_WAIT_MS = 10_000;
 /** A scrub or purge renews its file's lock at least this often while it streams; the lock's TTL is this plus LOCK_GRACE_MS (B-022). */
 const HISTORY_RENEW_MS = 10_000;
 export const HISTORY_LOCK_TTL_MS = HISTORY_RENEW_MS + LOCK_GRACE_MS;
-/** The install's secret for result fingerprints, in the config folder. */
-export const HISTORY_KEY_FILE = "history.key";
+/** The installation key for result fingerprints, in the config folder (B-025 keeps it in src/keys.ts). */
+export const HISTORY_KEY_FILE = INSTALL_KEY_FILE;
 /** In the history folder: the old layout's history folder has been swept. */
 const LEGACY_SWEPT_FILE = ".legacy-scrubbed";
 /** History files are read in chunks of this size, never whole. */
@@ -245,55 +250,6 @@ function errorCode(error: unknown): unknown {
 function reason(error: unknown): string {
   const code = errorCode(error);
   return typeof code === "string" ? code : error instanceof Error ? error.message : String(error);
-}
-
-/** The install's secret: <config>/history.key, 32 random bytes in hex, created when first needed (0600), never printed. */
-function installKey(configDir: string): Buffer | undefined {
-  const file = path.join(configDir, HISTORY_KEY_FILE);
-  const read = (): Buffer | undefined => {
-    try {
-      const text = readFileSync(file, "utf8").trim();
-      return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, "hex") : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  if (existsSync(file)) return read();
-  const key = randomBytes(32);
-  let fd: number;
-  try {
-    fd = openSync(file, "wx", 0o600);
-  } catch (error) {
-    // Another run created it a moment ago (it may still be writing: then no fingerprint this time).
-    return errorCode(error) === "EEXIST" ? read() : undefined;
-  }
-  let written = false;
-  try {
-    writeSync(fd, `${key.toString("hex")}\n`);
-    written = true;
-  } catch {
-    /* disk full: the empty file is removed below */
-  } finally {
-    closeSync(fd);
-  }
-  if (!written) rmSync(file, { force: true });
-  return written ? key : undefined;
-}
-
-/**
- * The fingerprint key of one profile: HMAC-SHA256 of "ai-4-snow history v1\0<profile>" under the
- * install's secret, so the same result on two instances gets unrelated fingerprints. Undefined,
- * and the line goes without a fingerprint, when the secret cannot be read or created (a
- * read-only config folder) or holds anything else.
- */
-export function historyKey(configDir: string, profile: string): Buffer | undefined {
-  const secret = installKey(configDir);
-  return secret && createHmac("sha256", secret).update(`ai-4-snow history v1\0${profile}`).digest();
-}
-
-/** A result's fingerprint, so a short value cannot be confirmed by hashing guesses. */
-export function fingerprint(key: Buffer, text: string): string {
-  return createHmac("sha256", key).update(text).digest("hex");
 }
 
 /** The key of a map shape: `{"<map>": "number", "size": 120}`. */
@@ -388,10 +344,10 @@ export function scrubShape(shape: unknown): unknown {
 }
 
 /** What a finished line keeps of a result: its shape, size and keyed fingerprint, never the value (B-252). */
-export function recordResult(returned: boolean, value: unknown, key?: Buffer): ResultRecord {
+export function recordResult(returned: boolean, value: unknown, key?: DerivedKey): ResultRecord {
   if (!returned) return { returned: false };
   const json = JSON.stringify(value) ?? "null";
-  return { returned: true, shape: historyShape(value), bytes: Buffer.byteLength(json), ...(key ? { hmac: fingerprint(key, json) } : {}) };
+  return { returned: true, shape: historyShape(value), bytes: Buffer.byteLength(json), ...(key ? { hmac: keyedFingerprint(key, json) } : {}) };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

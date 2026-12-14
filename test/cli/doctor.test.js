@@ -78,6 +78,7 @@ test("a clean setup passes every check offline, with zero requests and nothing w
       "folders",
       "layout",
       "permissions",
+      "keys",
       "tls",
       "ca",
       "proxy",

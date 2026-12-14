@@ -33,6 +33,13 @@ TOP → ACME → ACME Beta, a business rule overridden in two sub-domains, one t
 only, and an overridden client script and UI action. Its process rows end with the domain columns
 (`sys_domain`, `sys_overrides`, `sys_domain_path`) as a domain-separated discover reads them.
 
+## Old layouts
+
+`old-layouts/data/` is a synthetic data folder as versions before B-025 left it: a history file
+named by profile whose fingerprint is a bare per-profile HMAC, a knowledge folder named by profile,
+and a story folder with no `story.key`; its host is the sanitizer's placeholder. `test/keys.test.js` reads it through the CLI: every entry
+reads, and its fingerprint compares as unknown with the new `<keyId>:<hex>` ones.
+
 ## Format
 
 A scenario is a folder holding an ordered list of exchanges plus `scenario.json`.

@@ -63,6 +63,9 @@ function setup() {
 
 /** B-023's folder of an instance key. */
 const state = (env, key = "dev1") => path.join(dataDir(env), "state", key);
+/** What a flight left in its instance key's state folder: everything but B-025's salt and identity binding, which stay. */
+const flightLeft = (env, key = "dev1") =>
+  existsSync(state(env, key)) ? readdirSync(state(env, key)).filter((name) => name !== "keys.salt" && name !== "identity.json") : [];
 /** The unresolved markers of an instance key, by run id. */
 const markersOf = (env, key = "dev1") => {
   const dir = path.join(state(env, key), "unresolved");
@@ -166,7 +169,7 @@ test(
     post.release(scriptResult(1));
     assert.equal((await running).exit, 0);
     // The outcome is final: the lock and the files it left are gone, and the same script goes again.
-    assert.equal(existsSync(state(env)), false, "nothing is left of the run's flight");
+    assert.deepEqual(flightLeft(env), [], "nothing is left of the run's flight");
     const third = fakeFetch(scriptsBackground(scriptResult(3)));
     assert.equal((await runCli(["run", files.read, "-i", "dev"], { env, fetchImpl: third.fetchImpl })).exit, 0);
     assert.equal(posts(third), 1);
@@ -446,7 +449,7 @@ test(
     assert.deepEqual(atSignIn, { lock: true, markers: [runId] });
     post.release(scriptResult(1));
     assert.equal((await running).exit, 0);
-    assert.equal(existsSync(state(env)), false, "nothing left once the outcome is final");
+    assert.deepEqual(flightLeft(env), [], "nothing left once the outcome is final");
   },
 );
 

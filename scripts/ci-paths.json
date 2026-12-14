@@ -22,6 +22,7 @@
     "src/doctor.ts",
     "src/history.ts",
     "src/http.ts",
+    "src/keys.ts",
     "src/knowledge/paths.ts",
     "src/knowledge/store.ts",
     "src/local-file.ts",

@@ -38,6 +38,9 @@ export type StoreId =
   | "attempts"
   | "auth-backoff"
   | "history-key"
+  | "instance-salt"
+  | "store-identity"
+  | "story-key"
   | "profile"
   | "locks";
 
@@ -96,9 +99,30 @@ const REGISTRY: Record<StoreId, StoreDefinition> = {
   "auth-backoff": { id: "auth-backoff", title: "a failed sign-in (state/<instance>/auth-fail.json)", locations: ["data"], raise: GUARD, forget: SWEEP },
   "history-key": {
     id: "history-key",
-    title: "the install's history key (history.key; no instance has a part of it until B-239's salt)",
+    title: "the installation key (history.key; shared by every instance, which each has its own salt)",
     locations: ["config"],
     raise: { sweep: false, keeps: "a key protects the fingerprints and holds no data" },
+    forget: SWEEP,
+  },
+  "instance-salt": {
+    id: "instance-salt",
+    title: "the instance key's salt (state/<key>/keys.salt): destroying it makes every fingerprint of the instance unknown (B-025)",
+    locations: ["data"],
+    raise: { sweep: false, keeps: "a key protects the fingerprints and holds no data" },
+    forget: SWEEP,
+  },
+  "store-identity": {
+    id: "store-identity",
+    title: "the identity the instance key is bound to (state/<key>/identity.json: host, instance_id, profile names)",
+    locations: ["data"],
+    raise: GUARD,
+    forget: SWEEP,
+  },
+  "story-key": {
+    id: "story-key",
+    title: "each story's key (stories/<key>/<story>/story.key): destroying it destroys the story's value hashes (B-025)",
+    locations: ["data"],
+    raise: { sweep: false, keeps: "a key protects the value hashes and holds no data" },
     forget: SWEEP,
   },
   profile: {
@@ -191,7 +215,21 @@ function stateOwner([name, file, ...rest]: string[]): Ownership | undefined {
   if (name === "attempts.json" || /^attempts\.json\.\d+\.tmp$/.test(name)) return file === undefined ? own("attempts") : undefined;
   if (name.includes(".") || rest.length) return undefined;
   if (file === undefined) return folder(name);
-  return file === "auth-fail.json" ? own("auth-backoff", name) : undefined;
+  if (file === "auth-fail.json") return own("auth-backoff", name);
+  // B-025: the instance key's salt and identity binding (src/keys.ts), with the names they are written under.
+  if (file === "keys.salt" || /^\.keys\.salt\.[0-9a-f]{16}\.tmp$/.test(file)) return own("instance-salt", name);
+  if (file === "identity.json" || /^\.identity\.json\.[0-9a-f]{16}\.tmp$/.test(file)) return own("store-identity", name);
+  return undefined;
+}
+
+/** `stories/<key>/<story>/`: B-025's story key (src/keys.ts); the rest of a story's folder is B-907's to register. */
+function storiesOwner([key, story, file, ...rest]: string[]): Ownership | undefined {
+  if (key === undefined) return folder();
+  if (key.includes(".")) return undefined;
+  if (story === undefined) return folder(key);
+  if (story.includes(".") || rest.length) return undefined;
+  if (file === undefined) return folder(key);
+  return file === "story.key" || /^\.story\.key\.[0-9a-f]{16}\.tmp$/.test(file) ? own("story-key", key) : undefined;
 }
 
 /**
@@ -213,7 +251,7 @@ export function ownerOf(location: Location, relative: string): Ownership | undef
   }
   if (location === "config") {
     if (top === undefined || (top === "instances" && !rest.length)) return folder();
-    if (!rest.length && top !== undefined && named(top, "history.key")) return own("history-key");
+    if (!rest.length && top !== undefined && (named(top, "history.key") || /^\.history\.key\.[0-9a-f]{16}\.tmp$/.test(top))) return own("history-key");
     if (top === "default" && !rest.length) return own("profile");
     const profile = top === "instances" && rest.length === 1 ? /^(.+)\.env$/.exec(rest[0] ?? "")?.[1] : undefined;
     return profile === undefined ? undefined : own("profile", profile);
@@ -229,6 +267,8 @@ export function ownerOf(location: Location, relative: string): Ownership | undef
       return knowledgeOwner(rest);
     case "state":
       return stateOwner(rest);
+    case "stories":
+      return storiesOwner(rest);
     default:
       return undefined;
   }
@@ -330,7 +370,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
   const target = instance.toLowerCase();
   const dryRun = Boolean(options.dryRun);
   const { sweeps, kept } = sweepPlan(options.reason, Boolean(options.profile));
-  // No instance has a part of the history key until B-239's salt: it is not counted as swept.
+  // The installation key is shared by every instance (each has its own salt): it is not counted as swept.
   const counts = new Map<StoreId, SweepCount>(sweeps.filter((store) => store !== "history-key").map((store) => [store, { store, files: 0, bytes: 0 }]));
   const skipped = new Map<string, SweepSkip>();
   const skip = (location: Location, relative: string, why: string): void => {
@@ -393,7 +433,7 @@ export function sweepInstance(instance: string, options: SweepOptions): SweepRec
     if (own && store !== undefined) plan(location, root, store, file, stat.size, false, readabilityMarker(location, relative));
   };
 
-  for (const top of ["history", "out", "knowledge", "state"]) walk("data", options.dataDir, top, false);
+  for (const top of ["history", "out", "knowledge", "state", "stories"]) walk("data", options.dataDir, top, false);
   if (options.cwd) walk("working", options.cwd, ".ai4snow", false);
   if (counts.has("profile")) {
     walk("config", options.configDir, "instances", false);

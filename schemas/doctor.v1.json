@@ -57,6 +57,7 @@
               "folders",
               "layout",
               "permissions",
+              "keys",
               "tls",
               "ca",
               "proxy",

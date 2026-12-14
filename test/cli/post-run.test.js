@@ -74,7 +74,11 @@ test("every injected post-run failure keeps the exit code and the result of the 
       assert.equal(broken.exit, reference.exit, name);
       assert.deepEqual(broken.json.result, reference.json.result, name);
       assert.deepEqual(broken.json.error, reference.json.error, name);
-      assert.match(broken.json.warnings.at(-1), /^history not written: /, name);
+      // B-025: a run that reached the instance also binds its instance key (that warning can come last).
+      assert.ok(
+        broken.json.warnings.some((warning) => /^history not written: /.test(warning)),
+        name,
+      );
     }
   }
 });

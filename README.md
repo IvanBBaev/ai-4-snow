@@ -179,7 +179,7 @@ SN_PROTECTED=false
 
 ### Where files live
 
-| | Config (profiles, default, history key) | Data (knowledge, history, spill files, auth backoff, in-flight locks, unresolved-write markers) |
+| | Config (profiles, default, the installation key `history.key`) | Data (knowledge, history, spill files, auth backoff, in-flight locks, unresolved-write markers, instance salts and identity bindings, story keys) |
 |---|---|---|
 | macOS, Linux | `$XDG_CONFIG_HOME/ai-4-snow` or `~/.config/ai-4-snow` | `$XDG_DATA_HOME/ai-4-snow` or `~/.local/share/ai-4-snow` |
 | Windows | `%LOCALAPPDATA%\ai-4-snow\config` | `%LOCALAPPDATA%\ai-4-snow\data` |
@@ -978,11 +978,15 @@ never kept, on any profile, and
 `{"<map>":"number","size":120}` (below the top level `"map(120) of number"`), and an array gives
 its length and its first item's type (`"array(500) of object"`). Any key can be picked by the
 data (a count per user name, the candidates a script found to be admins), and the keys a script
-writes itself are in the script the `started` line keeps. `hmac` is an HMAC-SHA256 of the
-result's JSON under a key derived per profile from the install's secret `<config>/history.key`
-(random, written by the first run that returns a result, mode 0600, never printed), so the same
-result on two instances gets unrelated fingerprints; without the secret the line has no `hmac`,
-and deleting it only makes earlier fingerprints incomparable. History written before B-252 is
+writes itself are in the script the `started` line keeps. `hmac` is `<keyId>:<hex>`, an
+HMAC-SHA256 of the result's JSON under a key derived per instance key, the key of the profile's
+host, so two profiles on one host share it and a renamed profile keeps it: HKDF-SHA256 of the
+installation key `<config>/history.key` with the instance key's salt
+`<data>/state/<instance-key>/keys.salt` (both random, written by the first run that returns a
+result, mode 0600, never printed). The same result on two instances gets unrelated fingerprints;
+two fingerprints under different key ids, and the per-profile ones written before this version,
+compare as unknown, never as changed. Without the installation key or the salt the line has no
+`hmac`, and deleting either only makes earlier fingerprints incomparable. History written before B-252 is
 scrubbed by the next history read or write, which checks every file of the history folder (one
 restored from a backup later too) and, until it is done, of the old layout's (`history` in
 `~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result

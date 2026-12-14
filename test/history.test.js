@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, hkdfSync } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -96,29 +96,36 @@ test("a run that started and never finished reads back as ran unknown", async ()
   assert.equal(json.entries[0].ran, "unknown");
 });
 
-test("history keeps the result's shape, size and an HMAC under a key per profile, never its value or a plain hash", async () => {
+test("history keeps the result's shape, size and an HMAC under the instance key's history key, never its value or a plain hash (B-025)", async () => {
   const { env, script } = setup();
+  // A second profile on dev's host: an alias of the same instance key (OD-56 I4-U19).
+  writeInstance(env, "alias", { host: "dev1.service-now.com" });
   const value = { note: CANARY };
   const run = (name, extra = []) =>
     runCli(["run", script, "-i", name, ...extra], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(value))).fetchImpl });
   await run("dev");
   await run("dev");
+  await run("alias");
   await run("prod", ["--allow-protected", "--reason", "user confirmed", "--ticket", "CHG1"]);
   const resultJson = JSON.stringify(value);
   const keyFile = path.join(configHome(env), HISTORY_KEY_FILE);
   const secret = Buffer.from(readFileSync(keyFile, "utf8").trim(), "hex");
-  const hmac = (profile) =>
-    createHmac("sha256", createHmac("sha256", secret).update(`ai-4-snow history v1\0${profile}`).digest())
-      .update(resultJson)
-      .digest("hex");
-  const stored = (name) => ({ returned: true, shape: { "<map>": "string", size: 1 }, bytes: Buffer.byteLength(resultJson), hmac: hmac(name) });
+  const saltOf = (key) => Buffer.from(readFileSync(path.join(dataDir(env), "state", key, "keys.salt"), "utf8").trim(), "hex");
+  // HKDF-SHA256(installation key, the key's salt, "ai-4-snow history v2\0<key>"); the id is 8 hex digits of its SHA-256.
+  const hmac = (key) => {
+    const derived = Buffer.from(hkdfSync("sha256", secret, saltOf(key), Buffer.from(`ai-4-snow history v2\0${key}`), 32));
+    return `${sha256(derived).slice(0, 8)}:${createHmac("sha256", derived).update(resultJson).digest("hex")}`;
+  };
+  const stored = (key) => ({ returned: true, shape: { "<map>": "string", size: 1 }, bytes: Buffer.byteLength(resultJson), hmac: hmac(key) });
   const results = (name) =>
     lines(historyFile(name, dataDir(env)))
       .filter((line) => line.kind === "finished")
       .map((line) => line.result);
-  assert.deepEqual(results("dev"), [stored("dev"), stored("dev")], "one key per profile, the same for every run");
-  assert.deepEqual(results("prod"), [stored("prod")]);
-  assert.notEqual(hmac("dev"), hmac("prod"), "the same result on two profiles: unrelated fingerprints");
+  assert.deepEqual(results("dev"), [stored("dev1"), stored("dev1")], "one key per instance key, the same for every run");
+  assert.deepEqual(results("alias"), [stored("dev1")], "an alias on the same host: the same key");
+  assert.deepEqual(results("prod"), [stored("prod1")]);
+  assert.notEqual(hmac("dev1"), hmac("prod1"), "the same result on two instances: unrelated fingerprints");
+  assert.notEqual(hmac("dev1").slice(0, 8), hmac("prod1").slice(0, 8), "under different key ids");
   for (const name of ["dev", "prod"]) {
     const text = readFileSync(historyFile(name, dataDir(env)), "utf8");
     assert.ok(!text.includes(CANARY) && !text.includes("note"), "neither the value nor its key");
@@ -129,6 +136,9 @@ test("history keeps the result's shape, size and an HMAC under a key per profile
     assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.equal(statSync(path.dirname(file)).mode & 0o777, 0o700);
     assert.equal(statSync(keyFile).mode & 0o777, 0o600);
+    const salt = path.join(dataDir(env), "state", "dev1", "keys.salt");
+    assert.equal(statSync(salt).mode & 0o777, 0o600);
+    assert.equal(statSync(path.dirname(salt)).mode & 0o777, 0o700);
   }
 });
 

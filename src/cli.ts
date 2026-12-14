@@ -59,7 +59,8 @@ import {
   preconditionExit,
   toEnvelope,
 } from "./errors.js";
-import { appendHistory, historyKey, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
+import { bindIdentity, deriveKey, storeKey } from "./keys.js";
+import { appendHistory, newRunId, purgeHistory, readHistory, recordResult, sha256, type HistoryCommand } from "./history.js";
 import {
   agentStderr,
   preview,
@@ -720,6 +721,9 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
     };
   }
   const { meta, identity } = result;
+  // B-025: a discover binds the instance key's stores to the instance it read; a full one rebinds them.
+  const bound: { warnings?: string[] } = {};
+  afterRun(ctx, bound, "identity record not written", () => checkStoreIdentity(ctx, profile, meta.info.instanceId, bound, result.refresh.mode === "full"));
   return {
     ok: true,
     dir: result.dir,
@@ -733,7 +737,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
     ...(result.resumedAt ? { resumedAt: result.resumedAt } : {}),
     refresh: result.refresh,
     ...(result.pages ? { pages: result.pages } : {}),
-    warnings: [...(result.warnings ?? []), ...meta.warnings],
+    warnings: [...(result.warnings ?? []), ...meta.warnings, ...(bound.warnings ?? [])],
   };
 }
 
@@ -927,6 +931,30 @@ function markLive(
   const currentStale = !kb || checked?.id === current.id ? stale : staleness(ctx, name, current, meta, live);
   const key = readIdentity(name, ctx.home, current)?.key ?? name;
   recordLive(root, observed, currentStale ? staleMarkdown(name, key, meta.host, meta.buildId || current.id, currentStale) : undefined, meta.host);
+}
+
+/**
+ * B-025: binds the profile's instance key to its host and the instance_id its run reported, or
+ * warns `stale=identity` when the key's stores belong to another instance (or another host behind
+ * the same key); a full discover rebinds it and destroys the key's salt. The knowledge's own
+ * handling is B-312's (and B-303's): its warning stands in for this one. Local only. Returns
+ * whether the key's stores are the instance's own: only then does a run fingerprint its result.
+ */
+function checkStoreIdentity(
+  ctx: Context,
+  profile: InstanceProfile,
+  instanceId: string | undefined,
+  output: { warnings?: string[]; kb?: { stale?: Staleness } },
+  rebind = false,
+): boolean {
+  const key = storeKey(profile);
+  const seen = bindIdentity(ctx.home, key, { host: new URL(profile.baseUrl).host, instanceId, profile: profile.name, now: ctx.deps.now, rebind });
+  const warnings = [...(seen.notes ?? [])];
+  if (seen.rebound) warnings.push(`this full discover bound the stores of instance key "${key}" to the instance it read, under a new fingerprint key`);
+  if (seen.stale && !(output.kb?.stale && output.kb.stale.reason === "identity"))
+    warnings.push(`stale=identity: ${seen.stale.detail}; ${staleAdvice("identity", profile.name)}`);
+  if (warnings.length) output.warnings = [...(output.warnings ?? []), ...warnings];
+  return !seen.stale;
 }
 
 /** Run warnings from the stored knowledge and the run's meta marker; no extra request. */
@@ -2916,6 +2944,13 @@ const COMMANDS: readonly Command[] = [
       // The script ran (or may have): from here on, local failures are warnings, never the exit code.
       if (historyWarnings.length) output.warnings = [...(output.warnings ?? []), ...historyWarnings];
       if (!knowledge) afterRun(ctx, output, "knowledge marker not written", () => markLive(ctx, profile, kb, result, output));
+      // B-025: a result is fingerprinted only under a key whose stores are this instance's own; a run that
+      // never reached the instance (ran no) has no result, and binds nothing.
+      let ownStores = false;
+      if (result.ran !== "no")
+        afterRun(ctx, output, "identity record not written", () => {
+          ownStores = checkStoreIdentity(ctx, profile, result.live?.instanceId, output);
+        });
       if (!values["no-history"] && historyFile) {
         afterRun(ctx, output, "history not written", () => {
           const sweepWarnings: string[] = [];
@@ -2936,7 +2971,9 @@ const COMMANDS: readonly Command[] = [
               result: recordResult(
                 returned,
                 redacted.result,
-                returned ? historyKey(pathsFor(ctx.deps.env, ctx.deps.platform).configDir, profile.name) : undefined,
+                returned && ownStores
+                  ? deriveKey("history", storeKey(profile), { configDir: pathsFor(ctx.deps.env, ctx.deps.platform).configDir, dataDir: ctx.home })
+                  : undefined,
               ),
               durationMs: result.durationMs,
               ...(result.historyId ? { historyId: result.historyId } : {}),

@@ -12,6 +12,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- One instance key for every store (B-025, OD-56): the key of the profile's host, never the
+  profile's name, so profiles on one host are aliases. A history fingerprint is now
+  `<keyId>:<hex>`, an HMAC under HKDF-SHA256 of the installation key (`history.key`) with the
+  instance key's own salt (`<data>/state/<instance-key>/keys.salt`); fingerprints under different
+  key ids, and the per-profile ones of earlier versions, compare as unknown. The key is bound to the
+  host and the first `instance_id` reported for it (`state/<instance-key>/identity.json`): a run
+  that reports another one warns `stale=identity` and keeps no fingerprint of its result, and a
+  full `discover` binds it again under a new salt, so the two instances' fingerprints never compare. Stories
+  get a key of their own (`story.key`) for their value hashes. `doctor` has a `keys` check that
+  reports the keys by count, never a value.
+
 - `discover` reads only the domains the discovering session sees on a domain-separated instance (a
   plain `query()`: its domain, the domains above and below it, and global), and `domains.tsv`
   lists only those domains. An account in a parent or top domain (or in global) still sees the

@@ -41,6 +41,7 @@ import {
 } from "./config.js";
 import { CliError } from "./errors.js";
 import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
+import { inventoryKeys } from "./keys.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
 import { knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
@@ -269,6 +270,35 @@ export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: 
     );
   if (warnings.length) return warn("permissions", warnings.join("; "), "check the ACL by hand with icacls");
   return ok("permissions", `the instances folder and ${names.length} profile(s) are private to you`);
+}
+
+/**
+ * B-025: the keys behind the history's fingerprints and the stories' value hashes, by presence and
+ * count, never a value: the installation key, the instance keys' salts and the story keys.
+ */
+export function keysCheck(env: Env, platform: NodeJS.Platform, home: string): DoctorCheck {
+  const keys = inventoryKeys({ configDir: pathsFor(env, platform).configDir, dataDir: home }, platform);
+  const install = {
+    absent: "no installation key yet (the first run that returns a result creates it)",
+    ok: "the installation key is present",
+    bad: "the installation key is unusable",
+  }[keys.install];
+  const counted = keys.capped ? "at least " : "";
+  const detail = `${install}; ${counted}${keys.salts} instance salt(s), ${counted}${keys.storyKeys} story key(s)`;
+  const problems = [
+    ...(keys.install === "bad" ? ["the installation key is not 64 hex digits in a file: fingerprints are left out"] : []),
+    ...(keys.installLoose ? ["the installation key is readable or writable by others"] : []),
+    ...(keys.badSalts ? [`${keys.badSalts} salt(s) unusable: that instance's fingerprints are left out`] : []),
+    ...(keys.badStoryKeys ? [`${keys.badStoryKeys} story key(s) unusable`] : []),
+  ];
+  if (!problems.length) return ok("keys", detail);
+  return warn(
+    "keys",
+    `${detail}; ${problems.join("; ")}`,
+    keys.installLoose && !problems.some((p) => p.includes("unusable") || p.includes("not 64"))
+      ? "chmod 600 the installation key (history.key in the config folder)"
+      : "the user checks history.key in the config folder and state/<key>/keys.salt and stories/<key>/<story>/story.key in the data folder: a link or a second hard link to it, or a changed file, is what makes it unusable; restore it from a backup, or remove it only to start over (what it keyed then reads unknown)",
+  );
 }
 
 /**
@@ -729,6 +759,7 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     foldersCheck(env, platform, cwd),
     layoutCheck(env, platform),
     permissionsCheck(env, platform, inputs.readAcl),
+    keysCheck(env, platform, home),
     tls,
     caCheck(env, nodeVersion, { platform, execArgv: inputs.execArgv ?? [] }),
     proxyCheck(env),

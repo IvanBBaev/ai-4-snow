@@ -424,6 +424,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   and otherwise (another machine, its process id in use again) after at most 31 minutes instead
   of 2 hours. A holder that lost its lock stops before its next write: `discover` exits 2 `busy`
   and publishes nothing; a history scrub or purge leaves the file as it was (B-022).
+- `CORR-UNDEFINED-VAR` no longer reads a class named like the variable that holds its instance as
+  a typo of that variable: `var changeRequest = new ChangeRequest(gr)`, `var ciUtils = new
+  CIUtils()` and `var helper = new Helper()` were refused on every profile, with a fix that would
+  have thrown. A capitalised name read where a name of the same letters with a lower-case first
+  letter is declared counts as a class (with knowledge, one the instance does not list is a
+  warning), unless the script also declares a capitalised name of those letters; a lower-case case
+  slip (`sysID` for `sysId`), a case slip of a capitalised name the script declares (`KG` for
+  `Kg`), a misspelling and a counted name (`Count++`) are still the typo that blocks (FIX-007).
 
 ### Security
 

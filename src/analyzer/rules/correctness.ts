@@ -646,7 +646,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     const wrapperName = options.raw === true && WRAPPER_NAMES.includes(name);
     if (group && !wrapperName) return;
     if (!group && (name.startsWith("Glide") || scopeNamespace(name) || options.isScriptInclude?.(name))) return;
-    const typo = closestDeclared(name, ctx.scopes.bindings);
+    const typo = closestDeclared(name, ctx.scopes.bindings, /^[A-Z]/.test(name));
     if (!typo && !wrapperName && !options.isScriptInclude && /^[A-Z]/.test(name)) return;
     undefinedNames.add(name);
     undefinedUses.push(undefinedVar(name, typo, position));
@@ -669,15 +669,30 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     };
   };
 
-  const closestDeclared = (name: string, bindings: readonly Binding[]): string | undefined => {
+  /**
+   * The declared name `name` is most likely a typo of. A capitalised name read where a name of the
+   * same letters with a lower-case first letter is declared is a class named like its variable
+   * (`var helper = new Helper()`), not a typo of it (FIX-007), unless the script also declares a
+   * capitalised name of those letters, which it then misspells; a name assigned or counted
+   * (`Count++`) is not given that reading.
+   */
+  const closestDeclared = (name: string, bindings: readonly Binding[], classLike = false): string | undefined => {
+    if (name.length > MAX_TYPO_NAME) return undefined;
     const max = name.length <= 4 ? 1 : 2;
+    const folded = name.toLowerCase();
     let best: { name: string; distance: number } | undefined;
+    let variableTwin = false;
+    let classTwin = false;
     for (const binding of bindings) {
       if (binding.kind === "implicit" || binding.name === name) continue;
+      if (classLike && binding.name.length === name.length && binding.name.toLowerCase() === folded) {
+        if (/^[a-z]/.test(binding.name)) variableTwin = true;
+        else classTwin = true;
+      }
       const distance = editDistance(name, binding.name, max);
       if (distance <= max && (!best || distance < best.distance)) best = { name: binding.name, distance };
     }
-    return best?.name;
+    return variableTwin && !classTwin ? undefined : best?.name;
   };
 
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {

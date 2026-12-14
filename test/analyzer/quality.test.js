@@ -47,7 +47,8 @@ function miniKnowledge(scriptIncludes) {
 let knowledge;
 let withoutIncludes;
 before(() => {
-  knowledge = miniKnowledge(["global.CleanupUtil"]);
+  // The instance has the classes the negative corpus uses.
+  knowledge = miniKnowledge(["global.CleanupUtil", "global.ChangeRequest", "global.CIUtils", "global.Helper"]);
   withoutIncludes = miniKnowledge();
 });
 
@@ -84,6 +85,35 @@ test("CORR-UNDEFINED-VAR: with the knowledge's script includes, an unknown capit
   // A build without script includes, or a stale one, cannot tell: no finding.
   assert.deepEqual(found(judge(script, {}, undefined, withoutIncludes), "CORR-"), []);
   assert.deepEqual(found(judge(script, {}, undefined, { ...knowledge, stale: "older than 30 days" }), "CORR-"), []);
+});
+
+test("CORR-UNDEFINED-VAR: a class named like its variable is not a typo of it; a misspelt variable still is (FIX-007)", () => {
+  const idioms =
+    "var gr = new GlideRecord('change_request');\nif (!gr.get(A4S.params.id)) return null;\nvar changeRequest = new ChangeRequest(gr);\nvar ciUtils = new CIUtils();\nvar helper = new Helper();\nreturn [changeRequest, ciUtils, helper].length;";
+  assert.deepEqual(found(judge(idioms), "CORR-UNDEFINED-VAR"), []);
+  assert.deepEqual(found(judge(idioms, {}, undefined, knowledge), "CORR-UNDEFINED-VAR"), []);
+  // An instance without the three classes: each is an unknown name, a warning, not a typo.
+  assert.deepEqual(found(judge(idioms, {}, undefined, miniKnowledge(["global.CleanupUtil"])), "CORR-UNDEFINED-VAR"), [
+    "CORR-UNDEFINED-VAR@3:warn",
+    "CORR-UNDEFINED-VAR@4:warn",
+    "CORR-UNDEFINED-VAR@5:warn",
+  ]);
+  // A misspelt variable is still the typo that blocks: a letter dropped, a case slip, a capital on a
+  // count, a capitalised misspelling, a case slip of a capitalised name the script declares (beside a
+  // variable named like it too).
+  for (const [script, declared] of [
+    ["var changeRequest = 1;\nreturn changeRequst;", "changeRequest"],
+    ["var sysId = 'abc';\nreturn sysID;", "sysId"],
+    ["var count = 0;\nCount++;\nreturn count;", "count"],
+    ["var changeRequest = 1;\nreturn ChangeRequst;", "changeRequest"],
+    ["var Kg = 1;\nreturn KG;", "Kg"],
+    ["function KgFix() {}\nreturn new KGFix();", "KgFix"],
+    ["function KgFix() {}\nvar kgfix = new KgFix();\nreturn new KGFix();", "KgFix"],
+    ["var KGX = 5;\nvar kgx = 1;\nreturn Kgx;", "kgx"],
+  ]) {
+    const finding = judge(script).findings.find((f) => f.rule === "CORR-UNDEFINED-VAR");
+    assert.deepEqual([finding?.action, finding?.suggestions], ["block", [declared]], script);
+  }
 });
 
 test("PERF rules use the knowledge's table hierarchy: a child of task is a large table", () => {

@@ -134,7 +134,8 @@ test("GlideProperties.set is WRITE-PROPERTY, never WRITE-UPDATESET: --write alon
     const { exit, json, instance } = await cli(argv, SET);
     const at = argv.join(" ");
     assert.equal(argv[0] === "check" ? json.decision : json.analysis.decision, "block", at);
-    assert.equal(exit, argv.includes("--dry-run") ? 0 : 3, at);
+    // A blocked dry run exits as the run would (B-275).
+    assert.equal(exit, 3, at);
     const property = json.analysis.findings.find((f) => f.rule === "WRITE-PROPERTY");
     assert.deepEqual([property?.action, property?.resolve, property?.unlock], ["block", "approve", "--allow WRITE-PROPERTY"], at);
     assert.ok(!json.analysis.findings.some((f) => f.rule === "WRITE-UPDATESET"), at);
@@ -295,7 +296,11 @@ test("check and the dry run show the never list's version; on a protected profil
   assert.deepEqual([read.exit, read.json.analysis.neverList], [0, { version: 1 }]);
   for (const profile of [PROFILES.unprotected, PROFILES.protected]) {
     const dry = await cli(["run", "--dry-run"], SCRIPTS["NEVER-TABLE-ACCESS"], profile);
-    assert.deepEqual([dry.exit, dry.json.dryRun, dry.json.analysis.decision, dry.json.analysis.neverList], [0, true, "block", { version: 1 }]);
+    // B-275: exit 3, as the run's never block.
+    assert.deepEqual(
+      [dry.exit, dry.json.dryRun, dry.json.failure, dry.json.analysis.decision, dry.json.analysis.neverList],
+      [3, true, "blocked", "block", { version: 1 }],
+    );
     assert.ok(dry.json.analysis.findings.some((f) => f.rule === "NEVER-TABLE-ACCESS" && f.never === true));
     assert.match(dry.json.next, /No flag unlocks this/);
     assert.deepEqual(dry.instance.calls, []);

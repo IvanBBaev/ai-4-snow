@@ -82,7 +82,8 @@ test("R3 on an unprotected or a missing profile: blocked naming --allow EXEC-QUE
   assert.equal(commented.exit, 3);
   assert.deepEqual(commented.instance.calls, []);
   const dry = await cli(R3, ["run", "-i", "dev", "--dry-run"]);
-  assert.deepEqual([dry.exit, dry.json.analysis.decision, finding(dry.json).table], [0, "block", "x_acme_ticket"]);
+  // B-275: the dry run exits as the run's block.
+  assert.deepEqual([dry.exit, dry.json.failure, dry.json.analysis.decision, finding(dry.json).table], [3, "blocked", "block", "x_acme_ticket"]);
   assert.deepEqual(dry.instance.calls, []);
   const noProfile = await cli(R3, ["check"]);
   assert.deepEqual([noProfile.exit, noProfile.json.decision, finding(noProfile.json).unlock], [3, "block", `--allow ${RULE}`]);

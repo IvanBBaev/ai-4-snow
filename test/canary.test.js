@@ -197,20 +197,23 @@ function assertNoPasswordKey(where, value) {
   }
 }
 
-async function check({ argv, answers, exit, profile = {}, env: extraEnv = {}, setup }) {
+async function check({ argv, answers, exit, profile = {}, env: extraEnv = {}, setup, script: text = "return 1;", data = {} }) {
   const env = testEnv(extraEnv);
   writeInstance(env, "dev", { user: USER, password: CANARY, ...profile });
   setup?.(env);
   const script = path.join(tempDir("ai4snow-canary-"), "q.js");
-  writeFileSync(script, "return 1;");
+  writeFileSync(script, text);
   const work = path.dirname(script);
   const files = { SCRIPT: script, PROFILE: path.join(env.AI4SNOW_HOME, "instances", "dev.env"), COPY: path.join(work, "notes.txt") };
   copyFileSync(files.PROFILE, files.COPY);
   mkdirSync(path.join(work, ".ai4snow"));
   copyFileSync(files.PROFILE, path.join(work, ".ai4snow", "notes.txt"));
+  // Data files for --file, in the working folder: their placeholders name them in argv.
+  for (const [name, content] of Object.entries(data)) writeFileSync((files[name] = path.join(work, `${name.toLowerCase()}.txt`)), content);
+  const placeholder = new RegExp(`\\b(${Object.keys(files).join("|")})\\b`);
   const instance = fakeFetch(answers);
   const result = await runCli(
-    argv.map((arg) => arg.replace(/\b(SCRIPT|PROFILE|COPY)\b/, (name) => files[name])),
+    argv.map((arg) => arg.replace(placeholder, (name) => files[name])),
     { env, fetchImpl: instance.fetchImpl, cwd: () => work },
   );
   assert.equal(result.exit, exit, `exit ${result.exit}: ${result.stdout}`);
@@ -251,6 +254,64 @@ test("credential canary: a successful run and discover leave the password only i
     "the canary is the password sent",
   );
 });
+
+// B-275: a dry run's stdout never holds the password, as its document or as the summary of one above the stdout budget:
+// not through the wrapped script, whose trailer carries --reason, nor through a --file. A --file that holds it is shown
+// only where the user asked for the posted text (--show-wrapped), and never in a summary: the spill file goes to the
+// home, scanned like every file there, or with --out to the working folder.
+const DATA = "a,b\n1,2\n";
+const PLANTED = `token=${CANARY}\n`;
+const DRY_RUNS = [
+  {
+    name: "the wrapped script and a --file in its document",
+    argv: run("--dry-run", "--show-wrapped", "--file", "data=DATA", "--reason", `password=${CANARY}`),
+    data: { DATA },
+    exit: EXIT.ok,
+    then: ({ json }) => assert.ok(json.wrapped.includes(JSON.stringify(DATA).slice(1, -1)) && json.wrapped.includes(" reason: "), json.wrapped),
+  },
+  {
+    name: "the document of a blocked script",
+    // A write's wrapper carries the never list's copy (B-034): this budget keeps its document on stdout.
+    argv: run("--dry-run", "--show-wrapped", "--max-stdout", "1048576", "--file", "data=DATA", "--reason", `password=${CANARY}`),
+    script: "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC1')) gr.update();\nreturn 1;",
+    data: { DATA },
+    exit: EXIT.notSent,
+    then: ({ json }) => assert.deepEqual([json.failure, json.dryRun, typeof json.wrapped], ["blocked", true, "string"]),
+  },
+  {
+    name: "a ~930 KB --file: the summary on stdout, the document in the spill file",
+    argv: run("--dry-run", "--show-wrapped", "--file", "big=BIG", "--reason", `password=${CANARY}`),
+    data: { BIG: `${"y".repeat(1023)}\n`.repeat(930) },
+    exit: EXIT.ok,
+    then: ({ json }) => {
+      assert.deepEqual([json.truncated, json.wrapped], [true, undefined]);
+      assert.ok(readFileSync(json.out, "utf8").includes("y".repeat(1023)), "the spill file holds the wrapped script with the --file");
+    },
+  },
+  {
+    name: "a --file that holds the password, not shown",
+    argv: run("--dry-run", "--file", "data=PLANTED"),
+    data: { PLANTED },
+    exit: EXIT.ok,
+    then: ({ json }) => assert.equal(json.wrapped, undefined),
+  },
+  {
+    name: "a --file that holds the password, shown into --out: the summary holds none of it",
+    argv: run("--dry-run", "--show-wrapped", "--file", "data=PLANTED", "--out", "dry.json"),
+    data: { PLANTED },
+    exit: EXIT.ok,
+    then: ({ json }) => {
+      assert.deepEqual([json.truncated, json.wrapped], [true, undefined]);
+      assert.ok(readFileSync(json.out, "utf8").includes(CANARY), "the --out file holds the posted text the user asked to see");
+    },
+  },
+];
+
+for (const { then, ...each } of DRY_RUNS) {
+  test(`credential canary: run --dry-run, ${each.name}`, async () => {
+    then(await check(each));
+  });
+}
 
 // FIX-014 (RETRO-2c6ae2e finding 1): a password or a token written into SN_INSTANCE is never
 // printed, whichever command reads the profile; every message still names SN_INSTANCE.

@@ -261,6 +261,11 @@ test("the invariants name a planted violation", () => {
     [{ ...base, exit: 1, json: { command: "run", failure: "blocked", ran: "no" } }, /blocked is not exit 3/],
     [{ ...base, exit: 1, json: { command: "run", failure: "precondition", ran: "no", precondition: { kind: "scope" } } }, /not exit 3/],
     [{ ...base, exit: 4, json: { command: "run", ran: "unknown", next: "rerun with --force" } }, /--force/],
+    // B-275: --out and --max-stdout are an approval refusal's alone; a result's next must not lift the stdout cap.
+    [
+      { ...base, exit: 0, json: { command: "run", ran: "yes", returned: true, next: "run it again with --max-stdout 1048576 to see every row" } },
+      /--max-stdout/,
+    ],
     [{ ...base, exit: 4, json: { command: "run", failure: "unknown", ran: "unknown" }, journal: { failure: "script", ran: "yes" } }, /journal/],
   ];
   for (const [run, pattern] of planted) assert.match(violations(run).join("\n"), pattern);

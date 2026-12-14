@@ -52,7 +52,7 @@ test("p17 is blocked in write mode with zero requests: run, run --raw, the dry r
   assert.equal(finding(run.json).fix, "if (!gr.get(id)) { return 'not found'; }");
   assert.equal(run.json.next, "Fix the 1 finding(s) with resolve=fix and run again.");
   const dry = await cli(["run", file, "-i", "dev", ...WRITE, "--dry-run"]);
-  assert.deepEqual([dry.exit, dry.json.analysis.decision, finding(dry.json).action], [0, "block", "block"]);
+  assert.deepEqual([dry.exit, dry.json.failure, dry.json.analysis.decision, finding(dry.json).action], [3, "blocked", "block", "block"]);
   const checked = await cli(["check", file, ...WRITE]);
   assert.deepEqual([checked.exit, checked.json.decision, finding(checked.json).action], [3, "block", "block"]);
   const { file: rawFile, cli: rawCli, fake: rawFake } = setup(P17.replace("return gr.getUniqueValue();", "gs.print(gr.getUniqueValue());"));

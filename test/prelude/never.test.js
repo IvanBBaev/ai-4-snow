@@ -336,7 +336,8 @@ test("the dry run shows the copy and the targets of a write run, none for a read
   writeInstance(env, "dev");
   const file = path.join(tempDir("ai4snow-never-"), "q.js");
   writeFileSync(file, INSERT);
-  const dry = await runCli(["run", file, "-i", "dev", "--write", "--reason", "fix", "--dry-run", "--show-wrapped"], { env });
+  // B-275: with the copy in it, a write's dry run that shows its wrapper is above the 16 KB stdout budget; this one keeps it on stdout.
+  const dry = await runCli(["run", file, "-i", "dev", "--write", "--reason", "fix", "--dry-run", "--show-wrapped", "--max-stdout", "1048576"], { env });
   assert.equal(dry.exit, 0, JSON.stringify(dry.json));
   assert.equal(copyIn(dry.json.wrapped)?.version, NEVER_FILE.version);
   assert.match(dry.json.wrapped, /"targets":\{"tables":\[\{"table":"incident","ops":\["insert"\]/);

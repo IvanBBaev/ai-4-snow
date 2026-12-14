@@ -46,7 +46,10 @@ export function violations({ argv, exit, json, posts = [], journal }) {
   if (typeof json.next === "string") {
     // A next may name the flag a finding unlocks, or the approval flags; never a bypass the run did not use.
     // B-931: --approve takes the hash of what the user saw, and --dry-run (with --show-wrapped), which sends nothing, shows it.
+    // B-275: an approval refusal may also name --out and --max-stdout, for where its dry run puts the posted text and
+    // the --out name the approved run needs; no other next may, since a larger --max-stdout lets instance data past B-014's cap.
     const findings = json.analysis?.findings ?? [];
+    const approval = json.failure === "precondition" && json.precondition?.kind === "approval";
     const allowed = new Set([
       // `--flag=value` used the flag too.
       ...argv.filter((a) => a.startsWith("--")).map((a) => a.split("=")[0]),
@@ -57,6 +60,7 @@ export function violations({ argv, exit, json, posts = [], journal }) {
       "--approve",
       "--dry-run",
       "--show-wrapped",
+      ...(approval ? ["--out", "--max-stdout"] : []),
       ...findings.map((f) => f.unlock).filter(Boolean),
     ]);
     for (const flag of json.next.match(FLAG) ?? []) {

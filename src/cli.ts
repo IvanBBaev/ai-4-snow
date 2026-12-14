@@ -82,6 +82,7 @@ import {
 } from "./history.js";
 import {
   agentStderr,
+  dryRunSpillHint,
   fitHistory,
   preview,
   render,
@@ -357,7 +358,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   ],
   "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
-  "show-wrapped": ["--show-wrapped", "With --dry-run: also print wrapped, the exact text the run would post (--verbose does too)"],
+  "show-wrapped": [
+    "--show-wrapped",
+    "With --dry-run: also print wrapped, the exact text the run would post (--verbose does too); above the stdout budget it is in the file out names",
+  ],
   approve: ["--approve <hash>", APPROVE_HELP],
   "no-rollback": ["--no-rollback", "Refused with --write, which always records rollback; no effect without it"],
   out: ["--out <file>", "Write the full JSON to <file>; stdout gets a short summary"],
@@ -1168,8 +1172,9 @@ function notStartedNext(result: { precondition?: Precondition }): string {
 
 /**
  * Prints a run document, or spills it: above the stdout budget, or with --out, the full
- * document goes to a file and stdout gets a summary (shape, first items, path). The
- * script already ran, so a failing spill is a warning, never the exit code.
+ * document goes to a file and stdout gets a summary (shape, first items, path) that keeps what
+ * decides the next step (B-275). A dry run's document goes the same way. The script already ran,
+ * or a dry run's exit is its verdict's, so a failing spill is a warning, never the exit code.
  */
 function printRun(ctx: Context, output: RunOutput, limit: number): void {
   const verbose = Boolean(ctx.values.verbose);
@@ -1187,19 +1192,34 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     command: "run",
     ok: output.ok,
     ...(output.failure ? { failure: output.failure } : {}),
+    ...(output.reason ? { reason: output.reason } : {}),
     ...(output.message ? { message: output.message } : {}),
-    // A failed write's instruction never stays behind in the file (B-255).
+    // A failed write's instruction never stays behind in the file (B-255), nor a dry run's (B-275).
     ...(output.next ? { next: output.next } : {}),
     ...(output.writesMayHaveCommitted ? { writesMayHaveCommitted: true as const } : {}),
+    ...(output.stopRetrying ? { stopRetrying: true as const } : {}),
+    ...(output.needsUserConfirmation === false ? { needsUserConfirmation: false as const } : {}),
+    // B-275: the run's own hint stays `hint`; the spill's advice is `spillHint`.
+    ...(output.cause ? { cause: output.cause } : {}),
+    ...(output.hint ? { hint: output.hint } : {}),
+    ...(output.excerpt !== undefined ? { excerpt: output.excerpt } : {}),
     instance: output.instance,
     ran: output.ran,
+    ...(output.cancel ? { cancel: output.cancel } : {}),
     returned: output.returned,
     truncated: true,
     out: file,
     bytes: Buffer.byteLength(full),
     ...(output.returned ? { resultShape: resultShape(output.result) } : {}),
+    // A dry run's file is no result to narrow: it holds the whole dry run, with the posted text when it was shown; --out
+    // writes it at any budget, so no larger one prints it then.
+    spillHint: output.dryRun ? dryRunSpillHint({ wrapped: output.wrapped !== undefined, out: Boolean(ctx.values.out) }) : SPILL_HINT,
     ...(output.redactions ? { redactions: output.redactions } : {}),
-    hint: SPILL_HINT,
+    ...(output.error ? { error: output.error } : {}),
+    ...(output.precondition ? { precondition: output.precondition } : {}),
+    ...(output.analysis ? { analysis: output.analysis } : {}),
+    // The platform's line, the failure when no marker came back; its other lines (platformLog) never are, and stay in the file.
+    ...(output.platformError !== undefined ? { platformError: output.platformError } : {}),
     ...(output.platformMessages ? { platformMessages: output.platformMessages } : {}),
     ...(output.warnings || warnings.length ? { warnings: [...(output.warnings ?? []), ...warnings] } : {}),
     ...(output.build ? { build: output.build } : {}),
@@ -1214,7 +1234,13 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     ...(output.rollbackUntilSource ? { rollbackUntilSource: output.rollbackUntilSource } : {}),
     ...(output.historyExpires ? { historyExpires: output.historyExpires } : {}),
     ...(output.historyExpiresSource ? { historyExpiresSource: output.historyExpiresSource } : {}),
+    // B-275: what a dry run shows the user to approve, but its `wrapped`, which only the file holds.
+    ...(output.dryRun ? { dryRun: true as const } : {}),
+    ...(output.mode ? { mode: output.mode } : {}),
     ...(output.target ? { target: output.target } : {}),
+    ...(output.scriptHash ? { scriptHash: output.scriptHash } : {}),
+    ...(output.inputHash ? { inputHash: output.inputHash } : {}),
+    ...(output.approveHash ? { approveHash: output.approveHash } : {}),
     durationMs: output.durationMs,
     ...(output.host ? { host: output.host } : {}),
   };
@@ -1223,7 +1249,23 @@ function printRun(ctx: Context, output: RunOutput, limit: number): void {
     // The preview must not undo the budget: drop it when it alone takes half.
     if (Buffer.byteLength(JSON.stringify(shown)) <= limit / 2) summary.preview = shown;
   }
-  print(ctx, markUntrusted(summary, ["preview", "error", "domain"]));
+  // Every kept field the full document lists in `untrusted` stays listed (render lists `analysis` as it does there), and the preview.
+  const marked = markUntrusted(summary, ["preview"]);
+  const listed = (output.untrusted ?? []).filter((field) => field in marked && !marked.untrusted?.includes(field));
+  if (listed.length) marked.untrusted = [...(marked.untrusted ?? []), ...listed];
+  // B-275 cuts only the findings: a summary still above the budget after that is printed as it is, the file holding it all.
+  if (marked.analysis && Buffer.byteLength(render(marked, { verbose })) > limit) marked.analysis = namedFindings(marked.analysis);
+  print(ctx, marked);
+}
+
+/**
+ * B-275: an analysis whose findings keep only what names them, their rule, action and line, for a spill summary
+ * that is above the budget by itself; the rest of the analysis (its knowledge object included) stays as it is.
+ */
+function namedFindings(analysis: Record<string, unknown>): Record<string, unknown> {
+  const { findings } = analysis;
+  if (!Array.isArray(findings)) return analysis;
+  return { ...analysis, findings: findings.map(({ rule, action, line }: Pick<Finding, "rule" | "action" | "line">) => ({ rule, action, line })) };
 }
 
 interface Moved {
@@ -1841,6 +1883,8 @@ function runTarget(profile: InstanceProfile, target: Target, verdict: Verdict, r
  * `wrapped`, the posted form that hash binds: the POST's text with a fixed nonce and run id (B-017). B-931's
  * approveFields, spread after it, adds approveHash and drops `wrapped` unless --show-wrapped or --verbose asks for it;
  * for a script the never list blocks it drops the input hash and adds no approveHash (B-019: no approval unlocks it).
+ * B-275: printRun prints it, so the whole document (B-249's file fingerprints too, once they join it) counts toward the
+ * stdout budget and spills with it; `refusal` is the run's refusal of this verdict, whose code is the dry run's exit.
  */
 function dryRunOutput(
   profile: InstanceProfile,
@@ -1848,12 +1892,18 @@ function dryRunOutput(
   verdict: Verdict,
   target: Target,
   options: { rollback: boolean; waiver?: string; warnings?: readonly string[]; inputHash: string; wrapped: string },
-): RunOutput {
-  return {
+): { output: RunOutput; refusal?: ProtectedError | BlockedError } {
+  const analysis = analysisOutput(verdict, target, script);
+  const refusal = dryRunRefusal(profile, verdict, analysis);
+  const next = refusal ? (refusal.details.next as string) : verdict.next;
+  const output: RunOutput = {
     v: 1,
     command: "run",
-    // The dry run itself succeeded; whether the script would be sent is analysis.decision.
-    ok: true,
+    // B-275: ok follows the verdict as the run's exit does: a script the run would refuse makes the dry run fail with the
+    // run's failure, message and next (exit 3), though it posts nothing and writes no journal line either way.
+    ok: !refusal,
+    ...(refusal ? { failure: refusal.failure, message: refusal.message } : {}),
+    ...(refusal?.details.needsUserConfirmation === false ? { needsUserConfirmation: false as const } : {}),
     instance: profile.name,
     ran: "no",
     returned: false,
@@ -1863,12 +1913,31 @@ function dryRunOutput(
     scriptHash: verdict.scriptHash,
     inputHash: options.inputHash,
     wrapped: options.wrapped,
-    analysis: analysisOutput(verdict, target, script),
-    ...(verdict.next ? { next: verdict.next } : {}),
+    analysis,
+    ...(next ? { next } : {}),
     logs: [],
     ...(options.warnings?.length ? { warnings: [...options.warnings] } : {}),
     durationMs: 0,
   };
+  return { output, ...(refusal ? { refusal } : {}) };
+}
+
+/**
+ * B-275: the run's refusal, after its dry-run branch, of what the verdict and the profile decide alone, built as the run
+ * builds it but without its side effects (no blocked journal line, no attempt counted): a write the protected instance
+ * refuses (B-227), then the analyzer's block. The protected confirmation the run asks for next is not one: the dry run
+ * judges like check, with the confirmation later, and is what the user confirms (OD-30 U16, OD-47 Q4).
+ */
+function dryRunRefusal(profile: InstanceProfile, verdict: Verdict, analysis: Record<string, unknown>): ProtectedError | BlockedError | undefined {
+  if (verdict.writeRefused) {
+    const what = verdict.refused.length ? `the script has ${verdict.refused.join(", ")}` : "a write was asked for";
+    return new ProtectedError(profile.name, `Not sent: the protected instance "${profile.name}" is read-only (${what}).`, {
+      next: verdict.next ?? readOnlyNext(verdict.refused),
+      analysis,
+    });
+  }
+  if (verdict.decision !== "block") return undefined;
+  return new BlockedError(blockedMessage(verdict), { instance: profile.name, next: attemptNext(verdict, undefined), analysis });
 }
 
 /**
@@ -2923,11 +2992,18 @@ const COMMANDS: readonly Command[] = [
       ctx.deps.observeApproval?.(structuredClone(approval));
       approveGate(approval);
       if (values["dry-run"]) {
-        print(ctx, {
-          ...dryRunOutput(profile, input, verdict, target, { rollback, ...(waiver ? { waiver } : {}), warnings: fileWarnings, inputHash, wrapped: posted }),
-          ...approveFields(approval),
+        // B-275: through the run's stdout budget and --out; it exits as the run would for this verdict, posting nothing.
+        const { output: dry, refusal } = dryRunOutput(profile, input, verdict, target, {
+          rollback,
+          ...(waiver ? { waiver } : {}),
+          warnings: fileWarnings,
+          inputHash,
+          wrapped: posted,
         });
-        return EXIT.ok;
+        printRun(ctx, { ...dry, ...approveFields(approval) }, stdoutLimit);
+        if (!refusal) return EXIT.ok;
+        write(ctx.io.stderr, `ai-4-snow: ${refusal.failure}: ${refusal.message}\n`);
+        return refusal.exit;
       }
       // OD-11 (B-227): a protected instance is read-only. No flag unlocks a write, so the user is
       // never asked to confirm one: refused before the confirmation, and not an attempt to retry.

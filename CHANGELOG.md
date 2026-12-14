@@ -12,6 +12,26 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- `run --dry-run` goes through the stdout budget and `--out` as a run's document does: above the
+  budget (its `wrapped` with a large `--file` counts when `--show-wrapped` or `--verbose` shows
+  it, and a write's wrapper with the never list's copy is above the default budget) the document
+  goes to the spill file and stdout gets the summary, whose `spillHint` says to read the file or,
+  without `--out`, which writes it at any budget, to raise `--max-stdout`. Its exit follows the
+  verdict alone as the run's would: where the run would refuse the script for its verdict, the dry
+  run exits 3 (it exited 0) with `ok: false` and that refusal's `failure` (`blocked`, or
+  `protected` with `needsUserConfirmation: false` for a write the protected instance refuses),
+  `message` and `next`, and still posts nothing and writes no journal line; a protected read
+  without the confirmation, a write without `--approve` and a write on a stale `--kb` build still
+  exit 0. The approval refusals' `next` and `--show-wrapped`'s help say where the posted text is
+  above the budget, and that a dry run writes its `--out` file too (dry-run without `--out`, or
+  give the approved run a new `--out` name). The spill summary keeps what decides the next step:
+  `cause`, `cancel`, `error`, `analysis` (each finding cut to rule, action and line when the
+  summary alone is above the budget), the failure's `reason`, `excerpt`, `precondition`,
+  `stopRetrying`, `platformError` and `needsUserConfirmation`, and a dry run's `dryRun`, `mode`,
+  `target`, `scriptHash`, `inputHash` and `approveHash`, listing in `untrusted` every kept field
+  the full document lists. This is a contract change, with `"v"` still 1: a spilled summary's
+  `hint` now means the run's own hint (an auth or instance failure's), and the spill's advice it
+  held moved to the new `spillHint` (B-275, OD-47).
 - The history keeps no plain hash (B-239, OD-19): lines are `v: 3`, and the script (`scriptHmac`),
   the run's input (`inputHmac`, in place of `inputHash`), each `--file` (`flags.files[].hmac`) and the
   result (`hmac`, of its masked, key-sorted JSON, with `maskVersion`) are HMACs under the instance

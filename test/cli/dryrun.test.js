@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readHistory } from "../../build/history.js";
@@ -17,6 +17,11 @@ import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const WRITE = "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC1')) gr.update();\nreturn 1;";
+/**
+ * B-275: a write's dry run that shows its wrapper, which carries the never list's copy (B-034), is above the 16 KB stdout
+ * budget and spills; with this budget its wrapper stays on stdout. An output flag: no hash binds it.
+ */
+const WHOLE = ["--max-stdout", "1048576"];
 
 function setup() {
   const env = testEnv();
@@ -32,28 +37,33 @@ test("--dry-run contacts nothing and shows target, mode, verdict, a stable hash 
   const runs = [];
   for (let i = 0; i < 2; i++) {
     const instance = fakeFetch({});
-    const out = await runCli(["run", file, "-i", "dev", "--dry-run", "--show-wrapped"], { env, fetchImpl: instance.fetchImpl });
-    assert.equal(out.exit, 0);
+    const out = await runCli(["run", file, "-i", "dev", "--dry-run", "--show-wrapped", ...WHOLE], { env, fetchImpl: instance.fetchImpl });
+    // B-275: the run would block this write (no --write), so its dry run exits as that run would.
+    assert.equal(out.exit, 3);
     assert.deepEqual(instance.calls, []);
     runs.push(out.json);
   }
   const [a, b] = runs;
   assert.equal(a.scriptHash, b.scriptHash);
   assert.equal(a.scriptHash, createHash("sha256").update(WRITE).digest("hex"));
-  assert.deepEqual([a.dryRun, a.ran, a.mode, a.ok], [true, "no", "write", true]);
+  assert.deepEqual([a.dryRun, a.ran, a.mode, a.ok, a.failure], [true, "no", "write", false, "blocked"]);
   assert.deepEqual(a.target, { host: "dev1.service-now.com", scope: "global", es: "es5", protected: false, rollback: false });
   assert.equal(a.analysis.decision, "block");
   assert.ok(a.wrapped.includes("gr.update();"), "the exact posted text");
   assert.ok(a.wrapped.startsWith("(function") || a.wrapped.includes(WRITE.split("\n")[0]));
   const approved = await runCli(["run", file, "-i", "dev", "--dry-run", "--write", "--reason", "x"], { env, fetchImpl: fakeFetch({}).fetchImpl });
-  assert.deepEqual([approved.json.target.rollback, approved.json.analysis.decision], [true, "pass"]);
+  assert.deepEqual([approved.exit, approved.json.ok, approved.json.target.rollback, approved.json.analysis.decision], [0, true, true, "pass"]);
 });
 
-test("--dry-run works on a protected instance without the confirmation and sends nothing", async () => {
+test("--dry-run works on a protected instance without the confirmation and sends nothing; a write there exits as its read-only refusal (B-275)", async () => {
   const { env, file } = setup();
+  const read = path.join(path.dirname(file), "r.js");
+  writeFileSync(read, "return 1;\n");
   const instance = fakeFetch({});
+  const allowed = await runCli(["run", read, "-i", "prod", "--dry-run"], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([allowed.exit, allowed.json.ok, allowed.json.target.protected], [0, true, true]);
   const { exit, json } = await runCli(["run", file, "-i", "prod", "--dry-run"], { env, fetchImpl: instance.fetchImpl });
-  assert.equal(exit, 0);
+  assert.deepEqual([exit, json.ok, json.failure, json.needsUserConfirmation], [3, false, "protected", false]);
   assert.equal(json.target.protected, true);
   assert.deepEqual(instance.calls, []);
 });
@@ -77,7 +87,8 @@ function inputSetup() {
 async function dryHash(env, argv) {
   // B-931: the dry run prints the wrapper only on request.
   const out = await runCli([...argv, "--dry-run", "--show-wrapped"], { env, fetchImpl: fakeFetch({}).fetchImpl });
-  assert.equal(out.exit, 0, `${argv.join(" ")}: ${out.stdout}`);
+  // B-275: a script the run would block (--raw's top-level return) exits 3, as that run would, and still has its hash.
+  assert.equal(out.exit, out.json?.analysis?.decision === "block" ? 3 : 0, `${argv.join(" ")}: ${out.stdout}`);
   assert.match(out.json.inputHash, /^[0-9a-f]{64}$/);
   return out.json;
 }
@@ -375,7 +386,7 @@ test("B-017: approveGate is given the run's input after the hash and before the 
     [["run", script, "-i", "prod", "--allow-protected", "--reason", "count rows", "--ticket", "CHG0000001", "--file", `rows=${rows}`], "prod"],
   ]) {
     seen.length = 0;
-    const dry = await runCli([...argv, "--dry-run", "--show-wrapped"], { env, fetchImpl: fakeFetch({}).fetchImpl, seams });
+    const dry = await runCli([...argv, "--dry-run", "--show-wrapped", ...WHOLE], { env, fetchImpl: fakeFetch({}).fetchImpl, seams });
     assert.equal(dry.exit, 0, dry.stdout);
     assert.equal(seen.length, 1, "one approval, before the dry run printed");
     const [{ command, input }] = seen;
@@ -423,13 +434,125 @@ test("B-017: the observer sees a copy: a mutating observer unblocks nothing, and
   assert.deepEqual(instance.calls, []);
   const check = await runCli(["check", write, "-i", "dev"], { env, seams: { observeApproval } });
   assert.deepEqual([check.exit, check.json.decision, check.json.mode], [3, "block", "write"], check.stdout);
-  // The dry run prints its own hash, not the observer's.
+  // The dry run prints its own hash, not the observer's, and exits as the run's block (B-275).
   const dry = await runCli(["run", write, "-i", "dev", "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl, seams: { observeApproval } });
-  assert.deepEqual([dry.exit, dry.json.analysis.decision], [0, "block"]);
+  assert.deepEqual([dry.exit, dry.json.failure, dry.json.analysis.decision], [3, "blocked", "block"]);
   assert.notEqual(dry.json.inputHash, "0".repeat(64));
   assert.equal(JSON.parse(seen.at(-1)).input.hash, dry.json.inputHash);
   assert.equal(seen.length, 3);
   for (const observed of seen) assert.ok(!observed.includes(password), "the observed approval carries no password");
   assert.deepEqual(JSON.parse(seen[0]).profile, { name: "dev", protected: false });
   assert.equal(JSON.parse(seen[1]).profile, undefined, "check names no profile");
+});
+
+// B-275: the dry run goes through the run's stdout budget and --out, and exits as the run would for its verdict.
+
+test("B-275 (AC 1): a dry run with a ~930 KB --file stays within the stdout budget and spills: stdout is the summary, the file the full document", async () => {
+  const { env, script, put } = inputSetup();
+  // 930 KB, under --file's 1 MB in total.
+  const big = put("big.csv", `${"x".repeat(1023)}\n`.repeat(930));
+  const argv = ["run", script, "-i", "dev", "--file", `rows=${big}`, "--write", "--reason", "load the rows", "--dry-run"];
+  // Without the wrapper the document is small: wrapped, which carries the file, counts only when it is shown (B-931).
+  const plain = await runCli(argv, { env, fetchImpl: fakeFetch({}).fetchImpl });
+  assert.deepEqual([plain.exit, plain.json.truncated, plain.json.wrapped], [0, undefined, undefined]);
+  assert.match(plain.json.approveHash, /^[0-9a-f]{64}$/);
+  for (const shown of ["--show-wrapped", "--verbose"]) {
+    const instance = fakeFetch({});
+    const { exit, stdout, json } = await runCli([...argv, shown], { env, fetchImpl: instance.fetchImpl });
+    assert.equal(exit, 0, shown);
+    assert.deepEqual(instance.calls, [], shown);
+    assert.ok(Buffer.byteLength(stdout) <= 16_384, `${shown}: stdout is ${Buffer.byteLength(stdout)} bytes`);
+    // A dry run's spill advice is its own: its file is the whole dry run, the posted text included, not a result to narrow.
+    assert.deepEqual(
+      [json.truncated, json.spillHint, "wrapped" in json],
+      [true, "The dry run is in full in the out file, the posted text included: read it there, or raise --max-stdout to print it.", false],
+      shown,
+    );
+    // What the user is shown and approves stays on stdout.
+    for (const key of ["dryRun", "mode", "target", "scriptHash", "inputHash", "approveHash"]) assert.deepEqual(json[key], plain.json[key], `${shown}: ${key}`);
+    assert.equal(path.dirname(json.out), path.join(dataDir(env), "out"));
+    const text = readFileSync(json.out, "utf8");
+    assert.equal(json.bytes, Buffer.byteLength(text));
+    if (process.platform !== "win32") assert.equal(statSync(json.out).mode & 0o777, 0o600);
+    const full = JSON.parse(text);
+    assert.ok(full.wrapped.includes("x".repeat(1023)), `${shown}: the file holds the wrapper with the --file's content`);
+    assert.deepEqual([full.dryRun, full.inputHash, full.approveHash], [true, plain.json.inputHash, plain.json.approveHash]);
+  }
+  assert.deepEqual(readHistory("dev", dataDir(env)), [], "a dry run writes no journal line");
+});
+
+test("B-275 (AC 1): a blocked dry run exits as the blocked run does, with its failure, message and next, and leaves no journal line or attempt", async () => {
+  const { env, file } = setup();
+  const dry = [];
+  for (let i = 0; i < 2; i++) {
+    const instance = fakeFetch({});
+    dry.push(await runCli(["run", file, "-i", "dev", "--dry-run"], { env, fetchImpl: instance.fetchImpl }));
+    assert.deepEqual(instance.calls, []);
+  }
+  assert.deepEqual(readHistory("dev", dataDir(env)), [], "no blocked line");
+  const instance = fakeFetch({});
+  const run = await runCli(["run", file, "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([run.exit, run.json.failure, instance.calls], [3, "blocked", []]);
+  // The dry runs counted no blocked attempt: the run's is the first one, no repeat.
+  assert.deepEqual([run.json.attempt, run.json.repeat], [1, undefined]);
+  for (const { exit, json, stderr } of dry) {
+    assert.deepEqual(
+      [exit, json.ok, json.failure, json.message, json.next, json.analysis],
+      [run.exit, false, run.json.failure, run.json.message, run.json.next, run.json.analysis],
+    );
+    assert.deepEqual([json.dryRun, json.ran, json.attempt, json.approveHash], [true, "no", undefined, undefined]);
+    assert.match(json.inputHash, /^[0-9a-f]{64}$/);
+    assert.equal(stderr, `ai-4-snow: blocked: ${run.json.message}\n`);
+  }
+  assert.deepEqual(
+    readHistory("dev", dataDir(env)).map((r) => [r.status, r.failure]),
+    [["blocked", "blocked"]],
+    "only the run's own refusal is journaled",
+  );
+});
+
+test("B-275: a write the protected instance refuses: its dry run exits as that refusal, with needsUserConfirmation false, and leaves no journal line", async () => {
+  const { env, file } = setup();
+  const confirm = ["--allow-protected", "--reason", "the user confirmed it", "--ticket", "CHG0000001"];
+  for (const flags of [[], confirm]) {
+    const before = readHistory("prod", dataDir(env)).length;
+    const instance = fakeFetch({});
+    const dry = await runCli(["run", file, "-i", "prod", ...flags, "--dry-run"], { env, fetchImpl: instance.fetchImpl });
+    assert.equal(readHistory("prod", dataDir(env)).length, before, "the dry run writes no journal line");
+    const run = await runCli(["run", file, "-i", "prod", ...flags], { env, fetchImpl: instance.fetchImpl });
+    assert.deepEqual(instance.calls, []);
+    assert.deepEqual([run.exit, run.json.failure, run.json.needsUserConfirmation], [3, "protected", false]);
+    assert.deepEqual(
+      [dry.exit, dry.json.ok, dry.json.failure, dry.json.message, dry.json.next, dry.json.needsUserConfirmation, dry.json.analysis],
+      [run.exit, false, run.json.failure, run.json.message, run.json.next, false, run.json.analysis],
+      flags.join(" "),
+    );
+    assert.deepEqual([dry.json.dryRun, dry.json.ran, dry.json.target.protected, dry.json.analysis.refused], [true, "no", true, ["WRITE-DML"]]);
+    assert.deepEqual(
+      readHistory("prod", dataDir(env))
+        .slice(before)
+        .map((r) => [r.status, r.failure]),
+      [["blocked", "protected"]],
+      "only the run's own refusal is journaled",
+    );
+  }
+});
+
+test("B-275, B-024: a dry run whose verdict is in write mode refuses --no-history before its branch, with the run's exit 64", async () => {
+  const { env } = setup();
+  const file = path.join(tempDir("ai4snow-dry-"), "p.js");
+  writeFileSync(file, "gs.setProperty('x_acme.flag', 'on');\nreturn 1;");
+  const argv = ["run", file, "-i", "dev", "--allow", "WRITE-PROPERTY", "--reason", "the user asked to turn the flag on"];
+  // Without the flag the analyzer's write would be sent: the dry run passes, in write mode.
+  const plain = await runCli([...argv, "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl });
+  assert.deepEqual([plain.exit, plain.json.ok, plain.json.mode], [0, true, "write"]);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const run = await runCli([...argv, "--no-history"], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([run.exit, run.json.failure], [64, "usage"]);
+  assert.match(run.json.message, /^--no-history is refused in write mode \(the analyzer found a write or a tier-X operation\)/);
+  // B-024's refusal comes before the dry run's branch: the run's envelope and exit, and no dry-run document.
+  const dry = await runCli([...argv, "--no-history", "--dry-run"], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([dry.exit, dry.json.failure, dry.json.message, dry.json.dryRun], [run.exit, run.json.failure, run.json.message, undefined]);
+  assert.deepEqual(instance.calls, []);
+  assert.deepEqual(readHistory("dev", dataDir(env)), [], "no journal line");
 });

@@ -185,8 +185,14 @@ test("approveGate: a sendable write without --approve exits 3 with needsUserConf
   );
   assert.equal(missing.json.approveHash, hash);
   assert.equal(missing.json.stopRetrying, true);
-  assert.match(missing.json.next, /only if they approve it, run the same command again with --approve <approveHash>\.$/);
+  assert.match(missing.json.next, /only if they approve it, run the same command again with --approve <approveHash>\. /);
   assert.match(missing.json.next, /the same command with --dry-run --show-wrapped prints what is sent/, "the dry run shows the posted text only on request");
+  // B-275: above the stdout budget (a write's wrapper with the never list's copy is) the posted text is in the spill file;
+  // and the dry run writes its --out file, which --out never overwrites, so the approved run takes another name.
+  for (const refusal of [missing, refused(run({ values: { approve: approveHash(approveBinding(ZERO)) } }))]) {
+    assert.match(refusal.json.next, /; above the stdout budget it is in the file that out names, which you can read, or a larger --max-stdout prints it\)/);
+    assert.match(refusal.json.next, /A dry run writes its --out file too: dry-run without --out, or give the approved run a new --out name\.$/);
+  }
   // B-021: a refusal that hands out the hash carries the --file warnings, as the dry run does.
   const warned = refused(run({ warnings: ["--file note: 1 hidden character (U+200F)"] }));
   assert.deepEqual([warned.json.precondition.detail.reason, warned.json.warnings], ["missing", ["--file note: 1 hidden character (U+200F)"]]);
@@ -321,6 +327,11 @@ function writeSetup() {
 
 /** `run` of the write: its script, -i dev, --write with its reason, the note as a --file, and `more`. */
 const writeArgv = ({ script, note }, more = []) => ["run", script, "-i", "dev", "--write", "--reason", "fix INC0000001", "--file", `note=${note}`, ...more];
+/**
+ * B-275: a write's dry run that shows its wrapper, which carries the never list's copy (B-034), is above the 16 KB stdout
+ * budget and spills; with this budget its wrapper stays on stdout. An output flag: no hash binds it.
+ */
+const WHOLE = ["--max-stdout", "1048576"];
 
 /** The dry run of `argv`: it contacts nothing and prints an approveHash. */
 async function dryRun(env, argv) {
@@ -490,7 +501,7 @@ test("run --write without --approve posts nothing: exit 3 with needsUserConfirma
       what,
     );
     assert.equal(out.json.approveHash, hash, `${what}: the dry run's hash`);
-    assert.match(out.json.next, /only if they approve it, run the same command again with --approve <approveHash>\.$/, what);
+    assert.match(out.json.next, /only if they approve it, run the same command again with --approve <approveHash>\. A dry run writes its --out file too/, what);
     assert.match(out.stderr, /^ai-4-snow: Not sent: a write outside a story runs only with --approve/m, what);
     assert.deepEqual(instance.calls, [], `${what}: zero requests`);
   }
@@ -546,7 +557,7 @@ test("AC 2: check --write prints the dry run's inputHash and approveHash for the
     assert.notEqual(out.exit, 3, `${what}: ${out.stdout}`);
     assert.ok(posted(instance), `${what}: sent`);
   }
-  const forced = await runCli(["run", unknown, "-i", "dev", "--write", "--reason", "fix INC0000001", "--force", "--dry-run", "--show-wrapped"], {
+  const forced = await runCli(["run", unknown, "-i", "dev", "--write", "--reason", "fix INC0000001", "--force", "--dry-run", "--show-wrapped", ...WHOLE], {
     env,
     fetchImpl: fakeFetch({}).fetchImpl,
   });
@@ -582,7 +593,7 @@ test("AC 2: the dry run's stdout holds the wrapper only with --show-wrapped or -
   assert.doesNotMatch(plain.stdout, /__a4s|Printer jam/, "neither the wrapper nor the --file's text");
   let shown;
   for (const flag of ["--show-wrapped", "--verbose"]) {
-    shown = await runCli([...writeArgv(setup), "--dry-run", flag], { env, fetchImpl: fakeFetch({}).fetchImpl });
+    shown = await runCli([...writeArgv(setup), "--dry-run", flag, ...WHOLE], { env, fetchImpl: fakeFetch({}).fetchImpl });
     assert.equal(shown.json.approveHash, plain.json.approveHash, `${flag} binds nothing more`);
     assert.match(shown.json.wrapped, /Printer jam in room 4/, flag);
   }
@@ -632,9 +643,10 @@ test("B-019: a script the never list blocks gets no approval on any path, and th
   const argv = controlArgv(put("control.js", CONTROL));
   const seen = [];
   const seams = { observeApproval: (approval) => seen.push(approval) };
-  // The dry run ran (exit 0 and ok, as B-019 has it): the block and the list's next, no approveHash and no inputHash.
-  const dry = await runCli([...argv, "--dry-run", "--show-wrapped"], { env, fetchImpl: fakeFetch({}).fetchImpl, seams });
-  assert.deepEqual([dry.exit, dry.json.ok, dry.json.analysis.decision], [0, true, "block"], dry.stdout);
+  // The dry run exits as the run's never block (B-275: exit 3, ok false, failure blocked): the block and the list's next, no
+  // approveHash and no inputHash.
+  const dry = await runCli([...argv, "--dry-run", "--show-wrapped", ...WHOLE], { env, fetchImpl: fakeFetch({}).fetchImpl, seams });
+  assert.deepEqual([dry.exit, dry.json.ok, dry.json.failure, dry.json.analysis.decision], [3, false, "blocked", "block"], dry.stdout);
   assert.match(dry.json.next, /No flag unlocks this\./);
   assert.deepEqual(
     ["approveHash", "inputHash", "needsUserConfirmation"].filter((key) => key in dry.json),

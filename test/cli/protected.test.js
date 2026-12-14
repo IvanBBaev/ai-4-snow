@@ -467,7 +467,11 @@ test("OD-30 (U16): a dry run on a protected instance judges like check: a read i
     assert.deepEqual([exit, json.analysis.decision, json.next, json.target.protected], [0, "pass", undefined, true]);
   }
   const write = await runCli(["run", files.W, "-i", "prod", "--dry-run"], { env });
-  assert.deepEqual([write.exit, write.json.analysis.decision, write.json.analysis.refused], [0, "block", ["WRITE-DML"]]);
+  // B-275: a write the instance refuses exits as that refusal: no confirmation unlocks it.
+  assert.deepEqual(
+    [write.exit, write.json.failure, write.json.needsUserConfirmation, write.json.analysis.decision, write.json.analysis.refused],
+    [3, "protected", false, "block", ["WRITE-DML"]],
+  );
   assert.match(write.json.next, /no flag unlocks that/);
 });
 

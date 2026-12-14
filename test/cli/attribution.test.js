@@ -546,7 +546,8 @@ for (const [form, script] of Object.entries(LOOK_ALIKES)) {
         ["-i", "prod"],
       ]) {
         const { exit, json } = await runCli(["run", file, ...args, "--dry-run"], { env, fetchImpl: instance.fetchImpl });
-        assert.deepEqual([exit, json.dryRun, json.analysis.decision], [0, true, "block"], args.join(" "));
+        // B-275: the dry run exits as the run's block.
+        assert.deepEqual([exit, json.dryRun, json.failure, json.analysis.decision], [3, true, "blocked", "block"], args.join(" "));
       }
       assert.deepEqual(instance.calls, [], "nothing is sent");
     }

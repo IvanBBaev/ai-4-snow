@@ -77,10 +77,14 @@ export async function approvedArgv(argv, { approve: _approve, fetchImpl: _fetchI
   const end = argv.indexOf("--");
   const flagsEnd = end === -1 ? argv.length : end;
   const withFlags = (...flags) => [...argv.slice(0, flagsEnd), ...flags, ...argv.slice(flagsEnd)];
+  // B-275: a dry run writes its document to --out as a run does, so it takes none here: the file stays the run's, and
+  // --out is no part of what approveHash binds.
+  const flags = argv.slice(0, flagsEnd);
+  const dryFlags = flags.filter((arg, i) => arg !== "--out" && flags[i - 1] !== "--out" && !arg.startsWith("--out="));
   const noRequest = () => {
     throw new Error("approvedArgv: the dry run made a request");
   };
-  const dry = await runCli(withFlags("--dry-run"), { ...options, fetchImpl: noRequest });
+  const dry = await runCli([...dryFlags, "--dry-run", ...argv.slice(flagsEnd)], { ...options, fetchImpl: noRequest });
   return dry.json?.approveHash ? withFlags("--approve", dry.json.approveHash) : argv;
 }
 

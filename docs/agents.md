@@ -82,7 +82,9 @@ script before you approve it.
 
 **A write outside a story runs only with `--approve`** (B-931). `run … --write` sends nothing unless
 `--approve <approveHash>` names the hash of what it is about to send: the hash that the same command
-with `--dry-run` (or `check --write`) prints. A missing or different hash exits 3 with nothing sent.
+with `--dry-run` (or `check --write`) prints. A dry run writes its `--out` file too, and `--out`
+never overwrites, so dry-run without `--out`, or give the approved run a new `--out` name. A missing
+or different hash exits 3 with nothing sent.
 The hash is an accident guard: it binds the content you were shown (the script, every `--file`, the
 bound flags, the instance and the target), so one that changed after the dry run is not sent by
 mistake. Flags it does not bind (`--no-history`, `--es`, `--retry-auth`, `--no-discover` and the

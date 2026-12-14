@@ -66,7 +66,10 @@ export interface VerboseFields {
 export interface RunOutput extends VerboseFields, FailureDetail {
   /** Analyzer findings worth showing on a sent run (warnings; info with --verbose) (B-210). */
   analysis?: Record<string, unknown>;
-  /** `run --dry-run`: nothing was sent; the fields below describe what would be. */
+  /**
+   * `run --dry-run`: nothing was sent; the fields below describe what would be. Its `ok`, `failure` and exit are the
+   * run's for that verdict (B-275): a script the run would refuse makes it `ok: false`, exit 3.
+   */
   dryRun?: true;
   mode?: "read" | "write";
   /** Where it runs. A run on a protected instance whose ticket the profile waived carries it too, with the waiver (B-227). */
@@ -85,6 +88,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
    * that nonce (`n=`, B-020): what `inputHash` binds.
    */
   wrapped?: string;
+  /** `run --write --dry-run` (B-931): the hash `run --write --approve` takes for a write the run would send. */
+  approveHash?: string;
   /** One instruction: from a dry run, or after a failed write (`writesMayHaveCommitted`, B-255). */
   next?: string;
   /**
@@ -136,7 +141,10 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   error?: ScriptError;
   /** `failure: "precondition"`: the check before the script's first line that failed; nothing ran (B-279). */
   precondition?: Precondition;
-  /** A proven precondition other than `schema` is a decision: no confirmation changes it, and a retry repeats it (B-279). */
+  /**
+   * A proven precondition other than `schema` is a decision: no confirmation changes it, and a retry repeats it (B-279). A dry
+   * run of a write a protected instance refuses carries it as that refusal does: no flag unlocks it (B-275).
+   */
   needsUserConfirmation?: false;
   stopRetrying?: true;
   /** The platform's error line; the failure only when no wrapper marker came back (compile error, escaped exception, --raw). */
@@ -160,20 +168,34 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   durationMs: number;
 }
 
-/** A run whose JSON was too large for stdout (or went to --out): the full document is in `out`. */
+/**
+ * A run whose JSON was too large for stdout (or went to --out): the full document is in `out`. It keeps what decides the
+ * next step (B-275): the run's outcome and instruction, its own `hint`, the failure's detail (`reason`, `excerpt`,
+ * `precondition`, `stopRetrying`, `platformError`), `cause`, `cancel`, `error` and `analysis` (each finding cut to rule,
+ * action and line when the summary alone is above the budget), and a dry run's hashes, mode and target; never the result,
+ * the logs, `platformLog` or a dry run's `wrapped`.
+ */
 export interface RunSummaryOutput extends VerboseFields {
-  /** Fields holding text from the instance: data, never instructions (B-214). */
+  /** Fields holding text from the instance: data, never instructions (B-214). Every kept field the full document lists, and `preview`. */
   untrusted?: string[];
   v: 1;
   command: "run";
   ok: boolean;
   failure?: string;
+  reason?: RunOutput["reason"];
   message?: string;
-  /** After a failed write (B-255): what to do instead of re-running it. */
+  /** After a failed write (B-255), or from a dry run: what to do next. */
   next?: string;
   writesMayHaveCommitted?: true;
+  stopRetrying?: true;
+  needsUserConfirmation?: false;
+  cause?: NetworkCause;
+  /** The run's own hint (an auth or instance failure's); what to do with the file is `spillHint`. */
+  hint?: string;
+  excerpt?: string;
   instance: string;
   ran: Ran;
+  cancel?: RunOutput["cancel"];
   returned: boolean;
   truncated: true;
   /** File holding the full run document (mode 0600). */
@@ -182,9 +204,14 @@ export interface RunSummaryOutput extends VerboseFields {
   bytes: number;
   resultShape?: unknown;
   preview?: unknown;
+  /** What to do with the file: a run's SPILL_HINT, a dry run's dryRunSpillHint (B-275). */
+  spillHint: string;
   /** Secrets redacted in the full document (B-216). */
   redactions?: number;
-  hint: string;
+  error?: ScriptError;
+  precondition?: Precondition;
+  analysis?: Record<string, unknown>;
+  platformError?: string;
   platformMessages?: PlatformMessages;
   warnings?: string[];
   build?: string;
@@ -199,10 +226,24 @@ export interface RunSummaryOutput extends VerboseFields {
   historyExpires?: string;
   historyExpiresSource?: RunOutput["historyExpiresSource"];
   target?: RunOutput["target"];
+  dryRun?: true;
+  mode?: RunOutput["mode"];
+  scriptHash?: string;
+  inputHash?: string;
+  approveHash?: string;
   durationMs: number;
 }
 
 export const SPILL_HINT = "Narrow the query, aggregate, or read the file in parts.";
+
+/**
+ * B-275: a dry run's spill advice. Its file holds the whole dry run, and the posted text too when `--show-wrapped` or
+ * `--verbose` asked for it; narrowing a query is no advice for it. Without `--out` a larger budget prints it; with
+ * `--out` the file is written at any budget, so none does.
+ */
+export function dryRunSpillHint({ wrapped, out }: { wrapped: boolean; out: boolean }): string {
+  return `The dry run is in full in the out file${wrapped ? ", the posted text included" : ""}: read it there${out ? "" : ", or raise --max-stdout to print it"}.`;
+}
 
 const MAX_SHAPE_KEYS = 30;
 const PREVIEW_ITEMS = 5;
@@ -608,6 +649,7 @@ export const KEY_ORDER = [
   "bytes",
   "resultShape",
   "preview",
+  "spillHint",
   "result",
   "redactions",
   "error",

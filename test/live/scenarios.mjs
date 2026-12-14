@@ -98,7 +98,8 @@ export const SCENARIOS = [
       assert.equal(json.returned, true);
       assert.equal(json.result, undefined, "the result itself stays in the file");
       assert.ok(json.bytes > LARGE_RESULT_CHARS, `bytes: ${json.bytes}`);
-      assert.ok(json.resultShape !== undefined && typeof json.hint === "string");
+      // The spill's advice is `spillHint`; `hint` stays the run's own (B-275).
+      assert.ok(json.resultShape !== undefined && typeof json.spillHint === "string" && json.hint === undefined);
       try {
         assert.ok(existsSync(json.out), "the spill file exists");
         const spilled = JSON.parse(readFileSync(json.out, "utf8"));

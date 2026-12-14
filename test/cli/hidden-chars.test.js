@@ -119,7 +119,7 @@ for (const [name, [script, line, every]] of Object.entries(SCRIPTS)) {
       // A refused write on a protected instance is "protected", every other refusal "blocked".
       else assert.equal(out.json.failure, args.includes("prod") && args.includes("--write") ? "protected" : "blocked", what);
     }
-    // The dry run sends nothing and says the script would be blocked.
+    // The dry run sends nothing and exits as the run's block (B-275).
     for (const args of every
       ? [
           ["-i", "dev", "--force"],
@@ -127,7 +127,7 @@ for (const [name, [script, line, every]] of Object.entries(SCRIPTS)) {
         ]
       : [["-i", "dev"]]) {
       const out = await runCli(["run", file, ...args, "--dry-run", "--show-wrapped"], { env, fetchImpl: instance.fetchImpl });
-      assert.deepEqual([out.exit, out.json.dryRun, out.json.analysis.decision], [0, true, "block"]);
+      assert.deepEqual([out.exit, out.json.dryRun, out.json.failure, out.json.analysis.decision], [3, true, "blocked", "block"]);
       assert.equal(out.json.analysis.findings.find((f) => f.rule === RULE)?.action, "block");
       assert.deepEqual(instance.calls, []);
       // The wrapped script holds the character, escaped on stdout; JSON.parse gives it back.
@@ -251,7 +251,7 @@ test("130 000 lines of U+200B are refused with bounded findings, never an intern
     }
   }
   const dry = await runCli(["run", file, "-i", "dev", "--dry-run"], { env, fetchImpl: instance.fetchImpl });
-  assert.deepEqual([dry.exit, dry.json.analysis.decision], [0, "block"]);
+  assert.deepEqual([dry.exit, dry.json.failure, dry.json.analysis.decision], [3, "blocked", "block"]);
   assert.deepEqual(instance.calls, []);
 });
 

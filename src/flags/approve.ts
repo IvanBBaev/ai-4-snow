@@ -43,6 +43,14 @@ export const APPROVE_HELP = "Send a write only if <hash> is the approveHash of w
 export const CHECK_TAKES_NO_APPROVE = "check takes no --approve: it prints the approveHash that run --write --approve <hash> checks";
 
 /**
+ * B-275: a write's wrapper carries the never list's copy (B-034), so its dry run with --show-wrapped is above the default
+ * stdout budget: the posted text is then in the spill file, not on stdout.
+ */
+const SHOWN_ABOVE_BUDGET = "above the stdout budget it is in the file that out names, which you can read, or a larger --max-stdout prints it";
+/** B-275 with B-238: a dry run writes its --out file too, and --out never overwrites, nor does approveHash bind it. */
+const OUT_TAKEN = "A dry run writes its --out file too: dry-run without --out, or give the approved run a new --out name.";
+
+/**
  * The first step of `run` and `check`, before anything is read: `check` takes no `--approve` (it prints the hash a
  * run checks; its parser refuses the flag first); a run takes it only without `--dry-run`, as the 64 hex
  * characters of an approveHash. Exit 64.
@@ -211,8 +219,8 @@ export function approveGate(input: ApproveInput): void {
       needsUserConfirmation: true,
       approveHash: approveHash(binding),
       next:
-        "Show the user the script, the files it passes and the instance (the same command with --dry-run --show-wrapped prints what is sent) and end your turn; " +
-        "only if they approve it, run the same command again with --approve <approveHash>.",
+        `Show the user the script, the files it passes and the instance (the same command with --dry-run --show-wrapped prints what is sent; ${SHOWN_ABOVE_BUDGET}) and end your turn; ` +
+        `only if they approve it, run the same command again with --approve <approveHash>. ${OUT_TAKEN}`,
     });
   }
   if (!approves(given, binding)) {
@@ -223,8 +231,8 @@ export function approveGate(input: ApproveInput): void {
       {
         needsUserConfirmation: true,
         next:
-          "Show the user what this run sends now (the same command with --dry-run --show-wrapped instead of --approve prints it and its approveHash) and end your turn; " +
-          "only if they approve it, run it again with --approve and that hash.",
+          `Show the user what this run sends now (the same command with --dry-run --show-wrapped instead of --approve prints it and its approveHash; ${SHOWN_ABOVE_BUDGET}) and end your turn; ` +
+          `only if they approve it, run it again with --approve and that hash. ${OUT_TAKEN}`,
       },
     );
   }

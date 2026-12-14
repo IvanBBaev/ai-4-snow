@@ -232,7 +232,7 @@ uses its own name keeps the block (`Base.prototype.initialize.call(this)` theref
 `initialize`). The names are tracked script-wide, not per object, and deliberately conservatively:
 a member `m` used as a value anywhere keeps every function named `m` blocked. A script that can
 reach a member by a name the analyzer cannot follow gets no relaxation at all: a computed access
-with a key that is not a literal or a provably numeric counter (so a read `this[k]` blocks, a write
+whose key is not a literal string or number (so a read `this[k]` blocks, a write
 `this[k] = v` and the copy `this[k] = opts[k]` do not), `Reflect`, `Proxy`, `Object.values` /
 `entries` / `defineProperty` / `assign` / `setPrototypeOf` and the like, `arguments.callee`,
 `__proto__`, an object rest or spread, and `with`. A plain

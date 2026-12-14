@@ -209,10 +209,13 @@ interface EscapeTrace {
 
 const EMPTY_TRACE: EscapeTrace = { names: new Set(), parents: new WeakMap(), untracked: true };
 
-/** A member name the code states: `.m`, `['m']`. */
+/** A member name the code states: `.m`, `['m']`, `[0]` (a number key is its string). */
 function statedName(node: MemberExpression): string | undefined {
   if (!node.computed) return node.property.type === "Identifier" ? node.property.name : undefined;
-  return node.property.type === "Literal" && typeof node.property.value === "string" ? node.property.value : undefined;
+  const key = node.property;
+  return key.type === "Literal" && (typeof key.value === "string" || typeof key.value === "number" || typeof key.value === "bigint")
+    ? String(key.value)
+    : undefined;
 }
 
 /** Member names that reach a function or a holder of functions without a name the code states. */
@@ -232,33 +235,7 @@ const UNTRACKED_NAMES = new Set([
 /** The `Object` members that cannot hand out a member by an unstated name (`Object.create` only without a descriptor map). */
 const PLAIN_OBJECT_MEMBERS = new Set(["create", "keys", "extendsObject"]);
 
-/** A key that is a number whatever the data: a literal, arithmetic that is not `+`, or a counter the script only steps by numbers. */
-function numericKey(key: AnyNode, scopes: ScopeAnalysis): boolean {
-  switch (key.type) {
-    case "Literal":
-      return typeof key.value === "number";
-    case "UnaryExpression":
-      return key.operator === "-" || key.operator === "+" || key.operator === "~";
-    case "UpdateExpression":
-      return true;
-    case "BinaryExpression":
-      if (["-", "*", "/", "%", "**", "|", "&", "^", "<<", ">>", ">>>"].includes(key.operator)) return true;
-      return key.operator === "+" && numericKey(key.left, scopes) && numericKey(key.right, scopes);
-    case "Identifier": {
-      const binding = scopes.resolve(key);
-      if (!binding || binding.definitions.length === 0) return false;
-      return binding.definitions.every((d) => {
-        if (d.kind === "update") return true;
-        if (d.kind === "compound") return d.operator !== "+=" || (d.value !== undefined && numericKey(d.value, scopes));
-        return (d.kind === "init" || d.kind === "assign") && d.value !== undefined && numericKey(d.value, scopes);
-      });
-    }
-    default:
-      return false;
-  }
-}
-
-function traceEscapes(program: AnyNode, scopes: ScopeAnalysis): EscapeTrace {
+function traceEscapes(program: AnyNode): EscapeTrace {
   const names = new Set<string>();
   const parents = new WeakMap<AnyNode, AnyNode>();
   let untracked = false;
@@ -272,7 +249,7 @@ function traceEscapes(program: AnyNode, scopes: ScopeAnalysis): EscapeTrace {
       if (name !== undefined && UNTRACKED_NAMES.has(name)) {
         untracked = true;
       }
-      if (name === undefined && !numericKey(node.property, scopes)) {
+      if (name === undefined) {
         const written = parent?.type === "AssignmentExpression" && parent.operator === "=" && parent.left === node;
         // The idiom `this[k] = opts[k]` copies each member to the instance under its own name.
         const copy =
@@ -808,8 +785,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   return {
     name: "dangerous",
     enter: {
-      Program(node, ctx) {
-        trace = traceEscapes(node, ctx.scopes);
+      Program(node) {
+        trace = traceEscapes(node);
       },
       CallExpression: visitCall,
       NewExpression(node, ctx) {

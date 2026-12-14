@@ -18916,6 +18916,32 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** adding a masked column to any of the three readers fails the test.
 - **Tests to add:** the pinning test.
 
+### FIX-061 — `test/lock-stress.test.js` accepts an epoch gap only where its log shows a claim given up or passed over
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-056 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-056's implementation (its draft). Under extreme load, four stress runs in parallel,
+  two runs showed an epoch gap. LOCK-V2 allows one: an epoch is one more than the last holder's,
+  or more when a claim in between was given up or passed over (`src/lock.ts`; B-022's point 2,
+  a claim whose process is gone is passed over by claiming the next epoch). B-022's criterion 1
+  asks for strictly increasing epochs, but the test, like FIX-056's spec, asserts "up by one
+  each", so a loaded CI leg can fail the full tier or the nightly on the cut SHA.
+- **Files:** `test/lock-stress.test.js`, `test/support/lock-contender.mjs`; `src/lock.ts` stays as
+  it is.
+- **What to do:**
+  1. Keep "one holder at a time" and "epochs strictly increase", and every other assertion.
+  2. Each contender also logs the epochs it claims and gives up, through the lock's existing
+     `fs` injection or `afterJudging` hook. A gap passes only when every epoch it skips was
+     claimed and never entered, and was given up, or passed over once its claimant was gone or
+     its claim older than `CLAIM_TTL_MS`. Any other gap fails and names the epochs.
+  3. If the log cannot show a given-up claim without changing `src/lock.ts`, stop and report it:
+     the review class would change.
+- **Acceptance criteria:**
+  1. The test passes 20 runs in a row with four stress runs in parallel on one machine.
+  2. A lock broken on purpose still fails it: two holders at once, a skipped epoch (`newest + 2`,
+     with no claim of the epoch between) and a killed holder never taken over. The Outcome shows
+     each case.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

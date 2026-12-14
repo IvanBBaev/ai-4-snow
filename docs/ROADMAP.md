@@ -352,7 +352,7 @@ How the table works:
 | B-276 | Secrets never reach the journal or the trailer; `--reason` and `--ticket` once per `discover` (the rest of U5 and U10) | W2 | DATA | 0.9-internal | 1 | B-250, B-252, B-279 | todo | [spec](BACKLOG.md#b-276--secrets-never-reach-the-journal-or-the-trailer---reason-and---ticket-once-per-discover-the-rest-of-u5-and-u10) |
 | B-277 | Sign-in journal lines for `probe` and `doctor --online` (rest of U9) | W2 | CORE | 0.9-internal | 1 | B-257 | todo | [spec](BACKLOG.md#b-277--sign-in-journal-lines-for-probe-and-doctor---online-rest-of-u9) |
 | B-278 | Aggregates without `setGroup(false)`: the guide, the fake runtime and a rule (U15) | W2 | ANALYZER | 0.9-internal | 1 | — | done 121cbce | [spec](BACKLOG.md#b-278--aggregates-without-setgroupfalse-the-guide-the-fake-runtime-and-a-rule-u15) |
-| B-279 | One precondition mechanism proven by the run's nonce; the outcome invariants at every exit (CONTRACT-V2) | W2 | WRAPPER | 0.9-internal | 1 | B-227, B-232, B-253 | todo | [spec](BACKLOG.md#b-279--one-precondition-mechanism-proven-by-the-runs-nonce-the-outcome-invariants-at-every-exit-contract-v2) |
+| B-279 | One precondition mechanism proven by the run's nonce; the outcome invariants at every exit (CONTRACT-V2) | W2 | WRAPPER | 0.9-internal | 1 | B-227, B-232, B-253 | done 3326293 | [spec](BACKLOG.md#b-279--one-precondition-mechanism-proven-by-the-runs-nonce-the-outcome-invariants-at-every-exit-contract-v2) |
 | B-280 | `doctor`'s `setup`, the `suspect` row and `answer: "unverified"` | W2 | WRAPPER | 0.9-preview | 2 | B-279, B-123 | todo | [spec](BACKLOG.md#b-280--doctors-setup-the-suspect-row-and-answer-unverified) |
 | B-281 | The field check, stage C: every resolvable name, dot-walks hop by hop; a wrong name fails the read | W2 | WRAPPER | 0.9-preview | 2 | B-235, B-140 | todo | [spec](BACKLOG.md#b-281--the-field-check-stage-c-every-resolvable-name-dot-walks-hop-by-hop-a-wrong-name-fails-the-read) |
 | B-282 | A script field written by a script is analysed by the same engine | W2 | ANALYZER | 1.0 | 2 | B-259, B-234, B-249 | todo | [spec](BACKLOG.md#b-282--a-script-field-written-by-a-script-is-analysed-by-the-same-engine) |
@@ -689,6 +689,7 @@ How the table works:
 | FIX-047 | "`src/fs/` edge cases: a FIFO at the journal path, the temp name and the folder fsync" | FIX | CORE | 0.9-preview | 3 | B-124 | todo | [spec](BACKLOG.md#fix-047--srcfs-edge-cases-a-fifo-at-the-journal-path-the-temp-name-and-the-folder-fsync) |
 | FIX-048 | "`ai4snow.policy`: computed names and name-less writes are refused (closed by B-019's never list)" | FIX | ANALYZER | 0.9-internal | 1 | B-287, B-019 | todo | [spec](BACKLOG.md#fix-048--ai4snowpolicy-computed-names-and-name-less-writes-are-refused-closed-by-b-019s-never-list) |
 | FIX-050 | "`frame.v1` cross-field rules and the `info` type: checkFrame must refuse what the schema cannot say" | FIX | STORY | 0.9-preview | 3 | B-902 | todo | [spec](BACKLOG.md#fix-050--framev1-cross-field-rules-and-the-info-type-checkframe-must-refuse-what-the-schema-cannot-say) |
+| FIX-051 | "B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)" | FIX | WRAPPER | 0.9-internal | 1 | B-279 | todo | [spec](BACKLOG.md#fix-051--b-219-verification-of-b-279s-compile-step-on-real-rhino-es-level-probe-compile-guard) |
 <!-- backlog:table:end -->
 
 ---

@@ -296,10 +296,13 @@ decide: `error.kind: "compile"` (`Script compilation error` or `Javascript compi
 or `platformError`, exit 1. A completed page of a wrapped run with neither a marker nor such a
 line (for example after a cancelled transaction) exits 4 with `failure: "unknown"` and
 `ran: "unknown"`: the wrapper did not finish, and the script may have run partly; no cancel is
-sent, since the page is complete. A result or error without the wrapper's closing marker (the
-one that brings `build`, `live`, `capture` and `platformMessages`) keeps its outcome, with a
-warning. Which lines the platform writes there is provisional until B-219 checks it on live
-instances.
+sent, since the page is complete. Which lines the platform writes there is provisional until
+B-219 checks it on live instances. A result, error or capped marker without the wrapper's
+closing marker after it (the one that brings `build`, `live`, `capture` and `platformMessages`)
+exits 4 the same way, in read and write mode alike (FIX-035): the page may have been cut short,
+so what the marker carried comes back only as a line of `logs` (a returned value redacted by
+its keys, as a result is, even with `--allow DATA-SECRET-FIELD`), never as `result` or `error`;
+in read mode `next` says the script may be run again, in write mode not to re-run it.
 
 The wrapper (v2, ES5, global scope) adds a one-line prelude on the script's first line, so
 line numbers stay those of the script. It defines `A4S` (a reserved name; parameters reach the
@@ -453,7 +456,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `historyId`, `rollbackContext` when the run's history row has one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
 | 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; `failure: "io"` when the history line that had to go first could not be written: on a protected instance with `io: {code, path}`, and in write mode on every profile with `io: {code, path, retryable}`, `code: "EBUSY"` when the journal's lock was still held after 10 s); `failure: "busy"` with `kind: "inFlight"` and `inFlight: {runId, since, until}` when a run of the same script is in flight on the instance (never start it again: wait for that run's output; see [One run in flight](#one-run-in-flight)), and `failure: "io"` when the run's in-flight lock or a write's unresolved marker could not be used; `ran: "no"` |
 | 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)) |
-| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
+| 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or with a result, error or capped marker but without the closing marker after it (`"unknown"`, FIX-035: what it carried is a line of `logs`; in read mode `next` says the script may be run again), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
 | 64 | usage, configuration or input error (bad flag, `--no-history` or `--raw` in write mode, `--no-rollback` with `--write`, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
@@ -832,8 +835,8 @@ loses its connection stops at its checkpoint (`resumable: true`) and never retri
 `probe --capabilities` and `discover` send the cancel without reporting it. The cancel is sent
 once and never confirmed, so the script may still be running, and nothing says that the
 transaction was cancelled; nothing is retried. Before the POST, and once the script's page has
-come back complete (one without the wrapper's markers included), no cancel is sent and the run
-keeps its outcome.
+come back complete (one without the wrapper's markers, or without its closing marker, included),
+no cancel is sent and the run keeps the outcome that page gives.
 
 The first Ctrl+C (SIGINT), SIGTERM or SIGHUP stops the session (B-033). While a script's POST is
 out, ai-4-snow sends that cancel once (abandoned after 3 s), then signs out (abandoned after

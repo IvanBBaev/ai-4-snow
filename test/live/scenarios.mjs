@@ -11,14 +11,16 @@ import { CHUNK_SIZE } from "../../build/protocol.js";
 /** 3 MiB of "x": large enough to stress the transfer and the stdout cap (B-014). */
 export const LARGE_RESULT_CHARS = 3 * 1024 * 1024;
 
-/** The printed lines of the large result as wrapper v2 emits them: numbered chunks of its JSON (B-217). */
+/** The printed lines of the large result as wrapper v2 emits them: numbered chunks of its JSON (B-217), then the meta marker. */
 function largeResultLines() {
   const json = JSON.stringify("x".repeat(LARGE_RESULT_CHARS));
   const total = Math.ceil(json.length / CHUNK_SIZE);
   return Array.from(
     { length: total },
     (_, i) => `*** Script: @@A4S:{{NONCE}}:R#${i + 1}/${total}@@${json.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).replace(/"/g, "&quot;")}<BR/>`,
-  ).join("");
+  )
+    .concat(`*** Script: @@A4S:{{NONCE}}:M@@{&quot;capture&quot;:{}}<BR/>`)
+    .join("");
 }
 
 export const SCENARIOS = [

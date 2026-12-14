@@ -132,7 +132,7 @@ function fakePdi() {
       body: `<html><script>var g_ck = 'c3f1e2d4a5b6978812ab34cd56ef7890'; var userName = 'jane.doe';</script><form><textarea name="script"></textarea><input type="hidden" name="sysparm_ck" value="c3f1e2d4a5b6978812ab34cd56ef7890"></form> jane.doe@acme.org</html>`,
     },
     "POST sys.scripts.do": (call) => ({
-      body: `Script completed in scope global: script<PRE>*** Script: @@A4S:${nonceOf(call.body.get("script"))}:R@@1<BR/></PRE><a href="https://${PDI}/x.do">x</a>`,
+      body: `Script completed in scope global: script<PRE>*** Script: @@A4S:${nonceOf(call.body.get("script"))}:R@@1<BR/>*** Script: @@A4S:${nonceOf(call.body.get("script"))}:M@@{&quot;capture&quot;:{}}<BR/></PRE><a href="https://${PDI}/x.do">x</a>`,
     }),
     "GET logout.do": { status: 302, headers: location },
   });

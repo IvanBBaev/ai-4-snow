@@ -94,7 +94,7 @@ const CASES = [
   {
     name: "run: extra and forged markers",
     argv: run(),
-    answers: scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.result}{bad`])),
+    answers: scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.result}{bad`, `${m.meta}{"capture":{}}`])),
     exit: EXIT.script,
   },
   {

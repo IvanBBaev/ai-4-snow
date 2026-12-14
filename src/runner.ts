@@ -29,12 +29,14 @@ import {
   type CappedResult,
   type CaptureContext,
   type LiveIdentity,
+  type ParsedOutput,
   type PlatformMessages,
   type Precondition,
   type ScriptError,
   type WrapHooks,
 } from "./protocol.js";
 import { POSTED_NONCE } from "./input-hash.js";
+import { redactValue, REDACTED } from "./redact.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike, type PageResponse } from "./session.js";
 
 /**
@@ -113,6 +115,34 @@ const COMPILE_UNPROVEN =
 const UNFINISHED =
   "The page came back complete but without the wrapper's markers (for example after a cancelled transaction): " +
   "the wrapper did not finish; the script may have run partly. Check its effects before re-running a write";
+
+/**
+ * FIX-035 (OD-32): a completed page whose result, error or capped marker of this run has no complete
+ * meta marker after it. The epilogue prints the meta marker last, so the page may have been cut short:
+ * the outcome is unknown, and what the marker carried is only a log line.
+ */
+const UNCONFIRMED =
+  "The page came back with the wrapper's outcome marker but without its closing marker after it, so the page may have been cut short " +
+  "and the outcome is unknown: the script may have run partly or wholly. What the marker carried is in logs, unconfirmed; " +
+  "it is not the run's result";
+
+/**
+ * The log line that reports what an unconfirmed marker carried (FIX-035): never the run's result. A log
+ * line gets only line masking, so a returned value is redacted here by its keys first, as a result is,
+ * whatever --allow says: it is not the run's result.
+ */
+function unconfirmedLine(parsed: ParsedOutput): string {
+  const kind = parsed.unconfirmed ?? "error";
+  if (parsed.error) return `unconfirmed ${kind} marker: ${parsed.error.message}`;
+  if (parsed.capped) return `unconfirmed capped marker: a result of ${parsed.capped.chars} characters stayed on the instance`;
+  let shown: string;
+  try {
+    shown = JSON.stringify(redactValue(parsed.result).value) ?? "undefined";
+  } catch {
+    shown = REDACTED;
+  }
+  return `unconfirmed result marker: ${shown}`;
+}
 
 /** The warning that goes with `platformLog` (B-255). */
 function platformLogWarning(lines: number): string {
@@ -277,6 +307,11 @@ export interface ExecResult extends FailureDetail {
   rollbackContext?: string;
   /** The rollback link of the page's status header as it stands, whether or not the run asked for recording: a cross-check only (B-028). */
   rollbackLink?: string;
+  /**
+   * Internal (FIX-035): the unknown outcome of a completed page whose outcome marker had no complete meta
+   * marker after it. The run command gives read mode its `next` by it; never printed.
+   */
+  unconfirmed?: true;
 }
 
 /** The generated read-only script a write run's session posts after the run, before the sign-out (B-028). */
@@ -640,6 +675,26 @@ async function postScript(
       ...(compiled && page.platformError ? { platformError: page.platformError } : {}),
       scope: page.scope,
       logs: parsed.logs,
+      ...(page.historyId ? { historyId: page.historyId } : {}),
+      ...(page.rollbackContext ? { rollbackLink: page.rollbackContext } : {}),
+      ...(page.rollbackContext && options.rollback ? { rollbackContext: page.rollbackContext } : {}),
+    };
+  }
+  // FIX-035 (OD-32, amends B-232): the epilogue prints the meta marker after the outcome's marker, so a
+  // completed page with an outcome marker of this run and no complete meta marker after it may have been
+  // cut short: exit 4, in read and write mode alike. The page is complete, so no cancel follows.
+  if (!options.raw && parsed.unconfirmed) {
+    const warnings = parsed.platformLog ? [...(parsed.warnings ?? []), platformLogWarning(parsed.platformLog.length)] : parsed.warnings;
+    return {
+      ok: false,
+      failure: "unknown",
+      ran: "unknown",
+      unconfirmed: true,
+      message: UNCONFIRMED,
+      scope: page.scope,
+      logs: [...parsed.logs, unconfirmedLine(parsed)],
+      ...(parsed.platformLog ? { platformLog: parsed.platformLog } : {}),
+      ...(warnings ? { warnings } : {}),
       ...(page.historyId ? { historyId: page.historyId } : {}),
       ...(page.rollbackContext ? { rollbackLink: page.rollbackContext } : {}),
       ...(page.rollbackContext && options.rollback ? { rollbackContext: page.rollbackContext } : {}),

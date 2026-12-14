@@ -130,29 +130,40 @@ test("after a marker, the platform's own error lines go to platformLog, never lo
   assert.deepEqual(unmarked.logs, ["before", evaluator, "   script : Line(3) column(0)", "Evaluator: printed by the script"]);
 });
 
-// B-232: the epilogue prints the meta marker after the result or error; an outcome without it stands, with a warning.
-test("a result, error or capped marker without the meta marker keeps its outcome, with a warning (B-232)", () => {
+// FIX-035 (OD-32, amends B-232): the epilogue prints the meta marker after the result, error or capped
+// marker; an outcome marker without a complete meta marker after it is unconfirmed (the runner: exit 4).
+test("a result, error or capped marker without the meta marker after it is unconfirmed (FIX-035)", () => {
+  const META = `*** Script: ${META_MARKER}{"capture":{}}`;
   const outcomes = [
-    [`${RESULT_MARKER}7`, { result: 7 }],
-    [`${ERROR_MARKER}{"message":"boom","line":2}`, { error: { message: "boom", line: 2 } }],
-    [`${CAPPED_MARKER}{"truncated":true,"chars":9,"shape":"string"}`, { capped: { chars: 9, shape: "string" } }],
+    [`${RESULT_MARKER}7`, "result", { result: 7 }],
+    [`${ERROR_MARKER}{"message":"boom","line":2}`, "error", { error: { message: "boom", line: 2 } }],
+    [`${CAPPED_MARKER}{"truncated":true,"chars":9,"shape":"string"}`, "capped", { capped: { chars: 9, shape: "string" } }],
   ];
-  for (const [line, outcome] of outcomes) {
-    const { warnings, ...parsed } = parseOutput(`*** Script: ${line}`, NONCE);
-    assert.deepEqual(parsed, { marked: true, logs: [], ...outcome });
-    assert.equal(warnings?.length, 1, line);
-    assert.match(warnings[0], /^the wrapper's closing marker did not come back complete, .*The outcome stands; if the script wrote, check its effects$/);
-    assert.equal(parseOutput(`*** Script: ${line}\n*** Script: ${META_MARKER}{"capture":{}}`, NONCE).warnings, undefined, line);
+  for (const [line, kind, outcome] of outcomes) {
+    assert.deepEqual(parseOutput(`*** Script: ${line}`, NONCE), { marked: true, logs: [], unconfirmed: kind, ...outcome }, line);
+    // A complete meta marker after it closes the run: today's outcome, no warning.
+    const closed = parseOutput(`*** Script: ${line}\n${META}`, NONCE);
+    assert.deepEqual([closed.unconfirmed, closed.warnings], [undefined, undefined], line);
+    // One before it does not: the meta marker is printed last.
+    assert.equal(parseOutput(`${META}\n*** Script: ${line}`, NONCE).unconfirmed, kind, line);
+    // A forged meta marker (another nonce) is none.
+    assert.equal(parseOutput(`*** Script: ${line}\n*** Script: @@A4S:${"0".repeat(32)}:M@@{"capture":{}}`, NONCE).unconfirmed, kind, line);
   }
   // A meta marker whose chunks did not all arrive is no closing marker either.
   const cut = parseOutput(`*** Script: ${RESULT_MARKER}1\n*** Script: @@A4S:${NONCE}:M#1/2@@{"capture"`, NONCE);
-  assert.deepEqual([cut.result, cut.warnings?.length], [1, 1]);
-  // Nor is one cut inside its single line: the outcome stands (no error), and only the warning is added.
+  assert.deepEqual([cut.unconfirmed, cut.result, cut.warnings], ["result", 1, undefined]);
+  // Nor is one cut inside its single line.
   const cutLine = parseOutput(`*** Script: ${RESULT_MARKER}{"n":1}\n*** Script: ${META_MARKER}{"build":"glide-x","capture":{"updateSet":{"sysId":"ab`, NONCE);
-  assert.deepEqual([cutLine.result, cutLine.error, cutLine.build, cutLine.warnings?.length], [{ n: 1 }, undefined, undefined, 1]);
-  assert.match(cutLine.warnings[0], /^the wrapper's closing marker did not come back complete/);
-  // A meta marker that holds no JSON object is none of the wrapper's either.
-  assert.equal(parseOutput(`*** Script: ${META_MARKER}null`, NONCE).warnings?.length, 1);
+  assert.deepEqual([cutLine.unconfirmed, cutLine.result, cutLine.error, cutLine.build], ["result", { n: 1 }, undefined, undefined]);
+  // A result whose chunks did not all arrive is unconfirmed too; what it carried is its error.
+  const chunks = parseOutput(`*** Script: @@A4S:${NONCE}:R#1/2@@"ab`, NONCE);
+  assert.deepEqual([chunks.unconfirmed, chunks.error?.message], ["result", "The result was cut short: 1 of 2 chunks arrived"]);
+  // A meta marker alone is a run that returned nothing; one that holds no JSON object gets the warning.
+  assert.deepEqual(parseOutput(META, NONCE), { marked: true, logs: [] });
+  const bare = parseOutput(`*** Script: ${META_MARKER}null`, NONCE);
+  assert.equal(bare.unconfirmed, undefined);
+  assert.equal(bare.warnings?.length, 1);
+  assert.match(bare.warnings[0], /^the wrapper's closing marker did not come back complete, .*if the script wrote, check its effects$/);
   // No marker at all: nothing to keep and no warning; the runner judges such a page.
   assert.deepEqual(parseOutput("*** Script: row 1\nTransaction cancelled: maximum execution time exceeded", NONCE), {
     logs: ["row 1", "Transaction cancelled: maximum execution time exceeded"],

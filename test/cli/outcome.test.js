@@ -89,7 +89,9 @@ test("a TLS failure exits 2 with a schema-valid cause; a plain network error has
 // B-255 (I1-PLAT-01): the wrapper's marker decides the outcome; a business rule's error line never flips it.
 test("a finished run with business-rule noise exits 0; the line comes back in platformLog, redacted, with a warning", async () => {
   const noise = "Evaluator: com.glide.script.RhinoEcmaError: login failed, password=hunter2";
-  const { exit, json, stderr } = await run(scriptsBackground(scriptOutput((m) => [platformLine(noise), `${m.result}{"inserted":"abc"}`])));
+  const { exit, json, stderr } = await run(
+    scriptsBackground(scriptOutput((m) => [platformLine(noise), `${m.result}{"inserted":"abc"}`, `${m.meta}{"capture":{}}`])),
+  );
   assert.equal(exit, 0, stderr);
   assert.deepEqual([json.ok, json.failure, json.ran, json.result], [true, undefined, "yes", { inserted: "abc" }]);
   assert.deepEqual(json.platformLog, ["Evaluator: com.glide.script.RhinoEcmaError: login failed, password=[REDACTED:secret]"]);
@@ -133,7 +135,7 @@ test("a script error's message and stack, the session messages and a bad result 
   assert.equal(messages.exit, 0, messages.stderr);
   assert.deepEqual(messages.json.platformMessages, { error: ["login failed, password=[REDACTED:secret]"], info: ["token: [REDACTED:secret]"] });
   // An unreadable result's excerpt is the result's text: the key-based redaction of a result cannot reach it.
-  const bad = await run(scriptsBackground(scriptOutput((m) => [`${m.result}{"password":"hunter2","rows":[`])));
+  const bad = await run(scriptsBackground(scriptOutput((m) => [`${m.result}{"password":"hunter2","rows":[`, `${m.meta}{"capture":{}}`])));
   assert.equal(bad.json.error.message, 'Result marker carried invalid JSON: {"password":"[REDACTED:secret]","rows":[');
   for (const { json } of [thrown, messages, bad]) assert.doesNotMatch(JSON.stringify(json), new RegExp(`hunter2|${secret}`));
 });
@@ -275,6 +277,54 @@ test("a completed page without the wrapper's markers exits 4 and sends no cancel
   assert.deepEqual([raw.exit, raw.json.ok, raw.json.ran, raw.json.logs], [0, true, "yes", ["row 1", CANCELLED]]);
 });
 
+// FIX-035 (OD-32): an R, E or T marker of the run without the M marker after it is exit 4 in read and write mode;
+// what it carried is a log line (untrusted, redacted), never the result; read mode may repeat, write mode may not.
+test("an R, E or T marker without the M marker exits 4 unknown/unknown; read mode may repeat it, write mode may not (FIX-035)", async () => {
+  const canary = "hunter2";
+  const markers = [
+    ["R", (m) => [`${m.result}{"password":"${canary}","n":1}`], /^unconfirmed result marker: \{"password":"\[REDACTED:secret\]","n":1\}$/],
+    // A log line gets only line masking: the value is redacted by its keys first, nested values included.
+    [
+      "R",
+      (m) => [`${m.result}{"password":{"v":"${canary}"},"token":["${canary}"],"n":1}`],
+      /^unconfirmed result marker: \{"password":"\[REDACTED:secret\]","token":"\[REDACTED:secret\]","n":1\}$/,
+    ],
+    ["E", (m) => [`${m.error}{"message":"auth failed token=${canary}","line":2}`], /^unconfirmed error marker: auth failed token=\[REDACTED:secret\]$/],
+    ["T", (m) => [`${m.capped}{"truncated":true,"chars":9,"shape":"string"}`], /^unconfirmed capped marker: a result of 9 characters stayed on the instance$/],
+  ];
+  for (const [mode, extra] of [
+    ["read", []],
+    ["write", WRITE],
+  ]) {
+    for (const [marker, lines, carried] of markers) {
+      const label = `${marker} × ${mode}`;
+      const { exit, json, stderr, instance } = await run(
+        scriptsBackground(
+          scriptOutput((m) => ["row 1", ...lines(m)]),
+          CANCEL_ANSWER,
+        ),
+        extra,
+      );
+      assert.equal(exit, 4, `${label}: ${stderr}`);
+      assert.deepEqual([json.ok, json.failure, json.ran, json.returned], [false, "unknown", "unknown", false], label);
+      assert.deepEqual([json.result, json.error, json.resultCapped, json.unconfirmed], [undefined, undefined, undefined, undefined], label);
+      assert.equal(json.logs[0], "row 1", label);
+      assert.match(json.logs[1], carried, label);
+      assert.ok(json.untrusted.includes("logs"), label);
+      assert.doesNotMatch(JSON.stringify(json), new RegExp(canary), label);
+      assert.match(stderr, /^ai-4-snow: unknown: The page came back with the wrapper's outcome marker but without its closing marker/m, label);
+      assert.ok(!instance.log().includes("GET cancel_my_transaction.do"), `${label}: no cancel`);
+      if (mode === "read") {
+        assert.match(json.next, /^The script is read-only, so it may be run again as it is/, label);
+      } else {
+        assert.equal(json.next, writeUnknownNext({ reversible: "unknown", rollbackUntil: "unknown" }), label);
+        assert.match(json.next, /^Do not re-run this script/, label);
+      }
+      assert.equal(json.writesMayHaveCommitted, undefined, label);
+    }
+  }
+});
+
 test("every exit 4 in write mode says not to re-run; writesMayHaveCommitted stays exit 1's (B-232)", async () => {
   const timeout = () => {
     throw new TypeError("fetch failed", { cause: { code: "UND_ERR_HEADERS_TIMEOUT" } });
@@ -368,7 +418,7 @@ test("a phase × cause matrix: one cancel per unknown outcome after the POST, no
     ["a result", scriptResult(1), 0, undefined],
     ["a script error", scriptError({ message: "boom", line: 1 }), 1, "script"],
     ["a page without any marker of the wrapper", scriptOutput(() => ["row 1", platformLine(CANCELLED)]), 4, "unknown"],
-    ["a result without the M marker", scriptOutput((m) => [`${m.result}1`]), 0, undefined],
+    ["a result without the M marker (FIX-035)", scriptOutput((m) => [`${m.result}1`]), 4, "unknown"],
     ["a compile error without a marker of the wrapper", scriptOutput(() => [platformLine("Javascript compiler exception: x (script#1)")]), 4, "unknown"],
     ["the CSRF rejection", page(403, "not authorized"), 2, "csrf"],
     ["the login page", LOGIN_PAGE, 2, "auth"],

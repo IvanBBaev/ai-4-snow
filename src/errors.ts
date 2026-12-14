@@ -270,6 +270,15 @@ export const OUTCOME_TABLE: readonly OutcomeRow[] = [
     writesMayHaveCommitted: "never",
     needsUserConfirmation: null,
   }),
+  // FIX-035 (OD-32): an R, E or T marker of the run without the M marker after it.
+  built("FIX-035", "marker-without-meta", {
+    failure: "unknown",
+    ran: "unknown",
+    exit: EXIT.unknown,
+    next: "read mode: may be run again; write mode: do not re-run, check the effects with a read-only script",
+    writesMayHaveCommitted: "never",
+    needsUserConfirmation: null,
+  }),
   built("B-279", "compile-unproven", {
     failure: "unknown",
     kind: "compile",

@@ -127,6 +127,12 @@ export interface ParsedOutput {
   marked?: true;
   /** The wrapper's `P` marker was read before any `S` (B-279): nothing of the script ran. */
   refusal?: PreludeRefusal;
+  /**
+   * FIX-035 (OD-32): a result, error or capped marker of this run came back without the complete
+   * meta marker after it, so the page may have ended early: the run's outcome is unknown, and what
+   * the marker carried (in `result`, `capped` or `error`) is not its outcome.
+   */
+  unconfirmed?: "result" | "error" | "capped";
   /** Value the script returned, when it returned one. */
   result?: unknown;
   /** The script returned a value longer than the cap; it stayed on the instance. */
@@ -891,14 +897,14 @@ function stringList(value: unknown): string[] {
 }
 
 /**
- * B-232: the epilogue prints the meta marker last, after the result or error. Without it (or with
- * it cut short, across its chunks or inside its one line, so that it holds no JSON object) the
- * outcome still stands, but the page may have ended early, and what the meta marker reports is
- * missing: a business rule's abort message, where metadata writes went.
+ * B-232: the epilogue prints the meta marker last, after the result or error. A meta marker cut
+ * short (across its chunks or inside its one line, so that it holds no JSON object) on a page with
+ * no result, error or capped marker is a run that returned nothing, with this warning; after one
+ * of those markers the outcome is unknown instead (FIX-035, `unconfirmed`).
  */
 const META_MISSING =
   "the wrapper's closing marker did not come back complete, so the page may have been cut short: build, live, capture and " +
-  "platformMessages are missing. The outcome stands; if the script wrote, check its effects";
+  "platformMessages are missing; if the script wrote, check its effects";
 
 /** Copies the meta marker's known fields, typed; anything else in it is dropped. */
 function applyMeta(parsed: ParsedOutput, value: unknown): void {
@@ -936,8 +942,9 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
  * each is the one accepted; any other marked line is ignored with a warning.
  * Once a marker was read, the platform's own error lines go to `platformLog`
  * instead of `logs`, and `printedOnly` no longer applies: a compile error leaves no marker.
- * A marker without the complete meta marker after it keeps its outcome, with a warning (B-232);
- * a page with no marker at all is the runner's to judge.
+ * A result, error or capped marker without the complete meta marker after it is `unconfirmed`
+ * (FIX-035, OD-32: the runner makes it an unknown outcome); a page with no marker at all is the
+ * runner's to judge.
  */
 export function parseOutput(output: string, nonce: string, options: { printedOnly?: boolean } = {}): ParsedOutput {
   const parsed: ParsedOutput = { logs: [] };
@@ -968,6 +975,10 @@ export function parseOutput(output: string, nonce: string, options: { printedOnl
   if (extra > 0) parsed.warnings = [`${extra} extra result/error marker(s) in the output were ignored`];
   const lastMeta = meta.at(-1);
   if (lastMeta && lastMeta.value !== undefined) applyMeta(parsed, lastMeta.value);
-  if (parsed.marked && (!lastMeta || lastMeta.incomplete || !isObject(lastMeta.value))) parsed.warnings = [...(parsed.warnings ?? []), META_MISSING];
+  const metaMissing = !lastMeta || lastMeta.incomplete !== undefined || !isObject(lastMeta.value);
+  // The meta marker closes the run only after the outcome's marker (FIX-035).
+  const closed = lastMeta !== undefined && !metaMissing && (!accepted || marked.indexOf(lastMeta) > marked.indexOf(accepted));
+  if (accepted && !closed) parsed.unconfirmed = accepted.kind === "result" || accepted.kind === "capped" ? accepted.kind : "error";
+  else if (parsed.marked && metaMissing) parsed.warnings = [...(parsed.warnings ?? []), META_MISSING];
   return parsed;
 }

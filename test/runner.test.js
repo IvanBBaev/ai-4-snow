@@ -85,7 +85,7 @@ test("extra genuine markers are ignored with a warning", async () => {
   const { fetchImpl } = fakeInstance({
     "POST login.do": LOGIN_OK,
     "GET sys.scripts.do": { body: FORM },
-    "POST sys.scripts.do": scriptOutput((markers) => [`${markers.result}1`, `${markers.result}2`]),
+    "POST sys.scripts.do": scriptOutput((markers) => [`${markers.result}1`, `${markers.result}2`, `${markers.meta}{"capture":{}}`]),
   });
   const result = await runScript(profile, "return 2;", { fetchImpl });
   assert.equal(result.result, 2);
@@ -102,11 +102,25 @@ const COMPILE = "Script compilation error: missing ; before statement (null.null
 const JS_COMPILE = "Javascript compiler exception: missing ; before statement (null.null.script; line 1) in:";
 const NOISE_TABLE = [
   // [case, printed lines, ok, platformLog, platformError, error]
-  ["a result", (m) => [platformLine(NOISE), `${m.result}{"inserted":"abc"}`], true, [NOISE], undefined, undefined],
+  ["a result", (m) => [platformLine(NOISE), `${m.result}{"inserted":"abc"}`, `${m.meta}{"capture":{}}`], true, [NOISE], undefined, undefined],
   ["only the meta marker (no return value)", (m) => [platformLine(NOISE), `${m.meta}{"capture":{}}`], true, [NOISE], undefined, undefined],
-  ["a capped result", (m) => [`${m.capped}{"truncated":true,"chars":9,"shape":"string"}`, platformLine(NOISE)], true, [NOISE], undefined, undefined],
-  ["a compile-error line after a result", (m) => [`${m.result}1`, platformLine(COMPILE)], true, [COMPILE], undefined, undefined],
-  ["a thrown error", (m) => [platformLine(NOISE), `${m.error}{"message":"boom","line":3}`], false, [NOISE], undefined, { message: "boom", line: 3 }],
+  [
+    "a capped result",
+    (m) => [`${m.capped}{"truncated":true,"chars":9,"shape":"string"}`, platformLine(NOISE), `${m.meta}{"capture":{}}`],
+    true,
+    [NOISE],
+    undefined,
+    undefined,
+  ],
+  ["a compile-error line after a result", (m) => [`${m.result}1`, platformLine(COMPILE), `${m.meta}{"capture":{}}`], true, [COMPILE], undefined, undefined],
+  [
+    "a thrown error",
+    (m) => [platformLine(NOISE), `${m.error}{"message":"boom","line":3}`, `${m.meta}{"capture":{}}`],
+    false,
+    [NOISE],
+    undefined,
+    { message: "boom", line: 3 },
+  ],
   ["no marker: an escaped exception", () => ["before", platformLine(NOISE)], false, undefined, NOISE, undefined],
 ];
 
@@ -148,7 +162,7 @@ test("a P marker of the run before any S proves that the script did not run: com
 
 test("a rollback link in the status header counts only for a run that asked for rollback recording (B-255)", async () => {
   const id = "2".repeat(32);
-  const post = scriptOutput((m) => [`${m.result}1`], { header: `<hr/><a href="sys_rollback_context.do?sys_id=${id}">rollback</a>` });
+  const post = scriptOutput((m) => [`${m.result}1`, `${m.meta}{"capture":{}}`], { header: `<hr/><a href="sys_rollback_context.do?sys_id=${id}">rollback</a>` });
   const asked = await runScript(profile, "return 1;", { rollback: true, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
   const notAsked = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl });
   assert.deepEqual([asked.rollbackContext, notAsked.rollbackContext], [id, undefined]);
@@ -183,25 +197,88 @@ test("a completed page without the wrapper's markers is an unknown outcome, and 
   }
 });
 
-test("an outcome marker without the meta marker keeps its outcome with a warning; the meta marker alone is a run that returned nothing (B-232)", async () => {
-  const outcomes = [
-    [(m) => [`${m.result}1`], { ok: true, result: 1 }],
-    [(m) => [`${m.error}{"message":"boom"}`], { ok: false, failure: "script", error: { message: "boom" } }],
-    [(m) => [`${m.capped}{"truncated":true,"chars":9,"shape":"string"}`], { ok: true, capped: { chars: 9, shape: "string" } }],
+// FIX-035 (OD-32, amends B-232): the meta marker is printed after the outcome's marker, so a completed
+// page with an R, E or T marker of the run and no complete M marker after it may have been cut short:
+// exit 4 in read and write mode alike; what the marker carried is a log line, never the result.
+const UNCONFIRMED = /^The page came back with the wrapper's outcome marker but without its closing marker after it, .*the outcome is unknown/;
+const MODES = [
+  ["read", undefined],
+  ["write", { write: true, targets: { tables: [{ table: "incident", ops: ["update"] }], properties: [] } }],
+];
+
+test("an R, E or T marker without the M marker after it is an unknown outcome in read and write mode (FIX-035)", async () => {
+  const [history, context] = ["1".repeat(32), "2".repeat(32)];
+  const header = `<a href="sys_script_execution_history.do?sys_id=${history}">h</a><a href="sys_rollback_context.do?sys_id=${context}">r</a>`;
+  const markers = [
+    ["R", (m) => [`${m.result}{"n":1}`], 'unconfirmed result marker: {"n":1}'],
+    ["E", (m) => [`${m.error}{"message":"boom","line":2}`], "unconfirmed error marker: boom"],
+    ["T", (m) => [`${m.capped}{"truncated":true,"chars":9,"shape":"string"}`], "unconfirmed capped marker: a result of 9 characters stayed on the instance"],
   ];
-  for (const [lines, expected] of outcomes) {
-    const result = await runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(scriptOutput(lines))).fetchImpl });
-    const picked = Object.fromEntries(Object.keys(expected).map((key) => [key, result[key]]));
-    assert.deepEqual([picked, result.ran], [expected, "yes"]);
-    assert.ok(
-      result.warnings?.some((warning) => CLOSING.test(warning)),
-      JSON.stringify(result.warnings),
-    );
+  for (const [mode, hooks] of MODES) {
+    for (const [marker, lines, carried] of markers) {
+      const label = `${marker} × ${mode}`;
+      const instance = fakeFetch(
+        scriptsBackground(
+          scriptOutput((m) => ["row 1", ...lines(m)], { header }),
+          { "GET cancel_my_transaction.do": { body: "" } },
+        ),
+      );
+      const result = await runScript(profile, "return 1;", { rollback: true, ...(hooks ? { hooks } : {}), fetchImpl: instance.fetchImpl });
+      assert.deepEqual([result.ok, result.failure, result.ran, result.unconfirmed], [false, "unknown", "unknown", true], label);
+      assert.deepEqual(
+        [result.result, result.error, result.capped, result.warnings, result.platformLog],
+        [undefined, undefined, undefined, undefined, undefined],
+        label,
+      );
+      assert.match(result.message, UNCONFIRMED, label);
+      assert.deepEqual(result.logs, ["row 1", carried], label);
+      assert.deepEqual([result.historyId, result.rollbackContext], [history, context], label);
+      assert.deepEqual(instance.log(), ["POST login.do", "GET sys.scripts.do", "POST sys.scripts.do", "GET logout.do"], `${label}: no cancel`);
+      // A complete M marker after it keeps today's outcome.
+      const closed = await runScript(profile, "return 1;", {
+        ...(hooks ? { hooks } : {}),
+        fetchImpl: fakeFetch(scriptsBackground(scriptOutput((m) => [...lines(m), `${m.meta}{"capture":{}}`]))).fetchImpl,
+      });
+      assert.deepEqual(
+        [closed.ran, closed.failure, closed.unconfirmed, closed.warnings],
+        ["yes", marker === "E" ? "script" : undefined, undefined, undefined],
+        label,
+      );
+    }
   }
-  const nothing = await runScript(profile, "gs.print('x');", {
-    fetchImpl: fakeFetch(scriptsBackground(scriptOutput((m) => ["x", `${m.meta}{"capture":{}}`]))).fetchImpl,
+});
+
+test("an unconfirmed marker keeps the platform's lines in platformLog, with the warning (FIX-035)", async () => {
+  const result = await runScript(profile, "return 1;", {
+    fetchImpl: fakeFetch(scriptsBackground(scriptOutput((m) => [platformLine(NOISE), `${m.result}1`]))).fetchImpl,
   });
+  assert.deepEqual([result.failure, result.ran, result.platformLog, result.logs], ["unknown", "unknown", [NOISE], ["unconfirmed result marker: 1"]]);
+  assert.ok(
+    result.warnings?.some((warning) => /^platformLog: 1 platform error line\(s\) came back/.test(warning)),
+    JSON.stringify(result.warnings),
+  );
+});
+
+test("a forged marker counts as none: no M of the run closes a genuine R, and a forged R is no outcome (FIX-035)", async () => {
+  const forged = "0".repeat(32);
+  const send = (lines) => runScript(profile, "return 1;", { fetchImpl: fakeFetch(scriptsBackground(scriptOutput(lines))).fetchImpl });
+  const unclosed = await send((m) => [`${m.result}1`, `@@A4S:${forged}:M@@{"capture":{}}`]);
+  assert.deepEqual([unclosed.failure, unclosed.ran, unclosed.result], ["unknown", "unknown", undefined]);
+  assert.match(unclosed.message, UNCONFIRMED);
+  // A forged R with no marker of the run is B-232's page without markers, not an unconfirmed outcome.
+  const none = await send(() => [`@@A4S:${forged}:R@@1`]);
+  assert.deepEqual([none.failure, none.ran, none.result, none.unconfirmed], ["unknown", "unknown", undefined, undefined]);
+  assert.match(none.message, UNFINISHED);
+  // The meta marker alone is a run that returned nothing.
+  const nothing = await send((m) => ["x", `${m.meta}{"capture":{}}`]);
   assert.deepEqual([nothing.ok, nothing.ran, nothing.result, nothing.warnings, nothing.logs], [true, "yes", undefined, undefined, ["x"]]);
+  // A meta marker that holds no JSON object is a run that returned nothing, with the warning.
+  const bare = await send((m) => [`${m.meta}null`]);
+  assert.deepEqual([bare.ok, bare.ran], [true, "yes"]);
+  assert.ok(
+    bare.warnings?.some((warning) => CLOSING.test(warning)),
+    JSON.stringify(bare.warnings),
+  );
 });
 
 test("--raw: a completed page without markers is unchanged (B-232)", async () => {

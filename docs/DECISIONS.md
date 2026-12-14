@@ -6227,6 +6227,26 @@ or an earlier entry disagrees, the entry here wins.
   file (its title).
 - **Source:** the owner's answers in the chat of 2026-12-14 (E9-Q1).
 
+### OD-70 — Decision epoch E10: the six parked items of 0.9-internal return to todo
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Decision:**
+  - The unpark (E10-Q1): the six parked items of milestone 0.9-internal return to `todo`:
+    B-142 (GUARD-SHIM, parked by OD-63 E3-Q1), B-344 (LEDGER-OVERLAY, closed by OD-56), B-331
+    and B-954 (merged into B-918 by OD-52), B-927 (a section of B-955 by OD-52) and B-926
+    (CASCADE, after P16 by OD-52). For B-142 this entry is the written authorisation and the
+    epoch its parking asked for.
+  - Only the status changes. Lane, milestone, priority, dependencies and specs stay as they are.
+    B-142 is claimable now (B-017 is done); the other five still wait for their dependencies,
+    most of them in story-v1.
+  - Open until the owner answers them: the milestone of the five items that wait for story-v1
+    work (E10-Q2), whether the OD-52 merges into B-918 and B-955 are undone (E10-Q3), and
+    whether OD-52, OD-56 and OD-63 are amended for these items beyond their status (E10-Q4).
+- **Reason:** the owner's instruction in the chat of 2026-12-14, after asking why the parked
+  items did not count towards 0.9-internal: "return them".
+- **Affects:** the status files of the six items, the ROADMAP's work-item table and
+  release-progress block.
+- **Source:** the owner's answer in the chat of 2026-12-14 (E10-Q1).
+
 ---
 
 ## Open owner decisions

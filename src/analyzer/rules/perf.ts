@@ -8,10 +8,16 @@
 // `sys_email`, `ecc_queue`) without a `sys_created_on` window; only `--allow-heavy` lets the
 // latter through (never `--force` or a suppression comment).
 //
-// A query's filter is read flow-insensitively (records.ts). A filter the analyzer cannot
-// read (a computed encoded query or field name) gives no PERF-UNBOUNDED-QUERY or
-// PERF-HOT-TABLE-SCAN finding; PERF-HUGE-TABLE still blocks it unless a string in it names
-// the window field, with medium confidence. A limited read without an order stops at its
+// A query's filter is read flow-insensitively (records.ts), except for PERF-HUGE-TABLE, which
+// judges each query of a record on its own (FIX-006): the conditions added since the last write
+// of the variable that reaches the query, before the query and on its path, a query in a
+// function placed at the function's calls (runs.ts); a condition left out lowers the finding's
+// confidence to medium. Its tables are the literal huge tables the
+// constructor's argument can take (table-args.ts). A filter the analyzer cannot read (a computed encoded query or field name)
+// gives no PERF-UNBOUNDED-QUERY or PERF-HOT-TABLE-SCAN finding; PERF-HUGE-TABLE still blocks it
+// unless a string in it names a condition on the window field, with medium confidence. A
+// script that does not parse gets PERF-HUGE-TABLE from the fallback scan
+// (`hugeTableTextFinding`). A limited read without an order stops at its
 // first rows, so it is no PERF-HOT-TABLE-SCAN either. With knowledge, a descendant of a hot
 // table (incident of task) is hot too. The wrapper's `A4S.count(table, query)` is the
 // GlideAggregate COUNT it runs, with `query` as its encoded query (B-253), so the table rules
@@ -19,13 +25,15 @@
 // query after a loop is not in it. PERF-NONINDEXED-FILTER needs the `indexes` dataset of
 // knowledge snapshot v2, which does not exist yet; it is not implemented.
 
-import type { AnyNode, CallExpression, MemberExpression, Statement } from "../../../vendor/acorn/acorn.mjs";
+import type { AnyNode, CallExpression, MemberExpression, NewExpression, Statement } from "../../../vendor/acorn/acorn.mjs";
 import { HOT_TABLES, hotTable, matchesPattern } from "../api.js";
 import { isFunction, staticPropertyName } from "../ast.js";
 import hotTablesData from "../data/hot-tables.json" with { type: "json" };
+import { ENCODED_QUERY_OPERATORS } from "../encoded-query.js";
 import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
-import type { Binding } from "../scope.js";
-import type { Confidence, Position } from "../types.js";
+import type { Binding, Definition } from "../scope.js";
+import type { Source } from "../source.js";
+import type { Confidence, Finding, Position } from "../types.js";
 import { aliasedGlobalName, globalName } from "../values.js";
 import { describeLoop, type FinishContext, type LoopFrame, type WalkContext, type WalkRule } from "../walk.js";
 import {
@@ -34,13 +42,19 @@ import {
   filterHolds,
   filterOf,
   isSelectiveOperator,
+  emptyValue,
   recordTracker,
-  stringFragments,
+  UNKNOWN_OPERAND,
   unwrap,
   type Condition,
   type Filter,
   type KnowledgeHooks,
+  type MemberUse,
+  type RecordTracker,
+  type RecordUse,
 } from "./records.js";
+import { MAX_RUN_POINTS, runs, type RunPoint, type Runs } from "./runs.js";
+import { tableArgs, type TableArgs } from "./table-args.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
 export const PERF_RULES: readonly RuleDef[] = [
@@ -61,6 +75,8 @@ export const PERF_RULES: readonly RuleDef[] = [
 export interface PerfRuleOptions extends Pick<KnowledgeHooks, "parentOf"> {
   /** The row count of a table (knowledge snapshot v2 `row_counts`, which builds do not have yet). */
   rowCount?: (table: string) => number | undefined;
+  /** The script is sent unwrapped (`--raw`): its top-level functions are globals (runs.ts). */
+  raw?: boolean;
 }
 
 /** A table with at least this many rows is large (reviews/07 §4.3). */
@@ -92,10 +108,64 @@ export function hugeTable(table: string): HugeTable | undefined {
   return HUGE_TABLES.find((e) => matchesPattern(e.table, table));
 }
 
+const isHuge = (table: string): boolean => hugeTable(table) !== undefined;
+
+/**
+ * Queries of one variable whose filters PERF-HUGE-TABLE reads one by one (FIX-006). Past it, a
+ * query on a huge table counts as one whose filter the analyzer cannot read: it blocks with
+ * medium confidence (fail closed), and the cost stays linear in the script.
+ */
+export const MAX_QUERIES_PER_RECORD = 64;
+
+/**
+ * PERF-HUGE-TABLE for a script the analyzer cannot parse (FIX-006): the fallback scan reads no
+ * query, so a string literal that is a huge table's name blocks, with medium confidence, unless a
+ * string literal holds a window condition: an encoded-query condition on `sys_created_on`
+ * (`'sys_created_on>=…'`), or the literal `'sys_created_on'` followed, after a comma, by a
+ * literal operator that narrows the rows (`addQuery('sys_created_on', '>=', …)`). A comment, an
+ * `orderBy('sys_created_on')` or any other mention does not count. `literals` are the script's
+ * string literals in source order, with the offsets of each.
+ */
+export function hugeTableTextFinding(source: Source, literals: ReadonlyArray<{ start: number; end: number; value: string }>): Finding | undefined {
+  const window = literals.some(
+    (literal, i) =>
+      // A literal joined with `+` to an expression that is no string literal has a value after
+      // it the scan does not read (joined literals are literals of their own).
+      namesWindow(/^\s*\+\s*[^\s'"`]/.test(source.text.slice(literal.end)) ? literal.value + UNKNOWN_OPERAND : literal.value) ||
+      (literal.value === "sys_created_on" &&
+        literals[i + 1] !== undefined &&
+        /^\s*,\s*$/.test(source.text.slice(literal.end, literals[i + 1]!.start)) &&
+        boundsRows(literals[i + 1]!.value) &&
+        // A value must follow the operator: not none, `''`, `null`, `undefined` or `void`.
+        !/^\s*(?:\)|,\s*(?:null\b|undefined\b|void\b|''|""|``))/.test(source.text.slice(literals[i + 1]!.end))),
+  );
+  if (window) return undefined;
+  const hit = literals.find((literal) => /^[A-Za-z0-9_]+$/.test(literal.value) && hugeTable(literal.value) !== undefined);
+  if (!hit) return undefined;
+  const { line, column } = source.positionAt(hit.start);
+  return {
+    rule: HEAVY_RULE,
+    action: "block",
+    resolve: "fix",
+    line,
+    column,
+    snippet: source.snippet(line, column),
+    message:
+      `The script names ${hit.value}, a rotated or huge table, and no sys_created_on window the text scan can read: a query on it scans the whole table ` +
+      "and can stall a node. The script does not parse, so a text scan found this; fix the syntax for an exact check.",
+    fix: "Add a time window to the query, e.g. addQuery('sys_created_on', '>=', gs.hoursAgoStart(1)). " + FULL_SCAN_CONSENT,
+    unlock: "--allow-heavy",
+    confidence: "medium",
+  };
+}
+
 // ---------------------------------------------------------------------------------------
 
 const RECORD_QUERY = new Set(["query", "_query"]);
+const RECORD_GET = new Set(["get", "_get"]);
 const RECORD_FETCH = new Set(["query", "_query", "get", "_get"]);
+/** Record methods that add a condition to the record's next query. */
+const CONDITION_METHODS = new Set(["addQuery", "addEncodedQuery", "addNullQuery", "addNotNullQuery", "addActiveQuery", "addInactiveQuery"]);
 /** GlideQuery calls that read rows. */
 const GLIDE_QUERY_READS = new Set(["select", "selectOne", "get", "getBy", "count", "avg", "max", "min", "sum"]);
 /** Array methods whose callback runs once per element. */
@@ -123,11 +193,88 @@ const conditionOn =
   (c: Condition): boolean =>
     c.field !== undefined && keys.includes(c.field) && isSelectiveOperator(c.operator);
 
+/**
+ * The operators that bound the rows of a huge table (FIX-006): a comparison of the field with a
+ * value. Any other operator bounds nothing: one the analyzer cannot read (`?`) or does not know,
+ * a pattern (`LIKE`, `STARTSWITH`, `ENDSWITH`), a part of a date (`DATEPART`), a change
+ * (`CHANGESFROM`), `DYNAMIC`, `INSTANCEOF`, and a comparison of two fields of the row (`SAMEAS`,
+ * `GT_FIELD`, `MORETHAN`, …).
+ */
+const BOUNDING_OPERATORS: ReadonlySet<string> = new Set([
+  "=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "IN",
+  "BETWEEN",
+  "ON",
+  "RELATIVEGT",
+  "RELATIVEGE",
+  "RELATIVELT",
+  "RELATIVELE",
+  "RELATIVEEE",
+]);
+/** A key (`huge.keySets`) picks rows only by `=` or `IN`; a range on it bounds nothing. */
+const KEY_OPERATORS: ReadonlySet<string> = new Set(["=", "IN"]);
+/** As written: whether the platform reads a lower-case operator is not known (fail closed). */
+const boundsRows = (operator: string, operators: ReadonlySet<string> = BOUNDING_OPERATORS): boolean => operators.has(operator);
+
+/** A condition that bounds a huge table's rows on one of `keys`, with a value. */
+const boundOn =
+  (keys: readonly string[], operators: ReadonlySet<string>) =>
+  (c: Condition): boolean =>
+    c.field !== undefined && keys.includes(c.field) && boundsRows(c.operator, operators) && c.empty !== true;
+
 const isIdEquality = (c: Condition): boolean => c.field === "sys_id" && (c.operator === "=" || c.operator.toUpperCase() === "IN");
 
-// A field name in a piece of an encoded query: field names are lower case, and the operator
-// after them is upper case or a symbol (`sys_created_onRELATIVEGT@…`, `sys_created_on>…`).
-const mentions = (fragments: readonly string[], key: string): boolean => fragments.some((f) => new RegExp(`(^|[^a-z0-9_.])${key}(?![a-z0-9_.])`).test(f));
+// A condition on a field in an encoded query built at run time (FIX-006; `stringFragments` in
+// records.ts gives each expression as one string, an operand the analyzer does not know as
+// UNKNOWN_OPERAND, which is taken as a value): the field name at the start of the query or right
+// after a `^` that ends a term (an odd run of carets: `^^` is an escaped caret in a value), then
+// an operator that narrows the rows (`sys_created_onRELATIVEGT@…`, `^sys_created_on>…`), and a
+// next condition term (past ORDERBY and GROUPBY ones) that does not start with `OR` (an
+// alternative of the window) or `NQ`. A name
+// anywhere else (after ORDERBY, ORDERBYDESC, GROUPBY or `^OR`, inside a value, after an unknown
+// operand), or with no operator after it, is no condition. The operator is the longest one
+// there (`INSTANCEOF` is no `IN`), and a value must follow it: not `^`, the end, or a second `=`.
+const OPERATORS_LONGEST_FIRST = [...ENCODED_QUERY_OPERATORS].sort((a, b) => b.length - a.length);
+/** A term separator: a caret that ends an odd run of carets. */
+const TERM_START = "(?:^|(?<!\\^)(?:\\^\\^)*\\^)";
+// A filter names no window at all when it holds `^NQ` (another OR-ed query may have none), when
+// `^OR`, `^NQ` or a split of them (`^`, `^O`, `^N`) comes before an unknown operand or ends it,
+// when `NQ`/`OR` follows one, or when an unknown operand stands where a term starts (it may hold
+// `^NQ` itself).
+const ALTERNATIVE = new RegExp(`(?:^|\\^)NQ|${UNKNOWN_OPERAND}(?:NQ|OR)|${TERM_START}(?:OR?|NQ?)?(?:${UNKNOWN_OPERAND}|$)`);
+/** The offset where the term after the one at `from` starts, if any. */
+function nextTerm(text: string, from: number): number | undefined {
+  for (let i = text.indexOf("^", from); i >= 0; i = text.indexOf("^", i)) {
+    let end = i;
+    while (text[end] === "^") end++;
+    if ((end - i) % 2 === 1) return end;
+    i = end;
+  }
+  return undefined;
+}
+const mentions = (fragments: readonly string[], key: string, operators: ReadonlySet<string> = BOUNDING_OPERATORS): boolean => {
+  if (fragments.some((f) => ALTERNATIVE.test(f))) return false;
+  const term = new RegExp(`${TERM_START}${key}`, "g");
+  return fragments.some((f) =>
+    [...f.matchAll(term)].some((match) => {
+      const at = match.index + match[0].length;
+      const operator = OPERATORS_LONGEST_FIRST.find((op) => f.startsWith(op, at));
+      if (operator === undefined || !boundsRows(operator, operators)) return false;
+      const value = f[at + operator.length];
+      if (value === undefined || value === "^" || value === "=") return false;
+      // An ORDERBY or GROUPBY term is no condition: the next condition term decides.
+      let next = nextTerm(f, match.index + match[0].length);
+      while (next !== undefined && /^(?:ORDERBY|GROUPBY)/.test(f.slice(next, next + 7))) next = nextTerm(f, next);
+      return next === undefined || !/^(?:OR|NQ)/.test(f.slice(next, next + 2));
+    }),
+  );
+};
+/** A string that holds a window condition in encoded-query form (`sys_created_on>=…`). */
+const namesWindow = (value: string): boolean => mentions([value], HOT_TABLES.rangeKeys[0] ?? "sys_created_on");
 
 interface Reported {
   rule: string;
@@ -148,17 +295,22 @@ interface QuerySite {
   aggregate: boolean;
   /** The filter is one encoded-query string (`A4S.count`): the fix names a condition, not addQuery. */
   encoded?: boolean;
+  /** A condition was left out: it is added after the query or on a path the query does not take (FIX-006). */
+  excluded?: boolean;
 }
 
 /** The PERF-* rules, as one rule of the shared walk. */
 export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   const tracker = recordTracker();
+  const args = tableArgs(isHuge);
+  const calls = runs({ raw: options.raw === true });
   const reported = new Set<string>();
   /** Queries in loops, decided in `finish` (the setLimit of the loop's record may come later). */
   const inLoop: Array<{ position: Position; what: string; depth: number; driver?: Binding; small: boolean }> = [];
-  const glideQueries: QuerySite[] = [];
+  /** GlideQuery reads, judged in `finish` (a helper's call may come after the read). */
+  const glideQueries: Array<{ node: CallExpression; method: string }> = [];
   /** `A4S.count(table, query)`: a GlideAggregate COUNT with an encoded query (B-253). */
-  const counts: QuerySite[] = [];
+  const counts: Array<{ node: CallExpression; site: QuerySite }> = [];
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -249,20 +401,22 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     }
 
     if (method !== undefined && GLIDE_QUERY_READS.has(method) && ctx.valueOf(callee.object).some((v) => v.kind === "GQ")) {
-      const site = glideQuerySite(node, method, ctx);
-      if (site) glideQueries.push(site);
+      glideQueries.push({ node, method });
     }
 
     const count = ctx.values.implicitAggregate(node);
     if (count) {
       const tables = new Set(count.record.map((v) => (v.kind === "GR" ? v.table : null)));
       counts.push({
-        what: "A4S.count()",
-        table: tables.size === 1 ? [...tables][0]! : null,
-        filter: encodedQueryFilter(count.query, ctx),
-        position: positionOf(callee.property),
-        aggregate: true,
-        encoded: true,
+        node,
+        site: {
+          what: "A4S.count()",
+          table: tables.size === 1 ? [...tables][0]! : null,
+          filter: encodedQueryFilter(count.query, ctx),
+          position: positionOf(callee.property),
+          aggregate: true,
+          encoded: true,
+        },
       });
     }
   };
@@ -362,6 +516,11 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     }
 
     for (const record of records) {
+      // PERF-HUGE-TABLE judges each query on its own (FIX-006); the other rules the record's first.
+      let heavy = false;
+      for (const site of recordQuerySites(record, tracker, args, calls, ctx)) {
+        if (site.tables.some((table) => hugeRule({ ...site, table }, ctx))) heavy = true;
+      }
       const query = record.members.find((m) => m.call && m.name !== undefined && RECORD_QUERY.has(m.name));
       if (query) {
         const site: QuerySite = {
@@ -372,7 +531,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
           aggregate: record.cls === "GlideAggregate",
         };
         const loops = record.members.some((m) => m.loopTest && (m.name === "next" || m.name === "_next"));
-        if (!tableRules(site, ctx) && loops && !site.aggregate && record.cls !== undefined) unboundedQuery(site, ctx);
+        if (!heavy && !hotRule(site, ctx) && loops && !site.aggregate && record.cls !== undefined) unboundedQuery(site, ctx);
       }
       for (const use of record.members) {
         if (use.name === "getRowCount" && use.call && record.cls !== undefined && record.cls !== "GlideAggregate") {
@@ -401,38 +560,57 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       }
     }
 
-    for (const site of glideQueries) tableRules(site, ctx);
-    for (const site of counts) tableRules(site, ctx);
+    for (const { node, method } of glideQueries) {
+      for (const site of glideQuerySites(node, method, args, ctx)) if (!hugeRule(site, ctx)) hotRule(site, ctx);
+    }
+    for (const { node, site } of counts) {
+      const tables = site.table === null ? args.tables(node.arguments[0], ctx) : [site.table];
+      for (const table of tables) if (!hugeRule({ ...site, table }, ctx)) hotRule({ ...site, table }, ctx);
+    }
   };
 
-  /** PERF-HUGE-TABLE, else PERF-HOT-TABLE-SCAN; true when one fired. */
-  const tableRules = (site: QuerySite, ctx: FinishContext): boolean => {
+  /** PERF-HUGE-TABLE; true when it fired. */
+  const hugeRule = (site: QuerySite, ctx: FinishContext): boolean => {
     if (site.table === null || site.filter.single || filterHolds(site.filter, isIdEquality)) return false;
     const { filter, table } = site;
-    const window = conditionOn(HOT_TABLES.rangeKeys);
     const huge = hugeTable(table);
-    if (huge) {
-      const keySets = huge.keySets ?? [];
-      const selective = filterHolds(filter, window) || keySets.some((set) => set.every((key) => filterHolds(filter, conditionOn([key]))));
-      const named = filter.unknown && [...HOT_TABLES.rangeKeys, ...keySets.flat()].some((key) => mentions(filter.fragments, key));
-      if (selective || named) return false;
-      const keys = keySets.map((set) => set.join(" and ")).join(" or ");
-      const example = site.encoded
-        ? " to the query, e.g. sys_created_on>=javascript:gs.hoursAgoStart(1)"
-        : ", e.g. addQuery('sys_created_on', '>=', gs.hoursAgoStart(1))";
-      report(ctx, {
-        rule: HEAVY_RULE,
-        action: "block",
-        message:
-          `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
-          `it scans the whole table and can stall a node.${filter.unknown ? " The analyzer cannot read the whole filter." : ""}`,
-        position: site.position,
-        fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ` + FULL_SCAN_CONSENT,
-        unlock: "--allow-heavy",
-        ...(filter.unknown ? { confidence: "medium" as const } : {}),
-      });
-      return true;
-    }
+    if (!huge) return false;
+    const window = boundOn(HOT_TABLES.rangeKeys, BOUNDING_OPERATORS);
+    const keySets = huge.keySets ?? [];
+    const selective = filterHolds(filter, window) || keySets.some((set) => set.every((key) => filterHolds(filter, boundOn([key], KEY_OPERATORS))));
+    const named =
+      filter.unknown &&
+      (HOT_TABLES.rangeKeys.some((key) => mentions(filter.fragments, key)) ||
+        keySets.some((set) => set.length > 0 && set.every((key) => mentions(filter.fragments, key, KEY_OPERATORS))));
+    if (selective || named) return false;
+    const keys = keySets.map((set) => set.join(" and ")).join(" or ");
+    const example = site.encoded
+      ? " to the query, e.g. sys_created_on>=javascript:gs.hoursAgoStart(1)"
+      : ", e.g. addQuery('sys_created_on', '>=', gs.hoursAgoStart(1))";
+    const doubt =
+      (filter.unknown ? " The analyzer cannot read the whole filter." : "") +
+      (site.excluded
+        ? " A condition the analyzer cannot place before the query, after the last write of its variable and on its path, does not limit it."
+        : "");
+    report(ctx, {
+      rule: HEAVY_RULE,
+      action: "block",
+      message:
+        `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
+        `it scans the whole table and can stall a node.${doubt}`,
+      position: site.position,
+      fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ` + FULL_SCAN_CONSENT,
+      unlock: "--allow-heavy",
+      ...(filter.unknown || site.excluded ? { confidence: "medium" as const } : {}),
+    });
+    return true;
+  };
+
+  /** PERF-HOT-TABLE-SCAN; true when it fired. A huge table is PERF-HUGE-TABLE's alone. */
+  const hotRule = (site: QuerySite, ctx: FinishContext): boolean => {
+    if (site.table === null || site.filter.single || filterHolds(site.filter, isIdEquality)) return false;
+    const { filter, table } = site;
+    if (hugeTable(table)) return false;
     const hot = hotTable(table, options.parentOf);
     // A limited, unordered read stops at its first rows: the database does not scan the table.
     if (!hot || filter.unknown || (filter.limited && !filter.ordered && !site.aggregate)) return false;
@@ -472,36 +650,366 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     },
     finish,
   };
-  return composeRules("perf", [tracker.rule, own]);
+  return composeRules("perf", [tracker.rule, args.rule, calls.rule, own]);
 }
 
-/** The table and filter of a GlideQuery read, from its call chain (`new GlideQuery(t).where(…).select()`). */
-function glideQuerySite(node: CallExpression, method: string, ctx: WalkContext): QuerySite | undefined {
-  const links: Array<{ name: string; call: CallExpression }> = [{ name: method, call: node }];
-  let current: AnyNode = unwrap((node.callee as MemberExpression).object);
-  for (let hops = 0; hops < 50; hops++) {
-    if (current.type === "CallExpression") {
-      const callee = unwrap(current.callee);
-      if (callee.type !== "MemberExpression") return undefined;
-      const name = staticPropertyName(callee);
-      if (name === undefined) return undefined;
-      links.push({ name, call: current });
-      current = unwrap(callee.object);
+/** The huge tables a write of a record variable can name: its value's, or every literal its constructor's argument can take. */
+function writeTables(definitions: readonly Definition[], args: TableArgs, ctx: FinishContext, memo?: Map<Definition, readonly string[]>): Set<string> {
+  const tables = new Set<string>();
+  for (const definition of definitions) {
+    const known = memo?.get(definition);
+    if (known) {
+      for (const table of known) tables.add(table);
       continue;
     }
-    if (current.type === "Identifier") {
-      const binding = ctx.binding(current);
-      const definition = binding?.definitions.length === 1 ? binding.definitions[0] : undefined;
-      if (!definition?.value) return undefined;
-      current = unwrap(definition.value);
-      continue;
-    }
-    break;
+    const own = oneWriteTables(definition, args, ctx);
+    memo?.set(definition, own);
+    for (const table of own) tables.add(table);
   }
-  if (current.type !== "NewExpression") return undefined;
-  const value = ctx.valueOf(current).find((v) => v.kind === "GQ");
-  if (!value || value.kind !== "GQ") return undefined;
-  const filter: Filter = { groups: [[]], unknown: false, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
+  return tables;
+}
+
+/** The huge tables one write can name. */
+function oneWriteTables(definition: Definition, args: TableArgs, ctx: FinishContext): string[] {
+  if (!definition.value) return [];
+  const tables = new Set<string>();
+  const value = unwrap(definition.value);
+  const records = ctx.valueOf(value).filter((v) => v.kind === "GR");
+  for (const v of records) if (v.table !== null && isHuge(v.table)) tables.add(v.table);
+  if (records.some((v) => v.table === null) && (value.type === "NewExpression" || value.type === "CallExpression")) {
+    for (const table of args.tables(value.arguments[0], ctx)) tables.add(table);
+  }
+  return [...tables];
+}
+
+/**
+ * One function around a query, for {@link recordQuerySites}: level 0 is the query's own function,
+ * then each function it is written in, out to the program. `points` are where the inner level
+ * runs in this one (level 0: the query itself), undefined when the analyzer cannot tell; `first`
+ * and `last` bound them; `paths` hold the arms around each point. `loops` are chains of loops
+ * around a point, outermost first (each loop holds the next), and the function itself when it may
+ * run more than once.
+ */
+interface Level {
+  fn: AnyNode;
+  points: readonly RunPoint[] | undefined;
+  first: number;
+  last: number;
+  paths: ReadonlyArray<ReadonlySet<AnyNode>>;
+  loops: ReadonlyArray<readonly AnyNode[]>;
+}
+
+/** The levels 1… around the queries of `fn` (see {@link Level}), out to the program. */
+function outerLevels(fn: AnyNode, calls: Runs, ctx: FinishContext): Level[] {
+  const levels: Level[] = [];
+  let inner = fn;
+  for (let outer = calls.parentOf(inner); outer !== undefined; inner = outer, outer = calls.parentOf(outer)) {
+    const points = calls.pointsIn(inner, outer, ctx);
+    const loops = points ? points.map((p) => p.loops) : [];
+    if (isFunction(outer) && calls.repeats(outer, ctx)) loops.push([outer]);
+    levels.push({
+      fn: outer,
+      points,
+      first: points ? Math.min(...points.map((p) => p.start)) : 0,
+      last: points ? Math.max(...points.map((p) => p.end)) : 0,
+      paths: points ? points.map((p) => new Set(p.arms)) : [],
+      loops,
+    });
+  }
+  return levels;
+}
+
+const within = (node: { start: number; end: number }, outer: AnyNode): boolean => node.start >= outer.start && node.end <= outer.end;
+
+/** The innermost loop of `chains` (see {@link Level.loops}) that holds `node`; a binary search per chain. */
+function innermostLoop(node: { start: number; end: number }, chains: ReadonlyArray<readonly AnyNode[]>): AnyNode | undefined {
+  let best: AnyNode | undefined;
+  for (const chain of chains) {
+    let low = 0;
+    let high = chain.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (within(node, chain[mid]!)) low = mid + 1;
+      else high = mid;
+    }
+    const loop = low > 0 ? chain[low - 1] : undefined;
+    if (loop && (!best || loop.start > best.start)) best = loop;
+  }
+  return best;
+}
+
+/**
+ * True when code with the arms `arms` runs on every path to each point: arms are the arms among
+ * a node's ancestors, so the innermost one being around a point puts all of them there.
+ */
+const onEveryPath = (arms: readonly AnyNode[], paths: ReadonlyArray<ReadonlySet<AnyNode>>): boolean =>
+  arms.length === 0 || paths.every((path) => path.has(arms[arms.length - 1]!));
+
+/**
+ * The queries of a record, for PERF-HUGE-TABLE (FIX-006): each `query()`, and each
+ * `get(field, value)` on another field than `sys_id` (a condition with a limit of 1).
+ *
+ * Writes and conditions are placed in the order they run in: one in the query's function by its
+ * offset; one in a function the query's function is written in by the calls through which the
+ * query runs there (runs.ts), before all of them, after all of them, or between (which reaches
+ * the query); a function the analyzer cannot follow there places nothing (fail closed). A query
+ * belongs to the last write of its variable that runs before it on its path, to every write
+ * between that one and it, to a write after it in a loop around it (the loop's next turn; a
+ * function that may run more than once is such a loop for its own code) and to a write in
+ * another function (a closure), unless that function runs only after the query, from a call in
+ * a function around it and in no loop there. Its tables are the huge tables those writes can
+ * name. Its filter holds the conditions added after the last of those writes before the query
+ * (and after the start of the innermost loop that carries a later write), on the query's path;
+ * none when a closure or a write the analyzer cannot place may reach it, and none for
+ * `get(field, value)`, which runs a query of its own. Any other condition of the record is left
+ * out and marks the site `excluded`. Past {@link MAX_QUERIES_PER_RECORD} queries, a query's
+ * tables are those of every write of the variable and its filter is unknown.
+ */
+function recordQuerySites(
+  record: RecordUse,
+  tracker: RecordTracker,
+  args: TableArgs,
+  calls: Runs,
+  ctx: FinishContext,
+): Array<QuerySite & { tables: string[] }> {
+  const sites: Array<QuerySite & { tables: string[] }> = [];
+  const definitions = record.binding.definitions;
+  let everyTable: string[] | undefined;
+  let judged = 0;
+  const memo = new Map<Definition, readonly string[]>();
+  const outer = new Map<AnyNode, Level[]>();
+  const levelIndex = new Map<AnyNode, Map<AnyNode, number>>();
+  const big = ctx.program.end + 1;
+  for (const query of record.members) {
+    const call = query.call;
+    if (!call || query.name === undefined) continue;
+    const isGet = RECORD_GET.has(query.name);
+    if (!RECORD_QUERY.has(query.name) && !(isGet && call.arguments.length >= 2)) continue;
+    const getField = isGet ? (call.arguments[0]?.type === "SpreadElement" ? undefined : ctx.values.stringOf(call.arguments[0]!)) : undefined;
+    if (isGet && getField === "sys_id") continue;
+    const site = {
+      what: `${record.binding.name}.${query.name}()`,
+      table: null,
+      position: positionOf(query.member.property),
+      aggregate: record.cls === "GlideAggregate",
+    };
+
+    if (judged++ >= MAX_QUERIES_PER_RECORD) {
+      everyTable ??= [...writeTables(definitions, args, ctx, memo)];
+      const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
+      if (everyTable.length > 0) sites.push({ ...site, tables: everyTable, filter });
+      continue;
+    }
+
+    const at = query.member.start;
+    let levels = outer.get(query.fn);
+    if (!levels) outer.set(query.fn, (levels = outerLevels(query.fn, calls, ctx)));
+    const own: Level = {
+      fn: query.fn,
+      points: [{ start: at, end: at, arms: query.arms, loops: query.loops }],
+      first: at,
+      last: at,
+      paths: [new Set(query.arms)],
+      loops: isFunction(query.fn) && calls.repeats(query.fn, ctx) ? [query.loops, [query.fn]] : [query.loops],
+    };
+    const all = [own, ...levels];
+    let index = levelIndex.get(query.fn);
+    if (!index) levelIndex.set(query.fn, (index = new Map([query.fn, ...levels.map((l) => l.fn)].map((fn, i) => [fn, i]))));
+    const levelOf = index;
+    const depth = levels.length;
+    const queryOrder = depth * big + at;
+
+    // Where a write or a condition runs, relative to the query: its order (an earlier level's
+    // code before the query's call runs first, a later one after) and whether it is on the
+    // query's path; "outside" in another function, "unknown" where the analyzer cannot tell.
+    type Place = { order: number; level: number; onPath: boolean } | "outside" | "unknown";
+    const place = (fn: AnyNode, start: number, end: number, arms: readonly AnyNode[]): Place => {
+      const level = levelOf.get(fn);
+      if (level === undefined) return "outside";
+      const l = all[level]!;
+      if (!l.points) return "unknown";
+      if (level === 0) return { order: queryOrder - at + start, level, onPath: onEveryPath(arms, l.paths) };
+      if (end <= l.first) return { order: (depth - level) * big + start, level, onPath: onEveryPath(arms, l.paths) };
+      if (start >= l.last) return { order: (depth + level) * big + start, level, onPath: false };
+      return "unknown";
+    };
+
+    // A function that writes the variable elsewhere has not run yet when its every call comes
+    // after the query, in a function around it, and in no loop there.
+    const idle = new Map<AnyNode, boolean>();
+    const isIdle = (fn: AnyNode): boolean => {
+      let answer = idle.get(fn);
+      if (answer === undefined) {
+        const entries = calls.entries(fn, ctx);
+        // Past MAX_RUN_POINTS calls the answer is no (fail closed): the cost stays linear.
+        answer =
+          entries !== undefined &&
+          entries.length <= MAX_RUN_POINTS &&
+          entries.every((e) => {
+            const level = levelOf.get(e.caller);
+            const l = level === undefined ? undefined : all[level];
+            return !e.iterated && l?.points !== undefined && e.start >= l.last && innermostLoop(e, l.loops) === undefined;
+          });
+        idle.set(fn, answer);
+      }
+      return answer;
+    };
+
+    const sequential: Array<{ d: Definition; order: number; onPath: boolean }> = [];
+    const later: Array<{ d: Definition; order: number }> = [];
+    const carried: Definition[] = [];
+    const reachAnyTime: Definition[] = [];
+    let loopStart = -Infinity;
+    for (const d of definitions) {
+      const write = tracker.writeAt(d.node) ?? { arms: [], fn: query.fn };
+      const p = place(write.fn, d.node.start, d.node.end, write.arms);
+      if (p === "outside") {
+        if (!isIdle(write.fn)) reachAnyTime.push(d);
+      } else if (p === "unknown") reachAnyTime.push(d);
+      else if (p.order < queryOrder) sequential.push({ d, order: p.order, onPath: p.onPath });
+      else {
+        later.push({ d, order: p.order });
+        // A write after the query in a loop around it reaches the query on the loop's next turn.
+        const loop = innermostLoop(d.node, all[p.level]!.loops);
+        if (loop) {
+          carried.push(d);
+          loopStart = Math.max(loopStart, (depth - p.level) * big + loop.start);
+        }
+      }
+    }
+    sequential.sort((a, b) => a.order - b.order);
+    let from = -1;
+    for (let i = sequential.length - 1; i >= 0; i--) {
+      if (sequential[i]!.onPath) {
+        from = i;
+        break;
+      }
+    }
+    const reaching = [...(from >= 0 ? sequential.slice(from) : sequential).map((s) => s.d), ...carried, ...reachAnyTime];
+    const tables = writeTables(reaching.length > 0 ? reaching : definitions, args, ctx, memo);
+    if (tables.size === 0) continue;
+    // Conditions count from the last write before the query (a conditional one too: it may have
+    // made a fresh record), from the start of the innermost loop that carries a later write, and
+    // not at all when a write may reach the query at any time (fail closed).
+    const segment = from >= 0 ? sequential[from]!.order : -Infinity;
+    let start = sequential.length > 0 ? sequential[sequential.length - 1]!.order : -Infinity;
+    if (carried.length > 0) start = Math.max(start, loopStart);
+    if (reachAnyTime.length > 0) start = queryOrder;
+    const next = later.reduce((min, l) => Math.min(min, l.order), Infinity);
+
+    const kept: MemberUse[] = [];
+    let excluded = false;
+    for (const use of record.members) {
+      if (use === query) continue;
+      const condition = use.call !== undefined && use.name !== undefined && CONDITION_METHODS.has(use.name);
+      const p = place(use.fn, use.member.start, (use.call ?? use.member).end, use.arms);
+      if (typeof p === "string") {
+        if (condition) excluded = true;
+        continue;
+      }
+      if (p.order < segment || p.order >= next) continue;
+      // get(field, value) runs a query of its own: an earlier condition is not known to hold for it.
+      if (!isGet && p.order >= start && p.order < queryOrder && p.onPath) kept.push(use);
+      else if (condition) excluded = true;
+    }
+    if (!isGet) kept.push(query);
+    const filter = filterOf(record, tracker, ctx, kept);
+    // An earlier get() of the record does not make this query a single-row read.
+    filter.single = false;
+    if (isGet) {
+      // A field argument the analyzer cannot read is a field name, never a condition: its text
+      // names no window (FIX-006).
+      if (getField === undefined) filter.unknown = true;
+      const empty = emptyValue(call.arguments[1], ctx);
+      for (const group of filter.groups) group.push([{ field: getField, operator: "=", ...(empty ? { empty: true } : {}) }]);
+      filter.limited = true;
+      filter.limit = Math.min(filter.limit ?? 1, 1);
+    }
+    sites.push({ ...site, tables: [...tables], filter, ...(excluded ? { excluded } : {}) });
+  }
+  return sites;
+}
+
+/** Paths to a GlideQuery's constructor followed for one read, at most (FIX-006). */
+export const MAX_GLIDE_QUERY_PATHS = 16;
+/** Calls and variables visited on the way, over all paths of one read, at most (FIX-006). */
+export const MAX_GLIDE_QUERY_STEPS = 4096;
+
+/**
+ * The tables and filters of a GlideQuery read, from its call chain
+ * (`new GlideQuery(t).where(…).select()`, `GlideQuery.parse(t, query).select()`): one site per
+ * path to its constructor through the definitions of each variable on the way (FIX-006), and
+ * one per literal huge table that constructor's argument can take. When a bound cuts the search
+ * short, the tables of the constructors reached and of the read's own value get a site whose
+ * filter is unknown (fail closed).
+ */
+function glideQuerySites(node: CallExpression, method: string, args: TableArgs, ctx: FinishContext): QuerySite[] {
+  const sites: QuerySite[] = [];
+  const receiver = unwrap((node.callee as MemberExpression).object);
+  let steps = 0;
+  let cut = false;
+  /** The huge tables of every constructor reached, for a search the bounds cut short. */
+  const reached = new Set<string>();
+  const follow = (start: AnyNode, inherited: ReadonlyArray<{ name: string; call: CallExpression }>): void => {
+    const links = [...inherited];
+    let current: AnyNode = start;
+    let parsed = false;
+    for (;;) {
+      if (++steps > MAX_GLIDE_QUERY_STEPS || sites.length >= MAX_GLIDE_QUERY_PATHS) {
+        cut = true;
+        return;
+      }
+      if (current.type === "CallExpression") {
+        const callee = unwrap(current.callee);
+        if (callee.type !== "MemberExpression") return;
+        const name = staticPropertyName(callee);
+        if (name === undefined) return;
+        if (name === "parse" && ctx.valueOf(current).some((v) => v.kind === "GQ" && v.chain.length === 0)) {
+          parsed = true;
+          break;
+        }
+        links.push({ name, call: current });
+        current = unwrap(callee.object);
+        continue;
+      }
+      if (current.type === "Identifier") {
+        const binding = ctx.scopes.resolve(current);
+        if (!binding) return;
+        for (const definition of binding.definitions) if (definition.value) follow(unwrap(definition.value), links);
+        return;
+      }
+      break;
+    }
+    if (current.type !== "NewExpression" && !parsed) return;
+    const root = current as CallExpression | NewExpression;
+    const value = ctx.valueOf(root).find((v) => v.kind === "GQ");
+    if (!value || value.kind !== "GQ") return;
+    const tables = value.table !== null ? [value.table] : args.tables(root.arguments[0], ctx);
+    for (const table of tables) if (isHuge(table)) reached.add(table);
+    for (const table of tables) sites.push(glideQuerySite(node, method, table, links, parsed ? root.arguments[1] : undefined, ctx));
+  };
+  follow(receiver, [{ name: method, call: node }]);
+  if (cut) {
+    const tables = new Set(reached);
+    for (const v of ctx.valueOf(receiver)) if (v.kind === "GQ" && v.table !== null && isHuge(v.table)) tables.add(v.table);
+    for (const table of tables) {
+      const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
+      sites.push({ what: `GlideQuery ${method}()`, table, filter, position: positionOf((node.callee as MemberExpression).property), aggregate: false });
+    }
+  }
+  return sites;
+}
+
+/** The filter of one GlideQuery chain on `table`; `encoded` is the query of `GlideQuery.parse`. */
+function glideQuerySite(
+  node: CallExpression,
+  method: string,
+  table: string,
+  links: ReadonlyArray<{ name: string; call: CallExpression }>,
+  encoded: AnyNode | undefined,
+  ctx: FinishContext,
+): QuerySite {
+  const filter = encodedQueryFilter(encoded && encoded.type !== "SpreadElement" ? encoded : undefined, ctx);
   const and: Condition[][] = [];
   for (const { name, call } of links) {
     const field = call.arguments[0] && call.arguments[0].type !== "SpreadElement" ? ctx.values.stringOf(call.arguments[0]) : undefined;
@@ -514,19 +1022,41 @@ function glideQuerySite(node: CallExpression, method: string, ctx: WalkContext):
             : call.arguments.length > 2
               ? (ctx.values.stringOf(call.arguments[1] as AnyNode) ?? "?")
               : "=";
-      if (field === undefined) {
-        filter.unknown = true;
-        if (call.arguments[0]) filter.fragments.push(...stringFragments(call.arguments[0]));
-      }
-      and.push([{ field: field === undefined ? undefined : field, operator }]);
+      // A field argument the analyzer cannot read is a field name, never a condition.
+      if (field === undefined) filter.unknown = true;
+      const value = name === "where" ? call.arguments[call.arguments.length > 2 ? 2 : 1] : null;
+      const empty = value !== null && emptyValue(value, ctx);
+      and.push([{ field: field === undefined ? undefined : field, operator, ...(empty ? { empty: true } : {}) }]);
     } else if (name.startsWith("orWhere")) {
       filter.unknown = true;
     } else if (name === "limit") filter.limited = true;
     else if (name === "orderBy" || name === "orderByDesc") filter.ordered = true;
-    else if (name === "get" || name === "getBy") filter.single = true;
+    else if (name === "get") filter.single = true;
+    else if (name === "getBy") {
+      // getBy({field: value, …}) reads the first row with those values: conditions with a limit of 1.
+      const keys = call.arguments[0];
+      filter.limited = true;
+      if (keys?.type !== "ObjectExpression") {
+        filter.unknown = true;
+        continue;
+      }
+      for (const property of keys.properties) {
+        const field =
+          property.type === "Property" && !property.computed
+            ? property.key.type === "Identifier"
+              ? property.key.name
+              : property.key.type === "Literal"
+                ? String(property.key.value)
+                : undefined
+            : undefined;
+        if (field === undefined) filter.unknown = true;
+        const empty = property.type === "Property" && emptyValue(property.value as AnyNode, ctx);
+        and.push([{ field, operator: "=", ...(empty ? { empty: true } : {}) }]);
+      }
+    }
   }
-  filter.groups[0]!.push(...and);
-  return { what: `GlideQuery ${method}()`, table: value.table, filter, position: positionOf((node.callee as MemberExpression).property), aggregate: false };
+  for (const group of filter.groups) group.push(...and);
+  return { what: `GlideQuery ${method}()`, table, filter, position: positionOf((node.callee as MemberExpression).property), aggregate: false };
 }
 
 function isTruthyLiteral(node: AnyNode): boolean {

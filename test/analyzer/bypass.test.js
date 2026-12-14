@@ -1869,3 +1869,96 @@ for (const [name, script, why] of FRAME_GAPS) {
     assert.ok(!refused && (verdict.decision === "pass" || verdict.decision === "warn"), `${why}: expected the gap to pass, got ${verdict.decision}`);
   });
 }
+
+// PERF-HUGE-TABLE's known gaps (FIX-006): a full scan of a huge table the rule does not see.
+// Each passes; SECURITY.md lists them.
+const KGFIX_WINDOW = "kgfixLogs.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));";
+const HUGE_TABLE_GAPS = [
+  [
+    "a table name built by join",
+    "var kgfixLogs = new GlideRecord(['sys', 'log'].join(''));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "a table built at run time is unknown, and no table rule applies to it",
+  ],
+  [
+    "a record variable that first holds null",
+    "var kgfixLogs = null;\nkgfixLogs = new GlideRecord('syslog');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "a variable whose writes are not all records is no record for the PERF rules",
+  ],
+  [
+    "a window an exception skips",
+    `var kgfixLogs = new GlideRecord('syslog');\ntry {\n  A4S.params.kgfixCheck();\n  ${KGFIX_WINDOW}\n} catch (e) {}\nkgfixLogs.query();\nreturn kgfixLogs.next();`,
+    {},
+    "an abrupt exit before the window is not modelled",
+  ],
+  [
+    "an unknown operand after the window that may hold ^NQ",
+    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addEncodedQuery('sys_created_on>=' + A4S.params.kgfix_since);\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "an operand the analyzer does not know is taken as a value, not as query syntax",
+  ],
+  [
+    "an encoded query the analyzer cannot read, then a window by addQuery",
+    `var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addEncodedQuery(A4S.params.kgfix_filter);\n${KGFIX_WINDOW}\nkgfixLogs.query();\nreturn kgfixLogs.next();`,
+    {},
+    "the window added by addQuery is taken to hold for the whole filter, whatever `^NQ` the unread query holds",
+  ],
+  [
+    "a window by addQuery, then an encoded query the analyzer cannot read",
+    `var kgfixLogs = new GlideRecord('syslog');\n${KGFIX_WINDOW}\nkgfixLogs.addEncodedQuery(A4S.params.kgfix_filter);\nkgfixLogs.query();\nreturn kgfixLogs.next();`,
+    {},
+    "the window added by addQuery is taken to hold for the whole filter, whatever `^NQ` the unread query holds",
+  ],
+  [
+    "a window by addQuery, then a literal encoded query with ^NQ",
+    `var kgfixLogs = new GlideRecord('syslog');\n${KGFIX_WINDOW}\nkgfixLogs.addEncodedQuery('level=2^NQlevel=3');\nkgfixLogs.query();\nreturn kgfixLogs.next();`,
+    {},
+    "a condition added by addQuery is taken to hold in every ^NQ query of the filter",
+  ],
+  [
+    "with --raw, a top-level function reached through an alias of this",
+    `var kgfixLogs = new GlideRecord('syslog');\nfunction kgfixShow() {\n  kgfixLogs.query();\n}\nvar kgfixSelf = this;\nkgfixSelf.kgfixShow();\n${KGFIX_WINDOW}\nkgfixShow();\nkgfixLogs.next();`,
+    { raw: true },
+    "only this.name and global.name are read as a call of a top-level function; an alias, globalThis or (0, this) is not",
+  ],
+  [
+    "a callback the script's own forEach keeps and calls later",
+    `var kgfixLogs = new GlideRecord('syslog');\n${KGFIX_WINDOW}\nvar kgfixKept;\nvar kgfixBox = { forEach: function (cb) { kgfixKept = cb; } };\nkgfixBox.forEach(function () { kgfixLogs.query(); });\nkgfixLogs = new GlideRecord('syslog');\nkgfixKept();\nreturn 1;`,
+    {},
+    "a forEach callback is taken to run at the forEach call",
+  ],
+  [
+    "a one-sided window that keeps the older rows",
+    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '<', gs.daysAgoStart(30));\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "any comparison of sys_created_on with a value counts as a window, whichever side of the table it keeps",
+  ],
+  [
+    "two windows joined by OR that together keep every row",
+    "var kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addEncodedQuery('sys_created_on>=2026-01-01^ORsys_created_on<2026-01-01');\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "each alternative with a window counts; the union of the ranges is not computed",
+  ],
+  [
+    "a window whose value is null through a variable",
+    "var kgfixSince = null;\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.addQuery('sys_created_on', '>=', kgfixSince);\nkgfixLogs.query();\nreturn kgfixLogs.next();",
+    {},
+    "the values model reads strings, not null: a variable that holds null is taken as a value",
+  ],
+  [
+    "a script that does not parse, with a window literal anywhere",
+    "for each (var kgfixN in [1]) {}\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.query();\ngs.info('sys_created_on>=kgfix');\nreturn 1;",
+    { force: true },
+    "the text scan cannot tell which query a literal belongs to",
+  ],
+];
+
+for (const [name, script, over, why] of HUGE_TABLE_GAPS) {
+  test(`known gap of PERF-HUGE-TABLE (not detected): ${name}`, () => {
+    const { raw, ...given } = over;
+    const verdict = judgeScript(script, { flags: flags(given), context: { protected: false }, ...(raw ? { raw } : {}) });
+    assert.ok(!verdict.findings.some((f) => f.rule === "PERF-HUGE-TABLE"), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}

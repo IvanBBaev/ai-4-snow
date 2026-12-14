@@ -62,7 +62,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             dataRule(),
             kbRule(options.knowledge, { raw: options.raw }),
             correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), ...hooks }),
-            perfRule(hooks),
+            perfRule({ ...hooks, raw: options.raw }),
             ...(options.frame ? [frameRule()] : []),
             targetsRule(sink),
           ],

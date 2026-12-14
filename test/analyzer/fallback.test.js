@@ -286,3 +286,41 @@ test("an analyzer failure's next says to report it and names --force --write onl
   assert.deepEqual(failed(write), ["block", unchecked]);
   assert.deepEqual(failed(write, { write: true, reason: "r" }), ["block", unchecked]);
 });
+
+test("a script that does not parse gets PERF-HUGE-TABLE (medium) when a literal is a huge table's name and no literal holds a sys_created_on window (FIX-006)", () => {
+  const heavy = (script) => scan(script).filter((f) => f.rule === "PERF-HUGE-TABLE");
+  const [finding] = heavy("var gr = new GlideRecord('incident');\nvar logs = new GlideRecord('syslog_transaction');\nlogs.query();");
+  assert.deepEqual(
+    [finding.action, finding.resolve, finding.confidence, finding.unlock, finding.line, finding.column],
+    ["block", "fix", "medium", "--allow-heavy", 2, 28],
+  );
+  assert.match(finding.message, /^The script names syslog_transaction, a rotated or huge table, and no sys_created_on window the text scan can read/);
+  assert.equal(heavy("var n = A4S.count(`sys_audit`);").length, 1);
+  assert.equal(heavy("var gr = new GlideRecord('sys' + 'log');\ngr.query();").length, 1);
+  // A window the scan can read: addQuery's field and operator literals, or an encoded condition.
+  assert.deepEqual(heavy("var gr = new GlideRecord('syslog');\ngr.addQuery('sys_created_on', '>', x);\ngr.query();"), []);
+  assert.deepEqual(heavy("var gr = new GlideRecord('syslog');\ngr.addEncodedQuery('level=2^sys_created_on>=' + x);\ngr.query();"), []);
+  // Any other mention of the field is no window: an order, a comment, a non-narrowing operator.
+  for (const other of [
+    "gr.orderByDesc('sys_created_on');",
+    "// sys_created_on",
+    "gr.addQuery('sys_created_on', '!=', x);",
+    "gr.addEncodedQuery('ORDERBYsys_created_on');",
+    "gr.addQuery('sys_created_on', 'GT_FIELD', 'sys_updated_on');",
+    "gr.addEncodedQuery('sys_created_onSAMEASsys_updated_on');",
+    "gr.addQuery('sys_created_on', 'LIKE', x);",
+    "gr.addEncodedQuery('sys_created_on>=');",
+    "gr.addEncodedQuery('sys_created_on==' + x);",
+    "gr.addQuery('sys_created_on', 'between', x);",
+    "gr.addQuery('sys_created_on', '>=', '');",
+    "gr.addQuery('sys_created_on', '>=', null);",
+    "gr.addEncodedQuery('sys_created_on>=' + '');",
+    "gr.addEncodedQuery('sys_created_on=' + '=' + x);",
+  ]) {
+    assert.equal(heavy(`var gr = new GlideRecord('syslog');\n${other}\ngr.query();`).length, 1, other);
+  }
+  assert.deepEqual(heavy("var gr = new GlideRecord('incident');\ngr.query();"), []);
+  // A comment or a longer string is no table name.
+  assert.deepEqual(heavy("// read syslog\nvar s = 'syslog entries';"), []);
+  assert.ok(FALLBACK_RULES.some((r) => r.id === "PERF-HUGE-TABLE" && !r.suppressible));
+});

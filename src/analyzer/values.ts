@@ -210,6 +210,11 @@ export function createValues(scopes: ScopeAnalysis): Values {
     if (receiver === "A4S" && method === "table") {
       return union(tablesOf(node.arguments).map((table) => ({ kind: "GR", class: "GlideRecord", table })));
     }
+    // GlideQuery.parse(table, encodedQuery) is a GlideQuery on that table (FIX-006).
+    const receiverClass = receiver ?? aliasedGlobalName(callee.object, scopes);
+    if ((receiverClass === "GlideQuery" || receiverClass === "global.GlideQuery") && method === "parse") {
+      return union(tablesOf(node.arguments).map((table) => ({ kind: "GQ", table, chain: [] })));
+    }
     if (receiver === "gs") {
       if (method === "getUser") return [{ kind: "User" }];
       if (method === "getSession") return [{ kind: "Session" }];

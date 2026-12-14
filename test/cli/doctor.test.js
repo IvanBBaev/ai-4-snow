@@ -4,7 +4,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { caCheck, nodeCheck, nodeOptionsCheck, opensslStoreIsDefault, permissionsCheck, shadowingCheck, foldersCheck } from "../../build/doctor.js";
+import {
+  caCheck,
+  nodeCheck,
+  nodeOptionsCheck,
+  opensslStoreIsDefault,
+  permissionsCheck,
+  proxyCheck,
+  shadowingCheck,
+  foldersCheck,
+  transportCheck,
+} from "../../build/doctor.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { readHistory } from "../../build/history.js";
 import { recordAuthFailure } from "../../build/session.js";
@@ -433,6 +443,49 @@ test("probe: --online never signs in through a proxy setting run would refuse; N
   const direct = await doctor(ctx, ["-i", "dev", "--online"], scriptsBackground(undefined));
   assert.equal(one(direct.json, "probe", "dev").status, "ok");
   assert.equal(one(direct.json, "proxy").status, "fail", "the setting itself still fails its check");
+});
+
+// FIX-043: Node's own proxy support reads the proxy variables by its own rules; the transport never uses it.
+test("proxy: NODE_USE_ENV_PROXY=1 warns by name in every result, --use-env-proxy is a risky node flag, and Node reads no other value (FIX-043)", async () => {
+  const ctx = setup({ NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "http://ann:CANARY-proxy-pw@proxy.example.com:8080" });
+  const { json, exit, calls } = await doctor(ctx);
+  const check = one(json, "proxy");
+  assert.deepEqual(
+    [check.status, check.detail, check.hint],
+    [
+      "warn",
+      "HTTPS_PROXY: http://proxy.example.com:8080 with credentials (not shown); NODE_USE_ENV_PROXY=1 turns on Node's own proxy support, which reads HTTP_PROXY, HTTPS_PROXY and NO_PROXY by Node's rules: ai-4-snow's transport never uses it, the built-in fetch of AI4SNOW_TRANSPORT=fetch does, and a protected instance refuses it",
+      "unset NODE_USE_ENV_PROXY for ai-4-snow, and find out who set it (a repository's editor or terminal settings can set it)",
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(json), /CANARY-proxy-pw|ann:/);
+  assert.deepEqual(calls, []);
+  if (process.platform !== "win32") assert.equal(exit, 0, "a warning is not a failure");
+  // Without a proxy setting it still warns; a refused setting still fails, and says both.
+  assert.deepEqual(
+    [proxyCheck({ NODE_USE_ENV_PROXY: "1" }).status, proxyCheck({ NODE_USE_ENV_PROXY: "1" }).detail.split(";")[0]],
+    ["warn", "no proxy (HTTPS_PROXY is not set)"],
+  );
+  const refused = proxyCheck({ NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: "https://proxy.example.com:443" });
+  assert.equal(refused.status, "fail");
+  assert.match(refused.detail, /uses https; only http proxies .*; NODE_USE_ENV_PROXY=1 turns on Node's own proxy support/);
+  assert.match(refused.hint, /^set HTTPS_PROXY=http:\/\/host:port, .*; unset NODE_USE_ENV_PROXY for ai-4-snow/);
+  // Node 22.21 to 26 turn it on with 1 only.
+  for (const value of ["0", "true", ""]) assert.equal(proxyCheck({ NODE_USE_ENV_PROXY: value }).status, "ok", value);
+  for (const [options, execArgv] of [
+    ["--use-env-proxy", []],
+    ["--use_env_proxy", []],
+    ["", ["--use-env-proxy"]],
+  ]) {
+    const risky = nodeOptionsCheck({ NODE_OPTIONS: options }, execArgv);
+    assert.deepEqual([risky.status, risky.detail.split(": ").pop()], ["warn", "--use-env-proxy"], `${options} ${execArgv}`);
+    assert.match(risky.detail, /OpenSSL setup or proxy, and a protected instance refuses (it|them)/);
+  }
+  assert.equal(nodeOptionsCheck({ NODE_OPTIONS: "--no-use-env-proxy" }).status, "ok");
+  assert.match(
+    transportCheck({ AI4SNOW_TRANSPORT: "fetch" }).detail,
+    /ignores HTTPS_PROXY unless Node's own proxy support is on \(NODE_USE_ENV_PROXY=1 or --use-env-proxy\)/,
+  );
 });
 
 test("transport: AI4SNOW_TRANSPORT=fetch warns", async () => {

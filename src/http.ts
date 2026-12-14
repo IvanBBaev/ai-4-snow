@@ -4,11 +4,15 @@
 // - HTTPS_PROXY / NO_PROXY work through a CONNECT tunnel, without a runtime dependency;
 // - extra CAs can be given (NODE_EXTRA_CA_CERTS works process-wide; `--use-system-ca` on
 //   Node >= 23.8 adds the OS store).
-// It returns real Response objects, so the session code does not know which transport runs.
+// It opens every socket itself, never through an agent, so Node's own environment proxy
+// (NODE_USE_ENV_PROXY=1, --use-env-proxy), which routes the requests of its agents by its own
+// reading of the proxy variables, never routes one of them: the proxy is proxySetting's alone
+// (FIX-043). It returns real Response objects, so the session code does not know which
+// transport runs.
 
 import http, { type ClientRequest } from "node:http";
 import https from "node:https";
-import { isIP, type Socket } from "node:net";
+import net, { isIP, type Socket } from "node:net";
 import tls from "node:tls";
 import type { Env } from "./config.js";
 import type { FetchLike } from "./session.js";
@@ -144,7 +148,15 @@ function tunnel(route: ProxyRoute, host: string, port: number, ca: TransportOpti
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = { Host: `${host}:${port}` };
     if (route.auth) headers["Proxy-Authorization"] = `Basic ${Buffer.from(route.auth).toString("base64")}`;
-    const request = http.request({ host: route.host, port: route.port, method: "CONNECT", path: `${host}:${port}`, headers });
+    const request = http.request({
+      host: route.host,
+      port: route.port,
+      method: "CONNECT",
+      path: `${host}:${port}`,
+      headers,
+      // Without it, http's global agent sends the CONNECT, which Node's environment proxy routes through HTTP_PROXY (FIX-043).
+      createConnection: () => net.connect({ host: route.host, port: route.port }),
+    });
     let raw: Socket | undefined;
     let secure: tls.TLSSocket | undefined;
     let open = true;
@@ -234,16 +246,17 @@ export function createTransport(options: TransportOptions): FetchLike {
           return;
         }
         try {
+          // SNI carries a host name only; TLS refuses an IP address there (Node 26 throws).
+          const direct = { host: url.hostname, port, ...(isIP(url.hostname) ? {} : { servername: url.hostname }), ...(options.ca ? { ca: options.ca } : {}) };
           request = https.request({
             method: init.method ?? "GET",
             host: url.hostname,
             port,
             path: `${url.pathname}${url.search}`,
             headers: Object.fromEntries(headers),
-            // SNI carries a host name only; TLS refuses an IP address there (Node 26 throws).
-            ...(isIP(url.hostname) ? {} : { servername: url.hostname }),
-            ...(options.ca ? { ca: options.ca } : {}),
-            ...(socket ? { createConnection: () => socket } : { agent: false }),
+            // No agent, so Node's environment proxy never routes the request (FIX-043): the tunnel's
+            // socket, or one opened here; 443 is the default port of the https agent it replaces.
+            ...(socket ? { createConnection: () => socket } : { defaultPort: 443, createConnection: () => tls.connect(direct) }),
           });
         } catch (error) {
           const code = (error as NodeJS.ErrnoException).code;
@@ -318,13 +331,15 @@ export function insecureTlsProblem(env: Env): string | undefined {
  * `--build-snapshot`) or a core dump from `--abort-on-uncaught-exception` where core dumps are on,
  * the password with it, or a diagnostic report from `--report-on-signal`,
  * `--report-uncaught-exception`, `--report-on-fatalerror` or `--report-on-process-timeout`, the
- * environment with it (FIX-017).
+ * environment with it (FIX-017), or route its requests through a proxy by Node's own reading of the
+ * proxy variables, outside proxySetting's checks (`--use-env-proxy`, FIX-043: it never routes the
+ * transport, which opens its own sockets, but the built-in fetch of AI4SNOW_TRANSPORT=fetch follows it).
  * One list: `doctor` warns about these (and fails on `--tls-keylog`, FIX-017), and a protected
  * instance refuses them, in NODE_OPTIONS and on node's own command line. It is conservative;
  * NODE_EXTRA_CA_CERTS stays the way to trust a CA.
  */
 export const RISKY_NODE_FLAG =
-  /^(?:--tls-.+|--openssl-.+|--use-openssl-ca|--use-bundled-ca|--insecure-http-parser|--security-revert|-r|--require|--import|--loader|--experimental-loader|--(?:experimental-)?(?:default-)?config-file|-e|--eval|-p|--print|--snapshot-blob|--build-snapshot.*|--watch.*|--inspect.*|--debug-port|--heapsnapshot-.+|--heap-snapshot-.+|--abort-on-uncaught-exception|--report-on-signal|--report-uncaught-exception|--report-on-fatalerror|--report-on-process-timeout)$/;
+  /^(?:--tls-.+|--openssl-.+|--use-openssl-ca|--use-bundled-ca|--insecure-http-parser|--security-revert|-r|--require|--import|--loader|--experimental-loader|--(?:experimental-)?(?:default-)?config-file|-e|--eval|-p|--print|--snapshot-blob|--build-snapshot.*|--watch.*|--inspect.*|--debug-port|--heapsnapshot-.+|--heap-snapshot-.+|--abort-on-uncaught-exception|--report-on-signal|--report-uncaught-exception|--report-on-fatalerror|--report-on-process-timeout|--use-env-proxy)$/;
 
 /**
  * A protected instance also refuses `--use-system-ca`, which replaces the CA store with the
@@ -387,13 +402,18 @@ export function nodeOptionNames(raw: string | undefined): string[] {
  */
 const CONFIG_FILE_ARGUMENT = /^--(?:experimental-)?(?:default-)?config-file/;
 
+/** Node's own environment proxy turned on by its variable: Node reads `NODE_USE_ENV_PROXY=1` only (FIX-043). */
+export const nodeEnvProxy = (env: Env): boolean => env.NODE_USE_ENV_PROXY === "1";
+
 /**
  * Why this process may not talk to a protected instance (OD-30), or undefined: certificate
  * checks switched off or allowed off, a flag from the list above in NODE_OPTIONS or in
  * `execArgv` (node's own command line, `process.execArgv`), one of the command's own arguments
  * (`args`) naming a config file, SSLKEYLOGFILE, to which a Node whose OpenSSL was built with
- * key logging (a system OpenSSL can be) writes every TLS connection's keys, or watch mode, which
- * reruns the command without a new confirmation (FIX-017; bin.ts refuses it first). Exit 64.
+ * key logging (a system OpenSSL can be) writes every TLS connection's keys, watch mode, which
+ * reruns the command without a new confirmation (FIX-017; bin.ts refuses it first), or
+ * NODE_USE_ENV_PROXY=1, which, like `--use-env-proxy` in the list, turns on Node's own proxy
+ * support (FIX-043). Exit 64.
  */
 export function protectedTransportProblem(
   env: Env,
@@ -410,12 +430,14 @@ export function protectedTransportProblem(
   const operands = [...new Set(args.flatMap((arg) => CONFIG_FILE_ARGUMENT.exec(arg)?.[0] ?? []))];
   const keylog = Boolean(env.SSLKEYLOGFILE);
   const watched = env.WATCH_REPORT_DEPENDENCIES !== undefined;
-  if (!tls.length && !options.length && !command.length && !operands.length && !keylog && !watched) return undefined;
-  const risk = "(code loaded into the process, a debugger, its memory or environment written to disk, or weaker TLS)";
+  const proxied = nodeEnvProxy(env);
+  if (!tls.length && !options.length && !command.length && !operands.length && !keylog && !watched && !proxied) return undefined;
+  const risk = "(code loaded into the process, a debugger, its memory or environment written to disk, weaker TLS, or Node's own proxy)";
   const parts = [
     ...(tls.length ? [`${tls.join(" and ")} (certificate checks stay on there)`] : []),
     ...(keylog ? ["SSLKEYLOGFILE (a Node whose OpenSSL was built with key logging writes every TLS connection's keys to that file)"] : []),
     ...(watched ? ["watch mode (WATCH_REPORT_DEPENDENCIES: node reruns the command whenever a watched file changes, without a new confirmation)"] : []),
+    ...(proxied ? ["NODE_USE_ENV_PROXY=1 (Node's own proxy support, which reads the proxy variables by its own rules, outside ai-4-snow's proxy checks)"] : []),
     ...(options.length ? [`NODE_OPTIONS with ${options.join(", ")} ${risk}`] : []),
     ...(command.length ? [`node started with ${command.join(", ")} ${risk}`] : []),
     ...(operands.length
@@ -426,6 +448,7 @@ export function protectedTransportProblem(
     ...tls.map((t) => t.split("=")[0]),
     ...(keylog ? ["SSLKEYLOGFILE (unset it for that command)"] : []),
     ...(watched ? ["watch mode (node's --watch or --watch-path)"] : []),
+    ...(proxied ? ["NODE_USE_ENV_PROXY (unset it for that command)"] : []),
     ...(options.length ? ["those NODE_OPTIONS flags"] : []),
     ...(command.length ? ["those node flags (run ai-4-snow itself)"] : []),
     ...(operands.length ? ["that argument (name the script file otherwise)"] : []),

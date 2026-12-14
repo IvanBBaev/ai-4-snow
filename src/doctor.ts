@@ -39,7 +39,7 @@ import {
   type InstanceProfile,
 } from "./config.js";
 import { CliError } from "./errors.js";
-import { commandFlagNames, insecureTlsProblem, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
+import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
 import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
@@ -190,12 +190,12 @@ export function nodeOptionsCheck(env: Env, execArgv: readonly string[] = []): Do
       [
         ...(envRisky.length
           ? [
-              `NODE_OPTIONS loads code into every Node process, opens it to a debugger, writes its memory or environment to disk, or changes its TLS, CA store or OpenSSL setup, and a protected instance refuses it: ${envRisky.join(", ")}`,
+              `NODE_OPTIONS loads code into every Node process, opens it to a debugger, writes its memory or environment to disk, or changes its TLS, CA store, OpenSSL setup or proxy, and a protected instance refuses it: ${envRisky.join(", ")}`,
             ]
           : []),
         ...(commandRisky.length
           ? [
-              `node started with flags that load code into this process, open it to a debugger, write its memory or environment to disk, or change its TLS, CA store or OpenSSL setup, and a protected instance refuses them: ${commandRisky.join(", ")}`,
+              `node started with flags that load code into this process, open it to a debugger, write its memory or environment to disk, or change its TLS, CA store, OpenSSL setup or proxy, and a protected instance refuses them: ${commandRisky.join(", ")}`,
             ]
           : []),
       ].join("; "),
@@ -417,17 +417,29 @@ export function caCheck(env: Env, nodeVersion: string, options: CaCheckOptions =
   return openssl.hints.length ? warn("ca", detail, openssl.hints.join("; ")) : ok("ca", detail);
 }
 
+/**
+ * FIX-043: Node's own proxy support, named in every result of the proxy check, as the tls check names
+ * SSLKEYLOGFILE; `--use-env-proxy` is in the node-options check's list.
+ */
+const NODE_PROXY =
+  "NODE_USE_ENV_PROXY=1 turns on Node's own proxy support, which reads HTTP_PROXY, HTTPS_PROXY and NO_PROXY by Node's rules: ai-4-snow's transport never uses it, the built-in fetch of AI4SNOW_TRANSPORT=fetch does, and a protected instance refuses it";
+const NODE_PROXY_HINT = "unset NODE_USE_ENV_PROXY for ai-4-snow, and find out who set it (a repository's editor or terminal settings can set it)";
+
 export function proxyCheck(env: Env): DoctorCheck {
+  const nodeProxy = nodeEnvProxy(env);
+  const named = (detail: string): string => (nodeProxy ? `${detail}; ${NODE_PROXY}` : detail);
+  const hinted = (hint: string): string => (nodeProxy ? `${hint}; ${NODE_PROXY_HINT}` : hint);
+  const usable = (detail: string): DoctorCheck => (nodeProxy ? warn("proxy", named(detail), NODE_PROXY_HINT) : ok("proxy", detail));
   const setting = proxySetting(env);
-  if (!setting) return ok("proxy", "no proxy (HTTPS_PROXY is not set)");
+  if (!setting) return usable("no proxy (HTTPS_PROXY is not set)");
   const { variable: name, shown, problem } = setting;
   const hint = `set ${name}=http://host:port, or use a local helper such as px or cntlm`;
   // Not a URL, or credentials the parser would split elsewhere: nothing of the value is shown.
-  if (shown === undefined) return fail("proxy", problem ?? `${name} is not a valid proxy URL`, hint);
+  if (shown === undefined) return fail("proxy", named(problem ?? `${name} is not a valid proxy URL`), hinted(hint));
   const noProxy = env.NO_PROXY ?? env.no_proxy;
   const detail = `${name}: ${shown}${setting.credentials ? " with credentials (not shown)" : ""}${noProxy ? `; NO_PROXY: ${noProxy}` : ""}`;
-  if (!problem) return ok("proxy", detail);
-  return fail("proxy", `${detail}; ${problem}`, hint);
+  if (!problem) return usable(detail);
+  return fail("proxy", named(`${detail}; ${problem}`), hinted(hint));
 }
 
 export function transportCheck(env: Env): DoctorCheck {
@@ -436,7 +448,7 @@ export function transportCheck(env: Env): DoctorCheck {
   if (value === "fetch") {
     return warn(
       "transport",
-      "AI4SNOW_TRANSPORT=fetch: Node's built-in fetch, which ignores HTTPS_PROXY and gives up after 300 s",
+      "AI4SNOW_TRANSPORT=fetch: Node's built-in fetch, which ignores HTTPS_PROXY unless Node's own proxy support is on (NODE_USE_ENV_PROXY=1 or --use-env-proxy) and then reads it by Node's rules, outside ai-4-snow's proxy checks, and gives up after 300 s",
       "unset AI4SNOW_TRANSPORT unless you debug the transport",
     );
   }

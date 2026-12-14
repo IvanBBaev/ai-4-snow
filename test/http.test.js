@@ -1,5 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -453,4 +454,88 @@ test("a refused proxy setting is never contacted: nothing reaches an https:// pr
     });
   }
   assert.deepEqual(seen, []);
+});
+
+// FIX-043: Node's own environment proxy routes the requests of Node's agents by its own reading of
+// the proxy variables (https_proxy before HTTPS_PROXY, HTTP_PROXY for a plain request, no_proxy
+// before NO_PROXY, an https:// proxy accepted). It is read at start-up, so the case runs in a child
+// with NODE_USE_ENV_PROXY=1; its control request, through Node's own agent, shows whether this Node
+// has it (from 22.21 and 24.5), and only the control may reach the proxy the parser refuses.
+const TRANSPORT = new URL("../build/http.js", import.meta.url).href;
+const ENV_PROXY_CHILD = `
+import http from "node:http";
+import https from "node:https";
+const { createTransport } = await import(process.env.TRANSPORT);
+const out = {};
+out.control = await new Promise((resolve) => {
+  const request = (process.env.CONTROL.startsWith("https:") ? https : http).get(process.env.CONTROL, { ca: process.env.TEST_CA }, (response) => {
+    response.resume();
+    response.on("end", () => resolve("direct"));
+  });
+  request.on("error", () => resolve("failed"));
+  request.setTimeout(10000, () => request.destroy());
+});
+try {
+  const response = await createTransport({ env: process.env, ca: process.env.TEST_CA })(process.env.TARGET, { ai4snowTimeoutMs: 10000 });
+  out.body = await response.text();
+} catch (error) {
+  out.error = error.cause?.code ?? String(error);
+}
+process.stdout.write(JSON.stringify(out));
+`;
+
+function underEnvProxy(env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", ENV_PROXY_CHILD], {
+      env: { PATH: process.env.PATH, NODE_USE_ENV_PROXY: "1", TRANSPORT, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve(JSON.parse(stdout)) : reject(new Error(`child exit ${code}: ${stderr}`))));
+  });
+}
+
+test("with NODE_USE_ENV_PROXY=1 the transport never uses a proxy setting the parser refuses or does not read: the tunnel's CONNECT goes to HTTPS_PROXY's proxy, and NO_PROXY's host goes direct (FIX-043)", async () => {
+  const { key, cert } = tlsMaterial();
+  const target = await listen(https.createServer({ key, cert }, (_req, res) => res.end("through")));
+  const plain = await listen(http.createServer((_req, res) => res.end("direct")));
+  const connects = [];
+  const proxy = http.createServer().on("connect", (req, client, head) => {
+    connects.push(req.url);
+    const upstream = net.connect(Number(req.url.split(":").pop()), "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      upstream.write(head);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+  });
+  const proxyPort = await listen(proxy);
+  // An https:// proxy, which the parser refuses: it counts every connection and drops it.
+  let refused = 0;
+  const refusedPort = await listen(
+    net.createServer((socket) => {
+      refused += 1;
+      socket.destroy();
+    }),
+  );
+  for (const [label, env] of [
+    // HTTPS_PROXY comes first for the parser, so it never reads HTTP_PROXY; Node's own agent sends a plain request, the CONNECT among them, through it.
+    ["the tunnel", { HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, HTTP_PROXY: `https://127.0.0.1:${refusedPort}`, CONTROL: `http://127.0.0.1:${plain}/` }],
+    // NO_PROXY bypasses the instance for the parser; Node reads no_proxy first, which does not.
+    [
+      "a direct request",
+      { HTTPS_PROXY: `https://127.0.0.1:${refusedPort}`, NO_PROXY: "127.0.0.1", no_proxy: "nothing.invalid", CONTROL: `https://127.0.0.1:${target}/` },
+    ],
+  ]) {
+    refused = 0;
+    connects.length = 0;
+    const out = await underEnvProxy({ ...env, TARGET: `https://127.0.0.1:${target}/`, TEST_CA: cert });
+    assert.equal(out.body, "through", `${label}: ${JSON.stringify(out)}`);
+    assert.deepEqual(connects, label === "the tunnel" ? [`127.0.0.1:${target}`] : [], label);
+    assert.equal(refused, out.control === "failed" ? 1 : 0, `${label}: only Node's own agent reached the refused proxy (${JSON.stringify(out)})`);
+  }
 });

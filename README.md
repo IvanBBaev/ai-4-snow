@@ -127,14 +127,17 @@ SN_PROTECTED=false
   `--heap-snapshot-on-oom` and `--heap-snapshot-on-gc`, `--build-snapshot`), a core dump
   (`--abort-on-uncaught-exception`) or a diagnostic report with the environment in it
   (`--report-on-signal`, `--report-uncaught-exception`, `--report-on-fatalerror`, and Node 26's
-  `--report-on-process-timeout`). Each in every spelling node takes: `_` for `-`, and a V8 flag with
+  `--report-on-process-timeout`), or routes its requests by Node's own proxy support
+  (`--use-env-proxy`). Each in every spelling node takes: `_` for `-`, and a V8 flag with
   one dash (`-heap_snapshot_on_oom`). So does an argument of the command that starts with
   `--config-file`, `--experimental-config-file` or `--experimental-default-config-file`, such as a
   script file named so after `--`: Node 22 and 24 read the config file that
   `--experimental-config-file` or `--experimental-default-config-file` names from any argument, and
   `--config-file` is refused there too as a precaution. And so does a set `SSLKEYLOGFILE`: a Node
   built against an OpenSSL (3.5 or later) with key logging, such as Fedora 45's, writes every TLS
-  connection's keys to that file, as `--tls-keylog` does. `doctor` warns about the same flags in
+  connection's keys to that file, as `--tls-keylog` does. So does `NODE_USE_ENV_PROXY=1`, which
+  turns on Node's own proxy support as `--use-env-proxy` does (see
+  [Network](#network-proxy-certificates)). `doctor` warns about the same flags in
   `NODE_OPTIONS` and about the CA choices on node's own command line, except `--use-system-ca`,
   which it reads as a CA source, and fails on `--tls-keylog`. Reported by `doctor`, not refused:
   `OPENSSL_CONF` (its danger is a provider module it loads, whose code runs when Node starts, before
@@ -206,7 +209,8 @@ store, and elsewhere OpenSSL's file and folder; and OpenSSL's store when `--use-
 Node build's default puts it in use; it warns about `--use-openssl-ca`, about `SSL_CERT_FILE` and
 `SSL_CERT_DIR`, which choose OpenSSL's file and folder, and about `OPENSSL_CONF`, which chooses the
 OpenSSL configuration every Node process loads, naming them, never their values), the proxy (its
-credentials are never shown), `AI4SNOW_TRANSPORT`, risky node flags in `NODE_OPTIONS` (names only;
+credentials are never shown; `NODE_USE_ENV_PROXY=1`, which turns on Node's own proxy support, warns),
+`AI4SNOW_TRANSPORT`, risky node flags in `NODE_OPTIONS` (names only;
 `--tls-keylog` fails, and `--online` does not sign in under it) and the CA choices on node's own
 command line, an `ai-4-snow` program in the working folder that a shell would run instead, the
 installed skill copies (user level and the working folder, with its `AGENTS.md` block: changed after
@@ -766,7 +770,12 @@ a malformed `%`-escape or an unencoded `/`, `?`, `#` or `@` in its user name or 
 `run`, `probe` and `discover` exit 64 (`config`) before any request, unless `NO_PROXY` covers
 the instance, and `doctor --online` does not sign in through it. Through the proxy, the
 instance's certificate is checked against the instance's own host name or IP address, never the
-proxy's. A corporate TLS-inspection CA is trusted with
+proxy's. Node's own proxy support (`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, which Node
+22.21 and 24 added), which reads these variables by Node's own rules (`https_proxy` before
+`HTTPS_PROXY`, `HTTP_PROXY` for a plain request such as the tunnel's CONNECT, an `https://` proxy
+too), never routes ai-4-snow's requests: its client opens its own connections (FIX-043). `doctor`
+warns about it, a protected instance refuses it, and only `AI4SNOW_TRANSPORT=fetch`, Node's
+built-in fetch, follows it. A corporate TLS-inspection CA is trusted with
 `NODE_EXTRA_CA_CERTS=<pem file>`, or on Node 23.8+ with `NODE_OPTIONS=--use-system-ca`.
 `NODE_TLS_REJECT_UNAUTHORIZED=0` (certificate checks off) is refused with exit 64; set
 `AI4SNOW_ALLOW_INSECURE_TLS=1` only if you accept that risk. Cookies the instance deletes

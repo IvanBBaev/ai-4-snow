@@ -703,6 +703,51 @@ test("FIX-017: flags that write the process's memory or environment to disk, in 
   }
 });
 
+test("FIX-043: Node's own proxy support, NODE_USE_ENV_PROXY=1 or --use-env-proxy in NODE_OPTIONS or on node's command line, exits 64 before any request on every path to a protected instance; elsewhere, or with a value Node does not read, it goes on", async () => {
+  const { env, files } = protectedEnv();
+  writeInstance(env, "dev");
+  for (const [name, [command, ...extra]] of Object.entries(REACHING)) {
+    const argv = [command, ...extra.map((arg) => (arg.startsWith("SCRIPT:") ? files[arg.slice("SCRIPT:".length)] : arg)), "-i", "prod", ...CONFIRM];
+    for (const [given, options, named, hint] of [
+      [
+        "NODE_USE_ENV_PROXY=1",
+        { env: { ...env, NODE_USE_ENV_PROXY: "1" } },
+        "refuses NODE_USE_ENV_PROXY=1 (",
+        /^run it without NODE_USE_ENV_PROXY \(unset it for that command\)/,
+      ],
+      [
+        "--use-env-proxy in NODE_OPTIONS",
+        { env: { ...env, NODE_OPTIONS: "--use_env_proxy" } },
+        "NODE_OPTIONS with --use-env-proxy (",
+        /^run it without those NODE_OPTIONS flags/,
+      ],
+      [
+        "--use-env-proxy on node's command line",
+        { env, execArgv: ["--use-env-proxy"] },
+        "node started with --use-env-proxy (",
+        /^run it without those node flags/,
+      ],
+    ]) {
+      const instance = answering();
+      const { exit, json } = await runCli(argv, { ...options, fetchImpl: instance.fetchImpl });
+      const label = `${name}: ${given}`;
+      assert.deepEqual([exit, json.failure, instance.calls], [64, "config", []], label);
+      assert.ok(json.message.includes(named), `${label}: ${json.message}`);
+      assert.match(json.hint, hint, label);
+    }
+  }
+  for (const [profile, value] of [
+    ["prod", "0"],
+    ["prod", "true"],
+    ["dev", "1"],
+  ]) {
+    const instance = answering();
+    const args = ["run", files.READ, "-i", profile, ...(profile === "prod" ? CONFIRM : [])];
+    assert.equal((await runCli(args, { env: { ...env, NODE_USE_ENV_PROXY: value }, fetchImpl: instance.fetchImpl })).exit, 0, `${profile}: ${value}`);
+    assert.ok(instance.calls.length > 0, `${profile}: ${value}`);
+  }
+});
+
 test("FIX-017: TLS key logging and OpenSSL's store or configuration still reach an unprotected instance, except doctor's sign-in under --tls-keylog; a missing profile sends nothing", async () => {
   const { env, files } = protectedEnv();
   writeInstance(env, "dev");

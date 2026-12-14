@@ -99,7 +99,8 @@ These hold today, on `main`:
   open a debugger, or write the process's memory or environment to disk: a heap snapshot, V8's
   `--heap-snapshot-on-oom` and `--heap-snapshot-on-gc` and `--build-snapshot` included, a core dump,
   or a diagnostic report (`--report-on-signal`, `--report-uncaught-exception`,
-  `--report-on-fatalerror`, `--report-on-process-timeout`); each also with `_` for `-` and, for V8's
+  `--report-on-fatalerror`, `--report-on-process-timeout`), or turn on Node's own proxy support
+  (`--use-env-proxy`, FIX-043); each also with `_` for `-` and, for V8's
   flags, one dash; README lists them, and `doctor` warns about the same list and fails on
   `--tls-keylog`), and the CA choices on node's own command line (OD-30). That command line takes
   nothing else, on any profile: ai-4-snow starts only with a short allow-list of node flags
@@ -111,7 +112,8 @@ These hold today, on `main`:
   `WATCH_REPORT_DEPENDENCIES` that node sets there. On a protected instance an argument of the
   command that names a config file, which Node 22 and 24 read from any argument, and a set
   `SSLKEYLOGFILE`, to which a Node built against an OpenSSL with key logging (Fedora 45's links one)
-  writes every TLS connection's keys, exit 64 too. Code that a flag loads (`--require`, `--import`,
+  writes every TLS connection's keys, exit 64 too, and so does `NODE_USE_ENV_PROXY=1` (FIX-043).
+  Code that a flag loads (`--require`, `--import`,
   `--openssl-config`), on node's own command line as in `NODE_OPTIONS` or a config file, runs when
   Node starts, before any check of the CLI, and can hide its own flag or the watch-mode variable:
   the refusal stops the sign-in in a process no such code has changed, not that code. Reported by `doctor` and not refused:
@@ -290,6 +292,10 @@ These hold today, on `main`:
   CONNECT and its credentials in clear text, so it is refused before any request like
   `socks5://`, and through the proxy the instance's certificate is checked against the
   instance's own host, an IP address too (FIX-001). URLs in messages never carry a query string.
+  The client opens its own connections, the tunnel's CONNECT too, so Node's own proxy support
+  (`NODE_USE_ENV_PROXY=1`, `--use-env-proxy`), which reads the proxy variables by Node's rules and
+  would send the CONNECT, with its credentials, through `HTTP_PROXY`, even an `https://` one the
+  parser refuses, never routes a request of it (FIX-043).
 - **Credentials never in output.** The password is never printed, logged, stored in history or
   knowledge, or passed in argv; a canary test checks every failure path (B-110), and `check`,
   `run` and `--file` on a profile (B-251). Messages tell the agent that the user edits the

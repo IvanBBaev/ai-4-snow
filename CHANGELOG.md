@@ -497,6 +497,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- With Node's own proxy support on (`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, from Node 22.21
+  and 24), the tunnel's CONNECT, with the `Proxy-Authorization` of the proxy `HTTPS_PROXY` names,
+  went through the proxy that `HTTP_PROXY` or `http_proxy` names, which the proxy parser never read
+  once `HTTPS_PROXY` was set: over TLS to an `https://` one, which the parser refuses, or in clear
+  text to another http proxy (seen on Node 22.22, 24.15 and 26.15). The transport now opens its own
+  connections, the CONNECT's and a direct request's, so Node's proxy support never routes them, also
+  once a Node release applies it to every agent, as Node's main branch does. `doctor` warns about
+  `NODE_USE_ENV_PROXY=1` in its proxy check and about `--use-env-proxy` in its node-options check,
+  and a protected instance refuses both, the flag in `NODE_OPTIONS` and on node's own command line,
+  with exit 64 before any request. `doctor`'s transport check no longer says that
+  `AI4SNOW_TRANSPORT=fetch` ignores `HTTPS_PROXY` whatever the setting (FIX-043).
 - The analyzer's findings quote the instance's knowledge when the KB rules run (choice labels and
   values, table and field names, the build tag), and are now marked as instance data: `check`,
   `run`, its dry run and their refusals with exit 3 (`blocked`, and `protected` for a write)

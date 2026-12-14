@@ -427,6 +427,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- `run --kb` no longer reads a build that an older masking version masked while it is kept for
+  readers in flight. Until the first command that asks an hour after the replacement deletes it
+  (FIX-032), `run --kb <id>` of it was accepted, and the analyzer, the run's domain and its
+  staleness check read its files without masking them again. It now exits 64 with
+  `failure: "knowledge"` before anything is sent, with the message a deleted build gets, which
+  names the current build. The current build and a kept build of the current masking still serve,
+  and a build the check accepted serves the whole run, also when a discover publishes another
+  meanwhile (FIX-040).
 - A run against another host no longer hides a clone recorded for an instance. `live.json` keeps
   the last live identity of each instance (by instance key, the newest first, eight at most; the
   one record of an older version's file counts for its own host only), a knowledge build is

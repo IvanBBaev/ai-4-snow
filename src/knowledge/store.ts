@@ -205,8 +205,24 @@ export function currentBuild(instance: string, home?: string, { migrate = true }
   return undefined;
 }
 
-/** The complete build `id` of the instance, if it has one (current or kept). */
+/**
+ * The complete build `id` of the instance that a run may start on, the strict default and
+ * `run --kb`'s entry check: the current one, or one kept for readers in flight. A kept build that
+ * an older masking version masked is withdrawn (FIX-040): it stays on disk until FIX-032's purge
+ * deletes it, but no run starts on it, and deletedForMasking names its masking for `run --kb`'s
+ * message.
+ */
 export function findBuild(instance: string, id: string, home?: string): Snapshot | undefined {
+  const build = findAcceptedBuild(instance, id, home);
+  return build && withdrawnMasking(instance, id, build.dir, home) === undefined ? build : undefined;
+}
+
+/**
+ * The complete build `id` of the instance, current or kept, without the withdrawal: only for a
+ * build that `run --kb`'s check (findBuild) accepted at the start of this run, which the run keeps
+ * to its end as a reader in flight (OD-62), also once a publish has made it a withdrawn build.
+ */
+export function findAcceptedBuild(instance: string, id: string, home?: string): Snapshot | undefined {
   if (!BUILD_ID.test(id)) return undefined;
   const dir = path.join(knowledgeDir(instance, home), BUILDS_DIR, id);
   return complete(dir) ? { id, dir } : undefined;
@@ -420,11 +436,26 @@ function recordDeleted(root: string, deleted: Record<string, number>, now: numbe
   }
 }
 
-/** The masking version build `id` of the instance had when it was deleted for it (B-250, FIX-032); undefined when it was not. */
+/** The masking version of the build `id` in `dir` when it is withdrawn from runs: kept, not the current build, and masked by an older masking version (FIX-040). */
+function withdrawnMasking(instance: string, id: string, dir: string, home?: string): number | undefined {
+  const masking = buildMasking(dir);
+  return masking !== undefined && masking < MASK_VERSION && currentBuild(instance, home, { migrate: false })?.id !== id ? masking : undefined;
+}
+
+/**
+ * The masking version for which build `id` of the instance is withdrawn from runs: the older one
+ * it has while it is kept for readers in flight (FIX-040), or the one it had when it was deleted
+ * for it (deleted-builds.json, B-250, FIX-032); undefined otherwise.
+ */
 export function deletedForMasking(instance: string, id: string, home?: string): number | undefined {
-  return readDeleted(knowledgeDir(instance, home))
-    .filter((entry) => entry.id === id)
-    .at(-1)?.masking;
+  const dir = path.join(knowledgeDir(instance, home), BUILDS_DIR, id);
+  const kept = BUILD_ID.test(id) && complete(dir) ? withdrawnMasking(instance, id, dir, home) : undefined;
+  return (
+    kept ??
+    readDeleted(knowledgeDir(instance, home))
+      .filter((entry) => entry.id === id)
+      .at(-1)?.masking
+  );
 }
 
 /** When the current build was published: the pointer's write time; undefined without a pointer. */

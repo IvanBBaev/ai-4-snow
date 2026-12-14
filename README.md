@@ -1031,9 +1031,10 @@ asks (`run`, `probe`, `discover`, or a person's `add`, `use`, `migrate` or `hist
 deletes it, for every instance, under the instance's `lock`: one whose lock a running discover
 holds waits for a later command. `kb`, `check` and `doctor` never delete it; `doctor` counts what
 waits. Every such deletion, also by a discover's rotation, is recorded in `deleted-builds.json`
-(the build id, the reason `older-masked`, the masking version and the time), and `run --kb` with
-a deleted build says why and names the current one (B-250, OD-36, OD-62). A newer ai-4-snow's
-builds and staged rows are left alone: `kb` warns, and `--resume` of its rows exits 2 before
+(the build id, the reason `older-masked`, the masking version and the time). `run --kb` refuses
+such a build, deleted or still kept, says why and names the current one (B-250, OD-36, OD-62,
+FIX-040). A newer ai-4-snow's builds and staged rows are left alone:
+`kb` warns, and `--resume` of its rows exits 2 before
 anything is sent. A discover holds the instance's `lock` file: a second `discover` of the same
 instance exits 2 with `failure: "busy"` and the `startedAt` of the running one, and sends
 nothing. The lock expires 31 minutes after the discover last renewed it (its 30-minute session
@@ -1073,7 +1074,10 @@ a hint to rebuild it.
 
 `run --kb <build_id>` names the knowledge build the script was written from. A build of
 another instance (or of the host the profile pointed at before) exits 64 with
-`failure: "knowledge"` before any request; a match adds `kb: {checked, current}`, with a
+`failure: "knowledge"` before any request, and so does a build that an older version of the
+masking masked, deleted or still kept for readers in flight, with a message that names the
+current build (FIX-040). A build the check accepted serves the whole run, also when a discover
+publishes another meanwhile; a match adds `kb: {checked, current}`, with a
 warning when a newer build exists or when the run's build tag differs from the build's. On a
 domain-separated instance every run warns that results depend on the session's domain.
 

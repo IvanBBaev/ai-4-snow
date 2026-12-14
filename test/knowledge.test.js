@@ -6,8 +6,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { runCli, writeInstance } from "./support/cli.mjs";
-import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { FIXED_NOW, runCli, writeInstance } from "./support/cli.mjs";
+import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { fakeSysId, keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
@@ -1457,6 +1457,68 @@ test("a purge whose instance lock is taken over between two deletions stops befo
   assert.deepEqual([later.deleted.dev, later.lost], [[kept], []]);
   assert.deepEqual(builds(), [current]);
   assert.deepEqual(recorded(), [gone, kept]);
+});
+
+test("run --kb of a kept build of an older masking answers as for a deleted one, within the hour; the current build, of any masking, and a kept build of this masking serve (FIX-040)", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const script = path.join(tempDir("ai4snow-kb-"), "q.js");
+  writeFileSync(script, "return 1;");
+  const fake = fakeFetch(scriptsBackground(scriptResult(1)));
+  const run = (id) => runCli(["run", script, "-i", "dev", "--kb", id], { env, fetchImpl: fake.fetchImpl });
+  // The build a discover replaced, masked as before B-250 recorded a version: kept for readers in flight (OD-62).
+  const older = writeKnowledge("dev", "dev1.service-now.com", extracted, 10).buildId;
+  unstamp(path.join(knowledgeDir("dev"), BUILDS_DIR, older, "meta.json"));
+  // While it is the current build it serves, as every instance's current build does after a masking upgrade.
+  const before = await run(older);
+  assert.equal(before.exit, 0, before.stdout);
+  assert.deepEqual([before.json.kb.checked, before.json.kb.current], [older, true]);
+  const sent = fake.calls.length;
+  const current = writeKnowledge("dev", "dev1.service-now.com", next, 10).buildId;
+  const refused = await run(older);
+  assert.deepEqual([refused.exit, refused.json.failure], [64, "knowledge"]);
+  assert.equal(
+    refused.json.message,
+    `knowledge build ${older} of instance "dev" was deleted because an older version of the masking masked it (masking 1, now ${MASK_VERSION}). Nothing was sent: look the schema up in the current build and pass --kb ${current}`,
+  );
+  assert.equal(refused.json.hint, `the current build is ${current}`);
+  assert.equal(fake.calls.length, sent, "nothing was sent");
+  assert.ok(builds().includes(older), "it stays on disk for readers in flight until FIX-032's purge");
+
+  // The current build serves; so does a kept build of this masking, with the warning that it is no longer current.
+  const served = await run(current);
+  assert.equal(served.exit, 0, served.stdout);
+  assert.deepEqual([served.json.kb.checked, served.json.kb.current], [current, true]);
+  writeKnowledge("dev", "dev1.service-now.com", extracted, 10);
+  const kept = await run(current);
+  assert.equal(kept.exit, 0, kept.stdout);
+  assert.deepEqual([kept.json.kb.checked, kept.json.kb.current], [current, false]);
+  assert.ok(kept.json.warnings.includes(`knowledge build ${current} is no longer the current one of "dev"; re-read the knowledge before relying on it`));
+});
+
+test("run --kb keeps the build its check accepted for the whole run: a build published meanwhile changes neither the analyzer's knowledge nor kb.stale (FIX-040)", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  const day = 86_400_000;
+  // The current build has an older masking, as every instance's has after a masking upgrade; built before the run's clock.
+  const accepted = writeKnowledge("dev", "dev1.service-now.com", extracted, 10, undefined, { now: () => new Date(FIXED_NOW - 2 * day) }).buildId;
+  unstamp(path.join(knowledgeDir("dev"), BUILDS_DIR, accepted, "meta.json"));
+  // run reads the script from stdin after its --kb check and before the analyzer: a discover publishes right then.
+  let published;
+  async function* stdin() {
+    published = writeKnowledge("dev", "dev1.service-now.com", next, 10, undefined, { now: () => new Date(FIXED_NOW - day) }).buildId;
+    yield Buffer.from("var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(5);\ngr.query();\nreturn gr.getRowCount();\n");
+  }
+  // The instance reports the new build's tag: by it the accepted build is stale, and the new one is not.
+  const live = { capture: {}, build: next.info.build };
+  const fake = fakeFetch(scriptsBackground(scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify(live)}`])));
+  const { exit, json } = await runCli(["run", "-", "-i", "dev", "--kb", accepted], { env, stdin: stdin(), fetchImpl: fake.fetchImpl });
+  assert.equal(currentBuild("dev").id, published, "a build was published while the run was in flight");
+  assert.equal(exit, 0, JSON.stringify(json));
+  assert.deepEqual([json.kb.checked, json.kb.current], [accepted, true]);
+  assert.equal(json.kb.stale?.reason, "build", "kb.stale is the accepted build's verdict, not the new build's");
+  assert.equal(json.analysis?.knowledge?.build, accepted, "the analyzer judged the script against the accepted build");
+  assert.equal(json.analysis.findings.find((finding) => finding.rule === "KB-UNKNOWN-FIELD")?.line, 2);
 });
 
 test(

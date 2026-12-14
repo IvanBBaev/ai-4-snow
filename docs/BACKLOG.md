@@ -11347,7 +11347,7 @@ R-xx.
   (CUT-0.9-INTERNAL)
 - **Files:** `docs/verification/cut-0.9-internal.md` (new), `docs/verification/known-issues.md`
   (new), `scripts/backlog.mjs` (`cut <milestone>`), `test/backlog.test.js`, ROADMAP (one line
-  per cut)
+  per cut); `scripts/ci-tier.mjs`, `.github/workflows/nightly.yml` and their tests (OD-71 lapses)
 - **Context to read:** OD-39, OD-45 (Milestones, Run 0) and OD-49 (Q16) in DECISIONS.md;
   B-901; the status files of the milestone.
 - **What to do:**
@@ -11377,6 +11377,9 @@ R-xx.
      `eval/baselines/0.9-internal.json`, T21–T27 passed for both gating agents on a commit of
      `main`. It prints the cut's `main` SHA, which the checklist records. There is no tag and
      no tarball.
+  7. OD-71 lapses at the cut: the cut's commit sets `BRANCH_MACOS` in `scripts/ci-tier.mjs` back
+     to true and removes the nightly's 4-hourly schedule (CHORE-003), so the branch gates run macOS
+     again.
 - **Acceptance criteria:**
   1. `cut` passes on the finished checklist. It fails on each of: a line without an artifact; an
      item not done; a missing file; a failed T21–T27 for either gating agent; a checklist without
@@ -19764,6 +19767,32 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   3. An empty range, such as a claim's branch at a commit `main` already has, passes.
 - **Tests to add:** the checker on planted messages: a trailer, a lower-case one, an indented one,
   one inside a sentence, `Signed-off-by:`, and an empty range.
+
+### CHORE-003 — macOS leaves the branch gates until the 0.9-internal cut (OD-71)
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** OD-71 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-71 (E11-Q1), the owner's decision of 2026-12-14. A macOS leg that no hosted
+  runner acquired failed after about 15 minutes ("not acquired … after multiple attempts"; a leg
+  created at 17:47:04 ended at 18:02:05 without a runner), so its gate failed with no failing test,
+  and the items that change the lock, the journal and the session could not land inside their
+  windows. The review measured that such a leg fails at about 15 minutes whatever its
+  `timeout-minutes`.
+- **Files:** `scripts/ci-tier.mjs`, `test/ci-tier.test.js`, `.github/workflows/ci.yml`,
+  `.github/workflows/nightly.yml`, `test/repo-hygiene.test.js`, CONTRIBUTING.md (CI).
+- **What to do:**
+  1. On a branch, a platform path adds the Windows 22.13.0 leg and no macOS leg, behind one named
+     constant in `scripts/ci-tier.mjs` that cites OD-71. The full tier keeps every macOS leg.
+  2. The test job gives a macOS leg the 45-minute limit OD-71 sets, and every other leg 15; the
+     nightly's macOS legs get the same 45. A leg that no runner acquires still fails at about 15
+     minutes, so only a re-run helps it.
+  3. The nightly also runs every 4 hours until the cut, and still skips a SHA it has already
+     passed.
+  4. CONTRIBUTING's CI section states the temporary rule in one line.
+- **Acceptance criteria:** a platform path's branch plan has no macOS leg, and has it with the
+  constant turned back on; the full tier's macOS legs are unchanged; the nightly's 4-hourly
+  schedule exists exactly while the constant is off; a macOS leg's limit is 45 minutes.
+- **Tests to add:** the plan's legs with the constant off and on; the schedule and the limits
+  against it.
 ---
 
 ## Coverage: finding → backlog item / owner decision

@@ -100,8 +100,9 @@ const trailerId = (call) => call.body.get("script").match(/\/\/ ai-4-snow \S+ ru
 /** `ai-4-snow run` in a child process against the hung instance (test/support/hung-instance.mjs): its POST never answers. */
 function hungRun(env, file, flags = [], instance = "dev") {
   const log = path.join(tempDir("ai4snow-flight-log-"), "requests.log");
-  const child = spawn(process.execPath, ["--import", preload, bin, "run", file, "-i", instance, ...flags], {
-    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log },
+  // Through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
+  const child = spawn(process.execPath, [bin, "run", file, "-i", instance, ...flags], {
+    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, NODE_OPTIONS: `--import=${preload}` },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const output = { stdout: "", stderr: "" };

@@ -38,6 +38,7 @@ import { PRECONDITION_KINDS, type PreconditionKind } from "./errors.js";
 import { maskLogLine } from "./mask.js";
 import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
 import { preludeParts, type PreludeParams, type PreludeSlot, type SlotName } from "./prelude/index.js";
+import type { WriteTargets } from "./prelude/types.js";
 import { packageVersion } from "./version.js";
 
 /** A table (or one of its fields) the wrapper's check before line 1 did not find (B-253). */
@@ -209,6 +210,10 @@ export interface WrapHooks {
   schema?: Record<string, string[]>;
   /** The instance is protected, so read-only (OD-11, B-227): `A4S` has no write helpers. */
   readOnly?: boolean;
+  /** A write-mode run (B-255): `before()` checks `targets` against its copy of the never list (B-034). */
+  write?: boolean;
+  /** The run's resolved write targets (B-034), carried in the run's literal as `P.targets` in write mode. */
+  targets?: WriteTargets;
   /** Replaces prelude slots (tests of the registry, B-279). */
   slots?: Partial<Record<SlotName, PreludeSlot>>;
 }
@@ -432,7 +437,9 @@ function prelude(params: PreludeParams, slots?: WrapHooks["slots"]): string {
     ...(params.readOnly ? [] : PRELUDE_WRITE_HELPERS),
     ...part.helpers,
     ...PRELUDE_READ_HELPERS,
-    "function before() { compileBody();",
+    "function before() {",
+    ...part.first,
+    "compileBody();",
     ...part.before,
     "out('S', ''); }",
     `API = { ${api.join(", ")} };`,
@@ -469,16 +476,25 @@ const WRAPPER_SUFFIX =
  */
 export function wrapScript(script: string, nonce: string, params: Record<string, unknown> = {}, trailer?: string, hooks: WrapHooks = {}): string {
   const schema = hooks.schema && Object.keys(hooks.schema).length ? hooks.schema : undefined;
+  const targets = hooks.write && hooks.targets ? hooks.targets : undefined;
   const literal = scriptLiteral({
     nonce,
     chunk: CHUNK_SIZE,
     ...(hooks.maxResult ? { max: hooks.maxResult } : {}),
     ...(schema ? { schema } : {}),
+    ...(targets ? { targets } : {}),
     params,
     body: script,
   });
   const built = prelude(
-    { readOnly: Boolean(hooks.readOnly), ...(schema ? { schema } : {}), ...(hooks.maxResult ? { maxResult: hooks.maxResult } : {}), params },
+    {
+      readOnly: Boolean(hooks.readOnly),
+      ...(schema ? { schema } : {}),
+      ...(hooks.maxResult ? { maxResult: hooks.maxResult } : {}),
+      ...(hooks.write ? { write: true } : {}),
+      ...(targets ? { targets } : {}),
+      params,
+    },
     hooks.slots,
   );
   const last = trailer ? `\n${trailer.replace(TAG_SLOT, ` n=${nonceTag(nonce)}`)}` : "";

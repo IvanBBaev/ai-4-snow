@@ -33,7 +33,7 @@ import { QUERY_SCRIPT_RULES } from "./rules/query-script.js";
 import { TRAILER_RULES } from "./rules/trailer.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
-import type { EsLevel, Finding } from "./types.js";
+import type { EsLevel, Finding, WriteTargets } from "./types.js";
 import { quoteInstance } from "../untrusted.js";
 
 /** Every rule the run-time analyzer can report, with its tier. */
@@ -101,6 +101,11 @@ export interface Verdict {
   schemaAssertions?: Record<string, string[]>;
   /** What the knowledge has instead of an asserted name (`table` or `table.field` → full names), for the A4S_SCHEMA error. */
   schemaSuggestions?: Record<string, string[]>;
+  /**
+   * The script's literal write targets (B-034), which a write run's `before()` checks against the
+   * never list before the script's first line; never with --raw (no wrapper).
+   */
+  writeTargets?: WriteTargets;
 }
 
 export interface JudgeOptions {
@@ -366,5 +371,6 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     ...(judged ? { knowledge: judged } : {}),
     ...(assertions ? { schemaAssertions: assertions } : {}),
     ...(suggestions ? { schemaSuggestions: suggestions } : {}),
+    ...(!options.raw && analysis.targets ? { writeTargets: analysis.targets } : {}),
   };
 }

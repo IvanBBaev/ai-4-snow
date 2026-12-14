@@ -703,9 +703,11 @@ test("B-019: a stale approval, the hash a CLI issued before the never list block
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
   const seams = { observeApproval: (approval) => seen.push(approval) };
   const out = await runCli([...argv, "--approve", issued.approveHash], { env, fetchImpl: instance.fetchImpl, seams });
-  // The hash is of exactly what this run would send: input.v0 binds what is sent, not the list (the run judges again).
-  assert.equal(seen[0].input.hash, issued.inputHash);
-  assert.equal(approveHash(approveBinding(seen[0].input.hash)), issued.approveHash);
+  // B-034: a write run's posted text carries the never list's copy, so input.v0 binds the list too and the stale hash
+  // is not of what this run would send; the test above refuses the hash of exactly that. Either way the run judges
+  // again and the never block comes first.
+  assert.notEqual(seen[0].input.hash, issued.inputHash);
+  assert.notEqual(approveHash(approveBinding(seen[0].input.hash)), issued.approveHash);
   assert.deepEqual([out.exit, out.json.failure, out.json.ran], [3, "blocked", "no"], out.stdout);
   assert.ok(
     out.json.analysis.findings.some((f) => f.rule === "NEVER-CONTROL" && f.never === true),

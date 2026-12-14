@@ -30,6 +30,7 @@ import { inputHash, inputRecord, POSTED_NONCE, POSTED_RUN_ID, type InputFile, ty
 import { readLive } from "../knowledge/identity.js";
 import { knowledgeDir } from "../knowledge/store.js";
 import type { FileGuardOptions } from "../local-file.js";
+import type { WriteTargets } from "../analyzer/types.js";
 import { attributionTrailer, sanitiseReason, type WrapHooks } from "../protocol.js";
 import { postedScript } from "../runner.js";
 import { readParamFiles } from "../script-input.js";
@@ -271,6 +272,29 @@ export function checkFiles(
   return readParamFiles(values.file, guard);
 }
 
+/** What of the analyzer's verdict the wrapper's hooks are built from. */
+export interface RunVerdict {
+  mode: "read" | "write";
+  schemaAssertions?: Record<string, string[]>;
+  writeTargets?: WriteTargets;
+}
+
+/**
+ * The wrapper's hooks of a run, as `run` posts it and `check --write` binds it (B-017): the
+ * result cap, the schema assertion (B-613), the read-only wrapper of a protected instance (B-227)
+ * and, in write mode (B-255: `--write`, or a W or X finding), the never list's check of the
+ * literal write targets before line 1 (B-034).
+ */
+export function runHooks(verdict: RunVerdict, run: { maxResult: number; protected: boolean; write: boolean }): WrapHooks {
+  const write = run.write || verdict.mode === "write";
+  return {
+    maxResult: run.maxResult,
+    ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}),
+    ...(run.protected ? { readOnly: true } : {}),
+    ...(write ? { write: true, ...(verdict.writeTargets ? { targets: verdict.writeTargets } : {}) } : {}),
+  };
+}
+
 /** What `check --write` knows of the run it judges: what run's B-017 block builds the input from. */
 export interface CheckRun {
   /** The instance check judges for (-i, or the default): its profile and its live.json are read here. */
@@ -284,7 +308,7 @@ export interface CheckRun {
   timeoutMs: number;
   /** The result cap in characters of JSON (`--max-result`, else the default). */
   maxResult: number;
-  verdict: { engine: string; schemaAssertions?: Record<string, string[]> };
+  verdict: RunVerdict & { engine: string };
   /** The scope the analyzer judged for. */
   scope: string;
 }
@@ -312,11 +336,7 @@ export function checkInput(run: CheckRun): { hash: string; record: InputRecord }
     timeoutMs: run.timeoutMs,
     ...(run.files ? { params: run.files.params } : {}),
   };
-  const hooks: WrapHooks = {
-    maxResult: run.maxResult,
-    ...(run.verdict.schemaAssertions ? { schema: run.verdict.schemaAssertions } : {}),
-    ...(profile.protected ? { readOnly: true } : {}),
-  };
+  const hooks = runHooks(run.verdict, { maxResult: run.maxResult, protected: profile.protected, write: run.flags.write });
   // As run's ticketOf and attributionOf: --ticket, else a protected profile's waiver as "waived".
   const ticket = sanitiseReason(values.ticket ?? "") || (profile.protected && profile.ticketWaiver ? "waived" : undefined);
   const trailer = attributionTrailer({ version: packageVersion(), command: "run", id: POSTED_RUN_ID, reason: values.reason, ticket });

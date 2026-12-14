@@ -64,6 +64,7 @@ export function postedScripts() {
   for (const [name, body] of Object.entries(WRAPPER_BODIES)) {
     posted[`wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER);
     posted[`read-only wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { readOnly: true });
+    posted[`write-mode wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { write: true, targets: WRITE_TARGETS });
   }
   for (const [name, body] of Object.entries(discoveryScripts())) {
     posted[name] = wrapScript(body, GOLDEN_NONCE);
@@ -72,14 +73,19 @@ export function postedScripts() {
   return posted;
 }
 
+/** The write targets of the write-mode golden wrapper (B-034): a table with a field, and a property. */
+const WRITE_TARGETS = { tables: [{ table: "incident", ops: ["update"], fields: ["short_description"] }], properties: ["x_acme.flag"] };
+
 /**
  * The committed golden files (test/golden/*.js) by file name: the wrapper around a run, the wrapper a protected
- * instance gets (B-227) and the discovery scripts.
+ * instance gets (B-227), the wrapper of a write-mode run with the never list's copy and its targets (B-034) and the
+ * discovery scripts.
  */
 export function goldenFiles() {
   const files = {
     "wrapper-v2.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER)}\n`,
     "wrapper-v2-read-only.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER, { readOnly: true })}\n`,
+    "wrapper-v2-write.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER, { write: true, targets: WRITE_TARGETS })}\n`,
   };
   for (const [name, body] of Object.entries(discoveryScripts())) files[`${name}.js`] = `${body}\n`;
   return files;

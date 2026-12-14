@@ -35,6 +35,7 @@ build/analyzer/rules/never.js
 build/analyzer/rules/perf.js
 build/analyzer/rules/query-script.js
 build/analyzer/rules/records.js
+build/analyzer/rules/targets.js
 build/analyzer/rules/trailer.js
 build/analyzer/rules/write.js
 build/analyzer/scope.js

@@ -12,6 +12,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- A write-mode run's wrapper checks the never list a second time, on the instance, before the
+  script's first line: the posted wrapper carries a copy of `src/never/never-v1.json` and the
+  run's literal write targets (tables with their ops and fields, properties), and a match exits 3
+  with `failure: "precondition"`, `precondition.kind: "never"` and `ran: "no"`. Read runs carry no
+  copy. The copy is part of the posted text, so an `approveHash` issued before a change of the
+  list no longer matches (B-034, OD-53 I4-U3).
+
 - `discover` reads only the domains the discovering session sees on a domain-separated instance (a
   plain `query()`: its domain, the domains above and below it, and global), and `domains.tsv`
   lists only those domains. An account in a parent or top domain (or in global) still sees the

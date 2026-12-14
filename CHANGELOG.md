@@ -481,6 +481,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - `add` refuses line breaks and other control characters in `--host` and `--user` (exit 64): a
   user name with a line break wrote a key of its own, such as `SN_TICKET_WAIVER`, into the
   profile (B-227).
+- A script that holds a bidi embedding, override or isolate (U+202A–U+202E, U+2066–U+2069), a
+  zero-width or invisible format character (U+200B–U+200F, U+2060–U+2064, U+FEFF) or a Unicode
+  tag (U+E0000–U+E007F), in code, a comment or a string literal, is blocked on every profile with
+  `META-HIDDEN-CHAR` (Trojan Source, CVE-2021-42574): one finding per line with the column and
+  the code points (past 100 such lines, one more for the rest), also when the script does not
+  parse or the analyzer fails on it, and neither `--force`, `--allow`, `--write` nor a comment
+  lowers it. Reading removes a file's own leading byte-order mark; a mark the reader leaves is sent, so it is
+  blocked at line 1, column 1. The escaped spelling (`'\u202E'`) passes. The rule, the output
+  escaping and the new `--file` warning share one set in `src/untrusted.ts`. A `--file` that
+  holds such characters runs, with one warning per parameter naming it, the code points and
+  their count, in the run's and the dry run's `warnings`. The error document of a failed command
+  (exit 3, 64 or 70, a blocked `run` among them) now escapes these characters as every other JSON
+  document does: a syntax error's message or a quoted snippet carried them raw (B-021).
 
 ## [0.1.0] - 2026-12-12
 

@@ -1,8 +1,11 @@
 // Source model of a script: the normalised text plus a line table. Pure: no I/O.
 //
 // The text is normalised the way the script reader (B-008) decodes a file: a leading
-// BOM is stripped and CRLF becomes LF. Doing it again here is idempotent, so the
-// analyzer's positions match the user's file whichever way the text arrived.
+// U+FEFF is dropped and CRLF becomes LF, so the analyzer's positions match the user's file
+// whichever way the text arrived. Dropping the mark is not idempotent: the reader already
+// removed the file's own byte-order mark, so a U+FEFF still at the start of the text the
+// analyzer gets is a second one, and it is sent. `leadingMark` keeps it for META-HIDDEN-CHAR
+// (B-021).
 // Line breaks are the ones acorn counts (LF, lone CR, U+2028, U+2029), so a position
 // computed here always agrees with an acorn `loc`.
 
@@ -12,6 +15,8 @@ import type { Position } from "./types.js";
 export interface Source {
   /** The normalised text that is parsed. */
   readonly text: string;
+  /** The input began with U+FEFF, which `text` drops (see the module comment). */
+  readonly leadingMark: boolean;
   readonly lineCount: number;
   /** 1-based line and column of a 0-based offset; the end of the text is a valid offset. */
   positionAt(offset: number): Position;
@@ -68,6 +73,7 @@ export function createSource(input: string): Source {
 
   return {
     text,
+    leadingMark: input.charCodeAt(0) === 0xfeff,
     lineCount: starts.length,
     positionAt(offset) {
       const clamped = Math.min(Math.max(0, offset), text.length);

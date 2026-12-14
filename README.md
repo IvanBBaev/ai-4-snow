@@ -353,10 +353,10 @@ the version; `guide` (and `guide glide`) starts with a `<!-- ai-4-snow vX.Y.Z --
 | `--no-rollback` | With `--write`: do not record the run for rollback |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
-| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
+| `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
-| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file) |
+| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021) |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
 | `--timeout <seconds>` | Default 110; accepted range 1–3600 |
 | `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |
@@ -415,6 +415,17 @@ stop the run; they come back in `analysis`.
   built at run time (`join`, `fromCharCode`, `substring`, a destructured `setProperty`), or a
   `sys_properties` write filtered by a prefix or by `sys_id`, stays `WRITE-PROPERTY` and
   `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until the never list closes it (FIX-048).
+- Hidden characters (Trojan Source, B-021): bidi embeddings, overrides and isolates
+  (U+202A–U+202E, U+2066–U+2069), zero-width and invisible format characters (U+200B–U+200F,
+  U+2060–U+2064, U+FEFF) and Unicode tags (U+E0000–U+E007F) make the code a person reads differ
+  from the code that runs. Anywhere in a script, comments and string literals included, each line
+  that holds one gives a `META-HIDDEN-CHAR` block with the column of the first and the code points
+  (`U+202E`; past 100 such lines, one more finding covers the rest), also when the script does not
+  parse, on every profile: no `--force`, `--allow`, `--write` or suppression comment lowers it.
+  Where the script needs such a character, write it as an escape (`'\u202E'`). Reading removes the
+  file's own leading byte-order mark; a mark the reader leaves is sent, so it is reported at line 1, column 1.
+  A `--file` may hold them (right-to-left text carries such marks): it runs, with one warning per
+  parameter that names it, the code points and their count.
 - Secrets: reading a field whose name says it holds a secret (`password`, `api_key`,
   `client_secret`, …), `getDecryptedValue()`, a secret-looking system property or a credential
   table (`sys_auth_profile_basic`, `oauth_entity*`, `sys_certificate`, …) is tier X too:

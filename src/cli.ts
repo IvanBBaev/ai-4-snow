@@ -132,7 +132,7 @@ import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, sanitiseReason, wi
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
-import { markdownBlock, markUntrusted } from "./untrusted.js";
+import { escapeHiddenInJson, markdownBlock, markUntrusted } from "./untrusted.js";
 import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
 import { packageVersion } from "./version.js";
 import { readParamFiles, readScript, type Script } from "./script-input.js";
@@ -260,7 +260,7 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
     "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer",
   ],
   allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them)"],
-  force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes)"],
+  force: ["--force", "Send despite findings the analyzer says to fix (never unlocks writes or a hidden character, META-HIDDEN-CHAR)"],
   "allow-heavy": ["--allow-heavy", "Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved"],
   "dry-run": ["--dry-run", "Analyse and show what would be sent; contacts nothing"],
   "no-rollback": ["--no-rollback", "With --write: do not record data changes for rollback"],
@@ -1536,7 +1536,15 @@ function dryRunOutput(
   script: Script,
   verdict: Verdict,
   target: Target,
-  options: { rollback: boolean; raw: boolean; trailer: string; params?: Record<string, unknown>; hooks: WrapHooks; waiver?: string },
+  options: {
+    rollback: boolean;
+    raw: boolean;
+    trailer: string;
+    params?: Record<string, unknown>;
+    hooks: WrapHooks;
+    waiver?: string;
+    warnings?: readonly string[];
+  },
 ): RunOutput {
   return {
     v: 1,
@@ -1556,6 +1564,7 @@ function dryRunOutput(
     analysis: analysisOutput(verdict, target, script),
     ...(verdict.next ? { next: verdict.next } : {}),
     logs: [],
+    ...(options.warnings?.length ? { warnings: [...options.warnings] } : {}),
     durationMs: 0,
   };
 }
@@ -2370,6 +2379,8 @@ const COMMANDS: readonly Command[] = [
       if (values.file?.length && values.raw) throw new UsageError("--file needs the wrapper (A4S.params); drop --raw");
       const fileParams = values.file?.length ? readParamFiles(values.file, fileGuard(ctx)) : undefined;
       if (fileParams) Object.assign(flags, { files: fileParams.files });
+      // B-021: a --file with hidden characters runs, with one warning per parameter.
+      const fileWarnings = fileParams?.warnings ?? [];
       const options = {
         ...(values.scope ? { scope: values.scope } : {}),
         rollback,
@@ -2406,6 +2417,7 @@ const COMMANDS: readonly Command[] = [
             hooks,
             trailer: attributionTrailer(attributionOf(ctx, profile, "run", "<run id>")),
             ...(waiver ? { waiver } : {}),
+            warnings: fileWarnings,
           }),
         );
         return EXIT.ok;
@@ -2533,6 +2545,7 @@ const COMMANDS: readonly Command[] = [
         ...shownTarget,
         host: new URL(profile.baseUrl).host,
       };
+      if (fileWarnings.length) output.warnings = [...fileWarnings, ...(output.warnings ?? [])];
       if (capped) {
         output.warnings = [
           ...(output.warnings ?? []),
@@ -2707,7 +2720,8 @@ export async function main(argv: string[], io: CliIo, deps: CliDeps): Promise<nu
   } catch (error) {
     const { exit, envelope } = toEnvelope(called.command, error);
     try {
-      const json = JSON.stringify(envelope);
+      // Escaped like render()'s (B-214): a blocked script's syntax error or snippet can hold a hidden character (B-021).
+      const json = escapeHiddenInJson(JSON.stringify(envelope));
       write(io.stdout, `${argv.includes("--ascii") ? toAscii(json) : json}\n`);
       write(stderr, `ai-4-snow: ${envelope.message}${envelope.hint ? ` (${envelope.hint})` : ""}\n`);
     } catch {

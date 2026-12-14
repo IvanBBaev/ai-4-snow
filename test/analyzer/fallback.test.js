@@ -70,9 +70,17 @@ test("an unparseable script reports ES-SYNTAX and the safety rules at their exac
   assert.equal(write.snippet, "gr.deleteRecord(); // gr.update()");
   assert.match(write.message, /^deleteRecord\(\): deletes the current record\. The script does not parse/);
 
-  // BOM and CRLF do not move the positions.
+  // BOM and CRLF do not move the positions. B-021: the reader removes a file's own byte-order
+  // mark, so a U+FEFF that still reaches the analyzer at the start is sent, and it is reported.
   const variant = analyzeScript("\ufeff" + script.replace(/\n/g, "\r\n"));
-  assert.deepEqual(variant.findings, analysis.findings);
+  assert.deepEqual(
+    variant.findings.filter((f) => f.rule !== "META-HIDDEN-CHAR"),
+    analysis.findings,
+  );
+  assert.deepEqual(
+    variant.findings.filter((f) => f.rule === "META-HIDDEN-CHAR").map((f) => [f.line, f.column]),
+    [[1, 1]],
+  );
 });
 
 test("every catalogue method and global with a rule is found in an unparseable script", () => {

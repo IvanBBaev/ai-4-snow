@@ -7,8 +7,15 @@ import { parse as acornParse } from "../../vendor/acorn/acorn.mjs";
 const syntax = (script, options) => {
   const analysis = analyzeScript(script, options);
   assert.equal(analysis.parsed, false, "the script must not parse");
-  assert.equal(analysis.findings.length, 1);
-  return analysis.findings[0];
+  // B-021: the reader removes a file's own byte-order mark, so a U+FEFF that still reaches the
+  // analyzer at the start is sent, and it is reported at line 1, column 1.
+  assert.deepEqual(
+    analysis.findings.filter((f) => f.rule === "META-HIDDEN-CHAR").map((f) => [f.line, f.column]),
+    script.startsWith("\uFEFF") ? [[1, 1]] : [],
+  );
+  const findings = analysis.findings.filter((f) => f.rule !== "META-HIDDEN-CHAR");
+  assert.equal(findings.length, 1);
+  return findings[0];
 };
 
 const parsesAsProgram = (text) => {

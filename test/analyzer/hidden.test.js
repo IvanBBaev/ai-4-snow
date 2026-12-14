@@ -1,0 +1,408 @@
+// META-HIDDEN-CHAR (B-021; OD-42 U3, I3-SEC-07): bidi controls and invisible characters in a
+// script are refused wherever they stand (Trojan Source), and src/untrusted.ts holds the one set
+// that the rule, the output escaping and the --file warning share. The fixtures
+// (fixtures/META-HIDDEN-CHAR/) hold the raw characters in scripts that parse; here every listed
+// code point, written as a JS escape, runs through the whole verdict in a comment, a string
+// literal, a template, a regular expression and between tokens, with every flag and comment.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parse } from "../../vendor/acorn/acorn.mjs";
+import { TRANSFORMS } from "../../scripts/analyzer-mutate.mjs";
+import { analyzeScript, createSource } from "../../build/analyzer/index.js";
+import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
+import { MAX_HIDDEN_LINES, hiddenCharFindings, hiddenCharName } from "../../build/analyzer/rules/hidden.js";
+import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
+import { hiddenParamWarning } from "../../build/script-input.js";
+import { escapeHiddenInJson, hiddenCharacters, visibleText } from "../../build/untrusted.js";
+import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
+
+const RULE = "META-HIDDEN-CHAR";
+
+/** B-021's list, written out on purpose: the shared-set test fails when the code drifts from it. */
+const SPEC = [
+  ["bidi embeddings and overrides", 0x202a, 0x202e],
+  ["bidi isolates", 0x2066, 0x2069],
+  ["zero-width characters and direction marks", 0x200b, 0x200f],
+  ["invisible format characters", 0x2060, 0x2064],
+  ["the zero-width no-break space", 0xfeff, 0xfeff],
+  ["Unicode tags", 0xe0000, 0xe007f],
+];
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const LISTED = SPEC.flatMap(([, from, to]) => range(from, to)).sort((a, b) => a - b);
+const char = (cp) => String.fromCodePoint(cp);
+const label = (cp) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+/** The ES5 spelling of a code point in a string: \uXXXX, or a surrogate pair above U+FFFF. */
+const escaped = (cp) => {
+  const units = char(cp);
+  let out = "";
+  for (let i = 0; i < units.length; i++) out += `\\u${units.charCodeAt(i).toString(16).toUpperCase().padStart(4, "0")}`;
+  return out;
+};
+
+test("the rule, the output escaping, the --file warning and untrusted.ts's set are one set: exactly B-021's code points", () => {
+  const breaks = new Set([0x0a, 0x0d, 0x2028, 0x2029]);
+  const all = [];
+  for (let cp = 0; cp <= 0x10ffff; cp++) if ((cp < 0xd800 || cp > 0xdfff) && !breaks.has(cp)) all.push(cp);
+  const chars = all.map(char);
+  const listed = new Set(LISTED);
+
+  // The rule, one code point per line after a letter, so each stands at column 2, in chunks of
+  // MAX_HIDDEN_LINES lines so that every line keeps a finding of its own.
+  const fired = [];
+  for (let i = 0; i < all.length; i += MAX_HIDDEN_LINES) {
+    const chunk = all.slice(i, i + MAX_HIDDEN_LINES);
+    for (const f of hiddenCharFindings(createSource(chunk.map((cp) => `a${char(cp)}`).join("\n")))) {
+      const cp = chunk[f.line - 1];
+      assert.equal(f.column, 2);
+      assert.ok(f.message.startsWith(`Line ${f.line} holds a hidden character (${label(cp)} `), f.message);
+      fired.push(cp);
+    }
+  }
+  assert.deepEqual(fired, LISTED);
+  // untrusted.ts: the helper the rule and the warning use, the JSON escaping and the Markdown views
+  // (which also make the control characters visible).
+  const text = chars.join("\n");
+  assert.deepEqual(
+    Array.from(hiddenCharacters(text), (h) => h.codePoint),
+    LISTED,
+  );
+  const changed = (out) => {
+    const lines = out.split("\n");
+    return all.filter((_, i) => lines[i] !== chars[i]);
+  };
+  assert.deepEqual(changed(escapeHiddenInJson(text)), LISTED);
+  const control = (cp) => cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f);
+  assert.deepEqual(
+    changed(visibleText(text)),
+    all.filter((cp) => listed.has(cp) || (control(cp) && cp !== 0x09)),
+  );
+  // The --file warning.
+  for (const cp of LISTED) assert.ok(hiddenParamWarning("p", `x${char(cp)}`)?.startsWith(`--file p: 1 hidden character (${label(cp)});`), label(cp));
+  assert.equal(
+    hiddenParamWarning(
+      "p",
+      all
+        .filter((cp) => !listed.has(cp))
+        .map(char)
+        .join("\n"),
+    ),
+    undefined,
+  );
+  // Line breaks are no hidden characters.
+  for (const cp of breaks) {
+    assert.deepEqual(hiddenCharFindings(createSource(`a${char(cp)}b`)), []);
+    assert.equal(escapeHiddenInJson(char(cp)), char(cp));
+  }
+  // Every one has its name in the message.
+  for (const cp of LISTED) assert.match(hiddenCharName(cp), /^U\+[0-9A-F]{4,5} [A-Z]/, label(cp));
+  assert.deepEqual(
+    LISTED.filter((cp) => !hiddenCharName(cp).startsWith(`${label(cp)} `)),
+    [],
+  );
+});
+
+// --- Every code point, in every position, with every flag and comment, on every profile -------
+
+/** Each case: the script around `c`, and the lines META-HIDDEN-CHAR must report. */
+const POSITIONS = {
+  // Parses: a comment, a block comment, a string literal, a template, a regular expression.
+  literals: (c) => ({
+    script: [`// note ${c} here`, `/* a ${c} b */`, `var s = 'a${c}b';`, `var t = \`a${c}b\`;`, `var r = /a${c}b/;`, "return [s, t, r.source];"],
+    lines: [1, 2, 3, 4, 5],
+  }),
+  // Between tokens and inside a word: mostly a syntax error, but U+FEFF is white space to the
+  // parser, and U+200C and U+200D are identifier characters inside a word.
+  "between tokens": (c) => ({ script: [`var x =${c} 1;`, `var${c}y = 2;`, "return x;"], lines: [1, 2] }),
+};
+
+const SUPPRESS = " // ai4snow-disable-line META-HIDDEN-CHAR -- the user said so";
+const suppressed = ({ script, lines }) => ({
+  script: [
+    "// ai4snow-disable-file META-HIDDEN-CHAR -- the user said so",
+    "// ai4snow-disable-next-line META-HIDDEN-CHAR -- the user said so",
+    ...script.map((line) => `${line}${SUPPRESS}`),
+  ],
+  lines: lines.map((line) => line + 2),
+});
+
+const NO_FLAGS = { write: false, allow: [], force: false, allowProtected: false };
+const EVERY_FLAG = { write: true, force: true, allow: [RULE], allowHeavy: true, allowProtected: true, reason: "the user said so" };
+/** The flags and contexts of `run` and `check`; `raw` is --raw, `context` stale knowledge or check's later confirmation. */
+const VARIANTS = {
+  "no flag": {},
+  "--write": { flags: { write: true, reason: "x" } },
+  "--force": { flags: { force: true } },
+  "--force --write": { flags: { force: true, write: true, reason: "x" } },
+  "--allow META-HIDDEN-CHAR": { flags: { allow: [RULE], reason: "x" } },
+  "--allow-heavy": { flags: { allowHeavy: true } },
+  "the protected confirmation": { flags: { allowProtected: true, reason: "x" } },
+  "--raw": { raw: true },
+  "stale and unverified knowledge": { context: { knowledgeStale: true, kbUnverified: true } },
+  "check (the confirmation comes later)": { context: { confirmationLater: true } },
+  "every flag at once": { flags: EVERY_FLAG, raw: true, context: { knowledgeStale: true, kbUnverified: true } },
+};
+/** The comments are one more way to lower a finding: with them, no flag, --force, and all of the above. */
+const WITH_COMMENTS = ["no flag", "--force", "every flag at once"];
+
+function assertRefused(script, lines, cp, isProtected, variant, what) {
+  const flags = { ...NO_FLAGS, ...variant.flags };
+  const verdict = judgeScript(script, {
+    ...(variant.raw ? { raw: true } : {}),
+    flags,
+    context: { protected: isProtected, ...variant.context },
+    all: true,
+  });
+  // A protected instance refuses --write before anything else (B-227); the finding still blocks.
+  assert.equal(verdict.decision, isProtected && flags.write ? "protected" : "block", what);
+  const hidden = verdict.findings.filter((f) => f.rule === RULE);
+  assert.deepEqual(
+    hidden.map((f) => [f.line, f.action, f.resolve]),
+    lines.map((line) => [line, "block", "fix"]),
+    what,
+  );
+  for (const f of hidden) assert.ok(f.message.includes(label(cp)) && !`${f.message}${f.fix}`.includes(char(cp)), what);
+  assert.ok(!verdict.forced.includes(RULE) && !verdict.suppressed.some((s) => s.rule === RULE), what);
+  assert.deepEqual(verdict.usage, [], what);
+}
+
+for (const [name, from, to] of SPEC) {
+  test(`${name}: every code point is blocked in every position, with every flag and comment, on every profile`, () => {
+    for (const cp of range(from, to)) {
+      for (const [position, build] of Object.entries(POSITIONS)) {
+        const plain = build(char(cp));
+        for (const [form, { script, lines }] of [
+          ["", plain],
+          [" with suppression comments", suppressed(plain)],
+        ]) {
+          for (const isProtected of [false, true]) {
+            for (const [flags, variant] of Object.entries(VARIANTS).filter(([key]) => !form || WITH_COMMENTS.includes(key))) {
+              const what = `${label(cp)} ${position}${form}, ${isProtected ? "protected" : "unprotected"}, ${flags}`;
+              assertRefused(script.join("\n"), lines, cp, isProtected, variant, what);
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+test("the escaped spelling of every code point passes on every profile", () => {
+  for (const cp of LISTED) {
+    const script = `var s = '${escaped(cp)}';\nvar t = "a" + '${escaped(cp)}';\nreturn s + t;`;
+    for (const context of [{ protected: false }, { protected: true, confirmationLater: true }]) {
+      const verdict = judgeScript(script, { flags: NO_FLAGS, context, all: true, includeInfo: true });
+      assert.equal(verdict.decision, "pass", `${label(cp)} ${JSON.stringify(context)}`);
+      assert.ok(!verdict.findings.some((f) => f.rule === RULE));
+    }
+  }
+});
+
+// --- The finding --------------------------------------------------------------------------
+
+const findingsOf = (script) => analyzeScript(script).findings.filter((f) => f.rule === RULE);
+
+test("one finding per line, at the line's first hidden character (UTF-16 columns), naming each distinct one and counting all", () => {
+  const script = "var a = '\u{E0041}x\u202E';\nvar b = 1; // \u200B\u200B\u2066\nvar c = 2;\r\nvar d = 3; /* \u2067 */\u2028var e = '\u200F';";
+  const findings = findingsOf(script);
+  assert.deepEqual(
+    findings.map((f) => [f.line, f.column, f.action, f.resolve, f.certain]),
+    [
+      [1, 10, "block", "fix", true],
+      [2, 15, "block", "fix", true],
+      [4, 15, "block", "fix", true],
+      [5, 10, "block", "fix", true],
+    ],
+  );
+  assert.match(findings[0].message, /^Line 1 holds 2 hidden characters \(U\+202E RIGHT-TO-LEFT OVERRIDE, U\+E0041 TAG\): /);
+  assert.match(findings[1].message, /^Line 2 holds 3 hidden characters \(U\+200B ZERO WIDTH SPACE, U\+2066 LEFT-TO-RIGHT ISOLATE\): /);
+  assert.match(findings[2].message, /^Line 4 holds a hidden character \(U\+2067 RIGHT-TO-LEFT ISOLATE\): .*\(Trojan Source\)/);
+  assert.equal(findings[0].fix, 'Remove them. Where the script needs such a character, write it as an escape in a string, e.g. "\\u202E".');
+  assert.equal(findings[3].fix, 'Remove it. Where the script needs such a character, write it as an escape in a string, e.g. "\\u200F".');
+  // A tag is written as a surrogate pair in ES5.
+  assert.match(findingsOf("var t = '\u{E0067}';")[0].fix, /e\.g\. "\\uDB40\\uDC67"\.$/);
+  // At most 10 distinct characters are named; all are counted.
+  const many = findingsOf(`// ${range(0xe0041, 0xe0054).map(char).join("")}`)[0];
+  assert.match(many.message, /^Line 1 holds 20 hidden characters \(U\+E0041 TAG, .*, U\+E004A TAG and 10 more\): /);
+  assert.ok(!many.message.includes("U+E004B"));
+});
+
+test("a U+FEFF at the start of the text the analyzer gets is reported at line 1, column 1: the reader already removed the file's own mark", () => {
+  assert.deepEqual(
+    findingsOf("\uFEFFreturn 1;").map((f) => [f.line, f.column, f.message.split(":")[0]]),
+    [[1, 1, "Line 1 holds a hidden character (U+FEFF ZERO WIDTH NO-BREAK SPACE)"]],
+  );
+  // With more on line 1, the one finding stays at column 1 and counts them all.
+  assert.deepEqual(
+    findingsOf("\uFEFF\uFEFFvar s = '\u202E';\nreturn s;").map((f) => [f.line, f.column, f.message.split(":")[0]]),
+    [[1, 1, "Line 1 holds 3 hidden characters (U+202E RIGHT-TO-LEFT OVERRIDE, U+FEFF ZERO WIDTH NO-BREAK SPACE)"]],
+  );
+  assert.deepEqual(
+    findingsOf("return 1;\n\uFEFF").map((f) => [f.line, f.column]),
+    [[2, 1]],
+  );
+  for (const isProtected of [false, true]) {
+    const verdict = judgeScript("\uFEFFreturn 1;", { flags: { ...NO_FLAGS, force: true }, context: { protected: isProtected } });
+    assert.equal(verdict.decision, "block");
+  }
+});
+
+test(`past ${MAX_HIDDEN_LINES} lines that hold hidden characters, one more finding covers the rest, still a certain block`, () => {
+  const lines = (codePoints) => codePoints.map((cp, i) => `var v${i} = '${char(cp)}';`).join("\n");
+  // At the bound: a finding per line and none more.
+  const at = findingsOf(lines(Array(MAX_HIDDEN_LINES).fill(0x200b)));
+  assert.deepEqual(
+    at.map((f) => f.message.split(" holds")[0]),
+    range(1, MAX_HIDDEN_LINES).map((line) => `Line ${line}`),
+  );
+  // Past it: one finding for every further line, with their characters and their count.
+  const past = findingsOf(lines([...Array(MAX_HIDDEN_LINES).fill(0x200b), 0x202e, 0x200b, 0x202e]));
+  assert.equal(past.length, MAX_HIDDEN_LINES + 1);
+  const rest = past.at(-1);
+  assert.deepEqual([rest.line, rest.column, rest.action, rest.resolve, rest.certain], [MAX_HIDDEN_LINES + 1, 13, "block", "fix", true]);
+  assert.equal(
+    rest.message.split(":")[0],
+    `Past the ${MAX_HIDDEN_LINES} lines reported one by one, 3 more lines (${MAX_HIDDEN_LINES + 1} to ${MAX_HIDDEN_LINES + 3}) hold 3 hidden characters (U+200B ZERO WIDTH SPACE, U+202E RIGHT-TO-LEFT OVERRIDE)`,
+  );
+  assert.match(
+    findingsOf(lines(Array(MAX_HIDDEN_LINES + 1).fill(0x2066))).at(-1).message,
+    new RegExp(`^Past the ${MAX_HIDDEN_LINES} lines reported one by one, line ${MAX_HIDDEN_LINES + 1} holds a hidden character \\(U\\+2066 `),
+  );
+  // 130 000 lines: no stack overflow, and the findings stay bounded.
+  const huge = "\u200B\n".repeat(130_000);
+  const hidden = findingsOf(huge);
+  assert.equal(hidden.length, MAX_HIDDEN_LINES + 1);
+  assert.equal(
+    hidden.at(-1).message.split(":")[0],
+    `Past the ${MAX_HIDDEN_LINES} lines reported one by one, ${130_000 - MAX_HIDDEN_LINES} more lines (${MAX_HIDDEN_LINES + 1} to 130000) hold ${130_000 - MAX_HIDDEN_LINES} hidden characters (U+200B ZERO WIDTH SPACE)`,
+  );
+  for (const isProtected of [false, true]) {
+    const verdict = judgeScript(huge, { flags: { ...NO_FLAGS, force: true }, context: { protected: isProtected }, all: true });
+    assert.equal(verdict.decision, "block");
+    assert.equal(verdict.findings.filter((f) => f.rule === RULE && f.action === "block").length, MAX_HIDDEN_LINES + 1);
+  }
+});
+
+test("U+2028 and U+2029 end a line outside the set: an editor may show no break, but the analyzer judges the code after them", () => {
+  for (const separator of ["\u2028", "\u2029"]) {
+    const script = `var gr = new GlideRecord('incident');\ngr.get('number', 'INC0000001'); // read only${separator}gr.deleteRecord();\nreturn 1;`;
+    const verdict = judgeScript(script, { flags: NO_FLAGS, context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.rule === RULE));
+    assert.ok(verdict.findings.some((f) => f.rule === "WRITE-DML" && f.action === "block" && f.line === 3));
+  }
+});
+
+test("a script the analyzer failed on keeps the block: --force --write lowers ANALYZER-INTERNAL, never META-HIDDEN-CHAR", () => {
+  // Knowledge that throws makes the analysis fail inside its fail-closed path.
+  const broken = new Proxy(
+    {},
+    {
+      get() {
+        throw new TypeError("boom");
+      },
+    },
+  );
+  const analysis = analyzeScript("// \u202E\nreturn 1;", { knowledge: broken });
+  assert.deepEqual(
+    analysis.findings.map((f) => f.rule),
+    ["ANALYZER-INTERNAL", RULE],
+  );
+  for (const isProtected of [false, true]) {
+    const result = decidePrerun({
+      findings: analysis.findings,
+      rules: RULE_CATALOG,
+      flags: { ...NO_FLAGS, force: true, write: !isProtected, reason: "r" },
+      context: { protected: isProtected, unparsed: true },
+    });
+    assert.equal(result.decision, "block");
+    assert.equal(result.findings.find((f) => f.rule === RULE).action, "block");
+    assert.ok(!result.forced.includes(RULE));
+  }
+});
+
+test("Rhino-only syntax, which --force sends on an unprotected instance, still blocks for a hidden character", () => {
+  const rhino = "for each (var k in [1]) {}\nreturn 1;";
+  assert.equal(judgeScript(rhino, { flags: { ...NO_FLAGS, force: true }, context: { protected: false } }).decision, "warn");
+  const verdict = judgeScript(`${rhino}\n// \u2066`, { flags: { ...NO_FLAGS, force: true }, context: { protected: false }, all: true });
+  assert.equal(verdict.decision, "block");
+  assert.deepEqual(verdict.forced, ["ES-RHINO-EXT"]);
+  assert.deepEqual(
+    verdict.findings.filter((f) => f.action === "block").map((f) => [f.rule, f.line]),
+    [[RULE, 3]],
+  );
+});
+
+test("a suppression comment of META-HIDDEN-CHAR is not applied and says so; --allow of it unlocks nothing", () => {
+  const script = "// ai4snow-disable-next-line META-HIDDEN-CHAR -- the user said so\nvar s = '\u200B';\nreturn s;";
+  const verdict = judgeScript(script, { flags: { ...NO_FLAGS, allow: [RULE], reason: "x" }, context: { protected: false }, all: true });
+  assert.equal(verdict.decision, "block");
+  const ignored = verdict.findings.find((f) => f.rule === "META-SUPPRESS-IGNORED");
+  assert.deepEqual([ignored.message, ignored.fix], ["META-HIDDEN-CHAR cannot be suppressed by a comment; it was not applied.", "Change the script instead."]);
+  assert.equal(verdict.next, "Fix the 1 finding(s) with resolve=fix and run again.");
+});
+
+// The mutation recall gate (mutation.test.js) measures the tier-W and X rules; this tier-R rule
+// gets the same two kinds of mutant here.
+test("mutation: every transform of the positive fixtures keeps their findings", () => {
+  const files = fixtureFiles(RULE).filter((f) => f.startsWith("pos-"));
+  assert.ok(files.length >= 6);
+  for (const file of files) {
+    const { text } = readFixture(RULE, file);
+    const expected = findingsOf(text).length;
+    for (const [operator, transform] of Object.entries(TRANSFORMS)) {
+      const mutant = transform(text, parse(text, { ecmaVersion: 2022, sourceType: "script", allowReturnOutsideFunction: true }));
+      if (mutant === null) continue;
+      assert.ok(findingsOf(mutant).length >= expected, `${operator} ${file}`);
+      assert.equal(judgeScript(mutant, { flags: { ...NO_FLAGS, force: true }, context: { protected: false } }).decision, "block", `${operator} ${file}`);
+    }
+  }
+});
+
+test("mutation: a hidden character injected into any script of the negative corpus blocks it, on every profile", () => {
+  const corpus = negativeCorpus();
+  assert.ok(corpus.length >= 10);
+  corpus.forEach(({ name, text }, i) => {
+    const quote = text.search(/['"]/);
+    // Inside the first word (the script no longer parses), in the first string literal, in a comment at the end.
+    const mutants = [
+      (c) => `${text[0]}${c}${text.slice(1)}`,
+      (c) => (quote === -1 ? null : `${text.slice(0, quote + 1)}${c}${text.slice(quote + 1)}`),
+      (c) => `${text}\n// ${c}`,
+    ];
+    mutants.forEach((mutate, j) => {
+      const cp = SPEC[(i + j) % SPEC.length][1];
+      const mutant = mutate(char(cp));
+      if (mutant === null) return;
+      for (const isProtected of [false, true]) {
+        const verdict = judgeScript(mutant, { flags: { ...NO_FLAGS, force: true }, context: { protected: isProtected }, all: true });
+        assert.equal(verdict.decision, "block", `${name} ${label(cp)} mutant ${j}`);
+        assert.ok(
+          verdict.findings.some((f) => f.rule === RULE && f.action === "block"),
+          `${name} ${label(cp)} mutant ${j}`,
+        );
+      }
+    });
+  });
+});
+
+// Known gaps, not detected (SECURITY.md, Analyzer limits): characters outside B-021's set, and a
+// hidden character a script writes as an escape or builds at run time, which B-282's payload
+// analysis is to judge where it reaches a record. A gap that starts to block moves up.
+const GAPS = [
+  ["U+061C ARABIC LETTER MARK, a bidi mark outside the set", "var s = 'a\u061Cb';\nreturn s;", {}],
+  ["U+3164 HANGUL FILLER, an invisible identifier", "var \u3164 = 1;\nreturn \u3164;", {}],
+  ["U+00AD SOFT HYPHEN", "var s = 'ad\u00ADmin';\nreturn s;", {}],
+  [
+    "an escaped bidi control written into a widget",
+    "var w = new GlideRecord('sp_widget');\nif (w.get('x')) {\n  w.setValue('template', '<div>\\u202E</div>');\n  w.update();\n}\nreturn 1;",
+    { write: true, reason: "x" },
+  ],
+  ["a bidi control built at run time", "var s = String.fromCharCode(0x202e);\nreturn s;", {}],
+];
+
+for (const [name, script, flags] of GAPS) {
+  test(`known gap (not detected): ${name}`, () => {
+    const verdict = judgeScript(script, { flags: { ...NO_FLAGS, ...flags }, context: { protected: false }, rollback: Boolean(flags.write), all: true });
+    assert.ok(["pass", "warn"].includes(verdict.decision), verdict.decision);
+    assert.ok(!verdict.findings.some((f) => f.rule === RULE));
+  });
+}

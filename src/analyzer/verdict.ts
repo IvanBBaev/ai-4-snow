@@ -22,6 +22,7 @@ import { CORRECTNESS_RULES } from "./rules/correctness.js";
 import { DANGEROUS_RULES } from "./rules/dangerous.js";
 import { DATA_RULES, REDACTION_NOTE } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
+import { HIDDEN_CHAR_RULES } from "./rules/hidden.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
 import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
@@ -40,6 +41,7 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
     ...PERF_RULES,
     ...FALLBACK_RULES,
     ...SUPPRESS_RULES,
+    ...HIDDEN_CHAR_RULES,
   ].map((rule) => [rule.id, rule]),
 );
 

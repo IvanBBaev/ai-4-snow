@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { InputError, UsageError } from "./errors.js";
 import { readLocalFile, RefusedFileError, type FileGuardOptions } from "./local-file.js";
+import { codePointLabel, hiddenCharacters } from "./untrusted.js";
 
 /** Largest script accepted on stdin. */
 export const MAX_STDIN_BYTES = 5 * 1024 * 1024;
@@ -152,13 +153,39 @@ export interface ParamFile {
   sha256: string;
 }
 
+/** At most this many distinct code points are listed in a --file warning; the rest are counted. */
+const MAX_LISTED = 10;
+
+/**
+ * The warning for a `--file` whose text holds hidden characters (B-021): its name, their distinct
+ * code points and their count, never the file's content. A script with them is refused
+ * (META-HIDDEN-CHAR), but right-to-left data carries such marks legitimately, so a parameter only
+ * warns; B-282's payload analysis is to refuse one that reaches a script field.
+ */
+export function hiddenParamWarning(name: string, text: string): string | undefined {
+  let count = 0;
+  const seen = new Set<number>();
+  for (const { codePoint } of hiddenCharacters(text)) {
+    count++;
+    seen.add(codePoint);
+  }
+  if (count === 0) return undefined;
+  const codePoints = [...seen].sort((a, b) => a - b);
+  const listed = codePoints.slice(0, MAX_LISTED).map(codePointLabel).join(", ");
+  const more = codePoints.length > MAX_LISTED ? ` and ${codePoints.length - MAX_LISTED} more` : "";
+  const counted = count === 1 ? "1 hidden character" : `${count} hidden characters`;
+  return `--file ${name}: ${counted} (${listed}${more}); right-to-left text carries them legitimately, but they can also hide or reorder text: check the file`;
+}
+
 /**
  * `--file name=path`: each file's text, decoded like a script (B-008), reaches the script as
- * `A4S.params.<name>` (B-614). Each file passes the local-file guard first (B-251).
+ * `A4S.params.<name>` (B-614). Each file passes the local-file guard first (B-251). A file with
+ * hidden characters gets one warning (B-021).
  */
-export function readParamFiles(specs: readonly string[], guard: FileGuardOptions): { params: Record<string, string>; files: ParamFile[] } {
+export function readParamFiles(specs: readonly string[], guard: FileGuardOptions): { params: Record<string, string>; files: ParamFile[]; warnings: string[] } {
   const params: Record<string, string> = {};
   const files: ParamFile[] = [];
+  const warnings: string[] = [];
   let total = 0;
   for (const spec of specs) {
     const eq = spec.indexOf("=");
@@ -191,6 +218,8 @@ export function readParamFiles(specs: readonly string[], guard: FileGuardOptions
     }
     params[name] = text;
     files.push({ name, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+    const warning = hiddenParamWarning(name, text);
+    if (warning) warnings.push(warning);
   }
-  return { params, files };
+  return { params, files, warnings };
 }

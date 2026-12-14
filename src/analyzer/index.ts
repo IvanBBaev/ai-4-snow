@@ -1,6 +1,7 @@
 // Entry point of the pre-run script analyzer (reviews/07). Pure: no I/O.
 // It parses the script and runs the rule walk; a script that does not parse gets the ES
-// findings plus the fallback scan (fallback.ts), and an internal error fails closed. More
+// findings plus the fallback scan (fallback.ts), and an internal error fails closed. The
+// hidden-character scan (rules/hidden.ts, B-021) judges the text in all three cases. More
 // rule passes and the policy decision are added by later items.
 
 import { analyzeFailClosed, fallbackFindings } from "./fallback.js";
@@ -9,6 +10,7 @@ import { correctnessRule } from "./rules/correctness.js";
 import { dangerousRule } from "./rules/dangerous.js";
 import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
+import { hiddenCharFindings } from "./rules/hidden.js";
 import { kbRule } from "./rules/kb.js";
 import { perfRule } from "./rules/perf.js";
 import { knowledgeHooks } from "./rules/records.js";
@@ -61,5 +63,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
         : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...fallbackFindings(source, { raw: options.raw })],
     };
   });
+  // Outside the fail-closed path: a parse error or an analyzer failure never skips it. A loop, not
+  // a spread: the arguments of one call are bounded.
+  for (const finding of hiddenCharFindings(source)) analysis.findings.push(finding);
   return { analysis, comments, source };
 }

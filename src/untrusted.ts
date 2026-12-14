@@ -1,7 +1,8 @@
 // Instance data is data, never instructions (SEC-R-01, AGT-05). Every output that carries
 // text from the instance says so (`untrusted: [fields]` in JSON, a banner and a fence in
 // Markdown), a tripwire warns when that text looks like instructions to an agent, and
-// characters that can hide or reorder text never reach a reader raw (SEC-R-12).
+// characters that can hide or reorder text never reach a reader raw (SEC-R-12). The same
+// characters are refused in a script and reported in a --file (B-021). Pure: no imports, no I/O.
 
 /** Text that tries to steer an agent: never blocks, only warns. */
 const INSTRUCTION_LIKE: readonly RegExp[] = [
@@ -14,8 +15,19 @@ const INSTRUCTION_LIKE: readonly RegExp[] = [
   /\b(run_in_terminal|execute_command|bash -c|powershell(?:\.exe)? -c(?:ommand)?|cmd(?:\.exe)? \/c|curl\s+https?:)/i,
 ];
 
-/** Bidi overrides and isolates, zero-width and invisible format characters, Unicode tags. */
-const HIDDEN = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
+/**
+ * The hidden characters (B-021, SEC-R-12): bidi embeddings, overrides and isolates
+ * (U+202A–U+202E, U+2066–U+2069), zero-width and invisible format characters (U+200B–U+200F,
+ * U+2060–U+2064, U+FEFF) and Unicode tags (U+E0000–U+E007F). One set for the output (the escaping
+ * and the tripwire below), the analyzer's META-HIDDEN-CHAR and `run`'s --file warning;
+ * test/analyzer/hidden.test.js fails when the escaping, the rule, the --file warning or this list
+ * drifts from B-021's list.
+ * Reasons and tickets are cleaned by a rule of their own (sanitiseReason). Not global, so it
+ * keeps no `lastIndex` between uses.
+ */
+const HIDDEN_SET = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+/** The same set for `replace`, which starts at 0 and leaves `lastIndex` at 0; never exported. */
+const HIDDEN = new RegExp(HIDDEN_SET.source, "gu");
 /** C0 controls except tab and newline, DEL and C1 controls. */
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
@@ -74,6 +86,22 @@ export function escapeHiddenInJson(json: string): string {
     const low = ((code - 0x10000) % 0x400) + 0xdc00;
     return `\\u${high.toString(16)}\\u${low.toString(16)}`;
   });
+}
+
+/** A hidden character in a text: its 0-based offset in UTF-16 code units, and its code point. */
+export interface HiddenCharacter {
+  offset: number;
+  codePoint: number;
+}
+
+/** Every hidden character of `text`, in order and one at a time: what META-HIDDEN-CHAR refuses and the --file warning counts (B-021). */
+export function* hiddenCharacters(text: string): Generator<HiddenCharacter, void, undefined> {
+  for (const match of text.matchAll(new RegExp(HIDDEN_SET.source, "gu"))) yield { offset: match.index, codePoint: match[0].codePointAt(0) ?? 0 };
+}
+
+/** A code point as Unicode writes it (`U+202E`), never the character itself. */
+export function codePointLabel(codePoint: number): string {
+  return `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
 /**

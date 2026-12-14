@@ -72,7 +72,7 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
 | Repudiation | Shared admin account, no correlation id, skippable history | History with host, user, flags, script sha256, CLI version, run id (B-211) and `--reason`/`--ticket` (flattened to one line; nothing in them masked); attribution trailer with the history id in every posted script (B-215), discover pages, the instance info script and `probe --capabilities` included (B-257); versioned User-Agent (B-215); `sys_script_execution_history` on the instance; on a protected instance a ticket (or the profile's waiver, `ticket: waived` in the trailer), no `--no-history`, a `started` line written before anything is sent (B-227), and a journaled sign-in for `probe` and `doctor --online` (OD-30) | The history is a developer journal that people may edit: not tamper-evident, and not an audit log (OD-15: no hash chain, no export); a waiver or a ticket is what the caller claimed |
 | Information disclosure | Plain-text password readable by the agent; records to the model provider; findings committed to git; roaming profile; local secret files read back through `check` | No password in output, argv, history or knowledge (canary test, B-110); no result values and no key names in history on any profile, keyed result hashes per profile, every older history file scrubbed once, the old layout's included (B-252); stdout cap with spill (B-014); secret redaction of run output (B-216, B-250); knowledge masked before storage and when shown (OD-17, B-250); `%LOCALAPPDATA%` (B-104); the local-file guard on scripts and `--file`, masked finding text that quotes only scripts in `.ai4snow/` (B-251) | Credential store (B-225); data policy and PII (B-231); analysis handling (B-704) |
 | Denial of service | Account lockout; orphaned sessions; runaway scripts | 15-minute auth backoff (B-108); sign-out on timeout and signals, server-side cancel (B-007); 110 s default timeout; `quota_managed_transaction`; instance-side result cap, 1 MB by default (B-613) | Result-cap behaviour on the platform unverified (B-219) |
-| Elevation of privilege | Prompt injection makes the agent run admin scripts (confused deputy); read-only guard bypass | Untrusted marking and tripwire (B-214); guide hard rules (B-016); fail-closed analyzer gate with visible-flag consent (B-208, B-210); protected instances read-only: tiers W and X and `--write` refused whatever the flags, a script the analyzer could not parse never forced there, and their wrapper without the `A4S` write helpers (B-227) | Server-side read-only (B-221, OD-07, B-222); guide rewrite (B-401); eval matrix (B-409) |
+| Elevation of privilege | Prompt injection makes the agent run admin scripts (confused deputy); read-only guard bypass | Untrusted marking and tripwire (B-214); guide hard rules (B-016); fail-closed analyzer gate with visible-flag consent (B-208, B-210); a script with bidi controls or invisible characters, which the user would approve as other code than runs, never runs (B-021); protected instances read-only: tiers W and X and `--write` refused whatever the flags, a script the analyzer could not parse never forced there, and their wrapper without the `A4S` write helpers (B-227) | Server-side read-only (B-221, OD-07, B-222); guide rewrite (B-401); eval matrix (B-409) |
 
 ## Key scenarios
 
@@ -105,6 +105,11 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
 7. **Evasive script.** `gr['dele'+'teRecord']()`, `eval`, evaluators, aliasing. Today: blocked
    (fail closed, B-208). Known gaps (script includes, business rules, flows, `javascript:` in
    queries, …) are listed in [SECURITY.md](../SECURITY.md#analyzer-limits).
+8. **Trojan Source.** A script holds bidi controls or invisible characters, so the code the user
+   approves reads differently from the code that runs (CVE-2021-42574). Today: it is blocked on
+   every profile whatever the flags and comments (`META-HIDDEN-CHAR`, B-021); the escaped spelling
+   passes, and a `--file` holding them runs with a warning. Residual: characters outside the set,
+   look-alike letters, and hidden characters a script writes into a record as escapes (B-282).
 
 ## Findings and status
 

@@ -1,6 +1,6 @@
 {
   "default": 1,
-  "total": 8,
+  "total": 11,
   "milestones": { "1.x": 1 },
-  "lanes": {}
+  "lanes": { "STORY": 3, "WRAPPER": 2, "AGENT": 2, "KNOWLEDGE": 2 }
 }

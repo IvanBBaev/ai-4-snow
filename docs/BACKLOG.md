@@ -19715,6 +19715,51 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   the mutation gate reports none of them as broken.
 - **Tests to add:** that statement in `test/analyzer/mutation.test.js`.
 
+### FIX-095 — A bulk write whose filter negates a value the field cannot hold blocks: `!=` a display value on a reference excludes nothing
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-012 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-012's implementation: its `negated-literal-bulk-write` draft (OD-57). With
+  `--write`, `addQuery('assigned_to', '!=', 'admin')` and then `deleteMultiple()` runs with only a
+  warning: a reference field compares sys_ids, so the negated display value excludes nothing, and
+  every row with an assignee is deleted. FIX-034 covers field labels and B-029 the values a script
+  writes; neither covers a filter's value under a negation on a bulk write.
+- **Files:** `src/analyzer/rules/kb.ts` (`checkValues` on filter uses), `src/analyzer/policy/prerun.ts`,
+  `test/analyzer/kb.test.js`, `test/analyzer/kb-mini/`, `test/analyzer/bypass.test.js`.
+- **What to do:** on a bulk write (`deleteMultiple()`, `updateMultiple()`, GlideQuery's, or a loop
+  of `deleteRecord()` or `update()` over the query), a negated condition (`!=`, `NOT IN`, `NOT
+  LIKE`, `DOES NOT CONTAIN`, their encoded forms) whose literal the field cannot hold, by the
+  knowledge (a display value or name against a reference not keyed by name, a choice label against
+  a choice field), blocks before any request with `--write`, as FIX-008's literal does; `--force`
+  does not lift it. The finding says the negation excludes nothing, so the write reaches every row
+  the other conditions select. Without knowledge of the field the rule stays as it is.
+- **Acceptance criteria:** with knowledge, `addQuery('assigned_to', '!=', 'admin')` then
+  `deleteMultiple()` with `--write` exits 3 and sends nothing, and so does the `updateMultiple()`
+  form; the same filter with a sys_id passes; `=` with the display value keeps today's verdict, as
+  it narrows the write.
+- **Tests to add:** each negated operator on a reference and on a choice field, with and without
+  knowledge; the sys_id and `=` neighbours.
+
+### FIX-096 — The table-keyed rules compare table names case-insensitively, as the never list does
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-012 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-012's implementation: its `table-case` draft (OD-57). WRITE-SECURITY-TABLE,
+  WRITE-SCHEMA and the table entries of WRITE-PROPERTY and WRITE-UPDATESET compare table names
+  case-sensitively, while the never list ignores case (`normalizeNeverName`). A security table
+  spelled with capitals is only KB-UNKNOWN-TABLE, which `--force --write` lowers off a protected
+  profile; without knowledge it is a plain tier-W write.
+- **Files:** `src/analyzer/rules/dangerous.ts`, `src/analyzer/api.ts`, `src/analyzer/data/glide-api.json`
+  (where a table entry is matched), `test/analyzer/bypass.test.js`, the fixtures of each rule,
+  `docs/verification/platform-facts.md` (one row).
+- **What to do:**
+  1. Every table-keyed rule compares a table name case-insensitively, as the never list does. It
+     only tightens: no name that matches today stops matching.
+  2. B-990's register gets a `provisional` row, gating nothing: "GlideRecord resolves a table name
+     case-insensitively", not observed, assumed by this item until a PDI observes it.
+- **Acceptance criteria:** a write to `SYS_USER_HAS_ROLE` gets WRITE-SECURITY-TABLE (X) on every
+  profile, as `sys_user_has_role` does, and each table-keyed rule has a mixed-case case; the
+  negative corpus is unchanged.
+- **Tests to add:** a mixed-case case per table-keyed rule; the corpus run.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

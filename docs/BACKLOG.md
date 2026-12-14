@@ -11415,6 +11415,10 @@ R-xx.
      and in the nightly's `check-macos`, with their two assertions in
      `test/repo-hygiene.test.js`, and rewords the comments in the three files that say the cut
      brings macOS back.
+  8. The schedule: the cut candidate, the SHA on which every line holds, is fixed by Wednesday
+     2026-12-16 08:00 at the latest, so that its full tier and its nightly, whose macOS legs may
+     need re-runs (OD-71; OD-73 E13-Q10), finish before 12:00. If a line does not hold by then,
+     the date moves, never a line (OD-68; OD-73 E13-Q5).
 - **Acceptance criteria:**
   1. `cut` passes on the finished checklist. It fails on each of: a line without an artifact; an
      item not done; a missing file; a failed T21–T27 for either gating agent; a checklist without
@@ -19848,6 +19852,22 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   profile, as `sys_user_has_role` does, and each table-keyed rule has a mixed-case case; the
   negative corpus is unchanged.
 - **Tests to add:** a mixed-case case per table-keyed rule; the corpus run.
+
+### FIX-097 — A direct request to an IPv6-literal instance host connects to the host without its brackets, as the tunnel does
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-043 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-043's implementation: its `ipv6-direct-host` draft (OD-57). A profile may name an
+  IPv6 literal (`SN_INSTANCE=https://[2001:db8::1]` with `SN_CUSTOM_DOMAIN`). Through a proxy it
+  works, as FIX-001 strips the brackets for the tunnel's TLS; a direct request hands the host with
+  its brackets to the connection and fails with `ENOTFOUND`, before FIX-043 and after it alike.
+- **Files:** `src/http.ts`, `test/http.test.js`.
+- **What to do:** the direct connection opens to the host without its brackets, as the tunnel's
+  does, and verifies the certificate against that address as the tunnel does; no TLS server name
+  is set from an IP literal.
+- **Acceptance criteria:** with an IPv6-literal profile, a direct request to a loopback server
+  whose certificate names that address connects; one whose certificate does not is refused, exit 2
+  `transport`, nothing sent.
+- **Tests to add:** the loopback IPv6 cases, skipped where the host has no IPv6 loopback.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

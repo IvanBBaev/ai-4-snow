@@ -233,10 +233,28 @@ const UNTRACKED_NAMES = new Set([
   "Object",
 ]);
 
-/** The `Object` members that cannot hand out a member by an unstated name (`Object.create` only without a descriptor map). */
-const PLAIN_OBJECT_MEMBERS = new Set(["create", "keys", "extendsObject"]);
+/**
+ * `Object.extendsObject(target, members)` copies the members onto its first argument: only a
+ * platform class (`global.Name`, or a name nothing in the script declares) is a safe target,
+ * never `this`, a global object or a variable of the script.
+ */
+function extendsAClass(target: AnyNode | undefined, scopes: ScopeAnalysis): boolean {
+  if (target?.type === "Identifier") return !GLOBAL_OBJECTS.has(target.name) && !scopes.resolve(target);
+  return (
+    target?.type === "MemberExpression" &&
+    !target.computed &&
+    target.object.type === "Identifier" &&
+    GLOBAL_OBJECTS.has(target.object.name) &&
+    !scopes.resolve(target.object) &&
+    target.property.type === "Identifier" &&
+    !GLOBAL_OBJECTS.has(target.property.name)
+  );
+}
 
-function traceEscapes(program: AnyNode): EscapeTrace {
+/** The `Object` members that cannot hand out a member by an unstated name (`Object.create` only without a descriptor map). */
+const PLAIN_OBJECT_MEMBERS = new Set(["create", "keys"]);
+
+function traceEscapes(program: AnyNode, scopes: ScopeAnalysis): EscapeTrace {
   const names = new Set<string>();
   const parents = new WeakMap<AnyNode, AnyNode>();
   let untracked = false;
@@ -272,7 +290,8 @@ function traceEscapes(program: AnyNode): EscapeTrace {
           const member = parent?.type === "MemberExpression" && parent.object === node ? statedName(parent) : undefined;
           const call = parents.get(parent as AnyNode);
           const argc = call?.type === "CallExpression" ? call.arguments.length : 0;
-          if (member === undefined || !PLAIN_OBJECT_MEMBERS.has(member) || (member === "create" && argc > 1)) untracked = true;
+          const extending = member === "extendsObject" && call?.type === "CallExpression" && call.callee === parent && extendsAClass(call.arguments[0], scopes);
+          if (!extending && (member === undefined || !PLAIN_OBJECT_MEMBERS.has(member) || (member === "create" && argc > 1))) untracked = true;
         }
       }
     } else if (node.type === "Property" && parent?.type === "ObjectPattern") {
@@ -810,8 +829,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   return {
     name: "dangerous",
     enter: {
-      Program(node) {
-        trace = traceEscapes(node);
+      Program(node, ctx) {
+        trace = traceEscapes(node, ctx.scopes);
       },
       CallExpression: visitCall,
       NewExpression(node, ctx) {

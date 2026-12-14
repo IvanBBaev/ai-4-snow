@@ -236,7 +236,7 @@ a member `m` used as a value anywhere keeps every function named `m` blocked. A 
 reach a member by a name the analyzer cannot follow gets no relaxation at all: a computed access
 whose key is not a literal string or number (so a read `this[k]` blocks, a write
 `this[k] = v` and the copy `this[k] = opts[k]` do not), `Reflect`, `Proxy`, `Object.values` /
-`entries` / `defineProperty` / `assign` / `setPrototypeOf` and the like, `arguments.callee`,
+`entries` / `defineProperty` / `assign` / `setPrototypeOf` and the like, `Object.extendsObject` unless its target is a platform class (`global.Name` or a name the script does not declare), `arguments.callee`,
 `.constructor`, `__proto__`, an object rest or spread, and `with`. A plain
 `global.X` is judged as `X` (`global.eval` is `EXEC-DYNAMIC`); only a computed `global[…]` blocks.
 

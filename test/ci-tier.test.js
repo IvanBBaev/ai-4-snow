@@ -5,7 +5,20 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { tempDir } from "./support/tmp.mjs";
-import { CHECK_LEG, FLOOR, NODES, OSES, classify, gateVerdict, legs, loadLists, main as tierMain, plan, selectBase } from "../scripts/ci-tier.mjs";
+import {
+  BRANCH_MACOS,
+  CHECK_LEG,
+  FLOOR,
+  NODES,
+  OSES,
+  classify,
+  gateVerdict,
+  legs,
+  loadLists,
+  main as tierMain,
+  plan,
+  selectBase,
+} from "../scripts/ci-tier.mjs";
 import { findGate, main as auditMain, nightlyTested } from "../scripts/ci-audit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -23,7 +36,7 @@ function legsFor(...paths) {
   return { test: unit.map((leg) => `${leg.os} ${leg.node}`), pack: pack.map((leg) => `${leg.os} ${leg.shells}`) };
 }
 const BRANCH = ["ubuntu-latest 26.x", "windows-latest 24.x"];
-const PLATFORM = [...BRANCH, `windows-latest ${FLOOR}`, "macos-latest 24.x"];
+const PLATFORM = [...BRANCH, `windows-latest ${FLOOR}`, ...(BRANCH_MACOS ? ["macos-latest 24.x"] : [])];
 const PACK = ["ubuntu-latest bash,pwsh", "windows-latest bash,pwsh,powershell,cmd"];
 
 /** A stream stand-in that keeps what was written. */
@@ -113,7 +126,7 @@ test("AC1: documentation only is the docs tier; skills, the sources (recipes, he
   assert.equal(tierOf("README.md", "eslint.config.js"), "branch");
 });
 
-test("AC1: a platform path adds Windows on the floor and macOS, a packaging path the pack smoke on Linux and Windows; else the bare branch tier", () => {
+test("AC1: a platform path adds Windows on the floor (and macOS while BRANCH_MACOS holds), a packaging path the pack smoke on Linux and Windows; else the bare branch tier", () => {
   assert.deepEqual(legsFor("src/cli.ts"), { test: BRANCH, pack: [] });
   assert.deepEqual(legsFor("docs/x.md", "src/runner.ts"), { test: BRANCH, pack: [] });
   for (const file of ["src/lock.ts", "src/knowledge/paths.ts", "src/fs/open.ts", "test/support/isolate.mjs", ".gitattributes"]) {
@@ -144,6 +157,18 @@ test("the legs of each tier: docs runs the check leg only, branch the unit tests
     [...PACK, "macos-latest bash,zsh,pwsh"],
   );
   assert.deepEqual(CHECK_LEG, { os: "ubuntu-latest", node: FLOOR });
+});
+
+test("OD-71: until the 0.9-internal cut a branch's platform path adds Windows on the floor and no macOS leg; the full tier keeps every macOS leg", () => {
+  const names = (picked) => picked.test.map((leg) => `${leg.os} ${leg.node}`);
+  assert.deepEqual(names(legs({ tier: "branch", platform: true })), [...BRANCH, `windows-latest ${FLOOR}`], "B-513's cut commit turns macOS back on");
+  assert.deepEqual(names(legs({ tier: "branch", platform: true, macos: true })), [...BRANCH, `windows-latest ${FLOOR}`, "macos-latest 24.x"]);
+  assert.deepEqual(
+    legs({ tier: "full" })
+      .test.filter((leg) => leg.os === "macos-latest")
+      .map((leg) => leg.node),
+    NODES,
+  );
 });
 
 test("the base is the newest ancestor with a green gate, else the merge base; a failed lookup stops at the merge base", async () => {
@@ -183,7 +208,7 @@ test("AC1: a record-and-status commit on top of a green SHA is docs; otherwise t
   );
 
   const code = await plan({ env: pushTo("wp/b-999"), git, lists, isGreen: greenAt() });
-  assert.deepEqual([code.tier, code.base, code.platform, code.packaging, code.test.length], ["branch", A, true, false, 4]);
+  assert.deepEqual([code.tier, code.base, code.platform, code.packaging, code.test.length], ["branch", A, true, false, PLATFORM.length]);
   assert.match(
     code.summary,
     /^CI tier branch \(not documentation: src\/lock\.ts\); base [0-9a-f]{12}, the merge base: no green gate on the 1 nearest ancestor\(s\); 3 changed path\(s\); /,

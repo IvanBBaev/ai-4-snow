@@ -8,6 +8,9 @@ name: CI
 #   docs    every path is documentation: `check` only (Linux, Node 22.13.0)    about $0.01-0.03
 #   branch  anything else: `check`, and `test` on Linux 26.x and Windows 24.x  about $0.15-0.3
 #           a platform path adds `test` on Windows 22.13.0 and macOS 24.x      about +$0.5
+#           (macOS only while BRANCH_MACOS holds: OD-71 turns it off until the 0.9-internal cut
+#           and sets a macOS leg's limit to 45 minutes. A leg that no hosted runner acquires still
+#           fails after about 15 minutes, whatever its limit; only a re-run helps)
 #           a packaging path adds `pack-smoke` on Linux and Windows            about +$0.05
 #   full    a dispatch: every OS with every Node version running `npm run check`
 #           (perf tests included), and every pack smoke                        about $1.1-2.6
@@ -171,7 +174,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.test) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
     env:
       DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
     steps:

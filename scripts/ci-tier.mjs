@@ -13,8 +13,8 @@
 //   docs    every changed path is documentation: only the `check` job (static checks and coverage
 //           on Linux with the floor Node version)
 //   branch  anything else: also the unit tests on Linux 26.x and Windows 24.x. A platform path adds
-//           Windows on the floor and macOS 24.x; a packaging path adds the pack smoke on Linux and
-//           Windows.
+//           Windows on the floor, and macOS 24.x while BRANCH_MACOS holds (OD-71 turns it off until
+//           the 0.9-internal cut); a packaging path adds the pack smoke on Linux and Windows.
 //   full    a dispatch only: every OS with every Node version running `npm run check` (with the
 //           perf tests), and every pack smoke
 // On main (ci.yml plans there only when the audit found no green gate) the tier is at least branch,
@@ -53,6 +53,12 @@ const PLATFORM_LEGS = [
   { os: "windows-latest", node: FLOOR },
   { os: "macos-latest", node: "24.x" },
 ];
+/**
+ * Whether a branch's platform path also adds the macOS leg. OD-71 (E11-Q1) takes macOS off the
+ * branch gates until the 0.9-internal cut: it runs in the nightly (also every 4 hours until then),
+ * in every full-tier dispatch and on the cut SHA. B-513's cut commit sets it back to true.
+ */
+export const BRANCH_MACOS = false;
 const PACK_OSES = ["ubuntu-latest", "windows-latest"];
 export const MAX_ANCESTORS = 50;
 /** The jobs whose matrix the plan sets, and the plan output that holds it: an empty one is skipped, and the gate accepts that. */
@@ -103,15 +109,16 @@ export function classify(paths, lists) {
 }
 
 /** The matrices (GitHub `include` lists) of the `test` and `pack-smoke` jobs; `check` runs on every tier. */
-export function legs({ tier, platform = false, packaging = false }) {
+export function legs({ tier, platform = false, packaging = false, macos = BRANCH_MACOS }) {
   const pack = (oses) => oses.map((os) => ({ os, shells: SHELLS[os] }));
   if (tier === "full") {
     const test = OSES.flatMap((os) => NODES.map((node) => ({ os, node, script: "check" })));
     return { test: test.filter((leg) => leg.os !== CHECK_LEG.os || leg.node !== CHECK_LEG.node), pack: pack(OSES) };
   }
   if (tier === "docs") return { test: [], pack: [] };
+  const platformLegs = PLATFORM_LEGS.filter((leg) => macos || leg.os !== "macos-latest");
   return {
-    test: [...BRANCH_LEGS, ...(platform ? PLATFORM_LEGS : [])].map((leg) => ({ ...leg, script: "test:unit" })),
+    test: [...BRANCH_LEGS, ...(platform ? platformLegs : [])].map((leg) => ({ ...leg, script: "test:unit" })),
     pack: packaging ? pack(PACK_OSES) : [],
   };
 }

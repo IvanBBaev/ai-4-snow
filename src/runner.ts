@@ -450,6 +450,16 @@ async function whilePending(sending: Promise<PageResponse>, gate: PostGate): Pro
   }
 }
 
+/**
+ * The `script` field of a POST: the wrapped script, or with `raw` the script and its trailer; on a
+ * protected instance (`readOnly`) the wrapper has no write helpers (B-227). The run's input hash
+ * binds it with a fixed nonce and run id (B-017), and the dry run shows that text.
+ */
+export function postedScript(script: string, nonce: string, options: ExecOptions, readOnly: boolean): string {
+  const hooks: WrapHooks = { ...options.hooks, ...(readOnly ? { readOnly: true } : {}) };
+  return options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer, hooks);
+}
+
 /** Posts one script; on a protected instance (`readOnly`) its wrapper has no write helpers (B-227). */
 async function postScript(
   session: UiSession,
@@ -463,9 +473,8 @@ async function postScript(
   gate?: PostGate,
 ): Promise<ExecResult> {
   const nonce = newNonce();
-  const hooks: WrapHooks = { ...options.hooks, ...(readOnly ? { readOnly: true } : {}) };
   const fields: Record<string, string> = {
-    script: options.raw ? withTrailer(script, options.trailer) : wrapScript(script, nonce, options.params ?? {}, options.trailer, hooks),
+    script: postedScript(script, nonce, options, readOnly),
     runscript: "Run script",
     sysparm_ck: csrfToken,
     sys_scope: options.scope ?? "global",

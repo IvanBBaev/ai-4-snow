@@ -356,8 +356,8 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have; on a protected instance, nothing in a script the analyzer could not parse) |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
-| `--dry-run` | Contact nothing: print target, mode, verdict, wrapped script and `scriptHash` |
-| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021) |
+| `--dry-run` | Contact nothing: print target, mode, verdict, the wrapped script as it would be posted (nonce as zeros, run id as `<run id>`), `scriptHash` and `inputHash` |
+| `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, `~/.ssh`, `~/.aws` or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance |
 | `--timeout <seconds>` | Default 110; accepted range 1–290, since a load balancer cuts a request at 5 minutes (any other value exits 64 before any request); see [Timeouts and interrupts](#timeouts-and-interrupts) |
 | `--allow-protected` | Required for protected instances (reads only), with `--reason` and `--ticket` |
@@ -516,8 +516,32 @@ stop the run; they come back in `analysis`.
   (`capabilities` in its output). Even at es2021, `let`/`const` stay `ES-LEVEL` in the global
   scope: Rhino compiles them there function-scoped, without the temporal dead zone.
 - `run --dry-run` never contacts the instance and prints the target (host, scope, protected,
-  rollback), the mode (`read` / `write`), the verdict, the exact wrapped script and
-  `scriptHash` (SHA-256 of the decoded script; identical input, identical hash).
+  rollback), the mode (`read` / `write`), the verdict, `wrapped`, `scriptHash` (SHA-256 of the
+  decoded script; identical input, identical hash; `check` prints the same value) and `inputHash`
+  (B-017). `wrapped` is the text the run would post, byte for byte, but for the two parts each
+  run makes new: its nonce, shown as zeros, and its run id in the trailer, shown as `<run id>`.
+  `inputHash` is the SHA-256 of one canonical record of what the run would send and where
+  (`input.v0`, `src/input-hash.ts`). It binds `wrapped` itself, so the wrapper and its prelude
+  (the read-only form, the result cap, the schema checks the knowledge build or `--kb` adds, the
+  `--file` parameters) and the trailer (`--reason`, `--ticket`) count; the script as sent (a script
+  saved with CRLF or as UTF-16 is decoded and sent as LF, so it hashes as its LF twin); every
+  `--file` by its name, its length and the SHA-256 of its bytes, whatever their order; the flags
+  that change what is sent or may happen, as the run uses them (`--write`, the `--allow` rules in
+  any order, `--force`, `--allow-heavy`, `--allow-protected`, whether rollback is recorded,
+  `--raw`, `--timeout`, `--max-result`, `--scope`, `--reason`, `--ticket`); the instance (its
+  host, the account it signs in with, whether it is protected, and the `instance_id` the last
+  run on that host reported, which the CLI keeps once the instance has knowledge: `live.json`,
+  B-312) with the scope the POST carries; and the CLI and analysis engine versions. It does not
+  bind the profile's name, presentation or output flags, `--dry-run`, `--es`, `--no-history`,
+  `--retry-auth`, `--no-discover`, the knowledge build beyond the checks it adds to the wrapper,
+  or the version of the analyzer's rules: the run judges the script again, so the hash binds
+  what is sent, not the verdict. The script and every `--file` are read once, and the analyzer,
+  both hashes and the POST take what they use from that read, so a file changed afterwards
+  changes nothing that is sent. The run's `started` history line keeps the same `inputHash`. It
+  binds content, not a person: anyone who can run the CLI, an agent included, computes the same
+  value, and nothing approves by it yet: `run --approve` is refused before any request until
+  B-931 builds a hash-bound `run --write --approve <hash>`. `check` does not print it, since it
+  takes none of the run's flags.
 
 ## Secret redaction
 
@@ -668,7 +692,8 @@ one minor release.
 Every `run`, `discover` and `probe --capabilities`, and on a protected instance every `probe` and
 `doctor --online` sign-in, is recorded in `<data>/history/<instance>.jsonl` (file 0600,
 folder 0700): a `started` line before anything is sent (script, its sha256, flags, host,
-user, CLI version, reason, ticket or the profile's `ticketWaiver`; never credentials) and a
+user, CLI version, reason, ticket or the profile's `ticketWaiver`, and for a run the
+`inputHash` its dry run prints; never credentials) and a
 `finished` line with the outcome and `ran`. A run with no `finished` line (the CLI was killed)
 reads back as `ran: "unknown"`; a refusal on a protected instance is a `blocked` line. On a
 protected instance the `started` line must be written first: otherwise nothing is sent (exit 2,

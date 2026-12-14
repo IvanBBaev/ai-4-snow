@@ -395,8 +395,14 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "inputHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "B-017, run --dry-run: H(\"input\", input.v0) of the run (src/input-hash.ts): the posted text (wrapped: the wrapper with its schema checks, read-only form, result cap and --file parameters, and the trailer), the script as sent, every --file by name, length and SHA-256 of its bytes, the flags that change what is sent or may happen (--write, --allow, --force, --allow-heavy, --allow-protected, rollback, --raw, --timeout, --max-result, --scope, --reason, --ticket), the instance (host, account, instance_id when known, protection) and the posted scope, the CLI and analysis engine versions; never the profile's name, presentation or output flags, --dry-run, --es, --no-history, --retry-auth, --no-discover or the analyzer's rules (the run judges the script again). The run's started history line keeps the same value. It binds content, not a person: nothing approves by it yet."
+    },
     "wrapped": {
-      "type": "string"
+      "type": "string",
+      "description": "run --dry-run: the text the run would post, byte for byte, but for its nonce (zeros) and the run id of its trailer (<run id>): the posted form inputHash binds (B-017)."
     },
     "next": {
       "type": "string",
@@ -637,6 +643,19 @@
       "then": {
         "required": [
           "io"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "dryRun"
+        ]
+      },
+      "then": {
+        "required": [
+          "scriptHash",
+          "inputHash"
         ]
       }
     }

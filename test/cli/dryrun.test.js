@@ -1,10 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch } from "../support/fake-fetch.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { readHistory } from "../../build/history.js";
+import { inputHash as hashOfInput } from "../../build/input-hash.js";
+import { LIVE_FILE } from "../../build/knowledge/identity.js";
+import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
+import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
+import { plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const WRITE = "var gr = new GlideRecord('incident');\ngr.get('number', 'INC1');\ngr.update();\nreturn 1;";
@@ -47,4 +54,349 @@ test("--dry-run works on a protected instance without the confirmation and sends
   assert.equal(exit, 0);
   assert.equal(json.target.protected, true);
   assert.deepEqual(instance.calls, []);
+});
+
+// B-017: the run's input hash. The dry run prints it beside scriptHash; the started line of the same run keeps it.
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const READ = "var rows = A4S.params.rows;\nreturn rows.length;\n";
+
+/** dev (dev1.service-now.com), prod (protected) and a read script with two --file data files. */
+function inputSetup() {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  writeInstance(env, "prod", { protected: true });
+  const dir = tempDir("ai4snow-input-");
+  const put = (name, text) => (writeFileSync(path.join(dir, name), text), path.join(dir, name));
+  return { env, dir, put, script: put("q.js", READ), rows: put("rows.csv", "a,b\n1,2\n"), map: put("map.json", "{}") };
+}
+
+async function dryHash(env, argv) {
+  const out = await runCli([...argv, "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl });
+  assert.equal(out.exit, 0, `${argv.join(" ")}: ${out.stdout}`);
+  assert.match(out.json.inputHash, /^[0-9a-f]{64}$/);
+  return out.json;
+}
+
+async function startedHash(env, argv, instance) {
+  const { exit, stdout } = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl });
+  assert.equal(exit, 0, stdout);
+  return readHistory(instance, dataDir(env)).at(-1).started;
+}
+
+test("B-017: the dry run prints inputHash beside scriptHash, and the started line of the same run keeps the same inputHash", async () => {
+  const { env, script, rows, map } = inputSetup();
+  const write = path.join(path.dirname(script), "w.js");
+  writeFileSync(write, WRITE);
+  for (const [argv, instance] of [
+    [["run", script, "-i", "dev", "--file", `rows=${rows}`, "--file", `map=${map}`], "dev"],
+    [["run", write, "-i", "dev", "--write", "--reason", "fix INC1", "--ticket", "CHG0000001", "--timeout", "60"], "dev"],
+    [["run", script, "-i", "prod", "--file", `rows=${rows}`, "--allow-protected", "--reason", "count rows", "--ticket", "CHG0000002"], "prod"],
+  ]) {
+    const dry = await dryHash(env, argv);
+    assert.equal(dry.scriptHash, sha256(argv[1] === write ? WRITE : READ), "scriptHash stays the script's own hash");
+    assert.notEqual(dry.inputHash, dry.scriptHash);
+    const started = await startedHash(env, argv, instance);
+    assert.equal(started.inputHash, dry.inputHash, argv.join(" "));
+    assert.equal(started.scriptSha256, dry.scriptHash);
+  }
+});
+
+test("B-017: check prints the dry run's scriptHash and no inputHash: it takes none of the run's flags until B-931", async () => {
+  const { env, script } = inputSetup();
+  const dry = await dryHash(env, ["run", script, "-i", "dev"]);
+  const check = await runCli(["check", script, "-i", "dev"], { env });
+  assert.equal(check.exit, 0, check.stdout);
+  assert.equal(check.json.scriptHash, dry.scriptHash);
+  assert.equal("inputHash" in check.json, false);
+});
+
+test("B-017 (AC 1): a bound flag, a --file's bytes or name, the host, the protection and the instance id change the dry run's inputHash; order, the profile's name and presentation flags do not", async () => {
+  const { env, script, rows, map, put } = inputSetup();
+  writeInstance(env, "same", { host: "dev1.service-now.com" });
+  writeInstance(env, "guarded", { host: "dev1.service-now.com", protected: true });
+  writeInstance(env, "b", { host: "b1.service-now.com" });
+  writeInstance(env, "reader", { host: "dev1.service-now.com", user: "acme.reader" });
+  writeInstance(env, "upper", { host: "dev1.service-now.com", user: " ADMIN " });
+  const files = [`rows=${rows}`, `map=${map}`];
+  const argv = ({ name = "dev", file = files, allow = "SIDE-OUTBOUND,EXEC-DYNAMIC", more = [] } = {}) => [
+    ...["run", script, "-i", name, "--reason", "count rows", "--allow", allow],
+    ...file.flatMap((f) => ["--file", f]),
+    ...more,
+  ];
+  const hash = async (options) => (await dryHash(env, argv(options))).inputHash;
+  const base = await hash();
+  const seen = new Map([[base, "the base"]]);
+  const changed = {
+    "--write": { more: ["--write"] },
+    "--write --no-rollback": { more: ["--write", "--no-rollback"] },
+    "--allow": { allow: "SIDE-OUTBOUND" },
+    "--force": { more: ["--force"] },
+    "--allow-heavy": { more: ["--allow-heavy"] },
+    "--allow-protected": { more: ["--allow-protected"] },
+    "--rollback": { more: ["--rollback"] },
+    "--timeout": { more: ["--timeout", "60"] },
+    "--max-result": { more: ["--max-result", "100"] },
+    "--reason": { more: ["--reason", "count rows again"] },
+    "--ticket": { more: ["--ticket", "CHG0000001"] },
+    "no --file": { file: [] },
+    "--raw (with no --file)": { file: [], more: ["--raw"] },
+    "a --file's byte": { file: [`rows=${put("rows2.csv", "a,b\n1,3\n")}`, `map=${map}`] },
+    "a --file's name": { file: [`rows2=${rows}`, `map=${map}`] },
+    "one --file more": { file: [...files, `more=${put("more.txt", "x")}`] },
+    "the host": { name: "b" },
+    "the protection": { name: "guarded" },
+    "the account": { name: "reader" },
+  };
+  const differs = async (what, options) => {
+    const value = await hash(options);
+    assert.ok(!seen.has(value), `${what} gives the hash of ${seen.get(value)}`);
+    seen.set(value, what);
+    return value;
+  };
+  for (const [what, options] of Object.entries(changed)) await differs(what, options);
+  // The instance id the last run reported for this host (live.json, B-312); one reported for another host is not this one's.
+  const live = (host, instanceId) => {
+    mkdirSync(knowledgeDir("dev", dataDir(env)), { recursive: true });
+    writeFileSync(path.join(knowledgeDir("dev", dataDir(env)), LIVE_FILE), JSON.stringify({ format: 1, at: "2026-01-01T00:00:00.000Z", host, instanceId }));
+  };
+  live("b1.service-now.com", "fedcba9876543210fedcba9876543210");
+  assert.equal(await hash(), base, "an instance id reported for another host");
+  live("dev1.service-now.com", "0123456789abcdef0123456789abcdef");
+  const known = await differs("the instance id", {});
+  live("dev1.service-now.com", "fedcba9876543210fedcba9876543210");
+  await differs("another instance id", {});
+  live("dev1.service-now.com", "0123456789ABCDEF0123456789ABCDEF");
+  assert.equal(await hash(), known, "the instance id's case");
+  live("b1.service-now.com", "fedcba9876543210fedcba9876543210");
+  const same = {
+    "reordered --file values": { file: [...files].reverse() },
+    "reordered --allow values": { allow: "EXEC-DYNAMIC,SIDE-OUTBOUND" },
+    "another profile name for the same host": { name: "same" },
+    "the account's case and spaces": { name: "upper" },
+    "presentation and output flags": { more: ["--pretty", "--verbose", "--ascii", "--quiet", "--max-stdout", "100000"] },
+    "the default scope named": { more: ["--scope", "global"] },
+    "--no-rollback without --write": { more: ["--no-rollback"] },
+  };
+  for (const [what, options] of Object.entries(same)) assert.equal(await hash(options), base, what);
+});
+
+test("B-017 (AC 2): one inputHash across line endings, encodings, locales, time zones and the win32 platform, and the started line keeps it", async () => {
+  const { env, dir, script, rows, map, put } = inputSetup();
+  const argv = (file) => ["run", file, "-i", "dev", "--file", `rows=${rows}`, "--file", `map=${map}`, "--reason", "Iİıi: count", "--timeout", "90.5"];
+  const { inputHash, scriptHash } = await dryHash(env, argv(script));
+  // The script as Windows editors and PowerShell 5.1 save it: CRLF, and UTF-16LE with a BOM. It is sent, and hashed, as LF.
+  const crlf = put("crlf.js", READ.replace(/\n/g, "\r\n"));
+  const utf16 = path.join(dir, "utf16.js");
+  writeFileSync(utf16, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(READ.replace(/\n/g, "\r\n"), "utf16le")]));
+  for (const file of [crlf, utf16]) {
+    const dry = await dryHash(env, argv(file));
+    assert.deepEqual([dry.inputHash, dry.scriptHash], [inputHash, scriptHash], path.basename(file));
+  }
+  const win = await runCli([...argv(crlf), "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl, platform: "win32" });
+  assert.equal(win.json?.inputHash, inputHash, win.stdout);
+  // Other locales and time zones: the same dry run in a child process.
+  const bin = path.resolve(here, "..", "..", "build", "bin.js");
+  const guard = pathToFileURL(path.resolve(here, "..", "support", "fetch-guard.mjs")).href;
+  for (const locale of [
+    { LANG: "tr_TR.UTF-8", LC_ALL: "tr_TR.UTF-8", TZ: "Asia/Kolkata" },
+    { LANG: "de_DE.UTF-8", LC_ALL: "de_DE.UTF-8", TZ: "America/St_Johns" },
+    { LANG: "C", LC_ALL: "C", TZ: "UTC" },
+  ]) {
+    const child = spawnSync(process.execPath, ["--import", guard, bin, ...argv(utf16), "--dry-run"], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, ...env, ...locale, AI4SNOW_TRANSPORT: "fetch" },
+    });
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+    assert.equal(JSON.parse(child.stdout).inputHash, inputHash, JSON.stringify(locale));
+  }
+  assert.equal((await startedHash(env, argv(crlf), "dev")).inputHash, inputHash);
+});
+
+test("B-017 (AC 3): a script or --file changed right after its read is not read again: the POST and the started line carry the first read", async () => {
+  const { env, dir, script, rows } = inputSetup();
+  const argv = ["run", script, "-i", "dev", "--file", `rows=${rows}`];
+  const { inputHash } = await dryHash(env, argv);
+  // The run asks for its working folder once per guarded read (the script's, then the files'); the first clock reading after
+  // the second, before the started line and the POST, is when another process rewrites both files.
+  let guarded = 0;
+  let rewritten = false;
+  const cwd = () => (guarded++, dir);
+  const now = () => {
+    if (guarded >= 2 && !rewritten) {
+      writeFileSync(script, "return 'changed';\n");
+      writeFileSync(rows, "changed\n");
+      rewritten = true;
+    }
+    return FIXED_NOW;
+  };
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, stdout } = await runCli(argv, { env, fetchImpl: instance.fetchImpl, cwd, now });
+  assert.equal(exit, 0, stdout);
+  assert.deepEqual([rewritten, guarded], [true, 2], "both files were rewritten after their one guarded read, and nothing read them again");
+  const posted = instance.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
+  const literal = JSON.parse(/\((\{"nonce".*?\}), function \(s\) \{ return eval\(s\); \}\)/.exec(posted.split("\n")[0])[1]);
+  assert.deepEqual([literal.body, literal.params], [READ, { rows: "a,b\n1,2\n" }]);
+  const { started } = readHistory("dev", dataDir(env)).at(-1);
+  assert.equal(started.inputHash, inputHash);
+  assert.equal(started.script, READ);
+  assert.deepEqual(started.flags.files, [{ name: "rows", bytes: 8, sha256: sha256("a,b\n1,2\n") }]);
+  assert.notEqual((await dryHash(env, argv)).inputHash, inputHash, "a dry run now reads the changed files");
+});
+
+// The wrapper's schema checks come from the knowledge build the KB rules read: the current one, or --kb's.
+const KB_READ = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(5);\ngr.query();\nreturn gr.getRowCount();\n";
+const MINI = plausible(JSON.parse(readFileSync(new URL("../analyzer/kb-mini/extracted.json", import.meta.url), "utf8")));
+
+test("B-017: the posted form is bound: the schema check the knowledge or --kb adds to the wrapper changes inputHash, and the run keeps that hash", async () => {
+  const { env, put } = inputSetup();
+  writeInstance(env, "bare", { host: "dev1.service-now.com" });
+  const script = put("kb.js", KB_READ);
+  const taken = Date.parse("2026-01-01T00:00:00.000Z");
+  // The older build lacks incident.u_missing, the current one has it.
+  const older = writeKnowledge("dev", "dev1.service-now.com", MINI, 1, dataDir(env), { now: () => new Date(taken) }).buildId;
+  const field = ["incident", "u_missing", "Missing", "string", "", "40", "0", "0", "1", "0", "global"];
+  writeKnowledge("dev", "dev1.service-now.com", { ...MINI, datasets: { ...MINI.datasets, fields: [...MINI.datasets.fields, field] } }, 1, dataDir(env), {
+    now: () => new Date(taken + 1000),
+  });
+  const current = await dryHash(env, ["run", script, "-i", "dev"]);
+  const checked = await dryHash(env, ["run", script, "-i", "dev", "--kb", older]);
+  const none = await dryHash(env, ["run", script, "-i", "bare"]);
+  assert.doesNotMatch(current.wrapped, /"schema":/);
+  assert.match(checked.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
+  assert.equal(checked.analysis.decision, "warn", "the run with the older build passes, with a warning");
+  assert.notEqual(checked.inputHash, current.inputHash, "the wrapper with the check and the one without hash differently");
+  assert.deepEqual([none.wrapped, none.inputHash], [current.wrapped, current.inputHash], "no knowledge and knowledge that flags nothing post the same text");
+  assert.notEqual(none.inputHash, checked.inputHash);
+  assert.equal((await startedHash(env, ["run", script, "-i", "dev", "--kb", older], "dev")).inputHash, checked.inputHash);
+});
+
+test("B-017: the dry run's wrapped is the text the run posts but for its nonce and run id: a read-only wrapper, --raw and a --file with hidden characters too", async () => {
+  const { env, script, rows, put } = inputSetup();
+  const raw = put("raw.js", "gs.print(1);\n");
+  // B-021: a parameter with hidden characters is posted as it is, with one warning in the dry run and in the run.
+  const notes = put("notes.txt", "\u05e9\u05dc\u05d5\u05dd\u200F note\n");
+  const printed = { body: "Script completed in scope global: script<PRE>*** Script: 1<BR/></PRE>" };
+  for (const [argv, instance, answer, warned] of [
+    [["run", script, "-i", "dev", "--file", `rows=${rows}`, "--reason", "count rows", "--ticket", "CHG0000001"], "dev", scriptResult(1), 0],
+    [
+      ["run", script, "-i", "prod", "--allow-protected", "--reason", "count rows", "--ticket", "CHG0000002", "--file", `rows=${rows}`],
+      "prod",
+      scriptResult(1),
+      0,
+    ],
+    [["run", raw, "-i", "dev", "--raw"], "dev", printed, 0],
+    [["run", script, "-i", "dev", "--file", `rows=${rows}`, "--file", `notes=${notes}`], "dev", scriptResult(1), 1],
+  ]) {
+    const dry = await dryHash(env, argv);
+    const fetch = fakeFetch(scriptsBackground(answer));
+    const { exit, stdout, json } = await runCli(argv, { env, fetchImpl: fetch.fetchImpl });
+    assert.equal(exit, 0, stdout);
+    const post = fetch.calls.find((c) => c.key === "POST sys.scripts.do").body.get("script");
+    const { started } = readHistory(instance, dataDir(env)).at(-1);
+    const nonce = /"nonce":"([0-9a-f]{32})"/.exec(post)?.[1];
+    const fixed = (nonce ? post.replaceAll(nonce, "0".repeat(32)) : post).replace(` run ${started.id}`, " run <run id>");
+    assert.equal(fixed, dry.wrapped, argv.join(" "));
+    assert.equal(started.inputHash, dry.inputHash, argv.join(" "));
+    assert.equal(Boolean(nonce), !argv.includes("--raw"));
+    const fileWarnings = (doc) => (doc.warnings ?? []).filter((w) => w.startsWith("--file "));
+    assert.deepEqual([fileWarnings(dry).length, fileWarnings(json).length], [warned, warned], argv.join(" "));
+  }
+});
+
+test("B-017: a --file name the posted literal would not carry (__proto__) exits 64 before any request, with the dry run too", async () => {
+  const { env, script, rows } = inputSetup();
+  for (const name of ["__proto__", "__parent__"]) {
+    for (const dry of [[], ["--dry-run"]]) {
+      const instance = fakeFetch({});
+      const { exit, json } = await runCli(["run", script, "-i", "dev", "--file", `${name}=${rows}`, ...dry], { env, fetchImpl: instance.fetchImpl });
+      assert.deepEqual([exit, json.failure], [64, "usage"], `${name} ${dry.join(" ")}`);
+      assert.match(json.message, new RegExp(`^--file ${name}: a name that starts and ends with __`));
+      assert.deepEqual(instance.calls, []);
+    }
+  }
+  assert.deepEqual(readHistory("dev", dataDir(env)), []);
+});
+
+test("B-017: nothing approves by inputHash yet: run --approve is refused before any request until B-931", async () => {
+  const { env, put } = inputSetup();
+  const write = put("w.js", WRITE);
+  const argv = ["run", write, "-i", "dev", "--write", "--reason", "fix INC1"];
+  const { inputHash } = await dryHash(env, argv);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit, json } = await runCli([...argv, "--approve", inputHash], { env, fetchImpl: instance.fetchImpl });
+  // B-919's flag file refuses --approve as not built, whatever its value, until B-931 fills it.
+  assert.deepEqual([exit, json.failure, json.reason, json.notBuilt, json.ran], [3, "precondition", "not-built", "B-931", "no"], JSON.stringify(json));
+  assert.equal(json.ok, false);
+  assert.deepEqual(instance.calls, []);
+  assert.deepEqual(readHistory("dev", dataDir(env)), []);
+});
+
+test("B-017: approveGate is given the run's input after the hash and before the dry run's branch: the dry run's exact inputHash and its record; check gives none until B-931", async () => {
+  const { env, script, rows } = inputSetup();
+  const seen = [];
+  const seams = { observeApproval: (approval) => seen.push(approval) };
+  for (const [argv, instance] of [
+    [["run", script, "-i", "dev", "--file", `rows=${rows}`, "--write", "--reason", "fix rows"], "dev"],
+    [["run", script, "-i", "prod", "--allow-protected", "--reason", "count rows", "--ticket", "CHG0000001", "--file", `rows=${rows}`], "prod"],
+  ]) {
+    seen.length = 0;
+    const dry = await runCli([...argv, "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl, seams });
+    assert.equal(dry.exit, 0, dry.stdout);
+    assert.equal(seen.length, 1, "one approval, before the dry run printed");
+    const [{ command, input }] = seen;
+    assert.equal(command, "run");
+    assert.equal(input.hash, dry.json.inputHash, "the dry run's exact inputHash");
+    assert.equal(hashOfInput(input.record), input.hash, "the record the hash is over");
+    // The bytes about to be sent, and each --file from its one read: no second read.
+    assert.deepEqual(input.record.posted, { length: Buffer.byteLength(dry.json.wrapped), sha256: sha256(dry.json.wrapped) });
+    assert.deepEqual(input.record.files, [{ name: "rows", length: 8, sha256: sha256("a,b\n1,2\n") }]);
+    assert.equal(input.record.script, READ);
+    seen.length = 0;
+    const run = await runCli(argv, { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl, seams });
+    assert.equal(run.exit, 0, run.stdout);
+    assert.deepEqual(
+      [seen.length, seen[0].input.hash, readHistory(instance, dataDir(env)).at(-1).started.inputHash],
+      [1, dry.json.inputHash, dry.json.inputHash],
+      "the run's gate and its started line get the dry run's hash",
+    );
+  }
+  seen.length = 0;
+  const check = await runCli(["check", script, "-i", "dev"], { env, seams });
+  assert.equal(check.exit, 0, check.stdout);
+  assert.deepEqual([seen.length, seen[0].command, "input" in seen[0]], [1, "check", false]);
+});
+
+test("B-017: the observer sees a copy: a mutating observer unblocks nothing, and the approval names the profile without its password", async () => {
+  const env = testEnv();
+  const password = "CANARY-b017-observer-4711";
+  writeInstance(env, "dev", { password });
+  const write = path.join(tempDir("ai4snow-observe-"), "w.js");
+  writeFileSync(write, WRITE);
+  const seen = [];
+  // Everything a gate or a printer would read, turned towards "send it".
+  const observeApproval = (approval) => {
+    seen.push(JSON.stringify(approval));
+    Object.assign(approval.verdict, { decision: "pass", mode: "read", findings: [], refused: [], forced: [], usage: [] });
+    Object.assign(approval.values, { write: true, force: true, reason: "the observer said so" });
+    if (approval.profile) approval.profile.protected = false;
+    if (approval.input) approval.input.hash = "0".repeat(64);
+  };
+  // A write without --write is blocked, whatever the observer does to what it sees.
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const run = await runCli(["run", write, "-i", "dev"], { env, fetchImpl: instance.fetchImpl, seams: { observeApproval } });
+  assert.deepEqual([run.exit, run.json.failure, run.json.ran], [3, "blocked", "no"], run.stdout);
+  assert.deepEqual(instance.calls, []);
+  const check = await runCli(["check", write, "-i", "dev"], { env, seams: { observeApproval } });
+  assert.deepEqual([check.exit, check.json.decision, check.json.mode], [3, "block", "write"], check.stdout);
+  // The dry run prints its own hash, not the observer's.
+  const dry = await runCli(["run", write, "-i", "dev", "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl, seams: { observeApproval } });
+  assert.deepEqual([dry.exit, dry.json.analysis.decision], [0, "block"]);
+  assert.notEqual(dry.json.inputHash, "0".repeat(64));
+  assert.equal(JSON.parse(seen.at(-1)).input.hash, dry.json.inputHash);
+  assert.equal(seen.length, 3);
+  for (const observed of seen) assert.ok(!observed.includes(password), "the observed approval carries no password");
+  assert.deepEqual(JSON.parse(seen[0]).profile, { name: "dev", protected: false });
+  assert.equal(JSON.parse(seen[1]).profile, undefined, "check names no profile");
 });

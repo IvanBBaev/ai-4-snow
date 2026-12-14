@@ -211,9 +211,22 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   form's `next` and `await` (B-919).
 - `ai-4-snow help <command>` prints `<command> --help`; `guide <topic>` prints a topic file of the
   guide (`glide`, `story`, `app`; an unknown topic exits 64) (B-919).
+- `run --dry-run` prints `inputHash` beside `scriptHash`, and a run's `started` history line keeps
+  the same value: the SHA-256 of one canonical record (`input.v0`) of what the run sends and
+  where: the text the POST carries (the wrapper with its schema checks, read-only form, result
+  cap and parameters, and the trailer; its nonce and run id fixed), the script as sent, every
+  `--file` by name, length and the SHA-256 of its bytes, the flags that change what is sent or
+  may happen, the instance (host, account, `instance_id` when known, protection), the posted
+  scope and the CLI and analysis engine versions; never the profile's name, presentation or
+  output flags or `--dry-run`. The dry run's `wrapped` is now that bound text: the nonce shows as
+  zeros and the run id as `<run id>`. The script and every `--file` are read once and the hash
+  and the POST come from that read. It binds content and proves no person; nothing approves by
+  it yet (B-017).
 
 ### Changed
 
+- `--file` parameters reach the script in name order, whatever the order of the flags, so the
+  posted text `inputHash` binds does not depend on it (B-017).
 - **Breaking, inside output contract v1** (the spec of B-253 turns its failure into
   `precondition.kind: "schema"`): a table or field the script names that the instance lacks no
   longer arrives as `error.kind: "schema"` with `error.missing`; both are removed from
@@ -299,6 +312,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- `--file __proto__=<path>` was read and listed in the history's `started` line but never sent (the
+  name set the parameters' prototype instead of a key). A `--file` name that starts and ends with
+  `__` (`__proto__`, Rhino's `__parent__`) now exits 64 before that file is read and before
+  anything is sent (B-017).
 - Result parsing accepts only one result, marked with a per-run nonce, and keeps a
   non-breaking space as U+00A0 (B-013).
 - A local failure after the script ran no longer changes the reported outcome (B-004).

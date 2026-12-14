@@ -73,7 +73,14 @@ export interface RunOutput extends VerboseFields, FailureDetail {
   target?: { host: string; scope: string; es: string; protected: boolean; rollback: boolean; ticketWaiver?: string };
   /** SHA-256 of the decoded script: the script the analyzer judged, as the user is shown it. */
   scriptHash?: string;
-  /** The exact text that would be posted. */
+  /**
+   * `run --dry-run` (B-017): H("input", input.v0) of the run (src/input-hash.ts): the posted text
+   * (`wrapped`), the script as sent, every `--file` by name and bytes, the bound flags, the instance
+   * and its account, the posted scope, the CLI and analysis engine versions. The run's `started`
+   * history line keeps the same value. It binds content; it names no person.
+   */
+  inputHash?: string;
+  /** The text the run would post, but for its nonce (zeros) and the trailer's run id (`<run id>`): what `inputHash` binds. */
   wrapped?: string;
   /** One instruction: from a dry run, or after a failed write (`writesMayHaveCommitted`, B-255). */
   next?: string;

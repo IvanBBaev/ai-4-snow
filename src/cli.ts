@@ -119,7 +119,7 @@ import { serveObjectPage } from "./knowledge/pages/object-cache.js";
 import { OBJECT_PAGE_ID_FORMS, parseObjectPageId } from "./knowledge/pages/objects.js";
 import { parsePartName, TABLE_PARTS } from "./knowledge/pages/table.js";
 import { DIAGRAM_COMMANDS, DIAGRAM_FLAGS, DIAGRAM_USAGE, diagramFlags, diagramPage, diagramView, isDiagramPageId } from "./knowledge/pages/diagram-views.js";
-import { failureDetail, type FailureDetail, type ProbeResult } from "./runner.js";
+import { failureDetail, postedScript, type FailureDetail, type ProbeResult } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
 import { judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
@@ -131,7 +131,7 @@ import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsA
 import { MASK_VERSION } from "./mask.js";
 import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
-import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, sanitiseReason, withTrailer, wrapScript, type Attribution, type WrapHooks } from "./protocol.js";
+import { attributionTrailer, DEFAULT_MAX_RESULT_KB, sanitiseReason, type Attribution, type WrapHooks } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities } from "./knowledge/capabilities.js";
@@ -140,6 +140,7 @@ import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";
 import type { Frame } from "./story/frame.js";
 import { packageVersion } from "./version.js";
 import { readParamFiles, readScript, type Script } from "./script-input.js";
+import { inputHash as hashOfInput, inputRecord, POSTED_NONCE, POSTED_RUN_ID } from "./input-hash.js";
 import type { FileGuardOptions } from "./local-file.js";
 import type { FetchLike } from "./session.js";
 import type { StoryDeps } from "./story/types.js";
@@ -195,6 +196,12 @@ export interface CliDeps {
    * option reaches it.
    */
   approvalKeyDir?: string;
+  /**
+   * Sees a copy (structuredClone) of the ApproveInput that approveGate and approveFields are given,
+   * just before the gate (B-017: a run's carries B-017's input): a test seam that only observes, so
+   * a change to the copy changes nothing and the gate still decides. No variable or option reaches it.
+   */
+  observeApproval?: (input: ApproveInput) => void;
 }
 
 /**
@@ -1247,6 +1254,7 @@ function waivedTarget(profile: InstanceProfile, waiver: string | undefined): { t
   return waiver ? { target: { host: new URL(profile.baseUrl).host, protected: true, ticketWaiver: waiver } } : {};
 }
 
+/** A command's `started` line; a run's keeps the `inputHash` its dry run prints (B-017). */
 function startedLine(
   ctx: Context,
   profile: InstanceProfile,
@@ -1254,6 +1262,7 @@ function startedLine(
   id: string,
   flags: Record<string, unknown>,
   script?: string,
+  inputHash?: string,
 ): Parameters<typeof appendHistory>[1] {
   const { ticket, waiver } = ticketOf(ctx, profile);
   return {
@@ -1270,6 +1279,7 @@ function startedLine(
     reason: ctx.values.reason === undefined ? null : sanitiseReason(ctx.values.reason) || null,
     ticket: ticket ?? null,
     ...(waiver ? { ticketWaiver: waiver } : {}),
+    ...(inputHash !== undefined ? { inputHash } : {}),
     ...(script !== undefined ? { scriptSha256: sha256(script), script } : {}),
   };
 }
@@ -1584,21 +1594,16 @@ function runTarget(profile: InstanceProfile, target: Target, verdict: Verdict, r
   };
 }
 
-/** What `run --dry-run` prints: the target, the mode, the verdict, the exact wrapped script and its hash. */
+/**
+ * What `run --dry-run` prints: the target, the mode, the verdict, the script's hash, the run's input hash and
+ * `wrapped`, the posted form that hash binds: the POST's text with a fixed nonce and run id (B-017).
+ */
 function dryRunOutput(
   profile: InstanceProfile,
   script: Script,
   verdict: Verdict,
   target: Target,
-  options: {
-    rollback: boolean;
-    raw: boolean;
-    trailer: string;
-    params?: Record<string, unknown>;
-    hooks: WrapHooks;
-    waiver?: string;
-    warnings?: readonly string[];
-  },
+  options: { rollback: boolean; waiver?: string; warnings?: readonly string[]; inputHash: string; wrapped: string },
 ): RunOutput {
   return {
     v: 1,
@@ -1612,9 +1617,8 @@ function dryRunOutput(
     mode: verdict.mode,
     target: runTarget(profile, target, verdict, options.rollback, options.waiver),
     scriptHash: verdict.scriptHash,
-    wrapped: options.raw
-      ? withTrailer(script.text, options.trailer)
-      : wrapScript(script.text, newNonce(), options.params ?? {}, options.trailer, options.hooks),
+    inputHash: options.inputHash,
+    wrapped: options.wrapped,
     analysis: analysisOutput(verdict, target, script),
     ...(verdict.next ? { next: verdict.next } : {}),
     logs: [],
@@ -1799,6 +1803,7 @@ const COMMANDS: readonly Command[] = [
       );
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       const approval: ApproveInput = { command: "check", values: ctx.values, script, verdict };
+      ctx.deps.observeApproval?.(structuredClone(approval));
       approveGate(approval);
       const sendable = verdict.decision === "pass" || verdict.decision === "warn";
       print(ctx, {
@@ -2549,23 +2554,56 @@ const COMMANDS: readonly Command[] = [
       if (verdict.decision === "usage") throw new UsageError(verdict.usage.join("; "));
       // B-255: write mode is --write, or a W/X write the analyzer found; a failed or unknown run in it is never re-run as it is.
       const writeMode = policyFlags.write || verdict.mode === "write";
-      const approval: ApproveInput = { command: "run", values, script, verdict, profile };
-      approveGate(approval);
       // A protected instance gets the read-only wrapper, without A4S's write helpers (B-227); the dry run shows it too.
       const hooks: WrapHooks = {
         maxResult: resultLimit,
         ...(verdict.schemaAssertions ? { schema: verdict.schemaAssertions } : {}),
         ...(profile.protected ? { readOnly: true } : {}),
       };
+      // B-017: the run's canonical input (input.v0) from the one read of the script and of every
+      // --file above, with the text the POST carries (a fixed nonce and run id); the dry run prints
+      // that text and the hash, and the started line keeps the hash.
+      const host = new URL(profile.baseUrl).host;
+      const live = readLive(knowledgeDir(profile.name, ctx.home));
+      const posted = postedScript(
+        script,
+        POSTED_NONCE,
+        { ...options, hooks, trailer: attributionTrailer(attributionOf(ctx, profile, "run", POSTED_RUN_ID)) },
+        profile.protected,
+      );
+      const record = inputRecord({
+        script,
+        posted,
+        files: fileParams?.files ?? [],
+        flags: {
+          ...policyFlags,
+          rollback,
+          raw: Boolean(values.raw),
+          timeoutMs: options.timeoutMs,
+          maxResult: resultLimit,
+          scope: target.scope,
+          reason: sanitiseReason(values.reason ?? ""),
+          ticket: ticketOf(ctx, profile).ticket ?? (waiver ? "waived" : undefined),
+        },
+        instance: {
+          host,
+          user: profile.user,
+          protected: profile.protected,
+          ...(live?.host === host.toLowerCase() ? { instanceId: live.instanceId } : {}),
+        },
+        sysScope: options.scope ?? "global",
+        versions: { cli: packageVersion(), analyzer: verdict.engine },
+      });
+      const inputHash = hashOfInput(record);
+      // B-931's gate and fields get the bytes about to be sent (B-017's input), before anything is printed or sent,
+      // and of the profile its name and protection only, never its credentials.
+      const approvalProfile = { name: profile.name, protected: profile.protected };
+      const approval: ApproveInput = { command: "run", values, script, verdict, profile: approvalProfile, input: { hash: inputHash, record } };
+      ctx.deps.observeApproval?.(structuredClone(approval));
+      approveGate(approval);
       if (values["dry-run"]) {
         print(ctx, {
-          ...dryRunOutput(profile, input, verdict, target, {
-            ...options,
-            hooks,
-            trailer: attributionTrailer(attributionOf(ctx, profile, "run", "<run id>")),
-            ...(waiver ? { waiver } : {}),
-            warnings: fileWarnings,
-          }),
+          ...dryRunOutput(profile, input, verdict, target, { rollback, ...(waiver ? { waiver } : {}), warnings: fileWarnings, inputHash, wrapped: posted }),
           ...approveFields(approval),
         });
         return EXIT.ok;
@@ -2605,7 +2643,7 @@ const COMMANDS: readonly Command[] = [
       // instance the run stops when it cannot be written (OD-11, B-227).
       const runId = newRunId();
       const historyWarnings: string[] = [];
-      const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script), writeMode, historyWarnings);
+      const ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, script, inputHash), writeMode, historyWarnings);
       const shownTarget = waiver ? { target: runTarget(profile, target, verdict, rollback, waiver) } : {};
       if (ahead.failure) {
         const refused: RunOutput = {

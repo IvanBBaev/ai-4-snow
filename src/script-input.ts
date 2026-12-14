@@ -4,6 +4,14 @@
 // instead of being sent as mojibake. Stdin is read asynchronously, never with a
 // synchronous fd-0 read, and never from a TTY (that would wait for typing).
 // A script file and every --file pass the local-file guard (local-file.ts, B-251).
+//
+// Read once (B-017): each path is read once, through the guard's file-system seam
+// (`FileGuardOptions.fs`, node:fs by default), into one buffer. The script text
+// the run analyses, hashes (scriptHash, inputHash) and posts, and each --file's
+// parameter, length and SHA-256, come from that buffer; nothing reads the path
+// again. CRLF becomes LF when the script is decoded, before anything sees it, so
+// the hashes are over the text as sent and a script saved with CRLF hashes as its
+// LF twin; a --file is fingerprinted by its bytes as read.
 
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -114,7 +122,8 @@ export interface Script {
 /**
  * The script named by `source`: a file path, or stdin when it is omitted or "-".
  * With no file and a TTY stdin it fails at once instead of waiting for typing.
- * `guard` carries the CLI's environment and working folder for the local-file guard.
+ * `guard` carries the CLI's environment and working folder for the local-file guard, and
+ * its file-system seam (`guard.fs`), through which the file is read once.
  */
 export async function readScript(source: string | undefined, io: ScriptSource, guard: FileGuardOptions): Promise<Script> {
   let bytes: Uint8Array;
@@ -146,6 +155,13 @@ export async function readScript(source: string | undefined, io: ScriptSource, g
 export const MAX_PARAM_FILES_BYTES = 1024 * 1024;
 
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * A name JavaScript or Rhino gives a meaning of its own (`__proto__`, `__parent__`, …): as a key of
+ * the posted literal it would set the object's prototype or scope instead of carrying the file, so
+ * the file would be hashed but never reach the script (B-017).
+ */
+const SPECIAL_NAME = /^__.*__$/;
 
 export interface ParamFile {
   name: string;
@@ -179,12 +195,14 @@ export function hiddenParamWarning(name: string, text: string): string | undefin
 
 /**
  * `--file name=path`: each file's text, decoded like a script (B-008), reaches the script as
- * `A4S.params.<name>` (B-614). Each file passes the local-file guard first (B-251). A file with
- * hidden characters gets one warning (B-021).
+ * `A4S.params.<name>` (B-614). Each file passes the local-file guard first (B-251) and is read
+ * once, through `guard.fs`: its parameter, length and SHA-256 come from that one buffer. The
+ * parameters and the files come back in name order, whatever the order of the flags, so the
+ * posted form the input hash binds does not depend on it (B-017). A file with hidden characters
+ * gets one warning (B-021).
  */
 export function readParamFiles(specs: readonly string[], guard: FileGuardOptions): { params: Record<string, string>; files: ParamFile[]; warnings: string[] } {
-  const params: Record<string, string> = {};
-  const files: ParamFile[] = [];
+  const read: { file: ParamFile; text: string }[] = [];
   const warnings: string[] = [];
   let total = 0;
   for (const spec of specs) {
@@ -192,7 +210,8 @@ export function readParamFiles(specs: readonly string[], guard: FileGuardOptions
     const name = eq === -1 ? "" : spec.slice(0, eq);
     const source = eq === -1 ? "" : spec.slice(eq + 1);
     if (!PARAM_NAME.test(name) || !source) throw new UsageError(`--file ${spec}: expected name=path, with a name of letters, digits and _`);
-    if (Object.hasOwn(params, name)) throw new UsageError(`--file ${name}: the name is given twice`);
+    if (SPECIAL_NAME.test(name)) throw new UsageError(`--file ${name}: a name that starts and ends with __ means something else to JavaScript; choose another`);
+    if (read.some((entry) => entry.file.name === name)) throw new UsageError(`--file ${name}: the name is given twice`);
     let bytes: Buffer;
     try {
       bytes = readLocalFile(source, guard).bytes;
@@ -216,10 +235,16 @@ export function readParamFiles(specs: readonly string[], guard: FileGuardOptions
       if (error instanceof InputError) throw new InputError(`--file ${name}: ${error.message.replace(/^the script/, "the file")}`, error.hint);
       throw error;
     }
-    params[name] = text;
-    files.push({ name, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
+    read.push({ file: { name, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }, text });
     const warning = hiddenParamWarning(name, text);
     if (warning) warnings.push(warning);
   }
+  read.sort((a, b) => (a.file.name < b.file.name ? -1 : a.file.name > b.file.name ? 1 : 0));
+  const files = read.map((entry) => entry.file);
+  // No prototype: every name, `constructor` included, is an own key that the POST carries.
+  const params = Object.create(null) as Record<string, string>;
+  for (const { file, text } of read) params[file.name] = text;
+  // Every file the input hash binds is a parameter the POST carries, and no other.
+  if (Object.keys(params).join("\n") !== files.map((file) => file.name).join("\n")) throw new Error("--file: the parameters differ from the files read");
   return { params, files, warnings };
 }

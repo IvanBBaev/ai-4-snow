@@ -269,6 +269,27 @@ These hold today, on `main`:
   field such as `john.doe_1990`), a secret under a neutral name in free text, or a 32-hex key
   in a URL path of a host the masking does not know. Keep secrets in credential records, never
   in conditions or endpoints.
+- **Proof that a person approved a run.** `run --dry-run` prints `inputHash` (B-017): the
+  SHA-256 of one canonical record (`input.v0`) of what the run would send and where. It binds
+  the text the POST carries, shown as the dry run's `wrapped` (the wrapper and its prelude: the
+  read-only form, the result cap, the schema checks the knowledge build or `--kb` adds, the
+  `--file` parameters; and the trailer), with its nonce and run id fixed; the script as sent;
+  every `--file` by its name, its length and the SHA-256 of its bytes; the flags that change what
+  is sent or may happen (`--write`, `--allow`, `--force`, `--allow-heavy`, `--allow-protected`,
+  rollback, `--raw`, `--timeout`, `--max-result`, `--scope`, `--reason`, `--ticket`); the
+  instance (its host, the account it signs in with, its `instance_id` when the CLI knows it,
+  whether it is protected) with the scope the POST carries; and the CLI and analysis engine
+  versions. The run's `started` history line keeps the same value. It does not bind `--es`,
+  `--no-history`, `--retry-auth`, `--no-discover`, the knowledge build beyond the checks it adds
+  to the wrapper, or the version of the analyzer's rules: the run judges the script again, so the
+  hash binds what is sent, not the verdict. The script and every `--file` are read once, and the
+  hash and the POST come from that read. It binds content, not a person: whoever runs the CLI, an
+  agent included, computes the same hash, so it proves no one reviewed or approved anything.
+  Nothing approves by it yet (`run --approve` is refused before any request until B-931), and
+  nothing approves by `scriptHash` (B-227 superseded that approval); B-931's hash-bound
+  `run --write --approve <hash>` will be an accident guard too. The `instance_id` is only the one
+  the last run on that host reported, so a clone or reset no run has seen yet keeps the old one
+  in the hash.
 - **Tamper-proof audit.** The local history is a plain file the agent can edit, and
   `--no-history` skips it (refused on a protected instance, B-227). The attribution trailer,
   `--reason` and `--ticket` are written by the CLI from what the caller passed: they say what the
@@ -395,7 +416,12 @@ reports no usable volume, so the path's own stat is matched to the opened file b
 only: a process that can make links and swaps the file for a link to a file with the same id on
 another volume could race the checks too.
 The dry run still shows `--file` contents in its wrapped script until the name, size and hash
-view of OD-22 Q7 is built.
+view of OD-22 Q7 is built. A `--file`'s content is sent in clear text inside the posted script and
+stays in the instance's script execution history, and its length and SHA-256 are kept in the
+local history's `started` line and bound into the dry run's `inputHash` (B-017): a short secret
+could be guessed offline from them. Never pass a secret with `--file`. A `--file` name that starts
+and ends with `__` (`__proto__`, Rhino's `__parent__`) exits 64: as a key of the posted literal it
+would change the object instead of carrying the file.
 
 ### Rollback and update-set capture
 

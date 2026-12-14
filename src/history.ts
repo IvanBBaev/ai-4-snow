@@ -55,6 +55,8 @@ export interface StartedEntry {
   ticket: string | null;
   /** B-227: the profile's SN_TICKET_WAIVER, when it stood in for the ticket on a protected instance. */
   ticketWaiver?: string;
+  /** B-017: a run's input hash, as its dry run prints it (B-239 turns it into an HMAC). */
+  inputHash?: string;
   scriptSha256?: string;
   script?: string;
 }

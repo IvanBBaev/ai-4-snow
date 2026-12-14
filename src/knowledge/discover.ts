@@ -8,7 +8,9 @@
 // host (a clone or reset) stops: the staged rows are deleted, nothing is published, and the
 // identity read is recorded as after a run when the current build is of that host (live.json,
 // STALE.md; FIX-021). Each script it posts has 120 s: a page past it is cancelled and the
-// discover stops at its checkpoint, never retrying on its own (B-233).
+// discover stops at its checkpoint, never retrying on its own (B-233). Once its first script is
+// sent, its progress line (a terminal only, never with --quiet) says so once, with the early
+// line's advice not to start it again (B-023).
 // With `incremental`, only the rows changed since the current build are read and merged into
 // it (incremental.ts); anything that a timestamp cannot show makes it a full discover. Every
 // new build starts its page cache from the previous build's pages (carryPages, KNW-13).
@@ -16,10 +18,11 @@
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, type Lock, type LockOptions } from "../lock.js";
+import { sentLine } from "../flags/timeout.js";
 import { MASK_VERSION } from "../mask.js";
 import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution } from "../protocol.js";
-import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type ScriptExecutor, type SessionOutcome } from "../runner.js";
+import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type PostInfo, type ScriptExecutor, type SessionOutcome } from "../runner.js";
 import type { FetchLike } from "../session.js";
 import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec, type InstanceInfo, type PageTarget } from "./extract.js";
 import type { InstanceIdentity } from "./identity.js";
@@ -185,9 +188,18 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const started = Date.now();
   const root = knowledgeDir(profile.name, home);
   const host = new URL(profile.baseUrl).host;
+  // B-023: once its first script is sent, the progress line says so and gives the early line's advice, once.
+  let told = false;
   const session = {
     timeoutMs: DISCOVER_TIMEOUT_MS,
     postTimeoutMs: DISCOVER_PAGE_TIMEOUT_MS,
+    postHooks: {
+      onPostSent: (post: PostInfo) => {
+        if (told) return;
+        told = true;
+        progress(sentLine("discover", attribution.id, post.at, DISCOVER_TIMEOUT_MS));
+      },
+    },
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(signal ? { signal } : {}),
     ...(home ? { home } : {}),

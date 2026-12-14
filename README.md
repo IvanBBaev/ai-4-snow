@@ -173,7 +173,7 @@ SN_PROTECTED=false
 
 ### Where files live
 
-| | Config (profiles, default, history key) | Data (knowledge, history, spill files, auth backoff) |
+| | Config (profiles, default, history key) | Data (knowledge, history, spill files, auth backoff, in-flight locks, unresolved-write markers) |
 |---|---|---|
 | macOS, Linux | `$XDG_CONFIG_HOME/ai-4-snow` or `~/.config/ai-4-snow` | `$XDG_DATA_HOME/ai-4-snow` or `~/.local/share/ai-4-snow` |
 | Windows | `%LOCALAPPDATA%\ai-4-snow\config` | `%LOCALAPPDATA%\ai-4-snow\data` |
@@ -436,15 +436,16 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | 0 | ok |
 | 1 | the script ran and threw (`failure: "script"`, `ran: "yes"`), or the wrapper proved with the run's nonce that it did not compile (`error.kind: "compile"`) or names a table or field the instance lacks (`failure: "precondition"`, `precondition.kind: "schema"`), both `ran: "no"`: fix the script |
 | 1 | the same in write mode (`--write`, or a write or tier-X operation the analyzer found): `writesMayHaveCommitted: true`, `rollbackContext` when this run recorded one, and a `next` that says not to re-run it, but to check the effects or have the user roll back, then run only on the remaining rows. A background script has no transaction, so its writes before the failure stay committed |
-| 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `ran: "no"` |
-| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it) or the script must change (`failure: "blocked"`, with `next` and `analysis`) |
+| 2 | the script did not run, proven before execution (auth or instance with a `reason`, CSRF, network, timeout or interrupt before the POST; on a protected instance `failure: "io"` with `io: {code, path}` when the history line could not be written first); `failure: "busy"` with `kind: "inFlight"` and `inFlight: {runId, since, until}` when a run of the same script is in flight on the instance (never start it again: wait for that run's output; see [One run in flight](#one-run-in-flight)), and `failure: "io"` when the run's in-flight lock or a write's unresolved marker could not be used; `ran: "no"` |
+| 3 | not run: a precondition other than schema refused it (`failure: "precondition"`, `ran: "no"`, `needsUserConfirmation: false`, `stopRetrying: true`: do not retry it unchanged), a write outside a story waits for the user's approval of its `approveHash` (`precondition.kind: "approval"`, `needsUserConfirmation: true`; nothing was sent), the user must decide (`failure: "protected"`, `needsUserConfirmation: true`), a protected instance refuses a write (`failure: "protected"`, `needsUserConfirmation: false`: no flag unlocks it), the script must change (`failure: "blocked"`, with `next` and `analysis`), or a write of the same script on the instance has an unknown outcome (`failure: "unresolved"`, `ran: "no"`: its transaction may still be running; never run it again, see [One run in flight](#one-run-in-flight)) |
 | 4 | outcome unknown: the POST was sent and no result came back (`failure: "unknown"`, or `"timeout"` / `"interrupted"` after the POST), or the page came back without any marker of the wrapper (`"unknown"`), or the platform reported a compile error with no marker of the wrapper (`"unknown"`: nothing proves the script did not run); `ran: "unknown"`. Never re-run a write: in write mode `next` says not to re-run it but to check its effects with a read-only script, then run it only on the remaining rows, and names `history resolve <runId>` only as not available yet (B-921 builds it). Unless a page came back complete, `cancel` says whether the request to cancel the transaction reached the instance |
 | 64 | usage, configuration or input error (bad flag, scoped run, missing, empty or non-UTF-8 script, a file the local-file guard refuses, unknown instance) |
 | 70 | internal error (a bug in ai-4-snow) |
 
 Every failing exit prints one JSON document on stdout,
 `{"v":1,"command":…,"ok":false,"failure":…,"message":…,"hint":…}` (or the run result
-for exits 1 and 2), and one line on stderr. When the run result is spilled to a file (see
+for exits 1 and 2, and for `unresolved`), and one line on stderr, after the early line of a
+`run`, `probe` or `doctor --online` whose POST went out ([Console encoding and stderr](#console-encoding-and-stderr)). When the run result is spilled to a file (see
 [Large results](#large-results-and-compile-errors)), the summary on stdout keeps `next`,
 `writesMayHaveCommitted` and `rollbackContext`.
 
@@ -800,6 +801,53 @@ cancel or a sign-out; the 6 s grace after the first skips them only when the out
 printed by then. On Windows, Ctrl+C in a console works the same way; closing the window or
 `taskkill /F` ends the process without a sign-out, as do SIGKILL and a crash (exit 70).
 
+## One run in flight
+
+Agent harnesses return before a long command ends and may start it again, and parallel tool
+calls send at the same time (B-023). So right after the script's POST of `run` or
+`probe --capabilities` is handed to the network, and the sign-in of a plain `probe` or of
+`doctor --online`, their only POST, one line goes to stderr, `--quiet` included:
+`ai-4-snow: run <id> sent at <hh:mm:ss>Z; waiting up to <n> s. If your tool returns before this
+ends, do not start it again: keep reading this command's output.` A command that sent nothing
+prints none, and stdout stays one JSON document. `discover`'s progress line (on a terminal) gives
+the same advice once.
+
+A `run` holds a lock for its instance and script (the SHA-256 of the script; its `--file`
+parameters do not count) from before its sign-in until its outcome is in, on every outcome. Its
+TTL is the run's `--timeout` plus 60 s: a killed CLI frees it then, not before, since its POST
+may still run on the instance. Another profile of the same host is the same instance. A second
+`run` of the same script meanwhile sends nothing and exits 2 with `failure: "busy"`,
+`kind: "inFlight"`, `ran: "no"` and `inFlight: {runId, since, until}` (the run in flight, when it
+took the lock, and when the lock lapses at the latest): wait for that run's output or read
+`history show <runId>`, and never start the script again. Another script or another instance runs
+at once.
+
+A write run (`--write`, or a write the analyzer found) also leaves a marker before its sign-in,
+under the lock and written durably apart from it, so no POST of the write goes without one. Its
+own final outcome (the script ran, or it provably did not, as for a run that ended before its
+POST) removes it; an unknown one (exit 4) keeps it, and it never expires: no lock's TTL clears
+it. A CLI killed between the marker and its POST (SIGKILL, a crash) leaves it too; the check on
+the instance then finds that the write did not apply. While it stays, the same script on that
+instance exits 3 with
+`failure: "unresolved"`, `ran: "no"` and nothing sent, since the platform's transaction may still
+be running. `history resolve <runId>` will settle such an outcome once B-921 builds it. Until
+then the user settles it by hand, in this order, as the refusal's `message` (on stderr too) and
+`ai-4-snow history --help` say: first check on the instance, with a read-only script, whether the
+write applied; then delete the marker file the refusal names,
+`<data>/state/<instance-key>/unresolved/<runId>` (the instance key is the host's first label for a
+`*.service-now.com` host). An agent never deletes it: the refusal's `next` tells it to stop and
+tell the user, and the skill's hard rules forbid it. An unreadable marker refuses the run the same
+way. With `--out`, `busy`, `unresolved` and the `io` refusal below are printed whole, on stdout:
+they have no result to spill.
+
+When the data folder cannot hold the lock or the marker (a read-only folder, or a sandbox that
+allows writes only in the working folder), the run exits 2 with `failure: "io"`, nothing sent,
+unless a marker of its script refuses it first (exit 3 `unresolved`, which needs no lock). Its
+`next` names the path and the error to fix. Only where permissions or a read-only mount refuse
+the write does it also offer `AI4SNOW_DATA` set to a writable folder outside the project, and then
+only once each unresolved-write marker of the old folder is settled: a new data folder starts
+without the old one's markers, history and knowledge.
+
 ## Large results and compile errors
 
 A returned value whose JSON is longer than `--max-result` (default 1024 KB, counted in
@@ -809,7 +857,8 @@ exits 0 with `returned: false`, `resultCapped: {chars, limit, shape}` and a warn
 rerun repeats its writes.
 
 A `run` document larger than 16 KB (`--max-stdout <bytes>` or `AI4SNOW_MAX_STDOUT` to change
-it), or any run with `--out <file>`, is written in full to a file (mode 0600): `--out`, else
+it), or any run with `--out <file>` but one refused with `busy`, `unresolved` or `io` (printed
+whole: nothing of its script was sent), is written in full to a file (mode 0600): `--out`, else
 `<data>/out/<instance>-<UTC>.json`, else `./.ai4snow/out/` with a warning when the
 config folder is not writable (sandboxed agents). Stdout then carries a summary: `truncated:
 true`, `out`, `bytes`, `resultShape` (e.g. `{"rows":"array(500) of {number,state}"}`),
@@ -853,7 +902,8 @@ the `kb table` / `kb search` Markdown stay UTF-8.
 Stderr is for people, not for parsing: every line starts with `ai-4-snow:` (warnings with
 `ai-4-snow: warning:`) and never holds JSON. `discover` shows progress only when stderr is a
 terminal, as one line updated in place; a captured stderr gets no progress at all, and
-`--quiet` turns it off on a terminal too. ai-4-snow never prints colours or other ANSI escape
+`--quiet` turns it off on a terminal too. A `run`, `probe` or `doctor --online` whose POST went
+out prints one early line first, `--quiet` included ([One run in flight](#one-run-in-flight)). ai-4-snow never prints colours or other ANSI escape
 codes (so `NO_COLOR` is always honoured), and strips them from instance text on stderr and in
 the `kb` views (the table card and its parts show an escape character as a visible `\u001b`). In Windows PowerShell 5.1, `2>&1` wraps stderr lines in `NativeCommandError`
 records; they are not failures, the exit code and the JSON on stdout are.

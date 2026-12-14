@@ -37,7 +37,7 @@
         "class",
         "mandate"
       ],
-      "description": "precondition (B-279): a check of the wrapper's before() failed with this run's nonce, so none of the script ran (see precondition); kind approval (B-931) is the CLI's own check, before any request. never, budget, stopped, frame, unresolved, busy, suspect, setup, class and mandate are reserved for the items that build them (docs/backlog), so the story's values need no change of this contract."
+      "description": "precondition (B-279): a check of the wrapper's before() failed with this run's nonce, so none of the script ran (see precondition); kind approval (B-931) is the CLI's own check, before any request. busy (B-023: the same script is in flight on the same instance, see inFlight; exit 2) and unresolved (B-023: a write of the same script on that instance has an unknown outcome; exit 3, next names history resolve <runId>, not available yet) refuse a run before anything of it is sent; never, budget, stopped, frame, suspect, setup, class and mandate are reserved for the items that build them (docs/backlog), so the story's values need no change of this contract."
     },
     "reason": {
       "enum": [
@@ -64,7 +64,7 @@
     },
     "io": {
       "type": "object",
-      "description": "B-227: with failure io, the history line that a protected instance needs before anything is sent could not be written, so nothing was sent (exit 2). code: the errno (absent when the error had none); path: the history file, relative to the data folder.",
+      "description": "With failure io, nothing of the script was sent (exit 2): the history line that a protected instance needs first could not be written (B-227), or the run's in-flight lock or a write's unresolved marker could not be taken, read or written (B-023). code: the errno (absent when the error had none); path: that file or folder, relative to the data folder.",
       "properties": {
         "code": {
           "type": "string"
@@ -77,6 +77,35 @@
         "path"
       ],
       "additionalProperties": false
+    },
+    "inFlight": {
+      "type": "object",
+      "description": "B-023: with failure busy, the run of the same script on the same instance (its instance key) that is in flight, so nothing was sent (exit 2): runId, its history id, absent only when its record could not be read; since, when its in-flight lock was taken; until, when that lock lapses at the latest (its timeout plus 60 s; a killed run's too). Never start the script again while it runs: wait for that run's output, or read history show <runId>.",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "since": {
+          "type": "string",
+          "description": "ISO 8601, UTC."
+        },
+        "until": {
+          "type": "string",
+          "description": "ISO 8601, UTC."
+        }
+      },
+      "required": [
+        "since",
+        "until"
+      ],
+      "additionalProperties": false
+    },
+    "kind": {
+      "enum": [
+        "inFlight"
+      ],
+      "description": "B-023: with failure busy, the row of B-279's outcome table it is (busy with inFlight: the same script in flight), as error.v1's kind tells rows of one failure apart."
     },
     "hint": {
       "type": "string"

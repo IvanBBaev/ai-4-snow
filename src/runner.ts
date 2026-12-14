@@ -158,8 +158,8 @@ export interface PostInfo {
  */
 export interface PostHooks {
   /**
-   * Right before the POST is sent (B-023's in-flight lock and unresolved marker, B-920's stop
-   * check). A throw or a rejection refuses it: nothing is sent, and the session ends with
+   * Right before the POST is sent (B-920's stop check; B-023 takes its lock and marker before the
+   * sign-in instead). A throw or a rejection refuses it: nothing is sent, and the session ends with
    * `failure: "transport"`, `ran: "no"` and the error's message, so no later POST of the session
    * goes either. It is not asked once the session was aborted; an abort while it runs sends nothing.
    * Known gap (FIX-NEW-hook-refusal-ran): the outcome says `ran: "no"` even when an earlier POST of
@@ -294,7 +294,9 @@ export interface ScriptExecutor {
   /**
    * Posts one script and reads its answer. One at a time (B-233, FIX-NEW-overlapping-exec): the session judges by one
    * flag whether a POST's page is out, so overlapping calls could report a sent POST as `ran: "no"` without a cancel. A
-   * call while another of the session is pending is refused before anything of it is sent; await each before the next.
+   * call while another of the session is pending is refused before anything of it is sent, and it ends the session
+   * (B-023, FIX-NEW-overlap-pending-exec): the pending call sends nothing more, the POST it handed over gets its one
+   * cancel, and the session's outcome is `ran: "unknown"` if it handed one over, else `ran: "no"`. Await each before the next.
    */
   exec(script: string, options: ExecOptions): Promise<ExecResult>;
   /** Names of the controls on the Scripts - Background form. */
@@ -316,6 +318,8 @@ interface Tracker {
    * one during the POST (B-033), and only then does a session that ends send the POST's cancel (B-233).
    */
   unanswered: boolean;
+  /** The script POSTs handed to the transport so far: whether a pending exec has sent its own (B-023). */
+  posted: number;
 }
 
 type FormFailure = { failure: "auth" | "instance"; message: string; reason: FailureReason; hint: string; excerpt?: string };
@@ -388,11 +392,24 @@ class PostRefused extends Error {
   }
 }
 
+/**
+ * An exec called while another of the session was pending (B-023, FIX-NEW-overlap-pending-exec): refused, nothing of it
+ * sent, and the session aborted with it as the reason. `posted`: the pending call had handed its POST over by then.
+ */
+class OverlapRefused extends Error {
+  constructor(readonly posted: boolean) {
+    super("one script at a time: another script of this session was still pending, so nothing of this one was sent and the session stopped");
+  }
+}
+
 /** What each POST gets from its session (B-233): its own deadline, and the one cancel of a POST whose outcome is unknown. */
 interface PostLimits {
   /** Starts the POST's own deadline (SessionOptions.postTimeoutMs) once it is handed to the transport; returns its stop. */
   start: () => () => void;
-  /** Asks the instance to cancel the session's running transaction, once; never retried. */
+  /**
+   * Asks the instance to cancel the session's running transaction, once per POST: a second call for the same POST (its
+   * late answer after the session's end sent the cancel) gets the first one's state and sends nothing; never retried.
+   */
   cancel: () => Promise<CancelState>;
 }
 
@@ -521,6 +538,7 @@ async function postScript(
   const sending = session.send("POST", SCRIPTS_PAGE, fields);
   // Handed to the transport: from here an abort cancels it (B-033), and its own deadline runs (B-233).
   tracker.unanswered = true;
+  tracker.posted++;
   const stopDeadline = limits.start();
   let posted: PageResponse;
   try {
@@ -682,26 +700,31 @@ export async function withExecutor<T>(
   options.signal?.addEventListener("abort", onInterrupt, { once: true });
   // The transport's own header/body timeouts sit just above the session deadline (B-105).
   const session = new UiSession(profile.baseUrl, controller.signal, options.fetchImpl, timeoutMs + 15_000);
-  const tracker: Tracker = { phase: "login", unanswered: false };
+  const tracker: Tracker = { phase: "login", unanswered: false, posted: 0 };
   // B-233: the one cancel of a POST whose outcome is unknown, never retried and never reported as confirmed: 3 s
   // after an interrupt or a stop (B-033), else `cancelTimeoutMs`, cut to 3 s by an interrupt that comes while it
-  // runs, so that it and the 2 s sign-out still end within bin.ts's 6 s grace.
+  // runs, so that it and the 2 s sign-out still end within bin.ts's 6 s grace. One per POST (B-023): the session's
+  // end and the POST's own late answer share it, so a POST cancelled before the sign-out gets no second one after it.
+  let cancelled: Promise<CancelState> | undefined;
   const cancel = (): Promise<CancelState> =>
-    cutOnAbort<CancelState>(
+    (cancelled ??= cutOnAbort<CancelState>(
       session.cancelTransaction(interrupted ? INTERRUPTED_CANCEL_TIMEOUT_MS : (options.cancelTimeoutMs ?? CANCEL_TIMEOUT_MS)),
       options.signal,
       INTERRUPTED_CANCEL_TIMEOUT_MS,
       "failed",
-    );
+    ));
   const { postTimeoutMs } = options;
   const limits: PostLimits = {
     start: () => {
+      cancelled = undefined;
       if (postTimeoutMs === undefined) return () => undefined;
       const postTimer = setTimeout(() => expire(postTimeoutMs), postTimeoutMs);
       return () => clearTimeout(postTimer);
     },
     cancel,
   };
+  // B-023 (FIX-NEW-overlap-pending-exec): an exec called while another is pending ends the session.
+  let overlap: OverlapRefused | undefined;
   try {
     if (interrupted) throw new Error("interrupted before the session started");
     const form = await openForm(session, profile, tracker);
@@ -718,30 +741,42 @@ export async function withExecutor<T>(
       signal: controller.signal,
       stop: onInterrupt,
     };
-    let pending = false;
+    let pending: { posted: number; result: Promise<ExecResult> } | undefined;
     const executor: ScriptExecutor = {
-      exec: async (script, execOptions) => {
-        if (pending) throw new Error("one script at a time: another script of this session is still pending, so nothing of this one was sent");
-        pending = true;
-        try {
-          return await postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, controller.signal, limits, gate);
-        } finally {
-          pending = false;
+      exec: (script, execOptions) => {
+        if (pending) {
+          // The session is aborted before the refusal goes back, so the pending call sends nothing more (a beforePost
+          // it waits on included); its own rejection, which nobody may await now, is handled here.
+          overlap ??= new OverlapRefused(tracker.posted > pending.posted);
+          void pending.result.catch(() => undefined);
+          controller.abort(overlap);
+          return Promise.reject(overlap);
         }
+        const posted = tracker.posted;
+        const result = postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, controller.signal, limits, gate).finally(() => {
+          if (pending?.result === result) pending = undefined;
+        });
+        pending = { posted, result };
+        return result;
       },
       formFields: form.fields.filter((name) => name !== "sysparm_ck"),
     };
-    return { ok: true, value: await work(executor) };
+    const value = await work(executor);
+    // A work that caught the refusal still ends as the refused session did.
+    if (overlap) throw overlap;
+    return { ok: true, value };
   } catch (error) {
     // B-033: an abort (an interrupt, a stop, a deadline) that came once the last POST's page was complete
     // stopped the session before its next POST, which was never sent: it counts as one at the form (ran
     // no, no cancel), whatever phase that page left. A POST whose page is still out stays in "post".
     const phase = controller.signal.aborted && tracker.phase === "post" && !tracker.unanswered ? "form" : tracker.phase;
-    const failure = interrupted
-      ? describeInterrupt(phase)
-      : error instanceof PostRefused
-        ? describeRefusal(error, phase)
-        : describeFailure(error, phase, controller.signal.aborted, limitMs);
+    const failure = overlap
+      ? describeOverlap(overlap, phase)
+      : interrupted
+        ? describeInterrupt(phase)
+        : error instanceof PostRefused
+          ? describeRefusal(error, phase)
+          : describeFailure(error, phase, controller.signal.aborted, limitMs);
     // B-033, B-233: a POST whose page is still out may be running on the instance, whatever ended the session
     // (an interrupt, a stop, a deadline, a transport error): its one cancel. Never before the POST, never once
     // its page came back complete (B-232); an answer that is not a script page had its cancel in postScript.
@@ -786,6 +821,16 @@ export function describeInterrupt(phase: Phase): { failure: FailureKind; message
 /** A POST that beforePost refused (B-919): none of it was sent, whatever phase an earlier POST of the session left. */
 function describeRefusal(refused: PostRefused, phase: Phase): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
   return { failure: "transport", ran: "no", phase, message: `refused before the POST: ${networkErrorMessage(refused.refusal)}; ${NOT_RUN}` };
+}
+
+/**
+ * A session an overlapping exec ended (B-023, FIX-NEW-overlap-pending-exec): the refused call sent nothing, and the
+ * pending one's POST, once handed over, may have run (its answer, if any, reached no one), so the outcome is unknown.
+ */
+function describeOverlap(refused: OverlapRefused, phase: Phase): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
+  return refused.posted
+    ? { failure: "unknown", ran: "unknown", phase: "post", message: `${refused.message}; the pending one's POST was sent: ${MAY_HAVE_RUN}` }
+    : { failure: "transport", ran: "no", phase, message: `${refused.message}; ${NOT_RUN}` };
 }
 
 const TIMEOUT_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
@@ -836,6 +881,9 @@ export async function runScript(profile: InstanceProfile, script: string, option
  */
 export type ProbeScript = { script?: undefined; trailer?: undefined; nonce?: undefined } | { script: string; trailer: string; nonce?: string };
 
+/** `probe`'s session deadline when the caller gives none (B-023's early line names it). */
+export const PROBE_TIMEOUT_MS = 60_000;
+
 /**
  * Signs in and renders the form; runs nothing. Lists the form's field names. With `script`
  * (the capability probe, B-613) it also posts that one script in the same session and hands
@@ -845,7 +893,7 @@ export async function probe(profile: InstanceProfile, options: SessionOptions & 
   const started = Date.now();
   const outcome =
     refusedNonce(options.nonce) ??
-    (await withExecutor(profile, { timeoutMs: 60_000, ...options }, async (executor) => ({
+    (await withExecutor(profile, { timeoutMs: PROBE_TIMEOUT_MS, ...options }, async (executor) => ({
       formFields: executor.formFields,
       exec:
         options.script === undefined

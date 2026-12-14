@@ -205,7 +205,10 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   - The Bash tool stops a command after 120 s by default: keep `--timeout` below it (the guide
     says 90).
   - The optional sandbox allows writes only in the working folder: ai-4-snow cannot write its
-    history or knowledge there.
+    history or knowledge there, nor take the in-flight lock a `run` holds (B-023), so `run`
+    exits 2 (`failure: "io"`, its script never sent) unless the user lets the sandbox write
+    ai-4-snow's data folder, or a folder outside the project that `AI4SNOW_DATA` names once the
+    old folder's unresolved-write markers are settled (a new folder holds none of them).
 
 ## GitHub Copilot in VS Code (agent mode) — `ai-4-snow agent recipe copilot-vscode`
 

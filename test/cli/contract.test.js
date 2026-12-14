@@ -4,7 +4,8 @@
 // a planted violation. runCli itself applies the invariants to every document of every test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT, OUTCOME_TABLE, PRECONDITION_KINDS } from "../../build/errors.js";
@@ -15,6 +16,8 @@ import { violations } from "../support/outcome-invariants.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+const RUN_ID = "0b8c3e2a-1f4d-4c5e-9a6b-7c8d9e0f1a2b";
 const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
 const WRITE =
   "var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0000001')) {\n  gr.setValue('short_description', 'X');\n  gr.update();\n}\nreturn 1;";
@@ -61,10 +64,32 @@ const SCENARIOS = {
   "usage-error": { argv: ["--bogus"], answers: {} },
   "input-missing": { file: "missing.js", answers: {} },
   "config-missing": { instanceFlag: "ghost", answers: {} },
+  // B-023: the same script in flight (a live lock of its instance and hash), and a write of it whose outcome is unknown (its marker).
+  "busy-in-flight": {
+    answers: {},
+    plant: (data, script) => {
+      const dir = path.join(data, "state", "dev1", "inflight", sha256(script));
+      mkdirSync(dir, { recursive: true });
+      const holder = { pid: 1, host: "elsewhere", startedAt: "2026-01-02T03:04:05.000Z", expiresAt: "2099-01-01T00:00:00.000Z", epoch: 1 };
+      writeFileSync(path.join(dir, "lock"), `${JSON.stringify({ ...holder, token: "t" })}\n`);
+      writeFileSync(path.join(dir, "run.json"), `${JSON.stringify({ v: 1, runId: RUN_ID, instance: "dev", epoch: 1, startedAt: holder.startedAt })}\n`);
+    },
+  },
+  "unresolved-write": {
+    answers: {},
+    plant: (data, script) => {
+      const dir = path.join(data, "state", "dev1", "unresolved");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        path.join(dir, RUN_ID),
+        `${JSON.stringify({ v: 1, runId: RUN_ID, scriptHash: sha256(script), instance: "dev", at: "2026-01-02T03:04:05.000Z" })}\n`,
+      );
+    },
+  },
 };
 
 function kindOf(json) {
-  return json.precondition?.kind ?? json.error?.kind ?? (/compil/i.test(json.platformError ?? "") ? "compile" : undefined);
+  return json.precondition?.kind ?? json.error?.kind ?? json.kind ?? (/compil/i.test(json.platformError ?? "") ? "compile" : undefined);
 }
 
 async function reach(scenario) {
@@ -73,6 +98,7 @@ async function reach(scenario) {
   const dir = tempDir("ai4snow-contract-");
   const file = path.join(dir, scenario.file ?? "q.js");
   if (!scenario.file) writeFileSync(file, scenario.script ?? "return 1;");
+  scenario.plant?.(dataDir(env), scenario.script ?? "return 1;");
   const instance = fakeFetch(scenario.answers);
   // A write goes as the user approved its dry run (B-931).
   const out = await runCli(["run", file, "-i", scenario.instanceFlag ?? "dev", ...(scenario.history ? [] : ["--no-history"]), ...(scenario.argv ?? [])], {
@@ -91,8 +117,10 @@ for (const row of OUTCOME_TABLE.filter((r) => r.status === "built")) {
       assert.match(readFileSync(path.join(root, scenario.covered), "utf8"), new RegExp(`"${row.failure}", "unknown"`));
       return;
     }
-    const { exit, json } = await reach(scenario);
+    const { exit, json, instance } = await reach(scenario);
     assert.equal(exit, row.exit);
+    // B-023's refusals come before the sign-in (Am1): no request at all.
+    if (["busy", "unresolved"].includes(row.failure)) assert.deepEqual(instance.calls, [], "no request");
     if (row.failure === "ok") assert.equal(json.ok, true);
     else assert.equal(json.failure, row.failure);
     if (row.kind) assert.equal(kindOf(json), row.kind);
@@ -120,12 +148,14 @@ test("reserved rows: every precondition kind has a row, and the story's refusal 
     assert.equal(row.status, "reserved");
     assert.equal(row.exit, EXIT.notSent);
   }
-  for (const failure of ["budget", "never", "stopped", "frame", "unresolved", "busy", "io"]) {
+  for (const failure of ["budget", "never", "stopped", "frame", "io"]) {
     assert.ok(
       OUTCOME_TABLE.some((r) => r.failure === failure && r.status === "reserved"),
       failure,
     );
   }
+  // B-023 filled its rows (spec item 5): `busy` with `inFlight` and `unresolved` are built, with their scenarios above.
+  for (const failure of ["busy", "unresolved"]) assert.equal(OUTCOME_TABLE.find((r) => r.failure === failure)?.status, "built", failure);
 });
 
 test("the README, --help and the SKILL state the exits the table has", async () => {

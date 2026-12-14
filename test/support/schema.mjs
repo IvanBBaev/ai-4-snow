@@ -18,8 +18,9 @@ export function schemaFor(doc, exit) {
   // B-919: a command that is not built yet answers one refusal, whatever the command (exit 3).
   if (doc.failure === "precondition" && doc.reason === "not-built") return "not-built";
   // Refusals and errors print the envelope; `check` reports a block (exit 3) in its own document.
-  // A run that a precondition refused (exit 3) is a run document, not an envelope (B-279).
-  if (doc.command === "run" && doc.failure === "precondition") return "run";
+  // A run that a precondition refused (exit 3) is a run document, not an envelope (B-279), and so is
+  // one that a write of the same script with an unknown outcome refused (`unresolved`, B-023).
+  if (doc.command === "run" && (doc.failure === "precondition" || doc.failure === "unresolved")) return "run";
   if ((exit === 3 || exit === 64 || exit === 70) && "failure" in doc) return "error";
   return doc.command.replace(/ /g, "-");
 }

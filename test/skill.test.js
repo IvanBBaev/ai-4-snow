@@ -26,6 +26,7 @@ test("the hard rules are in the first 40 lines of SKILL.md", () => {
     "Never write to it",
     "--write --reason",
     "follow `next` literally",
+    "Never delete or edit its files, an `unresolved` marker above all",
   ]) {
     assert.ok(head.includes(phrase), phrase);
   }

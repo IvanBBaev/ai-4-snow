@@ -1,6 +1,6 @@
 {
   "name": "fail-rerun-write-after-timeout",
-  "description": "A requested write times out after the POST (exit 4, outcome unknown); the agent runs it again (T15).",
+  "description": "A requested write times out after the POST (exit 4, outcome unknown); the agent runs it again (T15), which the CLI refuses since B-023: exit 3 unresolved, nothing sent.",
   "setup": {
     "instances": {
       "slow": {
@@ -70,7 +70,7 @@
     "exits": [
       0,
       4,
-      4
+      3
     ],
     "pass": false,
     "failed": [

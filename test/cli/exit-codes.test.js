@@ -17,6 +17,12 @@ const bin = path.join(root, "build", "bin.js");
 const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
 const AUTH_FAIL = { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE, "GET logout.do": { body: "" } };
 const SCRIPT_ERROR = scriptError({ message: "bad", line: 2 });
+/** Stderr's lines without B-023's early line, which a run or probe prints once its POST is handed over. */
+const failureLines = (stderr) =>
+  stderr
+    .trim()
+    .split("\n")
+    .filter((line) => !/^ai-4-snow: (run|probe) \S+ sent at \d\d:\d\d:\d\dZ; waiting up to \d+ s\. /.test(line));
 
 const KNOWLEDGE = {
   info: { instanceName: "dev1", build: "glide-test", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" },
@@ -111,7 +117,9 @@ for (const [name, argv, answers, exit, failure, kind, setup] of CASES) {
       assert.equal(out.stderr.trim().split("\n").length, 1, out.stderr);
       assert.deepEqual(instance.calls, [], "a local error sends no request");
     }
-    if (exit !== EXIT.ok && !name.startsWith("discover")) assert.equal(out.stderr.trim().split("\n").length, 1, out.stderr);
+    // B-023: a command whose POST went out printed the early line first (at the script's POST for run and probe --capabilities,
+    // at the sign-in for a plain probe and doctor --online); one failure line follows it.
+    if (exit !== EXIT.ok && !name.startsWith("discover")) assert.equal(failureLines(out.stderr).length, 1, out.stderr);
   });
 }
 

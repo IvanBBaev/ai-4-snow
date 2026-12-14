@@ -42,7 +42,7 @@ import {
   runBuildMeta,
 } from "./flags/build.js";
 import { maxStdout, outTarget, writeRunFile } from "./flags/out.js";
-import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds } from "./flags/timeout.js";
+import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
   BlockedError,
@@ -460,7 +460,8 @@ The script runs inside a function: "return" a JSON-serialisable value to get it
 back as "result". Thrown errors come back as "error" with the line number.
 
 Exit: 0 ok; 1 the script threw, or the run's nonce proved a compile or schema refusal (ran "no");
-2 not run, proven before the POST; 3 not sent or refused (blocked, protected, precondition);
+2 not run, proven before the POST (busy: the same script is in flight; never start it again);
+3 not sent or refused (blocked, protected, precondition; unresolved: a write of it may still run);
 4 outcome unknown (ran "unknown": check the effects before any re-run); 64 usage, config, input.
 
 Instances live in ${instancesDir(env)}/<name>.env; data in ${dataHome(env)}`;
@@ -485,6 +486,8 @@ function outcome(ctx: Context, result: { ok: boolean; failure?: string; message?
   write(ctx.io.stderr, `ai-4-snow: ${result.failure ?? "failed"}: ${result.message ?? ""}\n`);
   if (result.failure === "script") return EXIT.script;
   if (result.failure === "precondition" && result.precondition) return preconditionExit(result.precondition.kind);
+  // B-023: a write of the same script whose outcome is unknown refused the run, nothing sent: the user decides (B-279's row).
+  if (result.failure === "unresolved" && result.ran === "no") return EXIT.notSent;
   return result.ran === "unknown" ? EXIT.unknown : EXIT.notRun;
 }
 
@@ -2504,6 +2507,7 @@ const COMMANDS: readonly Command[] = [
     name: "history",
     usage: "history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]",
     summary: "The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)",
+    moreHelp: async () => UNRESOLVED_HELP,
     maxArgs: 2,
     options: ["instance", "limit", "before"],
     handler: (ctx) => {
@@ -2871,7 +2875,10 @@ const COMMANDS: readonly Command[] = [
           if (sweepWarnings.length) output.warnings = [...(output.warnings ?? []), ...sweepWarnings];
         });
       }
-      printRun(ctx, markUntrusted(output, RUN_UNTRUSTED), stdoutLimit);
+      // B-023: a run its flight refused (busy, unresolved, or io: nothing of its script went out) has no
+      // result to spill, so it is printed whole, as B-227's io refusal is, and --out drops none of its fields.
+      if (result.failure === "busy" || result.failure === "unresolved" || result.failure === "io") print(ctx, markUntrusted(output, RUN_UNTRUSTED));
+      else printRun(ctx, markUntrusted(output, RUN_UNTRUSTED), stdoutLimit);
       return outcome(ctx, result);
     },
   },

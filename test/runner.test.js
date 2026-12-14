@@ -772,28 +772,45 @@ test("in a session of several POSTs an answer that is not a script page gets its
 });
 
 // B-233 (FIX-NEW-overlapping-exec, B-033's review): the session judges by one flag whether a POST's page is out, so a
-// second exec while one is pending is refused before anything of it is sent.
+// second exec while one is pending is refused before anything of it is sent. B-023 (FIX-NEW-overlap-pending-exec, B-233's
+// review): the refusal ends the session, so the pending call sends nothing more and its POST, once out, is unknown.
 test(
-  "one exec at a time: a call while another of the session is pending is refused and sends nothing; let through, the refusal leaves the POST that is out unknown, with its cancel (B-233)",
+  "one exec at a time: a call while another of the session is pending is refused, sends nothing and ends the session; the refusal leaves the POST that is out unknown, with its cancel (B-233, B-023)",
   HELD,
   async () => {
     let answer;
     const first = arrival((call) => new Promise((resolve) => (answer = () => resolve(scriptResult(1)(call)))));
     const instance = fakeFetch(scriptsBackground([first.handler, scriptResult(2)], { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+    const tried = [];
     const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl }, async (executor) => {
       const one = executor.exec("return 1;", T);
       await first.reached;
-      const refused = await executor.exec("return 2;", T).then(
-        () => "sent",
-        (error) => error.message,
+      tried.push(
+        await executor.exec("return 2;", T).then(
+          () => "sent",
+          (error) => error.message,
+        ),
       );
+      // A work that catches the refusal and goes on: its pending call's late answer still comes back to it, and nothing more is sent.
       answer();
-      return [refused, (await one).result, (await executor.exec("return 2;", T)).result];
+      tried.push((await one).result);
+      tried.push(
+        await executor.exec("return 2;", T).then(
+          () => "sent",
+          (error) => error.message,
+        ),
+      );
+      return "went on";
     });
-    assert.equal(outcome.ok, true);
-    assert.match(outcome.value[0], /^one script at a time: another script of this session is still pending/);
-    assert.deepEqual(outcome.value.slice(1), [1, 2], "the pending one's outcome stands, and the next goes once it is back");
-    assert.deepEqual(instance.log(), [...SESSION, POST, POST, LOGOUT]);
+    assert.match(tried[0], /^one script at a time: another script of this session was still pending/);
+    assert.equal(tried[1], 1, "the pending one's answer still reaches it");
+    assert.match(tried[2], /^one script at a time/, "and no later exec of the session goes");
+    assert.deepEqual(
+      [outcome.ok, outcome.failure, outcome.ran, outcome.cancel],
+      [false, "unknown", "unknown", undefined],
+      "the session ends as the refusal left it: its POST was sent, and its page came back complete (no cancel)",
+    );
+    assert.deepEqual(instance.log(), [...SESSION, POST, LOGOUT]);
 
     // A work that lets the refusal end the session: the POST that is out is no proof of anything, so ran unknown and its cancel.
     const out = arrival();
@@ -805,3 +822,69 @@ test(
     assert.deepEqual(ended.log(), [...SESSION, POST, CANCEL, LOGOUT], "one POST, its cancel, then the logout");
   },
 );
+
+// B-023 (FIX-NEW-overlap-pending-exec): before B-023 the refusal left the session running, so a first call that waited on
+// beforePost posted after the sign-out and the outcome said ran "no"; a late answer of a POST the session's end had
+// cancelled got a second cancel after the sign-out.
+test(
+  "an overlapping exec while the first waits on beforePost: no POST after the sign-out, and ran no; once the first posted, ran unknown (B-023)",
+  HELD,
+  async () => {
+    let open;
+    const gate = new Promise((resolve) => (open = resolve));
+    let asked;
+    const waiting = new Promise((resolve) => (asked = resolve));
+    const events = [];
+    const instance = fakeFetch(scriptsBackground(scriptResult(1), { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+    const fetchImpl = (url, init) => {
+      events.push(`${init?.method ?? "GET"} ${new URL(url).pathname.slice(1)}`);
+      return instance.fetchImpl(url, init);
+    };
+    const beforePost = () => {
+      asked();
+      return gate;
+    };
+    const outcome = await withExecutor(profile, { fetchImpl, postHooks: { beforePost } }, async (executor) => {
+      const one = executor.exec("return 1;", T);
+      await waiting;
+      return Promise.all([one, executor.exec("return 2;", T)]);
+    });
+    open();
+    await settle();
+    await settle();
+    assert.deepEqual([outcome.ok, outcome.failure, outcome.ran, outcome.cancel], [false, "transport", "no", undefined]);
+    assert.match(outcome.message, /^one script at a time: .*the script did not run$/);
+    assert.deepEqual(events, [...SESSION, LOGOUT], "the first call's POST never went, not even once its beforePost let it");
+
+    // The first call had handed its POST over: the session's outcome is not ran "no".
+    const out = arrival();
+    const posted = fakeFetch(scriptsBackground(out.handler, { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+    const sent = await withExecutor(profile, { fetchImpl: posted.fetchImpl, postHooks: { beforePost: () => undefined } }, async (executor) => {
+      const one = executor.exec("return 1;", T);
+      await out.reached;
+      return Promise.all([one, executor.exec("return 2;", T)]);
+    });
+    assert.deepEqual([sent.ok, sent.failure, sent.ran, sent.cancel], [false, "unknown", "unknown", "requested"]);
+    assert.deepEqual(posted.log(), [...SESSION, POST, CANCEL, LOGOUT]);
+  },
+);
+
+test("a late answer of the POST that the overlap's end cancelled sends no second cancel after the sign-out (B-023)", HELD, async () => {
+  let answer;
+  const first = arrival(() => new Promise((resolve) => (answer = () => resolve({ status: 502, body: "<html>Bad gateway</html>" }))));
+  const instance = fakeFetch(scriptsBackground(first.handler, { [CANCEL]: [fresh(), fresh()], [LOGOUT]: fresh() }));
+  let late;
+  const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl }, async (executor) => {
+    const one = executor.exec("return 1;", T);
+    late = one;
+    await first.reached;
+    return Promise.all([one, executor.exec("return 2;", T)]);
+  });
+  assert.deepEqual([outcome.ok, outcome.failure, outcome.ran, outcome.cancel], [false, "unknown", "unknown", "requested"]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT]);
+  // The transport answers the POST only now, with a page that is no script page: its cancel was sent already.
+  answer();
+  const result = await late;
+  assert.deepEqual([result.failure, result.ran, result.cancel], ["unknown", "unknown", "requested"]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT], "nothing after the sign-out");
+});

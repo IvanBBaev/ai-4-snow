@@ -97,7 +97,10 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
    is stored in the profile and shown by `instances`. Planned: host binding (B-226).
 5. **Harness kills the CLI during a write.** Today: the `started` history line exists before
    the POST; a run without a `finished` line reads back as `ran: "unknown"`; signals sign out;
-   exit 4 tells the agent never to re-run the write.
+   exit 4 tells the agent never to re-run the write. A harness that starts the run again gets
+   `busy` (exit 2) while the killed run's lock holds (its timeout plus 60 s), then `unresolved`
+   (exit 3) for as long as the write's marker stays, nothing sent either way (B-023). The marker
+   is written before the sign-in, so a write killed before its POST leaves one too.
 6. **Cloud agent steered through an issue comment.** Today: the protected confirmation is
    refused under `CI`/`GITHUB_ACTIONS`; SECURITY.md limits such agents to PDIs and disposable
    development instances (R-24); [agents.md](agents.md) documents the Copilot coding agent as

@@ -54,7 +54,6 @@ function assertNotBuilt(call, item, subject) {
 
 test("each flag file's hook refuses not-built with its item, writing nothing (B-919, AC 5)", async () => {
   const { writeModeStarted } = await import("../../build/flags/write-ahead.js");
-  const { inFlight } = await import("../../build/flags/timeout.js");
   const { dataClass } = await import("../../build/flags/add.js");
   const { resolveOnce } = await import("../../build/flags/build.js");
   const home = tempDir("ai4snow-flags-");
@@ -70,7 +69,6 @@ test("each flag file's hook refuses not-built with its item, writing nothing (B-
   const line = () => ((lineBuilt = true), { v: 2, kind: "started", id: "r1" });
   for (const [item, call, subject] of [
     ["B-024", () => writeModeStarted(ctx, profile, line, [])],
-    ["B-023", () => inFlight(ctx, profile, "0".repeat(64), 110_000)],
     ["B-271", () => dataClass(ctx, "dev")],
     ["FIX-033", () => resolveOnce(ctx, "dev", undefined)],
   ]) {
@@ -144,8 +142,9 @@ test("run's and probe's POSTs go through src/flags/timeout.ts: src/cli.ts calls 
   assert.doesNotMatch(cli, /\brunScript\b/);
   assert.doesNotMatch(cli, /\bprobe\(/);
   assert.doesNotMatch(cli.match(/^import \{[^}]*\} from "\.\/runner\.js";$/m)?.[0] ?? "", /\bprobe\b/);
-  assert.match(timeout, /^ {2}return runScript\(profile, script, options\);$/m);
-  assert.match(timeout, /^ {2}return probe\(profile, options\);$/m);
+  // B-023: run's POST goes within its flight (the in-flight lock, the marker, the early line), probe's with its early line.
+  assert.match(timeout, /^ {4}result = await runScript\(profile, script, \{ \.\.\.options, now, postHooks: flight\.hooks \}\);$/m);
+  assert.match(timeout, /^ {2}return probe\(profile, \{ \.\.\.options, fetchImpl \}\);$/m);
   const row = (name) => cli.match(new RegExp(`\\n  \\{\\n    name: "${name}",[\\s\\S]*?\\n  \\},\\n`))?.[0] ?? "";
   const fn = (name) => cli.match(new RegExp(`\\n(async )?function ${name}\\([\\s\\S]*?\\n\\}\\n`))?.[0] ?? "";
   assert.match(row("run"), /await sendRun\(\s*profile,\s*script,\s*\{/);
@@ -178,12 +177,16 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
   const kbRow = cli.match(/\n {2}\{\n {4}name: "kb",[\s\S]*?\n {2}\},\n/)?.[0];
   assert.ok(kbRow?.includes("readCurrent("));
   assert.ok(!cli.replace(kbRow, "").includes("readCurrent("), "run's and check's readCurrent is in src/flags/build.ts");
-  for (const hook of ["writeModeStarted", "inFlight", "dataClass", "resolveOnce"]) {
+  for (const hook of ["writeModeStarted", "dataClass", "resolveOnce"]) {
     assert.ok(!new RegExp(`\\b${hook}\\b`).test(cli), `src/cli.ts does not call ${hook}`);
     for (const file of FLAG_FILES) {
       assert.ok(!new RegExp(`\\b${hook}\\(`).test(source(file).replace(new RegExp(`export function ${hook}\\(`), "")), `${file} does not call ${hook}`);
     }
   }
+  // B-023 filled inFlight: its flag file's sendRun calls it, and nothing else does.
+  assert.ok(!/\binFlight\b/.test(cli), "src/cli.ts does not call inFlight");
+  for (const file of FLAG_FILES.filter((name) => name !== "src/flags/timeout.ts"))
+    assert.ok(!/\binFlight\(/.test(source(file)), `${file} does not call inFlight`);
 });
 
 /** The relative modules `file` imports (as src/… paths): at run time (`import type` is erased) and at all. */

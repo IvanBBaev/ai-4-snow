@@ -264,6 +264,26 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `--approve` says, a hash issued before the list blocked it included. The hash is an
   accident guard that binds the content the user saw; it proves no person approved, since an
   agent can pass the flag (B-931).
+- One run in flight per instance and script (B-023). Right after the script's POST of `run` or
+  `probe --capabilities` is handed to the network, and the sign-in of a plain `probe` or of
+  `doctor --online`, one stderr line says it was sent and asks a tool that returns early not to
+  start the command again, `--quiet` included; `discover`'s progress line (on a terminal) gives the
+  same advice once. A second `run` of the same script on the same instance (any profile of its host)
+  while one is in flight sends nothing and exits 2 with `failure: "busy"`, `kind: "inFlight"` and
+  `inFlight: {runId, since, until}`; the lock's TTL is the run's `--timeout` plus 60 s, so a killed
+  run blocks the script until then. A write run leaves a durable marker under that lock before its
+  sign-in, so before any POST of it, that only its own final outcome removes, also one that ended
+  before the POST: after an unknown outcome the same script on that instance exits 3 with
+  `failure: "unresolved"`, nothing sent, also when the lock cannot be taken. The marker never
+  expires: until `history resolve` (B-921), the user removes it by hand after checking on the
+  instance whether the write applied, as the refusal's message and `history --help` say, and a new
+  hard rule of the skill says an agent never deletes it. A data folder that cannot hold the lock or
+  the marker refuses the run with exit 2 `io` before any request (a read-only data folder used to
+  let it run with a warning); its `next` names the path to fix, and `AI4SNOW_DATA` only where
+  permissions refuse the write, once the old folder's markers are settled. With `--out`, the `busy`,
+  `unresolved` and `io` refusals are printed whole. An `exec` called while another of its session is
+  pending now ends the session: the pending call sends nothing more, and its POST, once sent, is
+  reported unknown with its one cancel.
 
 ### Changed
 

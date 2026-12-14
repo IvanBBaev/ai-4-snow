@@ -30,16 +30,20 @@ test("a history path that is a file: exit 0, result kept, a warning", async () =
 });
 
 test(
-  "a read-only AI4SNOW_HOME: exit 0, result kept, a warning",
+  "a read-only AI4SNOW_HOME: the run is refused with io before anything is sent, since its in-flight lock cannot be taken (B-023)",
   { skip: process.platform === "win32" ? "POSIX permissions" : process.getuid?.() === 0 ? "root ignores permissions" : false },
   async () => {
     const { env, script } = setup();
     chmodSync(env.AI4SNOW_HOME, 0o500);
     try {
-      const { exit, json } = await run(env, script, scriptResult(2));
-      assert.equal(exit, 0);
-      assert.equal(json.result, 2);
+      const instance = fakeFetch(scriptsBackground(scriptResult(2)));
+      const { exit, json } = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+      assert.equal(exit, 2);
+      assert.deepEqual([json.failure, json.ran, json.io.code], ["io", "no", "EACCES"]);
+      assert.match(json.io.path, /^state\/dev1\/inflight\/[0-9a-f]{64}\/lock$/);
+      assert.deepEqual(instance.calls, [], "nothing sent");
       assert.match(json.warnings[0], /^history not written: EACCES/);
+      assert.match(json.next, /set AI4SNOW_DATA to the absolute path of a writable folder outside the project/);
     } finally {
       chmodSync(env.AI4SNOW_HOME, 0o700);
     }

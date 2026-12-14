@@ -141,6 +141,18 @@ test("the legs of each tier: ci.yml takes its matrices and floor from the plan a
   );
 });
 
+test("both history checks run on every run, with no condition, the commit trailers right after the identifier gate's range (CHORE-002)", () => {
+  const steps = ciJobs.get("check").split(/\n(?= {6}- )/);
+  const at = (name) => steps.findIndex((step) => step.startsWith(`      - name: ${name}\n`));
+  assert.equal(at("Commit trailers"), at("Identifier gate history range") + 1);
+  // A test of the ref compares ignoring case, so it would skip a branch named Main too; on main the range is empty.
+  assert.doesNotMatch(steps[at("Identifier gate history range")], /^ {8}if:/m);
+  assert.deepEqual(
+    steps[at("Commit trailers")].split("\n").filter((line) => !/^\s*#/.test(line)),
+    ["      - name: Commit trailers", "        run: node scripts/commit-trailers.mjs --range refs/remotes/origin/main..HEAD"],
+  );
+});
+
 test("the gate needs every job but the audit and sums the run up; the plan needs the audit's verdict", () => {
   assert.deepEqual(jobNeeds(ciJobs.get("gate")).sort(), [...ciJobs.keys()].filter((id) => id !== "gate" && id !== "audit").sort());
   assert.doesNotMatch(ciJobs.get("gate"), /^ {4}name:/m, "its check run is named gate");

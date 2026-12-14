@@ -111,8 +111,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Every commit and ref, for the identifier gate's history range below and the range check
-          # in the tests (B-504).
+          # Every commit and ref, for the identifier gate's history range and the commit-trailer
+          # check below, and the range check in the tests (B-504, CHORE-002).
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -140,15 +140,24 @@ jobs:
       - name: Perf tests (full tier)
         if: needs.plan.outputs.tier == 'full'
         run: npm run test:perf
-      # On every push of a branch other than main: the messages and notes of its commits since
-      # main, and its name (B-504). A hit fails like a tree hit; reword the commit or rename the
-      # branch. The full ref name, since a tag or branch named origin/main would shadow the short
-      # one. The full history scan runs in nightly.yml.
+      # Both history checks run on every run, so no run that can leave a green gate skips them
+      # (CHORE-002). They have no `if:`: expressions compare strings ignoring case, so a test of the
+      # ref would also skip a branch named Main. On main the range is empty (HEAD is at or behind
+      # origin/main) and both pass; on a pull request HEAD is the test merge, so the range is its
+      # commits and GitHub's merge commit. The full ref name, since a tag or branch named
+      # origin/main would shadow the short one. The identifier gate (B-504): the messages and notes
+      # of the commits since main, and the branch's name (a detached HEAD has none). A hit fails
+      # like a tree hit; reword the commit or rename the branch. The full history scan runs in
+      # nightly.yml.
       - name: Identifier gate history range
-        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
         run: node scripts/identifier-gate.mjs --history --range refs/remotes/origin/main..HEAD
         env:
           AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
+      # The Authorship rule in CONTRIBUTING.md (CHORE-002): no message of those commits has a line
+      # that starts with `Co-authored-by:`, in any case. A hit names the commit and the line, never
+      # its text; reword the commit. Commits already on main are outside the range.
+      - name: Commit trailers
+        run: node scripts/commit-trailers.mjs --range refs/remotes/origin/main..HEAD
       - run: npm audit signatures
 
   # The tests on the legs the plan picked: `npm run test:unit` on the branch tier, `npm run check`

@@ -409,6 +409,48 @@ test("history range: a planted host in a commit message fails, naming only the s
   assert.ok(!branch.out.includes("qqbranch"));
 });
 
+test("history range on a detached HEAD, as CI checks out a pull request's test merge: the range's messages count, and there is no branch name to check", async () => {
+  const root = repo({ "a.txt": "x\n" });
+  gitIn(root, "add", "a.txt");
+  gitIn(root, "commit", "-q", "-m", "Initial commit");
+  gitIn(root, "branch", "base");
+  gitIn(root, "checkout", "-q", "-b", `wp/${host("qqbranch")}`);
+  gitIn(root, "commit", "-q", "--allow-empty", "-m", `Point the smoke test at ${host("qqprod")}`);
+  const short = gitIn(root, "rev-parse", "--short", "HEAD");
+  gitIn(root, "checkout", "-q", "--detach", gitIn(root, "commit-tree", "HEAD^{tree}", "-p", "base", "-p", "HEAD", "-m", "Merge the branch into base"));
+  const baselines = outside({ "empty.json": '{ "hits": [], "commits": [] }\n' });
+  const range = (rev) => cli(["--history", "--range", rev, "--root", root, "--baseline", path.join(baselines, "empty.json")]);
+
+  const failed = await range("base..HEAD");
+  assert.equal(failed.code, 1, failed.err);
+  assert.deepEqual(hitLines(failed.out), [
+    `identifier gate: commit ${short}: host rule servicenow-host (not allow-listed in scripts/identifier-patterns.json)`,
+  ]);
+  assert.match(failed.out, /history range FAILED: 1 hit\(s\), 0 warning\(s\); baseline: 0 accepted, 0 stale, 0 refused; 2 commits and 0 refs/);
+  assert.ok(!failed.out.includes("qqbranch") && !failed.out.includes("qqprod"), "the branch's name is not the checkout's");
+  const merge = await range("HEAD^2..HEAD");
+  assert.equal(merge.code, 0, merge.out + merge.err);
+  assert.match(merge.out, /history range passed: 0 hit\(s\), 0 warning\(s\); baseline: 0 accepted, 0 stale, 0 refused; 1 commits and 0 refs/);
+});
+
+test("history range on main: HEAD at refs/remotes/origin/main or behind it is an empty range, which passes, as CI's step does on a run on main", async () => {
+  const root = repo({ "a.txt": "x\n" });
+  gitIn(root, "add", "a.txt");
+  gitIn(root, "commit", "-q", "-m", `Point the smoke test at ${host("qqprod")}`);
+  gitIn(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+  const baselines = outside({ "empty.json": '{ "hits": [], "commits": [] }\n' });
+  const range = () => cli(["--history", "--range", "refs/remotes/origin/main..HEAD", "--root", root, "--baseline", path.join(baselines, "empty.json")]);
+  const empty = /history range passed: 0 hit\(s\), 0 warning\(s\); baseline: 0 accepted, 0 stale, 0 refused; 0 commits and 0 refs/;
+
+  const at = await range();
+  assert.equal(at.code, 0, at.out + at.err);
+  assert.match(at.out, empty);
+  gitIn(root, "update-ref", "refs/remotes/origin/main", gitIn(root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", `Point it at ${host("qqnewer")}`));
+  const behind = await range();
+  assert.equal(behind.code, 0, behind.out + behind.err);
+  assert.match(behind.out, empty);
+});
+
 test("full history: a baselined commit's message is accepted, its note never; an entry whose commit is gone is stale, and one whose message no longer hits is stale with the deny-list; --print-baseline lists message hits", async () => {
   const root = repo({ "a.txt": "x\n" });
   gitIn(root, "add", "a.txt");
@@ -676,7 +718,7 @@ test("the tree and the generator output pass the gate: host patterns with today'
   });
 });
 
-test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in every job that runs the tests and passes AI4SNOW_DENYLIST_REQUIRED; a branch push checks its range, the nightly run the full history", () => {
+test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in every job that runs the tests and passes AI4SNOW_DENYLIST_REQUIRED; every run checks its range, the nightly run the full history", () => {
   const workflow = (name) => readFileSync(path.join(REPO_ROOT, ".github", "workflows", name), "utf8");
   const ci = workflow("ci.yml");
   const nightly = workflow("nightly.yml");
@@ -707,12 +749,13 @@ test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in ev
   }
   assert.deepEqual(testing, ["ci.yml check", "ci.yml test", "nightly.yml check"]);
   const step = (text, name) => text.slice(text.indexOf(`- name: ${name}\n`)).split(/\n {6}- /)[0];
-  // ci.yml: the check job has every commit and ref, so its tests and this step check the branch's
-  // range on every push of a branch other than main.
+  // ci.yml: the check job has every commit and ref, so its tests and this step check the range on
+  // every run, with no `if:` (CHORE-002): a test of the ref compares ignoring case, so it would skip
+  // a branch named Main too, and on main the range is empty.
   const check = workflowJobs(ci).get("check");
   assert.match(check, /^ {10}fetch-depth: 0$/m);
   const range = step(check, "Identifier gate history range");
-  assert.match(range, /^ {8}if: github\.event_name == 'push' && github\.ref != 'refs\/heads\/main'$/m);
+  assert.doesNotMatch(range, /^ {8}if:/m);
   assert.match(range, /^ {8}run: node scripts\/identifier-gate\.mjs --history --range refs\/remotes\/origin\/main\.\.HEAD$/m);
   assert.match(range, /^ {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m);
   assert.doesNotMatch(ci, /--history$/m, "the full scan runs nightly, not on every push to main");

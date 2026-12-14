@@ -611,6 +611,17 @@ export async function runGate({ root = REPO_ROOT, matcher = null, patterns = rea
   return { hits, baselined, stale, files: files.length, bytes, binaries, snapshotFiles, ms: Math.round(performance.now() - started) };
 }
 
+/**
+ * The hits of one text about to be written into the tree (the eval harness's writer, B-514): the
+ * tree scan's host rules and hashed list, over the text and the path it would have, with no
+ * baseline, as nothing new is accepted.
+ */
+export function scanText(name, text, { matcher = null, patterns = readPatterns() } = {}) {
+  const scanner = createScanner({ matcher, rules: compileRules(patterns) });
+  scanner.scan(name, text);
+  return [...scanner.found.values()].sort((a, b) => a.line - b.line || (a.entry ?? 0) - (b.entry ?? 0) || (a.rule ?? "").localeCompare(b.rule ?? ""));
+}
+
 // Pull-request heads as CI fetches them: refs/pull/<n>/head into refs/remotes/pull/<n>.
 const PULL_REFS = "refs/remotes/pull/*";
 

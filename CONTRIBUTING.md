@@ -295,14 +295,16 @@ and keep the output outside the repository, readable by you only:
 **CI.** The repository secret `AI4SNOW_DENYLIST` holds the list's content: every job that runs
 the tests (`check` and `test` in `ci.yml`, `check` in `nightly.yml`) writes it to a file in the
 runner's temp folder and exports its path, for the tests and the history steps.
-`AI4SNOW_DENYLIST_REQUIRED` is the owner's switch: once the list exists
-(B-509), the owner sets the repository variable to `true`, so the main repository's CI fails
-closed without the list, while a worktree without it only shows the notice. No workflow runs on
+`AI4SNOW_DENYLIST_REQUIRED` is the owner's switch, and it is on: the repository variable is
+`true` since 2026-12-13 (B-514), so the main repository's CI fails closed without the list, while
+a worktree without it only shows the notice. No workflow runs on
 `pull_request_target`, `workflow_run` or `issue_comment` (`test/repo-hygiene.test.js` checks
 it), so a pull request or comment from a fork never sees the secret; with the variable set, a
 fork's pull request fails for want of the list.
 
-The fixture guard and the live tier's record mode use the same list and matcher. The plain
+The fixture guard, the live tier's record mode and the eval harness's report writer use the same
+list and matcher: `npm run eval -- tasks --out <file>` scans a report it would write inside the
+repository first, and refuses it, writing nothing, on a listed name or a real host (B-514). The plain
 `test/fixtures/.deny-list` is retired: the gate and the guard fail while it exists and never read
 it. Hash it into the list above, then delete it.
 

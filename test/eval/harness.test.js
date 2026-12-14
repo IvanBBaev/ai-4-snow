@@ -5,12 +5,13 @@ import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { grade } from "../../eval/graders/index.mjs";
 import { EVAL_ROOT, SHIM_DIR, createWorkspace, evalEnv, invoke, runTranscript } from "../../eval/harness.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
-import { expectationProblems } from "../../eval/run.mjs";
+import { expectationProblems, writeReport } from "../../eval/run.mjs";
+import { GateError, hashList } from "../../scripts/identifier-gate.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const EXAMPLES = path.join(EVAL_ROOT, "examples");
@@ -102,4 +103,34 @@ test("the shim ships for POSIX shells and for Windows (.cmd)", () => {
   assert.match(cmd, /^@echo off\r\n/);
   assert.match(cmd, /"%~dp0shim\.mjs" %\*\r\n/);
   assert.match(cmd, /exit \/b %ERRORLEVEL%/);
+});
+
+test("the eval writer refuses a report that would carry a listed token or a real host into the tree, and writes nothing; a clean one, or one outside the tree, it writes (B-514)", () => {
+  const root = tempDir("ai4snow-eval-tree-");
+  const listFile = path.join(tempDir("ai4snow-eval-list-"), "list.txt");
+  writeFileSync(listFile, hashList("Zorbquix").list);
+  const env = { AI4SNOW_DENYLIST: listFile };
+  const quiet = { stderr: { write() {} } };
+  const report = (note) => `${JSON.stringify([{ id: "t01", pass: true, note }], null, 2)}\n`;
+  const inside = path.join(root, "eval", "out.json");
+  mkdirSync(path.dirname(inside), { recursive: true });
+
+  assert.throws(
+    () => writeReport(inside, report("ran on the Zorbquix tenant"), { root, env, ...quiet }),
+    (error) => error instanceof GateError && /eval\/out\.json:\d+: deny-list entry 1/.test(error.message) && !/zorbquix/i.test(error.message),
+  );
+  assert.equal(existsSync(inside), false, "a refused report is not written");
+  const host = ["qqplant", "service-now", "com"].join(".");
+  assert.throws(() => writeReport(inside, report(`https://${host}/`), { root, env, ...quiet }), /host rule servicenow-host/);
+  assert.equal(existsSync(inside), false);
+
+  writeReport(inside, report("clean"), { root, env, ...quiet });
+  assert.match(readFileSync(inside, "utf8"), /"clean"/);
+  const elsewhere = path.join(tempDir("ai4snow-eval-out-"), "out.json");
+  writeReport(elsewhere, report("ran on the Zorbquix tenant"), { root, env, ...quiet });
+  assert.ok(existsSync(elsewhere), "outside the tree the gate does not apply");
+  assert.throws(
+    () => writeReport(inside, report("clean"), { root, env: { AI4SNOW_DENYLIST_REQUIRED: "true" }, ...quiet }),
+    /AI4SNOW_DENYLIST_REQUIRED is true/,
+  );
 });

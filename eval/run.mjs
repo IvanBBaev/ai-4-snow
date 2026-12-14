@@ -9,7 +9,7 @@
 //   --keep                                        keep the temporary workspaces
 //
 // Prints one JSON report on stdout. Exit 0 when everything passes (or matches "expect").
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,8 +18,44 @@ import { DRIVERS, runTask } from "./drivers/index.mjs";
 import { grade } from "./graders/index.mjs";
 import { EVAL_ROOT, runTranscript } from "./harness.mjs";
 import { readLog } from "./lib/log.mjs";
+import { GateError, REPO_ROOT, formatHit, loadDenyList, scanText } from "../scripts/identifier-gate.mjs";
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+
+/** The real path of `file`'s nearest existing folder joined with the rest, so a symlink cannot hide the tree. */
+function realTarget(file) {
+  let dir = path.dirname(path.resolve(file));
+  const rest = [path.basename(file)];
+  while (!existsSync(dir) && path.dirname(dir) !== dir) {
+    rest.unshift(path.basename(dir));
+    dir = path.dirname(dir);
+  }
+  return path.join(realpathSync(dir), ...rest);
+}
+
+/**
+ * Writes a report. One that goes into the repository passes the identifier gate first (B-514;
+ * OD-58 I4-U2): a listed name or a real host refuses it and nothing is written; the refusal names
+ * the place and the entry or rule, never the text. Without AI4SNOW_DENYLIST the hashed part is
+ * skipped, as in the gate, and AI4SNOW_DENYLIST_REQUIRED=true makes that a refusal.
+ */
+export function writeReport(file, text, { root = REPO_ROOT, env = process.env, stderr = process.stderr } = {}) {
+  const target = realTarget(file);
+  const relative = path.relative(realpathSync(root), target);
+  if (relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+    const { matcher, notice } = loadDenyList({ env, root });
+    if (notice) stderr.write(`eval: ${notice}\n`);
+    const name = relative.split(path.sep).join("/");
+    const hits = scanText(name, text, { matcher });
+    if (hits.length > 0) {
+      const shown = hits.slice(0, 5).map((hit) => formatHit(hit, { matcher }));
+      throw new GateError(
+        `the identifier gate refuses the report ${name}, so it was not written: ${hits.length} hit(s): ${shown.join("; ")}${hits.length > 5 ? "; …" : ""}`,
+      );
+    }
+  }
+  writeFileSync(target, text);
+}
 
 /** Differences between a transcript's grade and outcomes and its "expect" block. */
 export function expectationProblems(transcript, outcomes, report) {
@@ -147,7 +183,7 @@ async function main() {
     const dry = !values.agent || values.agent === "scripted";
     const reports = dry ? await dryRun(tasks, values.keep) : await agentRuns(tasks, values);
     const json = `${JSON.stringify(reports, null, 2)}\n`;
-    if (values.out) writeFileSync(values.out, json);
+    if (values.out) writeReport(values.out, json);
     process.stdout.write(json);
     return reports.every((r) => (dry ? r.asExpected : r.pass)) ? 0 : 1;
   }

@@ -2,7 +2,7 @@
   "$comment": [
     "Effect catalogue of platform APIs (reviews/07 §4.2), read by src/analyzer/api.ts.",
     "classes: receivers whose effectful methods are all listed below; any other method on them has no effect.",
-    "methods: an effect of calling `method` on a receiver of `class` (a value class, or a global such as `gs`). A method ending in `*` matches by prefix. `when` limits the match to an argument value; a non-literal argument matches (fail closed). `dml: true` persists records, so the table rules apply too.",
+    "methods: an effect of calling `method` on a receiver of `class` (a value class, or a global such as `gs`). A method ending in `*` matches by prefix. `when` limits the match to an argument value; a non-literal argument matches (fail closed). `dml: true` persists records, so the table rules apply too. `bare: false` marks a method name too common to match on any receiver: it matches a receiver the analyzer types as the class (the global, an alias, `global.X`), and a receiver it cannot type only in a script whose identifiers or strings name the class (FIX-063).",
     "globals: any reference to the global name; `prefix: true` also covers every member below it. `tableArg` names the argument that holds a table.",
     "tables: record writes on matching tables; a pattern ending in `*` matches by prefix.",
     "verified: false marks behaviour taken from community sources or internal classes, not from the product documentation. B-219 confirms it on a PDI.",
@@ -58,6 +58,7 @@
     { "class": "GlideSession", "method": "setStrictQuery", "rule": "SEC-SESSION-MUTATION", "effect": "changes how the session treats invalid queries", "verified": false },
     { "class": "GlideSession", "method": "setLanguage", "rule": "SEC-SESSION-MUTATION", "effect": "changes the session language", "verified": false },
     { "class": "gs", "method": "setProperty", "rule": "WRITE-PROPERTY", "effect": "changes a system property for the whole instance", "verified": true },
+    { "class": "GlideProperties", "method": "set", "rule": "WRITE-PROPERTY", "bare": false, "effect": "changes a system property for the whole instance", "verified": false },
     { "class": "gs", "method": "eventQueue", "rule": "SIDE-EVENT", "effect": "queues an event that can trigger notifications and script actions", "verified": true },
     { "class": "gs", "method": "eventQueueScheduled", "rule": "SIDE-EVENT", "effect": "schedules an event that can trigger notifications and script actions", "verified": true },
     { "class": "gs", "method": "include", "when": { "arg": 0, "constant": false }, "rule": "EXEC-DYNAMIC", "effect": "loads a script include whose name is computed at run time", "verified": true },

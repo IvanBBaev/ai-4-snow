@@ -116,7 +116,7 @@ const SECTION_4_2 = [
   ],
   ["WRITE-NO-WORKFLOW", ["GlideRecord", "setWorkflow"], ["GlideRecord", "setUseEngines"]],
   ["WRITE-AUTOSYSFIELDS", ["GlideRecord", "autoSysFields"], ["GlideRecord", "setForceUpdate"]],
-  ["WRITE-PROPERTY", ["gs", "setProperty"], ["table", "sys_properties"]],
+  ["WRITE-PROPERTY", ["gs", "setProperty"], ["GlideProperties", "set"], ["table", "sys_properties"]],
   [
     "WRITE-SCHEMA",
     ["GlideTableCreator"],
@@ -259,7 +259,7 @@ test("lookup by class and method follows extends and prefix methods", () => {
   assert.deepEqual(lookupMethod("NoSuchClass", "insert"), []);
 });
 
-test("lookup by bare method name returns the entries of every class", () => {
+test("lookup by bare method name returns the entries of every class; a `bare: false` one only for a class the script names", () => {
   assert.deepEqual(
     lookupBareMethod("deleteRecord").map((e) => e.id),
     ["GlideRecord.deleteRecord"],
@@ -279,6 +279,15 @@ test("lookup by bare method name returns the entries of every class", () => {
     ["GlideSession.loadUserBy*"],
   );
   assert.deepEqual(lookupBareMethod("getValue"), []);
+  // FIX-063: a name too common for any receiver (`bare: false`) counts only for a class the script names.
+  assert.deepEqual(
+    lookupBareMethod("set").map((e) => e.id),
+    ["GlideUpdateSet.set"],
+  );
+  assert.deepEqual(
+    lookupBareMethod("set", (cls) => cls === "GlideProperties").map((e) => e.id),
+    ["GlideProperties.set", "GlideUpdateSet.set"],
+  );
 });
 
 test("lookup of globals: exact names, prefixes and the global scope prefix", () => {
@@ -319,6 +328,21 @@ test("receivers: catalogued classes by class, others by bare name, plain values 
   assert.deepEqual(vias("var a = []; a.update(); var o = {}; o.deleteRecord(); 'x'.insert();"), []);
   assert.deepEqual(vias("var gs = { setProperty: function () {} }; gs.setProperty('a', 'b');"), []);
   assert.deepEqual(vias("gs.getProperty('x'); gs.info('y');"), []);
+  // FIX-063: GlideProperties.set by its class (the global, an alias, global.); on an untyped value
+  // only in a script that names the class (an identifier, a member or a string), where `set` stays
+  // GlideUpdateSet.set's too. GlideProperties.get has no effect.
+  assert.deepEqual(vias("GlideProperties.set('a', 'b'); GlideProperties.get('a');"), ["GlideProperties.set:class"]);
+  assert.deepEqual(vias("var P = global.GlideProperties; P.set('a', 'b');"), ["GlideProperties.set:class"]);
+  assert.deepEqual(vias("function f(p) { p.set('a', 'b'); }"), ["GlideUpdateSet.set:bare"]);
+  assert.deepEqual(vias("function f(p) { p.set('a', 'b'); } f(GlideProperties);"), ["GlideProperties.set:bare", "GlideUpdateSet.set:bare"]);
+  assert.deepEqual(vias("var o = { p: global.GlideProperties }; o.p.set('a', 'b');"), ["GlideProperties.set:bare", "GlideUpdateSet.set:bare"]);
+  assert.deepEqual(vias("var n = 'GlideProperties'; function f(p) { p.set('a', 'b'); }"), ["GlideProperties.set:bare", "GlideUpdateSet.set:bare"]);
+  // Review round 1: a name spelled in parts the analyzer reads (a `+`, a template) names the class too.
+  assert.deepEqual(vias("var n = 'Glide' + 'Properties'; function f(p) { p.set('a', 'b'); }"), ["GlideProperties.set:bare", "GlideUpdateSet.set:bare"]);
+  assert.deepEqual(vias("var a = 'Glide'; var n = `${a}Properties`; function f(p) { p.set('a', 'b'); }"), [
+    "GlideProperties.set:bare",
+    "GlideUpdateSet.set:bare",
+  ]);
 });
 
 test("receivers: an uncatalogued class with a catalogued method is matched by class only", () => {

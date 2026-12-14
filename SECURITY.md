@@ -144,9 +144,11 @@ These hold today, on `main`:
   refuses the literal forms (`WRITE-POLICY-PROPERTY`, the never list's first row: `setProperty`
   with the name spelled out, or a `sys_properties` write in a script that spells it) on every
   profile, and no flag unlocks that. It is an accident guard (R-10), not a guarantee: a computed
-  name, a filter that does not spell `ai4snow.` (a `LIKE` or `sys_id` filter), or a destructured
-  `setProperty` stays `WRITE-PROPERTY` and `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until
-  FIX-048 adds those forms to the never list. A blocked script exits 3 (`failure: "blocked"`) and
+  name or a filter that does not spell `ai4snow.` (a `LIKE` or `sys_id` filter) stays
+  `WRITE-PROPERTY` and `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until FIX-048 adds those
+  forms to the never list, and a `setProperty` taken by destructuring gets no tier rule at the
+  ES2021 level: only the name given to it in a call by its own name is refused
+  ([Analyzer limits](#analyzer-limits)). A blocked script exits 3 (`failure: "blocked"`) and
   nothing is sent. `--force` turns only fixable findings into warnings; it never unlocks a W or
   X tier or a syntax error. A write needs explicit write flags in a command the harness shows;
   where the harness asks before it runs a command, the person approving it sees them there.
@@ -409,10 +411,17 @@ list, an object, a GlideQuery update value, an encoded query's value, a listed r
 helper) and also writes through a value the analyzer cannot type is refused by design; the
 refusal's `next` says to name the table where the record is created, or to inline the helper. A
 property is matched in `setProperty` and `GlideProperties.set` with a name the analyzer resolves,
-and in any `sys_properties` write of a script that spells its name. A script the analyzer cannot
+and in any `sys_properties` write of a script that spells its name. `GlideProperties.set` counts
+on the class, an alias, `global.GlideProperties`, and through `.call`, `.apply` and `.bind`; in any
+script, so does a `set(…)` on a value the analyzer cannot type, and a `setProperty` or `set` taken
+by destructuring (in a declaration, an assignment, a loop head, a parameter or a catch clause, also
+inside a rest element), or any method taken under a key the analyzer cannot resolve, and called by
+its own name (FIX-063). A script the analyzer cannot
 parse (a Rhino extension) or fails on is judged by a text scan alone, which fails closed as well:
-any write it sees (a write method named anywhere, called or not, `setProperty`, a GlideMultiple*
-global, a call whose method it cannot name, `.call`, `.apply` or `.bind`) in a script whose code
+any write it sees (a write method named anywhere, called or not, `setProperty`, `set` as a member or
+a key however it is called or taken, `set` or `setProperty` by a literal name in a computed member
+or a quoted key, a GlideMultiple* global, a call whose method it cannot name, `.call`, `.apply` or
+`.bind`) in a script whose code
 or strings (not its comments) name a listed table or property as a whole word, in any case, is
 refused for the ops of that write. The scan also spells the first argument of a class that may
 create a record (a GlideRecord-like, GlideQuery, GlideMultipleUpdate or GlideMultipleDelete,
@@ -446,8 +455,10 @@ script's compile. A target that matches a row ends `before()` with `failure: "pr
 `stopRetrying: true`: nothing of the script ran. It is defence in depth: every target it checks is
 one the analyzer's rule sees too, so it refuses nothing the analyzer passes, and a write the
 analyzer cannot tie to a literal is not a target. Nor are the forms only the analyzer's rule
-reads: a record handed to code the walk does not follow, a write method taken with `.call` or
-`.bind`, and a `sys_properties` record write; for those this place adds nothing. A read run's wrapper carries no copy, and
+reads: a record handed to code the walk does not follow, a write method taken with `.call`,
+`.apply` or `.bind`, a `sys_properties` record write, and a property given to a property-write
+method taken by destructuring or under a key the analyzer cannot resolve, or to a `set(…)` on a
+value it cannot type in a script that does not name `GlideProperties`; for those this place adds nothing. A read run's wrapper carries no copy, and
 `--raw` posts no wrapper at all, so only the analyzer judges a `--raw` script.
 
 ### Strict reads in a story frame (FRAME-READ-STRICT)
@@ -743,7 +754,11 @@ names its facts.
 | A record of a never-list table given to a function as a value the analyzer cannot type, then written by a method chosen at run time (`r[m]()`) or by code run with it as `this` (`fn.call(r)`) | on an untyped value these count as no write (a callback idiom such as `fn.apply(null, a)` must stay a read); only `EXEC-DYNAMIC-MEMBER` applies where the analyzer sees one |
 | A table changed after the record is created (`gr.setTableName(…)`, if the platform allows it) | the record keeps the table it was created with; the API is not in the catalogue |
 | A table of the never list put in a position that names no table and read back: an error's `.message` (`new Error('…')`), an element's name (`gr.getElement('…').getName()`) | those positions are not counted, and the analyzer does not resolve the name read back; only the generic write rules apply |
-| A property of the never list whose name the analyzer cannot resolve: built by `join` (`gs.setProperty(['ai4snow', 'kgfix'].join('.'), v)`), in a spread argument or an array given to `.apply`, bound by `.bind` from a value it cannot resolve, a `setProperty` bound without its name or taken into a variable or destructured, `Reflect.apply(gs.setProperty, …)`, or `GlideProperties.set` reached through `.call` | only `WRITE-PROPERTY` or `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks. FIX-048 closes it |
+| A system property written by a method taken by destructuring (`var { set: s } = GlideProperties`, likewise `gs`'s `setProperty`, or any method taken under a key the analyzer cannot resolve), at the ES2021 level | no tier rule follows a method taken by destructuring (`EXEC-DYNAMIC-MEMBER` sees `o[k]`, not a computed key in a pattern), so the script runs as a read, on a protected profile too (at ES5 the syntax is refused, `ES-LEVEL`); the never list reads the name it is given in a call by its own name only, not once the method is passed on |
+| On the text-scan path (a script that does not parse), a write method called otherwise than directly, as a tag, or through `.call` or `.apply`: an optional call (`gr.deleteRecord?.()`), a parenthesized member (`(gr.update)()`), or a method taken into a variable or by destructuring | the scan sees no call there, so no tier rule applies, and `--force` alone sends the script on a profile that is not protected (a protected profile refuses any script that does not parse). The never list's fail-closed check still counts the record-write methods, `setProperty` and `set` named there, but not a method taken under a computed key the scan cannot read, nor a computed member called through an optional call or parentheses: a never-list write in such a form is sent with `--force` alone on a profile that is not protected |
+| A property of the never list written by `set(…)` called by its bare name inside `with (GlideProperties)` | inside `with` the never list matches only the record methods and `setProperty`; in a script that parses only `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks; in one only the text scan judges nothing counts that call, and `--force` alone sends it on a profile that is not protected |
+| `GlideProperties` reached in a script that does not name it in a way the analyzer reads: from code it does not see (a script include's return value), or by a name it cannot build (`join`, a helper's parameters) read through an alias of the global object or `Reflect.get` | a `set(…)` on a value the analyzer cannot type counts as `GlideProperties.set` only where a word of the script's identifiers or strings, or of a `+` or a template it reads, names the class; elsewhere it is `GlideUpdateSet.set`'s `WRITE-UPDATESET` (tier W), which `--write` unlocks. A never-list property given to such a `set(…)` is still refused, in any script |
+| A property of the never list whose name the analyzer cannot resolve: built by `join` (`gs.setProperty(['ai4snow', 'kgfix'].join('.'), v)`), in a spread argument or an array given to `.apply`, bound by `.bind` from a value it cannot resolve, or given to `setProperty` or `GlideProperties.set` bound without its name, taken into a variable or a comma expression, or reached through `Reflect.apply` | only `WRITE-PROPERTY` or `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks. FIX-048 closes it, for both methods |
 | A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages`, a `javascript:` value in a query | only `EXEC-DYNAMIC`, `EXEC-JAVA` or `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks |
 | An update or a delete of a record nothing loaded, in a form the analyzer does not follow: a record kept in an object, an array or on `this`, returned by a function, or handed to a function that writes it; a function the record is handed to that unloads it between the load and the write; the write's own function called again between them; an alias kept from an earlier loop iteration; a method name built at run time, a bound method, or an update or a delete called through a tagged template (`EXEC-DYNAMIC-MEMBER` blocks these unless allowed; once allowed, a tagged write gets no write finding either, so at the ES2021 level it runs as a read); a script that does not parse | `CORR-UPDATE-UNLOADED` (B-037) follows a record's own variables, their plain aliases and the other variables that may hold it, by source order and structure within the write's function, and does not follow calls; the wrapper's update helper refuses a record that was not loaded at run time, before it updates |
 | A full scan of a rotated or huge table (`PERF-HUGE-TABLE`, FIX-006) in a form the analyzer does not follow: a table name built by `join` or another call; a record variable that also holds a value other than a record (`var gr = null`); a window whose code an exception skips (a `throw` in `try` before it); an operand the analyzer does not know after the window's operator that holds `^OR` or `^NQ` (`'sys_created_on>=' + since`); a window added with `addQuery` beside an encoded query it cannot read or one with `^NQ` (before or after it); a callback that a script's own `forEach` keeps and calls later; with `--raw`, a top-level function reached through an alias of `this`, `globalThis` or `(0, this)`; a one-sided window that keeps the older rows (`sys_created_on < 30 days ago`) or two windows joined by `^OR` that together keep every row; a window whose value is `null` through a variable; in a script that does not parse, a window literal anywhere in it | the rule reads literal tables, the record's own variables, the order and paths of plain control flow and of the calls it can follow (it fails closed on a function passed, stored, reached through `arguments` or run later than its call), takes an unknown operand in a value's place as a value, and counts any comparison of the window field with a value; the text scan cannot tell which query a literal belongs to |

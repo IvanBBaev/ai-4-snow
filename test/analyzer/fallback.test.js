@@ -88,9 +88,11 @@ test("every catalogue method and global with a rule is found in an unparseable s
   for (const entry of CATALOGUE.methods) {
     if (!entry.rule) continue;
     const method = entry.method.replace(/\*$/, "Name");
-    const found = scan(`  x.${method}(a);`);
+    // An entry with `bare: false` (FIX-063) is found on its own class, not on any receiver.
+    const receiver = entry.bare ? "x" : entry.class;
+    const found = scan(`  ${receiver}.${method}(a);`);
     assert.ok(
-      found.some((f) => f.rule === entry.rule && f.line === 1 && f.column === 5),
+      found.some((f) => f.rule === entry.rule && f.line === 1 && f.column === 4 + receiver.length),
       `${entry.id}: ${JSON.stringify(found)}`,
     );
   }
@@ -113,6 +115,31 @@ test("typed receivers, tables, argument conditions and plain built-ins", () => {
   assert.deepEqual(rulesAt("gr.setWorkflow(true); gr.setWorkflow(false); gr.setWorkflow(flag);"), ["WRITE-NO-WORKFLOW@1:26", "WRITE-NO-WORKFLOW@1:49"]);
   assert.deepEqual(rulesAt("gs.include('Fixed'); gs.include(name);"), ["EXEC-DYNAMIC@1:25"]);
   assert.deepEqual(rulesAt("gr.deleteRecord.call(gr); gr?.update(); gr.update"), ["WRITE-DML@1:4", "WRITE-DML@1:31"]);
+});
+
+test("GlideProperties.set in an unparseable script is WRITE-PROPERTY: on the class, and on a receiver the scan cannot type where the script names the class (FIX-063)", () => {
+  assert.deepEqual(rulesAt("GlideProperties.set('x_acme.flag', 'v');"), ["WRITE-PROPERTY@1:17"]);
+  assert.deepEqual(rulesAt("global.GlideProperties.set('x_acme.flag', 'v');"), ["WRITE-PROPERTY@1:24"]);
+  assert.deepEqual(rulesAt("var p = GlideProperties;\np.set('x_acme.flag', 'v');"), ["WRITE-PROPERTY@2:3", "WRITE-UPDATESET@2:3"]);
+  assert.deepEqual(rulesAt("var n = 'GlideProperties';\nx.set('x_acme.flag', 'v');"), ["WRITE-PROPERTY@2:3", "WRITE-UPDATESET@2:3"]);
+  assert.deepEqual(rulesAt("// GlideProperties\nx.set('x_acme.flag', 'v');"), ["WRITE-UPDATESET@2:3"]);
+  assert.deepEqual(rulesAt("return GlideProperties.get('x_acme.flag');"), []);
+  // Review round 1: literals joined by `+` name the class; a listed name given to set() on a
+  // receiver the scan cannot type is refused in any script.
+  assert.deepEqual(rulesAt("var p = global['Glide' + 'Properties'];\np.set('x_acme.flag', 'v');"), ["WRITE-PROPERTY@2:3", "WRITE-UPDATESET@2:3"]);
+  assert.deepEqual(rulesAt("x.set('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:3", "WRITE-UPDATESET@1:3"]);
+  // Review round 2: `set` as a member or a key is a property write for the scan's fail-closed
+  // check however it is called or taken, so a script that spells a listed property is refused.
+  assert.deepEqual(rulesAt("x.set('k', 'v');\nvar n = 'glide.rollback.x';"), ["WRITE-UPDATESET@1:3", "NEVER-CONTROL@1:3"]);
+  assert.deepEqual(rulesAt("x.set?.('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:3"]);
+  assert.deepEqual(rulesAt("(x.set)('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:4"]);
+  assert.deepEqual(rulesAt("var { set: s } = x;\ns('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:7"]);
+  assert.deepEqual(rulesAt("x.set`glide.rollback.x`;"), ["WRITE-UPDATESET@1:3", "NEVER-CONTROL@1:3"]);
+  assert.deepEqual(rulesAt("x['set']?.('glide.rollback.x', 'v');"), ["NEVER-CONTROL@1:3"]);
+  assert.deepEqual(rulesAt("var { 'setProperty': sp } = gs;\nsp('ai4snow.policy', 'v');"), ["WRITE-POLICY-PROPERTY@1:7"]);
+  // A case label, a setter and a script that spells no listed property are not refused.
+  assert.deepEqual(rulesAt("switch (op) { case 'set': n = 'glide.rollback.x'; }\nvar o = { set v(a) {} };"), []);
+  assert.deepEqual(rulesAt("x.set?.('k', 'v');"), []);
 });
 
 test("the never list in an unparseable script: literal or joined names, any case; never findings carry never and resolve none (B-019)", () => {

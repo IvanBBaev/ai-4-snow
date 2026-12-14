@@ -14,8 +14,9 @@
 // template from that one on ends at its line break.
 //
 // Receivers are typed only by `x = new Class(…)` assignments and by catalogued global
-// names; any other receiver is looked up by the bare method name, as in api.ts. ECMAScript
-// built-ins (`Object.create`, `JSON.parse`) have no effects.
+// names; any other receiver is looked up by the bare method name, as in api.ts (an entry with
+// `bare: false` only in a script whose code or strings name its class). ECMAScript built-ins
+// (`Object.create`, `JSON.parse`) have no effects.
 //
 // The never list (B-019) is matched too: a record write on a listed table whose receiver is
 // typed by such an assignment (a literal table, or literals joined by `+`), a `setProperty` with
@@ -400,6 +401,20 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
     return WORD_AT.exec(m)?.[0];
   };
 
+  // A `bare: false` entry of the catalogue (FIX-063) counts on a receiver the scan cannot type
+  // when the script names its class: a word of its code, or of a string, a template's text or
+  // literals joined by `+` (`'Glide' + 'Properties'`).
+  let classWords: ReadonlySet<string> | undefined;
+  const namesClass = (cls: string): boolean => {
+    classWords ??= new Set([
+      ...[...m.matchAll(WORD)].map((w) => decodeEscapes(w[0])),
+      ...[...strings.map((s) => s.value), ...templates.flatMap((t) => t.quasis), ...joinedStrings()].flatMap((text) => text.match(/[\w$]+/g) ?? []),
+    ]);
+    return classWords.has(cls.slice(cls.lastIndexOf(".") + 1));
+  };
+  /** Property-write methods too common to match on any receiver (`set`): on one the scan cannot type, their name is checked anyway. */
+  const untypedPropertyMethods = new Set(CATALOGUE.methods.filter((e) => !e.bare && e.rule === "WRITE-PROPERTY").map((e) => e.method));
+
   // Receivers typed by assignments: `gr = new GlideRecord('incident')`. Any other assignment
   // makes the variable untyped too.
   const variables = new Map<string, Map<string, Receiver>>();
@@ -647,6 +662,11 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
   /** A property write: each name the scan can spell for it, against the property rows. */
   function propertyWrite(offset: number, what: string, paren: number | undefined): void {
     writes.push({ offset, what });
+    propertyName(offset, what, paren);
+  }
+
+  /** Each name the scan can spell for a property write's first argument, against the property rows. */
+  function propertyName(offset: number, what: string, paren: number | undefined): void {
     if (paren === undefined) return;
     const { spellings, end } = spellExpression(skip(paren + 1), 0);
     if (m[skip(end)] !== "," && m[skip(end)] !== ")") return;
@@ -654,6 +674,26 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       const listed = spelling.every((part) => part !== null) ? neverPropertyHit(spelling.join("")) : undefined;
       if (listed) hit(offset, listed.row.rule, what, neverPropertyEffect(listed));
     }
+  }
+
+  // `set` as a member or a key may be GlideProperties.set however it is called or taken
+  // (`o.set?.(…)`, `(o.set)(…)`, `var { set: s } = o`), and so may `o['set']` or a quoted key of
+  // either property-write method: a property write for the check of a script only the scan judges,
+  // as `setProperty` is anywhere (FIX-063).
+  const keyBefore = (k: number): boolean => m[k] === "{" || m[k] === ",";
+  for (const match of m.matchAll(WORD)) {
+    const name = decodeEscapes(match[0]);
+    if (!untypedPropertyMethods.has(name)) continue;
+    const before = back(match.index - 1);
+    const after = m[skip(match.index + match[0].length)];
+    const member = m[before] === "." && m[before - 1] !== ".";
+    if (member || (keyBefore(before) && (after === ":" || after === "," || after === "}" || after === "="))) writes.push({ offset: match.index, what: name });
+  }
+  for (const s of strings) {
+    if (s.value !== "setProperty" && !untypedPropertyMethods.has(s.value)) continue;
+    const before = back(s.start - 1);
+    const after = m[skip(s.end)];
+    if ((m[before] === "[" && after === "]") || (keyBefore(before) && after === ":")) writes.push({ offset: s.start, what: s.value });
   }
 
   /** The never list's rows for a record write the scan found (B-019). */
@@ -668,7 +708,11 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
   function methodCall(offset: number, method: string, receiver: string | undefined, paren: number | undefined): void {
     for (const r of receiversOf(receiver)) {
       let entries = r.name ? lookupMethod(r.name, method) : [];
-      if (entries.length === 0 && !(r.name && knownClass(r.name))) entries = lookupBareMethod(method);
+      const untyped = entries.length === 0 && !(r.name && knownClass(r.name));
+      if (untyped) entries = lookupBareMethod(method, namesClass);
+      // `set(<a listed property>, …)` on a receiver the scan cannot type may be GlideProperties.set,
+      // in any script; its other calls stay what the catalogue says (FIX-063).
+      if (untyped && untypedPropertyMethods.has(method)) propertyName(offset, `${method}() (which may be GlideProperties.set)`, paren);
       for (const entry of entries) {
         if (!holds(entry.when, paren)) continue;
         if (entry.rule) hit(offset, entry.rule, `${method}()`, entry.effect);
@@ -800,7 +844,7 @@ export function fallbackFindings(source: Source, options: { raw?: boolean } = {}
       const dot = m[before - 1] === "?" ? before - 1 : before;
       const receiver = receiverBefore(dot);
       methodCall(start, name, receiver, call.paren);
-      // `GlideProperties.set(name, …)`: a property write the catalogue lacks.
+      // `GlideProperties.set(name, …)`: a property write, matched here whatever the catalogue holds.
       if (name === "set" && stripGlobal(receiver ?? "") === "GlideProperties") propertyWrite(start, "GlideProperties.set()", call.paren);
       // `f.call(gr)`: a function run with another `this` may call any of its methods.
       if (name === "call" || name === "apply" || name === "bind") writes.push({ offset: start, what: `${name}()`, ops: NEVER_OPS });

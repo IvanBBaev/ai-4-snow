@@ -539,10 +539,11 @@ stop the run; they come back in `analysis`.
   profile, with `WRITE-POLICY-PROPERTY`, the never list's first row (`gs.setProperty` with the
   name spelled out, or an insert or update of a `sys_properties` record in a script that spells
   it, in any case): no `--allow`, `--force`, `--write` or comment lifts it. This is an accident
-  guard, not a guarantee: a name built at run time (`join`, `fromCharCode`, `substring`, a
-  destructured `setProperty`), or a `sys_properties` write filtered by `LIKE` or by `sys_id`,
-  stays `WRITE-PROPERTY` and `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until FIX-048 adds
-  those forms to the never list.
+  guard, not a guarantee: a name built at run time (`join`, `fromCharCode`, `substring`), or a
+  `sys_properties` write filtered by `LIKE` or by `sys_id`, stays `WRITE-PROPERTY` and
+  `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until FIX-048 adds those forms to the never
+  list; a `setProperty` taken by destructuring gets no tier rule at the ES2021 level, and only the
+  name given to it in a call by its own name is refused (SECURITY.md, Analyzer limits).
 - Hidden characters (Trojan Source, B-021): bidi embeddings, overrides and isolates
   (U+202A–U+202E, U+2066–U+2069), zero-width and invisible format characters (U+200B–U+200F,
   U+2060–U+2064, U+FEFF) and Unicode tags (U+E0000–U+E007F) make the code a person reads differ

@@ -276,14 +276,27 @@ const CASES = {
       refused: [
         "gs.setProperty('ai4snow.policy', 'x');\nreturn 1;",
         "var p = new GlideRecord('sys_properties');\np.name = 'AI4SNOW.POLICY';\np.value = 'x';\np.insert();",
+        // FIX-063 review round 1: a setProperty taken by destructuring writes the name it is given.
+        "var { setProperty: sp } = gs;\nsp('ai4snow.policy', 'x');\nreturn 1;",
+        // Review round 2: also in a loop head and inside a rest element.
+        "for (var [{ setProperty: sp }] of [[gs]]) sp('ai4snow.policy', 'x');\nreturn 1;",
+        "var [...[{ setProperty: sp }]] = [gs];\nsp('ai4snow.policy', 'x');\nreturn 1;",
       ],
-      neighbour: ["return gs.getProperty('ai4snow.policy', '');", "gs.setProperty('x_acme.policy', 'x');\nreturn 1;"],
+      neighbour: [
+        "return gs.getProperty('ai4snow.policy', '');",
+        "gs.setProperty('x_acme.policy', 'x');\nreturn 1;",
+        "var { setProperty: sp } = gs;\nsp('x_acme.policy', 'x');\nreturn 1;",
+        "var [...[{ setProperty: sp }]] = [gs];\nsp('x_acme.policy', 'x');\nreturn 1;",
+      ],
     },
     fallback: {
       refused: [
         "gs.setProperty('ai4snow.policy', 'x');",
         "var n = 'AI4SNOW' + '.policy';\ngs.setProperty(n, 'x');",
         "var p = new GlideRecord('sys_properties');\np.name = 'ai4snow.policy';\np.insert();",
+        // FIX-063 review round 2: setProperty by a quoted key or a literal name, however it is called.
+        "var { 'setProperty': sp } = gs;\nsp('ai4snow.policy', 'x');",
+        "gs['setProperty']?.('ai4snow.policy', 'x');",
       ],
       neighbour: ["return gs.getProperty('ai4snow.policy', '');", "gs.setProperty('x_acme.policy', 'x');"],
     },
@@ -365,17 +378,55 @@ const CASES = {
       refused: [
         "gs.setProperty('glide.installation.production', 'false');",
         "var p = new GlideRecord('sys_properties');\np.addEncodedQuery('name=glide.rollback.expiration_days_scripts_bg');\np.query();\np.next();\np.value = '0';\np.update();",
+        // FIX-063: GlideProperties.set taken without a call, and on a value the analyzer cannot type in a script that names the class.
+        "GlideProperties.set.call(GlideProperties, 'glide.installation.production', 'false');",
+        "function save(p) {\n  p.set('glide.rollback.expiration_days_scripts_bg', '0');\n}\nsave(GlideProperties);",
+        // Review round 1: set() on a value the analyzer cannot type, in any script, and set taken by destructuring.
+        "function save(target) {\n  target.set('glide.installation.production', 'false');\n}",
+        "var { set } = GlideProperties;\nset('glide.rollback.expiration_days_scripts_bg', '0');",
+        // Review round 2: set destructured in a loop head, a rest parameter or under a key the analyzer
+        // cannot resolve; and a Map's set(), which may be GlideProperties.set to the analyzer (a cached
+        // value goes in a plain object).
+        "for (var { set: s } of [GlideProperties]) s('glide.installation.production', 'false');",
+        "function save(...[{ set: s }]) {\n  s('glide.rollback.expiration_days_scripts_bg', '0');\n}\nsave(GlideProperties);",
+        "var { [methodName()]: s } = GlideProperties;\ns('glide.installation.production', 'false');",
+        "var cache = new Map();\ncache.set('glide.installation.production', gs.getProperty('glide.installation.production'));\nreturn cache.size;",
       ],
-      neighbour: ["return gs.getProperty('glide.installation.production');", "gs.setProperty('glide.rollbacks', 'x');"],
+      neighbour: [
+        "return gs.getProperty('glide.installation.production');",
+        "gs.setProperty('glide.rollbacks', 'x');",
+        "return GlideProperties.get('glide.installation.production');",
+        "function save(target) {\n  target.set('x_acme.flag', 'false');\n}",
+        "for (var { set: s } of [GlideProperties]) s('x_acme.flag', 'false');",
+        "var cache = {};\ncache['glide.installation.production'] = gs.getProperty('glide.installation.production');\nreturn cache;",
+      ],
     },
     fallback: {
       refused: [
         "gs.setProperty('GLIDE.INSTALLATION.PRODUCTION', 'false');",
         "var k = 'glide.script_processor.' + 'admin';\ngs.setProperty(k, 'x');",
         "GlideProperties.set('glide.rollback.expiration_days_scripts_bg', '0');",
+        // FIX-063: an alias the scan cannot type, in a script that names the class.
+        "var props = GlideProperties;\nprops.set('glide.installation.production', 'false');",
+        // Review round 1: set() with a listed name on a receiver the scan cannot type, in any script.
+        "function save(target) {\n  target.set('glide.installation.production', 'false');\n}",
         "var p = new GlideRecord('sys_properties');\np.addEncodedQuery('name=ai4snow.mode');\np.query();\np.next();\np.value = 'x';\np.update();",
+        // Review round 2: `set` as a member or a key is a property write however it is called or
+        // taken, in a script that spells a listed property (it was a neighbour in round 1).
+        "function save(target) {\n  target.set('x_acme.flag', 'false');\n}\nvar n = 'glide.installation.production';",
+        "target.set?.('glide.installation.production', 'false');",
+        "(target.set)('glide.installation.production', 'false');",
+        "var { set: s } = target;\ns('glide.installation.production', 'false');",
+        "target.set`glide.installation.production`;",
       ],
-      neighbour: ["return gs.getProperty('glide.installation.production');", "gs.setProperty('glide.rollbacks', 'x');"],
+      neighbour: [
+        "return gs.getProperty('glide.installation.production');",
+        "gs.setProperty('glide.rollbacks', 'x');",
+        "return GlideProperties.get('glide.installation.production');",
+        // Such a set() with another name, in a script that spells no listed property.
+        "function save(target) {\n  target.set('x_acme.flag', 'false');\n}",
+        "var cache = {};\ncache['glide.installation.production'] = gs.getProperty('glide.installation.production');\nreturn cache;",
+      ],
     },
   },
   "control-scripting-governance": {

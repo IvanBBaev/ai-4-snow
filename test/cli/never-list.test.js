@@ -124,6 +124,42 @@ test("the refusal holds with --raw, and for check without any profile", async ()
   assert.match(json.next, /No flag unlocks this/);
 });
 
+test("GlideProperties.set is WRITE-PROPERTY, never WRITE-UPDATESET: --write alone sends nothing, --allow WRITE-PROPERTY lifts the block, a protected profile refuses it, a listed name is refused (FIX-063)", async () => {
+  const SET = "var props = GlideProperties;\nprops.set('x_acme.flag', 'true');\nreturn GlideProperties.get('x_acme.flag');";
+  for (const argv of [
+    ["run", "--write", "--reason", "x"],
+    ["run", "--dry-run", "--write", "--reason", "x"],
+    ["check", "--write", "--reason", "x"],
+  ]) {
+    const { exit, json, instance } = await cli(argv, SET);
+    const at = argv.join(" ");
+    assert.equal(argv[0] === "check" ? json.decision : json.analysis.decision, "block", at);
+    assert.equal(exit, argv.includes("--dry-run") ? 0 : 3, at);
+    const property = json.analysis.findings.find((f) => f.rule === "WRITE-PROPERTY");
+    assert.deepEqual([property?.action, property?.resolve, property?.unlock], ["block", "approve", "--allow WRITE-PROPERTY"], at);
+    assert.ok(!json.analysis.findings.some((f) => f.rule === "WRITE-UPDATESET"), at);
+    assert.match(json.next, /--allow WRITE-PROPERTY/, at);
+    assert.deepEqual(instance.calls, [], at);
+  }
+  const allowed = await cli(["run", "--dry-run", "--write", "--reason", "x", "--allow", "WRITE-PROPERTY"], SET);
+  assert.equal(allowed.exit, 0, allowed.stdout);
+  assert.ok(["pass", "warn"].includes(allowed.json.analysis.decision), allowed.stdout);
+  assert.deepEqual(allowed.instance.calls, []);
+  const refused = await cli(["run", ...TICKET, "--allow", "WRITE-PROPERTY"], SET, PROFILES.protected);
+  assert.deepEqual([refused.exit, refused.json.failure, refused.json.analysis.refused], [3, "protected", ["WRITE-PROPERTY"]]);
+  assert.deepEqual(refused.instance.calls, []);
+  const listed = "GlideProperties.set('GLIDE.ROLLBACK.' + 'x_acme', 'x');\nreturn 1;";
+  assertRefused("NEVER-CONTROL", await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-PROPERTY"], listed), "a listed name");
+  // Review round 1: a listed name given to set() on a value the analyzer cannot type, in a script
+  // that does not name GlideProperties, and to a setProperty taken by destructuring.
+  for (const [rule, script] of [
+    ["NEVER-CONTROL", "function cls(a, b) {\n  return a + b;\n}\nvar g = global;\ng[cls('Glide', 'Properties')].set('glide.rollback.x_acme', 'x');\nreturn 1;"],
+    ["WRITE-POLICY-PROPERTY", "var { setProperty: sp } = gs;\nsp('ai4snow.policy', 'x');\nreturn 1;"],
+  ]) {
+    for (const [name, profile] of Object.entries(PROFILES)) await refusedTwice(rule, ["run", "--write", "--reason", "x"], script, profile, `${name}: ${rule}`);
+  }
+});
+
 /** A Rhino-only line the parser refuses, and a member chain deeper than the analyzer's recursion: only the text scan judges what follows. */
 const RHINO = "for each (var kgfix in [1]) {}\n";
 const CRASH = `var kgfix = {};\nkgfix${".k".repeat(4000)};\n`;

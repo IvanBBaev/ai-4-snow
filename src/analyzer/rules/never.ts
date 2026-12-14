@@ -21,8 +21,9 @@
 //     ECMAScript error. That table's rows, for the write's ops; in a script that also spells
 //     `sys_properties`, the rows of the listed properties it spells;
 //   - a write of a listed system property: `setProperty` or `GlideProperties.set` with a name
-//     that resolves to it, and a write of a `sys_properties` record in a script that spells the
-//     name anywhere (B-287's check, now for every property row);
+//     that resolves to it (also either method taken by destructuring and called, and `set` on a
+//     value the analyzer cannot type, in any script), and a write of a `sys_properties` record in
+//     a script that spells the name anywhere (B-287's check, now for every property row);
 //   - a row narrowed to `fields` (NEVER-TABLE-ACCESS): a listed write in a script that sets one
 //     of the fields, or a field it cannot name, on such a record, on a record of a table it
 //     cannot resolve or on a value it cannot type, or that lets such a record go where it cannot
@@ -100,6 +101,10 @@ export function neverGlobalOps(name: string): readonly NeverOp[] {
 
 /** The names of the catalogue's record-write methods. */
 export const NEVER_DML_METHODS: ReadonlySet<string> = new Set(CATALOGUE.methods.filter((e) => e.dml).map((e) => e.method));
+/** The catalogue's property-write methods (`setProperty`, `set`): taken by destructuring, one still writes the name it is given. */
+const PROPERTY_METHODS: ReadonlySet<string> = new Set(CATALOGUE.methods.filter((e) => e.rule === "WRITE-PROPERTY").map((e) => e.method));
+/** Property-write methods too common to match on any receiver (`bare: false`, `set`): on a value the analyzer cannot type, the name they are given counts (FIX-063). */
+const UNTYPED_PROPERTY_METHODS: ReadonlySet<string> = new Set(CATALOGUE.methods.filter((e) => !e.bare && e.rule === "WRITE-PROPERTY").map((e) => e.method));
 
 /** What each row guards, for messages; a row added later without words here gets the plain one. */
 const ROW_WHAT: Readonly<Record<string, string>> = {
@@ -476,6 +481,9 @@ export function neverRule(): WalkRule {
     for (const match of matches) {
       const entry = match.entry;
       if (entry.kind !== "method") continue;
+      // `set(<a listed property>, …)` on a value the analyzer cannot type may be GlideProperties.set, in any script (FIX-063).
+      if (match.via === "bare" && UNTYPED_PROPERTY_METHODS.has(entry.method))
+        propertyWrite(ctx, { ...site, what: `${site.what} (which may be GlideProperties.set)` }, first);
       if (entry.rule === "WRITE-PROPERTY") propertyWrite(ctx, site, first);
       if (!entry.dml) continue;
       const tables: Array<string | null> = [...match.tables];
@@ -563,9 +571,61 @@ export function neverRule(): WalkRule {
     }
   };
 
-  /** `GlideProperties.set(name, …)` (also through an alias): a property write the catalogue lacks. */
+  /** `GlideProperties.set(name, …)` (also through an alias): a property write, matched here whatever the catalogue holds. */
   const isGlideProperties = (object: AnyNode, ctx: WalkContext): boolean =>
     stripGlobal(globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes) ?? "") === "GlideProperties";
+
+  /**
+   * The keys a binding was taken under by destructuring: `var { setProperty: sp } = gs`,
+   * `({ set } = x)`, a loop head's, a parameter's or a catch clause's `{ set }`, also inside a rest
+   * element (`...[{ set }]`); undefined for a computed key the analyzer cannot resolve.
+   */
+  const destructuredKeys = (binding: NonNullable<ReturnType<ScopeAnalysis["resolve"]>>, ctx: WalkContext): Array<string | undefined> => {
+    const stack: AnyNode[] = [];
+    for (const definition of binding.definitions) {
+      const node = definition.node;
+      if (definition.kind === "pattern") {
+        if (node.type === "VariableDeclarator") stack.push(node.id);
+        else if (node.type === "AssignmentExpression") stack.push(node.left);
+      } else if (definition.kind === "iterate" && (node.type === "ForInStatement" || node.type === "ForOfStatement")) {
+        if (node.left.type === "VariableDeclaration") stack.push(...node.left.declarations.map((declarator) => declarator.id));
+        else stack.push(node.left);
+      }
+    }
+    const owner = binding.scope.node;
+    if (binding.kind === "param" && owner && isFunction(owner)) stack.push(...owner.params);
+    if (binding.kind === "catch" && owner?.type === "CatchClause" && owner.param) stack.push(owner.param);
+    const own = new Set<AnyNode>([...binding.declarations, ...binding.definitions.map((d) => d.target)]);
+    const keys: Array<string | undefined> = [];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (node.type === "ObjectPattern") {
+        for (const property of node.properties) {
+          if (property.type === "RestElement") continue;
+          const value = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
+          if (!own.has(value)) stack.push(value);
+          else if (property.computed) keys.push(ctx.values.stringOf(property.key));
+          else if (property.key.type === "Identifier") keys.push(property.key.name);
+          else if (property.key.type === "Literal") keys.push(String(property.key.value));
+        }
+      } else if (node.type === "ArrayPattern") {
+        for (const element of node.elements) if (element) stack.push(element);
+      } else if (node.type === "AssignmentPattern") stack.push(node.left);
+      else if (node.type === "RestElement") stack.push(node.argument);
+    }
+    return keys;
+  };
+
+  /**
+   * A property-write method taken by destructuring and called by its own name
+   * (`var { setProperty: sp } = gs; sp(name, …)`), or a method taken under a key the analyzer
+   * cannot resolve: the name it is given, against the property rows, whatever object it was taken
+   * from (FIX-063).
+   */
+  const destructuredCall = (ctx: WalkContext, callee: AnyNode, site: Site, first: FirstName): void => {
+    const binding = callee.type === "Identifier" ? ctx.scopes.resolve(callee) : undefined;
+    if (binding && destructuredKeys(binding, ctx).some((key) => key === undefined || PROPERTY_METHODS.has(key))) propertyWrite(ctx, site, first);
+  };
 
   /**
    * A function run with a record typed to a listed table as `this` (`f.call(gr)`, `f.apply(gr, a)`,
@@ -734,6 +794,7 @@ export function neverRule(): WalkRule {
     const callee = unwrap(node.callee);
     const first: FirstName = { node: node.arguments[0] };
     if (callee.type === "Identifier") {
+      destructuredCall(ctx, callee, { position: positionOf(callee), what: `${callee.name}() (taken by destructuring)` }, first);
       if (withObjects.length > 0 && unbound(callee, ctx))
         withCall(ctx, callee.name, { position: positionOf(callee), what: `${callee.name}() inside with` }, first);
       return;
@@ -766,6 +827,7 @@ export function neverRule(): WalkRule {
     const first: FirstName = { text: templateText(node) };
     if (tag.type === "Identifier") {
       const site = { position: positionOf(tag), what: `${tag.name}\`…\`` };
+      destructuredCall(ctx, tag, site, first);
       if (withObjects.length > 0 && unbound(tag, ctx)) withCall(ctx, tag.name, site, first);
       // `GlideMultipleDelete`sys_audit``: the global's table is the template's string.
       const global = stripGlobal(globalName(tag, ctx.scopes) ?? aliasedGlobalName(tag, ctx.scopes) ?? "");

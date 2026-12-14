@@ -7,11 +7,13 @@
 // Receivers (§5.2): a method call on a catalogued class is looked up by class and method,
 // and a method the catalogue does not list on that class has no effect. Any other receiver
 // (an unknown value, an uncatalogued class, a script include) is looked up by the bare
-// method name, so a known write method on it is still found (fail closed). Plain values
-// (strings, array and object literals) have no effects.
+// method name, so a known write method on it is still found (fail closed). An entry whose
+// name is too common for that (`bare: false`, `GlideProperties.set`) is found on such a
+// receiver only in a script that names its class (FIX-063). Plain values (strings, array
+// and object literals) have no effects.
 
 import type { AnyNode, CallExpression, NewExpression } from "../../vendor/acorn/acorn.mjs";
-import { isVariableName, staticPropertyName } from "./ast.js";
+import { childrenOf, isVariableName, staticPropertyName } from "./ast.js";
 import type { ScopeAnalysis } from "./scope.js";
 import type { EsLevel } from "./types.js";
 import { aliasedGlobalName, globalName, type Values } from "./values.js";
@@ -85,6 +87,11 @@ export interface MethodEntry extends EntryBase {
   /** True when the call persists records, so the table rules apply too. */
   readonly dml: boolean;
   readonly when?: ArgCondition;
+  /**
+   * False for a name too common to match on any receiver (`set`): the entry matches a receiver
+   * typed as its class, and an untyped one only in a script that names the class (FIX-063).
+   */
+  readonly bare: boolean;
 }
 
 export interface GlobalEntry extends EntryBase {
@@ -120,6 +127,7 @@ interface RawCatalogue {
     rule: string | null;
     dml?: boolean;
     when?: ArgCondition;
+    bare?: boolean;
     effect: string;
     verified: boolean;
   }>;
@@ -147,6 +155,7 @@ export const CATALOGUE: Catalogue = Object.freeze({
       rule: m.rule,
       dml: m.dml ?? false,
       ...(m.when ? { when: Object.freeze({ ...m.when }) } : {}),
+      bare: m.bare ?? true,
       effect: m.effect,
       verified: m.verified,
     }),
@@ -208,9 +217,12 @@ export function lookupMethod(className: string, method: string): MethodEntry[] {
   return CATALOGUE.methods.filter((e) => chain.includes(e.class) && matchesPattern(e.method, method));
 }
 
-/** Entries for `method` on any class: the lookup for a receiver the analyzer cannot type. */
-export function lookupBareMethod(method: string): MethodEntry[] {
-  return CATALOGUE.methods.filter((e) => matchesPattern(e.method, method));
+/**
+ * Entries for `method` on any class: the lookup for a receiver the analyzer cannot type. An entry
+ * with `bare: false` counts only when `named` says the script names its class (FIX-063).
+ */
+export function lookupBareMethod(method: string, named?: (cls: string) => boolean): MethodEntry[] {
+  return CATALOGUE.methods.filter((e) => matchesPattern(e.method, method) && (e.bare || named?.(e.class) === true));
 }
 
 /** The global entries covering a dotted global name (`Packages.java.io.File` → `Packages.*`). */
@@ -231,6 +243,8 @@ export function tableEffects(table: string): TableEntry[] {
 export interface EffectContext {
   readonly scopes: ScopeAnalysis;
   readonly values: Values;
+  /** The whole script: the words it spells decide a `bare: false` entry on an untyped receiver (FIX-063). */
+  readonly program: AnyNode;
   /** The node's parent and the key that holds it; needed for identifiers and `tableArg`. */
   readonly parent?: AnyNode;
   readonly key?: string;
@@ -362,7 +376,7 @@ function effectsOn(receivers: readonly Receiver[], method: string, call: CallExp
     let entries = receiver.name ? lookupMethod(receiver.name, method) : [];
     let via: "class" | "bare" = "class";
     if (entries.length === 0 && !(receiver.name && knownClass(receiver.name))) {
-      entries = lookupBareMethod(method);
+      entries = lookupBareMethod(method, (cls) => namesClass(ctx, cls));
       via = "bare";
     }
     for (const entry of entries) {
@@ -374,6 +388,75 @@ function effectsOn(receivers: readonly Receiver[], method: string, call: CallExp
     }
   }
   return [...matches.values()];
+}
+
+/** The words each script spells, computed once, on first need. */
+const scriptWords = new WeakMap<AnyNode, ReadonlySet<string>>();
+const WORDS = /[\w$]+/g;
+
+/**
+ * True when the script names `cls` (its last dotted part) as an identifier (a variable, a member
+ * or a key), as a word of a string or a template's text, or as a word of what a `+` or a template
+ * spells where the analyzer reads its parts (`'Glide' + 'Properties'`) (FIX-063).
+ */
+function namesClass(ctx: EffectContext, cls: string): boolean {
+  let words = scriptWords.get(ctx.program);
+  if (!words) scriptWords.set(ctx.program, (words = scriptWordsOf(ctx.program, ctx.values)));
+  return words.has(cls.slice(cls.lastIndexOf(".") + 1));
+}
+
+const isConcat = (node: AnyNode): node is Extract<AnyNode, { type: "BinaryExpression" }> => node.type === "BinaryExpression" && node.operator === "+";
+
+function scriptWordsOf(program: AnyNode, values: Values): ReadonlySet<string> {
+  const found = new Set<string>();
+  const add = (text: string): void => {
+    for (const word of text.match(WORDS) ?? []) found.add(word);
+  };
+  // Each node with whether it is an operand of a `+` (then its chain is read from the outermost one).
+  const stack: Array<[AnyNode, boolean]> = [[program, false]];
+  while (stack.length > 0) {
+    const [node, operand] = stack.pop()!;
+    if (node.type === "Identifier") found.add(node.name);
+    else if (node.type === "Literal" && typeof node.value === "string") add(node.value);
+    else if (node.type === "TemplateElement") add(node.value.cooked ?? node.value.raw);
+    if (!operand && (isConcat(node) || node.type === "TemplateLiteral")) for (const run of knownRuns(node, values)) add(run);
+    const inChain = isConcat(node) || (operand && node.type === "ParenthesizedExpression");
+    for (const child of childrenOf(node)) stack.push([child.node, inChain]);
+  }
+  return found;
+}
+
+/**
+ * What an outermost `+` chain or a template spells: each run of the parts the analyzer reads,
+ * joined. Each operand is read once, without recursion over the chain.
+ */
+function knownRuns(root: AnyNode, values: Values): string[] {
+  const parts: Array<string | undefined> = [];
+  if (root.type === "TemplateLiteral") {
+    root.quasis.forEach((quasi, i) => {
+      parts.push(quasi.value.cooked ?? undefined);
+      const expression = root.expressions[i];
+      if (expression) parts.push(values.stringOf(expression));
+    });
+  } else {
+    const stack: AnyNode[] = [root];
+    while (stack.length > 0) {
+      let next = stack.pop()!;
+      while (next.type === "ParenthesizedExpression") next = next.expression;
+      if (isConcat(next)) stack.push(next.right, next.left);
+      else parts.push(values.stringOf(next));
+    }
+  }
+  const runs: string[] = [];
+  let run = "";
+  for (const part of [...parts, undefined]) {
+    if (part !== undefined) run += part;
+    else if (run !== "") {
+      runs.push(run);
+      run = "";
+    }
+  }
+  return runs;
 }
 
 function conditionHolds(condition: ArgCondition, node: CallExpression | NewExpression, ctx: EffectContext): boolean {

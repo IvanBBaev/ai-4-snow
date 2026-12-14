@@ -932,6 +932,20 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   used as one, is `EXEC-DYNAMIC-MEMBER` (tier X), so it is refused on a protected profile and
   needs `--allow` elsewhere: it was seen as a read, so a protected instance did not refuse a
   tagged write (B-019).
+- `GlideProperties.set` is a system property write, `WRITE-PROPERTY` (tier X) as `gs.setProperty`
+  is: it was judged as `GlideUpdateSet.set()` (`WRITE-UPDATESET`, tier W), so `--write` alone sent
+  it. It now needs `--allow WRITE-PROPERTY` and is refused on a protected profile, on the class,
+  an alias, `global.GlideProperties`, a computed method name, and in the text scan of a script that
+  does not parse; through `.call`, `.apply` or `.bind` it is `EXEC-DYNAMIC-MEMBER`, as
+  `gs.setProperty` is, and the never list reads the property name given there. In a script that
+  names `GlideProperties`, also in parts the analyzer reads (`'Glide' + 'Properties'`), a `set()` on
+  a value the analyzer cannot type counts as `GlideProperties.set` too; elsewhere it stays
+  `WRITE-UPDATESET`. In any script, a never-list property given to such a `set()`, or to a
+  `setProperty` or `set` taken by destructuring (also in a loop head or inside a rest element) or
+  any method taken under a key the analyzer cannot resolve, and called, is refused as the never
+  list's row; in a script that does not parse, `set` as a member or a key counts as a property
+  write however it is called or taken, so such a script that names a never-list property is
+  refused (FIX-063).
 - `check`, `run` and `run --file` refuse the usual credential stores, not only `~/.ssh` and
   `~/.aws` (exit 64, nothing of the file printed or sent): every hidden entry directly below a home
   folder and everything below it, except `~/.ai4snow` and the working folder's own `.ai4snow/`

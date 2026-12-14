@@ -140,7 +140,7 @@ export function targetsRule(sink: TargetsSink): WalkRule {
     const name = memberName(callee, ctx);
     if (name === undefined) return;
     const receiver = ctx.values.valueOf(callee.object);
-    // `GlideProperties.set(name, v)`, also through an alias: a property write the catalogue lacks.
+    // `GlideProperties.set(name, v)`, also through an alias: a property write, matched here whatever the catalogue holds.
     if (name === "set" && stripGlobal(globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes) ?? "") === "GlideProperties") {
       const arg = node.arguments[0];
       if (arg && arg.type !== "SpreadElement") {

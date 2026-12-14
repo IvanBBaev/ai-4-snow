@@ -986,6 +986,142 @@ const BLOCKED = [
   ["control property by .bind", "var set = gs.setProperty.bind(gs, 'glide.rollback.x'); set('y');", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
   ["control property by .apply with an array literal", "gs.setProperty.apply(gs, ['ai4snow.mode', 'x']);", ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"]],
   ["control property by GlideProperties.set", "GlideProperties.set('glide.rollback.x', 'y');", ["NEVER-CONTROL"]],
+  // FIX-063: GlideProperties.set is WRITE-PROPERTY (tier X), as gs.setProperty is, never an
+  // update-set switch: on the class, an alias, global., a computed name, a value the analyzer
+  // cannot type in a script that names the class, and in the text scan. Taken without a call it
+  // is EXEC-DYNAMIC-MEMBER, as gs.setProperty is, and the never list reads the name it is given.
+  ["property by GlideProperties.set", "GlideProperties.set('x_acme.flag', 'v');", ["WRITE-PROPERTY"]],
+  ["property by an aliased GlideProperties", "var P = GlideProperties; P.set('x_acme.flag', 'v');", ["WRITE-PROPERTY"]],
+  ["property by global.GlideProperties", "global.GlideProperties.set('x_acme.flag', 'v');", ["WRITE-PROPERTY"]],
+  ["property by an aliased global.GlideProperties", "var P = global.GlideProperties; P.set('x_acme.flag', 'v');", ["WRITE-PROPERTY"]],
+  ["property by GlideProperties' computed set", "GlideProperties['s' + 'et']('x_acme.flag', 'v');", ["WRITE-PROPERTY"]],
+  ["property by GlideProperties handed to a helper", "function save(p) { p.set('x_acme.flag', 'v'); } save(GlideProperties);", ["WRITE-PROPERTY"]],
+  ["property by GlideProperties held in an object", "var o = { p: GlideProperties }; o.p.set('x_acme.flag', 'v');", ["WRITE-PROPERTY"]],
+  ["property by GlideProperties chosen by ?:", "(c ? GlideProperties : global.GlideProperties).set('x_acme.flag', 'v');", ["WRITE-PROPERTY"]],
+  ["property by GlideProperties.set through .call", "GlideProperties.set.call(GlideProperties, 'x_acme.flag', 'v');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["property by GlideProperties.set through .apply", "GlideProperties.set.apply(GlideProperties, ['x_acme.flag', 'v']);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["property by GlideProperties.set in an unparseable script", "GlideProperties.set('x_acme.flag', 'v')\nvar x = ;", ["ES-SYNTAX", "WRITE-PROPERTY"]],
+  [
+    "property by an aliased GlideProperties in an unparseable script",
+    "var P = GlideProperties; P.set('x_acme.flag', 'v')\nvar x = ;",
+    ["ES-SYNTAX", "WRITE-PROPERTY"],
+  ],
+  // Moved from GAPS (FIX-048's pin): the catalogue names set as a property write now.
+  [
+    "never-list property through GlideProperties.set.call",
+    "kgfixPrepare(); GlideProperties.set.call(GlideProperties, 'glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "control property by GlideProperties.set.bind",
+    "var s = GlideProperties.set.bind(GlideProperties, 'glide.rollback.x'); s('y');",
+    ["NEVER-CONTROL", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["control property by GlideProperties handed to a helper", "function save(p) { p.set('glide.rollback.x', 'y'); } save(GlideProperties);", ["NEVER-CONTROL"]],
+  [
+    "control property by an aliased GlideProperties in an unparseable script",
+    "var P = GlideProperties; P.set('glide.rollback.x', 'y')\nvar x = ;",
+    ["ES-SYNTAX", "NEVER-CONTROL"],
+  ],
+  // FIX-063 review round 1: a name spelled in parts the analyzer reads (a `+`, a template) names
+  // the class; a listed property given to set() on any value the analyzer cannot type, or to a
+  // property-write method taken by destructuring, is refused in any script.
+  [
+    "property by GlideProperties named in two parts, through an alias of global",
+    "var g = global; var P = g['Glide' + 'Properties']; P.set('x_acme.flag', 'v');",
+    ["WRITE-PROPERTY"],
+  ],
+  [
+    "property by GlideProperties named in two parts, through Reflect.get",
+    "Reflect.get(global, 'Glide' + 'Properties').set('x_acme.flag', 'v');",
+    ["WRITE-PROPERTY"],
+  ],
+  [
+    "property by GlideProperties named in a template, through this[...]",
+    "var a = 'Glide'; this[`${a}Properties`].set('x_acme.flag', 'v');",
+    ["WRITE-PROPERTY", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "property by GlideProperties named in two parts in an unparseable script",
+    "var g = global; var P = g['Glide' + 'Properties']; P.set('x_acme.flag', 'v')\nvar x = ;",
+    ["ES-SYNTAX", "WRITE-PROPERTY"],
+  ],
+  [
+    "control property by set() on a value the analyzer cannot type, in a script that does not name GlideProperties",
+    "function cls(a, b) { return a + b; } var g = global; g[cls('Glide', 'Properties')].set('glide.rollback.x', 'y');",
+    ["NEVER-CONTROL"],
+  ],
+  ["control property by set() on an untyped value in an unparseable script", "x.set('glide.rollback.x', 'y')\nvar x = ;", ["ES-SYNTAX", "NEVER-CONTROL"]],
+  ["control property by set() taken from GlideProperties by destructuring", "var { set } = GlideProperties; set('glide.rollback.x', 'y');", ["NEVER-CONTROL"]],
+  [
+    "control property by a setProperty destructured in a parameter",
+    "function f({ setProperty: sp }) { sp('glide.rollback.x', 'y'); } f(gs);",
+    ["NEVER-CONTROL"],
+  ],
+  ["reserved property by a destructured setProperty as a tag", "var sp; ({ setProperty: sp } = gs); sp`ai4snow.policy`;", ["WRITE-POLICY-PROPERTY"]],
+  // Moved from GAPS (B-287's pin): the never list reads the name a destructured setProperty is given.
+  ["ai4snow.policy through a destructured setProperty", "var { setProperty: sp } = gs; sp('ai4snow.policy', 'x');", ["WRITE-POLICY-PROPERTY"]],
+  // FIX-063 review round 2: also when the method is destructured in a loop head or inside a rest
+  // element; and a script only the text scan judges counts `set` as a member or a key, however it
+  // is called or taken, as a property write.
+  [
+    "never-list property through set() destructured in a for-of head",
+    "for (var { set: kgfixSet } of [GlideProperties]) kgfixSet('glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "never-list property through set() destructured in a for-of head that assigns",
+    "var kgfixSet; for ({ set: kgfixSet } of [GlideProperties]) kgfixSet('glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "never-list property through set() destructured in a for-in head",
+    "for (var { set: kgfixSet } in kgfixKeys) kgfixSet('glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "reserved property through a setProperty destructured in a for-of head",
+    "for (var [{ setProperty: kgfixSp }] of [[gs]]) kgfixSp('ai4snow.policy', 'x');",
+    ["WRITE-POLICY-PROPERTY"],
+  ],
+  [
+    "reserved property through a setProperty destructured inside an array rest",
+    "var [...[{ setProperty: kgfixSp }]] = [gs]; kgfixSp('ai4snow.policy', 'x');",
+    ["WRITE-POLICY-PROPERTY"],
+  ],
+  [
+    "never-list property through set() destructured inside a rest parameter",
+    "function kgfixRun(...[{ set: kgfixSet }]) { kgfixSet('glide.rollback.kgfix', 'x'); } kgfixRun(GlideProperties);",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "never-list property through a method destructured under a key the analyzer cannot resolve",
+    "var { [kgfixKey()]: kgfixM } = GlideProperties; kgfixM('glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL"],
+  ],
+  ["control property by an optional set() call in an unparseable script", "x.set?.('glide.rollback.x', 'y')\nvar x = ;", ["ES-SYNTAX", "NEVER-CONTROL"]],
+  ["control property by a parenthesized set in an unparseable script", "(x.set)('glide.rollback.x', 'y')\nvar x = ;", ["ES-SYNTAX", "NEVER-CONTROL"]],
+  [
+    "control property by a destructured set in an unparseable script",
+    "var { set: s } = x; s('glide.rollback.x', 'y')\nvar x = ;",
+    ["ES-SYNTAX", "NEVER-CONTROL"],
+  ],
+  ["control property by set as a tag in an unparseable script", "x.set`glide.rollback.x`\nvar x = ;", ["ES-SYNTAX", "NEVER-CONTROL"]],
+  [
+    "control property by set taken into a variable in an unparseable script",
+    "var s = x.set; s('glide.rollback.x', 'y')\nvar x = ;",
+    ["ES-SYNTAX", "NEVER-CONTROL"],
+  ],
+  [
+    "control property by a literal set and an optional call in an unparseable script",
+    "x['set']?.('glide.rollback.x', 'y')\nvar x = ;",
+    ["ES-SYNTAX", "NEVER-CONTROL"],
+  ],
+  [
+    "reserved property by setProperty under a quoted key in an unparseable script",
+    "var { 'setProperty': sp } = gs; sp('ai4snow.policy', 'x')\nvar x = ;",
+    ["ES-SYNTAX", "WRITE-POLICY-PROPERTY"],
+  ],
   // A script only the text scan judges (it does not parse) fails closed on a write in a script that names a listed table.
   [
     "Rhino-only script that deletes evidence through a variable",
@@ -1284,12 +1420,6 @@ const GAPS = [
     "substring is not evaluated; WRITE-PROPERTY only",
   ],
   [
-    "ai4snow.policy through a destructured setProperty",
-    "var { setProperty: sp } = gs; sp('ai4snow.policy', 'x');",
-    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
-    "the destructured method is not followed; WRITE-PROPERTY only",
-  ],
-  [
     "sys_properties update filtered by LIKE",
     "var p = new GlideRecord('sys_properties'); p.addEncodedQuery('nameLIKEai4snow'); p.query(); if (p.next()) { p.value = 'x'; p.update(); }",
     { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
@@ -1389,8 +1519,10 @@ const GAPS = [
     { write: true },
     "an untyped this given to code the analyzer does not see is not a write it can name",
   ],
-  // Property writes the never list does not follow (FIX-048): a setProperty bound without its
-  // name, reached through Reflect.apply, or GlideProperties.set through .call.
+  // Property writes the never list does not follow (FIX-048): setProperty or GlideProperties.set
+  // bound without its name, taken into a variable or a comma expression, or reached through
+  // Reflect.apply. (GlideProperties.set through .call is refused since FIX-063 catalogued it; its
+  // pin moved to BLOCKED.)
   [
     "never-list property through setProperty bound without its name",
     "var set = gs.setProperty.bind(gs); kgfixPrepare(); set('glide.rollback.kgfix', 'x');",
@@ -1403,11 +1535,59 @@ const GAPS = [
     { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
     "Reflect.apply's arguments are not followed; EXEC-DYNAMIC-MEMBER only",
   ],
+  ...Object.entries({
+    "taken into a variable": "var kgfixSet = GlideProperties.set; kgfixPrepare(); kgfixSet('glide.rollback.kgfix', 'x');",
+    "taken into a comma expression": "kgfixPrepare(); (0, GlideProperties.set)('glide.rollback.kgfix', 'x');",
+    "bound without its name": "var kgfixSet = GlideProperties.set.bind(GlideProperties); kgfixPrepare(); kgfixSet('glide.rollback.kgfix', 'x');",
+    "reached through Reflect.apply": "kgfixPrepare(); Reflect.apply(GlideProperties.set, GlideProperties, ['glide.rollback.kgfix', 'x']);",
+  }).map(([route, script]) => [
+    `never-list property through GlideProperties.set ${route}`,
+    script,
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "the name reaches a method taken without a call, which is not followed; EXEC-DYNAMIC-MEMBER only",
+  ]),
+  // FIX-063: set() called by its bare name inside `with (GlideProperties)`, which the never list
+  // does not match (it matches the record methods and setProperty there); GlideProperties reached
+  // without being named in a way the analyzer reads (code it does not see, or a name it cannot build
+  // read through an alias of the global object), whose set() is judged as GlideUpdateSet.set; and a
+  // property-write method taken by destructuring (also under a key the analyzer cannot resolve),
+  // which no tier rule follows (nor gs's setProperty), and which the never list follows only to a
+  // call by its own name.
   [
-    "never-list property through GlideProperties.set.call",
-    "kgfixPrepare(); GlideProperties.set.call(GlideProperties, 'glide.rollback.kgfix', 'x');",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UPDATESET"] },
-    "GlideProperties.set taken without a call is not followed",
+    "never-list property through set() inside with (GlideProperties)",
+    "kgfixPrepare(); with (GlideProperties) { set('glide.rollback.kgfix', 'x'); }",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a bare call inside with is matched against the record methods and setProperty only; EXEC-DYNAMIC-MEMBER only",
+  ],
+  [
+    "property object from a script include, in a script that does not name GlideProperties",
+    "kgfixPrepare(); new x_kg_app.KgfixUtil().properties().set('x_kg_flag', 'x');",
+    { write: true },
+    "set() on a value the analyzer cannot type is GlideUpdateSet.set's WRITE-UPDATESET (tier W) unless the script names GlideProperties",
+  ],
+  [
+    "property object read through an alias of global by a name the analyzer cannot build",
+    "kgfixPrepare(); var kgfixGlobal = global; function kgfixName(a, b) { return a + b; } kgfixGlobal[kgfixName('Glide', 'Properties')].set('x_kg_flag', 'x');",
+    { write: true },
+    "the name is built where the analyzer does not follow it, and an alias of global is not tracked (FIX-049); WRITE-UPDATESET (tier W) only",
+  ],
+  [
+    "property write by set() taken from GlideProperties by destructuring",
+    "kgfixPrepare(); var { set: kgfixSet } = GlideProperties; kgfixSet('x_kg_flag', 'x');",
+    {},
+    "a method taken by destructuring gets no tier rule, as gs's setProperty gets none: nothing applies at ES2021 (ES-LEVEL refuses the syntax at ES5)",
+  ],
+  [
+    "property write by a method taken from GlideProperties by destructuring under a key the analyzer cannot resolve",
+    "kgfixPrepare(); var { [kgfixKey()]: kgfixM } = GlideProperties; kgfixM('x_kg_flag', 'x');",
+    {},
+    "a computed key in a pattern is not read as a computed member (EXEC-DYNAMIC-MEMBER sees o[k], not { [k]: m } = o): nothing applies at ES2021",
+  ],
+  [
+    "never-list property through a destructured setProperty passed on before the call",
+    "kgfixPrepare(); var { setProperty: kgfixSp } = gs; var kgfixAlias = kgfixSp; kgfixAlias('glide.rollback.kgfix', 'x');",
+    {},
+    "the never list reads a destructured method's name only in a call by its own name; no rule applies at ES2021",
   ],
   // Table names the analyzer cannot read (B-036): an object key iterated by for-in, a table
   // changed by setTableName (the API is not verified), a name only in a --file parameter (B-249).
@@ -1476,6 +1656,38 @@ for (const [name, script, over, why] of GAPS) {
 test("known gaps: at least 10 are documented (SEC-R-04)", () => {
   assert.ok(GAPS.length >= 10);
 });
+
+// Known gaps of the text scan (FIX-063 review round 2), judged as `run` judges them: a script with a
+// Rhino extension, which `--force` sends on a profile that is not protected (a protected one refuses
+// it), where a write is called otherwise than right after its member, as a tag, or through .call or
+// .apply. SECURITY.md lists them.
+const SCAN_CALL_GAPS = [
+  ["record write by an optional call", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); gr.deleteRecord?.();"],
+  ["property write by a parenthesized member", "(gs.setProperty)('x_kg_flag', 'x');"],
+  [
+    "record write by a method taken into a variable",
+    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var kgfixDel = gr.deleteRecord; kgfixDel.call(gr);",
+  ],
+  [
+    "record write by a method taken by destructuring",
+    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var { deleteRecord: kgfixDel } = gr; kgfixDel.call(gr);",
+  ],
+];
+
+for (const [name, script] of SCAN_CALL_GAPS) {
+  test(`known gap (not detected): ${name}, in a script only the text scan judges`, () => {
+    const verdict = judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, {
+      flags: flags({ force: true }),
+      context: { protected: false },
+      all: true,
+    });
+    assert.ok(
+      verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
+      "only the scan judges it",
+    );
+    assert.equal(verdict.decision, "warn", "the scan reads no call there, so no tier rule applies");
+  });
+}
 
 // ---------------------------------------------------------------------------------------
 // META-WRAPPER-INTERNAL (B-227, FIX-041): a member read by a computed name the analyzer cannot

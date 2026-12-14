@@ -134,7 +134,9 @@ proposes npm and action updates weekly. `.gitattributes` keeps LF line endings o
 ## Test tiers
 
 Put each test in the lowest tier that can express it. Tests are plain JavaScript on `node:test`
-and import the compiled modules from `build/`.
+and import the compiled modules from `build/`: `npm run test:unit` builds first, so run
+`npm run build` before a single `node --test <file>`. `test/pack.test.js` skips itself outside
+npm; run it through `npm test`.
 
 | Tier | Where | What |
 |---|---|---|
@@ -311,7 +313,10 @@ generated from it. The full rules are in
    - no AI attribution (no `Co-Authored-By`, no "Generated with").
 5. Rebase on `origin/main`, run `npm run check`, then `node scripts/backlog.mjs done <ID>`: it
    sets `done <sha>` in the item's status file, regenerates the table and commits
-   `<ID>: mark done` (re-run it after a later rebase; it amends that commit).
+   `<ID>: mark done` (re-run it after a later rebase; it amends that commit only while it is
+   the branch's tip). It refuses a dirty tree, reads your local `origin/main` and validates
+   nothing: fetch first, and run `node scripts/backlog.mjs check` yourself. Before you ask for a
+   review, read [What reviews keep finding](docs/BACKLOG.md#what-reviews-keep-finding).
 6. Push the branch and wait for its `gate` to pass ([CI](#ci); OD-26); a `security` or
    `contract` item also needs an independent review record in
    [docs/review-records/](docs/review-records/README.md). Then fast-forward `main` to exactly

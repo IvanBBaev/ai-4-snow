@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-65` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-66` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -31,8 +31,9 @@ wins.
     (OD-61), named by the ID it was raised under: a backlog item's open point (`E1-B-246`), a
     part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`);
     `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), `E3-Q1`…`E3-Q4` those
-    of decision epoch E3 (OD-63), `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64), and
-    `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65).
+    of decision epoch E3 (OD-63), `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64),
+    `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), and `E6-Q1`…`E6-Q13` those of decision
+    epoch E6 (OD-66).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -3004,7 +3005,9 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 3), 2026-12-13; amended
   by OD-51 (I4-Q1, I4-Q3, I4-Q4), OD-52 (I4-Q5, I4-Q6, I4-Q7, I4-Q8, I4-Q9, I4-Q10), OD-53 (I4-C,
   I4-Q11, I4-U3, I4-U9), OD-54 (I4-Q14, I4-Q15, I4-Q17, I4-U5, I4-U12), OD-55 (I4-Q18, I4-Q20,
-  I4-U17), OD-56 (I4-Q21, I4-Q22, I4-Q23), OD-57 (I4-U18), OD-58 (I4-Q28, I4-Q31) and OD-59 (I4-Q32)
+  I4-U17), OD-56 (I4-Q21, I4-Q22, I4-Q23), OD-57 (I4-U18), OD-58 (I4-Q28, I4-Q31) and OD-59
+  (I4-Q32); amended by OD-66 (E6-Q9: `doctor`'s warning by name never opens a file that can also
+  define MCP servers)
 - **Decision:**
   - Story v1 at a glance (OD-41…OD-45, the design for direction D8). Story v1 is a supervised
     story on a `synthetic` PDI that passes S0 (data) and S1 (configuration); code comes in CODE-1,
@@ -3118,7 +3121,8 @@ or an earlier entry disagrees, the entry here wins.
     amendment) is decided by the panel after S1, from the journals.
     [amended by OD-51 (I4-Q3), OD-55 (I4-Q20)] Pre-approving `run` is never suggested; `doctor`
     warns, by name only, about allow rules that cover `run`, `story approve` or `approval-key`; a
-    notice when a card longer than 20 lines is approved in under 5 s. [amended by OD-58 (I4-Q31)]
+    notice when a card longer than 20 lines is approved in under 5 s.
+    [amended by OD-58 (I4-Q31), OD-66 (E6-Q9)]
   - The account (D8, option C): declared at `add` (`--account own` or `--account agent`). One's
     own account only on a single-user `synthetic` PDI; on every shared or non-`synthetic`
     instance a separate AI account per developer (`<user>.ai`) with only the role that
@@ -5893,6 +5897,143 @@ or an earlier entry disagrees, the entry here wins.
   the matrix picks. B-610 becomes claimable once B-605 is done. B-704 and B-706 stay parked
   (OD-13).
 - **Source:** the owner's answers in the chat of 2026-12-14 (E5-Q1…E5-Q5).
+
+### OD-66 — Decision epoch E6: thirteen open points answered by the lead, and the Craft Sharing Protocol as an optional feature
+- **Status:** decided (the lead on the owner's instruction of 2026-12-14, decision epoch E6:
+  E6-Q1…E6-Q13, with no panel convened; the owner: the Craft Sharing Protocol enters the plan as
+  an optional feature of its own), 2026-12-14: binding, and the owner may overrule any line
+- **Decision:**
+  - Evidence levels (E6-Q1): Story v1 has the levels `structure` and `capture`, both the CLI's
+    own reads, and `behaviour` once B-934 lands. There is no `ui` level and no
+    `story approve --ac`. A criterion the CLI cannot read leaves the step `unverified`, the
+    person settles it with the signed `--decide <step> --as accepted --reason "…"`, and that
+    story is not clean. The criteria's format stays B-918's.
+  - S0's shape (E6-Q2): five operations in three cards, as B-903 and B-429 draft it: three
+    inserts, then an update, then a remove, with the stop and the rollback rehearsed in the run.
+  - The `report` event (E6-Q3): v1 has no `report` event and no writer for one. The type stays
+    reserved in the journal's schema, and `story report` writes no journal line.
+  - The first S0's signing mode (E6-Q4): the CLI does not recognise "the first S0". `signing` is
+    a required field of every frame, so the CLI fills in no default: the draft names the mode,
+    the person signs it, and the runbook (B-525) and S0's task (B-429) name `observe-then-sign`
+    for the first S0.
+  - The journal's head in the trailer (E6-Q5): `jh=` carries at least the first 32 hex
+    characters of the head (128 bits). `frame=`, which is the frame's hash, and `cp=` stay
+    8-character tags that the anchored journal resolves.
+  - A stop and the signed cards (E6-Q6): a stop voids every signed card that is not applied yet,
+    as a refusal does. After the person's resume the remainder gets a fresh preview and
+    signature.
+  - A `breached` frame (E6-Q7): it never resumes. It allows the CLI's reconciliation reads and
+    the close; to go on, the person signs a new revision of the frame once every step is
+    verified or decided.
+  - The room for reconciliation (E6-Q8): it is kept inside the budget's three units, as B-922
+    specifies: a POST is admitted only while the budget still holds what its step's
+    reconciliation and the close's sweep may need. A step that `history resolve` can no longer
+    reach is settled by the person's signed `--decide`.
+  - `doctor` and files that can define MCP servers (E6-Q9): `doctor` never opens such a file,
+    not even for its permission key alone. For such a file it reports the check as not run and
+    names the file for the person to read. Its warning by name covers the files that cannot
+    define servers.
+  - An unparseable kept condition (E6-Q10): on `confidential`, a kept condition that the parser
+    cannot parse is masked whole.
+  - "Records with passwords and secrets" in the never list (E6-Q11): the row covers writes.
+    Reads of secret fields stay DATA-SECRET-* at X with their unlock, refused on protected
+    profiles, and masked in output on every class.
+  - `glide.security.*` (E6-Q12): no such row joins the never list. A write to such a property
+    stays WRITE-PROPERTY at X, refused on protected profiles.
+  - `ageDays` (E6-Q13): it stays the days since `discoveredAt`, the build's publication. A
+    resumed build's oldest read is not folded into it.
+  - The Craft Sharing Protocol (the owner's direction, 2026-12-14): support for it enters the
+    plan as an optional feature of its own, B-806, off the path to 1.0, and nothing changes
+    for a user who never asks for it. The approach is the lead's, from the research in
+    [spikes/craft-sharing-protocol.md](spikes/craft-sharing-protocol.md): ai-4-snow drafts
+    crafts as files and never transports them. It writes a draft revision (`CRAFT.md` and
+    `craft_manifest.json`) into `.ai4snow/crafts/`, first from the packaged guidance, then from
+    a finished story's value-free report on a `synthetic` profile; cleaning, auditing,
+    publishing and the person's approval stay with the protocol's own tooling. The CLI holds no
+    store, backend or transport of the protocol, and never searches, fetches or imports a
+    craft: to ai-4-snow a craft's text is untrusted data. The owner starts the feature.
+  - Advice, not decisions, written into the items' open points: B-264 (OD-34's 1 % bar for the
+    exemption), B-349 and B-442 (the page cache's cap for every writer, 64 MB per instance's
+    store), B-937 (the write card outside a frame in 1.0, as a form of `story approve`). B-414's
+    first point stays open: OD-45 (Q15) and OD-55 (I4-Q19) do not say whether the 60 pooled
+    attempts count per mode, and per mode doubles the runs, so it goes to the owner with the
+    eval cap.
+- **Reason:**
+  - The epoch: the owner asked the lead to answer some of the open points and to give the
+    working sessions guidance, and chose to have the answers recorded and pushed. The lead read
+    the 122 open-point blocks of the backlog against this log, the Story v1 specification and
+    the code at `ee2cdce`. Blocks that the log or the code already answers were closed in the
+    specs without a decision. E6-Q1…E6-Q13 are the points where the log leaves a gap and one
+    answer follows from its entries or from OD-51's tie rule (rule 1: a design the CLI enforces
+    wins; rule 2: at equal safety, the smaller design that reaches a counted S1 sooner wins). No
+    panel answered: these are one reader's answers, and a point that needs a count of roles, the
+    owner's money or a PDI fact was left open.
+  - E6-Q1: OD-42 (D11) defines evidence as the CLI's fresh read and "verified" as evidence for
+    every criterion; a person's attestation is neither. OD-52 (I4-Q7) already gives the person a
+    signed decision for an unverified step, so `--ac` would be a second signed form for the same
+    act (rule 2), and OD-51 (I4-Q3) counts a story as clean only when every criterion is
+    verified.
+  - E6-Q2: the shape is the smallest that uses all three operations of the change set (OD-52
+    I4-Q10), a dependent card (OD-51 I4-Q3) and a stop between two applies, with OD-45 (D14)'s
+    two rehearsals.
+  - E6-Q3: an auto-approved command writes only into `.ai4snow/` (R-09 as OD-55 I4-Q20 amends
+    it), and the journal lives in the data folder, so `story report` cannot append to it. The
+    spine already reserves the type (B-902).
+  - E6-Q4: both modes sign every card on its own (OD-52 I4-F2), so safety is equal; "the first
+    S0" is an event of the runbook that the CLI cannot know, and recognising it would add a
+    heuristic over the history (rule 2). The frame's schema requires the field (B-902).
+  - E6-Q5: the head in the trailer is the anchor off the laptop that detects a truncated or
+    replaced journal (OD-56 I4-Q22). Eight hex characters are 32 bits: a re-chained journal can
+    be made to match them by varying one free field, in about 2^32 hashes. The 24 more bytes
+    fit the trailer and the later prefix of at most 200 bytes.
+  - E6-Q6: OD-51 (I4-Q3) voids the remaining signed cards on the first refusal, failure or
+    unknown outcome and is silent on a stop; only the person resumes (OD-41 D9). A card signed
+    before a stop and applied after the resume would run on a state the person has not seen
+    again (rule 1). The spine already has the reason `stop` for a void (B-902).
+  - E6-Q7: `breached` means a change by someone else inside the frame (OD-54 I4-Q17). A fresh
+    signed revision sets the boundary again, and a resume would add a transition (rule 2).
+    B-915 and B-906 already specify it so.
+  - E6-Q8: every unit of the budget is enforced (OD-51 I4-Q3) and reconciliation is never cut
+    (OD-52 I4-F2). Reserving the room is the one design that keeps both: an exemption breaks
+    the first, and a budget of its own adds a fourth unit.
+  - E6-Q9: OD-41 (D4) asks `doctor` to warn about allow rules, and OD-48 (Q13) forbids reading
+    other MCP clients' configurations, because such files often hold plain-text passwords. That
+    reason holds for one key as for the whole file, and the project keeps MCP out altogether.
+  - E6-Q10: kept as it is, such a condition can hold exactly the literals OD-31 (C6) masks, so
+    the two options differ in safety (rule 1).
+  - E6-Q11 and E6-Q12: the never list is narrow, and only the owner's policy adds to it (OD-42
+    D6). Its fifth row names acts of creating and granting; OD-46 already masks secrets in
+    output, and reads of secret fields are refused on protected profiles. OD-53 (I4-U3) lists
+    the properties that join, and `glide.security.*` is not among them.
+  - E6-Q13: the OD-16 follow-up defines `ageDays` from `discoveredAt`; counting from an older
+    read would change a published field's meaning.
+  - The Craft Sharing Protocol: ServiceNow published it on 2026-12-09 as specification 0.19.0
+    under Apache-2.0. It is a JSON-RPC protocol of its own and no extension of MCP, a store may
+    be plain files, and its reference tooling runs on Python for two hosts, neither of them
+    GitHub Copilot. Before 1.0 every minor version is incompatible, there are no signatures yet,
+    and its copyright and direction are one vendor's. What ai-4-snow can add is what a generic
+    capture from a transcript lacks: evidence that is verified, attributed and free of values,
+    written by code the CLI enforces. Drafting files is the smallest part that serves both
+    gating agents; it needs no request and no new sink off the laptop, and it leaves the
+    person's approval where the protocol puts it.
+- **Amends:** OD-41 (E6-Q9, D4: `doctor`'s warning by name never opens a file that can also
+  define MCP servers). Nothing else is amended: E6-Q1…E6-Q8 and E6-Q10…E6-Q13 fill gaps that
+  the log left, and each stands with the entries its reason cites.
+- **Affects:** B-918, B-906, B-914, B-955, B-429, B-977 and B-979 (E6-Q1: the `ui` level and
+  `--ac` leave their specs); B-903 and B-429 (E6-Q2); B-907 (E6-Q3: its `report` family goes;
+  B-975's open point on the writer closes); B-908 and B-525 (E6-Q4); B-917, B-020, B-907 and
+  B-918 (E6-Q5: the length of `jh=`); B-906, B-914 and B-920 (E6-Q6); B-920, B-915 and B-906
+  (E6-Q7); B-922 (E6-Q8); B-436 (E6-Q9); B-292 (E6-Q10); B-946 (E6-Q11); B-019 (E6-Q12);
+  FIX-021 (E6-Q13); B-806 (the Craft Sharing Protocol, filed by this commit and waiting for the
+  owner). This commit rewrites the open points of these items and of the items the log already
+  answered, and changes no status file but OD-66's and B-806's. The Story v1 specification is
+  not edited: it is 2 bytes below its cap and its test knows no label after E2, so its
+  `Open (B-907)` and `Open (B-917)` lines are answered in those items until a change note
+  folds them in.
+- **Source:** the owner's instruction in the session of 2026-12-14; the lead's read-only review
+  of the backlog's open points against this log, `docs/story/story-v1.md` and the code; the
+  Craft Sharing Protocol's specification 0.19.0 and its reference implementation, read on
+  2026-12-14.
 
 ---
 

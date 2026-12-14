@@ -9,7 +9,7 @@
 //   --keep                                        keep the temporary workspaces
 //
 // Prints one JSON report on stdout. Exit 0 when everything passes (or matches "expect").
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +38,10 @@ function realTarget(file) {
     }
     target = path.join(realpathSync.native(dir), ...rest);
     if (!lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return target;
+    // A link to a pipe, a socket or a device (Linux's /dev/stdout, a process substitution) is never
+    // the tree, and its link text (`pipe:[N]`) is no path: write through the link itself.
+    const behind = statSync(target, { throwIfNoEntry: false });
+    if (behind && !behind.isFile() && !behind.isDirectory()) return target;
     target = path.resolve(path.dirname(target), readlinkSync(target));
   }
   throw new GateError(`too many symbolic links behind the report path ${file}`);

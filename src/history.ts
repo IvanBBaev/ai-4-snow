@@ -37,6 +37,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "./config.js";
+import { maskLogLine } from "./mask.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, retryFs, type Lock, type LockOptions } from "./lock.js";
 
 export const HISTORY_VERSION = 2;
@@ -62,7 +63,9 @@ export interface StartedEntry {
   /** B-017: a run's input hash, as its dry run prints it (B-239 turns it into an HMAC). */
   inputHash?: string;
   scriptSha256?: string;
+  /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptSha256` is the hash of the script as sent. */
   script?: string;
+  scriptMasked?: true;
 }
 
 export interface Outcome {
@@ -954,12 +957,50 @@ function appendLine(file: string, line: HistoryLine): void {
   }
 }
 
+const masked = (text: string): string => maskLogLine(text).value;
+const maskedOr = <T extends string | null | undefined>(text: T): T => (typeof text === "string" ? (masked(text) as T) : text);
+
+/**
+ * The line with the secrets of its free text masked (B-276): the kept script (and `scriptMasked`
+ * says so), the reason, the ticket, the outcome's message, a blocked line's message and its
+ * suppression reasons. The masker is B-250's; the line's other fields hold no free text.
+ */
+export function maskLine(line: HistoryLine): HistoryLine {
+  if (line.kind === "started") {
+    const { script, reason, ticket, ticketWaiver, ...rest } = line;
+    return {
+      ...rest,
+      reason: maskedOr(reason),
+      ticket: maskedOr(ticket),
+      ...(ticketWaiver !== undefined ? { ticketWaiver: masked(ticketWaiver) } : {}),
+      ...(script !== undefined ? { script: masked(script), scriptMasked: true as const } : {}),
+    };
+  }
+  if (line.kind === "finished") {
+    const { outcome } = line;
+    return {
+      ...line,
+      outcome: {
+        ...outcome,
+        ...(outcome.message !== undefined ? { message: masked(outcome.message) } : {}),
+        ...(outcome.failure !== undefined ? { failure: masked(outcome.failure) } : {}),
+      },
+    };
+  }
+  const { analysis } = line;
+  return {
+    ...line,
+    message: masked(line.message),
+    ...(analysis?.suppressions ? { analysis: { ...analysis, suppressions: analysis.suppressions.map((s) => ({ ...s, reason: masked(s.reason) })) } } : {}),
+  };
+}
+
 /** Appends one line to the instance's history (after the sweep, and the file's own scrub) and returns the file. */
 export function appendHistory(instance: string, line: HistoryLine, home: string = dataHome(), options: HistoryOptions = {}): string {
   sweepHistory(home, options);
   const file = historyFile(instance, home);
   if (!isScrubbed(file)) scrubFile(file, options);
-  appendLine(file, line);
+  appendLine(file, maskLine(line));
   return file;
 }
 

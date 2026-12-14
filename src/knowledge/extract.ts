@@ -631,12 +631,17 @@ export interface PageTarget {
 /** Code-point order, as sys_ids (lower-case hex) are assumed to sort on the instance. Provisional: verify with B-219. */
 const after = (a: string, b: string): boolean => a > b;
 
-/** The attribution trailer of page `page` of a dataset (B-257): `// ai-4-snow <version> discover <id> <dataset> p<n> …`. */
+/**
+ * The attribution trailer of page `page` of a dataset (B-257): `// ai-4-snow <version> discover <id> <dataset> p<n>`.
+ * Id only: the reason and the ticket go once, in the info script's trailer, so the instance's
+ * execution history keeps one copy and each page stays attributed through the id (B-276).
+ */
 export function pageTrailer(attribution: Attribution, spec: DatasetSpec, page: number): string {
-  return attributionTrailer(attribution, spec.file, `p${page}`);
+  const { reason: _reason, ticket: _ticket, ...idOnly } = attribution;
+  return attributionTrailer(idOnly, spec.file, `p${page}`);
 }
 
-/** The attribution trailer of the instance info script (B-257): `// ai-4-snow <version> discover <id> info …`. */
+/** The attribution trailer of the instance info script, the discover's first posted script (B-257): `// ai-4-snow <version> discover <id> info [reason: …] [ticket: …]`. */
 export function infoTrailer(attribution: Attribution): string {
   return attributionTrailer(attribution, "info");
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { CHUNK_SIZE, markersFor, newNonce, parseOutput, scriptLiteral, wrapScript } from "../build/protocol.js";
+import { attributionTrailer, CHUNK_SIZE, markersFor, newNonce, parseOutput, sanitiseReason, scriptLiteral, wrapScript } from "../build/protocol.js";
 import { parseEs5 } from "./support/server-scripts.mjs";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
@@ -403,4 +403,14 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   );
   assert.deepEqual([emitted.error.kind, emitted.error.missing], [undefined, undefined]);
   assert.equal(helperRuntime.writes.length, writes + 1);
+});
+
+test("the trailer's reason is masked and its 120-character cut never splits a surrogate pair (B-276)", () => {
+  assert.equal(sanitiseReason("rotate password=hunter2-planted AKIAIOSFODNN7EXAMPLE"), "rotate password=[REDACTED:secret] [REDACTED:secret]");
+  const cut = sanitiseReason("x".repeat(118) + "😀😀😀");
+  assert.equal(cut, `${"x".repeat(118)}😀…`);
+  assert.doesNotMatch(cut, /[\ud800-\udbff](?![\udc00-\udfff])/);
+  assert.equal(Array.from(sanitiseReason("😀".repeat(200))).length, 120);
+  const run = { version: "1.2.3", command: "run", id: "r1" };
+  assert.equal(attributionTrailer({ ...run, ticket: "CHG1 AKIAIOSFODNN7EXAMPLE" }), "// ai-4-snow 1.2.3 run r1 ticket: CHG1 [REDACTED:secret]");
 });

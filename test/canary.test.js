@@ -104,6 +104,18 @@ const CASES = [
     setup: (env) => writeFileSync((mkdirSync(dataDir(env), { recursive: true }), path.join(dataDir(env), "history")), "a file"),
     exit: EXIT.ok,
   },
+  {
+    name: "run: the password in --reason and --ticket reaches neither a trailer nor the journal",
+    argv: run("--reason", `password=${CANARY}`, "--ticket", "AKIAIOSFODNN7EXAMPLE"),
+    answers: scriptsBackground(scriptResult(1)),
+    exit: EXIT.ok,
+  },
+  {
+    name: "discover: the password in --reason reaches no page trailer and not the journal",
+    argv: ["discover", "-i", "dev", "--reason", `password=${CANARY}`],
+    answers: scriptsBackground(discoveryAnswer()),
+    exit: EXIT.ok,
+  },
   { name: "run: protected instance", argv: run(), profile: { protected: true }, answers: {}, exit: EXIT.notSent },
   {
     name: "run: protected instance from CI",

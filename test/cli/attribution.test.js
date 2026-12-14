@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import ts from "typescript";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
-import { readHistory } from "../../build/history.js";
-import { DATASETS, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
-import { attributionTrailer, sanitiseReason } from "../../build/protocol.js";
+import { appendHistory, historyFile, readHistory } from "../../build/history.js";
+import { DATASETS, extract, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
+import { attributionTrailer, sanitiseReason, withTrailer } from "../../build/protocol.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
@@ -96,7 +97,7 @@ function pagingInstance() {
   );
 }
 
-test("every script a discover posts carries the trailer: its history id, what it reads, reason and ticket (B-257)", async () => {
+test("every script a discover posts carries the trailer: its history id and what it reads; the info script also the reason and ticket (B-257, B-276)", async () => {
   for (const [flags, why] of [
     [[], ""],
     [["--reason", "map the\nincident */ model", "--ticket", "CHG0002"], " reason: map the incident * / model ticket: CHG0002"],
@@ -108,7 +109,7 @@ test("every script a discover posts carries the trailer: its history id, what it
     const [{ started }] = readHistory("dev", dataDir(env));
     const expected = [
       [INSTANCE_SCRIPT, `// ai-4-snow ${version} discover ${started.id} info${why}`],
-      ...DATASETS.map((spec) => [pageScript(spec, ""), `// ai-4-snow ${version} discover ${started.id} ${spec.file} p1${why}`]),
+      ...DATASETS.map((spec) => [pageScript(spec, ""), `// ai-4-snow ${version} discover ${started.id} ${spec.file} p1`]),
     ];
     const posted = postedScripts(instance);
     assert.equal(posted.length, expected.length);
@@ -208,4 +209,79 @@ test("a protected confirmation without --reason exits 64 with zero requests", as
     assert.deepEqual(instance.calls, []);
     assert.ok(!`${stdout}${stderr}`.includes("allow-protected"));
   }
+});
+
+// B-276: a discover posts the reason and the ticket once, in the info script's trailer.
+test("a discover of 40 pages posts the reason and the ticket once; every page keeps its id", async () => {
+  const spec = { ...DATASETS.find((d) => d.file === "tables"), pageSize: 1 };
+  const rows = Array.from({ length: 40 }, (_, i) => [`t${i}`, `table_${i}`, `Table ${i}`, "", "global", "0"]);
+  const posted = [];
+  const executor = {
+    async exec(script, options) {
+      posted.push(withTrailer(script, options.trailer));
+      return { ok: true, result: script === INSTANCE_SCRIPT ? KNOWLEDGE.info : keysetPage(rows, script) };
+    },
+  };
+  const attribution = { version: "1.0.0", command: "discover", id: "d1", reason: "map the model", ticket: "CHG0003" };
+  await extract(executor, undefined, [spec], attribution);
+  assert.ok(posted.length >= 41);
+  assert.equal(posted.filter((text) => text.includes("map the model")).length, 1);
+  assert.equal(posted.filter((text) => text.includes("CHG0003")).length, 1);
+  assert.match(posted[0], /\n\/\/ ai-4-snow 1\.0\.0 discover d1 info reason: map the model ticket: CHG0003$/);
+  posted.slice(1).forEach((text, i) => assert.ok(text.endsWith(`\n// ai-4-snow 1.0.0 discover d1 tables p${i + 1}`), `page ${i + 1}`));
+});
+
+const SECRET = "hunter2-planted-4711";
+const TOKEN = "AKIAIOSFODNN7EXAMPLE";
+
+test("a planted secret in the script, reason, ticket or platform message reaches neither the journal nor the trailer (B-276)", async () => {
+  const { env } = setup();
+  const script = path.join(tempDir("ai4snow-attr-"), "s.js");
+  writeFileSync(script, `var password = "${SECRET}";\nvar key = "${TOKEN}";\nreturn 1;`);
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const { exit } = await runCli(["run", script, "-i", "dev", "--reason", `rotate password=${SECRET}`, "--ticket", TOKEN], {
+    env,
+    fetchImpl: instance.fetchImpl,
+  });
+  assert.equal(exit, 0);
+  const journal = readFileSync(historyFile("dev", dataDir(env)), "utf8");
+  const trailer = postedScripts(instance)[0]
+    .split("\n")
+    .find((line) => line.startsWith("// ai-4-snow "));
+  for (const text of [journal, trailer]) {
+    assert.ok(!text.includes(SECRET) && !text.includes(TOKEN));
+  }
+  assert.match(trailer, /reason: rotate password=\[REDACTED:secret\] ticket: \[REDACTED:secret\]$/);
+  const started = journal
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find((entry) => entry.kind === "started");
+  assert.equal(started.scriptMasked, true);
+  assert.match(started.script, /var password = "\[REDACTED:secret\]";/);
+  assert.equal(started.scriptSha256, createHash("sha256").update(readFileSync(script, "utf8")).digest("hex"));
+});
+
+test("the journal masks the secrets of an outcome message, a blocked message and a suppression reason (B-276)", () => {
+  const home = tempDir("ai4snow-attr-");
+  const base = { v: 2, id: "r1", at: "2026-01-01T00:00:00.000Z" };
+  appendHistory("dev", { ...base, kind: "finished", outcome: { ok: false, failure: "script", message: `bad password=${SECRET}` } }, home);
+  appendHistory(
+    "dev",
+    {
+      ...base,
+      kind: "blocked",
+      command: "run",
+      instance: "dev",
+      decision: "blocked",
+      failure: "blocked",
+      message: `refused token=${SECRET}`,
+      flags: {},
+      analysis: { engine: "e", decision: "blocked", findings: [], suppressions: [{ rule: "R", line: 1, reason: `ok ${TOKEN}` }] },
+    },
+    home,
+  );
+  const journal = readFileSync(historyFile("dev", home), "utf8");
+  assert.ok(!journal.includes(SECRET) && !journal.includes(TOKEN));
+  assert.equal(journal.split("[REDACTED:secret]").length - 1, 3);
 });

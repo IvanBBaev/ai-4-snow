@@ -29,6 +29,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { PRECONDITION_KINDS, type PreconditionKind } from "./errors.js";
+import { maskLogLine } from "./mask.js";
 import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
 import { preludeParts, type PreludeParams, type PreludeSlot, type SlotName } from "./prelude/index.js";
 import { packageVersion } from "./version.js";
@@ -544,17 +545,21 @@ const REASON_MAX = 120;
  * One line, no comment terminator, at most 120 characters (PRD-07, SEC-R-06). NFKC first, then
  * no invisible format character (Unicode Cf: zero-width spaces and joiners, the soft hyphen, the
  * BOM, bidi controls), so neither the trailer nor the history holds text that reads otherwise
- * than it compares (B-227).
+ * than it compares (B-227). Its secrets are masked (B-250) before the cut, which keeps whole
+ * code points (B-276).
  */
 export function sanitiseReason(reason: string): string {
-  const flat = reason
-    .normalize("NFKC")
-    .replace(/\p{Cf}+/gu, "")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-    .replace(/\*\//g, "* /")
-    .replace(/\s+/g, " ")
-    .trim();
-  return flat.length > REASON_MAX ? `${flat.slice(0, REASON_MAX - 1)}…` : flat;
+  const flat = maskLogLine(
+    reason
+      .normalize("NFKC")
+      .replace(/\p{Cf}+/gu, "")
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+      .replace(/\*\//g, "* /")
+      .replace(/\s+/g, " ")
+      .trim(),
+  ).value;
+  const points = Array.from(flat);
+  return points.length > REASON_MAX ? `${points.slice(0, REASON_MAX - 1).join("")}…` : flat;
 }
 
 /** Who posts a script and why: the part of its attribution trailer that every script of one command shares. */

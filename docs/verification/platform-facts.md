@@ -3,6 +3,8 @@
 One row per fact about the platform, written by hand in register form. The rules, the areas, the
 columns and the statuses are in [README.md](README.md); a `provisional` row gates nothing.
 
+Employer instances are no longer used: D6 ended 2026-12-13; their facts stay `provisional` until a PDI observes them.
+
 | id | fact | generator | script sha256 | CLI commit | oracle | control | result | family | patch | domain separation | session zone | date | status | source | gates |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | PF-a-1 | The size of a large development instance | none | none | none | none | none | observed on one instance of family Australia: 11,329 tables, about 285,000 dictionary rows, 70 custom applications and about 10,600 active custom scripts | Australia | 5 | none | none | 2026-12-12 | provisional | validation | nothing |

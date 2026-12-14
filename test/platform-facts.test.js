@@ -7,7 +7,9 @@
 // date YYYY-MM-DD, the register form, a provisional row that gates something, a sys_id, a hash or a
 // commit of another form, a row with the wrong number of cells, a header without a column, and a
 // table that a blank line splits, that lacks its delimiter row or that has a row without its leading
-// pipe, so that no row escapes the checks.
+// pipe, so that no row escapes the checks. B-153 (OD-63 E3-Q1; OD-58 I4-Q30): one window line above
+// the table, `D6 ended <date>` and nothing else, and a row seen only on employer instances stays
+// provisional until a PDI observes it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,6 +37,11 @@ const COLUMNS = [
 const STATUSES = ["provisional", "observed", "verified-family", "contradicted"];
 const SOURCES = ["validation", "employer", "pdi"];
 const SYS_ID = /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/i;
+/** The day OD-63 (E3-Q1) ended the validation window; only a decision epoch changes it. */
+const D6_ENDED = "2026-12-13";
+const WINDOW_LINE = (date) => `Employer instances are no longer used: D6 ended ${date}; their facts stay \`provisional\` until a PDI observes them.`;
+/** A line that speaks of the window: it must be the one window line. */
+const WINDOWISH = /D6|no longer used|window/i;
 
 /** A table line's cells, trimmed; an escaped pipe stays inside its cell. */
 function cells(line) {
@@ -77,13 +84,32 @@ function factTable(text) {
   return { header, headerLine: start + 1, delimited, rows, strays };
 }
 
+/** The window line's problems: exactly one, above the table, the exact text with OD-63's date. */
+function windowProblems(text, headerLine) {
+  const lines = text.split("\n");
+  // Any prose line that speaks of the window, above or below the table; table rows and headings aside.
+  const found = lines.flatMap((line, k) => (WINDOWISH.test(line) && !/^\s*[|#]/.test(line) ? [{ line, number: k + 1 }] : []));
+  if (found.length === 0) return ["no window line above the fact table"];
+  const out = [];
+  if (found.length > 1) out.push(`${found.length} window lines: one only`);
+  for (const { line, number } of found) {
+    const date = /D6 ended (\S+?);/.exec(line)?.[1];
+    if (number > headerLine) out.push(`line ${number}: a window line below the fact table`);
+    else if (!date) out.push(`line ${number}: the window line has no date`);
+    else if (line !== WINDOW_LINE(date)) out.push(`line ${number}: the window line says more or other than "${WINDOW_LINE("<date>")}"`);
+    else if (date !== D6_ENDED) out.push(`line ${number}: the window line's date ${date} is not OD-63's ${D6_ENDED}`);
+  }
+  return out;
+}
+
 /** Every way the text breaks the register's format; [] when it holds. */
 function problems(text) {
   const { header, headerLine, delimited, rows, strays } = factTable(text);
   if (!header.length) return ["no fact table: no header row that starts with `| id |`"];
+  const windowed = windowProblems(text, headerLine);
   const missing = COLUMNS.filter((column) => !header.includes(column));
   if (missing.length) return missing.map((column) => `the header lacks the column "${column}"`);
-  const found = [];
+  const found = [...windowed];
   if (!delimited) found.push(`line ${headerLine + 1}: not the delimiter row the header needs`);
   for (const line of strays) found.push(`line ${line}: a table line after the fact table ends`);
   if (!rows.length) return [...found, "the fact table has no rows"];
@@ -112,6 +138,9 @@ function problems(text) {
       for (const column of header) if (row.get(column) === "none") fail(`none in ${column}, which only a provisional row may hold`);
     }
     if (status === "provisional" && row.get("gates") !== "nothing") fail("a provisional row gates nothing");
+    if (STATUSES.includes(status) && status !== "provisional" && source && !sources.includes("pdi")) {
+      fail("a fact seen only on an employer instance stays provisional until a PDI observes it");
+    }
     const family = row.get("family");
     if (family && !row.get("result").startsWith(`observed on one instance of family ${family}`)) {
       fail(`the result does not open with "observed on one instance of family ${family}"`);
@@ -243,4 +272,26 @@ test("a blank line that splits the table, a missing delimiter row or a row witho
   ]) {
     assert.match(problems(text.join("\n")).join("\n"), new RegExp(`\\(${id}\\): none in generator, which only a provisional row may hold$`, "m"), id);
   }
+});
+
+test("the window line: one, above the fact table, `D6 ended <date>` with OD-63's date and nothing else (B-153)", () => {
+  const line = WINDOW_LINE(D6_ENDED);
+  assert.ok(register.split("\n").includes(line), "the register holds the window line");
+  assert.deepEqual(windowProblems(register, factTable(register).headerLine), []);
+  const swapped = (replacement) => problems(register.replace(line, replacement)).join("\n");
+  assert.match(swapped(line.replace("Employer instances", "Employer instances of one customer")), /: the window line says more or other than /);
+  assert.match(swapped(`${line} The profiles were removed.`), /: the window line says more or other than /);
+  assert.match(swapped(line.replace(`D6 ended ${D6_ENDED};`, "D6 ended;")), /: the window line has no date$/m);
+  assert.match(swapped(line.replace(D6_ENDED, "2026-12-14")), /: the window line's date 2026-12-14 is not OD-63's 2026-12-13$/m);
+  assert.match(swapped(`${line}\n\n${line}`), /^2 window lines: one only$/m);
+  assert.match(problems(`${register.trimEnd()}\n\n${line}\n`).join("\n"), /: a window line below the fact table$/m);
+  assert.match(swapped(""), /^no window line above the fact table$/m);
+});
+
+test("a row seen only on employer instances that is not provisional fails; the same row with a PDI observation passes (B-153)", () => {
+  for (const source of ["validation", "employer", "validation, employer"]) {
+    assert.match(problemsOf({ ...FILLED, source }), /: a fact seen only on an employer instance stays provisional until a PDI observes it$/m, source);
+    assert.deepEqual(problems(plant({ ...FILLED, source: `${source}, pdi` })), [], source);
+  }
+  assert.deepEqual(problems(plant({ source: "validation", status: "provisional", gates: "nothing" })), []);
 });

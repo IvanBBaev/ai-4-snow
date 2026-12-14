@@ -25,10 +25,23 @@ seen on an employer instance is recorded there as `provisional` (OD-63 E3-Q1; B-
 5. A `provisional` row gates nothing: no switch, criterion or conformance case rests on it, and
    its `gates` cell reads `nothing`.
 6. A fact seen on an employer instance is `provisional` until a PDI observes it (OD-58 I4-Q30,
-   OD-61 E1-SF-4, OD-63 E3-Q1). Each row records its `source`, and whether that is `validation` or
-   `employer` only the analysis session knows. B-153 adds the window's line above the table and
-   the test of this rule.
+   OD-61 E1-SF-4, OD-63 E3-Q1): a row whose sources are only `validation` or `employer` reads
+   `provisional` until a `pdi` observation lifts it, and RO-2, RO-5 and RO-6, which no PDI can
+   repeat, stay `provisional`. Each row records its `source`, and whether that is `validation` or
+   `employer` only the analysis session knows (B-990).
 7. An id is never reused or renumbered: markers in the code cite it (B-137).
+
+### The window
+
+One line above the fact table reads `Employer instances are no longer used: D6 ended 2026-12-13;
+their facts stay provisional until a PDI observes them` (OD-63 E3-Q1; OD-58 I4-Q30), written once
+with B-990's rows and before B-125's cleanup. It counts no instance and names no family, and says
+nothing else: no reason, instance, host, employer, user, account of use or of the cleanup.
+
+The window ended: no employer instance is used any more, the lead's probes RO-1…RO-6 and R1…R6
+included, and facts come from PDIs only. Reopening any employer instance needs the instance
+owner's written authorisation and a decision epoch, which would re-specify the line. There is no
+paused or resumed state and no date check, as nothing expires any more.
 
 ### Columns
 

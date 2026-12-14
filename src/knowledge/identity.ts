@@ -4,10 +4,11 @@
 // named by profile until OD-08 decides the knowledge key (B-303).
 //
 // Live identity and staleness (B-312, KNW-17): every run's meta marker reports the build tag,
-// instance_name and instance_id (cheap property reads, R-11). The CLI keeps the last one in
-// <knowledge>/<instance>/live.json and compares it with the build: staleness is a property of
-// the instance, never written into the immutable build. STALE.md sits next to current.txt
-// while the knowledge is stale, so readers that bypass the CLI see it too.
+// instance_name and instance_id (cheap property reads, R-11). The CLI keeps the last one of each
+// instance in <knowledge>/<instance>/live.json (FIX-020) and compares a build with its own
+// instance's: staleness is a property of the instance, never written into the immutable build.
+// STALE.md sits next to current.txt while the knowledge is stale, so readers that bypass the CLI
+// see it too; a run against another host leaves it.
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -125,6 +126,8 @@ export function identityHint(profile: string): string {
 export const LIVE_FILE = "live.json";
 export const STALE_FILE = "STALE.md";
 export const LIVE_FORMAT = 1;
+/** live.json keeps the last record of at most this many instances, newest first (FIX-020). */
+const LIVE_INSTANCES_MAX = 8;
 /**
  * After this many days since the last full discover, `discover --incremental` reads everything
  * again (AI4SNOW_KB_MAX_AGE_DAYS overrides it). Age never makes knowledge stale (OD-16).
@@ -132,7 +135,13 @@ export const LIVE_FORMAT = 1;
 export const DEFAULT_KB_MAX_AGE_DAYS = 30;
 const DAY_MS = 86_400_000;
 
-/** live.json: the last identity a run's meta marker reported. */
+/**
+ * live.json: the last identity a run's meta marker reported, at the top, and in `others` the last
+ * one of each other instance (by instance key, newest first; FIX-020), so a run against another
+ * host never replaces the record a build of the first instance is judged by. A file written
+ * before FIX-020 holds one record, which counts for its own host only; a reader that knows one
+ * record still reads the last one.
+ */
 export interface LiveRecord {
   format: number;
   /** ISO time of the run that reported it. */
@@ -142,6 +151,8 @@ export interface LiveRecord {
   build?: string;
   instanceName?: string;
   instanceId?: string;
+  /** The other instances' last records, newest first (FIX-020); only at the top of live.json. */
+  others?: LiveRecord[];
 }
 
 /**
@@ -190,7 +201,8 @@ const sameInstanceHost = (a: string, b: string): boolean => {
   }
 };
 
-const differs = (live: string | undefined, known: string | undefined): boolean =>
+/** Two identity values that are both known and differ, trimmed and case-insensitive. */
+export const differs = (live: string | undefined, known: string | undefined): boolean =>
   Boolean(live && known && live.trim().toLowerCase() !== known.trim().toLowerCase());
 
 export interface StalenessInput {
@@ -201,13 +213,22 @@ export interface StalenessInput {
 }
 
 /**
- * Compares a knowledge build with the last live marker. A marker from before the
- * build, or from another host (a re-pointed profile is refused by the host binding), says
- * nothing about it and is ignored.
+ * The record of `host`'s instance: `live` itself or one live.json keeps under `others` (FIX-020);
+ * undefined when none is of that instance.
+ */
+export function liveFor(live: LiveRecord | undefined, host: string): LiveRecord | undefined {
+  return live ? [live, ...(live.others ?? [])].find((record) => sameInstanceHost(record.host, host)) : undefined;
+}
+
+/**
+ * Compares a knowledge build with the last live marker of its own instance, which live.json keeps
+ * per instance (FIX-020). A marker from before the build, or only from another host (a re-pointed
+ * profile is refused by the host binding), says nothing about it and is ignored.
  */
 export function assessStaleness({ meta, identity, live }: StalenessInput): Staleness {
   const taken = Date.parse(meta.discoveredAt);
-  const usable = live && sameInstanceHost(live.host, meta.host) && Date.parse(live.at) >= (Number.isNaN(taken) ? Infinity : taken) ? live : undefined;
+  const own = liveFor(live, meta.host);
+  const usable = own && Date.parse(own.at) >= (Number.isNaN(taken) ? Infinity : taken) ? own : undefined;
   const name = identity?.fingerprint.instanceName || meta.identity?.instanceName || "";
   const id = identity?.fingerprint.instanceId || meta.identity?.instanceId || "";
   const build = meta.buildId || "the build";
@@ -248,14 +269,8 @@ export function staleAdvice(reason: StaleReason, profile: string): string {
 
 const isRecordValue = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** live.json of an instance's knowledge root, or undefined when absent or not one this version reads. */
-export function readLive(root: string): LiveRecord | undefined {
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(path.join(root, LIVE_FILE), "utf8"));
-  } catch {
-    return undefined;
-  }
+/** One record of live.json, without its `others`; undefined when it is not one this version reads. */
+function parseLiveRecord(value: unknown): LiveRecord | undefined {
   if (
     !isRecordValue(value) ||
     value.format !== LIVE_FORMAT ||
@@ -265,7 +280,41 @@ export function readLive(root: string): LiveRecord | undefined {
   )
     return undefined;
   for (const key of ["build", "instanceName", "instanceId"]) if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
-  return value as unknown as LiveRecord;
+  const { others: _others, ...record } = value;
+  return record as unknown as LiveRecord;
+}
+
+/**
+ * live.json of an instance's knowledge root: the last record, with the other instances' records
+ * it keeps (FIX-020); undefined when absent or not one this version reads. An entry of `others`
+ * that does not read is dropped, never the file; at most LIVE_INSTANCES_MAX records are read.
+ * With `newer` (a run's own record), the file as it reads once `newer` is recorded: `newer` on top,
+ * in place of its own instance's record, so a run is judged by its record over the stored ones.
+ */
+export function readLive(root: string, newer?: LiveRecord): LiveRecord | undefined {
+  const stored = readStoredLive(root);
+  if (!newer) return stored;
+  const { others: _others, ...last } = newer;
+  const records: LiveRecord[] = [last];
+  for (const { others: _kept, ...record } of stored ? [stored, ...(stored.others ?? [])] : []) {
+    if (records.length < LIVE_INSTANCES_MAX && !records.some((known) => sameInstanceHost(known.host, record.host))) records.push(record);
+  }
+  const others = records.slice(1);
+  return others.length ? { ...last, others } : last;
+}
+
+function readStoredLive(root: string): LiveRecord | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(path.join(root, LIVE_FILE), "utf8"));
+  } catch {
+    return undefined;
+  }
+  const last = parseLiveRecord(value);
+  if (!last) return undefined;
+  const listed = isRecordValue(value) && Array.isArray(value.others) ? (value.others as unknown[]).slice(0, LIVE_INSTANCES_MAX - 1) : [];
+  const others = listed.map(parseLiveRecord).filter((record): record is LiveRecord => record !== undefined);
+  return others.length ? { ...last, others } : last;
 }
 
 /** Instance-reported text flattened to printable ASCII on one line, capped. */
@@ -281,10 +330,14 @@ ${plain(stale.detail, 600)}.
 
 What to do: ${staleAdvice(stale.reason, profile)}.
 
-The build under builds/${plain(buildId)}/ is unchanged; this file goes away when a rebuild (or a run that finds the
-knowledge current again) clears the staleness. live.json next to it holds the last live identity a run reported.
+The build under builds/${plain(buildId)}/ is unchanged; this file goes away when a rebuild (or a run against this
+instance that finds the knowledge current again) clears the staleness; a run against another host leaves it. live.json
+next to it holds the last live identity reported for each instance.
 `;
 }
+
+/** The host in STALE.md's tag line, whose record flagged the build; undefined when the text has none. */
+const staleHost = (text: string): string | undefined => /^\[ai4snow\] instance=\S* host=(\S+) /m.exec(text)?.[1];
 
 export function writeAtomic(file: string, text: string): void {
   const temp = `${file}.tmp-${process.pid}`;
@@ -299,20 +352,32 @@ export function writeAtomic(file: string, text: string): void {
 
 /**
  * The local writes after a run: live.json when the marker carried an identity, and STALE.md
- * written (only when its text changes) or removed. Never touches a build.
+ * written (only when its text changes) or removed. live.json keeps the last record of each
+ * instance (FIX-020): the new one goes to the top and replaces only its own instance's, at most
+ * LIVE_INSTANCES_MAX in all. STALE.md is about the current build, whose host is `buildHost` (the
+ * host STALE.md names when it is not given): only a record of that instance removes it, the run's
+ * own or, with no new record, the stored one the run was judged by, once the build is not stale.
+ * So a run against another host never removes the current build's file, while one left about
+ * another host's build (a publish that could not remove it) goes at the first run that finds the
+ * current build current. A STALE.md this run could not read is never removed. The last writer wins
+ * without a lock: a profile points at one host at a time, so the runs that share its knowledge root
+ * write the same instance's record. Never touches a build.
  */
-export function recordLive(root: string, live: LiveRecord | undefined, staleText: string | undefined): void {
-  if (live) writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(live, null, 2)}\n`);
+export function recordLive(root: string, live: LiveRecord | undefined, staleText: string | undefined, buildHost?: string): void {
+  if (live) writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, live), null, 2)}\n`);
   const file = path.join(root, STALE_FILE);
-  if (staleText === undefined) {
-    rmSync(file, { force: true, maxRetries: 10, retryDelay: 100 });
-    return;
-  }
   let previous: string | undefined;
   try {
     previous = readFileSync(file, "utf8");
   } catch {
-    /* none yet */
+    /* none, or not readable */
   }
-  if (previous !== staleText) writeAtomic(file, staleText);
+  if (staleText !== undefined) {
+    if (previous !== staleText) writeAtomic(file, staleText);
+    return;
+  }
+  if (previous === undefined) return;
+  const owner = buildHost ?? staleHost(previous);
+  if (owner && !liveFor(live ?? readLive(root), owner)) return;
+  rmSync(file, { force: true, maxRetries: 10, retryDelay: 100 });
 }

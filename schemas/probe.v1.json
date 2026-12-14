@@ -94,7 +94,7 @@
     },
     "capabilities": {
       "type": "object",
-      "description": "B-613, probe --capabilities: what the compile test proved about the global scope. es2021 raises the global target of check and run until the build tag changes; unknown is not recorded.",
+      "description": "B-613, probe --capabilities: what the compile test proved about the global scope. es2021 raises the global target of check and run until a later record of the instance's host reports another build tag, instance_name or instance_id; unknown is not recorded.",
       "properties": {
         "globalEs": {
           "enum": [

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
 import { recordLive } from "../../build/knowledge/identity.js";
@@ -144,4 +144,36 @@ test("probe --capabilities on a global scope that compiles ES2021 raises the glo
   );
   const upgraded = await runCli(["check", "-", "-i", "dev"], { env, stdin: ES2015, now: () => FIXED_NOW + 120_000 });
   assert.deepEqual(upgraded.json.analysis.target, { scope: "global", es: "es5" });
+});
+
+test("FIX-020: a probe whose marker carries no build tag records its own host's last one, wherever live.json keeps it", async () => {
+  const { env } = setup();
+  const root = knowledgeDir("dev", dataDir(env));
+  mkdirSync(root, { recursive: true });
+  recordLive(root, { format: 1, at: new Date(FIXED_NOW - 60_000).toISOString(), host: "dev1.service-now.com", build: "glide-own" }, undefined);
+  // Another host ran last: its record is at the top of live.json.
+  recordLive(root, { format: 1, at: new Date(FIXED_NOW - 30_000).toISOString(), host: "dev2.service-now.com", build: "glide-other" }, undefined);
+  const compileError = scriptOutput((m) => [`${m.precondition}{"kind":"compile","detail":{"message":"syntax error","line":1}}`, `${m.meta}{"capture":{}}`]);
+  const { exit, json } = await runCli(["probe", "-i", "dev", "--capabilities"], { env, fetchImpl: fakeFetch(scriptsBackground(compileError)).fetchImpl });
+  assert.equal(exit, 0, JSON.stringify(json));
+  assert.deepEqual([json.capabilities.globalEs, json.capabilities.build], ["es5", "glide-own"]);
+});
+
+test("FIX-020: a later record of the probed host voids the capability wherever live.json keeps it: another build or identity, also when another host ran last", async () => {
+  const probed = "glide-fake-01-02-2026__patch0-fake";
+  for (const [later, es] of [
+    [{ build: "glide-next", instanceName: "fakeglide" }, "es5"],
+    [{ build: probed, instanceName: "fakeglide-reset" }, "es5"],
+    [{ build: probed, instanceName: "fakeglide" }, "es2021"],
+  ]) {
+    const { env } = setup();
+    const fake = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ ecmaVersion: 2021 }))));
+    assert.equal((await runCli(["probe", "-i", "dev", "--capabilities"], { env, fetchImpl: fake.fetchImpl })).json.capabilities.recorded, true);
+    const root = knowledgeDir("dev", dataDir(env));
+    recordLive(root, { format: 1, at: new Date(FIXED_NOW + 60_000).toISOString(), host: "dev1.service-now.com", ...later }, undefined);
+    // Another host ran last: its record is at the top of live.json, the probed host's under others.
+    recordLive(root, { format: 1, at: new Date(FIXED_NOW + 90_000).toISOString(), host: "dev2.service-now.com", build: "glide-other" }, undefined);
+    const checked = await runCli(["check", "-", "-i", "dev"], { env, stdin: ES2015, now: () => FIXED_NOW + 120_000 });
+    assert.equal(checked.json.analysis.target.es, es, JSON.stringify(later));
+  }
 });

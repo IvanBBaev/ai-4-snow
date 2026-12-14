@@ -411,6 +411,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- A run against another host no longer hides a clone recorded for an instance. `live.json` keeps
+  the last live identity of each instance (by instance key, the newest first, eight at most; the
+  one record of an older version's file counts for its own host only), a knowledge build is
+  judged by the record of its own instance (a run's own record over the stored ones), and a run
+  against another host, with a marker or without one, never replaces that record, relabels the
+  `STALE.md` it led to (which names the build's host) or removes it. A `probe --capabilities`
+  result is judged by its host's record too: a later record of that host with another build tag,
+  `instance_name` or `instance_id` voids it, also when another host ran last, and a probe whose
+  answer carries no build tag records its own host's last one. Before, such a run overwrote
+  `live.json` and deleted `STALE.md`, and with the profile pointed back `kb status` showed the
+  knowledge as current (`stale: false`) (FIX-020).
 - `discover --resume` no longer continues across a changed instance identity. The checkpoint
   records the instance's `instance_name` and `instance_id`; when either differs from what the
   instance on the same host reports now (a clone or reset), the resume exits 2 with

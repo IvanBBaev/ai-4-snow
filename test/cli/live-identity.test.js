@@ -139,6 +139,74 @@ test("a run without a marker (e.g. --raw) judges by the last live.json and leave
   assert.equal(readFileSync(path.join(root, LIVE_FILE), "utf8"), before);
 });
 
+test("FIX-020: a clone recorded for host A outlives a run against host B; pointed back to A, kb status still says identity", async () => {
+  const { env, script, root } = setup();
+  const clone = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance({ ...SAME, instanceId: "id-2" }).fetchImpl });
+  assert.equal(clone.json.kb.stale.reason, "identity");
+  const stale = readFileSync(path.join(root, STALE_FILE), "utf8");
+  // The profile now points to host B, another instance.
+  writeInstance(env, "dev", { host: "dev2.service-now.com" });
+  const other = await runCli(["run", script, "-i", "dev"], {
+    env,
+    fetchImpl: instance({ build: BUILD, instanceName: "dev2", instanceId: "id-9" }).fetchImpl,
+    now: () => FIXED_NOW + 1000,
+  });
+  assert.equal(other.exit, 0, other.stdout);
+  assert.equal(readFileSync(path.join(root, STALE_FILE), "utf8"), stale, "the run against B leaves A's STALE.md");
+  // Back to host A: the recorded clone is still in sight.
+  writeInstance(env, "dev");
+  const status = await runCli(["kb", "status", "-i", "dev"], { env, now: () => FIXED_NOW + 2000 });
+  assert.equal(status.exit, 0);
+  assert.equal(status.json.kb.stale.reason, "identity");
+  assert.match(status.json.kb.stale.detail, /instance_id id-2 .*a clone or reset is suspected/);
+  assert.equal((await runCli(["kb", "table", "incident", "-i", "dev"], { env })).exit, 64, "kb still refuses to serve it");
+});
+
+test("FIX-020: runs against host B, with or without a marker, never relabel or clear A's STALE.md; a matching run on A clears it", async () => {
+  const { env, script, root } = setup();
+  await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance({ ...SAME, instanceId: "id-2" }).fetchImpl });
+  const stale = readFileSync(path.join(root, STALE_FILE), "utf8");
+  assert.match(stale, /^\[ai4snow\] instance=dev1 host=dev1\.service-now\.com /m);
+  writeInstance(env, "dev", { host: "dev2.service-now.com" });
+  // No marker (as with --raw): judged by A's stored record, which still names A.
+  const raw = await runCli(["run", script, "-i", "dev"], {
+    env,
+    fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl,
+    now: () => FIXED_NOW + 1000,
+  });
+  assert.equal(raw.exit, 0, raw.stdout);
+  assert.equal(readFileSync(path.join(root, STALE_FILE), "utf8"), stale);
+  // B's marker: the run's kb.stale judges A's build by A's record, B's record joining live.json.
+  const marked = await runCli(["run", script, "-i", "dev"], {
+    env,
+    fetchImpl: instance({ build: BUILD, instanceName: "dev2", instanceId: "id-9" }).fetchImpl,
+    now: () => FIXED_NOW + 2000,
+  });
+  assert.equal(marked.json.kb.stale.reason, "identity");
+  assert.equal(readFileSync(path.join(root, STALE_FILE), "utf8"), stale);
+  // Back to A: a run whose marker matches the build again clears it.
+  writeInstance(env, "dev");
+  const back = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance(SAME).fetchImpl, now: () => FIXED_NOW + 3000 });
+  assert.equal(back.json.kb.stale, false);
+  assert.equal(existsSync(path.join(root, STALE_FILE)), false);
+});
+
+test("FIX-020: a STALE.md about host A left by a publish of host B's build goes at the first run that finds B's build current", async () => {
+  const { env, script, root } = setup();
+  await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance({ ...SAME, instanceId: "id-2" }).fetchImpl });
+  const stale = readFileSync(path.join(root, STALE_FILE), "utf8");
+  // The profile points to host B and B's build is published; the old STALE.md stays, as when an open handle kept it.
+  writeInstance(env, "dev", { host: "dev2.service-now.com" });
+  const other = { instanceName: "dev2", instanceId: "id-9" };
+  writeKnowledge("dev", "dev2.service-now.com", plausible({ ...knowledge, info: { ...info, ...other } }), 1, dataDir(env), {
+    now: () => new Date(FIXED_NOW - DAY / 2),
+  });
+  writeFileSync(path.join(root, STALE_FILE), stale);
+  const current = await runCli(["run", script, "-i", "dev"], { env, fetchImpl: instance({ build: BUILD, ...other }).fetchImpl, now: () => FIXED_NOW + 1000 });
+  assert.equal(current.json.kb.stale, false);
+  assert.equal(existsSync(path.join(root, STALE_FILE)), false);
+});
+
 test("age alone never makes knowledge stale; kb status reports it as ageDays (OD-16)", async () => {
   const { env } = setup();
   const later = () => FIXED_NOW + 400 * DAY;

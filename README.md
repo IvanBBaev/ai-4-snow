@@ -509,8 +509,9 @@ stop the run; they come back in `analysis`.
   match wins: `--es`; for `check --scope <sys_id|namespace>`, the scope's `js_level` in the
   instance's knowledge (`es_latest` → es2021, `helsinki_es5`, `traditional` or empty → es5; a
   scope the current knowledge does not list is `KB-UNKNOWN-SCOPE`, exit 64); in the global scope,
-  the result of `probe --capabilities` while the instance still runs the build tag it was taken
-  on; else es5. `probe --capabilities` posts one compile test with ES2015+ syntax and no table
+  the result of `probe --capabilities` until a later record of its host (wherever `live.json`
+  keeps it) shows another build tag, `instance_name` or `instance_id` (FIX-020); else es5.
+  `probe --capabilities` posts one compile test with ES2015+ syntax and no table
   (it needs the user's consent like any run, and is kept in history): a compilation error
   records `es5`, a clean run records `es2021` in `<data>/knowledge/<instance>/capabilities.json`
   (`capabilities` in its output). Even at es2021, `let`/`const` stay `ES-LEVEL` in the global
@@ -792,8 +793,12 @@ point, so output is the same whatever the locale.
 
 Staleness: every run's meta marker reports the build tag, `instance_name` and `instance_id`
 (cheap property reads, never a database query; the property names are provisional until
-B-219). The CLI keeps the last one in `<data>/knowledge/<instance>/live.json` and compares it
-with the knowledge build; the build itself is never changed. A `discover --resume` that stops at
+B-219). The CLI keeps the last one of each instance in `<data>/knowledge/<instance>/live.json`
+(by instance key, the newest first, eight at most) and compares a knowledge build with the record
+of its own instance: a run's own record when it ran against that instance, else the stored one.
+A run against another host never replaces that record (FIX-020); a `live.json` of an older
+version holds one record, which counts for its own host only. The build
+itself is never changed. A `discover --resume` that stops at
 a changed identity records the one it read the same way, when the current build is of the
 profile's host (FIX-021). `run` (when the instance has
 knowledge) and `kb status` carry `kb.stale`: `false`, or `{reason, detail}` with the most severe
@@ -809,7 +814,11 @@ Age alone never makes knowledge stale: it stays in use until it contradicts the 
 (OD-16). `kb status` reports `ageDays` as information.
 
 While the knowledge is stale, `STALE.md` sits next to `current.txt` (so readers that bypass the
-CLI see it too); the next run that finds it current again, or a `discover`, removes it.
+CLI see it too); the next run against its instance that finds it current again, or a `discover`,
+removes it. It names the build's own host, so a run against another host, with a marker or
+without one, never relabels or removes it, and a profile pointed back still shows a recorded clone;
+one left about another host's build (by a publish that could not remove it) goes at the first run
+that finds the current build current (FIX-020).
 
 ```sh
 ai-4-snow discover -i dev                 # (re)build, e.g. after an upgrade

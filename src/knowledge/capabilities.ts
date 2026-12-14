@@ -2,14 +2,16 @@
 // `probe --capabilities` proved about the global scope, kept in
 // <knowledge>/<instance>/capabilities.json next to live.json. Like live.json it is a fact about
 // the instance, not about a knowledge build, so it is never written into an immutable build and
-// does not need a discover. A build-tag change invalidates it: when a later run's meta marker
-// (live.json) reports another glide.buildtag, the record no longer counts and the target is es5.
+// does not need a discover. A change of the instance invalidates it: when a later run's meta marker
+// for its host (live.json keeps one per instance, FIX-020) reports another glide.buildtag,
+// instance_name or instance_id, the record no longer counts and the target is es5.
 
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ES_LEVELS, ES_PROBE_RESULT, type GlobalCapability } from "../analyzer/target.js";
 import type { EsLevel } from "../analyzer/types.js";
-import { instanceKey, readLive, writeAtomic, type LiveRecord } from "./identity.js";
+import type { LiveIdentity } from "../protocol.js";
+import { differs, instanceKey, liveFor, readLive, writeAtomic, type LiveRecord } from "./identity.js";
 
 export const CAPABILITIES_FILE = "capabilities.json";
 export const CAPABILITIES_FORMAT = 1;
@@ -23,6 +25,9 @@ export interface CapabilityRecord {
   /** glide.buildtag the probe ran on (from its meta marker). */
   build: string;
   globalEs: EsLevel;
+  /** instance_name and instance_id of the probe's meta marker (FIX-020); absent when it reported none, or before FIX-020. */
+  instanceName?: string;
+  instanceId?: string;
 }
 
 /** What a probe run proved: `unknown` is inconclusive and is not recorded. */
@@ -61,12 +66,18 @@ export function readCapabilities(root: string): CapabilityRecord | undefined {
   if (!isRecordValue(value) || value.format !== CAPABILITIES_FORMAT) return undefined;
   if (typeof value.at !== "string" || Number.isNaN(Date.parse(value.at)) || typeof value.host !== "string" || typeof value.build !== "string") return undefined;
   if (!(ES_LEVELS as readonly unknown[]).includes(value.globalEs)) return undefined;
+  for (const key of ["instanceName", "instanceId"]) if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
   return value as unknown as CapabilityRecord;
 }
 
-export function recordCapabilities(root: string, record: Omit<CapabilityRecord, "format">): void {
+/** Writes the probe's capability record, with the identity its meta marker reported in `live` (FIX-020). */
+export function recordCapabilities(
+  root: string,
+  { live, ...record }: Omit<CapabilityRecord, "format" | "instanceName" | "instanceId"> & { live?: LiveIdentity | undefined },
+): void {
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  writeAtomic(path.join(root, CAPABILITIES_FILE), `${JSON.stringify({ format: CAPABILITIES_FORMAT, ...record }, null, 2)}\n`);
+  const identity = { ...(live?.instanceName ? { instanceName: live.instanceName } : {}), ...(live?.instanceId ? { instanceId: live.instanceId } : {}) };
+  writeAtomic(path.join(root, CAPABILITIES_FILE), `${JSON.stringify({ format: CAPABILITIES_FORMAT, ...record, ...identity }, null, 2)}\n`);
 }
 
 const sameKey = (a: string, b: string): boolean => {
@@ -79,12 +90,16 @@ const sameKey = (a: string, b: string): boolean => {
 
 /**
  * The capability record while it still holds for the instance `host` points to: same host, and
- * no live marker since the probe that reported another build tag. Undefined otherwise.
+ * no live marker of that host since the probe that reported another build tag, instance_name or
+ * instance_id. The host's own record counts wherever live.json keeps it, also when another host
+ * ran last (FIX-020). Undefined otherwise.
  */
 export function validCapability(record: CapabilityRecord | undefined, host: string, live: LiveRecord | undefined): GlobalCapability | undefined {
   if (!record || !sameKey(record.host, host)) return undefined;
-  const newer = live && sameKey(live.host, host) && Date.parse(live.at) >= Date.parse(record.at) ? live : undefined;
+  const own = liveFor(live, host);
+  const newer = own && Date.parse(own.at) >= Date.parse(record.at) ? own : undefined;
   if (newer?.build && newer.build.trim() !== record.build.trim()) return undefined;
+  if (newer && (differs(newer.instanceName, record.instanceName) || differs(newer.instanceId, record.instanceId))) return undefined;
   return { globalEs: record.globalEs, build: record.build };
 }
 

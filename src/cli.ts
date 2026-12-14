@@ -86,6 +86,7 @@ import {
   instanceKey,
   kbMaxAgeDays,
   knowledgeAgeDays,
+  liveFor,
   liveRecord,
   readLive,
   recordLive,
@@ -855,7 +856,7 @@ function markLive(
   const host = new URL(profile.baseUrl).host;
   const root = knowledgeDir(name, ctx.home);
   const observed = liveRecord(host, ctx.deps.now(), result.build, result.live);
-  const live = observed ?? readLive(root);
+  const live = readLive(root, observed);
   const checked = liveCheckedBuild(ctx, name, kb);
   const stale = kb && checked && kb.meta ? staleness(ctx, name, checked, kb.meta, live) : staleness(ctx, name, current, meta, live);
   output.kb = kb ? { ...kb.check, stale } : { build_id: current.id, stale };
@@ -865,7 +866,7 @@ function markLive(
   // STALE.md is about the current build, which --kb may not have named.
   const currentStale = !kb || checked?.id === current.id ? stale : staleness(ctx, name, current, meta, live);
   const key = readIdentity(name, ctx.home, current)?.key ?? name;
-  recordLive(root, observed, currentStale ? staleMarkdown(name, key, host, meta.buildId || current.id, currentStale) : undefined);
+  recordLive(root, observed, currentStale ? staleMarkdown(name, key, meta.host, meta.buildId || current.id, currentStale) : undefined, meta.host);
 }
 
 /** Run warnings from the stored knowledge and the run's meta marker; no extra request. */
@@ -1684,7 +1685,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   } else if (exec) {
     const judged = judgeProbe(exec);
     const root = knowledgeDir(profile.name, ctx.home);
-    const build = exec.build ?? readLive(root)?.build ?? "";
+    const build = exec.build ?? liveFor(readLive(root), host)?.build ?? "";
     // A compilation error means none of the test ran.
     probed.ran = exec.error?.kind === "compile" ? "no" : exec.ran;
     probed.capabilities = { globalEs: judged.globalEs, ...(build ? { build } : {}), recorded: false, detail: judged.detail };
@@ -1695,6 +1696,7 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
           host: host.toLowerCase(),
           build,
           globalEs: judged.globalEs as "es5" | "es2021",
+          live: exec.live,
         });
         probed.capabilities!.recorded = true;
       });

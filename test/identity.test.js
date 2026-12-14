@@ -1,6 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
@@ -332,6 +333,80 @@ test("liveRecord needs an identity in the marker; recordLive keeps the build unt
   assert.deepEqual(readdirSync(build.dir).sort(), files, "the build stays immutable");
   writeFileSync(path.join(root, LIVE_FILE), "{bad");
   assert.equal(readLive(root), undefined);
+});
+
+// FIX-020: live.json keeps the last record of each instance; a run against another host never clears one.
+const other = (extra = {}, at = TAKEN + 2000) => seen({ host: "acme2.service-now.com", instanceName: "acme_test", instanceId: "id9", ...extra }, at);
+
+test("FIX-020: each build is judged by its own instance's record, wherever live.json keeps it, never by another's", () => {
+  assert.equal(judge({ ...other(), others: [seen({ instanceId: "id2" })] }).reason, "identity", "its own record, kept under others");
+  assert.equal(judge({ ...other(), others: [seen()] }), false, "its own record, matching");
+  assert.equal(judge(other()), false, "only another instance's record says nothing about it");
+  const otherBuild = { ...snapshot, host: "acme2.service-now.com", identity: { instanceName: "acme_test", instanceId: "id9" } };
+  assert.equal(
+    judge({ ...seen({ instanceId: "id2" }), others: [other({ instanceId: "id8" })] }, { meta: otherBuild }).reason,
+    "identity",
+    "acme2's by acme2's",
+  );
+  assert.equal(judge({ ...seen({ instanceId: "id2" }), others: [other()] }, { meta: otherBuild }), false, "acme1's clone never makes acme2's build stale");
+});
+
+test("FIX-020: an old single-record live.json reads for its own host only; a run against another host keeps it and its STALE.md", () => {
+  writeKnowledge("acme", "acme1.service-now.com", extracted, 1);
+  const root = knowledgeDir("acme");
+  // live.json as a version before FIX-020 wrote it: one record, here a clone a run reported for acme1.
+  const clone = seen({ instanceId: "id2" });
+  writeFileSync(path.join(root, LIVE_FILE), JSON.stringify(clone));
+  assert.deepEqual(readLive(root), clone);
+  assert.equal(judge(readLive(root)).reason, "identity");
+  assert.equal(judge(readLive(root), { meta: { ...snapshot, host: "acme2.service-now.com" } }), false, "it counts for its own host only");
+  const text = staleMarkdown("acme", "acme1", "acme1.service-now.com", snapshot.buildId, judge(clone));
+  writeFileSync(path.join(root, STALE_FILE), text);
+
+  // A run against acme2 has nothing to say about acme1's build.
+  const live = other();
+  recordLive(root, live, undefined);
+  assert.deepEqual(readLive(root), { ...live, others: [clone] });
+  assert.equal(readFileSync(path.join(root, STALE_FILE), "utf8"), text, "STALE.md stays");
+  assert.equal(judge(readLive(root)).reason, "identity", "acme1's build is still judged by acme1's record");
+
+  // A run against acme1 that finds the build current again replaces acme1's record and clears STALE.md.
+  const back = seen({}, TAKEN + 3000);
+  recordLive(root, back, undefined);
+  assert.deepEqual(readLive(root), { ...back, others: [live] });
+  assert.equal(readdirSync(root).includes(STALE_FILE), false);
+});
+
+test("FIX-020: recordLive never removes a STALE.md it could not read", () => {
+  writeKnowledge("acme", "acme1.service-now.com", extracted, 1);
+  const root = knowledgeDir("acme");
+  const file = path.join(root, STALE_FILE);
+  writeFileSync(file, staleMarkdown("acme", "acme1", "acme1.service-now.com", snapshot.buildId, judge(seen({ instanceId: "id2" }))));
+  const { readFileSync: realRead } = fs;
+  fs.readFileSync = function (name, ...rest) {
+    if (name === file) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    return realRead.call(this, name, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    recordLive(root, seen({}, TAKEN + 3000), undefined);
+  } finally {
+    fs.readFileSync = realRead;
+    syncBuiltinESMExports();
+  }
+  assert.ok(readdirSync(root).includes(STALE_FILE));
+});
+
+test("FIX-020: live.json keeps one record per instance, the newest first, eight at most", () => {
+  const root = tempDir("ai4snow-live-");
+  const record = (n, at) => seen({ host: `acme${n}.service-now.com` }, TAKEN + at);
+  for (let n = 1; n <= 10; n++) recordLive(root, record(n, n), undefined);
+  recordLive(root, record(5, 11), undefined);
+  const kept = readLive(root);
+  assert.deepEqual(
+    [kept, ...kept.others].map((r) => r.host),
+    [5, 10, 9, 8, 7, 6, 4, 3].map((n) => `acme${n}.service-now.com`),
+  );
 });
 
 test("a discover clears STALE.md: a fresh build matches the instance it was read from", () => {

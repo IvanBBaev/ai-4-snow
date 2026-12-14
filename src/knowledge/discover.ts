@@ -379,7 +379,8 @@ function recordLiveIdentity(
     const identity = readIdentity(instance, home, current.build);
     const stale = assessStaleness({ meta: current.meta, identity, live, now: at });
     const key = identity?.key ?? instance;
-    recordLive(knowledgeDir(instance, home), live, stale ? staleMarkdown(instance, key, host, current.meta.buildId || current.build.id, stale) : undefined);
+    const text = stale ? staleMarkdown(instance, key, host, current.meta.buildId || current.build.id, stale) : undefined;
+    recordLive(knowledgeDir(instance, home), live, text, current.meta.host);
   } catch (error) {
     const code = (error as { code?: unknown } | undefined)?.code;
     notes.push(`knowledge marker not written: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`);

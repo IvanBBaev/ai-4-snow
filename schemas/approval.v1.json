@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/approval.v1.json",
+  "title": "approval.v1",
+  "description": "A signed approval of one card. The line is the six fields the person signs; nothing else is signed or exported with it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "line", "signature"],
+  "properties": {
+    "v": { "const": 1 },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cardHash", "frameId", "nonce", "approvedAt", "channel", "keyFp"],
+      "properties": {
+        "cardHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "frameId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "nonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,64}$" },
+        "approvedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" },
+        "channel": { "const": "signature" },
+        "keyFp": { "type": "string", "pattern": "^[A-Za-z0-9:+/=_-]{8,128}$" }
+      }
+    },
+    "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]+={0,2}$", "maxLength": 512 }
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/frame.v1.json",
+  "title": "frame.v1",
+  "description": "The signed record of what an agent may attempt: classes, kinds, tables, budget and life. Delivery and extension are reserved and null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "story",
+    "instance",
+    "revision",
+    "prevFrameId",
+    "issuedAt",
+    "expiresAt",
+    "storyExpiresAt",
+    "classes",
+    "env",
+    "account",
+    "kinds",
+    "tables",
+    "cadence",
+    "channel",
+    "signing",
+    "budget",
+    "keyFp",
+    "reserved"
+  ],
+  "properties": {
+    "v": { "const": 1 },
+    "story": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "instance": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "prevFrameId": { "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{64}$" }, { "type": "null" }] },
+    "issuedAt": { "$ref": "#/$defs/time" },
+    "expiresAt": { "$ref": "#/$defs/time" },
+    "storyExpiresAt": { "$ref": "#/$defs/time" },
+    "classes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["synthetic", "internal", "confidential"] } },
+    "env": { "enum": ["pdi", "dev", "test", "uat", "staging", "clone"] },
+    "account": { "enum": ["own", "agent"] },
+    "kinds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "data",
+          "config",
+          "schema:add-field",
+          "logic",
+          "tests",
+          "code",
+          "schema",
+          "security-config",
+          "baseline",
+          "data-to-promote",
+          "integration",
+          "executors",
+          "exercise-scoped",
+          "tests:run",
+          "raw"
+        ]
+      }
+    },
+    "tables": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,79}$" } },
+    "cadence": { "const": "step" },
+    "channel": { "const": "signature" },
+    "signing": { "enum": ["observe-then-sign", "sitting"] },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["writeRuns", "records", "scriptPosts"],
+      "properties": {
+        "writeRuns": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "records": { "type": "integer", "minimum": 0, "maximum": 50 },
+        "scriptPosts": { "type": "integer", "minimum": 0, "maximum": 80 }
+      }
+    },
+    "keyFp": { "type": "string", "pattern": "^[A-Za-z0-9:+/=_-]{8,128}$" },
+    "reserved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["delivery", "extension"],
+      "properties": {
+        "delivery": { "type": "null" },
+        "extension": { "type": "null" }
+      }
+    },
+    "signature": { "type": "string", "pattern": "^[A-Za-z0-9+/]+={0,2}$", "maxLength": 512 }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" }
+  }
+}

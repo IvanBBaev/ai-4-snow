@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/scratch.v1.json",
+  "title": "scratch.v1",
+  "description": "The scratch area of a story: file names only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "story", "files", "reserved"],
+  "properties": {
+    "v": { "const": 1 },
+    "story": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "files": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,100}$" } },
+    "reserved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "file": { "type": "null" } }
+    }
+  }
+}

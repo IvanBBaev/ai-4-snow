@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/approval-key.v1.json",
+  "title": "approval-key.v1",
+  "description": "The public record of the person's approval key, pinned per instance. The private half is never in this record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "keyFp", "publicKey", "createdAt", "reserved"],
+  "properties": {
+    "v": { "const": 1 },
+    "keyFp": { "type": "string", "pattern": "^[A-Za-z0-9:+/=_-]{8,128}$" },
+    "publicKey": { "type": "string", "pattern": "^[A-Za-z0-9+/=_-]+$", "maxLength": 512 },
+    "createdAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" },
+    "reserved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "hardware": { "type": "null" } }
+    }
+  }
+}

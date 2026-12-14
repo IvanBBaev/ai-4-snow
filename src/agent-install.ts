@@ -280,11 +280,14 @@ export function userHome(env: Env, platform: NodeJS.Platform): string {
   return home;
 }
 
-/** The packaged skill: every Markdown file under skills/ai-4-snow/, by relative path. */
+/** The story and app skills are "not available yet" stubs (B-902): packaged, but not installed until their items fill them. */
+const NOT_INSTALLED = new Set(["story.md", "app.md"]);
+
+/** The packaged skill: every Markdown file under skills/ai-4-snow/ that is installed, by relative path. */
 export function packagedSkill(): Map<string, string> {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skills", SKILL_NAME);
   const files = new Map<string, string>();
-  for (const rel of markdownFiles(root)) files.set(rel, readFileSync(path.join(root, ...rel.split("/")), "utf8"));
+  for (const rel of markdownFiles(root)) if (!NOT_INSTALLED.has(rel)) files.set(rel, readFileSync(path.join(root, ...rel.split("/")), "utf8"));
   return files;
 }
 

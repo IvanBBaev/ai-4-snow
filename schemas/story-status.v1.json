@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/story-status.v1.json",
+  "title": "story-status.v1",
+  "description": "The output of `story status`: the frame, each step, the budget and the one next command with who it waits on.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "command", "ok", "story", "frame", "steps", "budget", "signins", "repair", "next", "await"],
+  "properties": {
+    "v": { "const": 1 },
+    "command": { "const": "story status" },
+    "ok": { "type": "boolean" },
+    "story": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "frameId", "expiresAt"],
+      "properties": {
+        "state": { "enum": ["active", "paused", "stopped", "expired", "breached", "revoked", "closed"] },
+        "frameId": { "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{64}$" }, { "type": "null" }] },
+        "expiresAt": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }] }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step", "state"],
+        "properties": {
+          "step": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+          "state": { "enum": ["drafted", "previewed", "approved", "intent", "posting", "applied", "verified", "failed", "unknown", "unverified", "void"] }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["writeRuns", "records", "scriptPosts"],
+      "properties": {
+        "writeRuns": { "$ref": "#/$defs/meter" },
+        "records": { "$ref": "#/$defs/meter" },
+        "scriptPosts": { "$ref": "#/$defs/meter" }
+      }
+    },
+    "signins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["used"],
+      "properties": { "used": { "type": "integer", "minimum": 0 } }
+    },
+    "repair": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z-]{0,39}$" } },
+    "next": { "type": "string", "maxLength": 200 },
+    "await": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["who", "command", "why", "until"],
+      "properties": {
+        "who": { "enum": ["person", "agent", "none"] },
+        "command": { "oneOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }] },
+        "why": { "type": "string", "maxLength": 200 },
+        "until": { "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }] }
+      }
+    }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" },
+    "meter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["used", "limit"],
+      "properties": {
+        "used": { "type": "integer", "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

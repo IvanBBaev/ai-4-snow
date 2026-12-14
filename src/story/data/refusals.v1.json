@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "frame": ["expired", "class-not-enabled", "widen-needed", "env-role", "unsigned", "wrong-key"],
+  "precondition": [
+    "plan",
+    "frame",
+    "update-set",
+    "scope",
+    "approval",
+    "policy",
+    "table-access",
+    "production",
+    "production-unknown",
+    "horizon-unknown",
+    "id-collision",
+    "not-built",
+    "never"
+  ],
+  "failure": ["io", "budget", "never", "stopped", "unresolved"],
+  "input": ["card-too-large"],
+  "matrix": null
+}

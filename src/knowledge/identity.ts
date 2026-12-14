@@ -9,21 +9,17 @@
 // the instance, never written into the immutable build. STALE.md sits next to current.txt
 // while the knowledge is stale, so readers that bypass the CLI see it too.
 
-import { createHash } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ConfigError } from "../errors.js";
+import { instanceKey } from "../identity.js";
 import { retryFs } from "../lock.js";
 import type { LiveIdentity } from "../protocol.js";
 import type { InstanceInfo } from "./extract.js";
-import { avoidDeviceName } from "./paths.js";
 import type { KnowledgeMeta } from "./store.js";
 
 export const IDENTITY_FILE = "instance.json";
 export const IDENTITY_FORMAT = 1;
-export const KEY_MAX = 40;
-
-const SERVICENOW_LABEL = /^([a-z0-9-]+)\.service-now\.com$/;
+export { instanceKey, KEY_MAX } from "../identity.js";
 
 /** ARCH-16 fingerprint. Optional fields need a platform property that is not verified yet. */
 export interface Fingerprint {
@@ -50,32 +46,6 @@ export interface InstanceIdentity {
   created: string;
   updated: string;
   fingerprint: Fingerprint;
-}
-
-/**
- * The instance key: `<label>.service-now.com` gives `<label>`, any other host the full host
- * with every character outside `[a-z0-9-]` (runs of them) replaced by `-`. Lowercased,
- * trimmed of `-`, at most 40 characters (a longer one keeps its head plus `--<hash6>` of the
- * host), and a Windows device name gets a leading `_`.
- */
-export function instanceKey(host: string): string {
-  let name = host.trim().toLowerCase();
-  if (name.includes("://")) {
-    try {
-      name = new URL(name).hostname;
-    } catch {
-      /* treated as a plain host below */
-    }
-  }
-  name = name.replace(/:\d*$/, "").replace(/\.+$/, "");
-  const label = SERVICENOW_LABEL.exec(name)?.[1];
-  let key = (label ?? name).replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!key) throw new ConfigError(`cannot derive an instance key from host "${host}"`);
-  if (key.length > KEY_MAX) {
-    const hash = createHash("sha256").update(name).digest("hex").slice(0, 6);
-    key = `${key.slice(0, KEY_MAX - hash.length - 2).replace(/-+$/, "")}--${hash}`;
-  }
-  return avoidDeviceName(key);
 }
 
 export interface IdentityInput {

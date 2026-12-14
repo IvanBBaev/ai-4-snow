@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/story-new.v1.json",
+  "title": "story-new.v1",
+  "description": "The output envelope of `story new`; B-906 completes the body.",
+  "type": "object",
+  "required": ["v", "command", "ok", "next", "await"],
+  "properties": {
+    "v": { "const": 1 },
+    "command": { "const": "story new" },
+    "ok": { "type": "boolean" },
+    "story": { "oneOf": [{ "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" }, { "type": "null" }] },
+    "next": { "type": "string", "maxLength": 200 },
+    "await": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["who", "command", "why", "until"],
+      "properties": {
+        "who": { "enum": ["person", "agent", "none"] },
+        "command": { "oneOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }] },
+        "why": { "type": "string", "maxLength": 200 },
+        "until": { "oneOf": [{ "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z$" }, { "type": "null" }] }
+      }
+    }
+  }
+}

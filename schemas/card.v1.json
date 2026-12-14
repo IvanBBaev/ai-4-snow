@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/card.v1.json",
+  "title": "card.v1",
+  "description": "What the person reads and signs: one kind, at most ten operations, at most forty lines.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "story", "step", "frameId", "kind", "operations", "dependsOn", "changeSetHash", "lines", "reserved"],
+  "properties": {
+    "v": { "const": 1 },
+    "story": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "step": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "frameId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "kind": {
+      "enum": [
+        "data",
+        "config",
+        "schema:add-field",
+        "logic",
+        "tests",
+        "code",
+        "schema",
+        "security-config",
+        "baseline",
+        "data-to-promote",
+        "integration",
+        "executors",
+        "exercise-scoped",
+        "tests:run",
+        "raw"
+      ]
+    },
+    "operations": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "dependsOn": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" } },
+    "changeSetHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "lines": { "type": "array", "maxItems": 40, "items": { "type": "string", "maxLength": 200 } },
+    "reserved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "file": { "type": "null" } }
+    }
+  }
+}

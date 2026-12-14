@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/changeset.v1.json",
+  "title": "changeset.v1",
+  "description": "The agent's typed proposal for one card: inserts, updates and removes of rows of one kind. There is no ensure operation and no floating-point number.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changeset", "story", "phase", "kind", "ops"],
+  "properties": {
+    "changeset": { "const": 1 },
+    "story": { "$ref": "#/$defs/storyId" },
+    "phase": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "kind": {
+      "enum": [
+        "data",
+        "config",
+        "schema:add-field",
+        "logic",
+        "tests",
+        "code",
+        "schema",
+        "security-config",
+        "baseline",
+        "data-to-promote",
+        "integration",
+        "executors",
+        "exercise-scoped",
+        "tests:run",
+        "raw"
+      ]
+    },
+    "ops": { "type": "array", "minItems": 1, "maxItems": 10, "items": { "$ref": "#/$defs/op" } },
+    "reserved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "file": { "type": "null" } }
+    }
+  },
+  "$defs": {
+    "storyId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,79}$" },
+    "ref": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "sysId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "value": {
+      "oneOf": [
+        { "type": "boolean" },
+        { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        { "type": "string", "maxLength": 2048 },
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": { "ref": { "$ref": "#/$defs/ref" } }
+        }
+      ]
+    },
+    "values": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/identifier" },
+      "additionalProperties": { "$ref": "#/$defs/value" }
+    },
+    "target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sysId"],
+          "properties": { "sysId": { "$ref": "#/$defs/sysId" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": { "ref": { "$ref": "#/$defs/ref" } }
+        }
+      ]
+    },
+    "op": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "table", "ref", "values"],
+          "properties": {
+            "op": { "enum": ["insert"] },
+            "table": { "$ref": "#/$defs/identifier" },
+            "ref": { "$ref": "#/$defs/ref" },
+            "values": { "$ref": "#/$defs/values" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "table", "target", "values"],
+          "properties": {
+            "op": { "enum": ["update"] },
+            "table": { "$ref": "#/$defs/identifier" },
+            "target": { "$ref": "#/$defs/target" },
+            "values": { "$ref": "#/$defs/values" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "table", "target"],
+          "properties": {
+            "op": { "enum": ["remove"] },
+            "table": { "$ref": "#/$defs/identifier" },
+            "target": { "$ref": "#/$defs/target" }
+          }
+        }
+      ]
+    }
+  }
+}

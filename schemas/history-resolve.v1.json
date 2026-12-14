@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/IvanBBaev/ai-4-snow/schemas/history-resolve.v1.json",
+  "title": "history-resolve.v1",
+  "description": "The output of `history resolve`: whether a step left unknown ran, and how many operations were applied.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "step", "ran", "applied", "historyId", "reserved"],
+  "properties": {
+    "v": { "const": 1 },
+    "step": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "ran": { "enum": ["yes", "no", "unknown"] },
+    "applied": { "type": "integer", "minimum": 0 },
+    "historyId": { "oneOf": [{ "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }, { "type": "null" }] },
+    "reserved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "file": { "type": "null" } }
+    }
+  }
+}

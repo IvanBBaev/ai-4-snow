@@ -40,8 +40,10 @@ if (tooOld) {
   process.stderr.write(stderrLine(tooOld.message));
   process.exitCode = 64;
 } else {
-  // The first SIGINT/SIGTERM/SIGHUP aborts the session: it signs out (5 s at most) and the
-  // normal output reports failure "interrupted". A second signal, or 6 s, ends the process.
+  // The first SIGINT/SIGTERM/SIGHUP aborts the session: a POST whose page is still out gets one
+  // cancel request (3 s at most), then the session signs out (2 s at most), nothing more is sent,
+  // and the normal output reports failure "interrupted" (B-033). A second signal, or 6 s, ends the
+  // process.
   const interrupt = new AbortController();
   let interrupts = 0;
   const onSignal = (signal: NodeJS.Signals): void => {

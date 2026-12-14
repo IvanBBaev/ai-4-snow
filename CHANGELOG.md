@@ -274,6 +274,16 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   rewritten section for instance owners; docs/agents.md and the recipes state OD-14's decision.
   `docs/claims.md` lists the retired words and required texts, and a test checks them and every
   "planned (B-nnn)" or "OD-nn is open" against the status files.
+- An interrupt (Ctrl+C, SIGTERM, SIGHUP) while a script's POST is out now asks the instance to
+  cancel that transaction (`cancel_my_transaction.do`, once, abandoned after 3 s), then signs out
+  and sends nothing else; the runner's stop hook takes the same path. `run` exits 4 with
+  `failure: "interrupted"`, `ran: "unknown"` and `cancel: "requested"` or `"failed"`, in its output
+  and its history line, and nothing says that the transaction was cancelled; `probe` and
+  `discover` send the cancel without reporting it. An interrupt or a `--timeout` before the POST,
+  or between two scripts of one session, sends no cancel and counts as one before the POST
+  (`ran: "no"`); after a completed page no cancel is sent and the run keeps its outcome. After an
+  interrupt the sign-out is abandoned after 2 s instead of 5 s, also when the interrupt comes while
+  it runs (B-033).
 
 ### Fixed
 

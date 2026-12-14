@@ -489,7 +489,7 @@ function executorFor(page, ...infoOverride) {
 }
 
 /** A fake instance that pages through `kb`; `answer(file, start, value)` may replace a page's answer. */
-function fakeInstance(kb, answer = (_file, _start, value) => scriptResult(value)) {
+function fakeInstance(kb, answer = (_file, _start, value) => scriptResult(value), extra = {}) {
   return fakeFetch(
     scriptsBackground((call) => {
       const script = call.body.get("script");
@@ -499,7 +499,7 @@ function fakeInstance(kb, answer = (_file, _start, value) => scriptResult(value)
       const rows = kb.datasets[spec.file];
       const value = rows ? keysetPage(rows, script) : { missing: true, rows: [] };
       return answer(spec.file, after ? parseInt(after, 16) + 1 : 0, value)(call);
-    }),
+    }, extra),
   );
 }
 
@@ -723,6 +723,31 @@ test("an interruption at page N resumes at page N, without fetching the finished
     extracted.datasets.fields.map((r) => `${r[0]}.${r[1]}`),
   );
   assert.deepEqual(readdirSync(knowledgeDir("dev")).sort(), [BUILDS_DIR, CURRENT_FILE, "lock.e1", "lock.e2", "lock.r1", "lock.r2"], "the staging is gone");
+});
+
+// B-033: an abort while a discover page is out cancels that page's transaction, then signs out, and no
+// other page goes; a page that came back complete although the abort came while it was out gets no
+// cancel (B-232), and still no other page goes. The checkpoint stays either way.
+test("an abort during a discover page: its cancel, then the logout, and no other page; no cancel after a complete page (B-033)", async () => {
+  for (const [landing, out, tail] of [
+    ["while the page is out", true, ["POST sys.scripts.do", "GET cancel_my_transaction.do", "GET logout.do"]],
+    ["on a page that still came back complete", false, ["POST sys.scripts.do", "GET logout.do"]],
+  ]) {
+    const controller = new AbortController();
+    const interrupting = (file, start, value) => {
+      if (file === "fields" && start === 75) {
+        controller.abort();
+        if (out) throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+      }
+      return scriptResult(value);
+    };
+    const instance = fakeInstance(extracted, interrupting, { "GET cancel_my_transaction.do": { body: "" } });
+    const result = await discover(PROFILE, { fetchImpl: instance.fetchImpl, datasets: small(25), signal: controller.signal });
+    assert.deepEqual([result.ok, result.failure, result.resumable], [false, "interrupted", true], landing);
+    assert.equal(pagesPosted(instance).at(-1), "fields 75", `${landing}: no page after the abort`);
+    assert.deepEqual(instance.log().slice(-tail.length), tail, landing);
+    assert.deepEqual(instance.unexpected, [], landing);
+  }
 });
 
 test("a page appended after the last checkpoint is dropped on resume", async () => {

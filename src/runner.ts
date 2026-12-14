@@ -82,7 +82,7 @@ export const REASON_HINT: Readonly<Record<FailureReason, string>> = {
   session_expired: "The session ended early; running the same command again starts a new session",
 };
 
-/** Outcome of asking the instance to cancel a transaction that outlived --timeout. */
+/** Outcome of asking the instance to cancel a transaction that outlived --timeout, or whose POST an interrupt or a stop cut short (B-033). */
 export type CancelState = "requested" | "failed";
 
 /** Whether the script ran: proven not, proven yes, or not knowable (POST sent, no result). */
@@ -161,11 +161,11 @@ export interface PostHooks {
   onPostSent?: (post: PostInfo) => void;
   /**
    * Every 500 ms while a POST is pending, never otherwise (B-920's stop sentinel). `true` stops the
-   * session as an interrupt does: `failure: "interrupted"`, `ran: "unknown"` (B-033 adds the
-   * cancel). Fail closed: a throw, a rejection or any answer but `false` stops it too. While a poll
-   * is pending no other starts, and an answer that comes after the POST's own is ignored. Known gap
-   * (FIX-NEW-pollstop-hang): a poll that never settles blocks every later one, so its fill must
-   * answer within the interval.
+   * session as an interrupt does (B-033): one cancel request (3 s), the logout (2 s), nothing else;
+   * `failure: "interrupted"`, `ran: "unknown"`, `cancel`. Fail closed: a throw, a rejection or any
+   * answer but `false` stops it too. While a poll is pending no other starts, and an answer that
+   * comes after the POST's own is ignored. Known gap (FIX-NEW-pollstop-hang): a poll that never
+   * settles blocks every later one, so its fill must answer within the interval.
    */
   pollStop?: () => boolean | Promise<boolean>;
 }
@@ -173,9 +173,12 @@ export interface PostHooks {
 export interface SessionOptions {
   timeoutMs?: number;
   fetchImpl?: FetchLike;
-  /** Aborts the session from outside (SIGINT/SIGTERM/SIGHUP): failure "interrupted". */
+  /**
+   * Aborts the session from outside (SIGINT/SIGTERM/SIGHUP): failure "interrupted". A POST whose page
+   * is still out gets one cancel request (3 s), then the logout (2 s), and nothing more is sent (B-033).
+   */
   signal?: AbortSignal;
-  /** Deadline of the final logout (default 10 s; 5 s after an interrupt). */
+  /** Deadline of the final logout (default 10 s; 2 s after an interrupt, also one that comes while it runs). */
   logoutTimeoutMs?: number;
   /** Deadline of the cancel request after a POST timeout (default 15 s). */
   cancelTimeoutMs?: number;
@@ -198,8 +201,10 @@ export interface FailureDetail {
 }
 
 const LOGOUT_TIMEOUT_MS = 10_000;
-const INTERRUPTED_LOGOUT_TIMEOUT_MS = 5_000;
 const CANCEL_TIMEOUT_MS = 15_000;
+// B-033 (OD-55 I4-U17): after an interrupt or a stop, the cancel and the logout fit in bin.ts's 6 s grace.
+const INTERRUPTED_CANCEL_TIMEOUT_MS = 3_000;
+const INTERRUPTED_LOGOUT_TIMEOUT_MS = 2_000;
 
 export type RunOptions = ExecOptions & SessionOptions;
 
@@ -208,7 +213,7 @@ export interface ExecResult extends FailureDetail {
   ok: boolean;
   failure?: FailureKind;
   ran: Ran;
-  /** Set when a POST timed out: whether the cancel request reached the instance. Never "confirmed". */
+  /** Set when a POST timed out, or an interrupt or a stop cut it short (B-033): whether the cancel request reached the instance. Never "confirmed". */
   cancel?: CancelState;
   message?: string;
   /** The network error code behind a transport/timeout/unknown failure, with a hint. */
@@ -276,6 +281,8 @@ export const DEFAULT_TIMEOUT_MS = 110_000;
 /** The phase of a session, updated before each request. */
 interface Tracker {
   phase: Phase;
+  /** A script POST went to the transport and its complete page has not come back: only then does an abort count as one during the POST and cancel (B-033). */
+  unanswered: boolean;
 }
 
 type FormFailure = { failure: "auth" | "instance"; message: string; reason: FailureReason; hint: string; excerpt?: string };
@@ -419,6 +426,7 @@ async function postScript(
   script: string,
   options: ExecOptions,
   readOnly: boolean,
+  signal: AbortSignal,
   gate?: PostGate,
 ): Promise<ExecResult> {
   const nonce = newNonce();
@@ -433,9 +441,13 @@ async function postScript(
   if (options.rollback) fields.record_for_rollback = "on";
   // beforePost goes before the phase turns to "post": a refused POST was never sent.
   if (gate?.hooks.beforePost) await askBeforePost(gate, gate.hooks.beforePost);
+  // B-033: once the session was aborted (an interrupt, a stop, --timeout), no POST leaves, whatever the transport does with the signal.
+  signal.throwIfAborted();
   tracker.phase = "post";
+  tracker.unanswered = true;
   const sending = session.send("POST", SCRIPTS_PAGE, fields);
   const posted = gate ? await whilePending(sending, gate) : await sending;
+  tracker.unanswered = false;
   const page = parseScriptResponse(posted.text);
   if (!page) {
     // Only two answers prove the processor never ran: the CSRF rejection and the login page.
@@ -578,7 +590,7 @@ export async function withExecutor<T>(
   options.signal?.addEventListener("abort", onInterrupt, { once: true });
   // The transport's own header/body timeouts sit just above the session deadline (B-105).
   const session = new UiSession(profile.baseUrl, controller.signal, options.fetchImpl, timeoutMs + 15_000);
-  const tracker: Tracker = { phase: "login" };
+  const tracker: Tracker = { phase: "login", unanswered: false };
   try {
     if (interrupted) throw new Error("interrupted before the session started");
     const form = await openForm(session, profile, tracker);
@@ -596,31 +608,62 @@ export async function withExecutor<T>(
       stop: onInterrupt,
     };
     const executor: ScriptExecutor = {
-      exec: (script, execOptions) => postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, gate),
+      exec: (script, execOptions) => postScript(session, tracker, form.csrfToken, script, execOptions, profile.protected, controller.signal, gate),
       formFields: form.fields.filter((name) => name !== "sysparm_ck"),
     };
     return { ok: true, value: await work(executor) };
   } catch (error) {
+    // B-033: an abort (an interrupt, a stop, --timeout) that came once the last POST's page was complete
+    // stopped the session before its next POST, which was never sent: it counts as one at the form (ran
+    // no, no cancel), whatever phase that page left. A POST whose page is still out stays in "post".
+    const phase = controller.signal.aborted && tracker.phase === "post" && !tracker.unanswered ? "form" : tracker.phase;
     const failure = interrupted
-      ? describeInterrupt(tracker.phase)
+      ? describeInterrupt(phase)
       : error instanceof PostRefused
-        ? describeRefusal(error, tracker.phase)
-        : describeFailure(error, tracker.phase, controller.signal.aborted, timeoutMs);
-    // A timed-out POST may still be running: ask the instance to cancel it (never retried).
+        ? describeRefusal(error, phase)
+        : describeFailure(error, phase, controller.signal.aborted, timeoutMs);
+    // B-033: an interrupt or a stop while a POST's page was out asks the instance to cancel that
+    // transaction, once, within 3 s; a timed-out POST may still be running too (B-007). Never after a
+    // completed page (B-232), never retried, and never reported as confirmed.
     const cancel =
-      failure.failure === "timeout" && tracker.phase === "post" && !interrupted
-        ? await session.cancelTransaction(options.cancelTimeoutMs ?? CANCEL_TIMEOUT_MS)
-        : undefined;
+      phase !== "post"
+        ? undefined
+        : interrupted
+          ? await session.cancelTransaction(INTERRUPTED_CANCEL_TIMEOUT_MS)
+          : failure.failure === "timeout"
+            ? await session.cancelTransaction(options.cancelTimeoutMs ?? CANCEL_TIMEOUT_MS)
+            : undefined;
     return { ok: false, ...failure, ...(cancel ? { cancel } : {}) };
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onInterrupt);
     const deadline = options.logoutTimeoutMs ?? (interrupted ? INTERRUPTED_LOGOUT_TIMEOUT_MS : LOGOUT_TIMEOUT_MS);
-    await session.logout(deadline);
+    await cutOnAbort(session.logout(deadline), options.signal, INTERRUPTED_LOGOUT_TIMEOUT_MS);
   }
 }
 
-/** A run stopped by SIGINT/SIGTERM/SIGHUP, classified by the phase it stopped in. */
+/**
+ * Settles with `work`, or `ms` after `signal` aborts while it runs (B-033): an interrupt during the final
+ * logout leaves it 2 s, so the outcome still fits bin.ts's grace. A signal aborted before changes nothing.
+ */
+function cutOnAbort(work: Promise<void>, signal: AbortSignal | undefined, ms: number): Promise<void> {
+  if (!signal || signal.aborted) return work;
+  return new Promise<void>((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
+    const onAbort = (): void => {
+      timer = setTimeout(resolve, ms);
+    };
+    const done = (): void => {
+      signal.removeEventListener("abort", onAbort);
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void work.then(done, done);
+  });
+}
+
+/** A session stopped by SIGINT/SIGTERM/SIGHUP or by pollStop, classified by the phase it stopped in. */
 export function describeInterrupt(phase: Phase): { failure: FailureKind; message: string; ran: Ran; phase: Phase } {
   const sent = phase === "post";
   return { failure: "interrupted", ran: sent ? "unknown" : "no", phase, message: `Interrupted during ${phase}; ${sent ? MAY_HAVE_RUN : NOT_RUN}` };

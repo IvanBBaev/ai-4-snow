@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { causeCodes, probe, runScript } from "../build/runner.js";
+import { causeCodes, probe, runScript, withExecutor } from "../build/runner.js";
 import { fakeFetch, nonceOf, platformLine, scriptError, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 
 const profile = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
@@ -383,24 +383,285 @@ test("a hung logout delays the result by at most the logout deadline", async () 
   assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 });
 
-test("an external interrupt: failure interrupted, ran by phase, logout, no cancel", async () => {
-  for (const [key, ran] of [
-    ["POST sys.scripts.do", "unknown"],
-    ["GET sys.scripts.do", "no"],
-  ]) {
+// B-033 (OD-55 I4-U17): an abort of the session (the interrupt bin.ts raises, or B-919's pollStop
+// answering true) by phase × source. While the POST's page is out: one cancel request at once (3 s at
+// most), then the logout (2 s at most), nothing else; ran unknown with `cancel`, never "cancelled".
+// Before the POST, or between two POSTs once the last page came back: the logout only (2 s), ran no.
+// After a completed page: no cancel (B-232), and the page's outcome. This matrix replaces B-007's
+// "an external interrupt: ... logout, no cancel".
+const SESSION = ["POST login.do", "GET sys.scripts.do"];
+const POST = "POST sys.scripts.do";
+const CANCEL = "GET cancel_my_transaction.do";
+const LOGOUT = "GET logout.do";
+
+/** Lets pending promise callbacks run (setImmediate is never mocked here). */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Moves the mocked clock on by `ms`, then lets what it released run. */
+async function advance(t, ms) {
+  t.mock.timers.tick(ms);
+  await settle();
+}
+
+/** A request that ignores its signal and never answers: a dead instance. */
+const never = () => new Promise(() => {});
+
+/** The cancel and the logout go with a fresh signal: one sent with the session's aborted signal fails here, as on real fetch. */
+const fresh =
+  (answer = { body: "" }) =>
+  (call) => {
+    if (call.signal?.aborted) throw new Error("sent with the session's aborted signal");
+    return answer;
+  };
+
+/** Wraps an answer; `reached` resolves once its request is at fetch. */
+function arrival(answer = hangUntilAbort) {
+  let arrive;
+  const reached = new Promise((resolve) => (arrive = resolve));
+  return { reached, handler: (call) => (arrive(call), answer(call)) };
+}
+
+/** fakeFetch that also notes the clock (mocked or not) of each request in `at`. */
+function clocked(answers) {
+  const instance = fakeFetch(answers);
+  const at = [];
+  const fetchImpl = (url, init) => {
+    at.push(Date.now());
+    return instance.fetchImpl(url, init);
+  };
+  return { ...instance, at, fetchImpl };
+}
+
+/** The two ways to abort a session while its POST is out; `abort()` returns the clock's time of the abort. */
+const SOURCES = {
+  "an interrupt": () => {
     const interrupt = new AbortController();
-    const instance = fakeFetch(
-      scriptsBackground(scriptResult(1), {
-        [key]: (call) => {
-          setTimeout(() => interrupt.abort(), 10);
-          return hangUntilAbort(call);
-        },
-        "GET cancel_my_transaction.do": { body: "" },
-      }),
-    );
-    const result = await runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, signal: interrupt.signal });
-    assert.deepEqual([result.failure, result.ran], ["interrupted", ran], key);
-    assert.equal(instance.log().at(-1), "GET logout.do");
-    assert.ok(!instance.log().includes("GET cancel_my_transaction.do"));
+    return {
+      options: { signal: interrupt.signal },
+      abort: () => {
+        interrupt.abort();
+        return Date.now();
+      },
+    };
+  },
+  "a stop (pollStop true)": (t) => {
+    let stop = false;
+    return {
+      options: { postHooks: { pollStop: () => stop } },
+      abort: () => {
+        stop = true;
+        t.mock.timers.tick(500);
+        return Date.now();
+      },
+    };
+  },
+};
+
+test("an abort while the POST's page is out: one cancel at once, then the logout, nothing else; ran unknown, cancel requested (B-033)", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
+  for (const [source, made] of Object.entries(SOURCES)) {
+    const { options, abort } = made(t);
+    const post = arrival();
+    const instance = clocked(scriptsBackground(post.handler, { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+    const run = runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, ...options });
+    await post.reached;
+    const at = abort();
+    const result = await run;
+    assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT], source);
+    assert.deepEqual(instance.at.slice(3), [at, at], `${source}: the cancel at once, the logout as soon as it answered`);
+    assert.equal(instance.calls[3].cookie, "JSESSIONID=abc", `${source}: the cancel acts on the session's own transaction`);
+    assert.deepEqual([result.ok, result.failure, result.ran, result.cancel], [false, "interrupted", "unknown", "requested"], source);
+    assert.match(result.message, /^Interrupted during post; the script may have run \(partially\); check its effects/, source);
+    assert.doesNotMatch(result.message, /cancel/i, `${source}: nothing says that the transaction was cancelled`);
+  }
+});
+
+test("a hanging cancel and logout: the cancel is given up at 3 s, the logout 2 s later; the run ends 5 s after the abort, cancel failed (B-033)", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
+  for (const [source, made] of Object.entries(SOURCES)) {
+    const { options, abort } = made(t);
+    const post = arrival();
+    const instance = clocked(scriptsBackground(post.handler, { [CANCEL]: never, [LOGOUT]: never }));
+    let settled = false;
+    const run = runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, ...options });
+    void run.then(() => (settled = true));
+    await post.reached;
+    const at = abort();
+    await settle();
+    assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL], `${source}: the cancel at once`);
+    await advance(t, 2_999);
+    assert.deepEqual(instance.log().at(-1), CANCEL, `${source}: the cancel still has its 3 s`);
+    await advance(t, 1);
+    assert.deepEqual(instance.log(), [...SESSION, POST, CANCEL, LOGOUT], `${source}: the logout once the cancel is given up`);
+    await advance(t, 1_999);
+    assert.equal(settled, false, `${source}: the logout still has its 2 s`);
+    await advance(t, 1);
+    assert.equal(settled, true, `${source}: over 5 s after the abort`);
+    const result = await run;
+    assert.deepEqual(instance.at.slice(3), [at, at + 3_000], source);
+    assert.equal(Date.now() - at, 5_000, source);
+    assert.deepEqual([result.failure, result.ran, result.cancel], ["interrupted", "unknown", "failed"], source);
+  }
+});
+
+/** A point the work or a hook reaches (`arrive`), and holds until the test lets it go on (`go`). */
+function checkpoint() {
+  let arrive;
+  let go;
+  const reached = new Promise((resolve) => (arrive = resolve));
+  const resumed = new Promise((resolve) => (go = resolve));
+  return { reached, arrive, resumed, go };
+}
+
+const T = { trailer: "// t" };
+
+/** Two scripts in one session, as discover's pages go. */
+const twoScripts = async (executor) => {
+  await executor.exec("return 1;", T);
+  return executor.exec("return 2;", T);
+};
+
+test("an abort before a POST (during the sign-in, the form, or between two POSTs) sends no cancel and no POST, only the logout, given up 2 s after the abort; ran no (B-033)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const rows = {
+    "during the sign-in": () => {
+      const held = arrival();
+      return { answers: { "POST login.do": held.handler }, reached: held.reached, sent: ["POST login.do"] };
+    },
+    "during the form": () => {
+      const held = arrival();
+      return { answers: { "GET sys.scripts.do": held.handler }, reached: held.reached, sent: SESSION };
+    },
+    // The first page came back complete, so the phase it left no longer counts.
+    "between two POSTs, while the work waits": () => {
+      const pause = checkpoint();
+      const work = async (executor) => {
+        await executor.exec("return 1;", T);
+        pause.arrive();
+        await pause.resumed;
+        return executor.exec("return 2;", T);
+      };
+      return { work, reached: pause.reached, afterAbort: pause.go, sent: [...SESSION, POST] };
+    },
+    "between two POSTs, while the next one's beforePost runs": () => {
+      const pause = checkpoint();
+      let asked = 0;
+      const beforePost = () => (asked++ === 0 ? undefined : (pause.arrive(), new Promise(() => {})));
+      return { options: { postHooks: { beforePost } }, reached: pause.reached, sent: [...SESSION, POST] };
+    },
+  };
+  for (const [label, row] of Object.entries(rows)) {
+    const { answers = {}, options = {}, work = twoScripts, reached, afterAbort = () => undefined, sent } = row();
+    const interrupt = new AbortController();
+    const instance = fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2)], { ...answers, [CANCEL]: fresh(), [LOGOUT]: never }));
+    let settled = false;
+    const run = withExecutor(profile, { fetchImpl: instance.fetchImpl, signal: interrupt.signal, ...options }, work);
+    void run.then(() => (settled = true));
+    await reached;
+    const at = Date.now();
+    interrupt.abort();
+    afterAbort();
+    await settle();
+    await advance(t, 1_999);
+    assert.equal(settled, false, label);
+    await advance(t, 1);
+    assert.equal(settled, true, `${label}: the logout has 2 s after an abort`);
+    const outcome = await run;
+    assert.deepEqual(instance.log(), [...sent, LOGOUT], `${label}: no further POST, no cancel`);
+    assert.deepEqual([outcome.ok, outcome.failure, outcome.ran, outcome.cancel, Date.now() - at], [false, "interrupted", "no", undefined, 2_000], label);
+    assert.match(outcome.message, /the script did not run$/, label);
+  }
+});
+
+test("an abort after a completed page sends no cancel and keeps the page's outcome; a logout it lands in is given up 2 s later (B-033, B-232)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  // The interrupt comes while the final logout hangs: the page's outcome stands, without the logout's own 10 s.
+  const interrupt = new AbortController();
+  const logout = arrival(never);
+  const instance = clocked(scriptsBackground(scriptResult(1), { [CANCEL]: fresh(), [LOGOUT]: logout.handler }));
+  let settled = false;
+  const run = runScript(profile, "return 1;", { fetchImpl: instance.fetchImpl, signal: interrupt.signal });
+  void run.then(() => (settled = true));
+  await logout.reached;
+  await advance(t, 1_000);
+  interrupt.abort();
+  await settle();
+  await advance(t, 1_999);
+  assert.equal(settled, false);
+  await advance(t, 1);
+  assert.equal(settled, true, "2 s after the abort, not at the logout's own 10 s");
+  const result = await run;
+  assert.deepEqual([result.ok, result.ran, result.result, result.failure, result.cancel], [true, "yes", 1, undefined, undefined]);
+  assert.deepEqual(instance.log(), [...SESSION, POST, LOGOUT], "no cancel after a completed page");
+
+  // The abort comes while the POST is out, but its page still comes back complete (the transport did not stop it).
+  const late = new AbortController();
+  const complete = (call) => {
+    late.abort();
+    return scriptResult(2)(call);
+  };
+  const answered = fakeFetch(scriptsBackground(complete, { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+  const kept = await runScript(profile, "return 2;", { fetchImpl: answered.fetchImpl, signal: late.signal });
+  assert.deepEqual([kept.ok, kept.ran, kept.result, kept.cancel], [true, "yes", 2, undefined]);
+  assert.deepEqual(answered.log(), [...SESSION, POST, LOGOUT], "no cancel after a completed page");
+});
+
+test("after an abort no exec posts: a multi-script work and probe --capabilities send nothing more (B-033)", async () => {
+  // The first page comes back complete although the session was aborted while it was out: its outcome
+  // stands and no cancel follows it, but the work's next exec throws before anything is sent.
+  const interrupt = new AbortController();
+  const first = (call) => {
+    interrupt.abort();
+    return scriptResult(1)(call);
+  };
+  const instance = fakeFetch(scriptsBackground([first, scriptResult(2), scriptResult(3)], { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+  const tried = [];
+  const outcome = await withExecutor(profile, { fetchImpl: instance.fetchImpl, signal: interrupt.signal }, async (executor) => {
+    for (const script of ["return 1;", "return 2;", "return 3;"]) {
+      try {
+        tried.push((await executor.exec(script, T)).result);
+      } catch (error) {
+        tried.push(error.name);
+      }
+    }
+    return tried;
+  });
+  assert.deepEqual(outcome, { ok: true, value: [1, "AbortError", "AbortError"] }, "even a work that goes on after the throw");
+  assert.deepEqual(instance.log(), [...SESSION, POST, LOGOUT]);
+  const again = new AbortController();
+  const uncaught = fakeFetch(scriptsBackground([(call) => (again.abort(), scriptResult(1)(call)), scriptResult(2)], { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+  const stopped = await withExecutor(profile, { fetchImpl: uncaught.fetchImpl, signal: again.signal }, twoScripts);
+  assert.deepEqual(
+    [stopped.ok, stopped.failure, stopped.ran, stopped.cancel],
+    [false, "interrupted", "no", undefined],
+    "the page before the abort was complete",
+  );
+  assert.deepEqual(uncaught.log(), [...SESSION, POST, LOGOUT]);
+
+  // --timeout between two POSTs is no POST's timeout either: the second is not sent, ran no, and no cancel follows.
+  const slow = fakeFetch(scriptsBackground([scriptResult(1), scriptResult(2)], { [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+  const timedOut = await withExecutor(profile, { fetchImpl: slow.fetchImpl, timeoutMs: 30 }, async (executor) => {
+    await executor.exec("return 1;", T);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return executor.exec("return 2;", T);
+  });
+  assert.deepEqual([timedOut.ok, timedOut.failure, timedOut.ran, timedOut.cancel], [false, "timeout", "no", undefined]);
+  assert.match(timedOut.message, /the script did not run$/);
+  assert.deepEqual(slow.log(), [...SESSION, POST, LOGOUT]);
+
+  // probe --capabilities: an abort during the form sends no POST; one during its POST cancels, then the logout.
+  for (const [key, ran, expected] of [
+    ["GET sys.scripts.do", "no", [...SESSION, LOGOUT]],
+    [POST, "unknown", [...SESSION, POST, CANCEL, LOGOUT]],
+  ]) {
+    const probeInterrupt = new AbortController();
+    const held = arrival();
+    const probed = fakeFetch(scriptsBackground(scriptResult("1"), { [key]: held.handler, [CANCEL]: fresh(), [LOGOUT]: fresh() }));
+    const pending = probe(profile, { script: "return '1';", ...T, fetchImpl: probed.fetchImpl, signal: probeInterrupt.signal });
+    await held.reached;
+    probeInterrupt.abort();
+    const result = await pending;
+    assert.deepEqual([result.ok, result.failure, result.ran], [false, "interrupted", ran], key);
+    assert.deepEqual(probed.log(), expected, key);
   }
 });

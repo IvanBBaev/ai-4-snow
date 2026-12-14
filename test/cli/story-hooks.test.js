@@ -393,9 +393,9 @@ test("pollStop's true, throw, rejection or any answer but false stops the sessio
     assert.deepEqual([asked, instance.log()], [1, [...SESSION, POST]], `${label}: false goes on`);
     t.mock.timers.tick(500);
     const result = await run;
-    assert.deepEqual([result.ok, result.failure, result.ran, asked], [false, "interrupted", "unknown", 2], label);
+    assert.deepEqual([result.ok, result.failure, result.ran, result.cancel, asked], [false, "interrupted", "unknown", "requested", 2], label);
     assert.match(result.message, /^Interrupted during post; the script may have run \(partially\)/, label);
-    assert.deepEqual(instance.log(), [...SESSION, POST, "GET logout.do"], `${label}: the logout follows; the cancel is B-033's`);
+    assert.deepEqual(instance.log(), [...SESSION, POST, "GET cancel_my_transaction.do", "GET logout.do"], `${label}: B-033's cancel, then the logout`);
   }
 });
 

@@ -567,13 +567,20 @@ proxy's. A corporate TLS-inspection CA is trusted with
 ## Timeouts and interrupts
 
 Every session ends with a sign-out, also after a timeout or an interrupt; a sign-out that hangs is
-abandoned after 10 s. When `--timeout` expires after the script was sent, ai-4-snow asks the
-instance to cancel the running transaction (`cancel_my_transaction.do`) and reports
-`cancel: "requested"` or `"failed"`; the cancel is never confirmed, so the script may still be
-running. Nothing is retried. Ctrl+C (SIGINT), SIGTERM or SIGHUP signs out within 5 s and prints
-`failure: "interrupted"` with `ran` from the phase (exit 2 before the POST, 4 after it); a second
-Ctrl+C ends the process at once. On Windows, Ctrl+C in a console works the same way; closing the
-window or `taskkill /F` ends the process without a sign-out.
+abandoned after 10 s, or 2 s after an interrupt. When `--timeout` expires while the script's POST
+is out, ai-4-snow asks the instance to cancel the running transaction (`cancel_my_transaction.do`)
+and reports `cancel: "requested"` or `"failed"`; the cancel is never confirmed, so the script may
+still be running. Nothing is retried. The first Ctrl+C (SIGINT), SIGTERM or SIGHUP stops the
+session (B-033). While a script's POST is out, ai-4-snow sends that cancel once (abandoned after
+3 s), then signs out (abandoned after 2 s), and sends nothing else; `run` then exits 4 with
+`failure: "interrupted"`, `ran: "unknown"` and `cancel`, also in its history's `finished` line
+(`probe --capabilities` and `discover` send the cancel without reporting it). Before the POST, or
+between two scripts of one session, it only signs out (`ran: "no"`, exit 2). Once the script's
+page has come back, no cancel is sent and the run keeps its outcome. Whether the cancel endpoint
+stops the script is not verified on a live instance yet (PDI-9). A second Ctrl+C ends the process
+at once, without a cancel or a sign-out, and so does the end of a 6 s grace after the first. On
+Windows, Ctrl+C in a console works the same way; closing the window or `taskkill /F` ends the
+process without a sign-out.
 
 ## Large results and compile errors
 

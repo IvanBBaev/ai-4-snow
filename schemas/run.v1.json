@@ -102,7 +102,7 @@
         "requested",
         "failed"
       ],
-      "description": "After a POST timeout: whether the request to cancel the running transaction reached the instance. Never confirmed."
+      "description": "After a POST timeout, or an interrupt while the POST was out (B-033): whether the request to cancel the running transaction reached the instance. Never confirmed."
     },
     "returned": {
       "type": "boolean",

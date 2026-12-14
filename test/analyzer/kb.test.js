@@ -118,6 +118,106 @@ test("choice labels suggest the stored value; references suggest the display fie
   assert.deepEqual([ref.rule, ref.suggestions], ["KB-REFERENCE-LITERAL", ["caller_id.name"]]);
 });
 
+// FIX-012 (RETRO-718692b, findings 4 and 5): SKILL tells the agent to use `suggestions`. The name
+// in other letter case comes first, a short choice code gets no guess at another code, and the
+// message says what a negated condition does.
+const judgeFixture = (rule, file, options) => judge(readFixture(rule, file, KB_FIXTURES).text, options);
+
+test("did-you-mean offers a name that differs only by letter case first; only the name itself is never offered", () => {
+  const tables = [{ name: "incident" }, { name: "incident_task" }, { name: "incidents" }];
+  assert.deepEqual(suggest("Incident", tables), ["incident", "incidents", "incident_task"]);
+  assert.equal(suggest("INCIDENT", tables, { prefer: new Set(["incidents", "incident_task"]) })[0], "incident", "names the script uses rank after it");
+  assert.deepEqual(suggest("incident", tables), ["incidents", "incident_task"]);
+});
+
+test("a case-only match is no guess: a short value in other letter case gets its stored value, a short near one gets none", () => {
+  const yesNo = [
+    { name: "y", label: "Yes" },
+    { name: "n", label: "No" },
+  ];
+  assert.deepEqual(suggest("Y", yesNo, { spellingFrom: 3 }), ["y"]);
+  assert.deepEqual(suggest("x", yesNo, { spellingFrom: 3 }), []);
+});
+
+test("a table named in other letter case gets that table as its first suggestion, and is still checked and refused with --write", () => {
+  const verdict = judgeFixture("KB-UNKNOWN-TABLE", "pos-case.js");
+  const findings = kbFindings(verdict.findings);
+  assert.deepEqual(
+    findings.map((f) => [f.rule, f.action, f.line, f.suggestions]),
+    [
+      ["KB-UNKNOWN-TABLE", "warn", 4, ["incident", "u_incident_view"]],
+      ["KB-UNKNOWN-TABLE", "warn", 8, ["sys_user", "sys_user_role", "sys_user_group"]],
+      ["KB-UNKNOWN-TABLE", "warn", 10, ["incident", "u_incident_view"]],
+    ],
+  );
+  assert.match(findings[0].fix, /^Did you mean incident or u_incident_view\? /);
+  assert.deepEqual(verdict.schemaAssertions, { INCIDENT: [], Incident: [], Sys_User: [] });
+  assert.deepEqual(verdict.schemaSuggestions.Incident, ["incident", "u_incident_view"]);
+  const write = judge("var gr = new GlideRecord('Incident');\ngr.addQuery('active', false);\ngr.deleteMultiple();", { flags: { write: true, reason: "r" } });
+  assert.deepEqual([write.decision, kbFindings(write.findings).map((f) => `${f.rule}:${f.action}`)], ["block", ["KB-UNKNOWN-TABLE:block"]]);
+});
+
+test("an unknown short choice code gets no guess at another code; a longer value keeps its case, spelling and label matches", () => {
+  const findings = kbFindings(judgeFixture("KB-CHOICE-VALUE", "pos-unknown-value.js").findings);
+  assert.deepEqual(
+    findings.map((f) => [f.rule, f.action, f.line, f.suggestions]),
+    [
+      ["KB-CHOICE-VALUE", "warn", 7, undefined],
+      ["KB-CHOICE-VALUE", "warn", 9, undefined],
+      ["KB-CHOICE-VALUE", "warn", 11, undefined],
+      ["KB-CHOICE-VALUE", "warn", 13, ["inquiry"]],
+      ["KB-CHOICE-VALUE", "warn", 15, ["software"]],
+      ["KB-CHOICE-VALUE", "warn", 17, ["2"]],
+    ],
+  );
+  assert.match(findings[0].message, /'9' is not a choice value of incident\.state/);
+  // The fix still lists the stored values with their labels, to choose from.
+  assert.equal(findings[0].fix, "Use a stored value: 1 (New), 2 (In Progress), 3 (On Hold), 6 (Resolved), 7 (Closed), 8 (Canceled).");
+});
+
+test("KB-REFERENCE-LITERAL says what a value that is no sys_id does to its condition: a negated one excludes nothing", () => {
+  const said = (f) => [f.rule, f.action, f.line, f.suggestions, f.message.slice(f.message.indexOf("; '") + 2)];
+  const everyRow = (path) => `so the condition excludes nothing: it matches every row whose ${path} has a value.`;
+  assert.deepEqual(kbFindings(judgeFixture("KB-REFERENCE-LITERAL", "pos-negated.js").findings).map(said), [
+    ["KB-REFERENCE-LITERAL", "warn", 6, ["assigned_to.name"], `'admin' is not one, ${everyRow("assigned_to")}`],
+    ["KB-REFERENCE-LITERAL", "warn", 8, ["assigned_to.name"], `'admin' is not one, ${everyRow("assigned_to")}`],
+    ["KB-REFERENCE-LITERAL", "warn", 8, ["assigned_to.name"], `'guest' is not one, ${everyRow("assigned_to")}`],
+    ["KB-REFERENCE-LITERAL", "warn", 10, ["assigned_to.name"], "'admin' is not one, so it excludes no row."],
+    ["KB-REFERENCE-LITERAL", "warn", 12, ["assigned_to.name"], "'admin' is not one, so no record matches it."],
+    ["KB-REFERENCE-LITERAL", "warn", 16, ["caller_id.manager.name"], `'admin' is not one, ${everyRow("caller_id.manager")}`],
+  ]);
+  // `=`, and a list of display values only, still match no record.
+  const eq = "var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', 'admin');\ngr.addEncodedQuery('assigned_toINadmin,guest');";
+  assert.deepEqual(
+    kbFindings(judge(eq).findings).map((f) => f.message.slice(f.message.indexOf("; '") + 2)),
+    [
+      "'admin' is not one, so the condition matches no record.",
+      "'admin' is not one, so the condition matches no record.",
+      "'guest' is not one, so the condition matches no record.",
+    ],
+  );
+});
+
+test("KB-REFERENCE-LITERAL: a list value left unchecked (empty, NULL, javascript:) may match, so only the display value beside it is void", () => {
+  const script = [
+    "var gr = new GlideRecord('incident');",
+    "gr.addQuery('assigned_to', 'NOT IN', 'admin,javascript:gs.getUserID()');",
+    "gr.addQuery('assigned_to', 'NOT IN', 'guest,NULL');",
+    "gr.addQuery('assigned_to', 'IN', 'admin,');",
+    "gr.setLimit(1);",
+    "gr.query();",
+    "return gr.next();",
+  ].join("\n");
+  assert.deepEqual(
+    kbFindings(judge(script).findings).map((f) => [f.rule, f.line, f.message.slice(f.message.indexOf("; '") + 2)]),
+    [
+      ["KB-REFERENCE-LITERAL", 2, "'admin' is not one, so it excludes no row."],
+      ["KB-REFERENCE-LITERAL", 3, "'guest' is not one, so it excludes no row."],
+      ["KB-REFERENCE-LITERAL", 4, "'admin' is not one, so no record matches it."],
+    ],
+  );
+});
+
 test("an unknown filter field on a bulk write's binding adds WRITE-UNVERIFIED-FILTER", () => {
   for (const filter of ["gr.addQuery('u_typo', 1);", "gr.addEncodedQuery('category=software');"]) {
     const table = filter.includes("category") ? "task" : "incident";

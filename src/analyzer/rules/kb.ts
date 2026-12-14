@@ -176,7 +176,25 @@ const QUERY_FIELD_METHODS: Readonly<Record<string, Role>> = {
 
 const EQUALITY = new Set(["=", "!=", "IN", "NOT IN"]);
 const LIST_OPERATORS = new Set(["IN", "NOT IN"]);
+/** Operators whose condition keeps the rows that do not hold the value. */
+const NEGATED = new Set(["!=", "NOT IN"]);
 const SYS_ID = /^[0-9a-f]{32}$/;
+/** A choice value shorter than this, the script's or a stored one, is a code within two edits of every other short code: no guess by spelling is made for it or offers it (FIX-012). */
+const CHOICE_SPELLING = 3;
+
+/** A compared value that the value checks leave alone: empty, NULL or computed at run time. */
+const unchecked = (value: string): boolean => value === "" || value === "NULL" || /^javascript:/i.test(value);
+
+/**
+ * What a reference value that is no sys_id does to its condition (FIX-012): `=` and `IN` match no
+ * record by it, `!=` and `NOT IN` exclude none by it. A list speaks for the whole condition only
+ * when none of its values can match; otherwise only that value is void.
+ */
+function referenceConsequence(op: string, values: readonly string[], path: string): string {
+  const whole = !LIST_OPERATORS.has(op) || values.every((v) => !unchecked(v) && !SYS_ID.test(v));
+  if (NEGATED.has(op)) return whole ? `the condition excludes nothing: it matches every row whose ${path} has a value` : "it excludes no row";
+  return whole ? "the condition matches no record" : "no record matches it";
+}
 
 /** Tables that references point at by name, not sys_id (the knowledge has no reference_key). */
 const KEYED_BY_NAME: ReadonlySet<string> = new Set(["sys_glide_object"]);
@@ -530,15 +548,17 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       const checkValues = (use: FieldUse, table: string, def: FieldDef): void => {
         if (!use.op || !use.values || !EQUALITY.has(use.op)) return;
         const values = use.values.flatMap((v) => (LIST_OPERATORS.has(use.op!) ? v.split(",") : [v])).map((v) => v.trim());
+        let consequence: string | undefined;
         for (const value of values) {
-          if (value === "" || value === "NULL" || /^javascript:/i.test(value)) continue;
+          if (unchecked(value)) continue;
           if (def.type === "reference" && def.reference) {
             if (SYS_ID.test(value) || KEYED_BY_NAME.has(def.reference)) continue;
             const display = schema.fields(def.reference).find((f) => f.display)?.field ?? "name";
+            consequence ??= referenceConsequence(use.op, values, use.path);
             report(
               "KB-REFERENCE-LITERAL",
               use,
-              `${use.how}: ${def.field} is a reference to ${def.reference}, which stores a sys_id; '${value}' is not one, so the condition matches no record.`,
+              `${use.how}: ${def.field} is a reference to ${def.reference}, which stores a sys_id; '${value}' is not one, so ${consequence}.`,
               {
                 suggestions: [`${use.path}.${display}`],
                 fix: `Compare ${use.path}.${display} with the display value, or look the record up and use its sys_id.`,
@@ -566,9 +586,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             .map((c) => `${c.value} (${c.label})`)
             .join(", ");
           report("KB-CHOICE-VALUE", use, `${use.how}: '${value}' is not a choice value of ${table}.${def.field} in the knowledge (${built}).`, {
+            // FIX-012: a short code gets a suggestion only in other letter case or from a label, never by its spelling.
             suggestions: suggest(
               value,
               choices.map((c) => ({ name: c.value, label: c.label })),
+              { spellingFrom: CHOICE_SPELLING },
             ),
             fix: `Use a stored value: ${listed}${choices.length > 6 ? ", …" : ""}.`,
             confidence: "medium",

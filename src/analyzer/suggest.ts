@@ -1,8 +1,9 @@
 // Did-you-mean for the knowledge-backed rules (reviews/07 §5.3). Pure: no I/O.
 //
-// Ranks known names near an unknown one: Damerau-Levenshtein distance within
-// max(2, 30 % of the length), a `u_` / `x_<scope>_` prefix added or dropped, the words of the
-// name found in a candidate's name or label, and a bonus for the names the script already uses.
+// Ranks known names near an unknown one: a name that differs from it only by letter case first
+// (FIX-012), then Damerau-Levenshtein distance within max(2, 30 % of the length), a `u_` /
+// `x_<scope>_` prefix added or dropped, the words of the name found in a candidate's name or
+// label, and a bonus for the names the script already uses. The name itself is never suggested.
 
 export interface Candidate {
   name: string;
@@ -14,6 +15,14 @@ export interface SuggestOptions {
   prefer?: ReadonlySet<string>;
   /** At most this many suggestions (default 3). */
   limit?: number;
+  /**
+   * No guess by spelling (edit distance, prefix) where the name or the candidate is shorter than
+   * this many characters (default 0: none is). Such a candidate is offered only when it differs
+   * from the name only by letter case, which is no guess, or when the words of the name are in
+   * its name or label; a name under 3 characters has no words. One or two characters are within
+   * two edits of every short code, so choice values pass 3 (FIX-012).
+   */
+  spellingFrom?: number;
 }
 
 /** Optimal-string-alignment distance; returns `max + 1` as soon as it is known to exceed `max`. */
@@ -60,14 +69,17 @@ export function suggest(name: string, candidates: Iterable<Candidate>, options: 
   const query = name.toLowerCase();
   const max = Math.max(2, Math.floor(query.length * 0.3));
   const tokens = words(query);
+  const spellingFrom = options.spellingFrom ?? 0;
   const scored: Array<{ name: string; score: number }> = [];
   for (const candidate of candidates) {
+    if (candidate.name === name) continue;
     const lower = candidate.name.toLowerCase();
-    if (lower === query) continue;
-    let score = editDistance(query, lower, max);
+    const spelling = query.length >= spellingFrom && lower.length >= spellingFrom;
+    // A name that differs only by letter case is no guess, at any length: distance 0, the first suggestion.
+    let score = lower === query ? 0 : spelling ? editDistance(query, lower, max) : max + 1;
     if (score > max) {
       const text = `${lower} ${(candidate.label ?? "").toLowerCase()}`;
-      if (prefixVariant(query, lower)) score = 1;
+      if (spelling && prefixVariant(query, lower)) score = 1;
       else if (tokens.length > 0 && tokens.every((token) => text.includes(token))) score = max + 1;
       else continue;
     }

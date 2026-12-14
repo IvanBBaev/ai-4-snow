@@ -66,6 +66,13 @@ test("check --scope reads the scope's js_level from the instance's knowledge; an
     unknown.json.message,
     /^KB-UNKNOWN-SCOPE: the scope x_acme_w is not in the knowledge of this instance \(knowledge built .*\); did you mean x_acme_wo\?$/,
   );
+  // FIX-012: the scope written in other letter case is the first suggestion.
+  const cased = await runCli(["check", "-", "-i", "acme-dev", "--scope", "X_ACME_WO"], { env, stdin: ES2015 });
+  assert.equal(cased.exit, 64);
+  assert.match(
+    cased.json.message,
+    /^KB-UNKNOWN-SCOPE: the scope X_ACME_WO is not in the knowledge of this instance \(knowledge built .*\); did you mean x_acme_wo\?$/,
+  );
   const global = await runCli(["check", "-", "-i", "acme-dev"], { env, stdin: ES2015 });
   assert.deepEqual(global.json.analysis.target, { scope: "global", es: "es5" });
   // The resolved scope reaches B-612's scoped-app rule; global keeps gs.print.

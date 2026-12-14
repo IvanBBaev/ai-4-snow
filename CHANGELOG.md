@@ -481,6 +481,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   cut only where the JSON shows that another line begins, never inside a stored result, and a
   line that would need more than 1,024 pieces is not cut, so entries that earlier versions glued
   come back wherever the line shows where they begin (FIX-022).
+- The did-you-mean of the KB rules offers a name written in other letter case first:
+  `new GlideRecord('Incident')` now suggests `incident` first, where it never offered it (only
+  other tables, such as `incident_task`), and `--scope X_ACME_WO` names `x_acme_wo` in its
+  `KB-UNKNOWN-SCOPE`; only the name itself is never offered. `KB-CHOICE-VALUE` guesses by
+  spelling only between values of 3 characters or more: an unknown state code such as `9` or
+  `123` no longer gets `1, 2, 3` as `suggestions`. A label still gets its stored value, and so
+  does now a value in other letter case at any length (`Y` for a stored `y`); a longer value also
+  gets the stored value it misspells or names by the words of its label, and the fix still lists
+  the stored values with their labels. `KB-REFERENCE-LITERAL` words what a value that is no
+  sys_id does by operator: with `!=` or `NOT IN` the condition excludes nothing and matches every
+  row whose field has a value (it said that the condition matches no record), and in an `IN` or
+  `NOT IN` list beside a sys_id or a value left unchecked (empty, `NULL` or `javascript:`), which
+  may match, only that value matches no record or excludes no row (FIX-012).
 
 ### Security
 

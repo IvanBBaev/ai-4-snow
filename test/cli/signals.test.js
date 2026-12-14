@@ -27,8 +27,9 @@ function hungRun({ dead = [] } = {}) {
   const script = path.join(dir, "q.js");
   writeFileSync(script, "return 1;");
   const log = path.join(dir, "requests.log");
-  const child = spawn(process.execPath, ["--import", preload, bin, "run", script, "-i", "dev"], {
-    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, AI4SNOW_FAKE_HANG: dead.join(",") },
+  // Through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
+  const child = spawn(process.execPath, [bin, "run", script, "-i", "dev"], {
+    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, AI4SNOW_FAKE_HANG: dead.join(","), NODE_OPTIONS: `--import=${preload}` },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const output = { stdout: "" };

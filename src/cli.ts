@@ -1242,13 +1242,13 @@ function checkTicket(raw: string): void {
 }
 
 /**
- * OD-30: a protected instance refuses a process with certificate checks off (or allowed off) or
- * with a risky node flag in NODE_OPTIONS or on node's command line (http.ts); exit 64 before
- * anything is sent.
+ * OD-30: a protected instance refuses a process with certificate checks off (or allowed off),
+ * with a risky node flag in NODE_OPTIONS or on node's command line, or with a command argument
+ * that names a node config file (http.ts); exit 64 before anything is sent.
  */
 function refuseInsecureTransport(ctx: Context, profile: InstanceProfile): void {
   if (!profile.protected) return;
-  const problem = protectedTransportProblem(ctx.deps.env, ctx.deps.execArgv ?? []);
+  const problem = protectedTransportProblem(ctx.deps.env, ctx.deps.execArgv ?? [], ctx.args);
   if (problem) throw new ConfigError(problem.message, problem.hint);
 }
 
@@ -1941,6 +1941,7 @@ const COMMANDS: readonly Command[] = [
       const report = await runDoctor({
         env,
         platform,
+        execArgv: ctx.deps.execArgv ?? [],
         cwd: ctx.deps.cwd?.() ?? process.cwd(),
         nodeVersion: process.versions.node,
         now: ctx.deps.now,

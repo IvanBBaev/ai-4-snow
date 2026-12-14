@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { caCheck, nodeCheck, nodeOptionsCheck, permissionsCheck, shadowingCheck, foldersCheck } from "../../build/doctor.js";
+import { caCheck, nodeCheck, nodeOptionsCheck, opensslStoreIsDefault, permissionsCheck, shadowingCheck, foldersCheck } from "../../build/doctor.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { readHistory } from "../../build/history.js";
 import { recordAuthFailure } from "../../build/session.js";
@@ -116,21 +116,47 @@ test("node-options: risky flags (the list a protected instance refuses) warn, re
   assert.match(check.detail, /--require$/);
   assert.doesNotMatch(JSON.stringify(json), /secret-hook/);
   if (process.platform !== "win32") assert.equal(exit, 0, "a warning is not a failure");
-  // B-227: one list with the protected refusal (http.ts), with or without `=`, quoted, `-rfile`.
-  for (const [options, named] of [
-    ["--tls-keylog=keys.log", "--tls-keylog"],
-    ["--tls-keylog keys.log", "--tls-keylog"],
-    ["--openssl-config=openssl.cnf", "--openssl-config"],
-    ["--openssl-config openssl.cnf", "--openssl-config"],
-    ["-r./secret-hook.js", "-r"],
-    ['"--import=./my secret-hook.mjs"', "--import"],
+  // B-227: one list with the protected refusal (http.ts), with or without `=`, quoted, `-rfile`;
+  // FIX-017: --tls-keylog fails (a warning before), and OpenSSL's store and configuration warn.
+  for (const [options, status, named] of [
+    ["--tls-keylog=keys.log", "fail", "--tls-keylog"],
+    ["--tls-keylog keys.log", "fail", "--tls-keylog"],
+    ["--tls_keylog=keys.log --require ./secret-hook.js", "fail", "--tls-keylog, --require"],
+    ["--use-openssl-ca", "warn", "--use-openssl-ca"],
+    ["--openssl-config=openssl.cnf", "warn", "--openssl-config"],
+    ["--openssl-config openssl.cnf", "warn", "--openssl-config"],
+    ["--openssl-shared-config", "warn", "--openssl-shared-config"],
+    ["--report-on-signal --report-uncaught-exception", "warn", "--report-on-signal, --report-uncaught-exception"],
+    ["-r./secret-hook.js", "warn", "-r"],
+    ['"--import=./my secret-hook.mjs"', "warn", "--import"],
   ]) {
     const risky = nodeOptionsCheck({ NODE_OPTIONS: options });
-    assert.deepEqual([risky.status, risky.detail.split(": ").pop()], ["warn", named], options);
+    assert.deepEqual([risky.status, risky.detail.split(": ").pop()], [status, named], options);
     assert.doesNotMatch(JSON.stringify(risky), /keys\.log|openssl\.cnf|secret-hook/, options);
   }
   // The ca check reads --use-system-ca as a CA source; only a protected instance refuses it.
   assert.equal(nodeOptionsCheck({ NODE_OPTIONS: "--use-system-ca" }).status, "ok");
+});
+
+test("node-options: --tls-keylog fails doctor (exit 64) without showing its file, and --online does not sign in with it (FIX-017)", async () => {
+  const ctx = setup({ NODE_OPTIONS: "--max-old-space-size=4096 --tls-keylog=/home/ann/tls-keys.log" });
+  const { json, exit, stderr, calls } = await doctor(ctx);
+  const check = one(json, "node-options");
+  assert.equal(check.status, "fail");
+  assert.match(
+    check.detail,
+    /^NODE_OPTIONS has --tls-keylog: every Node process writes the keys of its TLS connections to a file, and whoever reads it can decrypt the sign-in/,
+  );
+  assert.match(check.hint, /^remove --tls-keylog from NODE_OPTIONS/);
+  assert.deepEqual([exit, json.ok, calls], [64, false, []]);
+  assert.match(stderr, /^ai-4-snow: doctor: \d+ check\(s\) failed: .*node-options/m);
+  const online = await doctor(ctx, ["-i", "dev", "--online"], scriptsBackground(undefined));
+  const probe = one(online.json, "probe", "dev");
+  assert.deepEqual([probe.status, probe.detail, probe.hint], ["fail", "not probed: NODE_OPTIONS has --tls-keylog", "fix the node-options check first"]);
+  assert.deepEqual([online.exit, online.calls], [64, []], "nothing was sent");
+  for (const output of [json, online.json]) assert.doesNotMatch(JSON.stringify(output), /tls-keys|\/home\/ann/);
+  ctx.env.NODE_OPTIONS = "--max-old-space-size=4096";
+  assert.equal(one((await doctor(ctx, ["-i", "dev", "--online"], scriptsBackground(undefined))).json, "probe", "dev").status, "ok");
 });
 
 test("folders: a file in place of the config folder fails; a relocation into the working folder warns; %APPDATA% warns", async () => {
@@ -189,6 +215,28 @@ test("tls: certificate checks off fail; explicitly allowed they warn", async () 
   assert.equal(one((await doctor(ctx)).json, "tls").status, "warn");
 });
 
+test("tls: SSLKEYLOGFILE warns by name, never its value, in every result; the sign-in still runs (FIX-017)", async () => {
+  const ctx = setup({ SSLKEYLOGFILE: "/home/ann/ssl-keys.log" });
+  const { json, exit } = await doctor(ctx, ["-i", "dev", "--online"], scriptsBackground(undefined));
+  const check = one(json, "tls");
+  assert.deepEqual(
+    [check.status, check.detail, check.hint],
+    [
+      "warn",
+      "certificate checks are on; SSLKEYLOGFILE is set: a Node whose OpenSSL (3.5 or later) was built with key logging, such as one built against the system's OpenSSL, writes the keys of every TLS connection to that file, and a protected instance refuses it",
+      "unset SSLKEYLOGFILE unless you debug TLS on purpose, and find out who set it (a repository's editor or terminal settings can set it)",
+    ],
+  );
+  assert.equal(one(json, "probe", "dev").status, "ok", "a warning, not a failure: the sign-in goes on");
+  if (process.platform !== "win32") assert.equal(exit, 0);
+  ctx.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+  const off = one((await doctor(ctx)).json, "tls");
+  assert.equal(off.status, "fail");
+  assert.match(off.detail, /^NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks.*; SSLKEYLOGFILE is set: /);
+  assert.match(off.hint, /; unset SSLKEYLOGFILE unless you debug TLS on purpose/);
+  for (const output of [json, off]) assert.doesNotMatch(JSON.stringify(output), /ssl-keys|\/home\/ann/);
+});
+
 test("ca: a missing or non-PEM NODE_EXTRA_CA_CERTS fails; a PEM file passes; --use-system-ca needs Node 23.8", async () => {
   const dir = tempDir("ai4snow-ca-");
   const pem = path.join(dir, "ca.pem");
@@ -204,6 +252,138 @@ test("ca: a missing or non-PEM NODE_EXTRA_CA_CERTS fails; a PEM file passes; --u
   assert.equal(one((await doctor(ctx)).json, "ca").status, "fail");
   assert.equal(caCheck({ NODE_OPTIONS: "--use-system-ca" }, "22.13.0").status, "warn");
   assert.equal(caCheck({ NODE_OPTIONS: "--use-system-ca" }, "24.1.0").status, "ok");
+});
+
+test("ca: OpenSSL's store is named with SSL_CERT_FILE and SSL_CERT_DIR, which choose its certificates, and OPENSSL_CONF, and warns, never showing their values (FIX-017)", async () => {
+  const ctx = setup({ NODE_OPTIONS: "--use-openssl-ca", SSL_CERT_FILE: "/home/ann/corp-ca.pem" });
+  const { json } = await doctor(ctx);
+  const check = one(json, "ca");
+  assert.deepEqual(
+    [check.status, check.detail],
+    ["warn", "trusted CAs: OpenSSL's store (--use-openssl-ca) instead of Node's built-in list, its file chosen by SSL_CERT_FILE"],
+  );
+  assert.equal(
+    check.hint,
+    "drop --use-openssl-ca, which a protected instance refuses, and trust a corporate CA with NODE_EXTRA_CA_CERTS=<pem file>; make sure you set SSL_CERT_FILE yourself (a repository's editor or terminal settings can set it); unset what you do not need",
+  );
+  assert.doesNotMatch(JSON.stringify(json), /corp-ca|\/home\/ann/);
+  const all = caCheck({ NODE_OPTIONS: "--use-openssl-ca", SSL_CERT_FILE: "/x/ca.pem", SSL_CERT_DIR: "/x/certs", OPENSSL_CONF: "/x/openssl.cnf" }, "22.13.0", {
+    opensslDefault: false,
+  });
+  assert.equal(all.status, "warn");
+  assert.match(
+    all.detail,
+    /its file chosen by SSL_CERT_FILE and its folder chosen by SSL_CERT_DIR; OPENSSL_CONF chooses the OpenSSL configuration every Node process loads/,
+  );
+  assert.match(all.hint, /make sure you set SSL_CERT_FILE, SSL_CERT_DIR and OPENSSL_CONF yourself/);
+  assert.doesNotMatch(JSON.stringify(all), /\/x\//);
+  const flagOnly = caCheck({ NODE_OPTIONS: "--use-openssl-ca" }, "22.13.0", { opensslDefault: false });
+  assert.deepEqual([flagOnly.status, flagOnly.detail.split(", ").pop()], ["warn", "from OpenSSL's default file and folder"]);
+  // A Node built with OpenSSL's store as its default reads the variables without any flag; alone, the default is only named.
+  assert.deepEqual(
+    [caCheck({}, "22.13.0", { opensslDefault: true }).status, caCheck({}, "22.13.0", { opensslDefault: true }).detail],
+    ["ok", "trusted CAs: OpenSSL's store (this Node build's default) instead of Node's built-in list, from OpenSSL's default file and folder"],
+  );
+  const chosenDir = caCheck({ SSL_CERT_DIR: "/x/certs" }, "22.13.0", { opensslDefault: true });
+  assert.deepEqual(
+    [chosenDir.status, chosenDir.hint],
+    ["warn", "make sure you set SSL_CERT_DIR yourself (a repository's editor or terminal settings can set it); unset what you do not need"],
+  );
+  // Node's own list ignores SSL_CERT_FILE and SSL_CERT_DIR; --openssl-config overrides OPENSSL_CONF (node-options warns about the flag).
+  for (const [env, opensslDefault] of [
+    [{ SSL_CERT_FILE: "/x/ca.pem", SSL_CERT_DIR: "/x/certs" }, false],
+    [{ SSL_CERT_FILE: "/x/ca.pem", NODE_OPTIONS: "--use-bundled-ca" }, true],
+    [{ OPENSSL_CONF: "/x/openssl.cnf", NODE_OPTIONS: "--openssl-config=/x/other.cnf" }, false],
+  ]) {
+    assert.deepEqual(
+      [caCheck(env, "22.13.0", { opensslDefault }).status, caCheck(env, "22.13.0", { opensslDefault }).detail],
+      ["ok", "trusted CAs: Node's built-in list"],
+      JSON.stringify(env),
+    );
+  }
+  const conf = caCheck({ OPENSSL_CONF: "/x/openssl.cnf" }, "22.13.0", { opensslDefault: false });
+  assert.deepEqual([conf.status, conf.detail.split("; ")[0]], ["warn", "trusted CAs: Node's built-in list"]);
+  assert.equal(opensslStoreIsDefault({ target_defaults: { defines: ["NODE_OPENSSL_CONF_NAME=nodejs_conf", "NODE_OPENSSL_CERT_STORE"] } }), true);
+  assert.equal(opensslStoreIsDefault({ target_defaults: { defines: ["NODE_OPENSSL_CONF_NAME=nodejs_conf"] } }), false);
+});
+
+test("ca: every result names OpenSSL's store and OPENSSL_CONF, also the --use-system-ca version warning and a failing NODE_EXTRA_CA_CERTS (FIX-017)", () => {
+  const both = "--use-system-ca --use-openssl-ca";
+  const file = caCheck({ NODE_OPTIONS: both, SSL_CERT_FILE: "/x/ca.pem" }, "22.22.2", { opensslDefault: false });
+  assert.deepEqual(
+    [file.status, file.detail],
+    [
+      "warn",
+      "NODE_OPTIONS has --use-system-ca, which Node 22.22.2 does not support; OpenSSL's store (--use-openssl-ca) instead of Node's built-in list, its file chosen by SSL_CERT_FILE",
+    ],
+  );
+  assert.match(file.hint, /^use Node 23\.8 or newer.*; drop --use-openssl-ca, which a protected instance refuses.*; make sure you set SSL_CERT_FILE yourself/);
+  const conf = caCheck({ NODE_OPTIONS: both, OPENSSL_CONF: "/x/openssl.cnf" }, "22.22.2", { opensslDefault: false });
+  assert.equal(conf.status, "warn");
+  assert.match(
+    conf.detail,
+    /does not support; OpenSSL's store \(--use-openssl-ca\) .*; OPENSSL_CONF chooses the OpenSSL configuration every Node process loads/,
+  );
+  assert.match(conf.hint, /make sure you set OPENSSL_CONF yourself/);
+  const unreadable = caCheck(
+    { NODE_OPTIONS: "--use-openssl-ca", SSL_CERT_DIR: "/x/certs", NODE_EXTRA_CA_CERTS: path.join(tempDir("ai4snow-ca-"), "missing.pem") },
+    "22.22.2",
+    { opensslDefault: false },
+  );
+  assert.equal(unreadable.status, "fail");
+  assert.match(unreadable.detail, /cannot be read \(ENOENT\); Node ignores it; OpenSSL's store \(--use-openssl-ca\) .*its folder chosen by SSL_CERT_DIR$/);
+  assert.match(unreadable.hint, /^point NODE_EXTRA_CA_CERTS at an existing PEM file; drop --use-openssl-ca.*make sure you set SSL_CERT_DIR yourself/);
+  for (const check of [file, conf, unreadable]) assert.doesNotMatch(JSON.stringify(check), /\/x\//);
+});
+
+test("node-options and ca: node's own command line counts as NODE_OPTIONS does; --tls-keylog there fails and --online does not sign in (FIX-017)", async () => {
+  const ctx = setup();
+  const keylog = await doctor(ctx, ["-i", "dev", "--online"], scriptsBackground(undefined), { execArgv: ["--tls-keylog=/home/ann/keys.log"] });
+  const check = one(keylog.json, "node-options");
+  assert.equal(check.status, "fail");
+  assert.match(check.detail, /^node started with --tls-keylog: this process writes the keys of its TLS connections to a file/);
+  assert.equal(check.hint, "run ai-4-snow itself, not node with those flags");
+  assert.equal(one(keylog.json, "probe", "dev").detail, "not probed: node started with --tls-keylog");
+  assert.deepEqual([keylog.exit, keylog.calls], [64, []], "nothing was sent");
+  assert.doesNotMatch(keylog.stdout, /keys\.log|\/home\/ann/);
+  const store = await doctor(ctx, [], {}, { execArgv: ["--use-openssl-ca"] });
+  assert.deepEqual(
+    [one(store.json, "ca").status, one(store.json, "ca").detail.split(" instead of")[0]],
+    ["warn", "trusted CAs: OpenSSL's store (--use-openssl-ca)"],
+  );
+  const both = nodeOptionsCheck({ NODE_OPTIONS: "--report-on-signal" }, ["-heap_snapshot_on_oom", "--max-old-space-size=99"]);
+  assert.equal(both.status, "warn");
+  assert.match(both.detail, /refuses it: --report-on-signal; node started with flags that .* refuses them: --heap-snapshot-on-oom$/);
+  assert.equal(nodeOptionsCheck({}, ["--enable-source-maps"]).detail, "NODE_OPTIONS is not set; node started with --enable-source-maps");
+});
+
+test("ca: the system store, from --use-system-ca or NODE_USE_SYSTEM_CA=1, is the keychain on macOS, Windows' store, and elsewhere OpenSSL's file and folder, which SSL_CERT_FILE and SSL_CERT_DIR choose (FIX-017)", () => {
+  const at = (env, platform) => caCheck(env, "24.15.0", { opensslDefault: false, platform });
+  for (const env of [{ NODE_USE_SYSTEM_CA: "1" }, { NODE_OPTIONS: "--use-system-ca" }]) {
+    const by = env.NODE_OPTIONS ? "--use-system-ca" : "NODE_USE_SYSTEM_CA=1";
+    assert.deepEqual(
+      [at(env, "darwin").status, at(env, "darwin").detail],
+      ["ok", `trusted CAs: Node's built-in list, plus the system store (${by}: the keychain)`],
+    );
+    assert.equal(at(env, "win32").detail, `trusted CAs: Node's built-in list, plus the system store (${by}: the Windows certificate store)`);
+    assert.deepEqual(
+      [at(env, "linux").status, at(env, "linux").detail],
+      ["ok", `trusted CAs: Node's built-in list, plus the system store (${by}: OpenSSL's default file and folder)`],
+    );
+    const chosen = at({ ...env, SSL_CERT_FILE: "/x/ca.pem", SSL_CERT_DIR: "/x/certs" }, "linux");
+    assert.deepEqual(
+      [chosen.status, chosen.detail, chosen.hint],
+      [
+        "warn",
+        `trusted CAs: Node's built-in list, plus the system store (${by}: its file chosen by SSL_CERT_FILE and its folder chosen by SSL_CERT_DIR)`,
+        "make sure you set SSL_CERT_FILE and SSL_CERT_DIR yourself (a repository's editor or terminal settings can set them); unset what you do not need",
+      ],
+    );
+    // macOS reads the keychain: there the variables choose nothing.
+    assert.equal(at({ ...env, SSL_CERT_FILE: "/x/ca.pem" }, "darwin").status, "ok");
+    assert.doesNotMatch(JSON.stringify(chosen), /\/x\//);
+  }
+  assert.equal(at({ NODE_USE_SYSTEM_CA: "0" }, "linux").detail, "trusted CAs: Node's built-in list");
 });
 
 test("proxy: an http proxy passes without showing its credentials; an unsupported or invalid one fails", async () => {

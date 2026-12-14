@@ -1869,11 +1869,12 @@ test("B-022 AC 3: a discover killed mid-build frees the instance lock at its TTL
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const log = path.join(tempDir("ai4snow-kill-"), "requests.log");
   // The real CLI against an instance whose script POST never answers: killed while it builds.
-  const child = spawn(
-    process.execPath,
-    ["--import", pathToFileURL(path.join(root, "test", "support", "hung-instance.mjs")).href, path.join(root, "build", "bin.js"), "discover", "-i", "dev"],
-    { env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log }, stdio: "ignore" },
-  );
+  // The preload through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
+  const preload = pathToFileURL(path.join(root, "test", "support", "hung-instance.mjs")).href;
+  const child = spawn(process.execPath, [path.join(root, "build", "bin.js"), "discover", "-i", "dev"], {
+    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, NODE_OPTIONS: `--import=${preload}` },
+    stdio: "ignore",
+  });
   const exited = new Promise((resolve) => child.on("exit", resolve));
   const deadline = Date.now() + 60_000;
   while (!(existsSync(log) && readFileSync(log, "utf8").includes("POST sys.scripts.do"))) {

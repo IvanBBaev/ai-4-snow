@@ -305,17 +305,26 @@ export function insecureTlsProblem(env: Env): string | undefined {
 }
 
 /**
- * Risky node flags (SEC-R-10, OD-30): they weaken, log or replace TLS verification, the CA
- * store or the OpenSSL setup (`--tls-keylog` writes the session keys to a file, so a captured
- * sign-in can be decrypted; `--openssl-config` can load a provider module), load or run code
- * (`--watch` reruns it), or open the process to a debugger or a memory dump (a heap snapshot,
- * or a core dump from `--abort-on-uncaught-exception` where core dumps are on: the password
- * with it). One list: `doctor` warns about these in NODE_OPTIONS, and a protected instance
- * refuses them there and on node's own command line. It is conservative; NODE_EXTRA_CA_CERTS
- * stays the way to trust a CA.
+ * Risky node flags (SEC-R-10, OD-30): they weaken, log or replace TLS verification, the CA store or
+ * the OpenSSL setup (`--tls-keylog` writes the session keys to a file, so a captured sign-in can be
+ * decrypted; `--use-openssl-ca` trusts OpenSSL's store, whose file and folder SSL_CERT_FILE and
+ * SSL_CERT_DIR choose; `--openssl-config` and `--openssl-shared-config` load an OpenSSL
+ * configuration, which can load a provider module), load or run code (`--watch` reruns it, though
+ * node removes it from the process it reruns, where WATCH_REPORT_DEPENDENCIES shows watch mode
+ * instead; a config file, every spelling of `--config-file`, sets node flags through its
+ * `nodeOptions` while node's command line shows only the config file), or open the process to a
+ * debugger, or write its memory or environment to disk: a heap snapshot (Node's `--heapsnapshot-*`,
+ * V8's `--heap-snapshot-on-oom` and `--heap-snapshot-on-gc`, a startup snapshot from
+ * `--build-snapshot`) or a core dump from `--abort-on-uncaught-exception` where core dumps are on,
+ * the password with it, or a diagnostic report from `--report-on-signal`,
+ * `--report-uncaught-exception`, `--report-on-fatalerror` or `--report-on-process-timeout`, the
+ * environment with it (FIX-017).
+ * One list: `doctor` warns about these (and fails on `--tls-keylog`, FIX-017), and a protected
+ * instance refuses them, in NODE_OPTIONS and on node's own command line. It is conservative;
+ * NODE_EXTRA_CA_CERTS stays the way to trust a CA.
  */
 export const RISKY_NODE_FLAG =
-  /^(?:--tls-.+|--openssl-.+|--use-openssl-ca|--use-bundled-ca|--insecure-http-parser|--security-revert|-r|--require|--import|--loader|--experimental-loader|--experimental-config-file|--experimental-default-config-file|-e|--eval|-p|--print|--snapshot-blob|--watch.*|--inspect.*|--debug-port|--heapsnapshot-.+|--abort-on-uncaught-exception)$/;
+  /^(?:--tls-.+|--openssl-.+|--use-openssl-ca|--use-bundled-ca|--insecure-http-parser|--security-revert|-r|--require|--import|--loader|--experimental-loader|--(?:experimental-)?(?:default-)?config-file|-e|--eval|-p|--print|--snapshot-blob|--build-snapshot.*|--watch.*|--inspect.*|--debug-port|--heapsnapshot-.+|--heap-snapshot-.+|--abort-on-uncaught-exception|--report-on-signal|--report-uncaught-exception|--report-on-fatalerror|--report-on-process-timeout)$/;
 
 /**
  * A protected instance also refuses `--use-system-ca`, which replaces the CA store with the
@@ -323,14 +332,26 @@ export const RISKY_NODE_FLAG =
  */
 const refusedOnProtected = (name: string): boolean => name === "--use-system-ca" || RISKY_NODE_FLAG.test(name);
 
-/** A flag's name as Node reads it: `--name` before any `=`, `_` read as `-`; `-rfile` is `-r`. */
-function flagName(token: string): string {
-  return token.startsWith("--") ? (token.split("=")[0] as string).replace(/_/g, "-") : token.slice(0, 2);
+/**
+ * A flag's names as Node reads it: `--name` before any `=`, `_` read as `-`. A single-dash token
+ * longer than a short flag reads both ways, failing closed: as Node's short flag (`-rfile` is
+ * `-r`) and as the V8 flag a single dash also names (`-heap_snapshot_on_oom` is
+ * `--heap-snapshot-on-oom`, V8 reading `_` as `-`).
+ */
+function flagNames(token: string): string[] {
+  const name = (token.split("=")[0] as string).replace(/_/g, "-");
+  if (token.startsWith("--")) return [name];
+  return name.length > 2 ? [token.slice(0, 2), `-${name}`] : [name];
+}
+
+/** The flag names on node's own command line (`process.execArgv`), read as in NODE_OPTIONS; values are never kept. */
+export function commandFlagNames(execArgv: readonly string[]): string[] {
+  return execArgv.filter((arg) => /^--?[A-Za-z]/.test(arg)).flatMap(flagNames);
 }
 
 /**
  * The flag names in NODE_OPTIONS, split as Node splits it (spaces; double quotes with backslash
- * escapes), with `_` read as `-` as Node does; `-rfile` is `-r`. Values are never kept.
+ * escapes), read as flagNames reads them. Values are never kept.
  */
 export function nodeOptionNames(raw: string | undefined): string[] {
   const tokens: string[] = [];
@@ -355,33 +376,59 @@ export function nodeOptionNames(raw: string | undefined): string[] {
     }
   }
   if (started) tokens.push(token);
-  return tokens.filter((t) => /^--?[A-Za-z]/.test(t)).map(flagName);
+  return tokens.filter((t) => /^--?[A-Za-z]/.test(t)).flatMap(flagNames);
 }
 
 /**
- * Why this process may not talk to a protected instance (OD-30), or undefined: certificate
- * checks switched off or allowed off, or a flag from the list above in NODE_OPTIONS or in
- * `execArgv` (node's own command line, `process.execArgv`). Exit 64.
+ * Node 22 and 24 read a node config file named by any process argument that starts with
+ * `--experimental-config-file` or `--experimental-default-config-file`, the script's own
+ * arguments included (Node 26 stops at the script); its `nodeOptions` then set node flags that
+ * show neither in `execArgv` nor in NODE_OPTIONS. `--config-file` too, should a Node read it there.
  */
-export function protectedTransportProblem(env: Env, execArgv: readonly string[] = []): { message: string; hint: string } | undefined {
+const CONFIG_FILE_ARGUMENT = /^--(?:experimental-)?(?:default-)?config-file/;
+
+/**
+ * Why this process may not talk to a protected instance (OD-30), or undefined: certificate
+ * checks switched off or allowed off, a flag from the list above in NODE_OPTIONS or in
+ * `execArgv` (node's own command line, `process.execArgv`), one of the command's own arguments
+ * (`args`) naming a config file, SSLKEYLOGFILE, to which a Node whose OpenSSL was built with
+ * key logging (a system OpenSSL can be) writes every TLS connection's keys, or watch mode, which
+ * reruns the command without a new confirmation (FIX-017; bin.ts refuses it first). Exit 64.
+ */
+export function protectedTransportProblem(
+  env: Env,
+  execArgv: readonly string[] = [],
+  args: readonly string[] = [],
+): { message: string; hint: string } | undefined {
   const tls = [
     ...(env.AI4SNOW_ALLOW_INSECURE_TLS === "1" ? ["AI4SNOW_ALLOW_INSECURE_TLS=1"] : []),
     ...(env.NODE_TLS_REJECT_UNAUTHORIZED === "0" ? ["NODE_TLS_REJECT_UNAUTHORIZED=0"] : []),
   ];
   const refused = (names: string[]): string[] => [...new Set(names.filter(refusedOnProtected))];
   const options = refused(nodeOptionNames(env.NODE_OPTIONS));
-  const command = refused(execArgv.filter((arg) => /^--?[A-Za-z]/.test(arg)).map(flagName));
-  if (!tls.length && !options.length && !command.length) return undefined;
-  const risk = "(code loaded into the process, a debugger, a memory dump or weaker TLS)";
+  const command = refused(commandFlagNames(execArgv));
+  const operands = [...new Set(args.flatMap((arg) => CONFIG_FILE_ARGUMENT.exec(arg)?.[0] ?? []))];
+  const keylog = Boolean(env.SSLKEYLOGFILE);
+  const watched = env.WATCH_REPORT_DEPENDENCIES !== undefined;
+  if (!tls.length && !options.length && !command.length && !operands.length && !keylog && !watched) return undefined;
+  const risk = "(code loaded into the process, a debugger, its memory or environment written to disk, or weaker TLS)";
   const parts = [
     ...(tls.length ? [`${tls.join(" and ")} (certificate checks stay on there)`] : []),
+    ...(keylog ? ["SSLKEYLOGFILE (a Node whose OpenSSL was built with key logging writes every TLS connection's keys to that file)"] : []),
+    ...(watched ? ["watch mode (WATCH_REPORT_DEPENDENCIES: node reruns the command whenever a watched file changes, without a new confirmation)"] : []),
     ...(options.length ? [`NODE_OPTIONS with ${options.join(", ")} ${risk}`] : []),
     ...(command.length ? [`node started with ${command.join(", ")} ${risk}`] : []),
+    ...(operands.length
+      ? [`an argument starting with ${operands.join(", ")} (Node 22 and 24 then read a node config file, whose nodeOptions set node flags)`]
+      : []),
   ];
   const without = [
     ...tls.map((t) => t.split("=")[0]),
+    ...(keylog ? ["SSLKEYLOGFILE (unset it for that command)"] : []),
+    ...(watched ? ["watch mode (node's --watch or --watch-path)"] : []),
     ...(options.length ? ["those NODE_OPTIONS flags"] : []),
     ...(command.length ? ["those node flags (run ai-4-snow itself)"] : []),
+    ...(operands.length ? ["that argument (name the script file otherwise)"] : []),
   ];
   return {
     message: `A protected instance refuses ${parts.join(", and ")}; nothing was sent.`,

@@ -201,7 +201,11 @@ test("the real bin ignores EPIPE and maps escaped errors to 70", async () => {
   // Fires after main() has finished (the pending timer keeps the process alive), so the
   // handlers in bin.ts are installed whatever the module-loading timing.
   writeFileSync(preload, 'setTimeout(() => { throw new Error("escaped"); }, 500);\n');
-  const crashed = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, bin, "instances"], { env, encoding: "utf8" });
+  // Through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
+  const crashed = spawnSync(process.execPath, [bin, "instances"], {
+    env: { ...env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` },
+    encoding: "utf8",
+  });
   assert.equal(crashed.status, 70);
   assert.deepEqual(JSON.parse(crashed.stdout.trim().split("\n").at(-1)), { v: 1, command: "cli", ok: false, failure: "internal", message: "escaped" });
 });

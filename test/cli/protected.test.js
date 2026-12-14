@@ -191,6 +191,53 @@ const REACHING = {
   "doctor --online": ["doctor", "--online"],
 };
 
+/**
+ * FIX-017 (RETRO-2c6ae2e, finding 4): TLS key logging, OpenSSL's CA store (which SSL_CERT_FILE
+ * then chooses) and an OpenSSL configuration (which can load a provider module), with their
+ * values (`=` form) where they take one. Each is refused alone, named, never with its value.
+ */
+const TLS_SETUP_FLAGS = [
+  ["--tls-keylog", "--tls-keylog=/home/ann/keys.log"],
+  ["--use-openssl-ca", "--use-openssl-ca"],
+  ["--openssl-config", "--openssl-config=/home/ann/openssl.cnf"],
+  ["--openssl-shared-config", "--openssl-shared-config"],
+];
+const STORE_FILE = { SSL_CERT_FILE: "/home/ann/ca.pem" };
+
+/**
+ * A node config file sets node flags through its `nodeOptions` (tls-keylog, require, …)
+ * while node's command line shows only the config-file flag: Node 26's `--config-file`, with
+ * or without its file, and Node 24's experimental spellings. Node refuses them in NODE_OPTIONS.
+ */
+const CONFIG_FILE_ARGS = [
+  ["--config-file"],
+  ["--config-file=./node.config.json"],
+  ["--experimental-config-file=./node.config.json"],
+  ["--experimental-default-config-file"],
+];
+
+/**
+ * Flags that write the process's memory (a heap snapshot, the password in it) or its environment
+ * (a diagnostic report) to disk during a sign-in, in each spelling Node and V8 take: two dashes or
+ * one, `_` for `-` (V8 reads them alike). Node takes the report flags in NODE_OPTIONS too.
+ */
+const MEMORY_FLAGS = [
+  ["--heap-snapshot-on-gc=0", "--heap-snapshot-on-gc"],
+  ["-heap-snapshot-on-gc=0", "--heap-snapshot-on-gc"],
+  ["--heap_snapshot_on_gc=0", "--heap-snapshot-on-gc"],
+  ["--heap-snapshot-on-oom", "--heap-snapshot-on-oom"],
+  ["-heap_snapshot_on_oom", "--heap-snapshot-on-oom"],
+  ["--heap_snapshot_on_oom", "--heap-snapshot-on-oom"],
+  ["--build-snapshot", "--build-snapshot"],
+  ["-abort-on-uncaught-exception", "--abort-on-uncaught-exception"],
+  ["--report-on-signal", "--report-on-signal"],
+  ["--report-uncaught-exception", "--report-uncaught-exception"],
+  ["--report-on-fatalerror", "--report-on-fatalerror"],
+  // Node 26's: with --process-timeout, a report when the timeout ends the process.
+  ["--report-on-process-timeout", "--report-on-process-timeout"],
+];
+const REPORT_FLAGS = ["--report-on-signal", "--report-uncaught-exception", "--report-on-fatalerror"];
+
 // [command, case, argv after the command (SCRIPT → the case's file), expected]. Expected: exit,
 // failure (check: none at exit 3, its own document), needsUserConfirmation, and whether a write was
 // refused; every refusal sends nothing. `env` adds environment variables, `execArgv` node's own flags.
@@ -531,12 +578,13 @@ test("OD-30: the node flags a protected instance refuses, in NODE_OPTIONS or on 
     assert.doesNotMatch(stdout, /hook|keys\.log|SIGUSR2|openssl\.cnf/, "flag values are never shown");
     assert.deepEqual(instance.calls, []);
   }
-  // The same list on node's own command line (process.execArgv, which bin.ts passes in).
+  // The same list on node's own command line (process.execArgv, which bin.ts passes in). Not
+  // --watch: node removes it from the process it reruns, which sees WATCH_REPORT_DEPENDENCIES
+  // instead (the watch-mode case of the FIX-017 test below; bin.ts refuses it first).
   for (const [execArgv, named] of [
     [["--inspect=0"], /node started with --inspect \(/],
     [["-r", "./x.js"], /node started with -r \(/],
     [["--enable-source-maps", "--import", "./x.mjs"], /node started with --import \(/],
-    [["--watch"], /node started with --watch \(/],
     [["--tls-keylog=keys.log"], /node started with --tls-keylog \(/],
     [["--tls-keylog", "keys.log"], /node started with --tls-keylog \(/],
     [["--openssl-config=openssl.cnf"], /node started with --openssl-config \(/],
@@ -559,6 +607,113 @@ test("OD-30: the node flags a protected instance refuses, in NODE_OPTIONS or on 
   assert.equal((await runCli(["run", files.READ, "-i", "prod", ...CONFIRM], { env: harmless, fetchImpl: answering().fetchImpl })).exit, 0);
   const open = { ...env, NODE_OPTIONS: "--require ./hook.js", AI4SNOW_ALLOW_INSECURE_TLS: "1" };
   assert.equal((await runCli(["run", files.READ, "-i", "dev"], { env: open, fetchImpl: answering().fetchImpl })).exit, 0);
+});
+
+test("FIX-017: TLS key logging, OpenSSL's store or configuration and a node config file exit 64 before any request on every path to a protected instance, named without their values", async () => {
+  const { env, files } = protectedEnv();
+  for (const [name, [command, ...extra]] of Object.entries(REACHING)) {
+    const argv = [command, ...extra.map((arg) => (arg.startsWith("SCRIPT:") ? files[arg.slice("SCRIPT:".length)] : arg)), "-i", "prod", ...CONFIRM];
+    for (const [flag, given] of TLS_SETUP_FLAGS) {
+      for (const [where, options, named] of [
+        ["NODE_OPTIONS", { env: { ...env, ...STORE_FILE, NODE_OPTIONS: given } }, `NODE_OPTIONS with ${flag} (`],
+        ["node's command line", { env: { ...env, ...STORE_FILE }, execArgv: [given] }, `node started with ${flag} (`],
+      ]) {
+        const instance = answering();
+        const { exit, json, stdout, stderr } = await runCli(argv, { ...options, fetchImpl: instance.fetchImpl });
+        const label = `${name}: ${given} in ${where}`;
+        assert.deepEqual([exit, json.failure, instance.calls], [64, "config", []], label);
+        assert.ok(json.message.includes(named), `${label}: ${json.message}`);
+        assert.match(json.hint, /NODE_EXTRA_CA_CERTS/, label);
+        assert.doesNotMatch(`${stdout}${stderr}`, /\/home\/ann|keys\.log|openssl\.cnf|ca\.pem/, `${label}: values are never shown`);
+      }
+    }
+    for (const execArgv of CONFIG_FILE_ARGS) {
+      const instance = answering();
+      const { exit, json, stdout, stderr } = await runCli(argv, { env, execArgv, fetchImpl: instance.fetchImpl });
+      const label = `${name}: ${execArgv.join(" ")} on node's command line`;
+      assert.deepEqual([exit, json.failure, instance.calls], [64, "config", []], label);
+      assert.ok(json.message.includes(`node started with ${execArgv[0].split("=")[0]} (`), `${label}: ${json.message}`);
+      assert.doesNotMatch(`${stdout}${stderr}`, /node\.config\.json/, `${label}: values are never shown`);
+    }
+  }
+});
+
+test("FIX-017: run's own arguments that name a node config file, which Node 22 and 24 read from any argument, exit 64 before any request on a protected instance, named without their values", async () => {
+  const { env } = protectedEnv();
+  writeInstance(env, "dev");
+  for (const [given, named] of [
+    ["--experimental-default-config-file.js", "--experimental-default-config-file"],
+    ["--experimental-config-file=cfg.json", "--experimental-config-file"],
+    ["--config-file", "--config-file"],
+    ["--config-file=cfg.json", "--config-file"],
+  ]) {
+    const instance = answering();
+    const { exit, json, stdout, stderr } = await runCli(["run", "-i", "prod", ...CONFIRM, "--", given], { env, fetchImpl: instance.fetchImpl });
+    assert.deepEqual([exit, json.failure, instance.calls], [64, "config", []], given);
+    assert.ok(json.message.includes(`an argument starting with ${named} (`), `${given}: ${json.message}`);
+    assert.match(json.hint, /^run it without that argument/, given);
+    assert.doesNotMatch(`${stdout}${stderr}`, /config-file\.js|cfg\.json|config-file=/, `${given}: its value is never shown`);
+  }
+  // Elsewhere the argument is only the script file's name: an unprotected profile goes on to read it.
+  const open = answering();
+  const dev = await runCli(["run", "-i", "dev", "--", "--experimental-default-config-file.js"], { env, fetchImpl: open.fetchImpl });
+  assert.deepEqual([dev.exit, dev.json.failure, open.calls], [64, "input", []]);
+});
+
+test("FIX-017: flags that write the process's memory or environment to disk, in each spelling, SSLKEYLOGFILE and watch mode exit 64 before any request on every path to a protected instance, named without their values", async () => {
+  const { env, files } = protectedEnv();
+  writeInstance(env, "dev");
+  const keylog = "/home/ann/ssl-keys.log";
+  for (const [name, [command, ...extra]] of Object.entries(REACHING)) {
+    const argv = [command, ...extra.map((arg) => (arg.startsWith("SCRIPT:") ? files[arg.slice("SCRIPT:".length)] : arg)), "-i", "prod", ...CONFIRM];
+    const cases = [
+      ...MEMORY_FLAGS.map(([given, named]) => [`${given} on node's command line`, { env, execArgv: [given] }, `node started with ${named} (`]),
+      ...REPORT_FLAGS.map((given) => [`${given} in NODE_OPTIONS`, { env: { ...env, NODE_OPTIONS: given } }, `NODE_OPTIONS with ${given} (`]),
+      ["SSLKEYLOGFILE", { env: { ...env, SSLKEYLOGFILE: keylog } }, "refuses SSLKEYLOGFILE ("],
+      ["SSLKEYLOGFILE of a space", { env: { ...env, SSLKEYLOGFILE: " " } }, "refuses SSLKEYLOGFILE ("],
+      // What a process that node's watch mode reruns sees: its watch flags are gone.
+      ["watch mode", { env: { ...env, WATCH_REPORT_DEPENDENCIES: "1" } }, "refuses watch mode ("],
+    ];
+    for (const [given, options, named] of cases) {
+      const instance = answering();
+      const { exit, json, stdout, stderr } = await runCli(argv, { ...options, fetchImpl: instance.fetchImpl });
+      const label = `${name}: ${given}`;
+      assert.deepEqual([exit, json.failure, instance.calls], [64, "config", []], label);
+      assert.ok(json.message.includes(named), `${label}: ${json.message}`);
+      if (given.startsWith("SSLKEYLOGFILE")) assert.match(json.hint, /^run it without SSLKEYLOGFILE \(unset it for that command\)/, label);
+      if (given === "watch mode") assert.match(json.hint, /^run it without watch mode \(node's --watch or --watch-path\)/, label);
+      assert.doesNotMatch(`${stdout}${stderr}`, /\/home\/ann|ssl-keys/, `${label}: values are never shown`);
+    }
+  }
+  // An empty SSLKEYLOGFILE names no file; an unprotected profile is not refused (doctor warns).
+  for (const [profile, value] of [
+    ["prod", ""],
+    ["dev", keylog],
+  ]) {
+    const instance = answering();
+    const args = ["run", files.READ, "-i", profile, ...(profile === "prod" ? CONFIRM : [])];
+    assert.equal((await runCli(args, { env: { ...env, SSLKEYLOGFILE: value }, fetchImpl: instance.fetchImpl })).exit, 0, profile);
+    assert.ok(instance.calls.length > 0, profile);
+  }
+});
+
+test("FIX-017: TLS key logging and OpenSSL's store or configuration still reach an unprotected instance, except doctor's sign-in under --tls-keylog; a missing profile sends nothing", async () => {
+  const { env, files } = protectedEnv();
+  writeInstance(env, "dev");
+  const all = TLS_SETUP_FLAGS.map(([, given]) => given);
+  const flagged = { env: { ...env, ...STORE_FILE, NODE_OPTIONS: all.join(" ") }, execArgv: all };
+  for (const [name, [command, ...extra]] of Object.entries(REACHING)) {
+    const argv = (profile) => [command, ...extra.map((arg) => (arg.startsWith("SCRIPT:") ? files[arg.slice("SCRIPT:".length)] : arg)), "-i", profile];
+    const instance = answering();
+    const { exit, json } = await runCli(argv("dev"), { ...flagged, fetchImpl: instance.fetchImpl });
+    // doctor reads NODE_OPTIONS and node's own command line: with --tls-keylog there its node-options check fails and it does not sign in.
+    const skipped = command === "doctor";
+    assert.deepEqual([exit, instance.calls.length > 0], [skipped ? 64 : 0, !skipped], name);
+    if (skipped) assert.equal(json.checks.find((c) => c.check === "probe").detail, "not probed: NODE_OPTIONS has --tls-keylog");
+    const missing = answering();
+    assert.equal((await runCli(argv("ghost"), { ...flagged, fetchImpl: missing.fetchImpl })).exit, 64, `${name}: a missing profile`);
+    assert.deepEqual(missing.calls, [], `${name}: a missing profile`);
+  }
 });
 
 test("OD-30: --ticket takes ticket IDs only; a sentence, a placeholder, a look-alike or the reserved word exits 64 on every profile", async () => {

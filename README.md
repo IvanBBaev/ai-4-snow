@@ -47,6 +47,20 @@ npm link            # puts `ai-4-snow` on PATH for terminals and agents
 
 Requires Node 22.13+.
 
+npm's shim starts node without flags. On node's own command line (`node <flags> …/bin.js`) ai-4-snow
+takes only `--enable-source-maps`, `--max-old-space-size`, `--no-warnings`, `--no-deprecation`,
+`--trace-warnings`, `--trace-deprecation`, `--dns-result-order` and the CA choices
+`--use-system-ca`, `--use-openssl-ca` and `--use-bundled-ca`. Any other node flag exits 64
+(`failure: "usage"`) before anything is read, on every command and profile: a node flag can print or
+write what the process reads (V8's `--trace` printed every call with its arguments, a profile's
+password among them) or load code into it. Watch mode (`--watch`, `--watch-path`) exits 64 too,
+since it would rerun the command whenever a watched file changes, a confirmed run on a protected
+instance without a new confirmation: node removes its flags from the process it reruns, so ai-4-snow
+refuses the `WATCH_REPORT_DEPENDENCIES` that node sets there (unset it where a watched process
+passed it on). Code that a flag loads (`--require`, `--import`), on node's own command line as
+in `NODE_OPTIONS` or a config file, runs before any check and can hide its own flag: the check
+stops ai-4-snow from reading a profile in a process no such code has changed, not that code.
+
 ## Instances
 
 Each instance is one file, `<config>/instances/<name>.env` (mode 0600; folders below):
@@ -95,18 +109,37 @@ SN_PROTECTED=false
 - On a protected instance these exit 64 before any request (OD-30): `--no-history`, `--raw` and
   `--allow-heavy`; a confirmed `run`, `discover` (every mode), `probe` (with `--capabilities` or
   not) or `doctor --online` without `--ticket`; `AI4SNOW_ALLOW_INSECURE_TLS=1` (or
-  `NODE_TLS_REJECT_UNAUTHORIZED=0`); and a node flag, in `NODE_OPTIONS` or on node's own command
-  line (`node <flags> …/bin.js`), that weakens, logs or replaces TLS verification, the CA store
-  or the OpenSSL setup (`--tls-*`, among them `--tls-keylog`, which writes the session keys to a
-  file; `--openssl-*`, among them `--openssl-config`, which can load a provider module;
-  `--use-openssl-ca`, `--use-bundled-ca`, `--use-system-ca`, `--insecure-http-parser`,
-  `--security-revert`), loads or runs code (`-r`/`--require`, `--import`, `--loader`,
-  `--experimental-loader`, `--experimental-config-file`, `--experimental-default-config-file`,
-  `-e`/`--eval`, `-p`/`--print`, `--snapshot-blob`, `--watch*`) or opens the process
-  (`--inspect*`, `--debug-port`, `--heapsnapshot-*`, `--abort-on-uncaught-exception`, whose core
-  dump holds the password). `doctor` warns about the same flags in `NODE_OPTIONS`, except
-  `--use-system-ca`, which it reads as a CA source. Trust a corporate CA with
-  `NODE_EXTRA_CA_CERTS` instead.
+  `NODE_TLS_REJECT_UNAUTHORIZED=0`); and a risky node flag in `NODE_OPTIONS`, or a CA choice on
+  node's own command line, which takes no other risky flag ([Install](#install)). A risky flag
+  weakens, logs or replaces TLS verification, the CA store or the OpenSSL setup (`--tls-*`, among
+  them `--tls-keylog`, which writes the session keys to a file; `--openssl-*`, among them
+  `--openssl-config` and `--openssl-shared-config`, which load an OpenSSL configuration that can
+  load a provider module; `--use-openssl-ca`, which trusts OpenSSL's store, whose file and folder
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` choose; `--use-bundled-ca`, `--use-system-ca`,
+  `--insecure-http-parser`, `--security-revert`), loads or runs code (`-r`/`--require`, `--import`,
+  `--loader`, `--experimental-loader`, a config file whose `nodeOptions` can set node flags while
+  node's command line shows only the file: `--config-file`, `--experimental-config-file`,
+  `--experimental-default-config-file`; `-e`/`--eval`, `-p`/`--print`, `--snapshot-blob`,
+  `--watch*`: watch mode, refused at start-up on every profile, as node removes these flags from the
+  process it reruns), opens the process to a debugger (`--inspect*`, `--debug-port`) or writes its
+  memory or environment to disk: a heap snapshot with the password in it (`--heapsnapshot-*`, V8's
+  `--heap-snapshot-on-oom` and `--heap-snapshot-on-gc`, `--build-snapshot`), a core dump
+  (`--abort-on-uncaught-exception`) or a diagnostic report with the environment in it
+  (`--report-on-signal`, `--report-uncaught-exception`, `--report-on-fatalerror`, and Node 26's
+  `--report-on-process-timeout`). Each in every spelling node takes: `_` for `-`, and a V8 flag with
+  one dash (`-heap_snapshot_on_oom`). So does an argument of the command that starts with
+  `--config-file`, `--experimental-config-file` or `--experimental-default-config-file`, such as a
+  script file named so after `--`: Node 22 and 24 read the config file that
+  `--experimental-config-file` or `--experimental-default-config-file` names from any argument, and
+  `--config-file` is refused there too as a precaution. And so does a set `SSLKEYLOGFILE`: a Node
+  built against an OpenSSL (3.5 or later) with key logging, such as Fedora 45's, writes every TLS
+  connection's keys to that file, as `--tls-keylog` does. `doctor` warns about the same flags in
+  `NODE_OPTIONS` and about the CA choices on node's own command line, except `--use-system-ca`,
+  which it reads as a CA source, and fails on `--tls-keylog`. Reported by `doctor`, not refused:
+  `OPENSSL_CONF` (its danger is a provider module it loads, whose code runs when Node starts, before
+  any check) and the CA variables `NODE_USE_SYSTEM_CA=1`, `SSL_CERT_FILE` and `SSL_CERT_DIR` (they
+  trust no CA that `NODE_EXTRA_CA_CERTS`, which a protected instance takes, could not). Trust a
+  corporate CA with `NODE_EXTRA_CA_CERTS` instead.
 - `--ticket` takes ticket IDs only, on every profile (exit 64 otherwise, before any request):
   one or more IDs separated by commas, at most 120 characters in all, each an ASCII letter or
   digit followed by letters, digits and `. _ : # / -` (no spaces, no look-alike letters; NFKC
@@ -162,19 +195,26 @@ ai-4-snow doctor -i dev --online # also signs in to dev (a probe; runs nothing)
 ```
 
 `doctor` prints `{"v":1,"command":"doctor","ok":…,"checks":[{"check","status","detail","hint"}]}`
-with `status` `ok`, `warn` or `fail`, and exits 64 when any check fails. It checks the Node
-version, the config and data folders (relocated into the working folder, under `%APPDATA%`),
-files of the old layout, who can read the profiles, `NODE_TLS_REJECT_UNAUTHORIZED`,
-`NODE_EXTRA_CA_CERTS` and `--use-system-ca`, the proxy (its credentials are never shown),
-`AI4SNOW_TRANSPORT`, risky `NODE_OPTIONS` flags (names only), an `ai-4-snow` program in
-the working folder that a shell would run instead, the installed skill copies (user level and
-the working folder, with its `AGENTS.md` block: changed after install, a recomputed hash, or not
-written by ai-4-snow fails; an older version warns), the default instance, and per profile the
-host, protection (with the ticket waiver, if any) and credentials (present or empty, never the
-value), a recent failed sign-in and the knowledge's staleness. It writes nothing and sends
-nothing unless `--online` is given with `-i`; a protected instance then asks for the user's
-confirmation and the ticket like `probe`, and journals the sign-in first (OD-30): when that
-line cannot be written, doctor does not sign in and exits 2 with `failure: "io"`.
+with `status` `ok`, `warn` or `fail`, and exits 64 when any check fails. It checks the Node version,
+the config and data folders (relocated into the working folder, under `%APPDATA%`), files of the old
+layout, who can read the profiles, `NODE_TLS_REJECT_UNAUTHORIZED` and `SSLKEYLOGFILE` (a warning,
+named, never its value: an OpenSSL built with key logging writes every TLS connection's keys to that
+file; a protected instance refuses it), the trusted CAs (`NODE_EXTRA_CA_CERTS`; the system store
+from `--use-system-ca` or `NODE_USE_SYSTEM_CA=1`: the keychain on macOS, the Windows certificate
+store, and elsewhere OpenSSL's file and folder; and OpenSSL's store when `--use-openssl-ca` or the
+Node build's default puts it in use; it warns about `--use-openssl-ca`, about `SSL_CERT_FILE` and
+`SSL_CERT_DIR`, which choose OpenSSL's file and folder, and about `OPENSSL_CONF`, which chooses the
+OpenSSL configuration every Node process loads, naming them, never their values), the proxy (its
+credentials are never shown), `AI4SNOW_TRANSPORT`, risky node flags in `NODE_OPTIONS` (names only;
+`--tls-keylog` fails, and `--online` does not sign in under it) and the CA choices on node's own
+command line, an `ai-4-snow` program in the working folder that a shell would run instead, the
+installed skill copies (user level and the working folder, with its `AGENTS.md` block: changed after
+install, a recomputed hash, or not written by ai-4-snow fails; an older version warns), the default
+instance, and per profile the host, protection (with the ticket waiver, if any) and credentials
+(present or empty, never the value), a recent failed sign-in and the knowledge's staleness. It
+writes nothing and sends nothing unless `--online` is given with `-i`; a protected instance then
+asks for the user's confirmation and the ticket like `probe`, and journals the sign-in first
+(OD-30): when that line cannot be written, doctor does not sign in and exits 2 with `failure: "io"`.
 
 ## Authentication
 

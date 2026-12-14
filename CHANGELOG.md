@@ -483,6 +483,46 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   that cannot be relied on says so. `run` and `check` refuse
   `--approve` as not built yet (B-931) before the script or any `--file` is read and before any
   request (B-919).
+- ai-4-snow starts only with a short allow-list of node's own flags (`node <flags> …/bin.js`):
+  `--enable-source-maps`, `--max-old-space-size`, `--no-warnings`, `--no-deprecation`,
+  `--trace-warnings`, `--trace-deprecation`, `--dns-result-order` and the CA choices
+  `--use-system-ca`, `--use-openssl-ca` and `--use-bundled-ca`. Any other exits 64 (`failure:
+  "usage"`) before a file is read, on every command and profile: V8's `--trace` prints every call
+  with its arguments, and `doctor`, `instances` and the proxy check of `run`, `probe` and `discover`
+  parse the profiles, so `node --trace …/bin.js doctor` printed every profile's password (FIX-017).
+  Watch mode (`--watch`, `--watch-path`) exits 64 too: node removes those flags from the process it
+  reruns, so the protected refusal never saw them, and a confirmed protected run repeated without a
+  new confirmation, or a `run --write` with whatever the file then held, whenever a watched file
+  changed; ai-4-snow now refuses the `WATCH_REPORT_DEPENDENCIES` that node sets there (FIX-017).
+- `doctor` fails on `--tls-keylog` in `NODE_OPTIONS`, which makes Node write the keys of its TLS
+  connections to a file (a captured sign-in, the password with it, could be decrypted), and
+  `doctor --online` does not sign in under it; it was a warning. It judges node's own command line
+  too, which it did not read. Its `ca` check names OpenSSL's CA store when
+  `--use-openssl-ca` or the Node build's default puts it in use, and the system store from
+  `--use-system-ca` or `NODE_USE_SYSTEM_CA=1` as each platform reads it (the keychain on macOS,
+  the Windows certificate store, elsewhere OpenSSL's file and folder), and warns about
+  `--use-openssl-ca`, about `SSL_CERT_FILE` and `SSL_CERT_DIR`, which choose OpenSSL's file and
+  folder, and about `OPENSSL_CONF`, which chooses the OpenSSL configuration every Node process
+  loads (it can load a provider module), by name, never their values; it rated them ok and named
+  Node's built-in list even with OpenSSL's or the system store in use. Its `tls` check warns about
+  `SSLKEYLOGFILE`, by name, which an OpenSSL (3.5 or later) built with key logging writes every
+  TLS connection's keys to. A protected instance now refuses a set `SSLKEYLOGFILE` (Fedora 45's
+  Node links such an OpenSSL, so it would write a protected sign-in's TLS secrets there),
+  and the flags that write the process's memory or environment to disk during a sign-in: V8's
+  `--heap-snapshot-on-oom` and `--heap-snapshot-on-gc` and `--build-snapshot` (a heap snapshot
+  with the password in it), and `--report-on-signal`, `--report-uncaught-exception`,
+  `--report-on-fatalerror` and Node 26's `--report-on-process-timeout` (a diagnostic report with
+  the environment in it), also spelt with `_`
+  or, for V8's flags, one dash (`-heap_snapshot_on_oom`, read as `-h` before). A protected
+  instance now also refuses node's `--config-file` (Node
+  26, with or without its file, and the spelling Node 26 shows for
+  `--experimental-default-config-file`): the config file's `nodeOptions` can set node flags, such
+  as `--tls-keylog` or `--require`, while node's command line shows only the config file, and
+  every command that signs in went through. Node 22 and 24 also read a config file named by any
+  argument, the CLI's own too, so `run` refuses a script operand that starts with a config-file
+  flag (`-- --experimental-default-config-file.js`) there as well. The refusal of
+  `--use-openssl-ca`, `--tls-keylog`, `--openssl-config` and `--openssl-shared-config` (B-227)
+  and of the config files is now tested on every command that signs in (FIX-017).
 - Through an `HTTPS_PROXY` tunnel, the certificate of an instance addressed by IP is checked
   against that IP address; it was checked against the proxy's host name, so a proxy with a valid
   certificate for its own name received the sign-in. An `https://` proxy setting, which received
@@ -591,7 +631,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   replace TLS or the CA store (`--tls-keylog` and `--openssl-config` among them), load or run
   code, or open a debugger or a heap or core dump (`--abort-on-uncaught-exception`), in
   `NODE_OPTIONS` or on node's own command line, exit 64 before any request (OD-30, B-227).
-- `doctor`'s `node-options` check warns about the same list, read as Node reads `NODE_OPTIONS`:
+- `doctor`'s `node-options` check warns about the same list (and fails on `--tls-keylog`,
+  FIX-017), read as Node reads `NODE_OPTIONS`:
   it missed `--tls-keylog`, `--openssl-config` and quoted flags, and showed `-r./file` with its
   path (B-227).
 - On a protected instance the history line is written before anything is sent, or nothing is

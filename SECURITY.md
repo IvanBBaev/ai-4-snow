@@ -86,29 +86,50 @@ These hold today, on `main`:
   only (no environment or config equivalent); without `--reason`, or without `--ticket` unless
   the profile waives it, it exits 64 on `run`, `probe`, `discover` and `doctor --online` before
   any request (B-215, B-227, OD-30); and it is refused when `CI` or `GITHUB_ACTIONS` is set.
-- **Protected instances are read-only** (OD-11, B-227). On a protected profile `--write`, and
-  every write (tier W) or tier-X finding, is refused whatever the flags: exit 3
-  (`failure: "protected"`, `needsUserConfirmation: false`) with a `next` that names no flag, before
-  the user is asked to confirm anything; a finding of [the never list](#the-never-list) is refused
-  as `failure: "blocked"` instead, as on every profile. Reads are enforced by the CLI's analysis, a guard
-  (R-04), until server-side read-only (OD-07, B-221); calls with unknown effects pass as reads
-  until B-274. `--no-history`, `--raw` and `--allow-heavy` exit 64 there, and so do
-  `AI4SNOW_ALLOW_INSECURE_TLS` and risky node flags, in `NODE_OPTIONS` or on node's own command
-  line (flags that weaken, log or replace TLS, the CA store or the OpenSSL setup, such as
-  `--tls-keylog` and `--openssl-config`, load or run code, or open a debugger or a heap or core dump;
-  README lists them, and `doctor` warns about the same list) (OD-30). `--write` alone is refused with its own finding,
-  `META-WRITE-REFUSED`, and every refused finding carries `resolve: "none"`. A script the
+- **Protected instances are read-only** (OD-11, B-227). On a protected profile `--write`, and every
+  write (tier W) or tier-X finding, is refused whatever the flags: exit 3 (`failure: "protected"`,
+  `needsUserConfirmation: false`) with a `next` that names no flag, before the user is asked to
+  confirm anything; a finding of [the never list](#the-never-list) is refused as
+  `failure: "blocked"` instead, as on every profile. Reads are enforced by the CLI's analysis, a guard (R-04), until server-side
+  read-only (OD-07, B-221); calls with unknown effects pass as reads until B-274. `--no-history`,
+  `--raw` and `--allow-heavy` exit 64 there, and so do `AI4SNOW_ALLOW_INSECURE_TLS`, risky node
+  flags in `NODE_OPTIONS` (flags that weaken, log or replace TLS, the CA store or the OpenSSL setup,
+  such as `--tls-keylog`, `--use-openssl-ca`, `--openssl-config` and `--openssl-shared-config`, load
+  or run code, among them every spelling of `--config-file`, whose `nodeOptions` can set node flags,
+  open a debugger, or write the process's memory or environment to disk: a heap snapshot, V8's
+  `--heap-snapshot-on-oom` and `--heap-snapshot-on-gc` and `--build-snapshot` included, a core dump,
+  or a diagnostic report (`--report-on-signal`, `--report-uncaught-exception`,
+  `--report-on-fatalerror`, `--report-on-process-timeout`); each also with `_` for `-` and, for V8's
+  flags, one dash; README lists them, and `doctor` warns about the same list and fails on
+  `--tls-keylog`), and the CA choices on node's own command line (OD-30). That command line takes
+  nothing else, on any profile: ai-4-snow starts only with a short allow-list of node flags
+  (README's Install) and refuses any other with exit 64 before it reads a file, since V8's `--trace`
+  printed every call with its arguments, a profile's password among them (FIX-017). Watch mode
+  (`--watch`, `--watch-path`, also in `NODE_OPTIONS` on Node 26) exits 64 too, since it would rerun
+  the command whenever a watched file changes, a confirmed protected run without a new confirmation,
+  or a write: node removes its flags from the process it reruns, so ai-4-snow refuses the
+  `WATCH_REPORT_DEPENDENCIES` that node sets there. On a protected instance an argument of the
+  command that names a config file, which Node 22 and 24 read from any argument, and a set
+  `SSLKEYLOGFILE`, to which a Node built against an OpenSSL with key logging (Fedora 45's links one)
+  writes every TLS connection's keys, exit 64 too. Code that a flag loads (`--require`, `--import`,
+  `--openssl-config`), on node's own command line as in `NODE_OPTIONS` or a config file, runs when
+  Node starts, before any check of the CLI, and can hide its own flag or the watch-mode variable:
+  the refusal stops the sign-in in a process no such code has changed, not that code. Reported by `doctor` and not refused:
+  `OPENSSL_CONF`, whose danger is a module it loads, whose code also runs before any check, and the
+  CA variables `NODE_USE_SYSTEM_CA=1`, `SSL_CERT_FILE` and `SSL_CERT_DIR`, which trust no CA that
+  `NODE_EXTRA_CA_CERTS`, accepted by design, could not. `--write` alone is refused with its own
+  finding, `META-WRITE-REFUSED`, and every refused finding carries `resolve: "none"`. A script the
   analyzer could not parse is not forced there, its wrapper has no `A4S.mustInsert` or
-  `A4S.mustUpdate`, and the `started` history line must be written before anything is sent
-  (else exit 2, `failure: "io"`), for the sign-in of `probe` and `doctor --online` too (OD-30).
-  `--ticket` takes ticket IDs only, on every profile: comma-separated ASCII IDs (letters, digits,
-  `. _ : # / -`), at most 120 characters, no placeholder ID (`n/a`, `tbd`, `test`, …) and none
-  that starts with `waived`; a sentence or a look-alike letter exits 64. Reasons and tickets
-  reach the trailer and the history after NFKC and without invisible characters. Only a person
-  waives the ticket, by writing `SN_TICKET_WAIVER="<who, why>"` into the profile (`add` refuses
-  control characters in `--host` and `--user`, so it cannot write that key); the waiver shows
-  in `instances`, `doctor`, the command's `target`, its history line and the trailer
-  (`ticket: waived`). Its PERF escalations stay forceable and suppressible until B-273.
+  `A4S.mustUpdate`, and the `started` history line must be written before anything is sent (else
+  exit 2, `failure: "io"`), for the sign-in of `probe` and `doctor --online` too (OD-30). `--ticket`
+  takes ticket IDs only, on every profile: comma-separated ASCII IDs (letters, digits, `. _ : # /
+  -`), at most 120 characters, no placeholder ID (`n/a`, `tbd`, `test`, …) and none that starts with
+  `waived`; a sentence or a look-alike letter exits 64. Reasons and tickets reach the trailer and
+  the history after NFKC and without invisible characters. Only a person waives the ticket, by
+  writing `SN_TICKET_WAIVER="<who, why>"` into the profile (`add` refuses control characters in
+  `--host` and `--user`, so it cannot write that key); the waiver shows in `instances`, `doctor`,
+  the command's `target`, its history line and the trailer (`ticket: waived`). Its PERF escalations
+  stay forceable and suppressible until B-273.
 - **No accidental write.** Every `run` is analysed before anything is sent (B-210): writes
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
   properties, security tables, impersonation, decryption, dynamic evaluation, Java access,

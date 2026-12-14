@@ -3,7 +3,7 @@
 // after the guard passes, so an old Node gets a clear message instead of a crash.
 
 import { isatty } from "node:tty";
-import { checkNodeVersion } from "./node-guard.js";
+import { checkNodeFlags, checkNodeVersion, checkWatchMode } from "./node-guard.js";
 
 // The emergency envelopes below are always pure ASCII (\uXXXX escapes, lossless for JSON):
 // they must survive any console code page, and output.js may not be loaded yet.
@@ -35,9 +35,17 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
 });
 
 const tooOld = checkNodeVersion(process.versions.node);
+// Node's own flags and watch mode, before the CLI, and with it any profile, is loaded: a flag
+// outside the allow-list can print or write what the process reads, and watch mode, whose flags
+// node hides from this process, reruns the command (FIX-017). NODE_OPTIONS stays the CLI's.
+const flagged = tooOld ? undefined : checkNodeFlags(process.execArgv) || checkWatchMode(process.env);
 if (tooOld) {
   process.stdout.write(`${asciiJson(tooOld)}\n`);
   process.stderr.write(stderrLine(tooOld.message));
+  process.exitCode = 64;
+} else if (flagged) {
+  process.stdout.write(`${asciiJson(flagged)}\n`);
+  process.stderr.write(stderrLine(`${flagged.message}; ${flagged.hint}`));
   process.exitCode = 64;
 } else {
   // The first SIGINT/SIGTERM/SIGHUP aborts the session: a POST whose page is still out gets one

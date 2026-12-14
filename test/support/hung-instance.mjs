@@ -1,4 +1,5 @@
-// Preload for signal tests (node --import): replaces fetch with a fake instance whose
+// Preload for signal and lock tests (NODE_OPTIONS=--import=<url>; the bin refuses node's own
+// --import at start-up, FIX-017): replaces fetch with a fake instance whose
 // script POST never answers until the session aborts it. The request keys in
 // $AI4SNOW_FAKE_HANG (comma-separated, e.g. "GET cancel_my_transaction.do") never answer at
 // all, as on a dead instance. Every request is appended to $AI4SNOW_FAKE_LOG.

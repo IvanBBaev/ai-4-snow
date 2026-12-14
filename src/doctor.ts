@@ -1,7 +1,8 @@
 // `doctor` (B-405): checks the local setup and prints one `{check, status, detail, hint}` per
 // finding. Offline by default: only `--online -i <name>` signs in (a probe, through the CLI's
 // usual protected confirmation). It reads, never writes, and never prints a secret: no password,
-// no proxy credentials, no NODE_OPTIONS values. Exit 0 without a `fail`, else 64.
+// no proxy credentials, no NODE_OPTIONS values, and the OpenSSL variables and SSLKEYLOGFILE by
+// name only. Exit 0 without a `fail`, else 64.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -38,7 +39,7 @@ import {
   type InstanceProfile,
 } from "./config.js";
 import { CliError } from "./errors.js";
-import { insecureTlsProblem, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
+import { commandFlagNames, insecureTlsProblem, nodeOptionNames, proxyProblem, proxySetting, RISKY_NODE_FLAG } from "./http.js";
 import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
 import { BUILDS_DIR, knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
@@ -97,6 +98,8 @@ export interface DoctorInputs {
   instance?: string;
   /** Windows ACL reader for the permission check (tests inject it). */
   readAcl?: AclReader;
+  /** Node's own command line (`process.execArgv`), judged with NODE_OPTIONS (FIX-017); absent: none. */
+  execArgv?: readonly string[];
   /**
    * `--online`: signs in to the profile. The CLI applies the protected confirmation first; a
    * refusal is thrown and becomes the usual exit-3 envelope.
@@ -141,24 +144,70 @@ export function nodeCheck(nodeVersion: string, platform: NodeJS.Platform): Docto
   return ok("node", `Node ${nodeVersion} on ${platform} (needs ${MIN_NODE} or newer)`);
 }
 
+/** Where `--tls-keylog` makes Node write the keys of every TLS connection to a file: NODE_OPTIONS, else node's own command line. */
+function keylogSource(env: Env, execArgv: readonly string[]): string | undefined {
+  if (nodeOptionNames(env.NODE_OPTIONS).includes("--tls-keylog")) return "NODE_OPTIONS has --tls-keylog";
+  if (commandFlagNames(execArgv).includes("--tls-keylog")) return "node started with --tls-keylog";
+  return undefined;
+}
+
+const NODE_OPTIONS_HINT = "make sure you set NODE_OPTIONS yourself (a repository's editor or terminal settings can set it); unset what you do not need";
+const COMMAND_HINT = "run ai-4-snow itself, not node with those flags";
+
 /**
- * NODE_OPTIONS's flags, by name only (never their values): a warning for the risky ones, the
- * list a protected instance refuses (http.ts, SEC-R-10).
+ * Node's flags, by name only (never their values), in NODE_OPTIONS and on node's own command
+ * line (`execArgv`, FIX-017): a warning for the risky ones, the list a protected instance
+ * refuses (http.ts, SEC-R-10), and a failure for `--tls-keylog` (FIX-017), which hands whoever
+ * reads its file the sign-in and every result.
  */
-export function nodeOptionsCheck(env: Env): DoctorCheck {
-  const flags = nodeOptionNames(env.NODE_OPTIONS);
-  if (!flags.length) return ok("node-options", env.NODE_OPTIONS?.trim() ? "NODE_OPTIONS holds no flags" : "NODE_OPTIONS is not set");
-  const risky = [...new Set(flags.filter((flag) => RISKY_NODE_FLAG.test(flag)))];
-  if (risky.length) {
-    return warn(
+export function nodeOptionsCheck(env: Env, execArgv: readonly string[] = []): DoctorCheck {
+  const fromEnv = nodeOptionNames(env.NODE_OPTIONS);
+  const fromCommand = commandFlagNames(execArgv);
+  const riskyOf = (flags: string[]): string[] => [...new Set(flags.filter((flag) => RISKY_NODE_FLAG.test(flag)))];
+  const envRisky = riskyOf(fromEnv);
+  const commandRisky = riskyOf(fromCommand);
+  const keylog = keylogSource(env, execArgv);
+  if (keylog) {
+    const inEnv = keylog.startsWith("NODE_OPTIONS");
+    return fail(
       "node-options",
-      `NODE_OPTIONS loads code into every Node process, opens it to a debugger or a memory dump, or changes its TLS, and a protected instance refuses it: ${risky.join(
-        ", ",
-      )}`,
-      "make sure you set NODE_OPTIONS yourself (a repository's editor or terminal settings can set it); unset what you do not need",
+      `${keylog}: ${inEnv ? "every Node process" : "this process"} writes the keys of its TLS connections to a file, and whoever reads it can decrypt the sign-in (the password) and every result. A protected instance refuses these flags: ${[
+        ...new Set([...envRisky, ...commandRisky]),
+      ].join(", ")}`,
+      [
+        ...(inEnv
+          ? [
+              "remove --tls-keylog from NODE_OPTIONS and find out who set it (a repository's editor or terminal settings can set it); unset what you do not need",
+            ]
+          : []),
+        ...(commandRisky.length ? [COMMAND_HINT] : []),
+      ].join("; "),
     );
   }
-  return ok("node-options", `NODE_OPTIONS flags: ${flags.join(", ")}`);
+  if (envRisky.length || commandRisky.length) {
+    return warn(
+      "node-options",
+      [
+        ...(envRisky.length
+          ? [
+              `NODE_OPTIONS loads code into every Node process, opens it to a debugger, writes its memory or environment to disk, or changes its TLS, CA store or OpenSSL setup, and a protected instance refuses it: ${envRisky.join(", ")}`,
+            ]
+          : []),
+        ...(commandRisky.length
+          ? [
+              `node started with flags that load code into this process, open it to a debugger, write its memory or environment to disk, or change its TLS, CA store or OpenSSL setup, and a protected instance refuses them: ${commandRisky.join(", ")}`,
+            ]
+          : []),
+      ].join("; "),
+      [...(envRisky.length ? [NODE_OPTIONS_HINT] : []), ...(commandRisky.length ? [COMMAND_HINT] : [])].join("; "),
+    );
+  }
+  const shown = fromEnv.length
+    ? `NODE_OPTIONS flags: ${fromEnv.join(", ")}`
+    : env.NODE_OPTIONS?.trim()
+      ? "NODE_OPTIONS holds no flags"
+      : "NODE_OPTIONS is not set";
+  return ok("node-options", `${shown}${fromCommand.length ? `; node started with ${fromCommand.join(", ")}` : ""}`);
 }
 
 /** True when `child` is `parent` or inside it. */
@@ -221,33 +270,131 @@ export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: 
   return ok("permissions", `the instances folder and ${names.length} profile(s) are private to you`);
 }
 
+/**
+ * Certificate checks, and SSLKEYLOGFILE (FIX-017): an OpenSSL 3.5 or later built with key
+ * logging writes the keys of every TLS connection to the file it names, and so does a Node built
+ * against such a shared OpenSSL. Named, never its value; a warning, as the official Node builds
+ * checked ignore it.
+ */
 export function tlsCheck(env: Env): DoctorCheck {
-  if (env.NODE_TLS_REJECT_UNAUTHORIZED !== "0") return ok("tls", "certificate checks are on");
+  const keylog = env.SSLKEYLOGFILE
+    ? "SSLKEYLOGFILE is set: a Node whose OpenSSL (3.5 or later) was built with key logging, such as one built against the system's OpenSSL, writes the keys of every TLS connection to that file, and a protected instance refuses it"
+    : undefined;
+  const keylogHint = "unset SSLKEYLOGFILE unless you debug TLS on purpose, and find out who set it (a repository's editor or terminal settings can set it)";
+  const named = (detail: string): string => (keylog ? `${detail}; ${keylog}` : detail);
+  const hinted = (hint: string): string => (keylog ? `${hint}; ${keylogHint}` : hint);
+  if (env.NODE_TLS_REJECT_UNAUTHORIZED !== "0") {
+    return keylog ? warn("tls", named("certificate checks are on"), keylogHint) : ok("tls", "certificate checks are on");
+  }
   if (insecureTlsProblem(env)) {
     return fail(
       "tls",
-      "NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks; run, probe and discover refuse to start",
-      "unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file",
+      named("NODE_TLS_REJECT_UNAUTHORIZED=0 turns off certificate checks; run, probe and discover refuse to start"),
+      hinted("unset NODE_TLS_REJECT_UNAUTHORIZED; to trust a corporate CA, set NODE_EXTRA_CA_CERTS to its PEM file"),
     );
   }
   return warn(
     "tls",
-    "certificate checks are off (NODE_TLS_REJECT_UNAUTHORIZED=0, allowed by AI4SNOW_ALLOW_INSECURE_TLS=1): anyone on the network path can read the password",
-    "unset both and trust the proxy's CA with NODE_EXTRA_CA_CERTS",
+    named(
+      "certificate checks are off (NODE_TLS_REJECT_UNAUTHORIZED=0, allowed by AI4SNOW_ALLOW_INSECURE_TLS=1): anyone on the network path can read the password",
+    ),
+    hinted("unset both and trust the proxy's CA with NODE_EXTRA_CA_CERTS"),
   );
 }
 
-export function caCheck(env: Env, nodeVersion: string): DoctorCheck {
+/**
+ * True when this Node was built with OpenSSL's store as its default CA store (`configure
+ * --openssl-use-def-ca-store`, as some distributions build it); `--use-bundled-ca` then picks
+ * Node's own list.
+ */
+export function opensslStoreIsDefault(config: { target_defaults?: { defines?: readonly string[] } } = process.config): boolean {
+  return config.target_defaults?.defines?.includes("NODE_OPENSSL_CERT_STORE") === true;
+}
+
+/** What each variable chooses of OpenSSL's store when it is in use. */
+const OPENSSL_STORE_VARIABLES = [
+  ["SSL_CERT_FILE", "file"],
+  ["SSL_CERT_DIR", "folder"],
+] as const;
+
+/** OpenSSL's part of the CA setup: its store when in use, what chooses its file and folder, OPENSSL_CONF, and hints. */
+interface OpensslSetup {
+  store?: string;
+  /** "its file chosen by SSL_CERT_FILE…", when a store that reads OpenSSL's file and folder is in use and a variable chose them. */
+  chosen?: string;
+  conf?: string;
+  hints: string[];
+}
+
+/** `systemPaths`: the system store is in use and reads OpenSSL's file and folder (outside Windows and macOS). */
+function opensslSetup(env: Env, flags: readonly string[], opensslDefault: boolean, systemPaths: boolean): OpensslSetup {
+  const byFlag = flags.includes("--use-openssl-ca");
+  const inUse = byFlag || (opensslDefault && !flags.includes("--use-bundled-ca"));
+  const chosen = inUse || systemPaths ? OPENSSL_STORE_VARIABLES.filter(([name]) => env[name]) : [];
+  const conf = Boolean(env.OPENSSL_CONF) && !flags.includes("--openssl-config");
+  const chosenText = chosen.map(([name, what]) => `its ${what} chosen by ${name}`).join(" and ");
+  const setBy = [...chosen.map(([name]) => name), ...(conf ? ["OPENSSL_CONF"] : [])];
+  const named = setBy.length > 1 ? `${setBy.slice(0, -1).join(", ")} and ${setBy[setBy.length - 1]}` : setBy[0];
+  return {
+    ...(inUse
+      ? {
+          store: `OpenSSL's store (${byFlag ? "--use-openssl-ca" : "this Node build's default"}) instead of Node's built-in list, ${chosenText || "from OpenSSL's default file and folder"}`,
+        }
+      : {}),
+    ...(chosenText ? { chosen: chosenText } : {}),
+    ...(conf ? { conf: "OPENSSL_CONF chooses the OpenSSL configuration every Node process loads, which can load a provider module" } : {}),
+    hints: [
+      ...(byFlag ? ["drop --use-openssl-ca, which a protected instance refuses, and trust a corporate CA with NODE_EXTRA_CA_CERTS=<pem file>"] : []),
+      ...(named
+        ? [
+            `make sure you set ${named} yourself (a repository's editor or terminal settings can set ${setBy.length > 1 ? "them" : "it"}); unset what you do not need`,
+          ]
+        : []),
+    ],
+  };
+}
+
+export interface CaCheckOptions {
+  /** This Node's build makes OpenSSL's store the default (opensslStoreIsDefault). */
+  opensslDefault?: boolean;
+  /** Where the system store comes from: the keychain on macOS, Windows' certificate store, else OpenSSL's file and folder. */
+  platform?: NodeJS.Platform;
+  /** Node's own command line (`process.execArgv`), judged with NODE_OPTIONS. */
+  execArgv?: readonly string[];
+}
+
+/**
+ * Where the trusted CAs come from. OpenSSL's store (`--use-openssl-ca`, or the build's default
+ * unless `--use-bundled-ca`) replaces Node's list with a file and a folder that SSL_CERT_FILE and
+ * SSL_CERT_DIR choose, so whoever sets them chooses whom the sign-in trusts; the system store
+ * (`--use-system-ca` or NODE_USE_SYSTEM_CA=1) adds the keychain on macOS, Windows' certificate
+ * store, and elsewhere OpenSSL's file and folder, which the same variables choose; OPENSSL_CONF
+ * (which `--openssl-config` overrides) chooses the OpenSSL configuration every Node process loads,
+ * and that can load a provider module. The flags come from NODE_OPTIONS and node's own command
+ * line. `--use-openssl-ca` and each variable warn (FIX-017), by name, never with their values,
+ * in every result the check gives; the build's default alone is only named, since nothing in the
+ * environment chose it.
+ */
+export function caCheck(env: Env, nodeVersion: string, options: CaCheckOptions = {}): DoctorCheck {
+  const { opensslDefault = opensslStoreIsDefault(), platform = process.platform, execArgv = [] } = options;
   const sources: string[] = [];
-  const systemCa = nodeOptionNames(env.NODE_OPTIONS).includes("--use-system-ca");
-  if (systemCa) {
-    if (!versionAtLeast(nodeVersion, 23, 8))
+  const fromEnv = nodeOptionNames(env.NODE_OPTIONS);
+  const flags = [...fromEnv, ...commandFlagNames(execArgv)];
+  const systemFlag = flags.includes("--use-system-ca");
+  const system = systemFlag ? "--use-system-ca" : env.NODE_USE_SYSTEM_CA === "1" ? "NODE_USE_SYSTEM_CA=1" : undefined;
+  const openssl = opensslSetup(env, flags, opensslDefault, system !== undefined && platform !== "win32" && platform !== "darwin");
+  const named = (detail: string): string => [detail, ...(openssl.store ? [openssl.store] : []), ...(openssl.conf ? [openssl.conf] : [])].join("; ");
+  const hinted = (hint: string): string => [hint, ...openssl.hints].join("; ");
+  if (system) {
+    if (systemFlag && !versionAtLeast(nodeVersion, 23, 8))
       return warn(
         "ca",
-        `NODE_OPTIONS has --use-system-ca, which Node ${nodeVersion} does not support`,
-        "use Node 23.8 or newer, or NODE_EXTRA_CA_CERTS=<pem file>",
+        named(`${fromEnv.includes("--use-system-ca") ? "NODE_OPTIONS has" : "node started with"} --use-system-ca, which Node ${nodeVersion} does not support`),
+        hinted("use Node 23.8 or newer, or NODE_EXTRA_CA_CERTS=<pem file>"),
       );
-    sources.push("the system store (--use-system-ca)");
+    const read =
+      platform === "darwin" ? "the keychain" : platform === "win32" ? "the Windows certificate store" : (openssl.chosen ?? "OpenSSL's default file and folder");
+    sources.push(`the system store (${system}: ${read})`);
   }
   const file = env.NODE_EXTRA_CA_CERTS;
   if (file) {
@@ -257,15 +404,17 @@ export function caCheck(env: Env, nodeVersion: string): DoctorCheck {
     } catch (error) {
       return fail(
         "ca",
-        `NODE_EXTRA_CA_CERTS=${file} cannot be read (${(error as { code?: string }).code ?? "error"}); Node ignores it`,
-        "point NODE_EXTRA_CA_CERTS at an existing PEM file",
+        named(`NODE_EXTRA_CA_CERTS=${file} cannot be read (${(error as { code?: string }).code ?? "error"}); Node ignores it`),
+        hinted("point NODE_EXTRA_CA_CERTS at an existing PEM file"),
       );
     }
     const count = (text.match(/-----BEGIN CERTIFICATE-----/g) ?? []).length;
-    if (!count) return fail("ca", `NODE_EXTRA_CA_CERTS=${file} holds no PEM certificate`, "export the CA as PEM (-----BEGIN CERTIFICATE-----)");
+    if (!count) return fail("ca", named(`NODE_EXTRA_CA_CERTS=${file} holds no PEM certificate`), hinted("export the CA as PEM (-----BEGIN CERTIFICATE-----)"));
     sources.push(`${count} certificate(s) from NODE_EXTRA_CA_CERTS=${file}`);
   }
-  return ok("ca", `trusted CAs: Node's built-in list${sources.length ? `, plus ${sources.join(" and ")}` : ""}`);
+  const plus = sources.length ? `, plus ${sources.join(" and ")}` : "";
+  const detail = [`trusted CAs: ${openssl.store ?? "Node's built-in list"}${plus}`, ...(openssl.conf ? [openssl.conf] : [])].join("; ");
+  return openssl.hints.length ? warn("ca", detail, openssl.hints.join("; ")) : ok("ca", detail);
 }
 
 export function proxyCheck(env: Env): DoctorCheck {
@@ -542,6 +691,9 @@ async function probeCheck(inputs: DoctorInputs, name: string, profileOk: boolean
   const at = { instance: name };
   if (!profileOk) return fail("probe", "not probed: the profile is not usable", "fix the profile first", at);
   if (!tlsOk) return fail("probe", "not probed: certificate checks are off", "fix the tls check first", at);
+  // This process logs its TLS keys too: a sign-in would put the password's session into the file.
+  const keylog = keylogSource(inputs.env, inputs.execArgv ?? []);
+  if (keylog) return fail("probe", `not probed: ${keylog}`, "fix the node-options check first", at);
   const profile = loadInstance(name, inputs.env);
   // As run and probe: never through a proxy setting the transport refuses (NO_PROXY may bypass it).
   if (proxyProblem(inputs.env, new URL(profile.baseUrl))) return fail("probe", "not probed: the proxy setting is not usable", "fix the proxy check first", at);
@@ -558,12 +710,12 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
   const tls = tlsCheck(env);
   const checks: DoctorCheck[] = [
     nodeCheck(nodeVersion, platform),
-    nodeOptionsCheck(env),
+    nodeOptionsCheck(env, inputs.execArgv ?? []),
     foldersCheck(env, platform, cwd),
     layoutCheck(env, platform),
     permissionsCheck(env, platform, inputs.readAcl),
     tls,
-    caCheck(env, nodeVersion),
+    caCheck(env, nodeVersion, { platform, execArgv: inputs.execArgv ?? [] }),
     proxyCheck(env),
     transportCheck(env),
     shadowingCheck(env, platform, cwd),

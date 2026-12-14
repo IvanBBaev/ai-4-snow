@@ -277,7 +277,7 @@
     },
     "kb": {
       "type": "object",
-      "description": "The knowledge the run is judged against. With --kb: the build the script was written from (checked, current), checked against the selected instance before anything was sent. Without --kb, when the instance has knowledge: the current build (build_id). stale (B-312) compares it with the run's live identity marker, or the last one, and its age.",
+      "description": "The knowledge the run is judged against. With --kb: the build the script was written from (checked, current), checked against the selected instance before anything was sent. Without --kb, when the instance has knowledge: the current build (build_id). stale (B-312) compares it with the run's live identity marker, or the last one; its age never counts (OD-16).",
       "properties": {
         "checked": {
           "type": "string",
@@ -292,7 +292,7 @@
           "pattern": "^\\d{8}T\\d{6}Z-[0-9a-f]{6}$"
         },
         "stale": {
-          "description": "B-312: false while the knowledge matches the instance's last live identity marker and is younger than AI4SNOW_KB_MAX_AGE_DAYS (default 30); else the most severe reason. identity: instance_name or instance_id changed (clone or reset suspected; kb refuses until discover). build: glide.buildtag changed. schema: the dictionary changed (not detected per run). age: the knowledge is too old.",
+          "description": "B-312: false while the knowledge matches the instance's last live identity marker; else the most severe reason. identity: instance_name or instance_id changed (clone or reset suspected; kb refuses until discover). build: glide.buildtag changed. schema: the dictionary changed (not detected per run). Age alone never makes knowledge stale (OD-16).",
           "oneOf": [
             {
               "const": false

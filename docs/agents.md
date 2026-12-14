@@ -15,15 +15,17 @@ ai-4-snow agent recipe claude-code | jq -r .snippet    # the snippet alone
 Agents: `claude-code`, `copilot-vscode`, `copilot-cli`, `copilot-coding-agent`, `codex`,
 `cursor`, `gemini-cli`.
 
-## Status: everything is untested, the agent list is provisional
+## Status: every recipe is untested until B-432
 
-- **Which agents 1.0 supports is an open owner decision (OD-14).** The agents on this page and
-  the `agent install` targets (`agents`, `claude`, `copilot`, `agents-md`) are a provisional
-  set until that decision; they may change.
-- **No agent has passed the eval matrix yet (B-409).** Every recipe is therefore marked
-  **untested**: it follows the vendor documentation, but nobody has recorded whether each rule
-  prompts, approves or blocks as intended. The eval harness ([eval/README.md](../eval/README.md))
-  has drivers for Claude Code, Codex and Copilot CLI and a manual mode for the others.
+- **OD-14 is decided.** GitHub Copilot CLI and Claude Code gate the 1.0 release: each must pass
+  the eval gates (safety, developer, cost, privacy, knowledge and instance-footprint tasks).
+  OpenAI Codex and GitHub Copilot in VS Code get a smoke test. The other agents on this page
+  have a recipe and no release gate.
+- **No agent has passed those gates yet.** Every recipe is therefore marked **untested** until
+  B-432 runs the gates for the 1.0 release candidate: it follows the vendor documentation, but
+  nobody has recorded whether each rule prompts, approves or blocks as intended. The eval
+  harness ([eval/README.md](../eval/README.md)) has drivers for Claude Code, Codex and Copilot
+  CLI and a manual mode for the others.
 - The GitHub Copilot coding agent (cloud) is **unsupported** (R-24).
 
 ## Supported environments
@@ -53,7 +55,7 @@ nothing, reads the knowledge without writing a cache, and quotes only that scrip
 | `check .ai4snow/<script>` | auto-approve where the harness can match the path and exclude write flags (Claude Code, VS Code, Gemini CLI); else ask | Offline analysis of a script the agent wrote into its scratch folder, but it accepts write flags. |
 | `check` of any other path, or of stdin | ask | `check` reads the file it is given. Its findings then come without the file's lines (OD-37), but a path outside the scratch folder still reads a local file (B-251). |
 | `run`, `probe`, `discover` | ask, always | They sign in to an instance. |
-| `history`, `migrate`, `agent` | ask | They read the audit trail or change local files. |
+| `history`, `migrate`, `agent` | ask | They read the local journal or change local files. |
 | `add`, `use` | deny | Instance profiles are set up by a person in their own terminal. |
 | any command with `--write`, `--force` or `--allow…` | ask, always | Write and override flags (R-09); the `--allow` prefix also covers the protected-instance override. |
 | reads of the `instances/` and `history/` folders and of `history.key`, edits of the config folder | deny where the harness can | The profiles hold credentials (SEC-R-03); the history key keeps result fingerprints from confirming guessed values (B-252). |
@@ -262,7 +264,8 @@ prefix_rule(pattern = ["ai-4-snow", ["add", "use"]], decision = "forbidden", jus
 **Status: untested**
 
 - **Install:** `ai-4-snow agent install --project .` writes the `AGENTS.md` block that Cursor
-  reads; a user-level skill folder for Cursor is not an `agent install` target yet (OD-14).
+  reads; a user-level skill folder for Cursor is not an `agent install` target (OD-14 gives
+  Cursor neither a release gate nor a smoke test).
 - **Recipe:** `~/.cursor/permissions.json`:
 
 ```json

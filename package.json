@@ -2,7 +2,7 @@
   "name": "ai-4-snow",
   "version": "0.1.0",
   "private": true,
-  "description": "Governed, instance-aware ServiceNow access for AI coding agents: a live local model of each instance, a pre-run gate with your explicit consent for every change, audited runs and honest JSON results. Nothing installed on the instance; no MCP.",
+  "description": "ServiceNow access for AI coding agents, human-controlled and instance-aware: a live local model of each instance, an offline gate before any script is sent (a change needs explicit write flags in a command the harness shows), runs that are attributed and journaled, and honest JSON results. Nothing installed on the instance; no MCP. Not affiliated with or endorsed by ServiceNow, Inc.; ServiceNow is a trademark of ServiceNow, Inc.",
   "author": "Ivan Baev <ivanbbaev@gmail.com>",
   "license": "GPL-3.0-or-later",
   "type": "module",

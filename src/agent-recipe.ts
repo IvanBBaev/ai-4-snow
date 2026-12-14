@@ -7,8 +7,9 @@
 // asks: it reads the file it is given. An auto-approved command makes no request, prints no
 // content of files outside `.ai4snow/` and writes nothing outside it (R-09 as OD-37 amends it).
 // `run` is never auto-approved until read-only is enforced by the server (OD-07, B-222).
-// No agent has passed the eval matrix yet (B-409), and which agents 1.0 supports is open
-// (OD-14), so every recipe is "untested". docs/agents.md carries the same snippets.
+// OD-14 is decided: Copilot CLI and Claude Code gate 1.0, Codex and Copilot in VS Code get a smoke
+// test. No agent has passed those eval gates yet, so every recipe is "untested" until B-432 runs
+// them. docs/agents.md carries the same snippets.
 
 import { UsageError } from "./errors.js";
 
@@ -21,7 +22,7 @@ export interface RecipeOutput {
   ok: true;
   agent: RecipeAgent;
   name: string;
-  /** "untested" until the eval matrix (B-409) passes for the agent; "unsupported" is final. */
+  /** "untested" until the release's eval gates pass for the agent (B-432, OD-14); "unsupported" is final. */
   status: "untested" | "unsupported";
   /** The ai-4-snow commands the snippet runs without a prompt. */
   approve: string[];
@@ -61,7 +62,7 @@ const SECRET_DIRS = {
 };
 
 const COMMON_LIMITS = [
-  "Untested: no agent has passed the eval matrix yet (B-409), and the list of supported agents is an open owner decision (OD-14).",
+  "Untested until B-432 runs the release's eval gates: OD-14 decided that Copilot CLI and Claude Code gate 1.0, and that Codex and Copilot in VS Code get a smoke test.",
   "run always asks: read-only is not enforced by the instance yet (OD-07, B-222). Read each script before you approve it; approve a write only when you asked for it.",
   "Invoke exactly as `ai-4-snow <command>`: npx, a path to the binary, global flags before the command or a wrapper script do not match these rules and ask.",
   "Cloud, CI and unattended agents: personal developer instances (PDIs) or disposable development instances only, never a protected profile (R-24).",

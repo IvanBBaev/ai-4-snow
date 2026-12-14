@@ -1,8 +1,8 @@
 # ai-4-snow
 
-**Governed, instance-aware ServiceNow access for AI coding agents** (GitHub Copilot, Claude
-Code, Codex, …). Nothing is installed on the instance, and there is no MCP server: any agent
-that can run a terminal command can use it.
+**ServiceNow access for AI coding agents, human-controlled and instance-aware** (GitHub
+Copilot, Claude Code, Codex, …). Nothing is installed on the instance, and there is no MCP
+server: any agent that can run a terminal command can use it.
 
 What it gives the agent, and you:
 
@@ -10,27 +10,32 @@ What it gives the agent, and you:
   schema and logic: tables, fields, dictionary overrides, choices, references, scopes, business
   rules and other code records, flows, REST APIs, views. The agent looks names up there
   (`kb`) instead of guessing or probing the instance, and the CLI says when the knowledge no
-  longer matches the instance.
+  longer matches the instance: its build or identity changed since `discover`, or a script
+  names a table or field the knowledge lacks.
 - **A gate before anything is sent.** Every script the agent proposes is analysed offline
   first. Reads are the default; common Glide mistakes and unknown fields are flagged before
-  anything runs. Writes, dangerous effects and protected instances are refused until you give
-  explicit consent flags on the command line (`--write --reason`, `--allow`,
-  `--allow-protected`), which you see when you approve the command. The guide tells the agent
-  never to add them on its own; never let an agent harness auto-approve commands that carry
-  them. This is an accident guard, not a security boundary (see SECURITY.md). A protected
-  instance takes reads only, with a ticket.
-- **An audited run.** Approved work runs through the platform's own Scripts - Background path
-  (`login.do` → `sys.scripts.do`), the same access an admin has in the browser. Every posted
-  script carries a run id, reason and ticket, recorded in the instance's execution history and
-  in a local journal; writes record rollback by default.
+  anything runs. Writes, dangerous effects and protected instances are refused unless the
+  command carries explicit flags (`--write --reason`, `--allow`, `--allow-protected`), in a
+  command the harness shows you; where the harness asks before it runs a command, that is where
+  you approve them. The guide tells the agent never to add them on its own; never let an agent
+  harness auto-approve commands that carry them. This is an accident guard, not a security
+  boundary (see SECURITY.md). A protected instance takes reads only, with a ticket.
+- **A run that is attributed and journaled.** Approved work runs through the platform's own
+  Scripts - Background path (`login.do` → `sys.scripts.do`), the same access an admin has in the
+  browser. Every posted script ends with a trailer that carries its run id, reason and ticket;
+  the instance keeps the script and its result in its execution history, and the CLI keeps a
+  local journal; writes record rollback by default.
 - **An honest result.** One JSON document per command: whether the script ran (`yes`, `no` or
   `unknown`; a write of unknown outcome is never re-run), the result with instance data marked
   as untrusted and secret values redacted, and output bounded in size.
 
 ```
 you ask ─▶ agent looks up the instance model (kb) ─▶ writes a script ─▶ ai-4-snow analyses it
-        ─▶ read: runs ─▶ change: waits for your consent ─▶ audited run ─▶ one JSON result
+        ─▶ read: runs ─▶ change: needs your write flags ─▶ run, attributed and journaled
+        ─▶ one JSON result
 ```
+
+Not affiliated with or endorsed by ServiceNow, Inc.; ServiceNow is a trademark of ServiceNow, Inc.
 
 ## Install
 
@@ -468,8 +473,8 @@ stop the run; they come back in `analysis`.
 - Inline suppressions lower a read-tier finding for one line, the next line or the file (the
   file form only in the first 10 lines), and always need a reason after ` -- `:
   `// ai4snow-disable-next-line ES-LEVEL -- engine is ES2021 here`. They never lower writes,
-  `--allow` rules, secrets or syntax errors (that consent is a flag the user sees on the command
-  line); such a comment gives `META-SUPPRESS-IGNORED` naming the flag. Applied suppressions come
+  `--allow` rules, secrets or syntax errors (that consent is a flag in the command the harness
+  shows); such a comment gives `META-SUPPRESS-IGNORED` naming the flag. Applied suppressions come
   back in `analysis.suppressed`; one without a reason, an unknown rule or an unused one is
   reported too.
 - Attempt guard: each blocked run carries `attempt` (blocked runs of the same file, or stdin, on
@@ -652,10 +657,12 @@ its id, time and outcome, every entry stays, and the file then starts with a
 again next time); `history show` never prints an old value either. Files are read in chunks and
 rewritten through a flushed temporary file, so neither their size nor a crash costs an entry.
 The history is a journal: it keeps
-every entry until a person changes or purges it, with no expiry by age or size (OD-15), and it is
-not a tamper-evident audit log. `ai-4-snow history list -i
+every entry until a person changes or purges it, with no expiry by age or size (OD-15); it is
+not tamper-evident, and not an audit log. `ai-4-snow history list -i
 <name>` and `history show <id>` print JSON; `history purge -i <name> [--before <date>]` is for a
-person at a terminal. The instance also records each run in `sys_script_execution_history`.
+person at a terminal. The instance keeps every script it ran, and its result, in
+`sys_script_execution_history`: the journal is a second copy, and `history purge` never reaches
+the instance's.
 
 Every script the CLI posts ends with one attribution comment after the script, so its line
 numbers are unchanged:
@@ -1007,8 +1014,9 @@ and, where the harness can match the path and exclude write flags, `check` of a 
 `.ai4snow/` scratch folder; `check` of any other path, `run`, `probe` and `discover` always
 ask. An auto-approved command makes no requests, prints no content of files outside
 `.ai4snow/` and writes nothing outside `.ai4snow/` (R-09 as OD-37 amends it); `check` of a
-script in `.ai4snow/` keeps to it. Every recipe is marked untested until the agent passes the eval matrix, and the list of
-supported agents is still open.
+script in `.ai4snow/` keeps to it. Every recipe is marked untested until B-432 runs the release's
+eval gates: OD-14 decided that Copilot CLI and Claude Code gate 1.0, and that Codex and Copilot
+in VS Code get a smoke test.
 
 ## Roadmap and design
 

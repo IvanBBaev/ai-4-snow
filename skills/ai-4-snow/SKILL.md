@@ -1,9 +1,9 @@
 ---
 name: ai-4-snow
-description: Work on a ServiceNow instance through ai-4-snow, a governed CLI for AI agents: look up the instance's real schema, logic and code index in its local knowledge (kb), then get answers or make changes through runs that are analysed before anything is sent — read-only by default, every change needs the user's explicit consent, every run is attributed and journaled, and the result comes back as JSON with an honest outcome. Use for any question or development task on a ServiceNow instance: records and counts, configuration, tables, fields, choices, references, business rules, script includes, flows, and changes to application logic that the user approves.
+description: ServiceNow instance work through ai-4-snow, a human-controlled CLI for AI agents: look up the instance's real schema, logic and code index in its local knowledge (kb), then get answers or make changes through runs that are analysed before anything is sent — read-only by default, every change needs explicit write flags in a command the harness shows, every run is attributed and journaled, and the result comes back as JSON with an honest outcome. Use for any question or development task on a ServiceNow instance: records and counts, configuration, tables, fields, choices, references, business rules, script includes, flows, and changes to application logic that the user approves.
 ---
 
-# ai-4-snow — governed, instance-aware ServiceNow work for AI agents
+# ai-4-snow — human-controlled, instance-aware ServiceNow work for AI agents
 
 ## Hard rules
 
@@ -31,9 +31,9 @@ description: Work on a ServiceNow instance through ai-4-snow, a governed CLI for
 9. **ES5 everywhere** (`var`, `function`; no arrow functions, `let`, template literals).
 10. **Never weaken the analyzer with a comment** to get a write or call-out through.
 
-`ai-4-snow` gates every script (analysed offline first; changes need consent), runs it on the
-platform's audited path and prints one JSON document; `kb` answers schema questions offline. On
-Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
+`ai-4-snow` gates every script (analysed offline first; a change needs explicit write flags in a
+command the harness shows), runs it through Scripts - Background, attributed and journaled, and
+prints one JSON document; `kb` answers schema questions offline. On Windows, if PowerShell blocks `ai-4-snow`, use `ai-4-snow.cmd`.
 
 ## Workflow
 
@@ -63,7 +63,7 @@ Look things up cheapest first; every `kb` command reads local files only and pri
   database view, its joined tables (fields are `<prefix>_<field>`). Long lists are in parts the
   card names: read one with `--part <part>` (e.g. `--part fields`, `--part refs-in-2`).
 - `kb page integrations/index`: REST APIs and messages; `kb page script-includes/<scope>/<sys_id>`
-  or `flows/<scope>/<sys_id>` (sys_id from `kb grep`): how to call it, its triggers. No code bodies.
+  or `flows/<scope>/<sys_id>` (sys_id from `kb grep`): how to call it, its triggers. No code bodies yet: coming (B-616, B-618).
 - Last resort: `ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices]`, every hit tagged
   with the instance; a cut hit names the `--max 1` grep that prints it whole. Never grep or open
   the knowledge folders yourself (several instances) or read `datasets/*.tsv` with a file tool.
@@ -86,12 +86,12 @@ and only then run `ai-4-snow discover -i <name>` with a command timeout of at le
 A failed discover that says `resumable: true` continues with `--resume` (ask again first). A
 field missing from the knowledge may exist live: check before saying it does not. On a
 domain-separated instance (`domainSeparated: true`) results depend on the session's domain
-(`domain` in the run output): say so; `kb table` lists cross-domain overrides under their record.
+(`domain` in the run output): say so, and that what is missing may be in another domain.
 
 ## The script
 
 The body runs inside a function. **`return` a JSON-serialisable value**; it comes back as
-`result`. `gs.print` / `gs.info` output comes back in `logs`. A thrown error comes back as
+`result`. `gs.print` / `gs.info` output comes back in `logs` (`gs.info` also writes to syslog). A thrown error comes back as
 `error` (`message`, `line`). Printed text never becomes `result`.
 
 ```js

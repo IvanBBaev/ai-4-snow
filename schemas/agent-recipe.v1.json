@@ -32,7 +32,7 @@
         "untested",
         "unsupported"
       ],
-      "description": "untested until the agent passes the eval matrix; unsupported agents have no snippet"
+      "description": "untested until the agent passes the release's eval gates (B-432, OD-14); unsupported agents have no snippet"
     },
     "approve": {
       "type": "array",

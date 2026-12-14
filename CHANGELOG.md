@@ -256,6 +256,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - `run` on a protected instance asks for the user's confirmation only after the analyzer: a
   script that must change, or that would write, is reported first, so the user confirms the
   script that runs. The confirmation message also asks for the ticket (B-227).
+- The docs claim only what is built (B-512): runs are "attributed and journaled", never
+  "audited"; the history is a journal, never an audit trail; README, the npm description,
+  `--help` and the skill say "human-controlled" instead of "governed"; README, the npm
+  description and SECURITY.md carry the statement of independence (C-22). SECURITY.md adds "What
+  ai-4-snow is not" (the channel bypasses ACLs), what the instance keeps, what suppression
+  comments lift, that rollback covers records and not DDL, how update sets are verified, and a
+  rewritten section for instance owners; docs/agents.md and the recipes state OD-14's decision.
+  `docs/claims.md` lists the retired words and required texts, and a test checks them and every
+  "planned (B-nnn)" or "OD-nn is open" against the status files.
 
 ### Fixed
 

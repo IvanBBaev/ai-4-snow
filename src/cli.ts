@@ -311,7 +311,7 @@ interface Command {
 }
 
 function helpText(env: Env): string {
-  return `ai-4-snow — governed, instance-aware ServiceNow access for AI coding agents
+  return `ai-4-snow — human-controlled, instance-aware ServiceNow access for AI coding agents
 
 Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow --version                Print the version
@@ -326,7 +326,7 @@ Usage (options follow the command; "ai-4-snow <command> --help" lists them):
   ai-4-snow migrate                  Move files of the old single-folder layout
   ai-4-snow doctor [-i name] [--online]
                                      Check the local setup (offline unless --online)
-  ai-4-snow history list [-i name]   The local audit trail (also: show <id>, purge)
+  ai-4-snow history list [-i name]   The local journal (also: show <id>, purge)
   ai-4-snow guide [glide]            Print the guide for AI agents (Copilot, Claude, …);
                                      glide: the Glide and ES5 reference
   ai-4-snow agent install [--project <dir>] [--dry-run]
@@ -2265,7 +2265,7 @@ const COMMANDS: readonly Command[] = [
   {
     name: "history",
     usage: "history list | history show <id> | history purge [--before <date>]  [-i name]",
-    summary: "The local audit trail of runs and discovers on an instance (JSON)",
+    summary: "The local journal of runs and discovers on an instance (JSON)",
     maxArgs: 2,
     options: ["instance", "limit", "before"],
     handler: (ctx) => {

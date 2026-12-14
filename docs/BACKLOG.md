@@ -11933,7 +11933,7 @@ R-xx.
   case of step 3.
 - **Tests to add:** the first-screen case in `test/doc-claims.test.js`.
 
-### B-532 — `license: MIT` and `compatibility` in the skill's front matter; `SPDX-License-Identifier: MIT` in the installed texts; the marker line unchanged (B-501 rewritten)
+### B-532 — `license: GPL-3.0-or-later` and `compatibility` in the skill's front matter; `SPDX-License-Identifier: GPL-3.0-or-later` in the installed texts; the marker line unchanged (B-501 rewritten)
 - **Wave:** W5 · **Lane:** AGENT (it owns `skills/**` and `src/agent-install.ts`) ·
   **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-501, B-410, OD-49 · **Effort:** S ·
   **Review:** contract (both paths are review paths; installed texts change) · **Stability:** stable ·
@@ -11943,15 +11943,16 @@ R-xx.
   source texts (a comment in the SKILL's front matter, the block body in `AGENTS.md`); the hashed
   marker line does not change. The copyright holder stays the owner's question (OD-02)");
   I3-GRC-09; panel AGT (`compatibility`: a shell tool and the CLI on PATH), ENG, GRC (no holder in
-  installed files before OD-02)
+  installed files before OD-02); OD-69 (E9-Q1: the identifier is `GPL-3.0-or-later`, not `MIT`)
 - **Files:** `skills/ai-4-snow/SKILL.md` (front matter), `src/agent-install.ts` (`BLOCK_BODY`),
   `test/skill.test.js`, `test/cli/agent-install.test.js`, a CHANGELOG line
-- **Context to read:** OD-03 (licence part) and OD-49 (Q10) in DECISIONS.md;
+- **Context to read:** OD-69 (the licence), OD-03 (licence part) and OD-49 (Q10) in DECISIONS.md;
   `src/agent-install.ts` (the marker and block patterns); the Agent Skills front-matter fields.
 - **What to do:**
-  1. The SKILL's front matter gains `license: MIT`, `compatibility: needs a shell tool and the
-     ai-4-snow CLI on PATH`, and the comment line `# SPDX-License-Identifier: MIT`.
-  2. `BLOCK_BODY` gains the line `<!-- SPDX-License-Identifier: MIT -->`. The marker line and its
+  1. The SKILL's front matter gains `license: GPL-3.0-or-later`, `compatibility: needs a shell
+     tool and the ai-4-snow CLI on PATH`, and the comment line
+     `# SPDX-License-Identifier: GPL-3.0-or-later`.
+  2. `BLOCK_BODY` gains the line `<!-- SPDX-License-Identifier: GPL-3.0-or-later -->`. The marker line and its
      pattern stay byte for byte, so earlier installs are still found and updated. The hash
      covers the new body.
   3. No installed text names a copyright holder until OD-02 answers.

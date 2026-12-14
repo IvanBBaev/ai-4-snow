@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-67` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-69` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -33,8 +33,8 @@ wins.
     `E2-Q1` and `E2-Q2` are the questions of decision epoch E2 (OD-62), `E3-Q1`…`E3-Q4` those
     of decision epoch E3 (OD-63), `E4-Q1`…`E4-Q3` those of decision epoch E4 (OD-64),
     `E5-Q1`…`E5-Q5` those of decision epoch E5 (OD-65), `E6-Q1`…`E6-Q13` those of decision
-    epoch E6 (OD-66), `E7-Q1` that of decision epoch E7 (OD-67), and `E8-Q1`…`E8-Q8`
-    those of decision epoch E8 (OD-68).
+    epoch E6 (OD-66), `E7-Q1` that of decision epoch E7 (OD-67), `E8-Q1`…`E8-Q8` those of
+    decision epoch E8 (OD-68), and `E9-Q1` that of decision epoch E9 (OD-69).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -1505,9 +1505,10 @@ or an earlier entry disagrees, the entry here wins.
   CLI-side update-set switching stays out (OD-23).
 
 ### OD-03 (licence part) — The licence is MIT
-- **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
-  final; changed only by a new entry; amended by OD-49 (SPDX in the skill's front matter and the
-  sources); amended by OD-60 (I4-Q34: advice on the open name and headline, which the owner decides)
+- **Status:** superseded by OD-69 (E9-Q1: the licence is GPL-3.0-or-later), 2026-12-14; was decided
+  (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12; amended by OD-49 (SPDX in
+  the skill's front matter and the sources); amended by OD-60 (I4-Q34: advice on the open name and
+  headline, which the owner decides)
 - **Decision:** the licence (D3) is MIT. [amended by OD-49 (Q10)] Outside contributions need a DCO
   sign-off by a person. `NOTICE` gets a provenance note for `src/page.ts` once the owner confirms
   that he is its sole author. Releases carry an SBOM and npm provenance. The name and the
@@ -3951,7 +3952,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-49 — Delivery: the story epic, mutation tiers, publication hygiene, parallel work
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 3), 2026-12-13; amended
   by OD-51 (I4-Q4), OD-52 (I4-Q5), OD-55 (I4-Q19, I4-U7) and OD-57 (I4-Q25, I4-Q26, I4-U1);
-  amended by OD-64 (E4-Q1: the known-gap pins are public, class-level tests with inert fixtures)
+  amended by OD-64 (E4-Q1: the known-gap pins are public, class-level tests with inert fixtures);
+  amended by OD-69 (E9-Q1: the SPDX identifier is GPL-3.0-or-later, not MIT)
 - **Decision:**
   - Mutation (Q9, option B, two layers): the story-critical modules (the frame, approval and the
     signature check, preconditions, the outcome, the journal's write-ahead, masking and
@@ -3973,7 +3975,8 @@ or an earlier entry disagrees, the entry here wins.
     0.9-preview testers get a private channel for security reports.
   - SPDX (Q10, B-501): `license: MIT` (with `compatibility`) in the Agent Skills front matter,
     and `SPDX-License-Identifier: MIT` in the source texts (a comment in the SKILL's front
-    matter, the block body in `AGENTS.md`); the hashed marker line does not change. The
+    matter, the block body in `AGENTS.md`); the hashed marker line does not change.
+    [amended by OD-69 (E9-Q1): `GPL-3.0-or-later` in place of `MIT`] The
     copyright holder stays the owner's question (OD-02); the work on the validation instance
     (OD-28) enters the public history only as the facts register, unless OD-02 allows more.
   - The story epic (Q16, option A, with B-123's option C): an epic with a STORY lane and an
@@ -5853,7 +5856,8 @@ or an earlier entry disagrees, the entry here wins.
   the 12 roles (DEV, PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR).
 
 ### OD-65 — Decision epoch E5: the owner's answers on OD-02, OD-03, OD-05, OD-06, OD-07 and OD-10
-- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry; amended by OD-69
+  (E9-Q1: the licence is GPL-3.0-or-later)
 - **Decision:**
   - OD-02, the direction (E5-Q1, option a): ai-4-snow is the owner's personal project, and a
     written confirmation from the employer comes before any public artifact. This records the
@@ -5863,6 +5867,7 @@ or an earlier entry disagrees, the entry here wins.
   - OD-03, distribution and name (E5-Q2): the package goes to the public npm registry under the
     unscoped name `ai-4-snow`. Release candidates `0.9.0-rc.N` go out under the `next` dist-tag
     first, and the obvious typo names are reserved. The licence stays MIT (OD-03, licence part).
+    [amended by OD-69 (E9-Q1): the licence is GPL-3.0-or-later]
     Before rung 5 the owner still records the npm name check and the headline (OD-60). Every
     step waits for the OD-02 hold.
   - OD-06, the PDI (E5-Q3): live tests and fixtures use a dedicated, disposable PDI. The
@@ -6195,6 +6200,33 @@ or an earlier entry disagrees, the entry here wins.
   the 12 roles (DEV, PLAT, OPS, SEC, AGT, ENG, QA, PRD, KNW, GRC, DEL, SCR) in two rounds:
   E8-Q1…E8-Q3, then E8-Q4…E8-Q8 on the changes their notes proposed.
 
+### OD-69 — Decision epoch E9: the licence is GPL-3.0-or-later
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Supersedes:** OD-03's licence part (MIT). **Amends:** OD-49 (Q10: the SPDX identifier) and
+  OD-65 (E5-Q2: "the licence stays MIT").
+- **Decision:**
+  - The licence (E9-Q1): ai-4-snow is licensed under the GNU General Public License, version 3 or
+    (at the user's option) any later version, `GPL-3.0-or-later`. It is the same licence as the
+    owner's other ServiceNow tools (servicenow-mcp, syncrona). `LICENSE` holds the unchanged GPL v3
+    text, `package.json` says `"license": "GPL-3.0-or-later"`, and the README carries the
+    copyright notice ("Copyright (C) 2026 Ivan Baev") with the GPL's short permission statement.
+  - The whole project is under this licence, the texts `agent install` copies into a user's
+    project included (the skill, the `AGENTS.md` block, the rule files). Where OD-49 (Q10) and
+    B-532 say `MIT`, the identifier is now `GPL-3.0-or-later`: `license: GPL-3.0-or-later` in
+    the skill's front matter, and `SPDX-License-Identifier: GPL-3.0-or-later` in the installed
+    texts.
+  - Unchanged: outside contributions need a DCO 1.1 sign-off by a person (OD-03), and vendored
+    third-party code keeps its own licence (acorn, MIT, in `NOTICE`), which GPL v3 allows.
+    The commits made under MIT on 2026-12-13 and 2026-12-14 keep that grant. Publication comes
+    from a fresh repository anyway (OD-63, E3-Q3), and the OD-02 hold is unaffected.
+- **Reason:** the owner's instruction in the chat of 2026-12-14: "the licence is GPL-3", "like
+  the others", "GPL-3.0-or-later".
+- **Affects:** `LICENSE`, `package.json`, README (Licence), CONTRIBUTING, docs/RELEASING.md,
+  CHANGELOG, `test/repo-hygiene.test.js`; B-532 (re-specified: GPL-3.0-or-later instead of MIT);
+  B-501 (done; its outcome stands, and its MIT text is replaced by this entry); OD-03's status
+  file (its title).
+- **Source:** the owner's answers in the chat of 2026-12-14 (E9-Q1).
+
 ---
 
 ## Open owner decisions
@@ -6208,7 +6240,7 @@ its ID above this section.
 |---|---|---|
 | OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)); superseded by OD-29 on 2026-12-13 ([entry](#od-29--the-goal-a-human-controlled-agent-carries-a-development-story-end-to-end)) |
 | OD-02 | IP / employer clearance (was D2) | open; direction chosen 2026-12-14: option (a), a personal project with the employer's written confirmation ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); no request now: nothing is released, named on npm, given to testers or announced until a written answer, from counsel or the employer, is recorded as its decision ([OD-63](#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository)) |
-| OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)); distribution decided 2026-12-14 (public unscoped `ai-4-snow`, release candidates on `next`, [OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); before rung-5 the owner records the name check and the headline, on the panel's advice ([OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
+| OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)), replaced 2026-12-14 by GPL-3.0-or-later ([OD-69](#od-69--decision-epoch-e9-the-licence-is-gpl-30-or-later)); distribution decided 2026-12-14 (public unscoped `ai-4-snow`, release candidates on `next`, [OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); before rung-5 the owner records the name check and the headline, on the panel's advice ([OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
 | OD-04 | Employer identifiers in committed docs and git history | decided 2026-12-12 ([entry](#od-04--employer-identifiers-go-now-publication-from-a-fresh-history)) |
 | OD-05 | Auth strategy against MFA (after B-223) | decided 2026-12-14, conditional on B-223 ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |
 | OD-06 | A PDI for live tests and fixtures; supported families | decided 2026-12-14; the PDI itself named later by the owner ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |

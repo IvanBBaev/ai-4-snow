@@ -41,13 +41,16 @@ test("every workflow action is pinned to a full commit SHA with its version in a
   assert.ok(pinned > 0);
 });
 
-test("the licence is MIT in LICENSE and package.json, and the tarball carries it (OD-03, B-501)", () => {
+test("the licence is GPL-3.0-or-later in LICENSE, package.json and the README, and the tarball carries it (OD-69, B-501)", () => {
   const pkg = JSON.parse(read("package.json"));
-  assert.equal(pkg.license, "MIT");
+  assert.equal(pkg.license, "GPL-3.0-or-later");
   assert.equal(pkg.private, true);
   assert.ok(pkg.files.includes("LICENSE"));
-  assert.match(read("LICENSE"), /^MIT License\n\nCopyright \(c\) \d{4} \S/);
-  assert.ok(read("LICENSE").includes(pkg.author.replace(/ <.*>$/, "")), "the copyright line names the package author");
+  assert.match(read("LICENSE"), /^\s+GNU GENERAL PUBLIC LICENSE\n\s+Version 3, 29 June 2007\n/);
+  assert.ok(read("LICENSE").includes("END OF TERMS AND CONDITIONS"), "the full GPL v3 text");
+  const readme = read("README.md");
+  assert.ok(readme.includes(`Copyright (C) 2026 ${pkg.author.replace(/ <.*>$/, "")}.`), "the README's notice names the package author");
+  assert.match(readme, /either version 3 of the\nLicense, or \(at your option\) any later version \(`GPL-3\.0-or-later`/);
 });
 
 test("the Node floor agrees across engines, the runtime guard, CI's plan and the nightly matrix", () => {

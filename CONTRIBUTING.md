@@ -4,7 +4,7 @@ This file covers how the project is built, tested and changed. Releases are in
 [docs/RELEASING.md](docs/RELEASING.md); binding decisions are in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
-Contributions are under the MIT licence ([LICENSE](LICENSE); OD-03). An outside contribution
+Contributions are under GPL-3.0-or-later ([LICENSE](LICENSE); OD-69). An outside contribution
 needs a [DCO 1.1](https://developercertificate.org/) sign-off by a person (`git commit -s`): an
 agent never signs off, and the person who submits agent-assisted work signs off for it.
 

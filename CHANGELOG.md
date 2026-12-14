@@ -10,9 +10,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ## [Unreleased]
 
+### Changed
+
+- The licence is GPL-3.0-or-later, like the owner's other ServiceNow tools; it replaces MIT
+  (OD-69). `LICENSE` holds the GPL v3 text, and the README carries the copyright notice.
+
 ### Added
 
-- The MIT licence: a `LICENSE` file, the `license` field, and the contribution terms (a DCO
+- The MIT licence (replaced by GPL-3.0-or-later, see Changed): a `LICENSE` file, the `license` field, and the contribution terms (a DCO
   sign-off by a person for outside contributions) (B-501).
 - Exit-code contract keyed to the agent's next action (0, 1, 2, 3, 4, 64, 70) and a JSON error
   envelope on every failure (B-002).

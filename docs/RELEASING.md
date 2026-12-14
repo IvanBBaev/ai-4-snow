@@ -9,8 +9,8 @@ outside the project.
 
 - Nothing has been published or tagged. `package.json` has `"private": true`, which makes
   `npm publish` refuse; it stays until the v1.0 cut (B-507).
-- **The licence is MIT** (OD-03, licence part): `LICENSE` and the `license` field exist
-  (B-501). Distribution (public or private) and the package name stay open under OD-03, and
+- **The licence is GPL-3.0-or-later** (OD-69, which replaces OD-03's licence part): `LICENSE` and
+  the `license` field exist (B-501). Distribution (public or private) and the package name stay open under OD-03, and
   OD-02 (IP / employer clearance) is open; see
   [DECISIONS → Open owner decisions](DECISIONS.md#open-owner-decisions). No step below may
   assume their answer. Releases carry an SBOM and npm provenance (B-506).
@@ -39,7 +39,7 @@ Each step is done once, by the owner, after the decisions it depends on.
    `docs/DECISIONS.md`.
 2. Decide OD-04; then B-504 and B-505 are done, and the repository is published from the fresh
    history if OD-03 makes it public. npm provenance is attached only for a public repository.
-3. Merge B-508 (package metadata per OD-03; the MIT licence is in already, B-501) and B-506
+3. Merge B-508 (package metadata per OD-03; the GPL-3.0-or-later licence is in already, B-501 and OD-69) and B-506
    (`release.yml`).
 4. On npmjs.com, with two-factor authentication on the account: own the package name chosen in
    OD-03 (and any typo names OD-03 asks to reserve), and add a **trusted publisher** for it:

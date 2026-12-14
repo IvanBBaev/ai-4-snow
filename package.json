@@ -4,7 +4,7 @@
   "private": true,
   "description": "Governed, instance-aware ServiceNow access for AI coding agents: a live local model of each instance, a pre-run gate with your explicit consent for every change, audited runs and honest JSON results. Nothing installed on the instance; no MCP.",
   "author": "Ivan Baev <ivanbbaev@gmail.com>",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "bin": {
     "ai-4-snow": "./build/bin.js"

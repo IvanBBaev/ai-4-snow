@@ -22,10 +22,9 @@ rule, 2026-12-14).
 | Q-006 | OD-34's 1 % bar for the exemption. OD-66 wrote advice into the item's open points, not a decision. | B-264; OD-66 | per B-264's open points | a decision epoch | B-264's milestone | open |
 | Q-007 | The page cache's cap for every writer: 64 MB per instance's store, as OD-66 advises. | B-349, B-442; OD-66 | per the items' open points | a decision epoch | B-442's milestone | open |
 | Q-008 | The write card outside a frame in 1.0, as a form of `story approve`. | B-937; OD-66 | per B-937's open points | a decision epoch | 1.0 | open |
-| Q-009 | Which milestone holds the five items that OD-70 returned to todo and that wait for story-v1 work: B-344, B-331, B-954, B-927 and B-926? Their open dependencies include 48 story-v1 items, five 0.9-preview items and B-138 (`blocked-owner`). While they stay in 0.9-internal, B-513 cannot be claimed, so there is no cut on Wednesday. | OD-70 (E10-Q2) | (a) move them out of 0.9-internal, to the milestone of their dependencies; the cut can stay on Wednesday; (b) keep them in 0.9-internal; the cut waits for that work | the owner | Tuesday 2026-12-15, for a cut on Wednesday | open |
-| Q-010 | Are OD-52's merges undone? OD-52 merged B-331 and B-954 into B-918 and made B-927 a section of B-955; all three targets are story-v1 and todo. | OD-70 (E10-Q3) | undo them, so the items are separate work again; keep them, so the work is done in B-918 and B-955 | the owner | before B-918, B-955 or one of the items is claimed | open |
-| Q-011 | Are OD-52, OD-56 and OD-63 amended for these items beyond their status? | OD-70 (E10-Q4) | amend them; leave them, so only the status changed | the owner | with Q-010 | open |
+| Q-011 | Are OD-56 (B-344) and OD-63 (B-142) amended beyond these items' status? OD-72 already amends OD-52 for B-331, B-954 and B-927. | OD-70 (E10-Q4) | amend them; leave them, so only the status changed | the owner | before B-142 or B-344 is claimed | open |
 | Q-013 | Is a macOS leg that no runner acquired (GitHub's "not acquired", at about 15 minutes) re-run, rather than counted as OD-71's "macOS failure on `main`", a P1 FIX? OD-71's corrected Decision says so; that bullet came with the correction, and the review of the correction asked the owner to confirm it. | OD-71 (E11); CHORE-003's review | (a) re-run, not a P1 FIX, as the entry says; (b) every macOS failure on `main` is a P1 FIX, a leg that never started included | the owner | the 0.9-internal cut (its full tier and nightly) | open |
+| Q-014 | Is B-954's verb renamed, or does claims row C-24f change? C-24f (OD-60 I4-U14, built by B-512) retires the phrase `story audit` in `--help`, the SKILL, the recipes and the schemas, so the verb fails `test/retired-claims.test.js` under that name. | OD-72 (E12-Q3) | (a) rename the verb (for example `story reconcile`); C-24f stays; (b) change row C-24f so `story audit` is allowed | the owner | before B-954 is claimed | open |
 
 ## Owner actions that unblock work
 
@@ -48,4 +47,6 @@ Every item with status `blocked-owner` waits for one of these actions; the
 
 | ID | Question | Settled by | Date |
 |---|---|---|---|
+| Q-009 | Which milestone holds the five items OD-70 returned to todo: B-344, B-331, B-954, B-927 and B-926? | OD-72 (E12-Q1): they move to story-v1; B-142 stays in 0.9-internal | 2026-12-14 |
+| Q-010 | Are OD-52's merges into B-918 and B-955 undone? | OD-72 (E12-Q2): undone; B-918 depends on B-331 and B-954, B-955 on B-927, and `story audit` and `story rollback` are verbs again | 2026-12-14 |
 | Q-012 | Is the macOS decision's Reason corrected? It said the test job's 15-minute limit counted the wait for a runner. GitHub's records show that a hosted job no runner acquires fails at about 15 minutes, whatever its limit. | OD-71: its Reason was corrected before the entry landed, so no amendment was needed; the Decision is unchanged (CHORE-003) | 2026-12-14 |

@@ -701,7 +701,7 @@ How the table works:
 | FIX-058 | "The history sweep opens only regular files: a FIFO or a device link in the history folder no longer hangs every run" | FIX | DATA | 0.9-preview | 2 | FIX-022 | todo | [spec](BACKLOG.md#fix-058--the-history-sweep-opens-only-regular-files-a-fifo-or-a-device-link-in-the-history-folder-no-longer-hangs-every-run) |
 | FIX-059 | "`history show` keeps a long line's `flags` and `analysis` in its view" | FIX | DATA | 0.9-preview | 3 | FIX-022 | todo | [spec](BACKLOG.md#fix-059--history-show-keeps-a-long-lines-flags-and-analysis-in-its-view) |
 | CHORE-001 | "eslint 10; Dependabot skips the majors of `@types/node` and `typescript`" | CHORE | INFRA | 0.9-internal | 1 | — | done 0e79ebc | [spec](BACKLOG.md#chore-001--eslint-10-dependabot-skips-the-majors-of-typesnode-and-typescript) |
-| CHORE-002 | "CI refuses a new commit whose message carries a `Co-authored-by:` line" | CHORE | INFRA | 0.9-internal | 1 | — | todo | [spec](BACKLOG.md#chore-002--ci-refuses-a-new-commit-whose-message-carries-a-co-authored-by-line) |
+| CHORE-002 | "CI refuses a new commit whose message carries a `Co-authored-by:` line" | CHORE | INFRA | 0.9-internal | 1 | — | done 27bf8c80 | [spec](BACKLOG.md#chore-002--ci-refuses-a-new-commit-whose-message-carries-a-co-authored-by-line) |
 <!-- backlog:table:end -->
 
 ---

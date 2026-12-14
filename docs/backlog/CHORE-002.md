@@ -1,7 +1,7 @@
 ---
 id: CHORE-002
 title: "CI refuses a new commit whose message carries a `Co-authored-by:` line"
-status: todo
+status: done 27bf8c80
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal

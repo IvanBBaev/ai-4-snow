@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // A namespace import: the test also runs against the lock before B-022, which has no KEEP_EPOCHS.
@@ -25,8 +25,16 @@ const VICTIMS = new Map([5, 15, 25, 35, 45].map((id, i) => [id, 3 + 4 * i]));
 const ACQUISITIONS = 23;
 /** Far longer than a hold: a living holder keeps the lock, and a killed one is taken over because its process is gone. */
 const TTL_MS = 5_000;
-/** CI's budget (B-022: 30 s on the Linux and Windows legs, relaxed under coverage). */
-const BUDGET_MS = budgetMs(30_000);
+/**
+ * CI's limit: B-022 asks for 30 s on an idle runner, and a loaded one (FIX-056) runs the same work several times
+ * slower. The test is bounded by its work (a fixed number of acquisitions and kills, every killed holder taken over),
+ * so this only catches a lock that stops making progress, not a busy machine.
+ */
+const BUDGET_MS = budgetMs(30_000) * 4;
+/** The contender that starts only after every victim was killed, so a killed holder always has a successor to take its lock over. */
+const TAIL = CONTENDERS - 1;
+/** A lock that stops making progress (a killed holder nobody takes over) leaves the log unchanged this long; a busy machine still appends. */
+const STALL_MS = 60_000;
 /** Only a hang stops the test elsewhere: a developer machine that scans every new file is far slower. */
 const HANG_MS = 15 * 60_000;
 
@@ -80,7 +88,9 @@ test(
     const log = path.join(dir, "holders.jsonl");
     const children = [];
     let ready = 0;
+    let killed = 0;
     let hang;
+    let watch;
     let fail;
     const failed = new Promise((_resolve, reject) => {
       fail = (error) => {
@@ -88,6 +98,16 @@ test(
         reject(error);
       };
       hang = setTimeout(() => fail(new Error(`the contenders did not finish within ${HANG_MS} ms`)), HANG_MS);
+      let seen = -1;
+      let since = Date.now();
+      watch = setInterval(() => {
+        let size = 0;
+        try {
+          size = statSync(log).size;
+        } catch {}
+        if (size !== seen) [seen, since] = [size, Date.now()];
+        else if (Date.now() - since > STALL_MS) fail(new Error(`no progress for ${STALL_MS} ms: a lock nobody takes over (${seen} bytes logged)`));
+      }, 1_000);
     });
     for (let id = 0; id < CONTENDERS; id++) {
       const victimAt = VICTIMS.get(id) ?? 0;
@@ -105,11 +125,13 @@ test(
         }),
       );
       child.on("message", (message) => {
-        if (message === "ready" && ++ready === CONTENDERS) for (const other of children) other.child.send("go");
+        if (message === "ready" && ++ready === CONTENDERS) for (const other of children) if (other.id !== TAIL) other.child.send("go");
         if (message === "holding") {
           // Logged before the kill is sent: only after this line may another holder take this one's lock over.
           appendFileSync(log, `${JSON.stringify({ t: "kill", id, n: victimAt, at: Date.now() })}\n`);
           child.kill("SIGKILL");
+          // The last victim's kill lets the tail start: even if every other contender has finished, it takes this lock over.
+          if (++killed === VICTIMS.size) children[TAIL].child.send("go");
         }
       });
       children.push(entry);
@@ -119,6 +141,7 @@ test(
       codes = await Promise.race([Promise.all(children.map(({ exit }) => exit)), failed]);
     } finally {
       clearTimeout(hang);
+      clearInterval(watch);
     }
     const elapsed = Date.now() - started;
     for (const [i, { id, victimAt, stderr }] of children.entries()) if (!victimAt) assert.equal(codes[i], 0, `contender ${id}: ${stderr}`);

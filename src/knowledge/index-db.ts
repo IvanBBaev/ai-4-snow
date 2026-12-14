@@ -15,7 +15,7 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { domainNames } from "./domains.js";
 import { tokens } from "./find.js";
 import { unescapeTsv } from "./staging.js";
-import { currentBuild, type Row, type Snapshot } from "./store.js";
+import { currentBuild, domainNamesKept, type Row, type Snapshot } from "./store.js";
 import { loadKnowledge, type Knowledge, type KnowledgeIndex } from "./view.js";
 
 export const INDEX_DB_FILE = "index.db";
@@ -441,8 +441,11 @@ export class IndexDb implements KnowledgeIndex {
     return tables;
   }
 
-  /** The build as a Knowledge: tables and domains read whole, the large maps one key at a time. */
-  knowledge(): Knowledge {
+  /**
+   * The build as a Knowledge: tables and domains read whole, the large maps one key at a time.
+   * `namesKept`: the build kept domain names (B-340, domainNamesKept); otherwise none is read.
+   */
+  knowledge(namesKept = false): Knowledge {
     const tables = new Map(this.all("tables").map((row) => [row.name ?? "", row]));
     const children = new Map<string, string[]>();
     for (const row of tables.values()) {
@@ -483,7 +486,7 @@ export class IndexDb implements KnowledgeIndex {
       },
       children,
       code,
-      domains: domainNames(this.all("domains")),
+      domains: domainNames(namesKept ? this.all("domains") : [], namesKept),
       index: this,
     };
     return kb;
@@ -498,7 +501,7 @@ export function openKnowledge(instance: string, home?: string, build: Snapshot |
   const db = build ? IndexDb.open(build.dir) : undefined;
   if (db) {
     try {
-      return db.knowledge();
+      return db.knowledge(domainNamesKept(instance, home, build));
     } catch {
       db.close();
     }

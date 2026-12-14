@@ -4,7 +4,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "../../vendor/acorn/acorn.mjs";
-import { GOLDEN_NONCE, bodyOfPage, goldenFiles, parseEs5, postedScripts, walk, walkOwn } from "../support/server-scripts.mjs";
+import { GOLDEN_NONCE, bodyOfPage, discoveryScripts, goldenFiles, parseEs5, postedScripts, walk, walkOwn } from "../support/server-scripts.mjs";
+import { DATASETS, datasetsFor, INSTANCE_SCRIPT, pageScript } from "../../build/knowledge/extract.js";
 import { ES_PROBE_SCRIPT } from "../../build/analyzer/target.js";
 import { nonceTag, wrapScript } from "../../build/protocol.js";
 import { isGolden } from "./update.mjs";
@@ -34,10 +35,32 @@ test("every golden script carries the attribution trailer right after its last l
     const trailer = name.startsWith("wrapper-") ? lines.at(-3) : lines.at(-2);
     const expected = name.startsWith("wrapper-")
       ? new RegExp(`^// ai-4-snow <version> run <id> n=${nonceTag(GOLDEN_NONCE)}$`)
-      : /^\/\/ ai-4-snow <version> discover <id> (info|[a-z_]+ p[12])$/;
+      : name.includes("-ds-all")
+        ? /^\/\/ ai-4-snow <version> discover <id> [a-z_]+ p[12] domains=all$/
+        : /^\/\/ ai-4-snow <version> discover <id> (info|[a-z_]+ p[12])$/;
     assert.match(trailer, expected, name);
     assert.equal(lines.filter((line) => line.includes("ai-4-snow")).length, 1, name);
   }
+});
+
+// B-340 (OD-31 Q4): only `discover --all-domains --reason` reads every domain. No posted script
+// calls queryNoDomain() without the opt-in, which its trailer records as `domains=all`.
+test("no discovery script calls queryNoDomain() without the opt-in, and every one that does says domains=all", () => {
+  const scripts = Object.entries(discoveryScripts());
+  const optIn = scripts.filter(([, text]) => / domains=all$/m.test(text));
+  assert.ok(optIn.length >= 10, "the opt-in pages are in the golden set");
+  for (const [name, text] of scripts) {
+    const calls = /\.queryNoDomain\(/.test(text);
+    assert.equal(calls, / domains=all$/m.test(text), `${name}: queryNoDomain() only with domains=all in the trailer`);
+    assert.equal(calls, name.includes("-ds-all"), `${name}: only the --all-domains pages read every domain`);
+  }
+  // Every dataset in its default reading, on an instance that is or is not domain separated.
+  for (const domainSeparated of [true, false, null]) {
+    for (const spec of datasetsFor({ domainSeparated }, DATASETS)) {
+      for (const cursor of ["", "0123456789abcdef0123456789abcdef"]) assert.doesNotMatch(pageScript(spec, cursor), /queryNoDomain/, spec.file);
+    }
+  }
+  assert.doesNotMatch(INSTANCE_SCRIPT, /queryNoDomain/);
 });
 
 // B-312 / R-11 / ARCH-20: the per-run meta marker reads properties and session state only. The

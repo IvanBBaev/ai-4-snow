@@ -3,7 +3,7 @@
 
 import { maskText } from "../mask.js";
 import { domainLabel, domainNames, GLOBAL_DOMAIN, groupVariants, type Variant } from "./domains.js";
-import { currentBuild, readTsv, type Row, type Snapshot } from "./store.js";
+import { currentBuild, domainNamesKept, readTsv, type Row, type Snapshot } from "./store.js";
 
 const MAX_CHOICES_PER_FIELD = 20;
 const MAX_LIST = 40;
@@ -99,7 +99,7 @@ export function loadKnowledge(instance: string, home?: string, build: Snapshot |
       client_scripts: read("client_scripts"),
       ui_actions: read("ui_actions"),
     },
-    domains: domainNames(read("domains")),
+    domains: domainNames(read("domains"), domainNamesKept(instance, home, build)),
   };
 }
 

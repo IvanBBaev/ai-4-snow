@@ -163,8 +163,9 @@ test("an instance that is not domain separated, or not known to be, gets no doma
 // B-611 / ARCH-09 on the synthetic domain-separated fixture (test/fixtures/kb-acme-ds).
 test("a domain-separated instance: kb status names the discovering session's domain, a run reports its session domain", async () => {
   const env = testEnv();
-  writeInstance(env, "ds");
-  const fixture = knowledgeFixture("acme-ds");
+  // B-340: names are kept and shown only on synthetic and internal profiles, by builds that say so.
+  writeInstance(env, "ds", { dataClass: "synthetic" });
+  const fixture = { ...knowledgeFixture("acme-ds"), domainNames: true };
   const [, acme, beta] = fixture.datasets.domains.map(([sysId]) => sysId);
   writeKnowledge("ds", "ds1.service-now.com", fixture, 1, dataDir(env));
   const status = await runCli(["kb", "status", "-i", "ds"], { env });

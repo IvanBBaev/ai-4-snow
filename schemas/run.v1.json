@@ -1072,7 +1072,7 @@
         },
         "name": {
           "type": "string",
-          "description": "The domain's name from the knowledge (domains.tsv); absent when the knowledge does not list it."
+          "description": "The domain's name from the knowledge (domains.tsv); absent when the knowledge does not list it, and always on a profile whose class is not synthetic or internal, where the knowledge keeps no domain names (B-340)."
         }
       },
       "required": [

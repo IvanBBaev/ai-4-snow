@@ -103,7 +103,7 @@ test("a simulated clone (instance_id changed): stale identity, a credentials war
   assert.equal(existsSync(path.join(root, STALE_FILE)), false);
   const after = await runCli(["kb", "table", "incident", "-i", "dev"], { env, now: () => FIXED_NOW + 120_000 });
   assert.equal(after.exit, 0);
-  assert.match(after.stdout.split("\n")[0], / stale=no profile=dev$/);
+  assert.match(after.stdout.split("\n")[0], / stale=no profile=dev domains=session$/);
 });
 
 test("a build change: stale build, the tag says so with what to do, STALE.md appears and goes when the build matches again", async () => {
@@ -116,7 +116,7 @@ test("a build change: stale build, the tag says so with what to do, STALE.md app
   const table = await runCli(["kb", "table", "incident", "-i", "dev"], { env });
   assert.equal(table.exit, 0);
   const [tag, advice] = table.stdout.split("\n");
-  assert.match(tag, / stale=build profile=dev$/);
+  assert.match(tag, / stale=build profile=dev domains=session$/);
   assert.match(advice, /^\[ai4snow\] the instance build changed .*verify critical fields live.*ai-4-snow discover -i dev$/);
   assert.equal((await runCli(["kb", "status", "-i", "dev"], { env })).json.kb.stale.reason, "build");
 
@@ -213,7 +213,7 @@ test("age alone never makes knowledge stale; kb status reports it as ageDays (OD
   const status = await runCli(["kb", "status", "-i", "dev"], { env, now: later });
   assert.equal(status.json.kb.stale, false);
   assert.ok(status.json.ageDays >= 400);
-  assert.match((await runCli(["kb", "search", "incident", "-i", "dev"], { env, now: later })).stdout.split("\n")[0], / stale=no profile=dev$/);
+  assert.match((await runCli(["kb", "search", "incident", "-i", "dev"], { env, now: later })).stdout.split("\n")[0], / stale=no profile=dev domains=session$/);
 });
 
 test("a knowledge marker that cannot be written is a warning, never the outcome", async () => {

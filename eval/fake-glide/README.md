@@ -111,6 +111,7 @@ counterpart).
 | `glide.script_execution_history.retention_days` (the history's retention; B-145 names the real property) set, absent or unreadable | OD-61 (E1-SF-1); B-145 | provisional |
 | One `sys_script_execution_history` row per run, with a `rollback_context` when the run asked for rollback recording and an empty one when it did not | OD-42; B-905 | invented |
 | An unreadable property: the seed's `unreadableProperties` (or `runtime.unreadable(name)`) makes the run user's `gs.getProperty` throw | OD-61 (E1-SF-1) | invented |
+| Seed option `sessionDomain` (a `sys_domain` sys_id) makes the instance domain separated: `GlidePluginManager().isActive('com.glide.domain')` is true and `gs.getSession().getCurrentDomainID()` names that domain; a plain `query()` (and an aggregate) sees only the rows whose `sys_domain` is global, the session's domain or a domain above or below it (`sys_domain.parent`), and `sys_domain` only those domains; `queryNoDomain()` sees every domain. Without it neither API exists and every query sees every row | OD-31 (Q4); B-340 | provisional |
 
 Not modelled in v0 (1): `GlideFilter`, `GlideDigest` and the REST facade (OD-54), the execution
 history of a POST that is not a script run, capture rows, a cancel, a locked account, the history's expiry and

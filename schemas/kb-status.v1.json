@@ -116,6 +116,13 @@
       "$ref": "#/$defs/domainRef",
       "description": "B-611: on a domain-separated instance, the domain of the session that discovered the knowledge."
     },
+    "domainScope": {
+      "enum": [
+        "session",
+        "all"
+      ],
+      "description": "B-340 (OD-31 Q4): the domains the build was read in. session (the default): a plain query(), the session's domains and global; all: discover --all-domains --reason, queryNoDomain(), every domain, recorded in meta.json, the journal and every posted script's trailer (domains=all). A build made before B-340 reads all when it is domain separated, session otherwise."
+    },
     "counts": {
       "type": "object",
       "additionalProperties": {
@@ -243,7 +250,7 @@
         },
         "name": {
           "type": "string",
-          "description": "The domain's name from the knowledge (domains.tsv); absent when the knowledge does not list it."
+          "description": "The domain's name from the knowledge (domains.tsv); absent when the knowledge does not list it, and always on a profile whose class is not synthetic or internal, where the knowledge keeps no domain names (B-340)."
         }
       },
       "required": [

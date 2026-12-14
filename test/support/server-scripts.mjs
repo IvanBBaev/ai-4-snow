@@ -26,23 +26,29 @@ const WRAPPER_BODIES = { sample: SAMPLE_BODY, empty: "", "trailing comment": "re
 /**
  * Unwrapped discovery scripts by name, each ending with the attribution trailer a discover adds
  * (B-257): the instance info and each dataset's first and next page, then (as `page-<file>-ds`)
- * the pages that differ on a domain-separated instance (B-611), and (as `page-fields-since`) a
- * first page of an incremental refresh (B-802). With `trailer: false`, the scripts as a discover
+ * the pages that differ on a domain-separated instance (B-611), read in the session's domains,
+ * and (as `page-<file>-ds-all`) the same pages of `discover --all-domains`, with `domains=all` in
+ * their trailer (B-340), and (as `page-fields-since`) a first page of an incremental refresh (B-802). With `trailer: false`, the scripts as a discover
  * writes them, before the trailer is added: what the analyzer would judge, since a line like the
  * trailer in a script is refused (META-TRAILER-FORGED, B-020).
  */
 export function discoveryScripts(datasets = DATASETS, { trailer = true } = {}) {
   const attributed = (script, line) => (trailer ? withTrailer(script, line) : script);
-  const page = (spec, cursor, number) => attributed(pageScript(spec, cursor), pageTrailer(GOLDEN_ATTRIBUTION, spec, number));
+  const page = (spec, cursor, number, attribution = GOLDEN_ATTRIBUTION) => attributed(pageScript(spec, cursor), pageTrailer(attribution, spec, number));
   const scripts = { instance: attributed(INSTANCE_SCRIPT, infoTrailer(GOLDEN_ATTRIBUTION)) };
   for (const spec of datasets) {
     scripts[`page-${spec.file}`] = page(spec, "", 1);
     scripts[`page-${spec.file}-next`] = page(spec, NEXT_CURSOR, 2);
   }
-  for (const spec of datasetsFor({ domainSeparated: true }, datasets)) {
-    if (datasets.includes(spec)) continue;
-    scripts[`page-${spec.file}-ds`] = page(spec, "", 1);
-    scripts[`page-${spec.file}-ds-next`] = page(spec, NEXT_CURSOR, 2);
+  for (const [suffix, scope, attribution] of [
+    ["ds", "session", GOLDEN_ATTRIBUTION],
+    ["ds-all", "all", { ...GOLDEN_ATTRIBUTION, domains: "all" }],
+  ]) {
+    for (const spec of datasetsFor({ domainSeparated: true }, datasets, { scope, names: true })) {
+      if (datasets.includes(spec)) continue;
+      scripts[`page-${spec.file}-${suffix}`] = page(spec, "", 1, attribution);
+      scripts[`page-${spec.file}-${suffix}-next`] = page(spec, NEXT_CURSOR, 2, attribution);
+    }
   }
   const fields = datasets.find((spec) => spec.file === "fields");
   if (fields) scripts["page-fields-since"] = page({ ...fields, since: "2026-12-01 10:00:00" }, "", 1);

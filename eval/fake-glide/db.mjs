@@ -148,6 +148,8 @@ export class Database {
   constructor(seed = {}, { now = Date.parse("2026-01-02T03:04:05Z") } = {}) {
     this.now = now + Number(seed.clockOffsetSeconds ?? 0) * 1000;
     this.booleanForm = seed.booleanForm === "digit" ? "digit" : "text";
+    // B-340: a domain-separated instance; the session's domain (a sys_domain sys_id) or "".
+    this.sessionDomain = toValue(seed.sessionDomain);
     this.unreadable = new Set(seed.unreadableProperties ?? []);
     this.rules = [];
     this.sessions = new Map();
@@ -179,6 +181,24 @@ export class Database {
     this.user = this.findBy("sys_user", "user_name", userName) ?? { sys_id: hashId("user", userName), user_name: userName, name: userName };
     this.seedUpdateSet = toValue(seed.updateSet ?? this.rows("sys_update_set")[0]?.sys_id);
     this.seedApplication = toValue(this.findBy("sys_scope", "scope", seed.application ?? "global")?.sys_id ?? seed.application ?? "global");
+  }
+
+  /**
+   * B-340: the domains a plain query sees on a domain-separated instance: the session's domain,
+   * the domains above it and below it (sys_domain.parent), and global. Undefined when the
+   * instance is not domain separated: every query then sees every row.
+   */
+  visibleDomains() {
+    if (!this.sessionDomain) return undefined;
+    const parentOf = new Map(this.rows("sys_domain").map((row) => [row.sys_id, row.parent ?? ""]));
+    const chain = (id) => {
+      const ids = [];
+      for (let at = id; at && !ids.includes(at); at = parentOf.get(at)) ids.push(at);
+      return ids;
+    };
+    const seen = new Set(["global", "", ...chain(this.sessionDomain)]);
+    for (const id of parentOf.keys()) if (chain(id).includes(this.sessionDomain)) seen.add(id);
+    return seen;
   }
 
   /** The run user's session: the current application and, per application, the current update set. */

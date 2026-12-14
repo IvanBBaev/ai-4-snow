@@ -27,6 +27,7 @@ import { agentCommand, AGENT_TARGETS } from "./agent-install.js";
 import { recipeCommand, RECIPE_AGENTS } from "./agent-recipe.js";
 import { runDoctor, type DoctorProbeStop } from "./doctor.js";
 import { addCommand } from "./flags/add.js";
+import { domainChoice, profileNamesDomains, type DomainChoice } from "./flags/all-domains.js";
 import { APPROVE_HELP, approveFields, approveGate, CHECK_TAKES_NO_APPROVE, checkFiles, checkInput, refuseApprove, type ApproveInput } from "./flags/approve.js";
 import { notBuiltFlag } from "./flags/not-built.js";
 import {
@@ -46,6 +47,7 @@ import { sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } fro
 import { historyOptions, historyWrite, journalAhead, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
   BlockedError,
+  CliError,
   ConfigError,
   EXIT,
   InputError,
@@ -100,6 +102,8 @@ import {
   BUILD_ID,
   buildOwners,
   deletedForMasking,
+  domainNamesKept,
+  domainScopeOf,
   knowledgeDir,
   metaHint,
   purgeReplacedBuilds,
@@ -110,6 +114,7 @@ import {
   type Snapshot,
 } from "./knowledge/store.js";
 import { domainNames, domainRef, type DomainRef } from "./knowledge/domains.js";
+import type { DomainScope } from "./knowledge/extract.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
 import { closeKnowledge, openKnowledge } from "./knowledge/index-db.js";
@@ -241,6 +246,7 @@ const OPTIONS = {
   kb: { type: "string" },
   resume: { type: "boolean" },
   incremental: { type: "boolean" },
+  "all-domains": { type: "boolean" },
   host: { type: "string" },
   user: { type: "string" },
   protected: { type: "boolean" },
@@ -294,6 +300,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "no-history": ["--no-history", "Do not append the run to the local history"],
   resume: ["--resume", "Continue an interrupted discover from its last stored page"],
   incremental: ["--incremental", "Read only the rows changed since the current build (a full discover when that is not safe)"],
+  "all-domains": [
+    "--all-domains",
+    'Read every domain of a domain-separated instance (needs --reason "<why>"; recorded; refused on protected and confidential profiles)',
+  ],
   kb: ["--kb <build_id>", "The knowledge build the script was written from; checked first"],
   kind: ["--kind <table|field|any>", "kb find: what to look for (default any)"],
   all: ["--all", "kb table: every field with its detail and the full lists in one document; kb pages build: every table"],
@@ -401,10 +411,11 @@ Usage (options follow the command; "ai-4-snow help <command>" lists them):
                                      (user level by default; also: agent uninstall)
 
 Instance knowledge (metadata; built only by "discover", after the user agrees):
-  ai-4-snow discover [-i name] [--resume] [--incremental]
+  ai-4-snow discover [-i name] [--resume] [--incremental] [--all-domains --reason <why>]
                                      (Re)build the knowledge base of the instance;
                                      --resume continues an interrupted discover,
-                                     --incremental reads only the changed rows
+                                     --incremental reads only the changed rows,
+                                     --all-domains every domain, not only the session's
   ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
   ai-4-snow kb path [-i name]        The knowledge folders (JSON): root, current build, pages
   ai-4-snow kb table <table> [-i name] [--part <part>]
@@ -671,6 +682,7 @@ interface KnowledgeBuild extends FailureDetail {
   buildId?: string;
   release?: string;
   domainSeparated?: boolean;
+  domainScope?: DomainScope;
   sessionDomain?: DomainRef;
   durationMs?: number;
   counts?: Record<string, number>;
@@ -680,13 +692,15 @@ interface KnowledgeBuild extends FailureDetail {
 
 const identityOutput = ({ format: _format, ...identity }: InstanceIdentity): IdentityOutput => identity;
 
-async function buildKnowledge(ctx: Context, profile: InstanceProfile, attribution: Attribution): Promise<KnowledgeBuild> {
+async function buildKnowledge(ctx: Context, profile: InstanceProfile, attribution: Attribution, domains: DomainChoice): Promise<KnowledgeBuild> {
   const { stderr } = ctx.io;
   ctx.progress(`building knowledge for "${profile.name}"…`);
   const result = await discover(profile, {
     progress: ctx.progress,
     fetchImpl: ctx.deps.fetchImpl,
     attribution,
+    domains: domains.reading,
+    ...(domains.reason ? { domainsReason: domains.reason } : {}),
     ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
     ...(ctx.values.resume ? { resume: true } : {}),
     ...(ctx.values.incremental ? { incremental: true, maxAgeDays: kbMaxAgeDays(ctx.deps.env) } : {}),
@@ -723,19 +737,54 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   };
 }
 
-/** The B-305 fields of a build's meta as discover and kb status report them. */
-function metaFields(meta: KnowledgeMeta): { buildId?: string; release?: string; domainSeparated?: boolean } {
+/** The B-305 fields of a build's meta as discover and kb status report them, with the domain scope (B-340). */
+function metaFields(meta: KnowledgeMeta): { buildId?: string; release?: string; domainSeparated?: boolean; domainScope: DomainScope } {
   return {
     ...(meta.buildId && BUILD_ID.test(meta.buildId) ? { buildId: meta.buildId } : {}),
     ...(meta.release ? { release: meta.release } : {}),
     ...(typeof meta.domainSeparated === "boolean" ? { domainSeparated: meta.domainSeparated } : {}),
+    domainScope: domainScopeOf(meta),
   };
+}
+
+/**
+ * B-340: the discover's domain reading (src/flags/all-domains.ts). A refusal of `--all-domains`
+ * (exit 3) is journaled as a `blocked` line, as the protected refusals are, then thrown.
+ */
+function discoverDomains(ctx: Context, profile: InstanceProfile): DomainChoice {
+  try {
+    return domainChoice(ctx.values, profile);
+  } catch (error) {
+    if (error instanceof CliError && error.exit === EXIT.notSent) {
+      historyWrite(ctx, profile, () => ({
+        v: 2,
+        kind: "blocked",
+        id: newRunId(),
+        at: new Date(ctx.deps.now()).toISOString(),
+        command: "discover",
+        instance: profile.name,
+        decision: "blocked",
+        failure: error.failure,
+        message: error.message,
+        flags: { allowProtected: Boolean(ctx.values["allow-protected"]), allDomains: true },
+      }));
+    }
+    throw error;
+  }
+}
+
+/**
+ * B-340: a build's domain names are shown only when the build kept them and the profile's class
+ * still allows them (a class raised by hand after the build shows sys_ids).
+ */
+function domainNamesOf(ctx: Context, name: string, build: Snapshot | undefined): Map<string, string> {
+  return domainNames(build ? readTsv(name, "domains", ctx.home, build) : [], domainNamesKept(name, ctx.home, build) && profileNamesDomains(name, ctx.deps.env));
 }
 
 /** B-611: the domain a domain-separated build was discovered in, named from its domains.tsv. */
 function sessionDomainField(ctx: Context, name: string, build: Snapshot, meta: KnowledgeMeta): { sessionDomain?: DomainRef } {
   if (meta.domainSeparated !== true || !meta.info.sessionDomain) return {};
-  return { sessionDomain: domainRef(domainNames(readTsv(name, "domains", ctx.home, build)), meta.info.sessionDomain) };
+  return { sessionDomain: domainRef(domainNamesOf(ctx, name, build), meta.info.sessionDomain) };
 }
 
 /**
@@ -751,8 +800,7 @@ function runDomain(
 ): DomainRef | undefined {
   const id = result.live?.sessionDomain;
   if (meta?.domainSeparated !== true || !id || result.ran === "no") return undefined;
-  const build = domainBuild(ctx, name, kb);
-  return domainRef(domainNames(build ? readTsv(name, "domains", ctx.home, build) : []), id);
+  return domainRef(domainNamesOf(ctx, name, domainBuild(ctx, name, kb)), id);
 }
 
 /**
@@ -999,6 +1047,7 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
     stale: stale ? stale.reason : "no",
     profile: name,
     source: source === "default" ? "default" : undefined,
+    domains: domainScopeOf(meta),
   });
   const advice = stale ? `[ai4snow] ${staleAdvice(stale.reason, name).replace(/[^\x20-\x7e]/g, "_")}\n` : "";
   const masking = maskingWarnings(name, meta).map((warning) => `[ai4snow] ${warning.replace(/[^\x20-\x7e]/g, "_")}\n`);
@@ -2199,16 +2248,18 @@ const COMMANDS: readonly Command[] = [
   },
   {
     name: "discover",
-    usage: "discover [-i name] [--resume] [--incremental]",
+    usage: "discover [-i name] [--resume] [--incremental] [--all-domains --reason <why>]",
     summary: "(Re)build the knowledge base of the instance (read-only metadata)",
     maxArgs: 0,
-    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "resume", "incremental"],
+    options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "resume", "incremental", "all-domains"],
     handler: async (ctx) => {
       requireReason(ctx);
       const profile = selectInstance(ctx);
+      // B-340: the domain scope and its refusals come before every other gate; no flag unlocks them.
+      const domains = discoverDomains(ctx, profile);
       refuseInsecureTransport(ctx, profile);
       requireTicket(ctx, profile);
-      const flags = { allowProtected: Boolean(ctx.values["allow-protected"]) };
+      const flags = { allowProtected: Boolean(ctx.values["allow-protected"]), ...(domains.reading.scope === "all" ? { allDomains: true } : {}) };
       guardAndRecord(ctx, profile, "discover", "the read-only metadata scan may run on", flags, true);
       const id = newRunId();
       const started = Date.now();
@@ -2230,7 +2281,8 @@ const COMMANDS: readonly Command[] = [
         print(ctx, refused);
         return outcome(ctx, refused);
       }
-      const result = await buildKnowledge(ctx, profile, attributionOf(ctx, profile, "discover", id));
+      // discover() adds domains=all to the trailers of a discover that reads every domain (B-340).
+      const result = await buildKnowledge(ctx, profile, attributionOf(ctx, profile, "discover", id), domains);
       historyWrite(ctx, profile, () => ({
         v: 2,
         kind: "finished",

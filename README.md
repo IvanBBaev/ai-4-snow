@@ -1323,16 +1323,34 @@ warning when a newer build exists or when the run's build tag differs from the b
 domain-separated instance every run warns that results depend on the session's domain.
 
 On a domain-separated instance `discover` reads the business rules, client scripts, UI actions
-and flows of every domain (`queryNoDomain()`), with their `domain`, `overrides` (the record
-they override in a parent domain) and `domain_path` columns, plus the domains themselves
-(`domains.tsv`). `discover` and `kb status` report the discovering session's domain as
+and flows with their `domain`, `overrides` (the record they override in a parent domain) and
+`domain_path` columns, plus the domains themselves (`domains.tsv`). By default it reads with a
+plain `query()`, which sees only the domains of the discovering session (its domain, the domains
+above and below it, and global): a record of another tenant is not in the knowledge, unless the
+discovering account is in a parent or top domain (or in global), which still sees the tenants
+below it; `domains.tsv` lists only the domains the session sees. `discover --all-domains --reason "<why>"`
+reads every domain (`queryNoDomain()`); the opt-in is recorded in the build's `meta.json`
+(`domainScope: "all"` and the reason), in the journal's started line (`allDomains: true`) and in
+the trailer of every script the discover posts (`domains=all`). It is refused, with exit 3 and
+nothing sent, on a protected profile (no flag unlocks it) and on a `confidential` one (until an
+authorisation record can name the domains, B-230, every `confidential` profile, including a
+profile without `SN_DATA_CLASS`). `discover` and `kb status` report `domainScope` (`session` or
+`all`), and every `kb` Markdown output's tag line ends with `domains=session` or `domains=all`;
+the scope is part of each domain dataset's spec, so switching it re-reads those datasets in full,
+also with `--incremental`. Domain names are kept only on a `synthetic` or `internal` profile;
+on every other profile `domains.tsv` has no names and every view shows the domain's sys_id. A
+build made before a class was raised by hand keeps that build's names in `kb` views until the
+next discover (B-271's raise will sweep the knowledge); `sessionDomain` and a run's `domain`
+follow the profile's current class at once.
+`discover` and `kb status` report the discovering session's domain as
 `sessionDomain: {sysId, name}`; a run reports the session domain its results are scoped to
 as `domain: {sysId, name}` (the name comes from the knowledge, so `domain` is listed in
 `untrusted`). `kb table` lists a record overridden in other domains once, with its overrides
-under it and their domains, and counts only the records they override. The domain columns and
-`queryNoDomain()` are provisional until they are verified on a domain-separated instance.
-Knowledge of an instance that is not domain separated has neither the columns nor
-`domains.tsv`, and its runs carry no `domain`.
+under it and their domains, and counts only the records they override. Domain-separation
+support is documented and observed on one instance, and cannot be verified on a PDI: the
+domain columns, the session's visibility and `queryNoDomain()` are provisional, and 1.0 makes no
+domain-separation claims. Knowledge of an instance that is not domain separated has neither the
+columns nor `domains.tsv`, and its runs carry no `domain`.
 
 ## Using it from an AI agent
 

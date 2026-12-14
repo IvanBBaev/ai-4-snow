@@ -3,12 +3,14 @@
 //
 //   dataPolicy()    class × protected × environment role × authorisation record × live signals →
 //                   the cells later items read (access, discover, kept values, spill objects,
-//                   code, scoped runs, --all-domains) and, for a cell that is off, its refusal
+//                   code, scoped runs, --all-domains, domain names) and, for a cell that is off, its refusal
 //   proposeClass()  the class `add` proposes from the signals (B-271)
 //   cloneDecision() whether a run's identity marks say the instance was cloned (B-312 markers)
 //
-// The profile key SN_DATA_CLASS is parsed in config.ts; the store registry is in stores.ts. Nothing
-// here is wired into a command yet: the CLI reads this table from B-271 on (B-230 for the record).
+// The profile key SN_DATA_CLASS is parsed in config.ts; the store registry is in stores.ts. The
+// CLI reads this table from B-271 on (B-230 for the record); `discover` already reads two cells
+// (B-340): `allDomains` for --all-domains and `domainNames`, from the declared class, protection and
+// a missing record, without live signals.
 // A cell that is on only says what the class, the protection and the record allow: it never lifts
 // another gate (R-03's scoped-run refusal until B-220, B-227's protected consent, the analyzer).
 
@@ -107,7 +109,7 @@ export interface Refusal {
 export type Cell = { on: true } | { on: false; refusal: Refusal };
 
 /** The cells with an on/off answer, in a fixed order. */
-export const CELLS = ["network", "discover", "keptValues", "code", "scopedRuns", "allDomains"] as const;
+export const CELLS = ["network", "discover", "keptValues", "code", "scopedRuns", "allDomains", "domainNames"] as const;
 export type CellName = (typeof CELLS)[number];
 
 /** What raised the class in force above the declared one. */
@@ -143,6 +145,11 @@ export interface DataPolicy {
   scopedRuns: Cell;
   /** `discover --all-domains --reason` (OD-31 Q4). */
   allDomains: Cell;
+  /**
+   * Domain names kept in the knowledge and shown (OD-31 Q4, B-340): only on `synthetic` and
+   * `internal`; elsewhere every view shows the domain's sys_id.
+   */
+  domainNames: Cell;
   /** For every command that reaches the instance. */
   warnings: string[];
   /** For a run that writes. */
@@ -159,6 +166,7 @@ const WHAT: Readonly<Record<CellName, string>> = {
   code: "code (discover --code)",
   scopedRuns: "scoped runs (run --scope)",
   allDomains: "discover --all-domains",
+  domainNames: "keeping domain names",
 };
 
 const FLOOR_TEXT: Readonly<Record<ClassFloor, string>> = {
@@ -227,6 +235,7 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
   );
   const scopedRuns = remote("scopedRuns", true, () => (confidential ? withRecord("scopedRuns", gates.scopedRunsOnConfidential) : ON));
   const allDomains = remote("allDomains", true, () => (confidential ? withRecord("allDomains", true) : ON));
+  const domainNames = confidential ? byClass("domainNames") : ON; // names only on synthetic and internal (OD-31 Q4)
 
   const warnings: string[] = raisedBy.map((floor) =>
     floor === "clone"
@@ -257,6 +266,7 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
     code,
     scopedRuns,
     allDomains,
+    domainNames,
     warnings,
     writeWarnings,
   };

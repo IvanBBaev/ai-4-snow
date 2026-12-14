@@ -233,7 +233,20 @@ export function createGlideApi({ db, print, realm, warnings }) {
     if (!db.hasTable(s.table)) return [];
     const rows = s.query.run(db, s.table);
     noteInvalid(s.query);
-    return rows;
+    return s.noDomain ? rows : inDomains(s.table, rows);
+  }
+
+  /**
+   * B-340: on a domain-separated instance a plain query sees only the session's domains and global
+   * (db.visibleDomains); queryNoDomain() sees every domain. A record's domain is its sys_domain, a
+   * domain's own record (sys_domain) is its sys_id.
+   */
+  function inDomains(table, rows) {
+    const visible = db.visibleDomains();
+    if (!visible) return rows;
+    if (table === "sys_domain") return rows.filter((row) => visible.has(row.sys_id));
+    if (!db.field(table, "sys_domain")) return rows;
+    return rows.filter((row) => visible.has(row.sys_domain ?? ""));
   }
 
   function windowed(s, rows) {
@@ -273,6 +286,11 @@ export function createGlideApi({ db, print, realm, warnings }) {
           return true;
         },
       );
+    }
+    queryNoDomain(field, value) {
+      state.get(this).noDomain = true;
+      if (arguments.length >= 2) this.query(field, value);
+      else this.query();
     }
     query(field, value) {
       const s = state.get(this);
@@ -753,5 +771,14 @@ export function createGlideApi({ db, print, realm, warnings }) {
     this.dropColumn = (field) => db.dropColumn(name, String(field));
   }
 
-  return { gs, GlideRecord, GlideAggregate, GlideElement, GlideDateTime, GlideUpdateSet, JSUtil, TableUtils };
+  // B-340: a domain-separated instance has the domain plugin and a session domain; others have neither.
+  const domainApi = {};
+  if (db.sessionDomain) {
+    gs.getSession = () => ({ getCurrentDomainID: () => db.sessionDomain });
+    domainApi.GlidePluginManager = function GlidePluginManager() {
+      this.isActive = (id) => String(id) === "com.glide.domain";
+    };
+  }
+
+  return { gs, GlideRecord, GlideAggregate, GlideElement, GlideDateTime, GlideUpdateSet, JSUtil, TableUtils, ...domainApi };
 }

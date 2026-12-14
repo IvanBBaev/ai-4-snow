@@ -44,19 +44,19 @@ const PDI = "dev12345.service-now.com";
 // The class in force × protected × the record as it counts → each cell: on, or the refusal's kind
 // (`expired`: the mandate refusal of an expired record). `*`: only `confidential` needs a record.
 const TABLE = `
-  class         protected record   network discover keptValues code      scopedRuns allDomains
-  synthetic     no        *        on      on       on         on        on         on
-  synthetic     yes       *        on      on       on         protected protected  protected
-  internal      no        *        on      on       class      class     on         on
-  internal      yes       *        on      on       class      protected protected  protected
-  confidential  no        valid    on      on       class      class     class      on
-  confidential  no        missing  on      mandate  class      class     class      mandate
-  confidential  no        void     on      mandate  class      class     class      mandate
-  confidential  no        expired  expired expired  class      expired   expired    expired
-  confidential  yes       valid    on      on       class      protected protected  protected
-  confidential  yes       missing  on      mandate  class      protected protected  protected
-  confidential  yes       void     on      mandate  class      protected protected  protected
-  confidential  yes       expired  expired expired  class      expired   expired    expired
+  class        protected record  network discover keptValues code      scopedRuns allDomains domainNames
+  synthetic    no        *       on      on       on         on        on         on         on
+  synthetic    yes       *       on      on       on         protected protected  protected  on
+  internal     no        *       on      on       class      class     on         on         on
+  internal     yes       *       on      on       class      protected protected  protected  on
+  confidential no        valid   on      on       class      class     class      on         class
+  confidential no        missing on      mandate  class      class     class      mandate    class
+  confidential no        void    on      mandate  class      class     class      mandate    class
+  confidential no        expired expired expired  class      expired   expired    expired    class
+  confidential yes       valid   on      on       class      protected protected  protected  class
+  confidential yes       missing on      mandate  class      protected protected  protected  class
+  confidential yes       void    on      mandate  class      protected protected  protected  class
+  confidential yes       expired expired expired  class      expired   expired    expired    class
 `;
 
 const [HEADER, ...ROWS] = TABLE.trim()
@@ -73,6 +73,7 @@ const WHAT = {
   code: "code (discover --code)",
   scopedRuns: "scoped runs (run --scope)",
   allDomains: "discover --all-domains",
+  domainNames: "keeping domain names",
 };
 
 function assertCell(cell, expected, inForce, label) {

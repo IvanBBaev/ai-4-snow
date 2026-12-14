@@ -313,6 +313,8 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   domainSeparated?: boolean;
   /** Domain separated (B-611): the domain of the session that discovered the knowledge. */
   sessionDomain?: DomainRef;
+  /** The domains the build was read in (B-340): `session` (the default) or `all` (`--all-domains`). */
+  domainScope?: "session" | "all";
   counts?: Record<string, number>;
   /** The build's instance.json without its format field. */
   identity?: IdentityOutput;
@@ -426,6 +428,8 @@ export interface KbStatusOutput {
   domainSeparated?: boolean;
   /** Domain separated (B-611): the domain of the session that discovered the knowledge. */
   sessionDomain?: DomainRef;
+  /** The domains the build was read in (B-340): `session` (the default) or `all` (`--all-domains`). */
+  domainScope?: "session" | "all";
   counts?: Record<string, number>;
   /** Absent for knowledge built before instance.json existed; a rebuild hint is in `hints`. */
   identity?: IdentityOutput;

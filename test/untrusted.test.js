@@ -81,7 +81,7 @@ test("Markdown views: banner, fence, no raw bidi or control characters", async (
   const { stdout } = await runCli(["kb", "table", "incident", "-i", "dev", "--part", "fields"], { env });
   for (const out of [card, stdout]) {
     const [tag, ...rest] = out.split("\n");
-    assert.match(tag, /^\[ai4snow\] instance=dev1 host=dev1\.service-now\.com build=\S+ release=unknown stale=no profile=dev$/);
+    assert.match(tag, /^\[ai4snow\] instance=dev1 host=dev1\.service-now\.com build=\S+ release=unknown stale=no profile=dev domains=session$/);
     assert.ok(rest.join("\n").startsWith("> Instance data below."));
     assert.ok(!out.includes("\u202E"));
   }

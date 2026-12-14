@@ -8,7 +8,7 @@ if (Q) gr.addEncodedQuery(Q);
 if (A) gr.addQuery('sys_id', '>', A);
 gr.orderBy('sys_id');
 gr.setLimit(N);
-if (typeof gr.queryNoDomain === 'function') gr.queryNoDomain(); else gr.query();
+gr.query();
 var rows = [], first = '', last = '';
 while (gr.next()) {
   var r = [];

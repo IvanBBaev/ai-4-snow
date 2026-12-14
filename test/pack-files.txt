@@ -58,6 +58,7 @@ build/doctor.js
 build/environments.js
 build/errors.js
 build/flags/add.js
+build/flags/all-domains.js
 build/flags/approve.js
 build/flags/build.js
 build/flags/not-built.js

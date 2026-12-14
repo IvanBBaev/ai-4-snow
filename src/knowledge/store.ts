@@ -49,7 +49,7 @@ import path from "node:path";
 import { dataHome } from "../config.js";
 import { acquireLock, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo } from "../lock.js";
 import { MASK_VERSION, type MaskRule } from "../mask.js";
-import { DOMAIN_SCOPED, ExtractError, triggerTarget, type Extracted, type InstanceInfo } from "./extract.js";
+import { DOMAIN_SCOPED, ExtractError, triggerTarget, type DomainScope, type Extracted, type InstanceInfo } from "./extract.js";
 import { buildIdentity, IDENTITY_FILE, parseIdentity, releaseOf, STALE_FILE, type InstanceIdentity } from "./identity.js";
 import { indexNotice, writeIndexDb } from "./index-db.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
@@ -89,6 +89,19 @@ export interface KnowledgeMeta {
   identity: MetaIdentity;
   /** Domain separation was active at discover time; null when unknown (detection provisional). */
   domainSeparated: boolean | null;
+  /**
+   * The domains the discover read (B-340, OD-31 Q4): `session` (the default; a plain query()) or
+   * `all` (`discover --all-domains --reason`, queryNoDomain()). Absent in builds made before it:
+   * read it with domainScopeOf.
+   */
+  domainScope?: DomainScope;
+  /** `domainScope: "all"`: the reason the person gave for the opt-in. */
+  domainScopeReason?: string;
+  /**
+   * Domain names were kept (B-340): only on a `synthetic` or `internal` profile. Readers show the
+   * names of domains.tsv only when it is true, so a build made before B-340 shows sys_ids.
+   */
+  domainNames?: boolean;
   info: InstanceInfo;
   counts: Record<string, number>;
   /** sha256 of each stored TSV file, by file name. Absent in v1 knowledge. */
@@ -803,6 +816,35 @@ export interface KnowledgeSource {
   /** Files of raw rows (escaped TSV, no header) to keep in the build's raw/ folder, by dataset. */
   raw?: Record<string, string>;
   refresh?: RefreshMeta;
+  /** The discover's domain scope (B-340); `session` when absent. */
+  domainScope?: DomainScope;
+  /** `domainScope: "all"`: the opt-in's reason. */
+  domainScopeReason?: string;
+  /** Domain names were kept (B-340); false when absent. */
+  domainNames?: boolean;
+}
+
+/**
+ * Whether a build's domain names may be shown (B-340): its meta.json says they were kept, which a
+ * discover writes only on a `synthetic` or `internal` profile. False for a build made before
+ * B-340, a build without a readable meta.json, or no build.
+ */
+export function domainNamesKept(instance: string, home: string | undefined, build: Snapshot | undefined): boolean {
+  if (!build) return false;
+  try {
+    return readMeta(instance, home, build)?.domainNames === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The domains a build was read in (B-340): its recorded scope, else, for a build made before
+ * B-340, `all` on a domain-separated instance (B-611 read every domain) and `session` otherwise.
+ */
+export function domainScopeOf(meta: Pick<KnowledgeMeta, "domainScope" | "domainSeparated">): DomainScope {
+  if (meta.domainScope === "session" || meta.domainScope === "all") return meta.domainScope;
+  return meta.domainSeparated === true ? "all" : "session";
 }
 
 /** A TSV file written row by row: header first, rows counted. */
@@ -1072,10 +1114,15 @@ function writeFiles(source: KnowledgeSource, dir: string): WrittenFiles {
 }
 
 /** INDEX.md lines of a domain-separated build: domains.tsv and the domain columns (B-611). */
-function domainIndex(c: Record<string, number>): string {
-  return `| domains.tsv | ${c.domains ?? 0} | ${DOMAINS_COLUMNS.join(", ")} (domains; parent is a sys_id) |
+function domainIndex(meta: KnowledgeMeta): string {
+  const c = meta.counts;
+  const seen =
+    domainScopeOf(meta) === "all"
+      ? "the records of every domain (read with --all-domains)"
+      : "the records of the domains the discovering session sees (its domain, the domains above and below it, and global), not every domain";
+  return `| domains.tsv | ${c.domains ?? 0} | ${DOMAINS_COLUMNS.join(", ")} (domains; parent is a sys_id; name is empty unless the class is synthetic or internal) |
 
-Domain separated: ${DOMAIN_SCOPED.map((file) => `${file}.tsv`).join(", ")} list the records of every domain and
+Domain separated: ${DOMAIN_SCOPED.map((file) => `${file}.tsv`).join(", ")} list ${seen} and
 end with ${DOMAIN_COLUMNS.join(", ")}: the record's domain (a domains.tsv sys_id; "global" for the
 global domain) and the record it overrides in a parent domain. The record that applies in a session
 is the one of the session's domain or its closest parent.
@@ -1117,7 +1164,7 @@ longer matches the live instance: read it first.
 | db_views.tsv | ${c.db_views ?? 0} | sys_id, name, label, scope (database views) |
 | db_view_tables.tsv | ${c.db_view_tables ?? 0} | view, table, prefix, order, where_clause, left_join |
 | remote_tables.tsv | ${c.remote_tables ?? 0} | sys_id, table, active, scope (remote table definitions) |
-${meta.domainSeparated === true ? domainIndex(c) : ""}
+${meta.domainSeparated === true ? domainIndex(meta) : ""}
 No script bodies are stored. Conditions, qualifiers and join clauses are whole, the value compared
 with a secret-named field, tokens and credentials masked as \`[REDACTED:secret]\`. Endpoints keep
 scheme, host, port and path; user info, query values and fragments are dropped, and webhook, token
@@ -1149,7 +1196,12 @@ export interface WriteHooks {
  * Callers that may run concurrently hold the instance lock (discover does).
  */
 export function writeKnowledge(instance: string, host: string, extracted: Extracted, durationMs: number, home?: string, hooks: WriteHooks = {}): KnowledgeMeta {
-  const source: KnowledgeSource = { info: extracted.info, warnings: extracted.warnings, rows: (file) => extracted.datasets[file] };
+  const source: KnowledgeSource = {
+    info: extracted.info,
+    warnings: extracted.warnings,
+    rows: (file) => extracted.datasets[file],
+    ...(extracted.domainNames ? { domainNames: true } : {}),
+  };
   return writeKnowledgeFrom(instance, host, source, durationMs, home, hooks);
 }
 
@@ -1201,6 +1253,9 @@ export function writeKnowledgeFrom(
       release: releaseOf(info.build, info.war),
       identity: { key: identity.key, instanceName: info.instanceName, ...(info.instanceId ? { instanceId: info.instanceId } : {}) },
       domainSeparated: typeof info.domainSeparated === "boolean" ? info.domainSeparated : null,
+      domainScope: source.domainScope ?? "session",
+      domainNames: source.domainNames === true,
+      ...(source.domainScope === "all" && source.domainScopeReason ? { domainScopeReason: source.domainScopeReason } : {}),
       info,
       counts,
       datasetHashes: Object.fromEntries(names.map((name) => [name, hashes[name] ?? ""])),

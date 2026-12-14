@@ -299,7 +299,7 @@ export class Staging implements PageTarget {
                 ? `the checkpoint is of an incremental refresh of build ${found.base}`
                 : "the checkpoint is of a full discover"
               : found.specs !== specs
-                ? "the checkpoint is of another version of the discovery"
+                ? "the checkpoint is of another version of the discovery, another domain scope or another session domain"
                 : undefined));
       if (!why && found) {
         const staging = new Staging(dir, found);

@@ -24,7 +24,18 @@ import type { NetworkCause } from "../net-errors.js";
 import { freshAttribution, type Attribution } from "../protocol.js";
 import { failureDetail, withExecutor, type FailureDetail, type FailureKind, type PostInfo, type ScriptExecutor, type SessionOutcome } from "../runner.js";
 import type { FetchLike } from "../session.js";
-import { DATASETS, datasetsFor, extractInto, ExtractError, instanceInfo, type DatasetSpec, type InstanceInfo, type PageTarget } from "./extract.js";
+import {
+  DATASETS,
+  datasetsFor,
+  extractInto,
+  ExtractError,
+  instanceInfo,
+  SESSION_DOMAINS,
+  type DatasetSpec,
+  type DomainReading,
+  type InstanceInfo,
+  type PageTarget,
+} from "./extract.js";
 import type { InstanceIdentity } from "./identity.js";
 import { assessStaleness, DEFAULT_KB_MAX_AGE_DAYS, instanceKey, liveRecord, recordLive, staleMarkdown } from "./identity.js";
 import { incrementalSpecs, mergeIncremental, planIncremental, rawFiles, refreshMeta, type IncrementalPlan } from "./incremental.js";
@@ -122,6 +133,14 @@ export interface DiscoverOptions {
    * ticket; an id of its own when omitted.
    */
   attribution?: Attribution;
+  /**
+   * The domains a domain-separated instance is read in, and whether domain names are kept
+   * (B-340): by default the session's domains and no names. `scope: "all"` is `discover
+   * --all-domains`, which the CLI allows only after the class check; its reason goes to meta.json.
+   */
+  domains?: DomainReading;
+  /** `domains.scope: "all"`: the reason the person gave, recorded in meta.json. */
+  domainsReason?: string;
 }
 
 export async function discover(profile: InstanceProfile, options: DiscoverOptions = {}): Promise<DiscoverResult> {
@@ -184,7 +203,10 @@ function fencedPages(staging: Staging, lock: Lock): PageTarget {
 
 async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions, lock: Lock): Promise<DiscoverResult> {
   const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume, incremental } = options;
-  const attribution = options.attribution ?? freshAttribution("discover");
+  const reading = options.domains ?? SESSION_DOMAINS;
+  // Every script of a discover that reads every domain says so in its trailer (domains=all), whoever calls it.
+  const given = options.attribution ?? freshAttribution("discover");
+  const attribution: Attribution = reading.scope === "all" ? { ...given, domains: "all" } : given;
   const started = Date.now();
   const root = knowledgeDir(profile.name, home);
   const host = new URL(profile.baseUrl).host;
@@ -232,8 +254,9 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       const info = await instanceInfo(executor, attribution);
       // FIX-021: before any page, rows another instance staged on this host (a clone or reset) stop the resume.
       if (resuming && stagedByAnother(root, host, info)) return { another: true as const, info };
-      // A domain-separated instance reads every domain and the domain columns (B-611).
-      const specs = datasetsFor(info, datasets);
+      // A domain-separated instance reads the domain columns and the domains (B-611), in the
+      // session's domains unless the discover opted into every domain (B-340).
+      const specs = datasetsFor(info, datasets, reading);
       let refresh: RefreshResult = { mode: "full" };
       let plan: IncrementalPlan | undefined;
       if (incremental) {
@@ -315,7 +338,16 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;
   let meta: KnowledgeMeta;
   try {
-    const source = { info, warnings, rows: (file: string) => staging.rows(file), raw: rawFiles(staging, read), refresh: refreshMeta(staging, read, plan) };
+    const source = {
+      info,
+      warnings,
+      rows: (file: string) => staging.rows(file),
+      raw: rawFiles(staging, read),
+      refresh: refreshMeta(staging, read, plan),
+      domainScope: reading.scope,
+      domainNames: reading.names,
+      ...(reading.scope === "all" && options.domainsReason ? { domainScopeReason: options.domainsReason } : {}),
+    };
     meta = writeKnowledgeFrom(profile.name, host, source, Date.now() - started, home, {
       ...hooks,
       // The publish is the write the lock fences last: a discover that lost the lock publishes nothing.

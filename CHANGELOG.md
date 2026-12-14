@@ -12,6 +12,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- `discover` reads only the domains the discovering session sees on a domain-separated instance (a
+  plain `query()`: its domain, the domains above and below it, and global), and `domains.tsv`
+  lists only those domains. An account in a parent or top domain (or in global) still sees the
+  tenants below it. `discover --all-domains --reason "<why>"` reads every domain
+  (`queryNoDomain()`), recorded in `meta.json`, the journal and every posted trailer
+  (`domains=all`), and is refused (exit 3, nothing sent) on protected and `confidential` profiles.
+  `discover` and `kb status` report `domainScope`, `kb`'s tag line ends with `domains=`, a scope
+  switch re-reads the domain datasets, and domain names are kept only on `synthetic` and
+  `internal` profiles (B-340, OD-31 Q4).
 - The licence is GPL-3.0-or-later, like the owner's other ServiceNow tools; it replaces MIT
   (OD-69). `LICENSE` holds the GPL v3 text, and the README carries the copyright notice.
 - A knowledge build of an older masking version that a discover replaced, B-250's pre-fix build

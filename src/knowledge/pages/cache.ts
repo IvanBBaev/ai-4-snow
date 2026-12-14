@@ -21,7 +21,7 @@ import path from "node:path";
 import { domainNames } from "../domains.js";
 import { pagePath } from "../paths.js";
 import { RowIndex } from "../row-index.js";
-import { readTsv, type Row, type Snapshot } from "../store.js";
+import { domainNamesKept, readTsv, type Row, type Snapshot } from "../store.js";
 import { closeKnowledge, IndexDb, openKnowledge } from "../index-db.js";
 import { ancestry, byCodePoint, type Knowledge } from "../view.js";
 import {
@@ -225,7 +225,7 @@ function sharedKnowledge(source: PageSource): ChainKnowledge {
     relations: read("relations"),
     children,
     code: { business_rules: read("business_rules"), client_scripts: read("client_scripts"), ui_actions: read("ui_actions") },
-    domains: domainNames(read("domains")),
+    domains: domainNames(read("domains"), domainNamesKept(instance, home, build)),
   };
 }
 
@@ -280,7 +280,7 @@ function withCardKnowledge<T>(source: PageSource, base: string, table: string | 
   const db = IndexDb.open(source.build.dir);
   if (!db) return use(cardKnowledge(source, base, table));
   try {
-    const kb = db.knowledge();
+    const kb = db.knowledge(domainNamesKept(source.instance, source.home, source.build));
     const name = tableNamed(kb.tables, base, table);
     return use(name === undefined ? undefined : { kb, name });
   } finally {
@@ -531,7 +531,7 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
   // Through the new build's index.db when it is usable (B-602), else its TSVs, one table chain at a time.
   const db = IndexDb.open(next.build.dir);
   const chains = db ? undefined : sharedKnowledge(next);
-  const kb = db?.knowledge() ?? (chains as ChainKnowledge);
+  const kb = db?.knowledge(domainNamesKept(next.instance, next.home, next.build)) ?? (chains as ChainKnowledge);
   const indexes = db ? {} : rowIndexes(next.build);
   const filled = new Set<string>();
   try {

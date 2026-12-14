@@ -46,7 +46,7 @@ export function dataDir(env) {
 export function writeInstance(
   env,
   name,
-  { host = `${name}1.service-now.com`, user = "admin", password = "pw", protected: isProtected = false, customDomain = false } = {},
+  { host = `${name}1.service-now.com`, user = "admin", password = "pw", protected: isProtected = false, customDomain = false, dataClass } = {},
 ) {
   const dir = path.join(env.AI4SNOW_HOME, "instances");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -54,7 +54,7 @@ export function writeInstance(
   const file = path.join(dir, `${name}.env`);
   writeFileSync(
     file,
-    `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n${customDomain ? "SN_CUSTOM_DOMAIN=true\n" : ""}`,
+    `SN_INSTANCE=${host}\nSN_USER=${user}\nSN_PASSWORD=${password}\nSN_PROTECTED=${isProtected}\n${customDomain ? "SN_CUSTOM_DOMAIN=true\n" : ""}${dataClass ? `SN_DATA_CLASS=${dataClass}\n` : ""}`,
   );
   chmodSync(file, 0o600);
   return file;

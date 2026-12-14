@@ -1,7 +1,8 @@
 // B-611 / ARCH-09: domain separation in the knowledge, on the synthetic domain-separated fixture
-// test/fixtures/kb-acme-ds. A domain-separated instance's discovery reads every domain, the domain
-// columns of the process datasets and the domains; kb table lists a record overridden in other
-// domains once, with its overrides under it. Other instances read and store exactly as before.
+// test/fixtures/kb-acme-ds. A domain-separated instance's discovery reads the domain columns of the
+// process datasets and the domains, in the session's domains unless `--all-domains` (B-340); kb
+// table lists a record overridden in other domains once, with its overrides under it. Other
+// instances read and store exactly as before.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -18,7 +19,8 @@ beforeEach(() => {
   process.env.AI4SNOW_HOME = tempDir("ai4snow-ds-");
 });
 
-const fixture = knowledgeFixture("acme-ds");
+// B-340: the views show domain names only from a build that kept them.
+const fixture = { ...knowledgeFixture("acme-ds"), domainNames: true };
 const ACME = fixture.info.sessionDomain;
 const withInfo = (extra) => ({ ...fixture, info: { ...fixture.info, ...extra } });
 
@@ -48,13 +50,17 @@ function executorFor(kb) {
 
 const pagesOf = (posted, table) => posted.filter((script) => !script.includes("glide.sys.default.tz") && pageRequest(script).table === table);
 
-test("a domain-separated instance: every domain is read, with the domain columns and the domains", async () => {
+// B-340 (OD-31 Q4): by default a plain query(), which sees the session's domains and global, with
+// the row count; `discover --all-domains` alone reads every domain, without a count.
+test("a domain-separated instance: the session's domains by default, with the domain columns, the domains and their count", async () => {
   const executor = executorFor(fixture);
-  const extracted = await extract(executor);
+  const extracted = await extract(executor, undefined, undefined, undefined, { scope: "session", names: true });
   for (const table of ["sys_script", "sys_script_client", "sys_ui_action", "sys_hub_flow", "sys_domain"]) {
     const [page] = pagesOf(executor.posted, table);
-    assert.match(page, /gr\.queryNoDomain\(\)/, table);
+    assert.doesNotMatch(page, /queryNoDomain/, table);
+    assert.match(page, /\ngr\.query\(\);\n/, table);
     assert.match(page, /isValidField/, table);
+    assert.match(page, /addAggregate\('COUNT'\)/, `${table}: the count and watermark come back`);
   }
   assert.match(pagesOf(executor.posted, "sys_script")[0], /"sys_domain","sys_overrides","sys_domain_path"\]/);
   assert.doesNotMatch(pagesOf(executor.posted, "sys_dictionary")[0], /queryNoDomain|sys_domain/, "the dictionary is not domain separated");
@@ -73,7 +79,34 @@ test("a domain-separated instance: every domain is read, with the domain columns
   );
   assert.equal(readTsv("ds", "flows")[0].domain, ACME);
   assert.deepEqual(readTsv("ds", "domains")[1], { sys_id: ACME, name: "ACME", parent: fixture.datasets.domains[0][0], type: "customer", active: "true" });
-  assert.match(readFileSync(path.join(currentBuild("ds").dir, "INDEX.md"), "utf8"), /\| domains\.tsv \| 3 \|[\s\S]*end with domain, overrides, domain_path/);
+  const index = readFileSync(path.join(currentBuild("ds").dir, "INDEX.md"), "utf8");
+  assert.match(index, /\| domains\.tsv \| 3 \|[\s\S]*end with domain, overrides, domain_path/);
+  assert.match(index, /the domains the discovering session sees \(its domain, the domains above and below it, and global\), not every domain/);
+});
+
+test("discover --all-domains' reading calls queryNoDomain() on the domain-scoped datasets only, without a count", async () => {
+  const executor = executorFor(fixture);
+  await extract(executor, undefined, undefined, { version: "1", command: "discover", id: "d1", domains: "all" }, { scope: "all", names: true });
+  for (const table of ["sys_script", "sys_script_client", "sys_ui_action", "sys_hub_flow", "sys_domain"]) {
+    const [page] = pagesOf(executor.posted, table);
+    assert.match(page, /gr\.queryNoDomain\(\)/, table);
+    assert.doesNotMatch(page, /GlideAggregate/, `${table}: a count would see the session's domains only`);
+  }
+  assert.doesNotMatch(pagesOf(executor.posted, "sys_dictionary")[0], /queryNoDomain/);
+});
+
+test("off synthetic and internal no domain name is kept: domains.tsv has none and every view shows the sys_id", async () => {
+  const executor = executorFor(fixture);
+  const extracted = await extract(executor);
+  writeKnowledge("ds", "ds1.service-now.com", extracted, 1);
+  assert.deepEqual(
+    readTsv("ds", "domains").map((row) => row.name),
+    ["", "", ""],
+  );
+  assert.doesNotMatch(readFileSync(path.join(currentBuild("ds").dir, "domains.tsv"), "utf8"), /ACME/);
+  const view = tableView(loadKnowledge("ds"), "incident");
+  assert.match(view, new RegExp(`- override in domain ${ACME}: before 100 Assign to group`));
+  assert.doesNotMatch(view, /(domain|in) ACME/, "the record names stay; the domain names are gone");
 });
 
 test("an instance that is not domain separated, or not known to be, reads and stores as before", async () => {

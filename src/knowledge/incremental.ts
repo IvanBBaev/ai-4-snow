@@ -14,7 +14,9 @@
 //   time, and loads bring records with package timestamps;
 // - a dataset has fewer rows on the instance than after the merge: rows were deleted;
 // - the last full discover is older than the knowledge age limit, which bounds silent drift.
-// Datasets without a sys_id column or read in every domain are read in full every time.
+// Datasets without a sys_id column or read in every domain are read in full every time. The
+// domain scope (B-340) is part of a dataset's spec hash, so a switch between the session's
+// domains and every domain re-reads the domain-scoped datasets in full.
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -107,7 +109,7 @@ export function planIncremental({ base, meta, host, info, specs, now, maxAgeDays
   }
   const since: Record<string, string> = {};
   for (const spec of specs) {
-    if (Object.hasOwn(GUARD_DATASETS, spec.file) || spec.allDomains || !spec.fields.includes("sys_id")) continue;
+    if (Object.hasOwn(GUARD_DATASETS, spec.file) || spec.domains === "all" || !spec.fields.includes("sys_id")) continue;
     const mark = Object.hasOwn(refresh.datasets, spec.file) ? refresh.datasets[spec.file] : undefined;
     if (!mark || mark.spec !== specHash(spec) || !GLIDE_DATE_TIME.test(mark.updated) || !existsSync(rawRows(base, spec.file))) continue;
     since[spec.file] = sinceOf(mark.updated);

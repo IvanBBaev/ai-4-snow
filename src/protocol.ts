@@ -604,6 +604,12 @@ export interface Attribution {
   id: string;
   reason?: string;
   ticket?: string;
+  /**
+   * A discover that reads every domain (`discover --all-domains --reason`, B-340): every script it
+   * posts ends with the field `domains=all`, after the free text, so the instance's execution
+   * history shows the opt-in on each page.
+   */
+  domains?: "all";
 }
 
 /**
@@ -630,17 +636,23 @@ export function freshAttribution(command: Attribution["command"]): Attribution {
  * fields, after reason and ticket, so the CLI's own fields come after any free text and a reader
  * finds them at the end of the line: `… story= frame= step= cp= jh= kfp=` (B-919, empty until B-917).
  * B-020: the trailer of a `run`, `probe` or `story` then holds the tag `n=`, reserved empty here and
- * filled by `wrapScript` (`… ticket: <id> n=<tag> story= …`); a discover's have none. The free text
- * holds no `key=` of its own (`unkeyed`), so only `n=` and what follows it are the CLI's fields.
+ * filled by `wrapScript` (`… ticket: <id> n=<tag> story= …`); a discover's have none, except
+ * `domains=all` when it reads every domain (B-340). The free text holds no `key=` of its own
+ * (`unkeyed`), so only the fields after it are the CLI's.
  */
 export function attributionTrailer(attribution: Attribution, ...detail: string[]): string {
-  const { version, command, id, reason, ticket } = attribution;
+  const { version, command, id, reason, ticket, domains } = attribution;
   const parts = ["// ai-4-snow", ...[version, command, id, ...detail].map(sanitiseReason)];
   const why = reason ? sanitiseReason(reason) : "";
   if (why) parts.push(`reason: ${why}`);
   const tag = ticket ? sanitiseReason(ticket) : "";
   if (tag) parts.push(`ticket: ${tag}`);
-  const fields = command === "discover" ? [] : ["n=", ...(command === "story" ? STORY_TRAILER_FIELDS.map((field) => `${field}=`) : [])];
+  const fields =
+    command === "discover"
+      ? domains === "all"
+        ? ["domains=all"]
+        : []
+      : ["n=", ...(command === "story" ? STORY_TRAILER_FIELDS.map((field) => `${field}=`) : [])];
   return [unkeyed(parts.join(" ")), ...fields].join(" ");
 }
 

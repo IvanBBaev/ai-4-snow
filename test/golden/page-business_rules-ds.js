@@ -5,11 +5,26 @@ if (!gr.isValid()) return { missing: true, rows: [] };
 var V = [];
 for (var k = 0; k < F.length; k++) V.push(gr.isValidField(F[k]));
 var count = -1, updated = '';
+try {
+  var ga = new GlideAggregate(T);
+  if (Q) ga.addEncodedQuery(Q);
+  ga.addAggregate('COUNT');
+  ga.query();
+  if (ga.next()) count = parseInt(ga.getAggregate('COUNT'), 10);
+} catch (e) { count = -1; }
+try {
+  var gm = new GlideAggregate(T);
+  if (Q) gm.addEncodedQuery(Q);
+  gm.addAggregate('MAX', 'sys_updated_on');
+  gm.setGroup(false);
+  gm.query();
+  if (gm.next()) updated = String(gm.getAggregate('MAX', 'sys_updated_on') || '');
+} catch (e) { updated = ''; }
 if (Q) gr.addEncodedQuery(Q);
 if (A) gr.addQuery('sys_id', '>', A);
 gr.orderBy('sys_id');
 gr.setLimit(N);
-if (typeof gr.queryNoDomain === 'function') gr.queryNoDomain(); else gr.query();
+gr.query();
 var rows = [], first = '', last = '';
 while (gr.next()) {
   var r = [];

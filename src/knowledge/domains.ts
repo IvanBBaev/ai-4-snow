@@ -1,6 +1,8 @@
 // Domain separation in the knowledge (ARCH-09, B-611). On a domain-separated instance the
-// process datasets list the records of every domain, each with its domain and the record it
-// overrides in a parent domain (store.ts DOMAIN_COLUMNS), and domains.tsv names the domains.
+// process datasets list the records of the domains the discovering session sees (every domain
+// with `discover --all-domains`, B-340), each with its domain and the record it overrides in a
+// parent domain (store.ts DOMAIN_COLUMNS), and domains.tsv lists the domains, with their names
+// only where the build kept them (synthetic and internal profiles).
 // Knowledge of an instance that is not domain separated has neither: every helper here then
 // leaves its rows as they are.
 
@@ -15,9 +17,14 @@ export interface DomainRef {
   name?: string;
 }
 
-/** Domain names by sys_id, from domains.tsv rows; the global domain is always known. */
-export function domainNames(rows: Row[]): Map<string, string> {
+/**
+ * Domain names by sys_id, from domains.tsv rows; the global domain is always known. With `kept`
+ * false (a build that did not keep names, or one made before B-340 on any class) no other name
+ * is read, so every view shows the sys_id.
+ */
+export function domainNames(rows: Row[], kept = true): Map<string, string> {
   const names = new Map<string, string>([[GLOBAL_DOMAIN, GLOBAL_DOMAIN]]);
+  if (!kept) return names;
   for (const row of rows) if (row.sys_id && row.name) names.set(row.sys_id, row.name);
   return names;
 }

@@ -31,17 +31,29 @@ export interface DatasetSpec {
   /** Applied to each row as it arrives, before anything is stored (OD-17): see ColumnRule. */
   redact?: Record<string, ColumnRule>;
   /**
-   * Domain separation (B-611): read the rows of every domain (queryNoDomain() where the platform
-   * has it) and read a field only where the table has it (isValidField). The first page carries
-   * no row count, since a count would see the session's domain only.
+   * Domain separation (B-611, B-340): the dataset's records exist per domain, so a field is read
+   * only where the table has it (isValidField). `session`, the default: a plain query(), which
+   * sees the session's domains and global, with the row count and watermark on the first page.
+   * `all` (`discover --all-domains --reason`, a recorded opt-in): queryNoDomain() where the
+   * platform has it, every domain, and no row count, since a count would see the session's
+   * domains only.
    */
-  allDomains?: boolean;
+  domains?: DomainScope;
+  /**
+   * `domains: "session"`: the discovering session's domain (B-340). Not posted; it is in the spec
+   * hash, so rows a session of another domain read are never merged into or resumed with this
+   * one's: an incremental refresh re-reads the dataset in full, and a resume starts over.
+   */
+  sessionDomain?: string;
   /**
    * Incremental refresh (B-802): read only the rows with sys_updated_on at or after this UTC
    * value (`YYYY-MM-DD HH:MM:SS`); the first page still counts the rows of the whole query.
    */
   since?: string;
 }
+
+/** Which domains a discover reads on a domain-separated instance (OD-31 Q4, B-340). */
+export type DomainScope = "session" | "all";
 
 /** A UTC date-time as the platform stores it (`YYYY-MM-DD HH:MM:SS`). */
 export const GLIDE_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
@@ -53,9 +65,10 @@ export const GLIDE_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
  * masked value ending at its term's `^`; "url": an endpoint, keeping scheme, host, port and path,
  * without user info, query values and fragment, its secret path segments masked (OD-21 P9);
  * "trigger": a flow trigger's inputs reduced to their table and masked condition
- * (triggerTarget), as compact JSON.
+ * (triggerTarget), as compact JSON; "omit": never stored (a domain's name off `synthetic` and
+ * `internal`, B-340).
  */
-export type ColumnRule = MaskRule | "trigger";
+export type ColumnRule = MaskRule | "trigger" | "omit";
 
 // Rows per page: one page is the unit of memory (it is parsed, checked and streamed out whole).
 const PAGE = 10_000;
@@ -313,7 +326,11 @@ export const DATASETS: DatasetSpec[] = [
 export const DOMAIN_FIELDS = ["sys_domain", "sys_overrides", "sys_domain_path"];
 /** The datasets whose records exist per domain and carry DOMAIN_FIELDS when domain separated. */
 export const DOMAIN_SCOPED = ["business_rules", "client_scripts", "ui_actions", "flows"];
-/** The domains themselves (sys_domain), read only on a domain-separated instance. Provisional field names; verify with B-219. */
+/**
+ * The domains themselves (sys_domain), read only on a domain-separated instance, in the
+ * discover's domain scope: by default only the domains the session sees. Provisional field
+ * names; verify with B-219.
+ */
 export const DOMAINS_DATASET: DatasetSpec = {
   file: "domains",
   table: "sys_domain",
@@ -321,18 +338,39 @@ export const DOMAINS_DATASET: DatasetSpec = {
   fields: ["sys_id", "name", "parent", "type", "active"],
   pageSize: PAGE,
   optional: true,
-  allDomains: true,
+  domains: "session",
 };
+
+/** How a discover reads the domains (B-340): its scope, and whether domain names are kept. */
+export interface DomainReading {
+  /** `session` (the default) or `all` (`discover --all-domains --reason`). */
+  scope: DomainScope;
+  /** Domain names are kept only on `synthetic` and `internal` (OD-31 Q4); otherwise every view shows the sys_id. */
+  names: boolean;
+}
+
+/** The default reading: the session's domains, no domain names. */
+export const SESSION_DOMAINS: Readonly<DomainReading> = Object.freeze({ scope: "session", names: false });
 
 /**
  * The datasets to read from an instance: `datasets` as they are, unless domain separation is
- * active; then the DOMAIN_SCOPED datasets read every domain with DOMAIN_FIELDS, and the domains
- * are read too (B-611).
+ * active; then the DOMAIN_SCOPED datasets read the reading's domains with DOMAIN_FIELDS, and the
+ * domains are read too (B-611), their names omitted unless `names` (B-340).
  */
-export function datasetsFor(info: Pick<InstanceInfo, "domainSeparated">, datasets: DatasetSpec[] = DATASETS): DatasetSpec[] {
+export function datasetsFor(
+  info: Pick<InstanceInfo, "domainSeparated"> & Partial<Pick<InstanceInfo, "sessionDomain">>,
+  datasets: DatasetSpec[] = DATASETS,
+  reading: DomainReading = SESSION_DOMAINS,
+): DatasetSpec[] {
   if (info.domainSeparated !== true) return datasets;
-  const scoped = datasets.map((spec) => (DOMAIN_SCOPED.includes(spec.file) ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], allDomains: true } : spec));
-  return datasets.some((spec) => spec.file === DOMAINS_DATASET.file) ? scoped : [...scoped, DOMAINS_DATASET];
+  const { scope } = reading;
+  const session = scope === "session" ? { sessionDomain: info.sessionDomain ?? "" } : {};
+  const scoped = datasets.map((spec) =>
+    DOMAIN_SCOPED.includes(spec.file) ? { ...spec, fields: [...spec.fields, ...DOMAIN_FIELDS], domains: scope, ...session } : spec,
+  );
+  if (datasets.some((spec) => spec.file === DOMAINS_DATASET.file)) return scoped;
+  const domains: DatasetSpec = { ...DOMAINS_DATASET, domains: scope, ...session, ...(reading.names ? {} : { redact: { name: "omit" } }) };
+  return [...scoped, domains];
 }
 
 /** Largest trigger_inputs decompressed for parsing. */
@@ -371,6 +409,7 @@ export function triggerTarget(inputs: string): { table: string; condition: strin
 
 /** One stored value under its column rule. */
 function storedValue(rule: ColumnRule, value: string): string {
+  if (rule === "omit") return "";
   if (rule !== "trigger") return maskColumn(rule, value);
   const { table, condition } = triggerTarget(value);
   return table || condition ? JSON.stringify({ table, condition }) : "";
@@ -400,13 +439,16 @@ const es5String = (value: string): string =>
  * empty), in sys_id order, as arrays in `fields` order, with the sys_ids of the first and
  * last row. The first page also carries the table's row count and latest sys_updated_on
  * (GlideAggregate over the whole query, also with `since`), or -1 and "" when unavailable
- * (always for an `allDomains` dataset): the page guard and the incremental refresh use them.
+ * (always for a dataset read in every domain): the page guard and the incremental refresh use
+ * them. Only a dataset read in every domain (`domains: "all"`, the recorded opt-in of B-340)
+ * calls queryNoDomain(); every other script uses a plain query().
  * With `since`, only rows updated at or after it are read. Provisional: MAX on sys_updated_on
  * and the string comparison of addQuery are in UTC; verify with B-219.
  */
 export function pageScript(spec: DatasetSpec, after: string): string {
   const first = after === "";
-  const all = spec.allDomains === true;
+  const scoped = spec.domains !== undefined;
+  const all = spec.domains === "all";
   const since = spec.since !== undefined && GLIDE_DATE_TIME.test(spec.since) ? spec.since : "";
   const count =
     first && !all
@@ -437,7 +479,7 @@ export function pageScript(spec: DatasetSpec, after: string): string {
     `var F = ${JSON.stringify(spec.fields)};`,
     "var gr = new GlideRecord(T);",
     "if (!gr.isValid()) return { missing: true, rows: [] };",
-    ...(all ? ["var V = [];", "for (var k = 0; k < F.length; k++) V.push(gr.isValidField(F[k]));"] : []),
+    ...(scoped ? ["var V = [];", "for (var k = 0; k < F.length; k++) V.push(gr.isValidField(F[k]));"] : []),
     ...count,
     "if (Q) gr.addEncodedQuery(Q);",
     ...(since ? ["gr.addQuery('sys_updated_on', '>=', S);"] : []),
@@ -448,7 +490,7 @@ export function pageScript(spec: DatasetSpec, after: string): string {
     "var rows = [], first = '', last = '';",
     "while (gr.next()) {",
     "  var r = [];",
-    all
+    scoped
       ? "  for (var j = 0; j < F.length; j++) { var v = V[j] ? gr.getValue(F[j]) : null; r.push(v === null ? '' : String(v)); }"
       : "  for (var j = 0; j < F.length; j++) { var v = gr.getValue(F[j]); r.push(v === null ? '' : String(v)); }",
     "  rows.push(r);",
@@ -524,6 +566,8 @@ export interface Extracted {
   info: InstanceInfo;
   datasets: Record<string, string[][]>;
   warnings: string[];
+  /** The domain names were read and kept (B-340): the reading's `names`. */
+  domainNames?: boolean;
 }
 
 export class ExtractError extends Error {}
@@ -727,6 +771,7 @@ export async function extract(
   progress: (line: string) => void = () => undefined,
   datasets: DatasetSpec[] = DATASETS,
   attribution: Attribution = freshAttribution("discover"),
+  reading: DomainReading = SESSION_DOMAINS,
 ): Promise<Extracted> {
   const info = await instanceInfo(executor, attribution);
   const rows: Record<string, string[][]> = {};
@@ -740,6 +785,6 @@ export async function extract(
       delete rows[file];
     },
   };
-  const warnings = await extractInto(executor, target, attribution, progress, datasetsFor(info, datasets));
-  return { info, datasets: rows, warnings };
+  const warnings = await extractInto(executor, target, attribution, progress, datasetsFor(info, datasets, reading));
+  return { info, datasets: rows, warnings, domainNames: reading.names };
 }

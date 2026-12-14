@@ -37,6 +37,8 @@ const SCENARIOS = {
   },
   // B-034: before() found a target of the never list and refused before line 1.
   "never-before-line-1": {
+    // A write keeps its history: B-024 refuses --no-history with --write.
+    history: true,
     argv: ["--write", "--reason", "fix"],
     answers: scriptsBackground(
       scriptOutput((m) => [

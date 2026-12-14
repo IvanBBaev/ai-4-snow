@@ -41,7 +41,8 @@ const HANG_MS = 15 * 60_000;
 /**
  * Reads the shared log in its order. An `enter` while the holder before it has neither left nor
  * been killed, and its TTL has not passed, is an overlap; so is a holder whose held() was still
- * true after the next holder had entered. Epochs must grow, by one per holder.
+ * true after the next holder had entered. Epochs must grow, by one per holder; a gap is allowed
+ * only for an epoch the log shows was claimed (and given up or passed over, as LOCK-V2 allows).
  */
 function judge(lines) {
   const holders = new Map();
@@ -68,11 +69,16 @@ function judge(lines) {
     }
   }
   const epochs = order.map((holder) => holder.epoch);
+  const claimed = new Set(lines.filter((line) => line.t === "claim").map((line) => line.epoch));
   return {
     acquisitions: order.length,
     overlaps,
     notIncreasing: epochs.filter((epoch, i) => !Number.isSafeInteger(epoch) || (i > 0 && !(epoch > epochs[i - 1]))),
-    gaps: epochs.filter((epoch, i) => i > 0 && epoch !== epochs[i - 1] + 1),
+    gaps: epochs.filter((epoch, i) => {
+      if (i === 0 || epoch <= epochs[i - 1]) return false;
+      for (let skipped = epochs[i - 1] + 1; skipped < epoch; skipped++) if (!claimed.has(skipped)) return true;
+      return false;
+    }),
     first: epochs[0],
     forced: order.filter((_holder, i) => i > 0 && order[i - 1].killed).length,
   };
@@ -156,7 +162,7 @@ test(
     assert.equal(lines.filter((line) => line.t === "kill").length, VICTIMS.size);
     assert.deepEqual(verdict.overlaps, [], "one holder at a time");
     assert.deepEqual(verdict.notIncreasing, [], "strictly increasing epochs");
-    assert.deepEqual([verdict.first, verdict.gaps], [1, []], "the epoch grows by one for each new holder");
+    assert.deepEqual([verdict.first, verdict.gaps], [1, []], "the epoch grows by one for each new holder, or past an epoch whose claim was given up");
     assert.equal(verdict.forced, VICTIMS.size, "every killed holder was taken over");
     // Bounded: the claims and done marks of the last KEEP_EPOCHS epochs, nothing a take-over renamed.
     assert.ok(beside.length <= 2 * (lockExports.KEEP_EPOCHS ?? 0), `${beside.length} files beside the lock: ${beside.join(", ")}`);

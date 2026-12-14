@@ -1,13 +1,13 @@
 // One contender of the lock stress test (test/lock-stress.test.js, B-022), a child process: after
 // the parent's "go" it takes the lock `count` times, appending an `enter` line with its epoch once
 // it holds the lock and an `exit` line before it releases it, to a log shared by all contenders;
-// in between it renews the lock once and checks held().
+// in between it renews the lock once and checks held(); a `claim` line records each epoch it claims.
 // On its `victimAt`-th hold it tells the parent and waits there to be killed with SIGKILL. It
 // needs only acquireLock, LockBusyError and release, so it runs against the lock before B-022 too
 // (that lock has no epoch: AC 1, it fails there).
 //
 // argv: <lock module URL> <lock file> <log file> <id> <count> <victimAt or 0> <ttlMs>
-import { openSync, writeSync } from "node:fs";
+import fs, { constants, openSync, writeSync } from "node:fs";
 
 const [moduleUrl, file, log, id, count, victimAt, ttlMs] = process.argv.slice(2);
 const { acquireLock, LockBusyError } = await import(moduleUrl);
@@ -21,6 +21,18 @@ const spin = (ms) => {
 const out = openSync(log, "a");
 const record = (line) => writeSync(out, `${JSON.stringify({ ...line, id: Number(id), pid: process.pid, at: Date.now() })}\n`);
 
+// The lock's own file calls, with each claim this process creates logged: a gap in the epochs is
+// only explained by an epoch somebody claimed and gave up, and the claim files are cleaned up soon.
+const lockFs = {
+  ...fs,
+  openSync(target, flags, mode) {
+    const fd = fs.openSync(target, flags, mode);
+    const claim = typeof flags === "number" && flags & constants.O_EXCL ? /\.e(\d+)$/.exec(String(target)) : null;
+    if (claim) record({ t: "claim", epoch: Number(claim[1]) });
+    return fd;
+  },
+};
+
 await new Promise((resolve) => {
   process.once("message", resolve);
   process.send("ready");
@@ -30,7 +42,7 @@ for (let n = 1; n <= Number(count); n++) {
   let lock;
   while (!lock) {
     try {
-      lock = acquireLock(file, { ttlMs: Number(ttlMs) });
+      lock = acquireLock(file, { ttlMs: Number(ttlMs), fs: lockFs });
     } catch (error) {
       if (!(error instanceof LockBusyError)) throw error;
       sleep(10 + Math.floor(Math.random() * 50));

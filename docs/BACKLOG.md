@@ -18638,6 +18638,25 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   fails before the fix; analyzer gates (mutation recall, the false-block corpus) stay green.
 - **Tests to add:** the four scripts as analyzer tests; a bounded-memory test for long names.
 
+### FIX-045 — B-234's dropped relaxations return where a proof holds: a fresh `new F()` result, a `Class.create` prototype, `Object.extendsObject` onto a declared target
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-234 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-234's fourth and fifth review rounds: its prove-fresh-receivers draft (low), which
+  OD-57 has the plan number. B-234 dropped these relaxations to close false passes; they come back
+  only with a proof.
+- **Files:** `src/analyzer/rules/dangerous.ts`, `src/analyzer/index.ts`, `test/analyzer/`.
+- **What to do:** restore, each with a proof that the receiver is fresh, the relaxations B-234
+  dropped:
+  1. a `new F()` result of a script function that returns nothing or `this` and is never
+     rebound;
+  2. `C.prototype.m = function` on a `Class.create` result;
+  3. `Object.extendsObject` onto a target the script declares and never aliases.
+
+  A heuristic stays blocked.
+- **Acceptance criteria:** each idiom passes when its proof holds and blocks when it does not; every
+  hostile case of `test/analyzer/bypass.test.js` stays blocked.
+- **Tests to add:** a passing and a blocking case per idiom; the bypass suite unchanged.
+
 ### FIX-046 — The store sweep's `attempts.json` rewrite and receipt counts
 - **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-229 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
@@ -18707,15 +18726,22 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 ### FIX-049 — Aliases of the global object are tracked: `var g = global; g['eval']`
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 3 · **Depends on:** B-234 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** B-234 security review, finding 5 (low).
+- **Sources:** B-234 security review, finding 5 (low); its fifth round's global-alias draft (low),
+  folded in here (OD-57).
 - **Files:** `src/analyzer/rules/dangerous.ts`, `test/analyzer/`.
 - **What to do:** a variable that holds `global`, `globalThis` or a top-level `this`
   (`var g = global; g['eval']('1')`) is not recognised as the global object, so its computed and
   member reads are not judged. This predates B-234. Follow a single-assignment alias of the global
-  object through the scope analysis and judge it like the object itself.
+  object through the scope analysis and judge it like the object itself. The same holds for a
+  property of the global object that holds it (`this.o = this`): `o` is then the global object,
+  and a function stored on one of its members runs with the global object as `this` when it is
+  called plainly, so B-234 does not count that receiver as fresh.
 - **Acceptance criteria:** `var g = global; g['eval']` and `var g = this; g[k]` at the top level
-  block like `global['eval']`; a reassigned or unresolvable alias stays as it is.
-- **Tests to add:** bypass cases for each alias form; a negative fixture for an unrelated object.
+  block like `global['eval']`; `var o = {}; this.o = this; o.m = function () { this.eval('1'); };
+  m();` blocks; a reassigned or unresolvable alias stays as it is, and an unrelated object keeps
+  passing.
+- **Tests to add:** bypass cases for each alias form, the `this.o = this` one included; a negative
+  fixture for an unrelated object.
 
 ### FIX-051 — B-219 verification of B-279's compile step on real Rhino (ES-level probe, compile guard)
 - **Wave:** FIX · **Lane:** WRAPPER · **Milestone:** story-v1 · **Priority:** 1 · **Depends on:** B-279 ·

@@ -29,6 +29,7 @@ const MODULES = {
   "story/engine/preview": "B-911",
   "story/commands/preview": "B-911",
   "story/card": "B-912",
+  "story/capture-names": "B-971",
   "story/render": "B-912",
   "approval/key": "B-913",
   "approval/passphrase": "B-913",

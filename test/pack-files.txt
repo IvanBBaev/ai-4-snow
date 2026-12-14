@@ -137,6 +137,7 @@ build/script-input.js
 build/session.js
 build/stores.js
 build/story/budget.js
+build/story/capture-names.js
 build/story/card.js
 build/story/changeset.js
 build/story/cli/index.js
@@ -149,6 +150,7 @@ build/story/commands/report.js
 build/story/commands/status.js
 build/story/commands/stop.js
 build/story/commands/verify.js
+build/story/data/capture-names.v1.json
 build/story/data/refusals.v1.json
 build/story/engine/apply.js
 build/story/engine/check.js

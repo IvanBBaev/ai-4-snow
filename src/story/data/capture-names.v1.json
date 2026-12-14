@@ -1,0 +1,89 @@
+{
+  "v": 1,
+  "$comment": [
+    "The capture name map (B-971; OD-54 I4-U11): the update name a record of a tracked table captures under, and the companion records written with it.",
+    "Placeholders in a name: {sys_id} is the record's sys_id; any other is a field named in the row's `fields`.",
+    "status: documented = stated by a repo document; provisional = shape stated, exact name or timing open until PDI-13/W5 (B-140).",
+    "Every row carries a source and a status; the loader refuses one without."
+  ],
+  "default": {
+    "name": "{table}_{sys_id}",
+    "source": "docs/story/story-v1.md §8 (OD-54 I4-U11: <table>_<sys_id> except the coalesced tables)",
+    "status": "documented"
+  },
+  "rows": [
+    {
+      "table": "sys_choice",
+      "name": "sys_choice_set_{name}_{element}",
+      "fields": ["name", "element"],
+      "companions": [],
+      "source": "docs/story/story-v1.md §8 (coalesced into sys_choice_set; exact name open, B-971/B-140); src/analyzer/data/update-capture.json (sys_choice tracked, verified)",
+      "status": "provisional"
+    },
+    {
+      "table": "sys_documentation",
+      "name": "sys_documentation_{name}_{element}_{language}",
+      "fields": ["name", "element", "language"],
+      "companions": [],
+      "source": "docs/story/story-v1.md §8 (coalesced; exact name open, B-971/B-140); src/analyzer/data/update-capture.json (sys_documentation tracked, verified)",
+      "status": "provisional"
+    },
+    {
+      "table": "sys_dictionary",
+      "name": "sys_dictionary_{name}_{element}",
+      "fields": ["name", "element"],
+      "companions": [
+        {
+          "table": "sys_documentation",
+          "name": "sys_documentation_{name}_{element}_{language}",
+          "defaults": { "language": "en" },
+          "source": "docs/BACKLOG.md B-971 step 1 and B-905 AC 1 (a dictionary entry's documentation row); timing open, B-140",
+          "status": "provisional"
+        }
+      ],
+      "source": "docs/story/story-v1.md §8 (coalesced; exact name open, B-971/B-140); src/analyzer/data/update-capture.json (sys_dictionary* tracked, verified)",
+      "status": "provisional"
+    },
+    {
+      "table": "sys_ui_policy",
+      "name": "{table}_{sys_id}",
+      "fields": [],
+      "companions": [],
+      "source": "docs/story/story-v1.md §8 (default rule); src/analyzer/data/update-capture.json (sys_ui_* tracked, verified false)",
+      "status": "provisional"
+    },
+    {
+      "table": "sys_ui_policy_action",
+      "name": "{table}_{sys_id}",
+      "fields": [],
+      "companions": [],
+      "source": "docs/story/story-v1.md §8 (default rule); src/analyzer/data/update-capture.json (sys_ui_* tracked, verified false)",
+      "status": "provisional"
+    },
+    {
+      "table": "sys_properties",
+      "name": "{table}_{sys_id}",
+      "fields": [],
+      "companions": [],
+      "source": "docs/story/story-v1.md §8 (default rule); src/analyzer/data/update-capture.json (sys_properties tracked, verified)",
+      "status": "documented"
+    }
+  ],
+  "unmapped": [
+    {
+      "table": "sys_choice_set",
+      "source": "docs/story/story-v1.md §8 names it as coalesced; no document gives its fields, so no row (B-140)",
+      "status": "provisional"
+    },
+    {
+      "table": "sys_ui_list",
+      "source": "docs/story/story-v1.md §8 names it as coalesced; no document gives its fields, so no row (B-140)",
+      "status": "provisional"
+    },
+    {
+      "table": "sys_ui_related_list",
+      "source": "docs/story/story-v1.md §8 names it as coalesced; no document gives its fields, so no row (B-140)",
+      "status": "provisional"
+    }
+  ]
+}

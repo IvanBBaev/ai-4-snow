@@ -194,40 +194,86 @@ function isGlobalObject(node: AnyNode, scopes: ScopeAnalysis): boolean {
 }
 
 /**
- * Whether `this` at the walk's current position is the global object. It is at the top level and
- * in a function called plainly; in a method (an object-literal, class or prototype member) or in a
- * function the script calls with `new`, it is the object itself (B-234). Arrow functions take the
- * `this` of the code around them.
+ * What the script does with its functions, to tell a function that never escapes from one that
+ * may be called plainly (B-234). `this` loses its global meaning only in a function the script
+ * provably calls as `obj.m(…)` or `new F(…)` and in no other way.
  */
-function thisIsGlobal(ctx: WalkContext, constructors: ReadonlySet<Binding>): boolean {
+interface EscapeTrace {
+  /** Member names read, assigned, destructured or called in any way but `obj.name(…)` and `obj.name = function`. */
+  readonly names: ReadonlySet<string>;
+  /** Parents of the nodes, for the references of a constructor. */
+  readonly parents: WeakMap<AnyNode, AnyNode>;
+}
+
+const EMPTY_TRACE: EscapeTrace = { names: new Set(), parents: new WeakMap() };
+
+/** A member name the code states: `.m`, `['m']`. */
+function statedName(node: MemberExpression): string | undefined {
+  if (!node.computed) return node.property.type === "Identifier" ? node.property.name : undefined;
+  return node.property.type === "Literal" && typeof node.property.value === "string" ? node.property.value : undefined;
+}
+
+function traceEscapes(program: AnyNode): EscapeTrace {
+  const names = new Set<string>();
+  const parents = new WeakMap<AnyNode, AnyNode>();
+  const scan = (node: AnyNode, parent: AnyNode | undefined): void => {
+    if (parent) parents.set(node, parent);
+    if (node.type === "MemberExpression") {
+      const name = statedName(node);
+      const called = (parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node;
+      const defined = parent?.type === "AssignmentExpression" && parent.left === node && parent.right.type === "FunctionExpression";
+      if (name !== undefined && !called && !defined) names.add(name);
+    } else if (node.type === "Property" && parent?.type === "ObjectPattern" && !node.computed) {
+      if (node.key.type === "Identifier") names.add(node.key.name);
+      else if (node.key.type === "Literal") names.add(String(node.key.value));
+    }
+    for (const child of childrenOf(node)) scan(child.node, node);
+  };
+  scan(program, undefined);
+  return { names, parents };
+}
+
+/** A function the script only ever calls as `new F(…)`: its one definition, no other reference. */
+function onlyConstructed(binding: Binding, fn: AnyNode, trace: EscapeTrace): boolean {
+  if (binding.definitions.length > 1) return false;
+  return binding.references.every((id) => {
+    if (binding.declarations.includes(id)) return true;
+    const parent = trace.parents.get(id);
+    if (parent?.type === "NewExpression" && parent.callee === id) return true;
+    return parent?.type === "AssignmentExpression" && parent.left === id && parent.right === fn;
+  });
+}
+
+/**
+ * Whether `this` at the walk's current position may be the global object. It is at the top level
+ * and in any function that can be called plainly. It is an ordinary member only in a function the
+ * script provably never lets escape (B-234): a method of an object literal or a prototype member
+ * whose name is used only as `obj.name(…)`, or a function used only as `new F(…)`. A function
+ * taken as a value, passed on, aliased, called with `.call`/`.apply`/`.bind` or called plainly
+ * keeps the block. Arrow functions take the `this` of the code around them. This is a static
+ * guess: a member reached through a computed name the analyzer cannot resolve is not tracked.
+ */
+function thisIsGlobal(ctx: WalkContext, trace: EscapeTrace): boolean {
   const chain = ctx.ancestors;
   for (let i = chain.length - 1; i >= 0; i--) {
     const fn = chain[i]!;
     if (!isFunction(fn) || fn.type === "ArrowFunctionExpression") continue;
     const parent = chain[i - 1];
-    if (parent?.type === "Property" || parent?.type === "MethodDefinition") return false;
-    if (parent?.type === "AssignmentExpression" && parent.right === fn && unwrap(parent.left).type === "MemberExpression") return false;
-    let name: Binding | undefined;
-    if (fn.type === "FunctionDeclaration" && fn.id) name = ctx.scopes.resolve(fn.id);
-    else if (parent?.type === "VariableDeclarator" && parent.id.type === "Identifier") name = ctx.scopes.resolve(parent.id);
-    else if (parent?.type === "AssignmentExpression" && parent.left.type === "Identifier") name = ctx.scopes.resolve(parent.left);
-    return !(name && constructors.has(name));
+    if (parent?.type === "Property" && parent.value === fn && parent.kind === "init" && !parent.computed) {
+      const key = parent.key.type === "Identifier" ? parent.key.name : parent.key.type === "Literal" ? String(parent.key.value) : undefined;
+      return key === undefined || trace.names.has(key);
+    }
+    if (parent?.type === "AssignmentExpression" && parent.right === fn && parent.left.type === "MemberExpression") {
+      const name = statedName(parent.left);
+      return name === undefined || trace.names.has(name);
+    }
+    let binding: Binding | undefined;
+    if (fn.type === "FunctionDeclaration" && fn.id) binding = ctx.scopes.resolve(fn.id);
+    else if (parent?.type === "VariableDeclarator" && parent.init === fn && parent.id.type === "Identifier") binding = ctx.scopes.resolve(parent.id);
+    else if (parent?.type === "AssignmentExpression" && parent.right === fn && parent.left.type === "Identifier") binding = ctx.scopes.resolve(parent.left);
+    return !(binding && onlyConstructed(binding, fn, trace));
   }
   return true;
-}
-
-/** The functions the script calls with `new F()`. */
-function constructorsOf(program: AnyNode, scopes: ScopeAnalysis): Set<Binding> {
-  const found = new Set<Binding>();
-  const scan = (node: AnyNode): void => {
-    if (node.type === "NewExpression" && node.callee.type === "Identifier") {
-      const binding = scopes.resolve(node.callee);
-      if (binding) found.add(binding);
-    }
-    for (const child of childrenOf(node)) scan(child.node);
-  };
-  scan(program);
-  return found;
 }
 
 const isEcmaScriptGlobal = (name: string): boolean => serverGlobal(name)?.id === "ecmascript";
@@ -363,7 +409,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   const storedReads: StoredRead[] = [];
   const policySites: PolicySite[] = [];
   let policyNameSeen = false;
-  let constructors: ReadonlySet<Binding> = new Set();
+  let trace: EscapeTrace = EMPTY_TRACE;
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
@@ -568,7 +614,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     const position = positionOf(node.computed ? node : node.property);
 
     // this[…], global[…], and the globals reached through `this.eval`, `globalThis.Packages`.
-    const globalObject = isGlobalObject(node.object, ctx.scopes) && (unwrap(node.object).type !== "ThisExpression" || thisIsGlobal(ctx, constructors));
+    const globalObject = isGlobalObject(node.object, ctx.scopes) && (unwrap(node.object).type !== "ThisExpression" || thisIsGlobal(ctx, trace));
     if (globalObject) {
       const objectName = sourceName(unwrap(node.object));
       const globals = name === undefined ? [] : lookupGlobal(name).filter((g) => g.rule !== null && (g.name === name || g.prefix));
@@ -654,7 +700,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     name: "dangerous",
     enter: {
       Program(node, ctx) {
-        constructors = constructorsOf(node, ctx.scopes);
+        trace = traceEscapes(node);
       },
       CallExpression: visitCall,
       NewExpression(node, ctx) {

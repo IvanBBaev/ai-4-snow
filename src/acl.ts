@@ -1,88 +1,75 @@
-// Who can read a file on Windows, from icacls (B-104, FIX-016). icacls prints account names in the
-// language of Windows ("Jeder", "VORDEFINIERT\Benutzer"), never SIDs, so a name is judged by the
-// SID that `whoami /groups` gives it on the same machine: Everyone, Authenticated Users and Users
-// are groups of every account that signs in. Best effort: it finds broad groups, not a single
-// other account that was granted access.
+// Who can read a file on Windows (B-104, FIX-016). `icacls <file>` prints account names in the
+// language of Windows ("Jeder", "VORDEFINIERT\Benutzer"), so its output is not read. `icacls
+// <file> /save` writes the same list in SDDL, which names every account by its SID or by a fixed
+// two-letter alias, the same on every Windows. It finds broad groups, not another single account
+// or a narrower group that was granted access.
 
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
-/** The two Windows tools' output (injectable for tests), one character per byte: both write the console's code page. */
-export interface AclReader {
-  /** `icacls <file>`. */
-  acl: (file: string) => string;
-  /** `whoami /groups /fo csv /nh`: the signed-in account's groups, with their SIDs. */
-  groups: () => string;
+/** The text `icacls <file> /save` writes: the file's name, then its access list in SDDL (injectable for tests). */
+export type AclReader = (file: string) => string;
+
+/**
+ * How icacls saves the access list of `file` to `out`: by its full path, so that a program of that
+ * name in the working folder or on PATH never runs, and silently, since its messages are in the
+ * console's code page.
+ */
+export function icaclsSave(file: string, out: string, systemRoot: string = process.env.SystemRoot || "C:\\Windows") {
+  return {
+    command: path.win32.join(systemRoot, "System32", "icacls.exe"),
+    args: [file, "/save", out, "/q"],
+    options: { stdio: "ignore", windowsHide: true, timeout: 5_000 },
+  } as const;
 }
 
-/** By full path: a program of the same name in the working folder or earlier on PATH (Git for Windows has a whoami) never runs. */
-const system32 = (tool: string): string => path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", tool);
-const OPTIONS = { encoding: "latin1", windowsHide: true, timeout: 5_000 } as const;
-
-export const systemAclReader: AclReader = {
-  // In its own folder, so the name icacls prints before the first entry is the profile's, which is
-  // ASCII, whatever the folder is called.
-  acl: (file) => execFileSync(system32("icacls.exe"), [path.basename(file)], { ...OPTIONS, cwd: path.dirname(file) }),
-  groups: () => execFileSync(system32("whoami.exe"), ["/groups", "/fo", "csv", "/nh"], OPTIONS),
+export const systemAclReader: AclReader = (file) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "ai4snow-acl-"));
+  try {
+    const out = path.join(folder, "acl");
+    const { command, args, options } = icaclsSave(file, out);
+    execFileSync(command, args, options);
+    return readFileSync(out, "utf16le");
+  } finally {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 };
 
-/** The groups that every account of the machine or the domain is in, or that anyone can sign in as. */
-const BROAD_SIDS: ReadonlySet<string> = new Set([
-  "S-1-1-0", // Everyone
-  "S-1-2-0", // LOCAL
-  "S-1-5-2", // NETWORK
-  "S-1-5-4", // INTERACTIVE
-  "S-1-5-7", // ANONYMOUS LOGON
-  "S-1-5-11", // Authenticated Users
-  "S-1-5-32-545", // Users
-  "S-1-5-32-546", // Guests
+/** The groups that every account of the machine or the domain is in, or that anyone can sign in as: SDDL alias (when it has one) and SID. */
+const BROAD: ReadonlySet<string> = new Set([
+  ...["WD", "S-1-1-0"], // Everyone
+  ...["S-1-2-0", "S-1-2-1"], // LOCAL, CONSOLE LOGON
+  ...["NU", "S-1-5-2"], // NETWORK
+  ...["IU", "S-1-5-4"], // INTERACTIVE
+  ...["AN", "S-1-5-7"], // ANONYMOUS LOGON
+  ...["AU", "S-1-5-11"], // Authenticated Users
+  "S-1-5-14", // REMOTE INTERACTIVE LOGON
+  "S-1-5-15", // This Organization
+  "S-1-5-113", // Local account
+  ...["BU", "S-1-5-32-545"], // Users
+  ...["BG", "S-1-5-32-546"], // Guests
+  ...["RU", "S-1-5-32-554"], // Pre-Windows 2000 Compatible Access
+  ...["DU", "DG"], // Domain Users, Domain Guests
 ]);
-/** A domain's or the machine's Domain Users and Domain Guests. */
+/** Domain Users and Domain Guests by SID, of any domain. */
 const BROAD_DOMAIN_SID = /^S-1-5-21-\d+-\d+-\d+-51[34]$/;
-/** The three that every sign-in has: a group list without them was not understood. */
-const ALWAYS = ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"];
 
-const isBroadSid = (sid: string): boolean => BROAD_SIDS.has(sid) || BROAD_DOMAIN_SID.test(sid);
-const fold = (name: string): string => name.trim().toLowerCase();
-/** A name with each run of non-ASCII characters as one mark: equal for two code pages of the same name. */
-const blurred = (name: string): string => fold(name).replace(/[^\x00-\x7f]+/g, "\u0000");
-
-/** The broad groups' names on this machine; throws when the list was not understood. */
-export function broadGroups(whoami: string): ReadonlySet<string> {
-  const found = new Set<string>();
-  const names = new Set<string>();
-  for (const [, name, sid] of whoami.matchAll(/^"([^"]+)","[^"]*","(S-1-[\d-]+)"/gm)) {
-    found.add(sid!);
-    if (isBroadSid(sid!)) names.add(fold(name!));
-  }
-  if (ALWAYS.some((sid) => !found.has(sid))) throw new Error("the account's groups could not be read");
-  return names;
-}
+/** One entry: type; flags; rights; object; inherited object; account. A condition may follow the account. */
+const ENTRY = /\(([A-Z]+);([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]+)/g;
+/** The entry types that deny. */
+const DENIES: ReadonlySet<string> = new Set(["D", "OD", "XD"]);
 
 /**
- * The accounts `icacls <file>` grants something, as it prints them; an entry that denies, (DENY)
- * or (N) for no access, is left out. The file's name, as it was given or its last part, stands
- * before the first one and is cut off whole. Throws when the output holds no entry or does not
- * start with the name.
+ * Whether the access list in `saved` (see AclReader) grants a broad group anything. A file without
+ * a list is open to everyone. Throws when the text holds no list, or one without an entry.
  */
-export function aclPrincipals(output: string, file: string): string[] {
-  const text = output.replace(/^\s+/, "");
-  const printed = [file, path.basename(file)].find((name) => text.startsWith(`${name} `));
-  if (printed === undefined) throw new Error("the output does not name the file");
-  const entries = [...text.slice(printed.length).matchAll(/^[ \t]*(\S[^\r\n]*?):((?:\([^()\r\n]*\))+)[ \t]*$/gm)];
-  if (!entries.length) throw new Error("the output holds no entry");
-  return entries.filter(([, , rights]) => !/\((?:DENY|N)\)/.test(rights!)).map(([, name]) => name!);
-}
-
-/**
- * Whether the ACL of `file` grants a broad group anything. Throws when that cannot be told: the
- * tools failed, or a name could be a broad group's in another code page.
- */
-export function grantsBroadAccess(output: string, file: string, broad: ReadonlySet<string>): boolean {
-  const granted = aclPrincipals(output, file).map(fold);
-  // A name Windows cannot resolve is printed as its SID.
-  if (granted.some((name) => broad.has(name) || isBroadSid(name.toUpperCase()))) return true;
-  const doubtful = new Set([...broad].map(blurred).filter((name) => name.includes("\u0000")));
-  if (granted.some((name) => doubtful.has(blurred(name)))) throw new Error("a group's name could not be read");
-  return false;
+export function grantsBroadAccess(saved: string): boolean {
+  const list = /^D:(.*)$/m.exec(saved)?.[1];
+  if (list === undefined) throw new Error("no access list");
+  if (list.includes("NO_ACCESS_CONTROL")) return true;
+  const entries = [...list.matchAll(ENTRY)];
+  if (!entries.length) throw new Error("an access list without an entry");
+  return entries.some(([, type, , , , , account]) => !DENIES.has(type!) && (BROAD.has(account!) || BROAD_DOMAIN_SID.test(account!)));
 }

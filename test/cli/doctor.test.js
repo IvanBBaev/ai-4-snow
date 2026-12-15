@@ -212,10 +212,9 @@ test("permissions: a profile readable by others fails (POSIX)", { skip: process.
 
 test("permissions: a Windows ACL granting Users fails; an unreadable ACL only warns", () => {
   const { env } = setup();
-  const groups = () => '"Jeder","","S-1-1-0",""\n"VORDEFINIERT\\Benutzer","","S-1-5-32-545",""\n"NT\\Authentifizierte Benutzer","","S-1-5-11",""\n';
-  const check = (acl) => permissionsCheck(env, "win32", { acl, groups });
-  assert.equal(check((file) => `${file} NT-AUTORIT\x8eT\\SYSTEM:(F)\n`).status, "ok");
-  assert.equal(check((file) => `${file} VORDEFINIERT\\Benutzer:(R)\n`).status, "fail");
+  const check = (readAcl) => permissionsCheck(env, "win32", readAcl);
+  assert.equal(check(() => "x\r\nD:(A;;FA;;;SY)\r\n").status, "ok");
+  assert.equal(check(() => "x\r\nD:(A;;FR;;;BU)\r\n").status, "fail");
   const unknown = check(() => {
     throw new Error("icacls missing");
   });

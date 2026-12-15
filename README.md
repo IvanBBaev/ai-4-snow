@@ -205,8 +205,8 @@ Earlier versions kept everything in `~/.config/ai-4-snow` (or `AI4SNOW_HOME`): c
 and `ai-4-snow migrate` moves knowledge, history and spill files (and, on Windows, the profiles)
 to the new folders. It never overwrites and can be run again. `instances` and `run` warn when a
 profile is readable by other users (POSIX: folder 0700, files 0600; Windows: no access for
-Everyone, Users or a similar broad group, found by its SID and so in any language of Windows with
-`icacls` and `whoami`; access for another single account or a narrower group is not reported).
+Everyone, Users, Guests, Domain Users or a similar broad group, found by SID with `icacls` and so
+in any language of Windows; access for another single account or a narrower group is not reported).
 
 Requirements on the instance side: see [Authentication](#authentication).
 

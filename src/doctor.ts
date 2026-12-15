@@ -100,8 +100,8 @@ export interface DoctorInputs {
   home: string;
   /** -i: only this profile is checked (and probed with `probe`). */
   instance?: string;
-  /** The Windows ACL and group reader for the permission check (tests inject it). */
-  aclReader?: AclReader;
+  /** Windows ACL reader for the permission check (tests inject it). */
+  readAcl?: AclReader;
   /** Node's own command line (`process.execArgv`), judged with NODE_OPTIONS (FIX-017); absent: none. */
   execArgv?: readonly string[];
   /**
@@ -257,17 +257,17 @@ export function layoutCheck(env: Env, platform: NodeJS.Platform): DoctorCheck {
   return ok("layout", "no files of the old layout");
 }
 
-export function permissionsCheck(env: Env, platform: NodeJS.Platform, reader?: AclReader): DoctorCheck {
+export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: AclReader): DoctorCheck {
   const names = listInstanceNames(env);
   if (!existsSync(instancesDir(env))) return ok("permissions", "no instances folder yet");
-  const warnings = permissionWarnings(names, env, platform, reader);
+  const warnings = permissionWarnings(names, env, platform, readAcl);
   const exposed = warnings.filter((w) => !/could not be checked/.test(w));
   if (exposed.length)
     return fail(
       "permissions",
       exposed.join("; "),
       platform === "win32"
-        ? "remove Everyone, Users and similar groups from the ACL: icacls <file> /inheritance:r /grant:r %USERNAME%:F"
+        ? "give only your account access: icacls <file> /grant:r %USERNAME%:F /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 /inheritance:r; remove any other group that icacls <file> still lists"
         : "chmod 700 the instances folder and chmod 600 its .env files",
     );
   if (warnings.length) return warn("permissions", warnings.join("; "), "check the ACL by hand with icacls");
@@ -782,7 +782,7 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     nodeOptionsCheck(env, inputs.execArgv ?? []),
     foldersCheck(env, platform, cwd),
     layoutCheck(env, platform),
-    permissionsCheck(env, platform, inputs.aclReader),
+    permissionsCheck(env, platform, inputs.readAcl),
     keysCheck(env, platform, home),
     tls,
     caCheck(env, nodeVersion, { platform, execArgv: inputs.execArgv ?? [] }),

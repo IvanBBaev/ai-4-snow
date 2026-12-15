@@ -12,7 +12,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { broadGroups, grantsBroadAccess, systemAclReader, type AclReader } from "./acl.js";
+import { grantsBroadAccess, systemAclReader, type AclReader } from "./acl.js";
 import { ConfigError } from "./errors.js";
 import { isDeviceName } from "./knowledge/paths.js";
 import { resolvePaths, type Paths } from "./paths.js";
@@ -381,29 +381,22 @@ export function addInstance(
 /**
  * Warnings about who can read the instance profiles. POSIX: the folder must be 0700 and the
  * files 0600. Windows: best effort with icacls (no access for Everyone, Users or another broad
- * group, in any language; FIX-016). Messages name files, never full paths.
+ * group; FIX-016). Messages name files, never full paths.
  */
 export function permissionWarnings(
   names: readonly string[],
   env: Env = process.env,
   platform: NodeJS.Platform = process.platform,
-  reader: AclReader = systemAclReader,
+  readAcl: AclReader = systemAclReader,
 ): string[] {
   const dir = instancesDir(env);
   if (!existsSync(dir)) return [];
   const warnings: string[] = [];
   const files = names.map((name) => ({ label: `${name}.env`, file: path.join(dir, `${name}.env`) })).filter(({ file }) => existsSync(file));
   if (platform === "win32") {
-    let broad: ReadonlySet<string> | undefined;
-    try {
-      broad = broadGroups(reader.groups());
-    } catch {
-      /* every label below says that it could not be checked */
-    }
     for (const { label, file } of [{ label: "the instances folder", file: dir }, ...files]) {
       try {
-        if (!broad) throw new Error("the account's groups are unknown");
-        if (grantsBroadAccess(reader.acl(file), file, broad))
+        if (grantsBroadAccess(readAcl(file)))
           warnings.push(
             `${label} can be read by other users of this machine (its ACL grants a group such as Everyone or Users access); restrict it to your account`,
           );

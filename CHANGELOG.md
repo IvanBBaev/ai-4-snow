@@ -526,10 +526,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 ### Fixed
 
 - On Windows, the check of who can read a profile (`doctor`, `instances`, `run`) finds access for
-  Everyone, Users and Authenticated Users in every language of Windows, by their SIDs, also in the
-  first entry of the ACL on a path with spaces (FIX-016). Both passed as private to you. Guests,
-  Domain Users, INTERACTIVE and NETWORK count now as well; an entry that only denies does not. When
-  the group names or the ACL cannot be read, the check says so.
+  Everyone, Users and Authenticated Users in every language of Windows and on a path with spaces
+  (FIX-016). It read English names only and missed the first entry on such a path, so it called an
+  open profile private to you. It reads SIDs now, and also finds Guests, Domain Users, INTERACTIVE,
+  NETWORK and the like, and a file without an access list; an entry that only denies is no access.
+  `doctor`'s hint now also removes the groups' own entries.
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank
   string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
   (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank

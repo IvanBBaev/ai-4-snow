@@ -13,6 +13,7 @@
 // and object literals) have no effects.
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../vendor/acorn/acorn.mjs";
+import { normalizeNeverName } from "../never/index.js";
 import { childrenOf, isVariableName, staticPropertyName, type CallNode } from "./ast.js";
 import { argumentsFrom, memberNameOf, methodRuns, type Argument, type MethodRun } from "./invocations.js";
 import type { ScopeAnalysis } from "./scope.js";
@@ -202,6 +203,20 @@ export function matchesPattern(pattern: string, name: string): boolean {
   return pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern;
 }
 
+/**
+ * {@link matchesPattern} for a table name in any letter case, as the never list compares it
+ * (FIX-096; that the platform resolves it so is assumed, PF-c-38). The data spells its tables in
+ * lower case. Use it only where a match adds a finding or makes one stricter: an exception or a
+ * list of harmless tables holds for the name as it is spelled. The caller trims the name once for
+ * all patterns, and only as much of it is lower-cased as the pattern has, so that a very long name
+ * is not read again for each pattern.
+ */
+export function matchesTable(pattern: string, trimmed: string): boolean {
+  if (!pattern.endsWith("*")) return trimmed.length === pattern.length && trimmed.toLowerCase() === pattern;
+  const stem = pattern.slice(0, -1);
+  return trimmed.slice(0, stem.length).toLowerCase().startsWith(stem);
+}
+
 const classesByName = new Map(CATALOGUE.classes.map((c) => [c.name, c]));
 
 /** A catalogued receiver class: its methods without an entry have no effect. */
@@ -232,9 +247,10 @@ export function lookupGlobal(name: string): GlobalEntry[] {
   return CATALOGUE.globals.filter((e) => e.name === bare || (e.prefix && bare.startsWith(`${e.name}.`)));
 }
 
-/** The table entries a record write on `table` triggers. */
+/** The table entries a record write on `table` triggers. An `except` name counts only as it is spelled: it lifts an entry. */
 export function tableEffects(table: string): TableEntry[] {
-  return CATALOGUE.tables.filter((e) => matchesPattern(e.table, table) && !e.except.includes(table));
+  const name = table.trim();
+  return CATALOGUE.tables.filter((e) => matchesTable(e.table, name) && !e.except.includes(table));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -573,12 +589,14 @@ export const HOT_TABLES: { readonly rangeKeys: readonly string[]; readonly table
  * `descendants` reached through `parentOf` (tables.tsv `parent`).
  */
 export function hotTable(table: string, parentOf?: (table: string) => string | undefined): HotTable | undefined {
-  const direct = HOT_TABLES.tables.find((e) => matchesPattern(e.table, table));
+  const name = table.trim();
+  const direct = HOT_TABLES.tables.find((e) => matchesTable(e.table, name));
   if (direct || !parentOf) return direct;
   const seen = new Set<string>([table]);
-  for (let parent = parentOf(table); parent && !seen.has(parent); parent = parentOf(parent)) {
+  for (let parent = parentOf(table) ?? parentOf(normalizeNeverName(table)); parent && !seen.has(parent); parent = parentOf(parent)) {
     seen.add(parent);
-    const entry = HOT_TABLES.tables.find((e) => e.descendants && matchesPattern(e.table, parent!));
+    const ancestor = parent.trim();
+    const entry = HOT_TABLES.tables.find((e) => e.descendants && matchesTable(e.table, ancestor));
     if (entry) return entry;
   }
   return undefined;
@@ -678,7 +696,8 @@ export function isSecretFieldType(type: string): boolean {
 
 /** True when a read of `table` exposes credentials. */
 export function isCredentialTable(table: string): boolean {
-  return SECRET_PATTERNS.credentialTables.some((t) => matchesPattern(t.table, table));
+  const name = table.trim();
+  return SECRET_PATTERNS.credentialTables.some((t) => matchesTable(t.table, name));
 }
 
 /** The id of the value pattern a string matches (`bearer`, `jwt`, …), if it looks like a credential. */

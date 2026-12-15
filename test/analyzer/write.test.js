@@ -69,6 +69,23 @@ test("WRITE-UPDATESET: descendants come from the knowledge's parent table", () =
   assert.ok(!analyze("var gr = new GlideRecord('u_case'); gr.insert();", { parentOf }).some((f) => f.rule === "WRITE-UPDATESET"));
 });
 
+test("WRITE-UPDATESET: a tracked table matches in any letter case, an update-set-free one only as it is spelled (FIX-096)", () => {
+  for (const { table: pattern } of UPDATE_CAPTURE.tracked) {
+    const table = concrete(pattern);
+    for (const name of [table.toUpperCase(), ` ${table} `]) assert.equal(updateCapture(name), "tracked", name);
+  }
+  for (const { table: pattern } of UPDATE_CAPTURE.free) assert.notEqual(updateCapture(concrete(pattern).toUpperCase()), "free", pattern);
+  const parents = { u_widget: "Sys_Metadata", u_case: "Task" };
+  assert.equal(
+    updateCapture("u_widget", (t) => parents[t]),
+    "tracked",
+  );
+  assert.equal(
+    updateCapture("u_case", (t) => parents[t]),
+    "unknown",
+  );
+});
+
 test("WRITE-UPDATESET: one finding per call, also for a union of tables", () => {
   const findings = analyze("var gr = new GlideRecord(x ? 'sys_script' : 'u_custom'); gr.insert();");
   const updateSet = findings.filter((f) => f.rule === "WRITE-UPDATESET");

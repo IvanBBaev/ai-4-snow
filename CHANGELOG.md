@@ -678,6 +678,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- The nine rules of the analyzer's built-in table lists (`WRITE-SECURITY-TABLE`, `WRITE-PROPERTY`,
+  `WRITE-SCHEMA`, `WRITE-UPDATESET`, `SIDE-EMAIL`, `EXEC-ASYNC-JOB`, `DATA-CREDENTIAL-TABLE`,
+  `PERF-HUGE-TABLE`, `PERF-HOT-TABLE-SCAN`) compare a table's name in any letter case and without
+  spaces around it, as the never list does, also where the text scan of a script that does not
+  parse has the rule. Before, a write to
+  `SYS_USER_HAS_ROLE` needed only `--write` (with knowledge, `--force --write`) where one to
+  `sys_user_has_role` needs `--allow WRITE-SECURITY-TABLE`. A name that clears a write
+  (`sys_user_preference`, a data table that no update set captures) counts only as it is spelled
+  (FIX-096).
 - The history's lines that an older CLI on the same data folder appends after the scrub's marker are
   cleaned too (FIX-131). Such a line kept its plain script and input hashes, and from a build before B-252
   a result's value, on disk until a purge; no command showed them. Every command that reads or

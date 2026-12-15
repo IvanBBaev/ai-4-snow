@@ -824,6 +824,40 @@ const BLOCKED = [
   ["scheduled job by record", "var t = new GlideRecord('sys_trigger'); t.script = code; t.insert();", ["EXEC-ASYNC-JOB"]],
   // Other tier-X effects
   ["security table", "var r = new GlideRecord('sys_user_has_role'); r.user = u; r.role = role; r.insert();", ["WRITE-SECURITY-TABLE"]],
+  // A table name in other letter case (FIX-096): the tier-X write rules of the built-in table lists.
+  ["security table in capitals", "var r = new GlideRecord('SYS_USER_HAS_ROLE'); r.user = u; r.role = role; r.insert();", ["WRITE-SECURITY-TABLE"]],
+  ["security table in mixed case, joined", "var t = 'Sys_User_' + 'Has_Role'; new GlideQuery(t).insert({ user: u });", ["WRITE-SECURITY-TABLE"]],
+  [
+    "security table in capitals, wrapper's helper",
+    "var r = new GlideRecord('SYS_USER_GRMEMBER'); r.initialize(); A4S.mustInsert(r);",
+    ["WRITE-SECURITY-TABLE"],
+  ],
+  ["security table in capitals, unparseable script", "var r = new GlideRecord('SYS_USER_HAS_ROLE');\nr.insert(\n", ["ES-SYNTAX", "WRITE-SECURITY-TABLE"]],
+  [
+    "record of a security table in capitals, given to a helper",
+    "var r = new GlideRecord('SYS_USER_HAS_ROLE'); function add(rec) { rec.insert(); } add(r);",
+    ["WRITE-SECURITY-TABLE"],
+  ],
+  [
+    "record of an exception's table in capitals, given to a helper",
+    "var r = new GlideRecord('SYS_USER_PREFERENCE'); function add(rec) { rec.insert(); } add(r);",
+    ["WRITE-SECURITY-TABLE"],
+  ],
+  [
+    "an exception's table in capitals, wrapper's helper in an unparseable script",
+    "var r = new GlideRecord('SYS_USER_PREFERENCE');\nA4S.mustInsert(r);\nvar x = ;",
+    ["ES-SYNTAX", "WRITE-SECURITY-TABLE"],
+  ],
+  [
+    "an exception's table in capitals, on a new record in an unparseable script",
+    "new GlideRecord('SYS_USER_PREFERENCE').insert();\nvar x = ;",
+    ["ES-SYNTAX", "WRITE-SECURITY-TABLE"],
+  ],
+  ["security table in capitals, write method taken", "var r = new GlideRecord('SYS_USER_HAS_ROLE'); var f = r.insert; f.call(r);", ["WRITE-SECURITY-TABLE"]],
+  ["property record in capitals", "var p = new GlideRecord('SYS_PROPERTIES'); p.get(id); p.value = v; p.update();", ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"]],
+  ["dictionary in mixed case", "var d = new GlideRecord('Sys_Dictionary'); d.initialize(); d.insert();", ["WRITE-SCHEMA", "WRITE-SECURITY-TABLE"]],
+  ["scheduled job by record in capitals", "var t = new GlideRecord('SYS_TRIGGER'); t.script = code; t.insert();", ["EXEC-ASYNC-JOB"]],
+  ["e-mail by record in mixed case", "var m = new GlideRecord('Sys_Email'); m.insert();", ["SIDE-EMAIL"]],
   ["impersonation", "gs.getSession().impersonate(userId);", ["SEC-IMPERSONATE"]],
   ["decryption", "var gr = new GlideRecord('sys_auth_profile_basic'); gr.get(id); gr.password.getDecryptedValue();", ["SEC-DECRYPT"]],
   ["notification-like event", "gs.eventQueue('x_acme.email.send', gr);", ["SIDE-EMAIL"]],

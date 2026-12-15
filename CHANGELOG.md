@@ -1028,7 +1028,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   refused on every profile with `resolve: "none"`: no flag or comment lifts it,
   `--allow FRAME-READ-STRICT` exits 64, and `next` lists the allowed APIs. A string built at run
   time, the platform's own conversions and listed statics' receivers are among its limits
-  (SECURITY.md). It applies once a command opens frames (B-908, B-948); without a frame no verdict
+  (SECURITY.md). It applies once a command opens frames (B-915, B-948); without a frame no verdict
   changes. The evidence POSTs register their golden templates in
   `src/story/evidence-templates.ts`, where a property test fails a generator that reads its
   parameters other than by handing them to `wrapScript` whole, once, and keeps 10,000 hostile

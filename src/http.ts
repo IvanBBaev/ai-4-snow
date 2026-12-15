@@ -141,10 +141,10 @@ export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
 const unbracketed = (hostname: string): string => hostname.replace(/^\[(.*)\]$/, "$1");
 
 /**
- * The certificate check of an IPv6 host. On Node 22.23 its own check takes the address for
- * a host name and refuses every certificate, also one that names it (24.22 and 26 do not). OpenSSL's check of the same
- * certificate decides instead; Node's refusal keeps its wording and code. The chain is verified
- * as always, before this.
+ * The certificate check of an IPv6 host. Node 22.23's own takes the address for a host name and
+ * refuses every certificate, also one that names it (24.22 and 26 do not). OpenSSL's check of the
+ * same certificate decides instead; Node's refusal keeps its wording and code. The chain is
+ * verified as always, before this.
  */
 function checkIpv6Identity(host: string, cert: tls.PeerCertificate): Error | undefined {
   if (new X509Certificate(cert.raw).checkIP(host) !== undefined) return undefined;

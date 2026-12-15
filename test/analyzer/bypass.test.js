@@ -2435,6 +2435,30 @@ const UNLOADED_GAPS = [
     { write: true },
     "aliases are judged by source order, not per iteration",
   ],
+  [
+    "a bound next() run between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixStep = kgfixRecord.next.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixStep();\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a bound get() or next() counts where it is taken, not where it runs",
+  ],
+  [
+    "a bound get() run between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixLoad = kgfixRecord.get.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixLoad('x_kg_other');\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a bound get() or next() counts where it is taken, not where it runs",
+  ],
+  [
+    "a bound method handed to other code between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  [1].forEach(kgfixReset);\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "code the method is handed to is not followed",
+  ],
+  [
+    "a method bound into its own variable",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize;\nkgfixReset = kgfixReset.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixReset();\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "what a variable bound to itself runs on is not known",
+  ],
 ];
 
 for (const [name, script, over, why] of UNLOADED_GAPS) {

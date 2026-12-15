@@ -1663,11 +1663,12 @@ test("known gaps: at least 10 are documented (SEC-R-04)", () => {
 });
 
 // Known gaps of the text scan (FIX-063 review round 2), judged as `run` judges them: a script with a
-// Rhino extension, which `--force` sends on a profile that is not protected (a protected one refuses
-// it), where a write is called otherwise than right after its member, as a tag, or through .call or
+// Rhino extension, which `--force --write` sends as an approved write on a profile that is not
+// protected (a protected one refuses it; FIX-009: `--force` alone sends none), where a write is called by its bare name inside `with`, otherwise than right after its member, as a tag, or through .call or
 // .apply. SECURITY.md lists them.
 const SCAN_CALL_GAPS = [
   ["record write by an optional call", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); gr.deleteRecord?.();"],
+  ["record write by a bare name inside `with`", "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); with (gr) { deleteRecord(); }"],
   ["property write by a parenthesized member", "(gs.setProperty)('x_kg_flag', 'x');"],
   [
     "record write by a method taken into a variable",
@@ -1681,11 +1682,10 @@ const SCAN_CALL_GAPS = [
 
 for (const [name, script] of SCAN_CALL_GAPS) {
   test(`known gap (not detected): ${name}, in a script only the text scan judges`, () => {
-    const verdict = judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, {
-      flags: flags({ force: true }),
-      context: { protected: false },
-      all: true,
-    });
+    const judge = (over) =>
+      judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, { flags: flags(over), context: { protected: false }, all: true });
+    assert.equal(judge({ force: true }).decision, "block", "FIX-009: never with --force alone");
+    const verdict = judge({ force: true, write: true, reason: "approved write" });
     assert.ok(
       verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
       "only the scan judges it",
@@ -2450,7 +2450,7 @@ const HUGE_TABLE_GAPS = [
   [
     "a script that does not parse, with a window literal anywhere",
     "for each (var kgfixN in [1]) {}\nvar kgfixLogs = new GlideRecord('syslog');\nkgfixLogs.query();\ngs.info('sys_created_on>=kgfix');\nreturn 1;",
-    { force: true },
+    { force: true, write: true, reason: "approved write" },
     "the text scan cannot tell which query a literal belongs to",
   ],
 ];

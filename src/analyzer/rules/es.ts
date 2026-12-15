@@ -737,7 +737,7 @@ export function rhinoExtensionFindings(source: Source): Finding[] {
 /**
  * The findings for a script that did not parse: ES-RHINO-EXT when the parse error sits on
  * a line with Rhino-only syntax (the analysis degrades to the fallback scanner, and
- * `--force` may send it), else ES-SYNTAX.
+ * `--force` may send it, only with `--write`: FIX-009), else ES-SYNTAX.
  */
 export function unparsedFindings(source: Source, error: SyntaxProblem, options: ParseOptions = {}): Finding[] {
   const rhino = rhinoExtensionFindings(source);

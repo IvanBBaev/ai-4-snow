@@ -269,6 +269,36 @@ test("an analyzer crash fails closed with ANALYZER-INTERNAL, the fallback findin
     throw "not an Error";
   });
   assert.deepEqual(thrown.internalError, { message: "not an Error" });
+  // FIX-009: the finding says what its next says: report it, and no unlock where no write was found.
+  assert.equal(
+    thrown.findings[0].message,
+    "The analyzer failed on this script (not an Error), so the script was not checked. This is a bug in ai-4-snow, not in the script: report the failure to the user.",
+  );
+  assert.equal("unlock" in thrown.findings[0], false);
+  const failedOn = (script) =>
+    analyzeFailClosed(createSource(script), {}, () => {
+      throw new Error("boom");
+    }).findings;
+  const huge = failedOn("var gr = new GlideRecord('syslog');\ngr.query();");
+  assert.deepEqual(
+    huge.map((f) => [f.rule, f.unlock]),
+    [
+      [ANALYZER_INTERNAL, undefined],
+      ["PERF-HUGE-TABLE", "--allow-heavy"],
+    ],
+  );
+  // Neither is a name of the wrapper's internals, nor a never-list write, which no flag unlocks.
+  for (const [rule, script] of [
+    ["META-WRAPPER-INTERNAL", "__a4s.emit(1);"],
+    ["WRITE-POLICY-PROPERTY", "gs.setProperty('ai4snow.policy', 'x');"],
+  ]) {
+    const found = failedOn(script);
+    assert.ok(
+      found.some((f) => f.rule === rule),
+      rule,
+    );
+    assert.equal("unlock" in found[0], false, rule);
+  }
   assert.equal(thrown.target.es, "es2021");
 
   const ok = { engine: "x", target: { es: "es5" }, parsed: true, findings: [] };

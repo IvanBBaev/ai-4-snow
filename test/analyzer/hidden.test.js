@@ -418,10 +418,14 @@ test("a script the analyzer failed on keeps the block: --force --write lowers AN
   }
 });
 
-test("Rhino-only syntax, which --force sends on an unprotected instance, still blocks for a hidden character", () => {
+test("Rhino-only syntax, which --force --write sends on an unprotected instance, still blocks for a hidden character", () => {
   const rhino = "for each (var k in [1]) {}\nreturn 1;";
-  assert.equal(judgeScript(rhino, { flags: { ...NO_FLAGS, force: true }, context: { protected: false } }).decision, "warn");
-  const verdict = judgeScript(`${rhino}\n// \u2066`, { flags: { ...NO_FLAGS, force: true }, context: { protected: false }, all: true });
+  assert.equal(judgeScript(rhino, { flags: { ...NO_FLAGS, force: true, write: true, reason: "r" }, context: { protected: false } }).decision, "warn");
+  const verdict = judgeScript(`${rhino}\n// \u2066`, {
+    flags: { ...NO_FLAGS, force: true, write: true, reason: "r" },
+    context: { protected: false },
+    all: true,
+  });
   assert.equal(verdict.decision, "block");
   assert.deepEqual(verdict.forced, ["ES-RHINO-EXT"]);
   assert.deepEqual(
@@ -458,9 +462,13 @@ test("FIX-067: each added code point keeps the block where the analysis failed o
       assert.equal(result.decision, "block", label(cp));
       assert.ok(!result.forced.includes(RULE), label(cp));
     }
-    // Rhino-only syntax: the text scan judges the script, and --force lowers ES-RHINO-EXT only.
+    // Rhino-only syntax: the text scan judges the script, and --force --write lowers ES-RHINO-EXT only.
     for (const line of [`// ${char(cp)}`, `var n${char(cp)}m = 1;`]) {
-      const verdict = judgeScript(`${rhino}\n${line}`, { flags: { ...NO_FLAGS, force: true }, context: { protected: false }, all: true });
+      const verdict = judgeScript(`${rhino}\n${line}`, {
+        flags: { ...NO_FLAGS, force: true, write: true, reason: "r" },
+        context: { protected: false },
+        all: true,
+      });
       assert.equal(verdict.decision, "block", `${label(cp)}: ${line}`);
       assert.deepEqual(verdict.forced, ["ES-RHINO-EXT"], `${label(cp)}: ${line}`);
       assert.deepEqual(
@@ -493,7 +501,11 @@ test("mutation: every transform of the positive fixtures keeps their findings", 
       const mutant = transform(text, parse(text, { ecmaVersion: 2022, sourceType: "script", allowReturnOutsideFunction: true }));
       if (mutant === null) continue;
       assert.ok(findingsOf(mutant).length >= expected, `${operator} ${file}`);
-      assert.equal(judgeScript(mutant, { flags: { ...NO_FLAGS, force: true }, context: { protected: false } }).decision, "block", `${operator} ${file}`);
+      assert.equal(
+        judgeScript(mutant, { flags: { ...NO_FLAGS, force: true, write: true, reason: "r" }, context: { protected: false } }).decision,
+        "block",
+        `${operator} ${file}`,
+      );
     }
   }
 });

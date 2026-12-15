@@ -10,9 +10,10 @@
 // downgrade lowers it, `--allow` of its rule is a usage error, and it is not counted as a write
 // the profile refused (the list refuses it), so its decision is `block`, never `protected`.
 // Inside a story frame, FRAME-READ-STRICT (B-967, rules/frame.ts) is held the same way.
-// A script the analyzer could not parse is never forced onto a protected instance: only a text
-// scan judged it, so neither the load guard nor the exact write rules ran. Its PERF escalations
-// stay forceable and suppressible until PERF-PRECISION (OD-30).
+// A script the analyzer could not parse is never forced onto a protected instance, and elsewhere
+// only together with `--write` (FIX-009): only a text scan judged it, so neither the load guard nor
+// the exact write rules ran, and a write the scan missed runs as a write or not at all. The PERF
+// escalations of a protected instance stay forceable and suppressible until PERF-PRECISION (OD-30).
 //
 // The policy runs on ungrouped findings, one per occurrence; grouping into `lines` is
 // done later by the output layer.
@@ -121,6 +122,11 @@ export interface PolicyResult {
   findings: PolicyFinding[];
   /** Rule IDs whose block was turned into a warning by `--force` (§7.3). */
   forced: string[];
+  /**
+   * `--force` was refused only for want of `--write` (FIX-009): the script has Rhino-only syntax,
+   * and with `--write` too the flag would lower every block of it that asks for a fix.
+   */
+  forceNeedsWrite: boolean;
   /** Tier W and X rule IDs refused on a protected instance; no flag unlocks them (OD-11). */
   refused: string[];
   /**
@@ -291,9 +297,12 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
       }
     }
   }
+  const toFix = findings.filter((f) => f.action === "block" && f.resolve === "fix");
+  const forceNeedsWrite =
+    flags.force && !flags.write && toFix.some((f) => f.rule === RHINO_RULE) && toFix.every((f) => isForceable(f, { ...flags, write: true }, context));
 
   // No flag unlocks anything on a protected instance, so there is nothing to report as unused.
-  if (!context.protected) findings.push(...unusedFlagFindings(findings, flags, tierOf, rules));
+  if (!context.protected) findings.push(...unusedFlagFindings(findings, flags, tierOf, rules, Boolean(context.unparsed)));
 
   // 7. Decide. A never finding comes first: the script never runs, on any profile; so does a
   // FRAME-READ-STRICT one in a frame. Then a refused write: no flag and no fix of another finding
@@ -311,7 +320,7 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   else if (context.protected && !flags.allowProtected && !context.confirmationLater) decision = "protected";
   else if (findings.some((f) => f.action === "warn")) decision = "warn";
 
-  return { decision, findings, forced: [...forced], refused: [...refused], writeRefused, neverBlocked, frameBlocked, suppressed, usage };
+  return { decision, findings, forced: [...forced], forceNeedsWrite, refused: [...refused], writeRefused, neverBlocked, frameBlocked, suppressed, usage };
 }
 
 /** A finding of the never list: a block nothing resolves, with no flag to name (B-019). */
@@ -350,8 +359,11 @@ function escalate(f: PolicyFinding, resolve: Resolve): void {
   f.resolve = resolve;
 }
 
+/** Rhino-only syntax: the instance may run the script, but the analyzer cannot parse it. */
+const RHINO_RULE = "ES-RHINO-EXT";
+
 /** Findings that mean the script did not parse, so only the text scan judged it. */
-const UNPARSED_RULES: ReadonlySet<string> = new Set(["ES-SYNTAX", "ES-RHINO-EXT", "ANALYZER-INTERNAL"]);
+const UNPARSED_RULES: ReadonlySet<string> = new Set(["ES-SYNTAX", RHINO_RULE, "ANALYZER-INTERNAL"]);
 
 /**
  * Whether an inline comment may lower this rule (§7.2): suppressible tier-R rules only, never
@@ -374,10 +386,10 @@ function rawRefusal(f: PolicyFinding, context: PolicyContext): boolean {
 
 function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContext): boolean {
   if (f.never) return false;
-  // A protected instance never takes a script that was not fully parsed (B-227).
-  if (context.protected && (context.unparsed || UNPARSED_RULES.has(f.rule))) return false;
-  // An unchecked script is sent only as an approved write.
-  if (f.rule === "ANALYZER-INTERNAL") return flags.write;
+  // A script that was not fully parsed is sent only as an approved write (FIX-009), and never to a
+  // protected instance (B-227).
+  if ((context.unparsed || UNPARSED_RULES.has(f.rule)) && (context.protected || !flags.write)) return false;
+  if (f.rule === "ANALYZER-INTERNAL") return true;
   if (f.certain || rawRefusal(f, context) || f.resolve !== "fix" || f.rule === "ES-SYNTAX" || f.rule === HEAVY_RULE) return false;
   return !(context.protected && f.rule.startsWith("KB-UNKNOWN-"));
 }
@@ -428,6 +440,7 @@ function unusedFlagFindings(
   flags: PolicyFlags,
   tierOf: (rule: string) => Tier,
   rules: ReadonlyMap<string, RuleDef>,
+  unparsed: boolean,
 ): PolicyFinding[] {
   const notice = (rule: string, message: string): PolicyFinding => ({
     rule,
@@ -439,7 +452,8 @@ function unusedFlagFindings(
     message,
   });
   const out: PolicyFinding[] = [];
-  if (flags.write && !findings.some((f) => tierOf(f.rule) !== "R")) {
+  // The text scan that judged an unparsed script can miss a write, so it never says to drop --write (FIX-009).
+  if (flags.write && !unparsed && !findings.some((f) => tierOf(f.rule) !== "R")) {
     out.push(notice("META-UNUSED-WRITE", "--write unlocked nothing: the script has no W or X finding. Drop --write."));
   }
   if (flags.allowHeavy && !findings.some((f) => f.rule === HEAVY_RULE)) {

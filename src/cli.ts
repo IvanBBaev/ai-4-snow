@@ -80,6 +80,7 @@ import {
   type HistoryCommand,
   type JournalFile,
 } from "./history.js";
+import { maskShown } from "./history-view.js";
 import {
   agentStderr,
   dryRunSpillHint,
@@ -531,11 +532,14 @@ function print(ctx: Context, output: Output): void {
 }
 
 /**
- * B-239: `history show` or `list`, marked untrusted and cut to the stdout budget as `render` prints
- * it. The tripwire scans the whole entry and what is printed of it, so neither a cut-off nor a
- * cut-made instruction goes unflagged; its warning counts against the budget.
+ * B-239: `history show` or `list`, masked by the current rules whatever masking wrote the line
+ * (FIX-119), marked untrusted and cut to the stdout budget as `render` prints it. The tripwire scans
+ * the whole masked entry and what is printed of it, so neither a cut-off nor a cut-made instruction
+ * goes unflagged; its warning counts against the budget.
  */
-function printHistory<T extends HistoryShowOutput | HistoryListOutput>(ctx: Context, document: T, field: "entry" | "entries", budget: number): void {
+function printHistory<T extends HistoryShowOutput | HistoryListOutput>(ctx: Context, read: T, field: "entry" | "entries", budget: number): void {
+  // Masked before the cut, so no cut leaves half of a secret that only its whole form shows as one.
+  const document: T = { ...read, [field]: maskShown((read as unknown as Record<string, unknown>)[field]) };
   const whole = looksLikeInstructions((document as unknown as Record<string, unknown>)[field]);
   const marked = (shown: T): T => {
     const out = markUntrusted({ ...shown, ...(shown.warnings ? { warnings: [...shown.warnings] } : {}) }, [field]);

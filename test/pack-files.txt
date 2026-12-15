@@ -86,6 +86,7 @@ build/fs/errors.js
 build/fs/ops.js
 build/fs/retry.js
 build/history-resolve.js
+build/history-view.js
 build/history.js
 build/horizon-defaults.json
 build/http.js

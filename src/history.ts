@@ -135,6 +135,8 @@ export interface StartedEntry {
   /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptHmac` is of the script as sent. Never on a generated line. */
   script?: string;
   scriptMasked?: true;
+  /** FIX-119: the version of the masking (src/mask.ts) that masked `script`; a line written before it has none, and readers then judge the script anew. */
+  maskVersion?: number;
   /**
    * B-038: the generator of a script the CLI generated (`generatedLine`), whose text the line never
    * keeps; `scriptHmac` is of the generated text and `inputHmac` of its canonical input.
@@ -1342,7 +1344,7 @@ const maskedOr = <T extends string | null | undefined>(text: T): T => (typeof te
 
 /**
  * The line with the secrets of its free text masked (B-276): the kept script (and `scriptMasked`
- * says so), the reason, the ticket, the outcome's message, a blocked line's message and its
+ * says so, with the masking's version), the reason, the ticket, the outcome's message, a blocked line's message and its
  * suppression reasons. The masker is B-250's, which reads the script as code (FIX-002) and the rest as
  * log lines, and text that does not parse the stricter way (FIX-118: of such a script that names a
  * secret only the outline stays); the line's other fields hold no free text.
@@ -1356,6 +1358,8 @@ export function maskLine(line: HistoryLine): HistoryLine {
       ticket: maskedOr(ticket),
       ...(ticketWaiver !== undefined ? { ticketWaiver: masked(ticketWaiver) } : {}),
       ...(script !== undefined ? { script: maskScript(script, line.scriptMasked === true).value, scriptMasked: true as const } : {}),
+      // The version that read the script as it was sent: a line masked before keeps its own (FIX-119).
+      ...(script !== undefined && line.scriptMasked !== true ? { maskVersion: MASK_VERSION } : {}),
     };
   }
   if (line.kind === "finished") {

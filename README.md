@@ -1752,8 +1752,8 @@ there. A plain `uninstall` lists such paths under `skipped` and removes the rest
 skill behind such a link without reading it. It does check an `AGENTS.md` that links to another
 file of the working folder; one whose way leaves the folder, or cannot be followed with certainty, is
 a warning and is not read (FIX-024). A copy checked out with CRLF line endings counts as unchanged
-(also for `doctor`). The home folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow never edits an agent's settings, such as its
-auto-approve rules.
+(also for `doctor`). The home folder is `HOME` (`USERPROFILE` on Windows). ai-4-snow never edits an
+agent's settings, such as its auto-approve rules.
 
 ### Auto-approve recipes and supported environments
 

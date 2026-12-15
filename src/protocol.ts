@@ -37,6 +37,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { PRECONDITION_KINDS, type PreconditionKind } from "./errors.js";
 import { maskLogLine } from "./mask.js";
 import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
+import { instanceTimeOf, type InstanceTime } from "./prelude/clock.js";
 import { preludeParts, type PreludeParams, type PreludeSlot, type SlotName } from "./prelude/index.js";
 import type { WriteTargets } from "./prelude/types.js";
 import { stripHidden } from "./untrusted.js";
@@ -152,8 +153,8 @@ export interface ParsedOutput {
   live?: LiveIdentity;
   capture?: CaptureContext;
   platformMessages?: PlatformMessages;
-  /** The instance's time as the meta marker read it; reserved for the `clock` slot (B-350). */
-  instanceTime?: Record<string, unknown>;
+  /** The instance's time at the start (`t0`) and end (`t1`) of the run, as the `clock` slot read it (B-350). */
+  instanceTime?: Pick<InstanceTime, "t0" | "t1">;
 }
 
 export interface Markers {
@@ -253,7 +254,8 @@ export function scriptLiteral(value: unknown): string {
 // line the prelude captures JSON.stringify, String, the Object and String methods it calls
 // (uncurried with Function.prototype.bind), gs.print and the platform calls of the meta marker
 // (bound to gs, to a GlideUpdateSet and to the two records it reads names with, made then and
-// read after the script), and reads the build and instance identity. It writes the error,
+// read after the script), and reads the build and instance identity. The clock slot takes
+// GlideDateTime and its prototype's getValue the same way (B-350). It writes the error,
 // capped and meta markers by hand from strings, so no toJSON, setter or replaced global
 // reaches them, and prints nothing for a non-string E or M (only its own epilogue calls emit).
 // The script's result goes through the captured JSON.stringify, so a toJSON of its own still
@@ -905,8 +907,8 @@ function stringList(value: unknown): string[] {
  * of those markers the outcome is unknown instead (FIX-035, `unconfirmed`).
  */
 const META_MISSING =
-  "the wrapper's closing marker did not come back complete, so the page may have been cut short: build, live, capture and " +
-  "platformMessages are missing; if the script wrote, check its effects";
+  "the wrapper's closing marker did not come back complete, so the page may have been cut short: build, live, capture, " +
+  "platformMessages and instanceTime are missing; if the script wrote, check its effects";
 
 /** Copies the meta marker's known fields, typed; anything else in it is dropped. */
 function applyMeta(parsed: ParsedOutput, value: unknown): void {
@@ -928,7 +930,8 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
     const info = stringList(value.messages.info);
     if (error.length || info.length) parsed.platformMessages = { ...(error.length ? { error } : {}), ...(info.length ? { info } : {}) };
   }
-  if (isObject(value.instanceTime)) parsed.instanceTime = value.instanceTime;
+  const instanceTime = instanceTimeOf(value.instanceTime);
+  if (instanceTime) parsed.instanceTime = instanceTime;
   if (typeof value.converted === "number" && value.converted > 0) {
     parsed.warnings = [
       ...(parsed.warnings ?? []),

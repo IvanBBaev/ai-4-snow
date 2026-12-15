@@ -147,6 +147,21 @@
                 "property",
                 "family-default"
               ]
+            },
+            "instanceTime": {
+              "type": "object",
+              "description": "B-350: the instance's time at the run's start (t0, the wrapper's before()) and end (t1, its meta marker), UTC YYYY-MM-DD HH:MM:SS; a time the wrapper could not read is absent. The skew is not kept.",
+              "properties": {
+                "t0": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"
+                },
+                "t1": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"
+                }
+              },
+              "additionalProperties": false
             }
           }
         },

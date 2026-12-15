@@ -105,6 +105,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `note: "text not kept: generated from the story's change set"`. The text can be generated again
   from the input (`regenerate`) where the story keeps it (not on `confidential`). No command writes
   such a line yet: the story's POSTs (B-911, B-916, B-918, B-921) will.
+- Every wrapped `run` reports the instance's clock: `instanceTime: {t0, t1, skewS}`. The wrapper
+  reads `new GlideDateTime().getValue()` (UTC, `YYYY-MM-DD HH:MM:SS`) as the first act of
+  `before()`, before any check and before the script's first line (`t0`), and again in its closing
+  marker (`t1`); a precondition refusal and a script that throws carry both. `skewS` is the local
+  time the answer arrived minus `t1`, in whole seconds (positive: the local clock runs ahead). A
+  read that fails leaves its field out, and nothing is guessed; `--raw` carries none. The
+  `finished` history line and `history show` keep `t0` and `t1` (B-350).
 - The MIT licence (replaced by GPL-3.0-or-later, see Changed): a `LICENSE` file, the `license` field, and the contribution terms (a DCO
   sign-off by a person for outside contributions) (B-501).
 - Exit-code contract keyed to the agent's next action (0, 1, 2, 3, 4, 64, 70) and a JSON error

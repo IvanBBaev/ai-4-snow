@@ -530,6 +530,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   address (FIX-097). A direct connection took the address with its brackets and failed with
   `ENOTFOUND`, and the certificate check of some Node releases (22.23 among them) refuses every
   certificate for an IPv6 address; OpenSSL's check of the same certificate decides now.
+- The message of a `discover` stopped between two of its scripts no longer says that the script did
+  not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank
   string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
   (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank

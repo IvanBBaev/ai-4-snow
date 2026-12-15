@@ -20927,7 +20927,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   2. The unmodified code passes at least 20 runs, with the machine kept busy.
 - **Tests to add:** none beyond the change.
 
-### FIX-133 — A loop that loads and writes a record through one detached call is reported as uncertain, so --force lowers it
+### FIX-134 — A loop that loads and writes a record through one detached call is reported as uncertain, so --force lowers it
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** FIX-106 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** FIX-106's security review, round 4 (its Outcome). A call that may run one of several

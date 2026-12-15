@@ -12,6 +12,24 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- With knowledge, a bulk write whose filter has a negated condition that the analyzer cannot read,
+  or cannot prove to exclude rows, is refused with `--write` (exit 3, nothing sent), and neither
+  `--force`, a suppression comment nor stale knowledge lowers it. A new rule,
+  `KB-UNREAD-CONDITION`, names what it cannot read: the condition's value, operator or field, the
+  encoded query, the table of its record, a condition method taken without a call. Before, only a
+  literal that the field provably cannot hold was refused (FIX-095), and `addQuery('assigned_to',
+  '!=', A4S.params.user)` before `deleteMultiple()` ran. Read now as well: `addOrCondition`,
+  `addCondition`, `GlideQuery.parse`, `GlideMultipleUpdate`, `GlideMultipleDelete`, conditions
+  added through `.call`, `.apply` and `Reflect.apply` or copied with `getEncodedQuery()`, and
+  values in variables, unchanged lists and objects, and `join`. A value the knowledge does not settle (a
+  child table's or an inactive choice, other letter case or number spelling, `%` and `_`, a table's
+  name against `sys_db_object`, the global scope's `global`), anything but sys_ids against a
+  `glide_list`, and text that is no value of a boolean, number, date, class or table name field are
+  refused too. A write of other rows counts as the query's when the values that
+  select them are read from its rows, or may be (their sys_ids deleted after the loop), and a
+  record's member used as a template tag, or run by an array method's `.call` or `.apply` with the
+  record as `this`, counts as a write. Reads and single-row writes keep their verdict, as do `=`
+  and `IN` (FIX-120).
 - `--force` on a script the analyzer could not parse (Rhino-only syntax, `ES-RHINO-EXT`) is accepted
   only together with `--write`, on every profile that is not protected: only a text scan judged the
   script, and it can miss a write, such as one inside `with`. Without `--write` the run exits 3
@@ -1216,8 +1234,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   whole-number field cannot hold against a choice field. A value it does not prove void (a child
   table's or an inactive choice, a value in other letter case or, for a number, in another
   spelling, text that is no number where 0 is stored, text that may match through `%` or `_`, a
-  table's name against a reference to `sys_db_object`, the global scope's `global`) keeps a
-  warning that says when it excludes no row; a `glide_list` gets no value check. The writes are
+  table's name against a reference to `sys_db_object`, the global scope's `global`) gets a finding
+  that says when it excludes no row (FIX-120 refuses it too). The writes are
   `deleteMultiple()`, `updateMultiple()`, GlideQuery's, and `update()`, `deleteRecord()` and
   `mustUpdate()` (A4S's, or a value's the analyzer cannot type) that may run more than once on the
   query's record, or in any loop around a step of the record, around a call of a function that
@@ -1229,7 +1247,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   every row the other conditions select. The same filter with a sys_id or a stored value passes,
   `=` and `IN` keep their warning, as a read and a single-row write (also in an Optional's
   `ifPresent` or `map`) do, and a list given as an array is now read as one in a string is. The
-  policy refuses the certain warnings of these two rules by name, not every certain KB warning
+  policy refuses the certain warnings of these rules by name, not every certain KB warning
   (FIX-095).
 
 ## [0.1.0] - 2026-12-12

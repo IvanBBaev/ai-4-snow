@@ -634,7 +634,7 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   profile points to), the script's literal tables, fields, dot-walks and encoded queries are
   checked against it: `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean `suggestions`),
   `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
-  `KB-REFERENCE-LITERAL` and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
+  `KB-REFERENCE-LITERAL`, `KB-UNREAD-CONDITION` (below) and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
   can have blocks); with `--write`, each table or field they report as unknown refuses the script
   (exit 3). They do not report a name built at run time or on a record whose table they cannot
   tell, a view's or remote table's field, a table the script checks itself with `isValid()` or
@@ -657,13 +657,28 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   the analyzer cannot tell, or one beside a step or callback it cannot place, counts) its
   `KB-REFERENCE-LITERAL` or `KB-CHOICE-VALUE` is certain in the same way (FIX-095). A member of a
   record taken under a key the analyzer cannot read (`gr[name]`) counts as a write only in a script
-  with a write it cannot rule out, so a read keeps its verdict. A value the knowledge does not
-  prove void (a child table's or an inactive choice, a value in other letter case or, for a number,
-  in another spelling, text that is no number where 0 is stored, text that may match through `%`
-  or `_`, a table's name against a reference to `sys_db_object`, the global scope's `global`) stays
-  a warning that says when it excludes no row; a `glide_list` gets no value check. On a read or a
-  single-row write (also in an Optional's `ifPresent` or `map`) it stays a warning, and `NOT LIKE`,
-  `DOES NOT CONTAIN`, a record's own sys_id and a `document_id` get none.
+  with a write it cannot rule out, so a read keeps its verdict. A bulk write also reaches the
+  query's rows where its own rows are selected by values read from them, or by values the analyzer
+  cannot follow in a script that reads them (their sys_ids kept in a list and deleted after the
+  loop), or where its query got the conditions (`getEncodedQuery()`). On such a query a negated
+  condition has to be proven to exclude rows, or it is refused in the same way (FIX-120): a value
+  the knowledge does not prove that a row can hold (a child table's or an inactive choice, a value
+  in other letter case or, for a number, in another spelling, text that is no number where 0 is
+  stored, text that may match through `%` or `_`, a table's name against a reference to
+  `sys_db_object`, the global scope's `global`, anything but sys_ids against a `glide_list`, text
+  that is no value of a boolean, number, date, class or table name field) gets its finding, which
+  says when it excludes no row; a condition the analyzer cannot read (a value, operator, field or
+  encoded query from `A4S.params` or a call, a list that is changed, a part that may hold text of
+  the script with a negated condition, a record whose table it cannot tell, `addQuery` taken
+  without a call) gets `KB-UNREAD-CONDITION`. Write the filter with literals: a sys_id looked up
+  in a read first, or the stored value. Conditions added with `addOrCondition` or `addCondition`,
+  through `.call` or `.apply`, and those of `GlideQuery.parse`, `GlideMultipleUpdate` and
+  `GlideMultipleDelete` are read too; a value in variables that hold only literals by then, in a
+  list nothing changes, also joined with `join`, or directly in an object nothing changes is read
+  (text with a negated condition in such a list or object only while every other part of its query
+  is read too), `gs.getUserID()` counts as a user's sys_id, and text against a text field is not
+  judged. On a read or a single-row write (also in an Optional's `ifPresent` or `map`) it stays a
+  warning, and `NOT LIKE`, `DOES NOT CONTAIN`, a record's own sys_id and a `document_id` get none.
   While the knowledge is stale the others are only information (`KB-STALE`), except on a
   protected instance.
   The tables and fields of `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` and `KB-FIELD-ON-CHILD` may be

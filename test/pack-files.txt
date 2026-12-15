@@ -25,6 +25,7 @@ build/analyzer/index.js
 build/analyzer/parse.js
 build/analyzer/policy/prerun.js
 build/analyzer/resolve.js
+build/analyzer/rules/conditions.js
 build/analyzer/rules/correctness.js
 build/analyzer/rules/dangerous.js
 build/analyzer/rules/data.js
@@ -32,6 +33,7 @@ build/analyzer/rules/es.js
 build/analyzer/rules/frame.js
 build/analyzer/rules/hidden.js
 build/analyzer/rules/kb.js
+build/analyzer/rules/negated-text.js
 build/analyzer/rules/never.js
 build/analyzer/rules/perf.js
 build/analyzer/rules/query-script.js

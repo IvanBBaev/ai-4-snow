@@ -29,17 +29,23 @@
 // warning that --write refuses and nothing lowers, as FIX-008's (FIX-095). A value the knowledge
 // does not prove void (a child table's or an inactive choice, another letter case or spelling of a
 // stored value, a match through `%` or `_`, a name some keys use, `global`) keeps a warning that
-// says when it excludes no row. A write reaches the query when it is `deleteMultiple()` or
-// `updateMultiple()` on the query's record, a per-row `update()`, `updateWithReferences()`,
-// `deleteRecord()`, `mustUpdate()` (A4S's, or a value's the analyzer cannot type) or GlideQuery
+// says when it excludes no row; on a bulk write it is refused too, as nothing proves that it
+// narrows the write (FIX-120). A write reaches the query when it is `deleteMultiple()` or
+// `updateMultiple()` on the query's record (or a GlideMultipleUpdate or GlideMultipleDelete, which
+// is its own query), a per-row `update()`, `updateWithReferences()`, `deleteRecord()`,
+// `mustUpdate()` (A4S's, or a value's the analyzer cannot type) or GlideQuery
 // `update()`/`insertOrUpdate()` on that record that may run more than once, or any of these in a
 // loop or callback that steps through its rows (any loop around a `next()`, or around a call of a
 // function that runs one; a function its GlideQuery stream calls per row), also through the
-// script's own functions. Where the analyzer cannot tell (a record it cannot follow, a write method
-// called by a name it cannot read or taken without a call, a step it cannot place), the write
-// counts; a member taken under a key it cannot read counts only in a script with a write it cannot
-// rule out. A list given as an array is read as a list in a string is. `NOT LIKE` and `DOES NOT
-// CONTAIN`, a record's own sys_id and a document_id are reported on such a query only.
+// script's own functions; or a write of other rows, when the values that select them come, or may
+// come, from the query's rows (FIX-120). Where the analyzer cannot tell (a record it cannot follow,
+// a write method called by a name it cannot read or taken without a call, a step it cannot place),
+// the write counts; a member taken under a key it cannot read counts only in a script with a write
+// it cannot rule out. A list given as an array is read as a list in a string is. `NOT LIKE` and
+// `DOES NOT CONTAIN`, a record's own sys_id, a document_id and a glide_list are reported on such a
+// query only. There every form that adds a condition is read (conditions.ts), and a negated
+// condition the analyzer cannot read (its field, operator or value, or its record's table), or an
+// encoded query it cannot read as a whole, is a KB-UNREAD-CONDITION, certain in the same way.
 //
 // Precision first: a receiver the analyzer cannot type, a table name that is not a literal, a
 // view or remote table, a table without field rows, a `ref_` downcast, a pseudo-field and a hop
@@ -48,7 +54,7 @@
 // checked; a field it checks with isValidField() is not reported on the receiver's tables
 // (FIX-010).
 
-import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
+import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { ChoiceDef, FieldDef, Schema } from "../../knowledge/schema.js";
 import { effectsAt } from "../api.js";
 import { isFunction, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
@@ -57,9 +63,10 @@ import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import { suggest } from "../suggest.js";
 import type { Confidence } from "../types.js";
-import { aliasedGlobalName, globalName, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, MAX_UNION, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
-import { composeRules } from "./records.js";
+import { conditions, SESSION_USER_ID, type ConditionUse, type RecordKeys } from "./conditions.js";
+import { composeRules, UNKNOWN_OPERAND } from "./records.js";
 import { runs, type Runs } from "./runs.js";
 import { recordBindingKey } from "./write.js";
 
@@ -86,6 +93,7 @@ export const KB_RULES: readonly RuleDef[] = [
   { id: "KB-CHOICE-VALUE", tier: "R", suppressible: true },
   { id: "KB-REFERENCE-LITERAL", tier: "R", suppressible: true },
   { id: "KB-ENCODED-QUERY", tier: "R", suppressible: true },
+  { id: "KB-UNREAD-CONDITION", tier: "R", suppressible: true },
   { id: "KB-STALE", tier: "R", suppressible: false },
 ];
 
@@ -211,7 +219,37 @@ const LIST_OPERATORS = new Set(["IN", "NOT IN"]);
 const NEGATED = new Set(["!=", "NOT IN"]);
 /** Negated text matches (FIX-095): the condition keeps the rows whose value does not contain the text. */
 const NEGATED_LIKE = new Set(["NOT LIKE", "NOTLIKE", "DOES NOT CONTAIN"]);
+/** An operator that keeps the rows its value does not match, also one the value checks do not read (`<>`, `NOT STARTSWITH`) (FIX-120). */
+const NEGATING = /^(?:!|<>|NOT(?!ON$)|DOES NOT|IS NOT(?! ?EMPTY))/;
 const SYS_ID = /^[0-9a-f]{32}$/;
+/** The types of the system fields a table's knowledge may not list. */
+const SYSTEM_TYPES: ReadonlyMap<string, string> = new Map([
+  ["sys_id", "guid"],
+  ["sys_created_on", "glide_date_time"],
+  ["sys_created_by", "string"],
+  ["sys_updated_on", "glide_date_time"],
+  ["sys_updated_by", "string"],
+  ["sys_mod_count", "integer"],
+  ["sys_class_name", "sys_class_name"],
+  ["sys_domain_path", "string"],
+]);
+/** The form of a value by field type, and of a part of one for a text match: any other text excludes no row (FIX-120). */
+const NUMBER_FORM = { whole: /^[-+]?(?:\d+\.?\d*|\.\d+)$/, part: /^[-\d.]+$/ };
+const DATE_FORM = { whole: /^\d{4}-\d\d-\d\d(?: \d\d:\d\d(?::\d\d)?)?$/, part: /^[-\d: ]+$/ };
+/** False for a day or an hour that no calendar has (`2024-13-99`). */
+const isDate = (value: string): boolean => {
+  const given = value.includes(" ") ? `${value.replace(" ", "T")}${value.length === 16 ? ":00" : ""}` : `${value}T00:00:00`;
+  const at = Date.parse(`${given}Z`);
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 19) === given;
+};
+const VALUE_FORMS: ReadonlyMap<string, { whole: RegExp; part: RegExp }> = new Map([
+  ["guid", { whole: /^[0-9a-f]{32}$/, part: /^[0-9a-f]{1,32}$/i }],
+  ["boolean", { whole: /^(?:true|false|0|1)$/, part: /^(?:true|false|0|1)$/ }],
+  ...["integer", "longint", "decimal", "float", "percent_complete", "auto_increment", "order_index"].map((type) => [type, NUMBER_FORM] as const),
+  ...["glide_date_time", "glide_date", "due_date", "date", "datetime"].map((type) => [type, DATE_FORM] as const),
+]);
+/** The one `javascript:` value known to give a sys_id (B-018's allow-list: the session user's). */
+const SESSION_USER_SCRIPT = /^\s*javascript:\s*gs\.getUserID\(\)\s*$/i;
 /** A choice value shorter than this, the script's or a stored one, is a code within two edits of every other short code: no guess by spelling is made for it or offers it (FIX-012). */
 const CHOICE_SPELLING = 3;
 
@@ -342,6 +380,8 @@ interface WriteSite {
   maybe?: boolean;
   /** The record it writes; undefined when the analyzer cannot tell. */
   record: AnyNode | undefined;
+  /** Arguments that select the row it writes (`insertOrUpdate`'s values). */
+  selects?: readonly AnyNode[];
   start: number;
   line: number;
   /** The function it is in; the program for the script body. */
@@ -377,6 +417,8 @@ interface Reach {
   row: boolean;
   /** The analyzer cannot tell the write's record, or where the record steps, apart from this query's. */
   doubt: boolean;
+  /** Tied by its values only: what selects its rows was read, or may have been read, from this query's rows (FIX-120). */
+  values?: true;
 }
 
 /** A compared condition as the value checks read it. */
@@ -391,9 +433,6 @@ interface Compared {
   /** The write that reaches the query's rows; read once, and for a negated condition only. */
   bulk: () => Reach | undefined;
 }
-
-/** The records an expression may hold, as allocation sites and variables; `unknown` when the analyzer cannot tell. */
-type RecordKeys = ReadonlySet<string> | "unknown";
 
 /**
  * The records `expr` may hold: `new@<offset>` for a record made in place (`new GlideRecord(…)`,
@@ -450,6 +489,10 @@ function recordKeys(expr: AnyNode | undefined, ctx: FinishContext): RecordKeys {
   return visit(expr) ? keys : "unknown";
 }
 
+/** The write of a finding's sentence, with how it is tied to the query where that is not its record. */
+const reachWrite = (reach: Reach): string =>
+  `${reach.what} on line ${reach.line}${reach.values ? ", whose rows may be selected by values read from this query's rows," : reach.row ? ", run for each row," : ""}`;
+
 /**
  * The sentence a negated condition's finding gets on a query written in bulk (FIX-095). `whole`: no
  * value of the condition excludes a row; otherwise `value` was to exclude some. `lead` comes before
@@ -457,7 +500,7 @@ function recordKeys(expr: AnyNode | undefined, ctx: FinishContext): RecordKeys {
  * (`choiceLead`), or `If so,` after words that say it excludes no row only unless something holds.
  */
 function reachSentence(reach: Reach, whole: boolean, value: string, lead: string): string {
-  const write = `${reach.what} on line ${reach.line}${reach.row ? ", run for each row," : ""}`;
+  const write = reachWrite(reach);
   const rows = whole ? "every row the other conditions select" : `the rows '${value}' was to exclude`;
   const reaches = `${reach.doubt ? "may " : ""}${whole ? "" : "also "}reach${reach.doubt ? "" : "es"}`;
   return ` ${lead} ${write} ${reaches} ${rows}.`;
@@ -687,11 +730,15 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   // FIX-095: the writes that may reach a query's rows and the places where a record steps through
   // them, for the negated conditions the value checks find. Collected with knowledge only.
   const calls: Runs | undefined = knowledge ? runs({ raw: options.raw === true }) : undefined;
+  // FIX-120: every call that adds a condition, in the forms the checks above do not read too.
+  const filters = conditions();
   const writes: WriteSite[] = [];
   const iterations: Iteration[] = [];
+  /** Functions written in place that an Optional calls, once at most per call there: where that call is. */
+  const onceRun = new Map<AnyNode, { fn: AnyNode; looped: boolean }>();
   const lineOf = (node: AnyNode): number => node.loc!.start.line;
   const mayBeRecord = (expr: AnyNode, ctx: WalkContext): boolean => ctx.valueOf(expr).some((v) => v.kind === "GR" || v.kind === "GQ" || v.kind === "Unknown");
-  const noteWrite = (ctx: WalkContext, site: Pick<WriteSite, "what" | "bulk" | "unread" | "maybe" | "record" | "start" | "line">): void => {
+  const noteWrite = (ctx: WalkContext, site: Pick<WriteSite, "what" | "bulk" | "unread" | "maybe" | "record" | "selects" | "start" | "line">): void => {
     writes.push({ ...site, fn: ctx.fn.node, looped: ctx.loops.length > 0, around: ctx.ancestors });
   };
 
@@ -735,6 +782,20 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     const [first, second] = node.arguments;
     const callback = global === "Reflect.apply" ? first : global === "Array.from" ? second : name !== undefined && THIS_CALLBACKS.has(name) ? first : undefined;
     const given = global === "Reflect.apply" || node.arguments.length >= (global === "Array.from" ? 3 : 2);
+    // An array method run by `.call` or `.apply` with a `this` for its callback (`Array.prototype.forEach.call(list, f, gr)`, FIX-120).
+    const run = name === "call" || name === "apply" ? unwrap(callee.object) : undefined;
+    const method = run?.type === "MemberExpression" ? staticPropertyName(run) : undefined;
+    if (method !== undefined && THIS_CALLBACKS.has(method)) {
+      const list = second && second.type !== "SpreadElement" ? unwrap(second) : undefined;
+      const rest = name === "call" ? node.arguments.slice(1) : list?.type === "ArrayExpression" ? list.elements : undefined;
+      const [fn] = rest ?? [];
+      writing = !rest || rest.some((a) => a === null || a.type === "SpreadElement") || (rest.length >= 2 && unresolved(fn!, ctx) && mayBeFunction(fn!, ctx));
+      // Another object's member of that name may be any function.
+      const holder = unwrap((run as MemberExpression).object);
+      if (globalName(holder, ctx.scopes) === "Array.prototype" || holder.type === "ArrayExpression") return;
+      writing ||= unresolved(callee.object, ctx);
+      return;
+    }
     if (callback && given) writing = callback.type === "SpreadElement" || (unresolved(callback, ctx) && mayBeFunction(callback, ctx));
     else if ((global === undefined || global.startsWith("Function.")) && (name === "call" || name === "apply" || name === "bind"))
       writing = unresolved(callee.object, ctx);
@@ -848,7 +909,10 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       return;
     }
     if (name === undefined) {
-      // A method called by a name the analyzer cannot read may be any write of its record.
+      // A method called by a name the analyzer cannot read may be any write of its record; one of
+      // several names it reads is a write only if one of them is.
+      const named = ctx.valueOf(callee.property);
+      if (callee.computed && named.length > 0 && named.every((v) => v.kind === "Str" && !TAKEN.has(v.value))) return;
       if (callee.computed && mayBeRecord(record, ctx))
         noteWrite(ctx, {
           what: `${sourceName(record) || "a record"}[…]()`,
@@ -864,8 +928,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     // per row (`select(…).forEach(fn)`); an Optional, once at most. One it cannot resolve to a
     // function (`fn.bind(this)`, `obj.method`, a factory's result, `a ? f : g`, `list[i]`, a
     // spread) is a step it cannot place.
+    if ((ROW_CALLBACKS.has(name) || name === "ifPresent") && optional(record, ctx)) {
+      for (const arg of node.arguments) if (isFunction(unwrap(arg))) onceRun.set(unwrap(arg), { fn: ctx.fn.node, looped: ctx.loops.length > 0 });
+      return;
+    }
     if (ROW_CALLBACKS.has(name) && ctx.valueOf(record).some((v) => v.kind === "GQ" || v.kind === "Unknown")) {
-      if (optional(record, ctx)) return;
       for (const arg of node.arguments) {
         const fn = arg.type === "SpreadElement" ? undefined : callbackOf(arg, ctx);
         if (fn) iterations.push({ record, kind: "callback", node: fn, fn: ctx.fn.node });
@@ -891,12 +958,37 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     if (!matches.length) return;
     const arg = node.arguments[0];
     noteWrite(ctx, {
+      ...(name === "insertOrUpdate" ? { selects: node.arguments } : {}),
       what: helper ? `${a4s ? "A4S" : sourceName(record) || "a value"}.mustUpdate()` : `${name}()`,
       bulk: matches.some((m) => m.entry.rule === "WRITE-BULK"),
       unread: false,
       record: helper ? (arg && arg.type !== "SpreadElement" ? arg : undefined) : record,
       start: node.start,
       line: lineOf(callee.property),
+    });
+  };
+
+  // A GlideMultipleUpdate or GlideMultipleDelete writes every row its conditions select (FIX-120).
+  const reachNew = (node: NewExpression, ctx: WalkContext): void => {
+    const name = ctx
+      .valueOf(node)
+      .find((v) => v.kind === "Class")
+      ?.name.replace(/^global\./, "");
+    if (name !== "GlideMultipleUpdate" && name !== "GlideMultipleDelete") return;
+    noteWrite(ctx, { what: name, bulk: true, unread: false, record: node, start: node.start, line: lineOf(node) });
+  };
+
+  // A record's member under a name the analyzer cannot read, used as a tag, is called with the record as `this` (FIX-120).
+  const reachTag = (node: TaggedTemplateExpression, ctx: WalkContext): void => {
+    const tag = unwrap(node.tag);
+    if (tag.type !== "MemberExpression" || !tag.computed || ctx.values.stringOf(tag.property) !== undefined || !mayBeRecord(tag.object, ctx)) return;
+    noteWrite(ctx, {
+      what: `${sourceName(tag.object) || "a record"}[…]()`,
+      bulk: true,
+      unread: true,
+      record: unwrap(tag.object),
+      start: node.start,
+      line: lineOf(tag.property),
     });
   };
 
@@ -1083,8 +1175,17 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         if (!keys) keysMemo.set(node, (keys = recordKeys(node, ctx)));
         return keys;
       };
-      const meets = (a: RecordKeys, b: RecordKeys): boolean => a === "unknown" || b === "unknown" || [...a].some((key) => b.has(key));
       const repeats = (w: WriteSite): boolean => w.looped || (w.fn.type !== "Program" && calls!.repeats(w.fn, ctx));
+      /** As `repeats`, with the function an Optional calls run once where it is given (FIX-120). */
+      const runsAgain = (w: WriteSite): boolean => {
+        if (w.looped) return true;
+        let fn = w.fn;
+        for (let once = onceRun.get(fn); once; once = onceRun.get(fn)) {
+          if (once.looped) return true;
+          fn = once.fn;
+        }
+        return fn.type !== "Program" && calls!.repeats(fn, ctx);
+      };
       /** Whether `w` runs once per row `step` steps to: `doubt` where the analyzer cannot place the step or the write. */
       const stepped = (step: Iteration, w: WriteSite): "yes" | "doubt" | undefined => {
         if (step.kind === "unplaced") return repeats(w) ? "doubt" : undefined;
@@ -1105,18 +1206,62 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // script with a write the analyzer cannot rule out (see `writing`, and every write it
       // records). A script with none only reads, and keeps its verdict (review round 2).
       const ruledIn = writing || writes.some((w) => !w.maybe);
-      const reachOf = (use: FieldUse): Reach | undefined => {
-        if (use.own || !calls) return undefined;
-        const mine = keysOf(use.record);
-        const steps = iterations.filter((step) => meets(mine, keysOf(step.record)));
-        let found: Reach | undefined;
-        for (const w of writes) {
-          if ((found && found.start <= w.start) || (w.maybe && !ruledIn)) continue;
-          const theirs = keysOf(w.record);
-          if (meets(mine, theirs) && (w.bulk || repeats(w))) {
-            found = { what: w.what, line: w.line, start: w.start, row: !w.bulk, doubt: mine === "unknown" || theirs === "unknown" || w.unread };
-            continue;
+      const reader = filters.reader(ctx, keysOf);
+      const reachMemo = new Map<string, Reach | undefined>();
+      /** The first write of the record's own rows, or of rows its values select. */
+      const ownReach = (record: AnyNode | undefined): Reach | undefined => {
+        if (!calls) return undefined;
+        const mine = keysOf(record);
+        const key = mine === "unknown" ? mine : [...mine].sort().join();
+        if (!reachMemo.has(key)) reachMemo.set(key, firstReach(mine));
+        return reachMemo.get(key);
+      };
+      /** A write of a query that got this one's conditions reaches what they select too. */
+      const reachOf = (record: AnyNode | undefined): Reach | undefined => ownReach(record) ?? copiedTo(keysOf(record)).reach;
+      /** The writes whose rows are selected by values from each record's rows, by record key; under `unknown`, by values the analyzer cannot follow. */
+      let valueWrites: Map<string, WriteSite[]> | undefined;
+      const writesBy = (mine: RecordKeys): readonly WriteSite[] => {
+        if (!valueWrites) {
+          valueWrites = new Map();
+          for (const w of writes) {
+            if (w.maybe || !(w.bulk || runsAgain(w))) continue;
+            const from = reader.sources(w.record, w.selects ?? []);
+            const keys = from === "unknown" ? from : new Set(from.flatMap((of) => (of === "unknown" ? [of] : [...of])));
+            for (const key of keys === "unknown" ? [keys] : keys) {
+              const held = valueWrites.get(key);
+              if (held) held.push(w);
+              else valueWrites.set(key, [w]);
+            }
           }
+        }
+        if (mine === "unknown") return valueWrites.size > 0 && reader.rowsRead(mine) ? [...valueWrites.values()].flat() : [];
+        return [...mine].flatMap((key) => valueWrites!.get(key) ?? []).concat(reader.rowsRead(mine) ? (valueWrites.get("unknown") ?? []) : []);
+      };
+      /** The sites on a record that may be `mine`, without a look at every other record's. */
+      const byRecord = <T extends { readonly record: AnyNode | undefined }>(sites: readonly T[]): ((mine: RecordKeys) => readonly T[]) => {
+        const held = new Map<string, T[]>();
+        for (const site of sites) {
+          const keys = keysOf(site.record);
+          for (const key of keys === "unknown" ? [keys] : keys) {
+            const on = held.get(key);
+            if (on) on.push(site);
+            else held.set(key, [site]);
+          }
+        }
+        return (mine) => (mine === "unknown" ? sites : [...new Set([...mine, "unknown"].flatMap((key) => held.get(key) ?? []))]);
+      };
+      let writesOn: ((mine: RecordKeys) => readonly WriteSite[]) | undefined;
+      let stepsOn: ((mine: RecordKeys) => readonly Iteration[]) | undefined;
+      const firstReach = (mine: RecordKeys): Reach | undefined => {
+        let found: Reach | undefined;
+        const counts = (w: WriteSite): boolean => !(found && found.start <= w.start) && !(w.maybe && !ruledIn);
+        for (const w of (writesOn ??= byRecord(writes))(mine)) {
+          if (!counts(w) || !(w.bulk || repeats(w))) continue;
+          found = { what: w.what, line: w.line, start: w.start, row: !w.bulk, doubt: mine === "unknown" || keysOf(w.record) === "unknown" || w.unread };
+        }
+        const steps = (stepsOn ??= byRecord(iterations))(mine);
+        for (const w of steps.length > 0 ? writes : []) {
+          if (!counts(w)) continue;
           for (const step of steps) {
             const how = stepped(step, w);
             if (!how) continue;
@@ -1130,15 +1275,69 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             break;
           }
         }
+        if (found) return found;
+        // FIX-120: a write of other rows, selected by values that come, or may come, from this
+        // query's rows (their sys_ids kept in a list and written after the loop).
+        for (const w of writesBy(mine)) {
+          if (found && found.start <= w.start) continue;
+          found = { what: w.what, line: w.line, start: w.start, row: !w.bulk, doubt: true, values: true };
+        }
         return found;
       };
 
+      /**
+       * What gets a record's conditions: `gr.addEncodedQuery(other.getEncodedQuery())`, and a
+       * GlideQuery given to `where`; straight or through other copies. `reach` is the first write
+       * that reaches what they select there, `tables` the tables of the records so written.
+       */
+      interface Copied {
+        reach: Reach | undefined;
+        tables: ReadonlySet<string | null>;
+      }
+      const NOT_COPIED: Copied = { reach: undefined, tables: new Set() };
+      let copied: Map<string, Copied> | undefined;
+      const copiedTo = (mine: RecordKeys): Copied => {
+        copied ??= readCopies();
+        const all = mine === "unknown" ? [] : [...mine].flatMap((key) => copied!.get(key) ?? []);
+        return all.length > 1 ? all.reduce(joined) : (all[0] ?? NOT_COPIED);
+      };
+      /** Of two reaches the one held stays, and a table the analyzer cannot tell stands for all: what is held only grows. */
+      const joined = (a: Copied, b: Copied): Copied => {
+        const tables = new Set([...a.tables, ...b.tables]);
+        return { reach: a.reach ?? b.reach, tables: tables.has(null) || tables.size > MAX_UNION ? new Set([null]) : tables };
+      };
+      /** Each record's, by its key, carried back from the records that get its conditions until nothing changes (queries may be copied in a circle). */
+      const readCopies = (): Map<string, Copied> => {
+        const from = new Map<string, Set<string>>();
+        const out = new Map<string, Copied>();
+        const changed: string[] = [];
+        const add = (key: string, more: Copied): void => {
+          const held = out.get(key) ?? NOT_COPIED;
+          const next = joined(held, more);
+          if (next.reach === held.reach && [...next.tables].every((t) => held.tables.has(t))) return;
+          out.set(key, next);
+          changed.push(key);
+        };
+        for (const use of filters.uses) {
+          const given = use.kind === "nested" ? [use.inner] : use.kind === "query" && use.query ? (reader.query(use.query)?.copies ?? []) : [];
+          if (given.length === 0) continue;
+          const to = reader.origin(use.on);
+          const reach = ownReach(to.record);
+          const keys = keysOf(to.record);
+          for (const key of given.map(keysOf).flatMap((of) => (of === "unknown" ? [] : [...of]))) {
+            if (reach) add(key, { reach, tables: new Set(to.tables) });
+            for (const target of keys === "unknown" ? [] : keys) from.set(target, (from.get(target) ?? new Set()).add(key));
+          }
+        }
+        for (let key = changed.pop(); key !== undefined; key = changed.pop()) for (const source of from.get(key) ?? []) add(source, out.get(key)!);
+        return out;
+      };
       // FIX-095: a negated condition's value that its field cannot hold excludes nothing; on a
       // query the script writes in bulk, the finding is certain and says what the write reaches.
-      // Certain only where the knowledge proves that no row holds the value (review round 1): a
-      // value that may be a sys_id or a key after all, a child table's or an inactive choice, or a
-      // stored value in other letter case stays a warning, whose words say what holds unless it
-      // is so. `NOT LIKE` and `DOES NOT CONTAIN` are reported on a bulk write's query only: a read
+      // A value the knowledge does not prove void (one that may be a sys_id or a key after all, a
+      // child table's or an inactive choice, a stored value in other letter case) is not proven to
+      // exclude a row either: certain too, its words say what holds unless it is so (FIX-120).
+      // `NOT LIKE` and `DOES NOT CONTAIN` are reported on a bulk write's query only: a read
       // keeps its verdict.
       const checkValues = (use: FieldUse, table: string, def: FieldDef): void => {
         const op = use.op;
@@ -1152,7 +1351,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           negated,
           list: LIST_OPERATORS.has(op),
           values: use.values.flatMap((v) => (LIST_OPERATORS.has(op) ? v.split(",") : [v])).map((v) => v.trim()),
-          bulk: () => (reach === null ? (reach = negated ? reachOf(use) : undefined) : reach),
+          bulk: () => (reach === null ? (reach = negated && !use.own ? reachOf(use.record) : undefined) : reach),
         };
         // A field that holds a sys_id: a reference, the record's own (review round 1: GUID fields),
         // or a document_id, whose table another field names (review round 2).
@@ -1160,21 +1359,28 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         if (type === "reference") checkSysId(use, def, { kind: "reference", target: def.reference }, compared);
         else if (type === "guid") checkSysId(use, def, { kind: "own", target: table }, compared);
         else if (type === "document_id") checkSysId(use, def, { kind: "document", target: "" }, compared);
+        else if (type === "glide_list") checkSysId(use, def, { kind: "list", target: def.reference }, compared);
         else checkChoice(use, table, def, compared);
       };
 
-      /** What holds the sys_id: a reference to `target`, the record of `target` itself, or a document_id, whose table varies. */
-      type Holder = { kind: "reference" | "own" | "document"; target: string };
+      /**
+       * What holds the sys_id: a reference to `target`, the record of `target` itself, a
+       * document_id, whose table varies, or a glide_list, which holds several and, in some lists,
+       * other text: the knowledge does not tell which, so only a sys_id is known to be held (FIX-120).
+       */
+      type Holder = { kind: "reference" | "own" | "document" | "list"; target: string };
       const checkSysId = (use: FieldUse, def: FieldDef, { kind, target }: Holder, { like, negated, list, values, bulk }: Compared): void => {
         if (kind === "reference" && KEYED_BY_NAME.has(target)) return;
         const document = kind === "document";
-        const ancestors = document ? [] : schema.ancestors(target);
-        const named = document ? NAMED_SYS_IDS : NAMED_SYS_IDS.filter((n) => ancestors.some((t) => n.tables.includes(t)));
+        const several = kind === "list";
+        const ancestors = document || several ? [] : schema.ancestors(target);
+        const named = several ? [] : document ? NAMED_SYS_IDS : NAMED_SYS_IDS.filter((n) => ancestors.some((t) => n.tables.includes(t)));
         const byName = kind === "reference" && MAYBE_KEYED_BY_NAME.has(target);
         const records = document ? "records" : `${target} records`;
         const record = document ? "a record's" : `a ${target} record's`;
         // How a value that is no hex sys_id may still be held; undefined when it cannot be.
         const doubt = (v: string): { is: string; unless: string } | undefined => {
+          if (several) return { is: "is not one, and the knowledge does not tell whether the list holds other text too", unless: "it does" };
           // A sys_id that is a name, in any letter case (review round 2: `GLOBAL` as `global`).
           const id = named.find((n) => (like ? contains(n.id, v) : n.id === v.toLowerCase()));
           if (id) {
@@ -1202,10 +1408,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             return { is: "can be part of one only if the platform reads % and _ in it as wildcards", unless: "it does" };
           return undefined;
         };
-        const empty = (v: string): boolean => !unchecked(v) && (like ? !partOfSysId(v) : !SYS_ID.test(v));
+        const empty = (v: string): boolean =>
+          !unchecked(v) && (several ? !v.split(",").every((part) => SYS_ID.test(part.trim())) : like ? !partOfSysId(v) : !SYS_ID.test(v));
         // No value of the condition can match: it speaks for the whole condition.
         const whole = !list || values.every((v) => empty(v) && !doubt(v));
-        const display = document ? undefined : (schema.fields(target).find((f) => f.display)?.field ?? "name");
+        const display = document || several ? undefined : (schema.fields(target).find((f) => f.display)?.field ?? "name");
         const suggestion =
           display === undefined ? undefined : kind === "own" ? [...use.path.split(".").slice(0, -1), display].join(".") : `${use.path}.${display}`;
         const subject =
@@ -1213,7 +1420,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             ? `${def.field} holds the ${target} record's sys_id`
             : document
               ? `${def.field} holds the sys_id of a record of the table ${def.dependentOnField ? `its ${def.dependentOnField} field names` : "another field names"}`
-              : `${def.field} is a reference to ${target}, which stores a sys_id${byName ? " (in some references, the table's name)" : ""}`;
+              : several
+                ? `${def.field} is a list of ${target ? `${target} ` : ""}sys_ids`
+                : `${def.field} is a reference to ${target}, which stores a sys_id${byName ? " (in some references, the table's name)" : ""}`;
         for (const value of values) {
           if (!empty(value)) continue;
           const reached = bulk();
@@ -1233,7 +1442,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
               : suggestion === undefined
                 ? "Look the record up and use its sys_id."
                 : `Compare ${suggestion} with the display value, or look the record up and use its sys_id.`,
-            ...(reached && !why ? { certain: "warn" as const } : {}),
+            ...(reached ? { certain: "warn" as const } : {}),
           });
         }
       };
@@ -1301,15 +1510,12 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           const reached = negated ? bulk() : undefined;
           if (like && !reached) return;
           let tail = "";
-          let certain = {};
+          const certain = reached ? { certain: "warn" as const } : {};
           if (reached) {
             const why = doubt(value);
             whole ??= values.every((v) => !held(v) && doubt(v) === undefined);
             if (why) tail = ` ${why.is}. Unless ${why.unless}, it excludes no row.${reachSentence(reached, false, value, "If so,")}`;
-            else {
-              tail = reachSentence(reached, whole, value, choiceLead(whole, value));
-              certain = { certain: "warn" as const };
-            }
+            else tail = reachSentence(reached, whole, value, choiceLead(whole, value));
           }
           const byLabel = choices.find((c) => c.label.trim().toLowerCase() === value.toLowerCase());
           if (byLabel) {
@@ -1408,6 +1614,191 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         );
       };
 
+      // FIX-120: the conditions of a query the script writes in bulk, in every form that adds one.
+      // A negated condition whose value the analyzer reads goes through the value checks above, on
+      // every table its record may be on; one it cannot read, or whose record's table it cannot
+      // tell, is not known to narrow the write, and is certain as a void value is.
+      const unreadCondition = (use: ConditionUse, how: string, what: string, reached: Reach, negates: boolean): void =>
+        report(
+          "KB-UNREAD-CONDITION",
+          { node: use.node, how },
+          `${how}: ${what}, so it is not known whether this condition, which ${negates ? "excludes" : "may exclude"} rows, narrows the write. So ${reachWrite(reached)} may reach the rows it was to spare.`,
+          {
+            fix: "Write the condition so that the analyzer can read it: addQuery with a literal field, operator and value (a sys_id for a reference, looked up in a read first; the stored value for a choice), on a record of one literal table.",
+            certain: "warn",
+          },
+        );
+      /** One negated (or unreadable) condition on a field: `undefined` for a part the analyzer cannot read. */
+      interface Negated {
+        fields: readonly string[] | undefined;
+        /** Negated operators, upper case; undefined when it cannot be read. */
+        ops: readonly string[] | undefined;
+        values: (list: boolean) => readonly string[] | undefined;
+        how: (field: string) => string;
+        direct: boolean;
+      }
+      const checkNegated = (use: ConditionUse, on: AnyNode | undefined, tables: ReadonlyArray<string | null>, negated: Negated): void => {
+        const reached = reachOf(on);
+        if (!reached) return;
+        const { fields, ops } = negated;
+        const negates = ops !== undefined;
+        const unread = (how: string, what: string): void => unreadCondition(use, how, what, reached, negates);
+        if (!fields) return unread(`${use.how}()`, "the analyzer cannot read the condition's field");
+        for (const name of fields) {
+          const path = name.split("$")[0] ?? name;
+          const how = negated.how(name);
+          if (TEXT_QUERY_FIELDS.has(path)) continue;
+          if (tables.includes(null)) {
+            unread(how, "the analyzer cannot tell which table the record is on");
+            continue;
+          }
+          const known = (tables as readonly string[]).filter(checkable);
+          // The knowledge has no fields of any of its tables: KB-UNKNOWN-TABLE's, or a view's.
+          if (known.length === 0) continue;
+          const results = known.map((table) => ({ table, at: resolve(table, path) }));
+          // KB-UNKNOWN-FIELD reports a name no table has, where it reads the condition.
+          if (negated.direct && results.every((r) => !r.at.ok)) continue;
+          const missing = results.find((r) => !r.at.ok);
+          if (missing) {
+            unread(how, `${missing.table} has no field '${path}' in the knowledge`);
+            continue;
+          }
+          if (!ops) {
+            unread(how, "the analyzer cannot read the condition's operator");
+            continue;
+          }
+          for (const op of ops) {
+            if (!NEGATED.has(op) && !NEGATED_LIKE.has(op)) {
+              unread(how, `the analyzer does not read the operator '${op}'`);
+              continue;
+            }
+            const list = LIST_OPERATORS.has(op);
+            const values = negated.values(list);
+            if (!values) {
+              unread(how, "the analyzer cannot read the condition's value");
+              continue;
+            }
+            const parts = list ? values.flatMap((v) => v.split(",")) : values;
+            if ((list || NEGATED_LIKE.has(op)) && parts.every((v) => v.trim() === "")) {
+              unread(how, "the condition has no value to exclude");
+              continue;
+            }
+            if (!NEGATED_LIKE.has(op) && parts.some((v) => v !== v.trim())) {
+              unread(how, "a value has a space around it, which may be compared too");
+              continue;
+            }
+            for (const { table, at } of results) {
+              if (!at.ok) continue;
+              const type = at.field?.type.toLowerCase() ?? SYSTEM_TYPES.get(path.slice(path.lastIndexOf(".") + 1));
+              if (type === undefined) {
+                unread(how, `the knowledge has no definition of '${path}' on ${table}`);
+                continue;
+              }
+              // A `javascript:` value runs on the instance: the session user's sys_id is the one it is known to give.
+              const users = at.field?.type.toLowerCase() === "guid" ? at.table : at.field?.reference;
+              const held = (type === "reference" || type === "guid" || type === "glide_list") && users === "sys_user";
+              const script = parts.find((v) => /^\s*javascript:/i.test(v) && !(held && SESSION_USER_SCRIPT.test(v)));
+              if (script !== undefined || (!held && parts.includes(SESSION_USER_ID))) {
+                unread(how, "the condition's value is computed on the instance");
+                continue;
+              }
+              const odd =
+                (at.field && type === "guid") || schema.choices(at.table, at.field?.field ?? path).length > 0
+                  ? undefined
+                  : parts.find((v) => v.trim() !== "" && v !== "NULL" && !fits(type, v, NEGATED_LIKE.has(op), at.table));
+              if (odd !== undefined) unread(how, `'${odd}' is no value the knowledge shows a field of type ${type} to hold`);
+              else if (at.field)
+                checkValues(
+                  { node: use.node, how, tables: [at.table], path, role: "filter", op, values: [...values], ...(on ? { record: on } : {}) },
+                  at.table,
+                  at.field,
+                );
+            }
+          }
+        }
+      };
+      /** Whether a field of a type with a closed form may hold `value` (a text match: a value that contains it). */
+      const fits = (type: string, value: string, like: boolean, table: string): boolean => {
+        // A row's class is its table or one that extends it.
+        if (type === "sys_class_name")
+          return like ? [table, ...schema.descendants(table)].some((t) => contains(t, value)) : schema.ancestors(value).includes(table);
+        if (type === "table_name") return like ? schema.tableNames().some((t) => contains(t, value)) : schema.hasTable(value);
+        const form = VALUE_FORMS.get(type);
+        return !form || (like ? form.part.test(value) : form.whole.test(value) && (form !== DATE_FORM || isDate(value)));
+      };
+      const parsedTexts = new Map<string, ReturnType<typeof parseEncodedQuery>>();
+      /** A part the analyzer cannot read may end a condition, so that what follows it begins one: `'a=1' + sep + 'state!=7'`. */
+      const negatesAfterUnknown = (text: string): boolean =>
+        text.split("^").some((term) => term.includes(UNKNOWN_OPERAND) && /!|<>|NOT/.test(term.slice(term.indexOf(UNKNOWN_OPERAND) + UNKNOWN_OPERAND.length)));
+      const checkCondition = (use: ConditionUse): void => {
+        const { record: on, tables: own } = reader.origin(use.on);
+        // A copied condition is one on the tables of the records that got it too.
+        const tables = [...new Set([...own, ...copiedTo(keysOf(on)).tables])];
+        const unread = (how: string, what: string): void => {
+          const reached = reachOf(on);
+          if (reached) unreadCondition(use, how, what, reached, false);
+        };
+        if (use.kind === "taken") return unread(use.how, "the method is taken without a call, so the analyzer cannot read the conditions it adds");
+        if (use.kind === "nested") {
+          if (keysOf(use.inner) === "unknown") unread(`${use.how}()`, "the analyzer cannot follow the query given to it");
+          return;
+        }
+        if (use.kind === "field") {
+          const ops = use.op === "=" ? ["="] : use.op && reader.strings(use.op);
+          const negating = ops?.map((op) => op.trim().toUpperCase()).filter((op) => NEGATING.test(op));
+          if (negating ? negating.length === 0 : use.loose) return;
+          checkNegated(use, on, tables, {
+            fields: use.field && reader.strings(use.field),
+            ops: negating,
+            values: (list) => use.value && (list ? reader.list(use.value) : reader.strings(use.value)),
+            how: (field) => `${use.how}('${field}')`,
+            direct: use.direct,
+          });
+          return;
+        }
+        const query = use.query && reader.query(use.query);
+        const unreadQuery = (): void => unread(`${use.how}()`, "the analyzer cannot read the whole encoded query");
+        if (!query) {
+          const text = reader.unseenText();
+          if (!text) return unreadQuery();
+          return unread(
+            `${use.how}()`,
+            `the analyzer cannot read the whole encoded query, and a part of it may hold the text on line ${lineOf(text)}, which negates a condition (if it is a value, give it to addQuery as its own argument)`,
+          );
+        }
+        const checked = new Set<string>();
+        for (const text of query.texts) {
+          let parsed = parsedTexts.get(text);
+          if (!parsed) parsedTexts.set(text, (parsed = parseEncodedQuery(text)));
+          // A query that does not parse is read only where nothing in it negates or is unknown.
+          // The conditions of a related list query are not read, nor is `<>`, which reads as `<`.
+          const unparsed = parsed.errors.length > 0 || text.includes("RLQUERY") || text.includes("<>");
+          if ((unparsed && (text.includes(UNKNOWN_OPERAND) || /!|<>|NOT/i.test(text))) || negatesAfterUnknown(text)) {
+            unreadQuery();
+            continue;
+          }
+          for (const term of parsed.groups.flatMap((group) => group.terms)) {
+            if (!term.field || !term.operator || !NEGATING.test(term.operator)) continue;
+            const value = term.value ?? "";
+            // The same condition in several of the texts is one.
+            const same = JSON.stringify([term.field.name, term.operator, value]);
+            if (checked.has(same)) continue;
+            checked.add(same);
+            checkNegated(use, on, tables, {
+              fields: [term.field.name],
+              ops: [term.operator],
+              values: () => (value.includes(UNKNOWN_OPERAND) ? undefined : [value]),
+              how: (field) => `${use.how}() field '${field}'`,
+              direct: use.direct,
+            });
+          }
+        }
+      };
+      const checkConditions = (): void => {
+        if (writes.length === 0) return;
+        for (const use of filters.uses) checkCondition(use);
+      };
+
       const roleOf = (role: FieldRole): Role => (role === "orderBy" ? "order" : role === "groupBy" ? "group" : "filter");
 
       // FIX-008: a field written as its label needs no knowledge to be reported; a knowledge read
@@ -1487,7 +1878,15 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           }
         }
         for (const use of fieldUses) checkField(use);
+        checkConditions();
       } catch {
+        // A bulk write whose conditions were not checked is not known to be narrowed (FIX-120).
+        const use = filters.uses.find((u) => u.kind !== "field" || u.op !== "=");
+        const write = writes.find((w) => !w.maybe && (w.bulk || w.looped || w.fn.type !== "Program"));
+        if (use && write) {
+          const reached = { what: write.what, line: write.line, start: write.start, row: false, doubt: true };
+          unreadCondition(use, `${use.how}()`, "the check of the script's conditions failed", reached, false);
+        }
         return;
       }
       if (knowledge.stale && (tableUses.length || fieldUses.length || queryUses.length)) {
@@ -1509,10 +1908,14 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     name: "kb-reach",
     enter: {
       CallExpression: reachCall,
-      TaggedTemplateExpression: noteCall,
+      TaggedTemplateExpression(node, ctx) {
+        noteCall(node, ctx);
+        reachTag(node, ctx);
+      },
       MemberExpression: reachMember,
       ObjectPattern: reachPattern,
+      NewExpression: reachNew,
     },
   };
-  return composeRules("kb", [calls.rule, reach, own]);
+  return composeRules("kb", [calls.rule, reach, filters.rule, own]);
 }

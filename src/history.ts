@@ -31,6 +31,16 @@
 // the append alone, so a scrub or a `history purge --before` that rewrites the file under that
 // lock keeps it, and it returns only once the line is flushed to disk (fsync; on creation its
 // folder too, where the platform allows). A write-mode run sends nothing until that returns.
+//
+// Generated scripts (B-038, OD-56 I4-Q23): the lines of a script the CLI generates itself (a story's
+// preview, apply and CHECK, `history resolve`'s read, once they are built) are to be built by
+// `generatedLine` and `generatedFinishedLine`. The started line keeps the generator's name and
+// version, the story and the step, and HMACs of the script's body (a fixed text that reads
+// A4S.params) and of its canonical input (the POST's parameters) under the instance key's history
+// key, never the body or a value of the input; the finished line keeps the outcome's codes, never a
+// message. `regenerate` builds the body again from the input, which the POST needs, where the
+// story keeps it (not on `confidential`, where nothing can be regenerated, by design).
+// The agent's own scripts (`run`) keep their text, masked (B-276), and carry no `generated`.
 
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -54,9 +64,11 @@ import {
   writeSync,
 } from "node:fs";
 import path from "node:path";
+import { canon, signedText } from "./canon.js";
 import { dataHome } from "./config.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { MASK_VERSION, maskLogLine, maskScript } from "./mask.js";
+import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
 
 /** The version of every line this CLI appends (B-239: keyed fingerprints only). Readers take v2 lines too. */
@@ -69,7 +81,20 @@ export function isLineVersion(value: unknown): value is LineVersion {
   return value === 2 || value === HISTORY_VERSION;
 }
 
-export type HistoryCommand = "run" | "discover" | "probe" | "doctor";
+/** `story`: a script the CLI generated for a story's step (B-038), whose line `generatedLine` builds. */
+export type HistoryCommand = "run" | "discover" | "probe" | "doctor" | "story";
+
+/** B-038: the generator of a script the CLI wrote itself: a registered name and its version. */
+export interface GeneratedBy {
+  name: string;
+  version: number;
+}
+
+/** B-038: the story and the step a generated script was posted for. */
+export interface StoryStep {
+  id: string;
+  step: string;
+}
 
 /** One `--file` as the journal keeps it (B-239): its name, its length and an HMAC of its bytes, never its text or a plain hash. */
 export interface JournalFile {
@@ -107,9 +132,16 @@ export interface StartedEntry {
    * without a key. A v2 line held a plain `scriptSha256`: the sweep replaces it from the stored script.
    */
   scriptHmac?: string;
-  /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptHmac` is of the script as sent. */
+  /** The script with its secrets masked (B-276); `scriptMasked` says so, and `scriptHmac` is of the script as sent. Never on a generated line. */
   script?: string;
   scriptMasked?: true;
+  /**
+   * B-038: the generator of a script the CLI generated (`generatedLine`), whose text the line never
+   * keeps; `scriptHmac` is of the generated text and `inputHmac` of its canonical input.
+   */
+  generated?: GeneratedBy;
+  /** B-038: the story and the step of a generated script. */
+  story?: StoryStep;
 }
 
 export interface Outcome {
@@ -246,6 +278,10 @@ export interface HistoryRecord {
   durationMs?: number;
   /** The started line's `scriptHmac` (B-239). */
   scriptHmac?: string;
+  /** B-038: a generated script's generator and its story and step, as the started line names them, and why it keeps no text. */
+  generated?: GeneratedBy;
+  story?: StoryStep;
+  note?: typeof GENERATED_NOTE;
   started?: StartedEntry;
   finished?: FinishedEntry;
   blocked?: BlockedEntry;
@@ -1428,6 +1464,215 @@ function appendDurably(file: string, line: HistoryLine, options: HistoryOptions)
   for (const folder of created ? [dir, ...folders] : folders) fsyncFolder(fs, folder);
 }
 
+/** B-038: what `history show` and `list` say of a generated script's text. */
+export const GENERATED_NOTE = "text not kept: generated from the story's change set";
+
+/**
+ * B-038: a generator of a script the CLI posts itself. Its input is the POST's parameters, an
+ * object, and `generate` makes the script's body: a fixed text that reads its values from
+ * `A4S.params` and never splices one in (OD-53 I4-U20, B-967): the same body for every value.
+ * The caller posts the body wrapped with the run's own nonce and trailer and the input as its
+ * parameters (protocol.ts `wrapScript(body, nonce, params, trailer)`, `params` as `generatedLine`
+ * returns them). `generate` is pure (no clock, nonce, run id or file), so `regenerate` gives the
+ * same body from the same input. The line's `scriptHmac` binds the body, as a `run` line's binds the
+ * script before its wrap, and its `inputHmac` binds the values. A generator for an evidence POST is
+ * named after that POST (`preview`, `apply`, `check`, `history-resolve`). test/history-gen.test.js
+ * holds every registered generator to a fixed body under a changed value, and each evidence POST's to
+ * the body its template posts.
+ */
+export interface ScriptGenerator {
+  /** Lower-case words joined by "-". */
+  readonly name: string;
+  /** A positive integer; a changed text for the same input is a new version, and the old one stays registered while lines name it. */
+  readonly version: number;
+  readonly generate: (input: unknown) => string;
+  /** A golden input (an object canon.v1 takes, kept as a frozen copy): the round-trip test regenerates every registered generator from it. */
+  readonly sample: unknown;
+}
+
+const GENERATOR_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+/** A story's id as `story new` takes it (src/story/cli), and a step's id in the same form. */
+const STORY_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** protocol.ts `nonceTag`: 16 hex digits. */
+const NONCE_TAG = /^[0-9a-f]{16}$/;
+/** The codes a generated script's finished line keeps of its outcome (runner.ts): closed sets, never free text. */
+const OUTCOME_CODES: { readonly [name in "ran" | "failure" | "cancel"]: ReadonlySet<string> } = {
+  ran: new Set<Ran>(["no", "yes", "unknown"]),
+  failure: new Set<FailureKind>(["auth", "instance", "csrf", "transport", "timeout", "script", "unknown", "interrupted", "precondition"]),
+  cancel: new Set<CancelState>(["requested", "failed"]),
+};
+const SYS_ID = /^[0-9a-f]{32}$/;
+const generators = new Map<string, ScriptGenerator>();
+const generatorKey = (name: string, version: number): string => `${name}@${version}`;
+
+function isGeneratedBy(value: unknown): value is GeneratedBy {
+  return (
+    isRecord(value) && typeof value.name === "string" && GENERATOR_NAME.test(value.name) && Number.isSafeInteger(value.version) && (value.version as number) > 0
+  );
+}
+
+function isStoryStep(value: unknown): value is StoryStep {
+  const isId = (id: unknown): boolean => typeof id === "string" && STORY_ID.test(id);
+  return isRecord(value) && isId(value.id) && isId(value.step);
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object") for (const member of Object.values(value)) deepFreeze(member);
+  return Object.freeze(value);
+}
+
+/** Registers a generator, once per name and version (B-038); a bad name or version, a sample canon.v1 refuses, or a second registration throws. */
+export function registerGenerator(generator: ScriptGenerator): void {
+  if (!isGeneratedBy(generator) || typeof generator.generate !== "function")
+    throw new TypeError(`history: a generator needs a name of lower-case words joined by "-", a positive integer version and a generate function`);
+  const key = generatorKey(generator.name, generator.version);
+  if (generators.has(key)) throw new Error(`history: generator ${generator.name} v${generator.version} is registered twice`);
+  const sample: unknown = deepFreeze(canonicalParams(generator.sample));
+  generators.set(key, Object.freeze({ name: generator.name, version: generator.version, generate: generator.generate, sample }));
+}
+
+/** The registered generators, in the order they registered. */
+export function scriptGenerators(): readonly ScriptGenerator[] {
+  return [...generators.values()];
+}
+
+/**
+ * The input as the generator and the POST's parameters take it: the value its canonical JSON (canon.v1;
+ * anything else throws InputError) reads back as, which must be an object.
+ */
+function canonicalParams(input: unknown): Record<string, unknown> {
+  const params: unknown = JSON.parse(canon(input));
+  if (!isRecord(params)) throw new TypeError("history: a generator's input is an object (the POST's parameters)");
+  return params;
+}
+
+/**
+ * B-038: the body the generator `name` at `version` makes of `input`, an object canon.v1 takes; the
+ * generator gets the value its canonical JSON reads back as, so two inputs with one canonical form
+ * give one body. An unknown generator throws.
+ */
+export function regenerate(name: string, version: number, input: unknown): string {
+  const generator = generators.get(generatorKey(name, version));
+  if (!generator) throw new Error(`history: no generator ${name} v${version} is registered`);
+  const text: unknown = generator.generate(canonicalParams(input));
+  if (typeof text !== "string") throw new TypeError(`history: generator ${name} v${version} returned no text`);
+  return text;
+}
+
+/**
+ * The text a generated line's `inputHmac` is an HMAC of: the domain `ai4snow/generated-input/v1`, the
+ * generator `{name, version}` and the input, each canonical on a line of its own (canonical JSON holds
+ * no raw newline), so the input nests no deeper than `regenerate` allows.
+ */
+export function generatedInputText(generator: GeneratedBy, input: unknown): string {
+  return `${signedText("generated-input", { name: generator.name, version: generator.version })}\n${canon(input)}`;
+}
+
+/** What a generated script's started line takes besides its generator and its input (B-038). */
+export interface GeneratedRun {
+  id: string;
+  at: string;
+  instance: string;
+  host: string;
+  user: string;
+  cliVersion: string;
+  /** Each id in the form `story new` takes: lower-case letters, digits, "_" and "-", at most 64. */
+  story: StoryStep;
+  /** The instance key's history key (keys.ts); without one the line keeps no fingerprint, as every line (B-239). */
+  key: DerivedKey | undefined;
+  reason?: string | null;
+  ticket?: string | null;
+  /** protocol.ts `nonceTag` of the nonce the POST is wrapped with: 16 hex digits. */
+  nonceTag?: string;
+}
+
+/**
+ * B-038: the started line of a script the CLI generates, the script's body (`regenerate`'s) and the
+ * parameters (the canonical input) for the caller to post as
+ * `wrapScript(script, runNonce, params, trailer)`. The line's `scriptHmac` is always of that body
+ * and its `inputHmac` of those parameters. The line keeps `generated`, `story`, `scriptHmac` and
+ * `inputHmac` and no flags, and never the body or any value of the input. Of the members it takes
+ * from `run`, the story and step ids, the run id, the time and the nonce tag are held to their fixed
+ * forms; the profile's instance, host and user and the CLI version are kept as every line keeps
+ * them, and the person's `reason` and `ticket` are masked as on every line (B-276). A story POST
+ * writes it (appendHistory) before it posts, and its finished line through `generatedFinishedLine`.
+ */
+export function generatedLine(
+  generator: GeneratedBy,
+  input: unknown,
+  run: GeneratedRun,
+): { line: StartedEntry; script: string; params: Record<string, unknown> } {
+  if (!isGeneratedBy(generator)) throw new TypeError("history: a generated line names its generator by name and positive integer version");
+  if (!isStoryStep(run.story)) throw new TypeError("history: a generated line names its story and step, each in the form story new takes");
+  if (run.nonceTag !== undefined && !NONCE_TAG.test(run.nonceTag)) throw new TypeError("history: a nonce tag is 16 hex digits");
+  if (!RUN_ID.test(run.id) || !isIsoTime(run.at)) throw new TypeError("history: a generated line's id is a run id and its time an ISO instant");
+  const script = regenerate(generator.name, generator.version, input);
+  const { key } = run;
+  const line: StartedEntry = {
+    v: HISTORY_VERSION,
+    kind: "started",
+    id: run.id,
+    at: run.at,
+    command: "story",
+    instance: run.instance,
+    host: run.host,
+    user: run.user,
+    cliVersion: run.cliVersion,
+    flags: {},
+    reason: run.reason ?? null,
+    ticket: run.ticket ?? null,
+    ...(key ? { inputHmac: keyedFingerprint(key, generatedInputText(generator, input)) } : {}),
+    ...(run.nonceTag !== undefined ? { nonceTag: run.nonceTag } : {}),
+    ...(key ? { scriptHmac: keyedFingerprint(key, script) } : {}),
+    generated: { name: generator.name, version: generator.version },
+    story: { id: run.story.id, step: run.story.step },
+  };
+  return { line, script, params: canonicalParams(input) };
+}
+
+/** What a generated script's finished line keeps of its outcome: codes only (B-038). */
+export interface GeneratedOutcome {
+  ok: boolean;
+  ran?: Ran;
+  failure?: FailureKind;
+  cancel?: CancelState;
+}
+
+/**
+ * B-038: the finished line of a generated script. It keeps the outcome's codes (`ok`, `ran`,
+ * `failure`, `cancel`, each from runner.ts's closed set), the duration and the instance's history record id, and never a message: an
+ * instance's error can quote the value a step wrote, so the instance's text stays in its own
+ * execution history and the story's report, never in the journal. A code that is not one throws.
+ */
+export function generatedFinishedLine(
+  id: string,
+  at: string,
+  outcome: GeneratedOutcome,
+  extra: { durationMs?: number; historyId?: string } = {},
+): FinishedEntry {
+  if (!RUN_ID.test(id) || !isIsoTime(at)) throw new TypeError("history: a generated line's id is a run id and its time an ISO instant");
+  if (typeof outcome.ok !== "boolean") throw new TypeError("history: an outcome says ok");
+  const kept: Outcome = { ok: outcome.ok };
+  for (const name of ["ran", "failure", "cancel"] as const) {
+    const code = outcome[name];
+    if (code === undefined) continue;
+    if (typeof code !== "string" || !OUTCOME_CODES[name].has(code)) throw new TypeError(`history: the outcome's ${name} of a generated line is a code`);
+    kept[name] = code;
+  }
+  const { durationMs, historyId } = extra;
+  if (durationMs !== undefined && !(Number.isSafeInteger(durationMs) && durationMs >= 0)) throw new TypeError("history: a duration is whole milliseconds");
+  if (historyId !== undefined && !SYS_ID.test(historyId)) throw new TypeError("history: a history id is a sys_id");
+  return {
+    v: HISTORY_VERSION,
+    kind: "finished",
+    id,
+    at,
+    outcome: kept,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(historyId !== undefined ? { historyId } : {}),
+  };
+}
+
 /**
  * Appends one line to the instance's history (after the sweep) through the durable append, its free
  * text masked first (B-276), and returns the file.
@@ -1481,6 +1726,14 @@ export function readHistory(instance: string, home: string = dataHome(), options
         status: "incomplete",
         ran: "unknown",
         ...(started.scriptHmac ? { scriptHmac: started.scriptHmac } : {}),
+        // B-038: a generated script's line (command story, no script) keeps no text; the record names its generator only from well-formed members.
+        ...(started.command === "story" && !("script" in started) && isGeneratedBy(started.generated)
+          ? {
+              generated: { name: started.generated.name, version: started.generated.version },
+              ...(isStoryStep(started.story) ? { story: { id: started.story.id, step: started.story.step } } : {}),
+              note: GENERATED_NOTE,
+            }
+          : {}),
         started,
       };
       byId.set(started.id, record);

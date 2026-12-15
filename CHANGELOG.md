@@ -98,6 +98,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Added
 
+- The history's line for a script the CLI generates itself (B-038, OD-56): `command: "story"`
+  with `generated: {name, version}`, `story: {id, step}` and HMACs of the text and of its
+  canonical input, never the text or a value of the input, and a `finished` line with the
+  outcome's codes, never a message; `history show` and `list` print `generated`, `story` and
+  `note: "text not kept: generated from the story's change set"`. The text can be generated again
+  from the input (`regenerate`) where the story keeps it (not on `confidential`). No command writes
+  such a line yet: the story's POSTs (B-911, B-916, B-918, B-921) will.
 - Every wrapped `run` reports the instance's clock: `instanceTime: {t0, t1, skewS}`. The wrapper
   reads `new GlideDateTime().getValue()` (UTC, `YYYY-MM-DD HH:MM:SS`) as the first act of
   `before()`, before any check and before the script's first line (`t0`), and again in its closing

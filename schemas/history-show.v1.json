@@ -31,6 +31,7 @@
             "discover",
             "probe",
             "doctor",
+            "story",
             "legacy"
           ]
         },
@@ -65,6 +66,45 @@
         "scriptHmac": {
           "type": "string",
           "description": "B-239: the started line's scriptHmac, an HMAC-SHA256 of the script as sent under the instance key's history key, as <keyId>:<hex>."
+        },
+        "generated": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false,
+          "description": "B-038: the generator of a script the CLI generated for a story's step (command story): its line keeps HMACs of the text and of its canonical input, never the text or a value of the input; the text can be generated again from the input where the story keeps it (not on confidential)."
+        },
+        "story": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "step"
+          ],
+          "additionalProperties": false,
+          "description": "B-038: the story and the step a generated script was posted for."
+        },
+        "note": {
+          "const": "text not kept: generated from the story's change set",
+          "description": "B-038: present with generated: the history keeps no text of a script the CLI generated."
         },
         "started": {
           "type": "object"
@@ -136,7 +176,15 @@
         "command",
         "status"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "dependentRequired": {
+        "generated": [
+          "note"
+        ],
+        "note": [
+          "generated"
+        ]
+      }
     },
     "untrusted": {
       "type": "array",

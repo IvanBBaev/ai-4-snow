@@ -39,6 +39,16 @@ const started = (id, extra = {}) => ({
 const finished = (id, result, v = 2) => ({ v, kind: "finished", id, at: AT, outcome: { ok: true, ran: "yes" }, result, durationMs: 3 });
 const hmac = `0123abcd:${"ab".repeat(32)}`;
 
+/** A file's state as the sweep reads it, from an open file: on Windows, libuv before 1.51 can name another device for a path. */
+function openStat(file) {
+  const fd = nodeFs.openSync(file, "r");
+  try {
+    return nodeFs.fstatSync(fd, { bigint: true });
+  } finally {
+    nodeFs.closeSync(fd);
+  }
+}
+
 /** The lines of one run as each older build wrote them, and whether the scrub has to change them. */
 const WRITERS = {
   0.1: [{ at: AT, options: { scope: "global" }, script: SCRIPT, result: { ok: true, result: [CANARY], logs: [CANARY] } }],
@@ -198,7 +208,7 @@ test("a note of another scrub, or one that does not read, is none: the file is r
     const { home, file } = journal(`${MARKER}\n${clean}`);
     readHistory("dev", home);
     writeFileSync(file, `${MARKER}\n${dirty}${clean}`);
-    const stat = statSync(file, { bigint: true });
+    const stat = openStat(file);
     const signature = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
     writeFileSync(cleanNoteFile(file), JSON.stringify({ ...noteOf(file), signature, offset: Number(stat.size) }));
     const trusting = readFileSync(file, "utf8");
@@ -272,7 +282,7 @@ test(
     for (const kind of ["link", "pipe", "folder"]) {
       const { home, file } = journal(`${MARKER}\n${text(WRITERS["B-017"])}${text(B239)}`);
       // A note that would hide the dirty lines, were it read.
-      const stat = statSync(file, { bigint: true });
+      const stat = openStat(file);
       const note = {
         scrub: 3,
         signature: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,

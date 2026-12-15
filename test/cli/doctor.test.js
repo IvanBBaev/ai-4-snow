@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import {
   caCheck,
@@ -11,6 +12,7 @@ import {
   opensslStoreIsDefault,
   permissionsCheck,
   proxyCheck,
+  runDoctor,
   shadowingCheck,
   foldersCheck,
   transportCheck,
@@ -21,10 +23,12 @@ import { historyFile, readHistory } from "../../build/history.js";
 import { recordAuthFailure } from "../../build/session.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, LOGIN_OK, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
-import { plausible } from "../support/knowledge.mjs";
+import { knowledgeFixture, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const PASSWORD = "CANARY-pw-7f3e9";
+/** Without POSIX modes, or as root, no file is unreadable. */
+const NO_MODES = process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX modes and no root" : false;
 const LOGIN_PAGE = { body: '<form action="login.do"><input name="user_password"></form>' };
 const REJECTED = scriptsBackground(scriptResult(1), { "POST login.do": LOGIN_PAGE, "GET sys.scripts.do": LOGIN_PAGE });
 
@@ -212,9 +216,10 @@ test("permissions: a profile readable by others fails (POSIX)", { skip: process.
 
 test("permissions: a Windows ACL granting Users fails; an unreadable ACL only warns", () => {
   const { env } = setup();
-  assert.equal(permissionsCheck(env, "win32", () => "C:\\x NT AUTHORITY\\SYSTEM:(F)\n").status, "ok");
-  assert.equal(permissionsCheck(env, "win32", () => "C:\\x BUILTIN\\Users:(R)\n").status, "fail");
-  const unknown = permissionsCheck(env, "win32", () => {
+  const check = (readAcl) => permissionsCheck(env, "win32", readAcl);
+  assert.equal(check(() => "x\r\nD:(A;;FA;;;SY)\r\n").status, "ok");
+  assert.equal(check(() => "x\r\nD:(A;;FR;;;BU)\r\n").status, "fail");
+  const unknown = check(() => {
     throw new Error("icacls missing");
   });
   assert.equal(unknown.status, "warn");
@@ -251,7 +256,7 @@ test("tls: SSLKEYLOGFILE warns by name, never its value, in every result; the si
   for (const output of [json, off]) assert.doesNotMatch(JSON.stringify(output), /ssl-keys|\/home\/ann/);
 });
 
-test("ca: a missing or non-PEM NODE_EXTRA_CA_CERTS fails; a PEM file passes; --use-system-ca needs Node 23.8", async () => {
+test("ca: a missing or non-PEM NODE_EXTRA_CA_CERTS fails; a PEM file passes; --use-system-ca is a source on every Node that starts with it (FIX-018)", async () => {
   const dir = tempDir("ai4snow-ca-");
   const pem = path.join(dir, "ca.pem");
   writeFileSync(pem, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
@@ -264,8 +269,10 @@ test("ca: a missing or non-PEM NODE_EXTRA_CA_CERTS fails; a PEM file passes; --u
   writeFileSync(path.join(dir, "der.cer"), "\u0030\u0082binary");
   ctx.env.NODE_EXTRA_CA_CERTS = path.join(dir, "der.cer");
   assert.equal(one((await doctor(ctx)).json, "ca").status, "fail");
-  assert.equal(caCheck({ NODE_OPTIONS: "--use-system-ca" }, "22.13.0").status, "warn");
-  assert.equal(caCheck({ NODE_OPTIONS: "--use-system-ca" }, "24.1.0").status, "ok");
+  for (const system of [caCheck({ NODE_OPTIONS: "--use-system-ca" }), caCheck({}, { execArgv: ["--use-system-ca"] })]) {
+    assert.equal(system.status, "ok");
+    assert.match(system.detail, /plus the system store \(--use-system-ca: /);
+  }
 });
 
 test("ca: OpenSSL's store is named with SSL_CERT_FILE and SSL_CERT_DIR, which choose its certificates, and OPENSSL_CONF, and warns, never showing their values (FIX-017)", async () => {
@@ -281,9 +288,12 @@ test("ca: OpenSSL's store is named with SSL_CERT_FILE and SSL_CERT_DIR, which ch
     "drop --use-openssl-ca, which a protected instance refuses, and trust a corporate CA with NODE_EXTRA_CA_CERTS=<pem file>; make sure you set SSL_CERT_FILE yourself (a repository's editor or terminal settings can set it); unset what you do not need",
   );
   assert.doesNotMatch(JSON.stringify(json), /corp-ca|\/home\/ann/);
-  const all = caCheck({ NODE_OPTIONS: "--use-openssl-ca", SSL_CERT_FILE: "/x/ca.pem", SSL_CERT_DIR: "/x/certs", OPENSSL_CONF: "/x/openssl.cnf" }, "22.13.0", {
-    opensslDefault: false,
-  });
+  const all = caCheck(
+    { NODE_OPTIONS: "--use-openssl-ca", SSL_CERT_FILE: "/x/ca.pem", SSL_CERT_DIR: "/x/certs", OPENSSL_CONF: "/x/openssl.cnf" },
+    {
+      opensslDefault: false,
+    },
+  );
   assert.equal(all.status, "warn");
   assert.match(
     all.detail,
@@ -291,14 +301,14 @@ test("ca: OpenSSL's store is named with SSL_CERT_FILE and SSL_CERT_DIR, which ch
   );
   assert.match(all.hint, /make sure you set SSL_CERT_FILE, SSL_CERT_DIR and OPENSSL_CONF yourself/);
   assert.doesNotMatch(JSON.stringify(all), /\/x\//);
-  const flagOnly = caCheck({ NODE_OPTIONS: "--use-openssl-ca" }, "22.13.0", { opensslDefault: false });
+  const flagOnly = caCheck({ NODE_OPTIONS: "--use-openssl-ca" }, { opensslDefault: false });
   assert.deepEqual([flagOnly.status, flagOnly.detail.split(", ").pop()], ["warn", "from OpenSSL's default file and folder"]);
   // A Node built with OpenSSL's store as its default reads the variables without any flag; alone, the default is only named.
   assert.deepEqual(
-    [caCheck({}, "22.13.0", { opensslDefault: true }).status, caCheck({}, "22.13.0", { opensslDefault: true }).detail],
+    [caCheck({}, { opensslDefault: true }).status, caCheck({}, { opensslDefault: true }).detail],
     ["ok", "trusted CAs: OpenSSL's store (this Node build's default) instead of Node's built-in list, from OpenSSL's default file and folder"],
   );
-  const chosenDir = caCheck({ SSL_CERT_DIR: "/x/certs" }, "22.13.0", { opensslDefault: true });
+  const chosenDir = caCheck({ SSL_CERT_DIR: "/x/certs" }, { opensslDefault: true });
   assert.deepEqual(
     [chosenDir.status, chosenDir.hint],
     ["warn", "make sure you set SSL_CERT_DIR yourself (a repository's editor or terminal settings can set it); unset what you do not need"],
@@ -310,34 +320,26 @@ test("ca: OpenSSL's store is named with SSL_CERT_FILE and SSL_CERT_DIR, which ch
     [{ OPENSSL_CONF: "/x/openssl.cnf", NODE_OPTIONS: "--openssl-config=/x/other.cnf" }, false],
   ]) {
     assert.deepEqual(
-      [caCheck(env, "22.13.0", { opensslDefault }).status, caCheck(env, "22.13.0", { opensslDefault }).detail],
+      [caCheck(env, { opensslDefault }).status, caCheck(env, { opensslDefault }).detail],
       ["ok", "trusted CAs: Node's built-in list"],
       JSON.stringify(env),
     );
   }
-  const conf = caCheck({ OPENSSL_CONF: "/x/openssl.cnf" }, "22.13.0", { opensslDefault: false });
+  const conf = caCheck({ OPENSSL_CONF: "/x/openssl.cnf" }, { opensslDefault: false });
   assert.deepEqual([conf.status, conf.detail.split("; ")[0]], ["warn", "trusted CAs: Node's built-in list"]);
   assert.equal(opensslStoreIsDefault({ target_defaults: { defines: ["NODE_OPENSSL_CONF_NAME=nodejs_conf", "NODE_OPENSSL_CERT_STORE"] } }), true);
   assert.equal(opensslStoreIsDefault({ target_defaults: { defines: ["NODE_OPENSSL_CONF_NAME=nodejs_conf"] } }), false);
 });
 
-test("ca: every result names OpenSSL's store and OPENSSL_CONF, also the --use-system-ca version warning and a failing NODE_EXTRA_CA_CERTS (FIX-017)", () => {
+test("ca: every result names OpenSSL's store and OPENSSL_CONF, also with --use-system-ca and a failing NODE_EXTRA_CA_CERTS (FIX-017)", () => {
   const both = "--use-system-ca --use-openssl-ca";
-  const file = caCheck({ NODE_OPTIONS: both, SSL_CERT_FILE: "/x/ca.pem" }, "22.22.2", { opensslDefault: false });
-  assert.deepEqual(
-    [file.status, file.detail],
-    [
-      "warn",
-      "NODE_OPTIONS has --use-system-ca, which Node 22.22.2 does not support; OpenSSL's store (--use-openssl-ca) instead of Node's built-in list, its file chosen by SSL_CERT_FILE",
-    ],
-  );
-  assert.match(file.hint, /^use Node 23\.8 or newer.*; drop --use-openssl-ca, which a protected instance refuses.*; make sure you set SSL_CERT_FILE yourself/);
-  const conf = caCheck({ NODE_OPTIONS: both, OPENSSL_CONF: "/x/openssl.cnf" }, "22.22.2", { opensslDefault: false });
+  const file = caCheck({ NODE_OPTIONS: both, SSL_CERT_FILE: "/x/ca.pem" }, { opensslDefault: false });
+  assert.equal(file.status, "warn");
+  assert.match(file.detail, /OpenSSL's store \(--use-openssl-ca\) instead of Node's built-in list, its file chosen by SSL_CERT_FILE, plus the system store/);
+  assert.match(file.hint, /^drop --use-openssl-ca, which a protected instance refuses.*; make sure you set SSL_CERT_FILE yourself/);
+  const conf = caCheck({ NODE_OPTIONS: both, OPENSSL_CONF: "/x/openssl.cnf" }, { opensslDefault: false });
   assert.equal(conf.status, "warn");
-  assert.match(
-    conf.detail,
-    /does not support; OpenSSL's store \(--use-openssl-ca\) .*; OPENSSL_CONF chooses the OpenSSL configuration every Node process loads/,
-  );
+  assert.match(conf.detail, /plus the system store .*; OPENSSL_CONF chooses the OpenSSL configuration every Node process loads/);
   assert.match(conf.hint, /make sure you set OPENSSL_CONF yourself/);
   const unreadable = caCheck(
     { NODE_OPTIONS: "--use-openssl-ca", SSL_CERT_DIR: "/x/certs", NODE_EXTRA_CA_CERTS: path.join(tempDir("ai4snow-ca-"), "missing.pem") },
@@ -372,7 +374,7 @@ test("node-options and ca: node's own command line counts as NODE_OPTIONS does; 
 });
 
 test("ca: the system store, from --use-system-ca or NODE_USE_SYSTEM_CA=1, is the keychain on macOS, Windows' store, and elsewhere OpenSSL's file and folder, which SSL_CERT_FILE and SSL_CERT_DIR choose (FIX-017)", () => {
-  const at = (env, platform) => caCheck(env, "24.15.0", { opensslDefault: false, platform });
+  const at = (env, platform) => caCheck(env, { opensslDefault: false, platform });
   for (const env of [{ NODE_USE_SYSTEM_CA: "1" }, { NODE_OPTIONS: "--use-system-ca" }]) {
     const by = env.NODE_OPTIONS ? "--use-system-ca" : "NODE_USE_SYSTEM_CA=1";
     assert.deepEqual(
@@ -504,12 +506,291 @@ test("shadowing: an ai-4-snow program in the working folder fails where the shel
   assert.equal(shadowingCheck({ PATH: "/usr/bin" }, "linux", cwd).status, "ok");
   assert.equal(shadowingCheck({ PATH: ".:/usr/bin" }, "linux", cwd).status, "warn");
   writeFileSync(path.join(cwd, "ai-4-snow.cmd"), "@echo off\r\n");
-  assert.equal(shadowingCheck({ Path: "C:\\Windows" }, "win32", cwd).status, "fail");
-  writeFileSync(path.join(cwd, "ai-4-snow"), "#!/bin/sh\n");
+  const cmd = shadowingCheck({ Path: "C:\\Windows" }, "win32", cwd);
+  assert.deepEqual([cmd.status, cmd.detail], ["fail", "the working folder has ai-4-snow.cmd, which runs instead of the installed ai-4-snow"]);
+  assert.equal(shadowingCheck({ PATH: ".:/usr/bin" }, "linux", cwd).status, "warn", "a POSIX shell does not run ai-4-snow.cmd as ai-4-snow");
+});
+
+test("shadowing: on Windows only what cmd.exe runs without its extension counts, and through PATH what PowerShell and Git Bash run (FIX-018)", () => {
+  const only = (name, env = {}) => {
+    const cwd = tempDir("ai4snow-shadow-");
+    writeFileSync(path.join(cwd, name), "");
+    return shadowingCheck({ Path: "C:\\Windows", ...env }, "win32", cwd).status;
+  };
+  for (const name of ["ai-4-snow.com", "ai-4-snow.exe", "ai-4-snow.bat", "ai-4-snow.js"]) assert.equal(only(name), "fail", name);
+  for (const name of ["ai-4-snow", "ai-4-snow.ps1", "ai-4-snow.md", "ai-4-snow.py"]) assert.equal(only(name), "ok", name);
+  assert.equal(only("ai-4-snow.py", { PATHEXT: ".EXE;.PY" }), "fail", "PATHEXT decides");
+  assert.equal(only("ai-4-snow.js", { PATHEXT: ".COM;.EXE;.BAT;.CMD" }), "ok", "PATHEXT decides");
+  assert.equal(only("ai-4-snow.cmd", { NoDefaultCurrentDirectoryInExePath: "1" }), "ok", "cmd.exe skips the working folder");
+  assert.equal(only("ai-4-snow.cmd", { NoDefaultCurrentDirectoryInExePath: "1", Path: "." }), "fail", "PATH names it");
+  for (const name of ["ai-4-snow", "ai-4-snow.ps1"]) assert.equal(only(name, { Path: "C:\\Windows;." }), "fail", name);
+  assert.equal(only("ai-4-snow", { Path: "C:\\Windows;" }), "ok", "an empty entry is nothing on Windows");
+});
+
+test("shadowing: a folder never counts, whatever its name (FIX-018)", () => {
+  const cwd = tempDir("ai4snow-shadow-");
+  for (const name of ["ai-4-snow", "ai-4-snow.cmd"]) mkdirSync(path.join(cwd, name));
+  assert.equal(shadowingCheck({ Path: "C:\\Windows" }, "win32", cwd).status, "ok");
+  assert.equal(shadowingCheck({ Path: "C:\\Windows;." }, "win32", cwd).status, "warn", "the relative PATH entry itself");
+  assert.equal(shadowingCheck({ PATH: ".:/usr/bin" }, "linux", cwd).status, "warn");
+});
+
+test("shadowing: on POSIX an executable file counts, and only when PATH names the working folder (FIX-018)", { skip: NO_MODES }, () => {
+  const cwd = tempDir("ai4snow-shadow-");
+  const file = path.join(cwd, "ai-4-snow");
+  writeFileSync(file, "#!/bin/sh\n");
+  assert.equal(shadowingCheck({ PATH: ".:/usr/bin" }, "linux", cwd).status, "warn", "not executable: the shell looks further");
+  chmodSync(file, 0o755);
   assert.equal(shadowingCheck({ PATH: "/usr/bin" }, "linux", cwd).status, "ok", "not on PATH");
-  const shadowed = shadowingCheck({ PATH: "/usr/bin::/bin" }, "linux", cwd);
-  assert.equal(shadowed.status, "fail");
-  assert.match(shadowed.detail, /has ai-4-snow, ai-4-snow\.cmd,/);
+  for (const PATH of [".:/usr/bin", "/usr/bin::/bin", "/usr/bin:./"]) {
+    const check = shadowingCheck({ PATH }, "linux", cwd);
+    assert.deepEqual([check.status, check.detail], ["fail", "the working folder has ai-4-snow, which runs instead of the installed ai-4-snow"], PATH);
+  }
+  assert.equal(shadowingCheck({ PATH: "bin:/usr/bin" }, "linux", cwd).status, "warn", "a relative entry that is another folder");
+  assert.equal(shadowingCheck({ PATH: `/usr/bin:${cwd}` }, "linux", cwd).status, "fail", "an absolute entry that is the working folder");
+  assert.equal(shadowingCheck({ PATH: "" }, "linux", cwd).status, "fail", "an empty PATH is the working folder");
+  // The installed program stands earlier on PATH: the shell runs that one, and only the entry itself is a warning.
+  const installed = tempDir("ai4snow-installed-");
+  writeFileSync(path.join(installed, "ai-4-snow"), "", { mode: 0o755 });
+  assert.equal(shadowingCheck({ PATH: `${installed}:.` }, "linux", cwd).status, "warn");
+  assert.equal(shadowingCheck({ PATH: `.:${installed}` }, "linux", cwd).status, "fail");
+  const linked = path.join(tempDir("ai4snow-link-"), "cwd");
+  symlinkSync(cwd, linked);
+  assert.equal(shadowingCheck({ PATH: `${linked}:${installed}` }, process.platform, cwd).status, "fail", "an entry that links to the working folder");
+  // Run from the folder it is installed in, the program is no shadow of itself.
+  const bin = tempDir("ai4snow-bin-");
+  const program = path.resolve("build", "bin.js");
+  const mode = statSync(program).mode & 0o777;
+  chmodSync(program, 0o755);
+  symlinkSync(program, path.join(bin, "ai-4-snow"));
+  try {
+    assert.equal(shadowingCheck({ PATH: `${bin}:/usr/bin` }, process.platform, bin).status, "ok");
+  } finally {
+    chmodSync(program, mode);
+  }
+  const looped = tempDir("ai4snow-shadow-");
+  symlinkSync("ai-4-snow", path.join(looped, "ai-4-snow"));
+  assert.equal(shadowingCheck({ PATH: ".:/usr/bin" }, "linux", looped).status, "warn", "no shell runs a link to itself");
+});
+
+test("folders: a move into the working folder through XDG_* or LOCALAPPDATA warns and names the variable (FIX-018)", () => {
+  const posix = (env, cwd = "/work/repo") => foldersCheck({ HOME: "/home/ann", ...env }, "linux", cwd);
+  for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
+    const check = posix({ [name]: "/work/repo/.state" });
+    assert.equal(check.status, "warn", name);
+    assert.match(check.detail, new RegExp(`; inside the working folder through ${name}$`));
+  }
+  assert.match(posix({ XDG_CONFIG_HOME: "/work/repo/a", XDG_DATA_HOME: "/work/repo/b" }).detail, /through XDG_CONFIG_HOME and XDG_DATA_HOME$/);
+  assert.match(posix({ AI4SNOW_HOME: "/work/repo/a", XDG_DATA_HOME: "/work/repo/b" }).detail, /through AI4SNOW_HOME$/, "the variable that decides");
+  assert.equal(posix({ XDG_CONFIG_HOME: ".state" }).status, "warn", "a relative path counts from the working folder");
+  assert.equal(posix({ XDG_DATA_HOME: "/work/repo/..state" }).status, "warn", "a folder whose name starts with two dots is inside");
+  assert.equal(posix({ XDG_CONFIG_HOME: "/work/other", XDG_DATA_HOME: "/srv/data" }).status, "ok");
+  assert.equal(posix({ AI4SNOW_HOME: "/srv/a4s", XDG_CONFIG_HOME: "/work/repo/.state" }).status, "ok", "AI4SNOW_HOME decides, not XDG_CONFIG_HOME");
+  for (const cwd of ["/home/ann", "/home"])
+    assert.equal(posix({ XDG_CONFIG_HOME: "/home/ann/cfg" }, cwd).status, "ok", `from ${cwd}, where the usual folders are too`);
+  const windows = (env, cwd) => foldersCheck({ USERPROFILE: "C:\\Users\\ann", ...env }, "win32", cwd);
+  assert.match(windows({ LOCALAPPDATA: "D:\\repo\\.state" }, "D:\\repo").detail, /through LOCALAPPDATA$/);
+  assert.equal(windows({ LOCALAPPDATA: "C:\\Users\\ann\\AppData\\Local" }, "D:\\repo").status, "ok");
+});
+
+test("folders: the usual folders, named by a variable, are no move, whatever the working folder (FIX-018)", () => {
+  const config = path.posix.join(homedir(), ".config");
+  if (process.platform !== "win32") assert.equal(foldersCheck({ XDG_CONFIG_HOME: config }, "linux", config).status, "ok");
+  const local = path.win32.join(homedir(), "AppData", "Local");
+  assert.equal(foldersCheck({ LOCALAPPDATA: local }, "win32", local).status, "ok");
+});
+
+test(
+  "folders: a move into the working folder is found behind a link, also to a folder that does not exist yet (FIX-018)",
+  { skip: process.platform === "win32" ? "needs the right to create links" : false },
+  () => {
+    const repo = tempDir("ai4snow-repo-");
+    const link = path.join(tempDir("ai4snow-link-"), "repo");
+    symlinkSync(repo, link);
+    const env = { HOME: tempDir("ai4snow-home-"), XDG_CONFIG_HOME: path.join(link, "not", "yet") };
+    assert.match(foldersCheck(env, process.platform, repo).detail, /through XDG_CONFIG_HOME$/);
+    assert.equal(foldersCheck(env, process.platform, tempDir("ai4snow-other-")).status, "ok");
+  },
+);
+
+test("folders: a move into the working folder is found in another letter case, where the disk takes it for the same folder (FIX-018)", (t) => {
+  const repo = path.join(tempDir("ai4snow-case-"), "repo");
+  mkdirSync(repo);
+  const other = path.join(path.dirname(repo), "REPO");
+  if (!existsSync(other)) return t.skip("the disk tells letter cases apart");
+  const env = { HOME: tempDir("ai4snow-home-"), USERPROFILE: tempDir("ai4snow-home-"), AI4SNOW_HOME: path.join(other, ".s") };
+  assert.equal(foldersCheck(env, process.platform, repo).status, "warn");
+});
+
+/** Runs doctor with `file` at `mode`, and restores it. */
+async function withMode(file, mode, run) {
+  const before = statSync(file).mode & 0o777;
+  chmodSync(file, mode);
+  try {
+    return await run();
+  } finally {
+    chmodSync(file, before);
+  }
+}
+
+test("an unreadable profile fails its check with the code, offline and --online, and the other checks run (FIX-018)", { skip: NO_MODES }, async () => {
+  const ctx = setup();
+  writeInstance(ctx.env, "qa", { password: PASSWORD });
+  const file = path.join(ctx.env.AI4SNOW_HOME, "instances", "dev.env");
+  for (const args of [[], ["-i", "dev"], ["-i", "dev", "--online"]]) {
+    const report = await withMode(file, 0o000, () => doctor(ctx, args, scriptsBackground(undefined)));
+    assert.equal(report.exit, 64, args.join(" "));
+    const check = one(report.json, "profile", "dev");
+    assert.deepEqual([check.status, check.detail], ["fail", `the instance file ${file} cannot be read (EACCES)`]);
+    assert.deepEqual(report.calls, []);
+    if (!args.length) assert.equal(one(report.json, "profile", "qa").status, "ok");
+    if (args.includes("--online")) assert.equal(one(report.json, "probe", "dev").status, "fail");
+  }
+});
+
+test("a profile that is a folder fails its check with the code (FIX-018)", async () => {
+  const ctx = setup();
+  mkdirSync(path.join(ctx.env.AI4SNOW_HOME, "instances", "odd.env"));
+  const report = await doctor(ctx);
+  assert.equal(report.exit, 64);
+  assert.match(one(report.json, "profile", "odd").detail, /odd\.env cannot be read \(E[A-Z]+\)$/);
+});
+
+test("a file in place of the instances folder, and a default that is a folder, fail their checks with the code (FIX-018)", async () => {
+  const ctx = setup();
+  const instances = path.join(ctx.env.AI4SNOW_HOME, "instances");
+  rmSync(instances, { recursive: true });
+  writeFileSync(instances, "");
+  for (const args of [[], ["-i", "dev"], ["-i", "dev", "--online"]]) {
+    const report = await doctor(ctx, args, scriptsBackground(undefined));
+    assert.equal(report.exit, 64, args.join(" "));
+    assert.deepEqual(report.calls, []);
+    for (const name of ["permissions", "default", "profile"]) {
+      const check = report.json.checks.find((c) => c.check === name);
+      assert.deepEqual([check.status, check.detail], ["fail", `the instances folder ${instances} cannot be read (ENOTDIR)`], name);
+    }
+  }
+  const other = setup();
+  const file = path.join(other.env.AI4SNOW_HOME, "default");
+  mkdirSync(file);
+  const check = one((await doctor(other)).json, "default");
+  assert.equal(check.status, "fail");
+  assert.ok(check.detail.startsWith(`the file ${file} cannot be read (E`), check.detail);
+});
+
+test("a fault of doctor itself is no file-system error: it is thrown, not reported as one (FIX-018)", async () => {
+  const { env, cwd } = setup();
+  const inputs = { env, platform: process.platform, cwd, nodeVersion: process.versions.node, now: () => FIXED_NOW, home: dataDir(env) };
+  assert.equal((await runDoctor(inputs)).command, "doctor");
+  await assert.rejects(runDoctor({ ...inputs, cwd: 5 }), { code: "ERR_INVALID_ARG_TYPE" });
+  assert.throws(() => foldersCheck({ AI4SNOW_HOME: path.join(tempDir("ai4snow-home-"), "a\0b") }, process.platform, process.cwd()), {
+    code: "ERR_INVALID_ARG_VALUE",
+  });
+});
+
+test("an unreadable default file, sign-in record, knowledge or state folder is reported with the code (FIX-018)", { skip: NO_MODES }, async () => {
+  const ctx = setup();
+  const data = dataDir(ctx.env);
+  recordAuthFailure(data, "dev", "credentials", () => FIXED_NOW);
+  writeKnowledge("dev", "dev1.service-now.com", plausible(knowledgeFixture("acme-dev")), 1, data, { now: () => new Date(FIXED_NOW) });
+  const builds = path.join(knowledgeDir("dev", data), BUILDS_DIR);
+  const build = path.join(builds, readdirSync(builds)[0]);
+  const file = path.join(ctx.env.AI4SNOW_HOME, "default");
+  writeFileSync(file, "dev\n");
+  for (const [target, name, status] of [
+    [file, "default", "fail"],
+    [path.join(data, "state", "dev", "auth-fail.json"), "auth", "fail"],
+    [path.join(data, "state"), "keys", "fail"],
+    [path.join(data, "state"), "auth", "fail"],
+    ...[knowledgeDir("dev", data), builds, build, path.join(build, "meta.json"), path.join(knowledgeDir("dev", data), CURRENT_FILE)].map((part) => [
+      part,
+      "knowledge",
+      "warn",
+    ]),
+  ]) {
+    const check = one((await withMode(target, 0o000, () => doctor(ctx))).json, name);
+    assert.equal(check.status, status, name);
+    assert.match(check.detail, /\(EACCES\)/, name);
+  }
+  rmSync(file);
+  symlinkSync("default", file);
+  assert.match(one((await doctor(ctx)).json, "default").detail, /cannot be read \(ELOOP\)$/);
+});
+
+test("knowledge: a part that cannot be read beside the build in use is added to what the check says of that build (FIX-018)", { skip: NO_MODES }, async () => {
+  const ctx = setup();
+  const data = dataDir(ctx.env);
+  writeKnowledge("dev", "other.service-now.com", plausible(knowledgeFixture("acme-dev")), 1, data, { now: () => new Date(FIXED_NOW) });
+  const builds = path.join(knowledgeDir("dev", data), BUILDS_DIR);
+  const knowledge = async () => one((await doctor(ctx)).json, "knowledge");
+  const usual = await knowledge();
+  assert.match(usual.detail, /^the knowledge describes other\.service-now\.com/);
+  const old = path.join(builds, "20200101T000000Z-abcdef");
+  mkdirSync(old);
+  const closed = await withMode(old, 0o000, knowledge);
+  assert.equal(closed.status, "warn");
+  assert.ok(closed.detail.startsWith(`${usual.detail}; `), closed.detail);
+  assert.ok(closed.detail.endsWith(`; a part of the knowledge could not be read: ${old} (EACCES)`), closed.detail);
+  assert.ok(closed.hint.startsWith(`${usual.hint}; `), closed.hint);
+  // What is no build is nothing to read: a file, a folder of another name.
+  rmSync(old, { recursive: true });
+  writeFileSync(path.join(builds, ".DS_Store"), "");
+  mkdirSync(path.join(builds, "tmp"));
+  assert.deepEqual(await withMode(path.join(builds, "tmp"), 0o000, knowledge), usual);
+});
+
+test("knowledge: a meta.json that is a folder is reported with the code, not as no knowledge (FIX-018)", async () => {
+  const ctx = setup();
+  const build = path.join(knowledgeDir("dev", dataDir(ctx.env)), BUILDS_DIR, "20200101T000000Z-abcdef");
+  mkdirSync(path.join(build, "meta.json"), { recursive: true });
+  const check = one((await doctor(ctx)).json, "knowledge");
+  assert.equal(check.status, "warn");
+  assert.match(check.detail, /meta\.json \(EISDIR\)$/);
+});
+
+test("a closed instances or config folder fails the checks that need it, never reads as no profiles (FIX-018)", { skip: NO_MODES }, async () => {
+  const ctx = setup();
+  const config = ctx.env.AI4SNOW_HOME;
+  for (const [folder, checks] of [
+    [path.join(config, "instances"), ["permissions", "default", "profile"]],
+    [config, ["folders", "layout", "permissions", "default", "profile"]],
+  ]) {
+    for (const mode of [0o000, 0o400, 0o100]) {
+      if (folder === config && mode === 0o100) continue; // its instances can still be read
+      const report = await withMode(folder, mode, () => doctor(ctx));
+      const named = await withMode(folder, mode, () => doctor(ctx, ["-i", "dev"]));
+      assert.match(one(named.json, "profile", "dev").detail, /^the instances folder .* cannot be read \(EACCES\)$/);
+      assert.equal(report.exit, 64, `${folder} ${mode.toString(8)}`);
+      for (const name of checks) {
+        const check = one(report.json, name);
+        assert.equal(check.status, "fail", `${name} ${mode.toString(8)}`);
+        assert.match(check.detail, /cannot be read \(EACCES\)/);
+      }
+      assert.doesNotMatch(report.stdout, /no instances configured|no instances folder yet/);
+    }
+  }
+});
+
+test("an unreadable skill file, skill folder or AGENTS.md fails its check with the code (FIX-018)", { skip: NO_MODES }, async () => {
+  const ctx = setup();
+  const skill = path.join(ctx.cwd, ".claude", "skills", "ai-4-snow");
+  mkdirSync(skill, { recursive: true });
+  const file = path.join(skill, "SKILL.md");
+  const agents = path.join(ctx.cwd, "AGENTS.md");
+  writeFileSync(file, "x");
+  writeFileSync(agents, "x");
+  for (const [target, at, detail] of [
+    [file, skill, /SKILL\.md cannot be read \(EACCES\)/],
+    [skill, skill, /skills\/ai-4-snow.* cannot be read \(EACCES\)/],
+    [path.dirname(skill), skill, /the folder cannot be read \(EACCES\)/],
+    [agents, agents, /^AGENTS\.md cannot be read \(EACCES\)$/],
+  ]) {
+    const report = await withMode(target, 0o000, () => doctor(ctx));
+    assert.equal(report.exit, 64, target);
+    const check = report.json.checks.find((c) => c.check === "skill" && c.path === at);
+    assert.equal(check.status, "fail", target);
+    assert.match(check.detail, detail);
+  }
 });
 
 test("skill: an installed skill passes; a tampered, re-hashed, foreign or forged-older copy fails", async () => {

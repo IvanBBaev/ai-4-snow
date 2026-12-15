@@ -525,6 +525,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- On Windows, the check of who can read a profile (`doctor`, `instances`, `run`) finds access for
+  Everyone, Users and Authenticated Users in every language of Windows and on a path with spaces
+  (FIX-016). It read English names only and missed the first entry on such a path, so it called an
+  open profile private to you. It reads SIDs now, and also finds Guests, Domain Users, INTERACTIVE,
+  NETWORK and the like, and a file without an access list; an entry that only denies is no access.
+  `doctor`'s hint closes the instances folder and its profiles, and removes the own entries of
+  Everyone, Authenticated Users and Users, too.
 - The result of `probe --capabilities` ends at the first run or `discover` that reports another
   build tag, `instance_name` or `instance_id`, also on an instance without knowledge
   (FIX-005). There `check` and `run` kept judging global scripts as es2021 after an upgrade or a
@@ -648,6 +655,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   its value, instead of failing in the transport with a misleading error; an IPv6 proxy address
   (`http://[::1]:3128`) works; and a refused setting no longer stops a `run`, `probe` or
   `discover` that `NO_PROXY` sends directly to the instance (FIX-001).
+- `run` lists `build`, `live`, `capture`, `excerpt` and (with `--verbose`) `scope` in `untrusted`, a
+  spilled summary those it keeps, and `kb` when `kb.stale` quotes what the instance reported; text in them that
+  looks like instructions adds the warning (FIX-098). The warnings about another platform build and
+  about a suspected clone, and the refusals of knowledge that no longer fits the instance, no longer
+  quote build tags, instance names or ids (see `build`, `live`, `kb.stale.detail` or `kb status`),
+  nor does the refusal of an unknown `--scope`, which suggests only plain names.
 - The analyzer no longer fails on a value that holds itself (`item = {prev: item}` in a `next()`
   loop) or on a long chain of variables, and two long names no longer exhaust the heap before any
   JSON is printed: `CORR-UNDEFINED-VAR` takes a name for a typo only up to 64 characters, in
@@ -682,6 +695,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   cut only where the JSON shows that another line begins, never inside a stored result, and a
   line that would need more than 1,024 pieces is not cut, so entries that earlier versions glued
   come back wherever the line shows where they begin (FIX-022).
+- `doctor` (FIX-018): a profile, folder, default or skill file that cannot be read fails its check
+  with the error code (knowledge warns); it ended `doctor` with exit 70, or read as none there. The
+  folders check also warns when `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` puts the folders
+  inside the working folder, also through a link, and names the variable. `--use-system-ca` is no
+  longer called unsupported on Node 22, which has it from 22.15. The shadowing check counts only a
+  file that a shell would run as `ai-4-snow` before the installed one, never a folder, and for
+  cmd.exe every extension of PATHEXT.
 - The did-you-mean of the KB rules offers a name written in other letter case first:
   `new GlideRecord('Incident')` now suggests `incident` first, where it never offered it (only
   other tables, such as `incident_task`), and `--scope X_ACME_WO` names `x_acme_wo` in its

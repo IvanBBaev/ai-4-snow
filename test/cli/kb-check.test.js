@@ -115,7 +115,11 @@ test("the run's build marker differing from the checked build adds a warning, wi
   const { exit, json } = await runCli(["run", script, "-i", "b", "--kb", b], { env, fetchImpl: instance.fetchImpl });
   assert.equal(exit, 0);
   assert.equal(instance.calls.length, 4);
-  assert.match(json.warnings.join("\n"), /the instance build is glide-yokohama-12-18-2024__patch0-01-08-2025, knowledge build .* was taken on glide-xanadu/);
+  // FIX-098: the warning names the knowledge build by its id; the tag the instance reported is in `build`, which `untrusted` lists.
+  assert.ok(json.warnings.includes(`the instance runs another platform build (see build) than knowledge build ${b} was taken on; verify critical fields live`));
+  assert.equal(json.build, "glide-yokohama-12-18-2024__patch0-01-08-2025");
+  assert.ok(json.untrusted.includes("build"));
+  assert.doesNotMatch(json.warnings.join("\n"), /glide-/);
 });
 
 test("kb.checked survives the spill summary", async () => {

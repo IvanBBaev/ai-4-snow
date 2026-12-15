@@ -442,6 +442,32 @@ test("a --write bulk delete or update whose filter negates a name on a reference
   );
 });
 
+// FIX-120: a negated condition the analyzer cannot read, or whose write is tied to the query by its
+// values only, is not known to spare a row.
+test("a --write bulk delete whose negated filter is unread, or whose rows' sys_ids it deletes later, exits 3 and sends nothing, --force too", async () => {
+  const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const query = "var gr = new GlideRecord('incident');\n";
+  const runtime = createRuntime();
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
+  const write = ["run", "-", "-i", "dev", "--write", "--reason", "clean up the incidents of other assignees"];
+  for (const [script, rule] of [
+    [`${query}gr.addQuery('assigned_to', '!=', A4S.params.user);\ngr.deleteMultiple();\n`, "KB-UNREAD-CONDITION"],
+    [`${query}gr.addQuery('active', true).addOrCondition('assigned_to', '!=', 'admin');\ngr.deleteMultiple();\n`, "KB-REFERENCE-LITERAL"],
+    [
+      `${query}gr.addQuery('assigned_to', '!=', 'admin');\ngr.query();\nvar ids = [];\nwhile (gr.next()) ids.push(gr.getUniqueValue());\nvar d = new GlideRecord('incident');\nd.addQuery('sys_id', 'IN', ids.join(','));\nd.deleteMultiple();\n`,
+      "KB-REFERENCE-LITERAL",
+    ],
+  ]) {
+    for (const extra of [[], ["--force"]]) {
+      const { exit, json } = await runCli([...write, ...extra], { env, stdin: script, fetchImpl, now: () => TAKEN + DAY, approve: true });
+      const f = kbFinding(json);
+      assert.deepEqual([exit, json.failure, json.ran, f.rule, f.action], [3, "blocked", "no", rule, "block"], `${script} ${extra}`);
+    }
+  }
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+});
+
 test("a name no table the record may be on has is checked on every one; a variable reused for another table is not flagged", async () => {
   const { createRuntime, loadSeed, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
   // The instance has incident.u_xx (added after the build), sys_user has no such field, and the knowledge lists neither.

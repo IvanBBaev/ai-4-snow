@@ -47,7 +47,8 @@ export interface PolicyFinding extends Finding {
    * The finding holds whatever the knowledge's state: no stale knowledge, comment or --force
    * lowers it. A table name no instance can have blocks (B-253); a field written as its label
    * warns on a read and, like any unknown field, refuses --write (FIX-008); so does a negated
-   * condition whose value its field cannot hold, on a query the script writes in bulk (FIX-095).
+   * condition whose value its field cannot hold or is not known to, or that the analyzer cannot
+   * read, on a query the script writes in bulk (FIX-095, FIX-120).
    */
   certain?: boolean;
 }
@@ -165,11 +166,12 @@ export const KB_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-UNKNOWN-TABLE"
 
 /**
  * KB rules whose certain warning refuses a run with --write too: a negated condition whose value its
- * field cannot hold, on a query the script writes in bulk, which then reaches every row the other
- * conditions select (FIX-095). By name: a certain warning of another KB rule is refused only once a
- * decision adds it here (`test/analyzer/policy.test.js` pins the list).
+ * field cannot hold, or is not known to, or that the analyzer cannot read, on a query the script
+ * writes in bulk, which then may reach every row the other conditions select (FIX-095, FIX-120).
+ * By name: a certain warning of another KB rule is refused only once a decision adds it here
+ * (`test/analyzer/policy.test.js` pins the list).
  */
-export const KB_CERTAIN_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE"]);
+export const KB_CERTAIN_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE", "KB-UNREAD-CONDITION"]);
 
 /** Rules the policy itself emits. Catalogue entries with the same ID take precedence. */
 export const POLICY_RULES: readonly RuleDef[] = [

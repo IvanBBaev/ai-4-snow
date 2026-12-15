@@ -356,29 +356,30 @@ test("table effects: a name in another letter case has every entry of the lower-
   for (const name of otherSpellings("incident")) assert.deepEqual(tableEffects(name), [], JSON.stringify(name));
 });
 
-test("a very long table name is not read again for each pattern of the table lists", () => {
-  // The reads are compared, not milliseconds: a name the size of 256 short ones, of letters or
-  // padded with spaces, costs a few reads of itself, not one per pattern.
-  const lists = (name) => [tableEffects(name), hotTable(name), hugeTable(name), isCredentialTable(name), updateCapture(name)];
-  const cost = (run) => {
-    let best = Infinity;
-    for (let round = 0; round < 5; round++) {
-      const start = process.cpuUsage();
-      for (let i = 0; i < 200; i++) run(i);
-      const { user, system } = process.cpuUsage(start);
-      best = Math.min(best, user + system);
-    }
-    return best;
-  };
-  for (const [kind, build] of Object.entries({
-    letters: (i) => `A_${i}${"_A".repeat(64 * 1024)}`,
-    "leading spaces": (i) => `${" ".repeat(128 * 1024)}A_${i}`,
-    "trailing spaces": (i) => `A_${i}${" ".repeat(128 * 1024)}`,
+test("a very long table name is not read again for each pattern of the table lists", (t) => {
+  // The characters read are counted, not the time: a name the size of 256 short ones, of letters or
+  // padded with spaces, is read whole a few times, not once per pattern.
+  const readers = ["trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "normalize", "replace", "split"];
+  let read = 0;
+  for (const method of readers) {
+    const original = String.prototype[method];
+    t.mock.method(String.prototype, method, function (...args) {
+      read += this.length;
+      return original.apply(this, args);
+    });
+  }
+  const long = 128 * 1024;
+  for (const [kind, name] of Object.entries({
+    letters: `A${"_A".repeat(long / 2)}`,
+    "leading spaces": `${" ".repeat(long)}A_B`,
+    "trailing spaces": `A_B${" ".repeat(long)}`,
   })) {
-    const names = Array.from({ length: 20 }, (_, i) => build(i));
-    const once = cost((i) => names[i % 20].trim().toLowerCase());
-    const used = cost((i) => lists(names[i % 20]));
-    assert.ok(used < 12 * once + 2000, `${kind}: ${used} µs for the lists, ${once} µs to read the name`);
+    for (const list of [tableEffects, hotTable, hugeTable, isCredentialTable, updateCapture]) {
+      read = 0;
+      list(name);
+      assert.ok(read >= name.length, `${list.name} does not trim ${kind}`);
+      assert.ok(read < 4 * name.length, `${list.name} reads ${kind} ${(read / name.length).toFixed(1)} times`);
+    }
   }
 });
 

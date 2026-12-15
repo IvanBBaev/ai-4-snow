@@ -7,4 +7,8 @@ log.setLimit(10);
 log.query();
 // expect: PERF-HUGE-TABLE@+1
 var n = A4S.count('SYS_AUDIT');
-return [log.next(), n];
+// The start of a name is enough where every table with that start is huge (FIX-124).
+var rotated = new GlideRecord(' SysLog_' + gs.getProperty('x_kg.suffix'));
+// expect: PERF-HUGE-TABLE@+1
+rotated.query();
+return [log.next(), n, rotated.next()];

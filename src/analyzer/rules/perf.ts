@@ -307,7 +307,10 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   const tracker = recordTracker();
   const args = tableArgs({
     rank: (table) => (isHuge(table) ? "huge" : hotTable(table, options.parentOf) !== undefined ? "large" : undefined),
-    startsHuge: (text) => HUGE_TABLES.some((e) => e.table.endsWith("*") && matchesPattern(e.table, text)),
+    startsHuge: (text) => {
+      const start = text.trimStart();
+      return HUGE_TABLES.some((e) => e.table.endsWith("*") && matchesTable(e.table, start));
+    },
   });
   const calls = runs({ raw: options.raw === true });
   const reported = new Set<string>();

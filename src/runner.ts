@@ -413,7 +413,7 @@ export type SessionOutcome<T> = (
 /** Default `--timeout` (R-13): below the 300 s undici header/body limits. */
 export const DEFAULT_TIMEOUT_MS = 110_000;
 
-/** The phase of a session, updated before each request. */
+/** The phase of a session, updated before each request; of a script POST once it is handed to the transport (FIX-077). */
 interface Tracker {
   phase: Phase;
   /**
@@ -667,13 +667,15 @@ async function postScript(
     quota_managed_transaction: "on",
   };
   if (options.rollback) fields.record_for_rollback = "on";
-  // beforePost goes before the phase turns to "post": a refused POST was never sent.
+  // beforePost goes before the handover: a refused POST was never sent.
   if (gate?.hooks.beforePost) await askBeforePost(gate, gate.hooks.beforePost);
   // B-033: once the session was aborted (an interrupt, a stop, a deadline), no POST leaves, whatever the transport does with the signal.
   signal.throwIfAborted();
-  tracker.phase = "post";
+  // FIX-077: a send that throws here has handed nothing over, so it ends the session as at the form, also after an earlier POST.
+  tracker.phase = "form";
   const sending = session.send("POST", SCRIPTS_PAGE, fields);
   // Handed to the transport: from here an abort cancels it (B-033), and its own deadline runs (B-233).
+  tracker.phase = "post";
   tracker.unanswered = true;
   tracker.posted++;
   const stopDeadline = limits.start();

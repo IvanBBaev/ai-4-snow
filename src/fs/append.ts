@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { fsyncDir, PRIVATE_FILE_MODE, writeAll } from "./atomic.js";
 import { errnoCode, LocalIoError, relativePath, toLocalIoError } from "./errors.js";
-import { NOFOLLOW, nodeFs, type PathContext } from "./ops.js";
+import { NOFOLLOW, NONBLOCK, nodeFs, type PathContext } from "./ops.js";
 
 export interface AppendLineOptions extends PathContext {
   platform?: NodeJS.Platform;
@@ -12,7 +12,9 @@ export interface AppendLineOptions extends PathContext {
  * Appends `line` and a newline to `file` and fsyncs it; when this call created the file (mode
  * 0600, never through a link) it also fsyncs the folder, where the platform allows. The line is
  * one write in append mode. A failure is a LocalIoError; after a torn write the file may end in
- * a partial line, which a reader of the journal must tolerate. Returns whether the file was created.
+ * a partial line, which a reader of the journal must tolerate, and after a failed fsync or close
+ * the whole line may be there. Anything but a regular file at `file` is refused, a
+ * FIFO without waiting for its reader. Returns whether the file was created.
  */
 export function appendLine(file: string, line: string, options: AppendLineOptions = {}): boolean {
   const { fs = nodeFs, root, platform = process.platform } = options;
@@ -28,7 +30,7 @@ export function appendLine(file: string, line: string, options: AppendLineOption
       } catch (error) {
         if (errnoCode(error) !== "EEXIST") throw error;
         try {
-          fd = fs.openSync(file, constants.O_WRONLY | constants.O_APPEND | NOFOLLOW);
+          fd = fs.openSync(file, constants.O_WRONLY | constants.O_APPEND | NOFOLLOW | NONBLOCK);
         } catch (second) {
           // Removed between the two opens: try to create it again.
           if (errnoCode(second) !== "ENOENT" || attempt >= 4) throw second;

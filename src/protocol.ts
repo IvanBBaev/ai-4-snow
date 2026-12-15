@@ -39,8 +39,8 @@ import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
 import { instanceTimeOf, type InstanceTime } from "./prelude/clock.js";
 import { preludeParts, type PreludeParams, type PreludeSlot, type SlotName } from "./prelude/index.js";
 import type { WriteTargets } from "./prelude/types.js";
-import { sanitiseReason } from "./reason.js";
-export { sanitiseReason };
+import { hasReasonText, sanitiseReason } from "./reason.js";
+export { hasReasonText, sanitiseReason };
 import { packageVersion } from "./version.js";
 
 /** A table (or one of its fields) the wrapper's check before line 1 did not find (B-253). */

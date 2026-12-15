@@ -242,6 +242,25 @@ test("a --reason of invisible characters only exits 64 with zero requests, under
   }
 });
 
+// FIX-104: a reason counts only when, cleaned, it holds a letter or a digit.
+test("a --reason of blank glyphs, marks or symbols only exits 64 with zero requests, under --write and --allow-protected", async () => {
+  const blank = ["\u2800", "\u2800\u2800", "\u2800.", "!!! ---", "\u0301", "$%&", "\u2800 \u2800"];
+  for (const reason of blank) {
+    for (const [protectedInstance, flags] of [
+      [true, ["--allow-protected", "--ticket", "CHG0000001"]],
+      [false, ["--write"]],
+    ]) {
+      const { env, script } = setup({ protected: protectedInstance });
+      if (!protectedInstance) writeFileSync(script, "var gr = new GlideRecord('incident');\ngr.setValue('short_description', 'X');\ngr.update();\nreturn 1;");
+      const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+      const { exit, json } = await runCli(["run", script, "-i", "dev", ...flags, "--reason", reason], { env, fetchImpl: instance.fetchImpl });
+      assert.equal(exit, 64, `${flags[0]} ${JSON.stringify(reason)}`);
+      assert.match(json.message, /--reason/);
+      assert.deepEqual(instance.calls, []);
+    }
+  }
+});
+
 // FIX-067 (review round 1): the hidden set's characters that are no format characters, the Hangul
 // fillers, U+034F and the variation selectors, are no reason either, and never reach the trailer or the journal.
 test("a --reason of Hangul fillers, U+034F or variation selectors only exits 64 with zero requests, under --write and --allow-protected", async () => {

@@ -202,6 +202,17 @@ test("--write without --reason is decision usage", () => {
   assert.equal(decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason: "fix INC1" } }).decision, "pass");
 });
 
+// FIX-104: blank glyphs, marks and symbols alone are no reason; one letter or digit is.
+test("--write needs a reason with a letter or a digit", () => {
+  for (const reason of ["\u2800", "\u2800.", "!!!", "\u0301", "\u2800 \u2800"]) {
+    const r = decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason } });
+    assert.equal(r.decision, "usage", JSON.stringify(reason));
+  }
+  for (const reason of ["x", "7", "\u2800a"]) {
+    assert.equal(decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason } }).decision, "pass", reason);
+  }
+});
+
 test("usage wins over every other decision", () => {
   const r = decide({
     findings: [finding("SEC-IMPERSONATE"), finding("ES-SYNTAX")],

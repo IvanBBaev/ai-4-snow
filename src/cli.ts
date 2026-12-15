@@ -166,7 +166,7 @@ import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
 import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./rollback-text.js";
-import { attributionTrailer, DEFAULT_MAX_RESULT_KB, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
+import { attributionTrailer, DEFAULT_MAX_RESULT_KB, hasReasonText, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities, voidCapability } from "./knowledge/capabilities.js";
@@ -1665,7 +1665,7 @@ function attributionOf(ctx: Context, profile: InstanceProfile, command: Attribut
  * read or sent. The message names only --reason (B-011: no text names the protected flag).
  */
 function requireReason(ctx: Context): void {
-  if (ctx.values["allow-protected"] && sanitiseReason(ctx.values.reason ?? "") === "") {
+  if (ctx.values["allow-protected"] && !hasReasonText(ctx.values.reason)) {
     throw new UsageError('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
   }
 }

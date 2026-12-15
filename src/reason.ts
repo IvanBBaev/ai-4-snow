@@ -30,3 +30,8 @@ export function sanitiseReason(reason: string): string {
   const points = Array.from(flat);
   return points.length > REASON_MAX ? `${points.slice(0, REASON_MAX - 1).join("")}…` : flat;
 }
+
+/** A reason meets a requirement only when, cleaned, it holds a letter or a digit: blank glyphs, marks and symbols alone do not (FIX-104). */
+export function hasReasonText(reason: string | undefined): boolean {
+  return /[\p{L}\p{N}]/u.test(sanitiseReason(reason ?? ""));
+}

@@ -57,6 +57,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 - `META-HIDDEN-CHAR` now refuses every Unicode format character (`Cf`) and every default-ignorable
   code point, assigned or not, and fails closed on a newer Unicode table. The escaping of output
   and the cleaning of a `--reason` follow the same set (FIX-103).
+- A `--reason` meets the requirement of `--write` and of the protected confirmation only when,
+  cleaned, it holds a letter or a digit. A blank glyph, marks, punctuation or symbols alone exit 64
+  before any request (FIX-104).
 - `--force` on a script the analyzer could not parse (Rhino-only syntax, `ES-RHINO-EXT`) is accepted
   only together with `--write`, on every profile that is not protected: only a text scan judged the
   script, and it can miss a write, such as one a script include makes. Without `--write` the run exits 3

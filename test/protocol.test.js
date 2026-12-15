@@ -9,6 +9,7 @@ import {
   newNonce,
   nonceTag,
   parseOutput,
+  hasReasonText,
   sanitiseReason,
   scriptLiteral,
   withTrailer,
@@ -427,6 +428,12 @@ test("A4S.assertSchema throws before the script's first line; line numbers stay"
   );
   assert.deepEqual([emitted.error.kind, emitted.error.missing], [undefined, undefined]);
   assert.equal(helperRuntime.writes.length, writes + 1);
+});
+
+test("a reason counts only when, cleaned, it holds a letter or a digit (FIX-104)", () => {
+  for (const reason of [undefined, "", " ", "\u2800", "\u2800.", "!!! ---", "\u0301", "$%&", "\u200b\u2800"])
+    assert.equal(hasReasonText(reason), false, JSON.stringify(reason));
+  for (const reason of ["x", "7", "\u2800a", "fix INC1", "Ж"]) assert.equal(hasReasonText(reason), true, reason);
 });
 
 test("a reason loses the whole Unicode tag block, assigned or not (FIX-066)", () => {

@@ -1,7 +1,7 @@
 // FIX-009: `--force` on a script the analyzer could not parse is accepted only together with
 // `--write`, on every profile that is not protected (B-227 refuses it there whatever the flags).
-// Only a text scan judged such a script, and it can miss a write, here one called by its bare name
-// inside `with`. Refused: exit 3 `blocked`, zero requests, and a `next` that names `--write`.
+// Only a text scan judged such a script, and it can miss a write, here one a script include makes.
+// (One called by its bare name inside `with` it sees since B-036, the last test.) Refused: exit 3 `blocked`, zero requests, and a `next` that names `--write`.
 // Accepted: the script goes as a write, with its reason, its approval and its rollback record.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,15 +12,7 @@ import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetc
 import { tempDir } from "../support/tmp.mjs";
 
 const RULE = "ES-RHINO-EXT";
-const HIDDEN_WRITE = [
-  "var gr = new GlideRecord('incident');",
-  "gr.get('0123456789abcdef0123456789abcdef');",
-  "with (gr) {",
-  "  setValue('state', 7);",
-  "  update();",
-  "}",
-  "for each (var v in [1]) {}",
-].join("\n");
+const HIDDEN_WRITE = "new x_acme_app.Cleanup().purgeAll();\nfor each (var v in [1]) {}";
 const WRITE = ["--write", "--reason", "close it"];
 const FIX = "Fix the 1 finding(s) with resolve=fix and run again.";
 const ONLY_WITH_WRITE = "The analyzer could not parse this script, so it may write unseen: --force is accepted only together with --write.";
@@ -144,4 +136,19 @@ test("a parsed script is forced as before, with no --write", async () => {
   assert.deepEqual(instance.calls, []);
   const forced = await cli(["run", file, "-i", "dev", "--force"]);
   assert.deepEqual([forced.exit, forced.json.ran, forced.json.analysis.forced], [0, "yes", ["ES-LEVEL"]]);
+});
+
+test("a record's method called by its bare name inside `with`: the scan sees the write, so --force --write needs its --allow too (B-036)", async () => {
+  const { file, instance, cli } = setup(
+    "var gr = new GlideRecord('incident');\ngr.get('abc');\nwith (gr) {\n  setValue('state', 7);\n  update();\n}\nfor each (var v in [1]) {}",
+  );
+  const argv = ["run", file, "-i", "dev", "--force", ...WRITE];
+  const { exit, json } = await cli(argv);
+  assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"]);
+  const finding = findingsOf(json).find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
+  assert.deepEqual([finding?.action, finding?.line], ["block", 5]);
+  assert.ok(json.next.includes("--allow WRITE-UNRESOLVED-TABLE"), json.next);
+  assert.deepEqual(instance.calls, []);
+  const sent = await cli([...argv, "--allow", "WRITE-UNRESOLVED-TABLE"], { approve: true });
+  assert.deepEqual([sent.exit, sent.json.ran, sent.json.analysis.forced], [0, "yes", [RULE]]);
 });

@@ -1,5 +1,5 @@
 // When a local function runs, relative to the code around it (FIX-006), for PERF-HUGE-TABLE's
-// reading of each query in perf.ts. Pure: no I/O.
+// reading of each query in perf.ts, and with which arguments (B-036, unresolved-table.ts). Pure: no I/O.
 //
 // A query inside a function runs where the function is called, not where it is written: a write
 // of the record's variable written after the function but run before its call reaches the
@@ -9,16 +9,16 @@
 // After the walk:
 // - `pointsIn(fn, outer)` gives the calls in `outer` through which `fn` runs, directly or
 //   through other local functions, each with the conditional parts and the loops of `outer`
-//   around it; undefined when the analyzer cannot tell (the function is passed, stored,
-//   reached through `arguments`, a generator or async, never called, or reached
-//   through more than MAX_RUN_POINTS calls or MAX_RUN_DEPTH functions);
+//   around it; undefined when the analyzer cannot tell (the function is passed, stored in more
+//   than one variable, reached through `arguments`, a generator or async, never called, or
+//   reached through more than MAX_RUN_POINTS calls or MAX_RUN_DEPTH functions);
 // - `repeats(fn)` is true when `fn` may run more than once: called twice or more, in a loop, as
 //   an array callback, from a function that repeats, in a way the analyzer cannot follow, or
 //   through more than MAX_RUN_DEPTH functions.
 // Each answer is computed once per function (and outer function), so the cost stays linear in
 // the number of calls.
 
-import type { AnyNode, Function as FunctionNode } from "../../../vendor/acorn/acorn.mjs";
+import type { AnyNode, CallExpression, Function as FunctionNode } from "../../../vendor/acorn/acorn.mjs";
 import { isFunction, staticPropertyName } from "../ast.js";
 import type { Binding } from "../scope.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
@@ -42,6 +42,8 @@ export interface RunPoint {
 
 /** One way a function is entered: the call, the function it is in, and whether it runs once per element. */
 export interface RunEntry extends RunPoint {
+  /** The call that enters it: its callee is the function's name, the function itself, or a method that runs it (`.call`, `forEach`). */
+  readonly call: CallExpression;
   readonly caller: AnyNode;
   readonly iterated: boolean;
 }
@@ -67,6 +69,8 @@ export function runs(options: { raw?: boolean } = {}): Runs {
   const callees = new Set<AnyNode>();
   /** The entry of a function expression called at once, or passed to `forEach` and the like. */
   const direct = new Map<AnyNode, RunEntry>();
+  /** Function expressions whose value also goes where no call by name shows it (see `isOnlyNamed`). */
+  const handedOut = new Set<AnyNode>();
   let bindingsOfFunction: Map<AnyNode, Binding[]> | undefined;
   /** Names read as members of `this` or `global` (`--raw` only: see `entries`). */
   const globalNames = new Set<string>();
@@ -78,9 +82,10 @@ export function runs(options: { raw?: boolean } = {}): Runs {
   /** Calls of `repeats` or `pointsIn` in progress. */
   let depth = 0;
 
-  const entryAt = (node: AnyNode, ctx: WalkContext, iterated: boolean): RunEntry => {
+  const entryAt = (node: CallExpression, ctx: WalkContext, iterated: boolean): RunEntry => {
     const caller = ctx.fn.node;
     return {
+      call: node,
       start: node.start,
       end: node.end,
       arms: armsOf(ctx.ancestors, node),
@@ -92,6 +97,28 @@ export function runs(options: { raw?: boolean } = {}): Runs {
 
   const onFunction = (node: AnyNode, ctx: WalkContext): void => {
     parents.set(node, ctx.fn.node);
+    // The call around a function expression is visited first, so `direct` already has it.
+    if (node.type !== "FunctionDeclaration" && !direct.has(node) && !isOnlyNamed(node, ctx)) handedOut.add(node);
+  };
+
+  /**
+   * True when the value of a function expression goes to one variable and nowhere else: `var f =
+   * function …`, or `f = function …;` as a statement. In `o.f = f = function …`, `return f =
+   * function …` and `(f = function …)(gr)` the assignment's own value is the function too, and a
+   * named function expression in an object, an argument or after `new` has a name of its own beside
+   * the way it is entered.
+   */
+  const isOnlyNamed = (node: AnyNode, ctx: WalkContext): boolean => {
+    const parent = ctx.parent;
+    if (parent?.type === "VariableDeclarator") return parent.id.type === "Identifier";
+    const statement = ctx.ancestors[ctx.ancestors.length - 2];
+    return (
+      parent?.type === "AssignmentExpression" &&
+      parent.right === node &&
+      parent.operator === "=" &&
+      parent.left.type === "Identifier" &&
+      statement?.type === "ExpressionStatement"
+    );
   };
 
   const rule: WalkRule = {
@@ -176,7 +203,8 @@ export function runs(options: { raw?: boolean } = {}): Runs {
     // function, so `this.run()` never reaches a top-level function `run`; a script sent with
     // `--raw` is not wrapped, its top-level functions are globals, and a top-level name read
     // through `this` or `global` is unknown too. A generator or an async function runs its body
-    // later than its call: unknown as well.
+    // later than its call: unknown as well. So is a function expression whose value also goes
+    // elsewhere than to one variable.
     const once = direct.get(fn);
     let answer: RunEntry[] | undefined = once ? [once] : [];
     for (const binding of bindingsOfFunction.get(fn) ?? []) {
@@ -193,7 +221,7 @@ export function runs(options: { raw?: boolean } = {}): Runs {
       for (const entry of byName.get(binding) ?? []) answer.push(entry);
     }
     const later = isFunction(fn) && ((fn as FunctionNode).generator || (fn as FunctionNode).async);
-    if (answer?.length === 0 || selfCalled.has(fn) || later) answer = undefined;
+    if (answer?.length === 0 || selfCalled.has(fn) || handedOut.has(fn) || later) answer = undefined;
     entryMemo.set(fn, answer);
     return answer;
   };

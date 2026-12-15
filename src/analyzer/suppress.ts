@@ -10,7 +10,7 @@
 // there (OD-11, B-227); nor for a rule of the never list, on any profile (B-019).
 
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
-import { NEVER_RULES } from "../never/index.js";
+import { neverRules } from "../never/index.js";
 import { HEAVY_RULE, isSuppressible, type AppliedSuppression, type RuleCatalog, type RuleDef, type Suppression } from "./policy/prerun.js";
 import type { Source } from "./source.js";
 import type { Finding } from "./types.js";
@@ -39,8 +39,14 @@ export interface ParsedSuppressions {
   findings: Finding[];
 }
 
-export function parseSuppressions(comments: readonly Comment[], source: Source, rules: RuleCatalog, context: { protected?: boolean } = {}): ParsedSuppressions {
+export function parseSuppressions(
+  comments: readonly Comment[],
+  source: Source,
+  rules: RuleCatalog,
+  context: { protected?: boolean; frame?: boolean } = {},
+): ParsedSuppressions {
   const isProtected = Boolean(context.protected);
+  const neverHere = neverRules({ frame: context.frame });
   const suppressions: Directive[] = [];
   const findings: Finding[] = [];
   for (const comment of comments) {
@@ -96,7 +102,7 @@ export function parseSuppressions(comments: readonly Comment[], source: Source, 
         continue;
       }
       if (!isSuppressible(def, { protected: isProtected })) {
-        const never = NEVER_RULES.has(rule);
+        const never = neverHere.has(rule);
         const flag =
           isProtected || never ? "" : def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : rule === HEAVY_RULE ? "--allow-heavy" : "";
         meta(

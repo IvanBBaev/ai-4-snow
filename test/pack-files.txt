@@ -32,6 +32,7 @@ build/analyzer/rules/dangerous.js
 build/analyzer/rules/data.js
 build/analyzer/rules/es.js
 build/analyzer/rules/frame.js
+build/analyzer/rules/global-names.js
 build/analyzer/rules/hidden.js
 build/analyzer/rules/kb.js
 build/analyzer/rules/negated-text.js
@@ -44,6 +45,7 @@ build/analyzer/rules/runs.js
 build/analyzer/rules/table-args.js
 build/analyzer/rules/targets.js
 build/analyzer/rules/trailer.js
+build/analyzer/rules/unresolved-table.js
 build/analyzer/rules/write.js
 build/analyzer/scan-names.js
 build/analyzer/scope.js

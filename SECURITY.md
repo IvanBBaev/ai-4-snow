@@ -146,8 +146,8 @@ These hold today, on `main`:
 - **No accidental write.** Every `run` is analysed before anything is sent (B-210): writes
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
   properties, security tables, impersonation, decryption, dynamic evaluation, Java access,
-  scheduled jobs, unfiltered bulk writes, …) also need `--allow RULE`, except the rules of
-  [the never list](#the-never-list), which no flag unlocks (`--allow` of one exits 64). Tiers W
+  scheduled jobs, unfiltered bulk writes, writes on a table the analyzer
+  cannot resolve, …) also need `--allow RULE`, except the rules of [the never list](#the-never-list), which no flag unlocks (`--allow` of one exits 64). Tiers W
   and X are refused on a protected instance whatever the flags. The property `ai4snow.policy` is
   reserved for the instance owner and ai-4-snow never creates or edits it (OD-31). The analyzer
   refuses the literal forms (`WRITE-POLICY-PROPERTY`, the never list's first row: `setProperty`
@@ -161,7 +161,7 @@ These hold today, on `main`:
   nothing is sent. `--force` turns only fixable findings into warnings; it never unlocks a W or
   X tier or a syntax error. A script that only the text scan judged (Rhino-only syntax, or a
   script the analyzer failed on) is forced only together with `--write`, on an unprotected
-  profile: the scan can miss a write (one called by its bare name inside `with`, say), so such a
+  profile: the scan can miss a write (one a script include makes, say), so such a
   script goes only as a write, with its reason, approval and rollback record (FIX-009). A write needs explicit write flags in a command the harness shows;
   where the harness asks before it runs a command, the person approving it sees them there.
   Inline suppression comments exist (B-212): `// ai4snow-disable-next-line RULE -- <reason>`
@@ -369,13 +369,14 @@ These hold today, on `main`:
 
 ### The never list
 
-One versioned data file, `src/never/never-v1.json`, names what never runs (version 1; `check`,
+One versioned data file, `src/never/never-v1.json`, names what never runs (version 2; `check`,
 the dry run and a run's `blocked` or `protected` refusal show it as `analysis.neverList.version`).
 Two places enforce it today: the analyzer, and the wrapper's `before()` of a write-mode run
 (B-034). The frame's validator (B-908) loads the same file and refuses a frame that names a
 table of a row, in any operation, but no command opens a frame yet (B-915); the change set's
-validator loads it in its own item (B-909). Its rows, each refused on every profile,
-protected, unprotected and `confidential`, under any `--write`, `--allow`, `--force`,
+validator loads it in its own item (B-909). Its rows, the last one only inside a story frame,
+each refused on every profile, protected, unprotected and `confidential`, under any `--write`,
+`--allow`, `--force`,
 `--allow-heavy`, `--approve` (B-931), ticket or suppression comment:
 
 | Row | What never runs | Names confirmed |
@@ -385,6 +386,7 @@ protected, unprotected and `confidential`, under any `--write`, `--allow`, `--fo
 | `NEVER-CONTROL` | A write of the properties `ai4snow.*`, `glide.installation.production`, `glide.script_processor.*`, `glide.rollback.*`, of Scripting Governance (`glide.security.scripting_governance.*`, `glide.security.scripting_role.*`), of audit (`glide.sys.audit*`, `glide.ui.audit_deleted_tables`) and of MFA (`glide.authenticate.multifactor*`), and any write of the IP restrictions (`ip_access`). Other `glide.security.*` properties stay `WRITE-PROPERTY`, refused on protected profiles (OD-66) | the audit, MFA and IP restriction names not yet (`verified: false`) |
 | `NEVER-PLATFORM-APP` | Any write of `sys_scope`, `sys_app`, `sys_store_app` and `sys_repo_config` | yes |
 | `NEVER-TABLE-ACCESS` | An insert or update of `sys_db_object` that sets `access`, `read_access`, `create_access`, `update_access`, `delete_access`, `ws_access`, `caller_access` or `configuration_access`, or a field the analyzer cannot name. Other `sys_db_object` writes stay `WRITE-SCHEMA` | not yet (B-904, PDI-7) |
+| `WRITE-UNRESOLVED-TABLE` | Inside a story frame only (the file's scope `frame`; no command opens a frame yet, B-915): a record write on a table the analyzer cannot resolve to a literal name. Outside a frame the same finding is tier X: [`--allow` unlocks it](#writes-on-a-table-the-analyzer-cannot-resolve) | names no table |
 
 A finding of a row carries `never: true`, `resolve: "none"` and no `unlock`; the run exits 3 with
 `failure: "blocked"` before anything is sent, and `next` names the rows and says that no flag
@@ -458,15 +460,18 @@ as one, and an argument it cannot place (nested more than 200 deep, a variable i
 writes names with an escape) counts as listed. Its `next` says to fix
 the syntax, or, when the analyzer failed on a script that parses, to simplify the script and
 report the failure as a bug. It is an accident guard (R-10), like the rest of the analyzer: a
-table name the script spells neither whole nor in part (built by `join`, decoded from character
-codes, an object key), a property name the analyzer cannot resolve, code in a string (`eval`, an
+write on a table whose name the script spells neither whole nor in part (built by `join`, decoded
+from character codes, an object key) is refused as `WRITE-UNRESOLVED-TABLE`, which `--allow`
+unlocks outside a frame, and not as a row of the list; a property name the
+analyzer cannot resolve, code in a string (`eval`, an
 evaluator, `new Function`), Java, and anything done outside a script sent through ai-4-snow are
 not stopped ([Analyzer limits](#analyzer-limits)). The owner's policy may only add rows (OD-42 D6); every row
 added or changed bumps the version.
 
 The second place is the wrapper's `before()` (B-034), a check on the instance after the script
 compiled and before its first line. In a write-mode run (`--write`, or a W or X finding) the
-posted wrapper carries an ES5 copy of the list's rows and version, generated from the same file;
+posted wrapper carries an ES5 copy of the list's rows and version (without the frame's row, which
+its literal targets could not match), generated from the same file;
 a test parses the copy back out of the committed write-mode golden wrapper and compares it with
 the file, so a row changed without the copy following fails CI. The run's literal write targets
 travel in the run's literal (`P.targets`): each table the analyzer resolves to a literal with the
@@ -486,6 +491,59 @@ reads: a record handed to code the walk does not follow, a write method taken wi
 method taken by destructuring or under a key the analyzer cannot resolve, or to a `set(…)` on a
 value it cannot type in a script that does not name `GlideProperties`; for those this place adds nothing. A read run's wrapper carries no copy, and
 `--raw` posts no wrapper at all, so only the analyzer judges a `--raw` script.
+
+### Writes on a table the analyzer cannot resolve
+
+`WRITE-UNRESOLVED-TABLE` (B-036; OD-53 I4-Q13): a record write whose table is not a literal the
+analyzer resolves. No other rule can tell which table it changes: a system table, or one of the
+never list. It is tier X and no comment suppresses it. It comes beside the write's own finding
+(`WRITE-DML`, `WRITE-BULK`), one per write, and `next` asks for a read-only run first that prints
+`A4S.count(table, query)` for each table the parameters name, then for the user's
+`--allow WRITE-UNRESOLVED-TABLE` beside `--write`. Nothing binds that count to the write yet
+(B-932). A protected instance refuses it whatever the flags, and in a story frame it is
+a row of [the never list](#the-never-list).
+
+A table name is resolved only where the analyzer sees the literal (also in a variable, or joined
+from literals by `+`): a parameter, `A4S.params.table`, a member, an element, a looked-up name or a
+`join` is not, even when the script's own call passes a literal. A record is followed into the
+script's own function when the analyzer sees every way the function is entered and each passes a
+record on a literal table; then the rules of that table (`WRITE-SECURITY-TABLE`, `WRITE-SCHEMA`,
+…) are reported at the write. Every other record is not resolved: one a function returned, in an
+array or an object, behind `getRefRecord()`, or given to a write method taken without a call. In a
+script only the text scan judges, the scan ties a write to a table only where the record is
+created on a name it spells, or held in a variable whose every assignment creates one. It follows
+a variable, of a record or of a table's name, only when nothing else in the script may bind or
+write it and when it can read each value assigned to it whole: a literal with a method called on it
+(`'x_acme_{0}'.replace(…)`) is not resolved. Short of a parser it leaves more writes unresolved
+than the analyzer does: the one on `gr` in a script that tests `if (gr) {`, which reads as a
+method's parameter, and every write on a record given to the script's own function.
+
+Two things can make a literal the analyzer read untrue, so then it does not count as one. In a
+script with a `with`, every record write is unresolved, as any name inside may be a member of the
+object; only a write by its bare name directly in `with (record)` keeps the record's literal
+table. And a name the script assigns but never declares is a property of the global object: when
+the script also writes a member of that name on any object, or one whose name the analyzer cannot
+resolve on `this` or `global`, the name is not resolved as a table name or a record, and a function
+of that name is not followed when a member of that name is even read. A variable that holds `this`
+or `global` counts as them. Once one of them, or such a variable, is passed to a function,
+returned, or kept in an object or an array, so does every value the analyzer cannot type. With
+`--raw` this holds for the top-level variables too, and it holds for a platform class the script
+replaces. `var` removes the finding. What is not seen is a change that no member in the script's
+text shows: by a platform function that takes the names or a whole object (`Object.assign`,
+`Object.defineProperty`, `Reflect.set`), or by code outside the script: see
+[Analyzer limits](#analyzer-limits).
+
+The finding tells nothing about which table it is: once the user allows it, a write on a never-list
+table named at run time is sent. A run-time guard for that is built and **switched off**: no flag or
+setting turns it on, and the posted text is the same as without it. On, in a write-mode run only,
+it gives the script its own `GlideRecord`, `GlideRecordSecure` and `GlideQuery`, which throw
+before they open a table of the list. A later change switches it on once B-261 has measured at
+most 1 % false blocks. It will be a second line, not a boundary. It cannot tell a read from a
+write, so a write run could not read those tables either, and the script can catch the error and go
+on. These go around it: `global.GlideRecord` and `this.GlideRecord`, the code of a script include, Java through
+`Packages.*`, code run by `new Function` or an evaluator, a record's `constructor`,
+GlideAggregate and the GlideMultiple* classes, the wrapper's `A4S.table`, a record reached without
+naming its table (`getRefRecord()`), and String methods the script replaced.
 
 ### Strict reads in a story frame (FRAME-READ-STRICT)
 
@@ -834,7 +892,7 @@ On protected instances such calls become an approval of their own with B-274 (OD
 
 The analyzer is static, works on the script text alone, and fails closed: what it cannot
 resolve (a computed member name, `eval`, `Function`, evaluators, `this[...]`, aliased write
-methods, a table name it cannot see in a bulk write, an unparseable script) blocks. The bypass
+methods, a table name it cannot see in a write, an unparseable script) blocks. The bypass
 suite (`test/analyzer/bypass.test.js`, B-208) holds over 70 evasion attempts that must block.
 These known gaps are **not** detected, and pass once the visible part of the script is approved:
 
@@ -906,7 +964,7 @@ names its facts.
 | An evaluator hidden inside a script include                                                                                                                                      | the include's body is not seen                                                                                                                                                                                                                                        |
 | A method of a platform class the catalogue does not know                                                                                                                         | uncatalogued classes have no effects                                                                                                                                                                                                                                  |
 | An approved insert or update whose business rules write, delete or send elsewhere                                                                                                | business rules run on the instance                                                                                                                                                                                                                                    |
-| A table name computed at run time (e.g. from a property) with an approved write                                                                                                  | the table rules cannot see the table; only the generic write rule applies                                                                                                                                                                                             |
+| A table name computed at run time (e.g. from a property) in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | the finding says that the analyzer cannot resolve the table (B-036); no rule can name it, so once the user allows it the table's own rules, the never list's included, do not apply |
 | Per-row writes in an unfiltered loop (`while (gr.next()) gr.deleteRecord()`) with `--write`                                                                                      | the unfiltered-bulk rule covers bulk methods only                                                                                                                                                                                                                     |
 | A flow or subflow that runs arbitrary actions                                                                                                                                    | starting a flow is tier W, not X                                                                                                                                                                                                                                      |
 | An event with a neutral name that sends e-mail                                                                                                                                   | the e-mail rule needs a notification-like literal name                                                                                                                                                                                                                |
@@ -919,14 +977,17 @@ names its facts.
 | A `--file` with hidden characters that the script writes into a record | the run only warns about the file (one warning per parameter) until B-282's payload analysis |
 | An invisible or format character outside the set: the deprecated format characters U+206A–U+206F, the interlinear annotation characters U+FFF9–U+FFFB, the Khmer inherent vowels U+17B4–U+17B5, the shorthand, musical and Egyptian hieroglyph format controls (U+1BCA0–U+1BCA3, U+1D173–U+1D17A, U+13430–U+1343F), the default-ignorable code points Unicode has not assigned (U+2065, U+FFF0–U+FFF8, U+E0080–U+E00FF, U+E01F0–U+E0FFF) and the prepended marks, which show (U+0600–U+0605, U+06DD, U+070F, U+0890–U+0891, U+08E2, U+110BD, U+110CD); look-alike letters (homoglyphs) | `META-HIDDEN-CHAR` checks the set the output escapes, B-021's and FIX-067's (U+00AD, U+034F, U+061C, U+115F–U+1160, U+180B–U+180F, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F, U+FEFF, U+FFA0, U+E0000–U+E007F, U+E0100–U+E01EF) |
 | U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR, outside the set: an editor may show no line break where the parser starts a new line, so code after `// a comment` can look like part of it | they are line breaks, not hidden characters; the analyzer still judges the code after them (a write there blocks as a write) |
-| A table of [the never list](#the-never-list) whose name the script spells neither whole nor in part: built by `join` or decoded from character codes (`new GlideRecord(['sys', 'audit', 'kgfix'].join('_'))`), an object key iterated by `for … in` | the analyzer cannot resolve the table and no string names it, so only the generic write rules apply (`WRITE-DML`, `WRITE-BULK`), which flags unlock. B-036 closes it |
-| A table of the never list named at run time with a part the analyzer cannot read, whose known part reaches the table argument other than directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them: a function's return value, an object member, `this.<prop>`, a parameter of the script's own helper, an array element, `toLowerCase()`, `String()`, `concat`, a `gs.getProperty` default | such a name is refused only when its known part reaches the table argument directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them; otherwise only the generic write rules apply. B-036 closes run-time table names |
-| A table of the never list whose name a `--file` gives the script other than as a whole word: split over two files or between a file and text the script puts beside it outside the table argument, encoded, or cut out of a longer word | the files' texts count as strings of the script (FIX-064), so only a whole word of them names a table; only the generic write rules apply |
+| A table of [the never list](#the-never-list) whose name the script spells neither whole nor in part (built by `join` or decoded from character codes, `new GlideRecord(['sys', 'audit', 'kgfix'].join('_'))`, or an object key iterated by `for … in`), in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | the analyzer cannot resolve the table and no string names it, so the write is refused as `WRITE-UNRESOLVED-TABLE` and not as a row of the list; the [run-time guard](#writes-on-a-table-the-analyzer-cannot-resolve) is switched off |
+| A table of the never list named at run time with a part the analyzer cannot read, whose known part reaches the table argument other than directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them: a function's return value, an object member, `this.<prop>`, a parameter of the script's own helper, an array element, `toLowerCase()`, `String()`, `concat`, a `gs.getProperty` default, in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | such a name is refused as a row of the list only when its known part reaches the table argument directly or through a plain variable's values, the ways it grows (`+=`, a `+` or a template that holds it) with them; otherwise the write is `WRITE-UNRESOLVED-TABLE` |
+| A table of the never list whose name a `--file` gives the script other than as a whole word: split over two files or between a file and text the script puts beside it outside the table argument, encoded, or cut out of a longer word, in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | the files' texts count as strings of the script (FIX-064), so only a whole word of them names a table; the write is `WRITE-UNRESOLVED-TABLE`, not a row of the list |
 | A record of a never-list table given to a function as a value the analyzer cannot type, then written by a method chosen at run time (`r[m]()`) or by code run with it as `this` (`fn.call(r)`) | on an untyped value these count as no write (a callback idiom such as `fn.apply(null, a)` must stay a read); only `EXEC-DYNAMIC-MEMBER` applies where the analyzer sees one |
+| An undeclared variable, or a platform class, whose value is replaced by a platform function that takes the name or an object with it (`Object.assign`, `Object.defineProperty`, `Reflect.set` and the like on the global object) or by code outside the script (a script include), and an undeclared function reached through a platform function that lists the global object's values, in a write sent with `--write` | the analyzer reads the variable's own assignments and the members the script's text writes or reads, in the script's own functions too; what a platform function or a script include does with the global object is not followed, so the write is judged on the literal the script assigned. A variable declared with `var` is out of reach of such a call, unless the script goes with `--raw` |
+| A record a `GlideQuery` chain creates from another value (a method of the chain that gives back what it was given, not the query) | every method chained on a `GlideQuery` is read as giving back the same query, so the write is judged on that query's table |
 | A table changed after the record is created (`gr.setTableName(…)`, if the platform allows it) | the record keeps the table it was created with; the API is not in the catalogue |
-| A table of the never list put in a position that names no table and read back: an error's `.message` (`new Error('…')`), an element's name (`gr.getElement('…').getName()`) | those positions are not counted, and the analyzer does not resolve the name read back; only the generic write rules apply |
+| A table of the never list put in a position that names no table and read back: an error's `.message` (`new Error('…')`), an element's name (`gr.getElement('…').getName()`), in a write sent with `--allow WRITE-UNRESOLVED-TABLE` | those positions are not counted, and the analyzer does not resolve the name read back: the write is `WRITE-UNRESOLVED-TABLE`, not a row of the list |
 | A system property written by a method taken by destructuring (`var { set: s } = GlideProperties`, likewise `gs`'s `setProperty`, or any method taken under a key the analyzer cannot resolve), at the ES2021 level | no tier rule follows a method taken by destructuring (`EXEC-DYNAMIC-MEMBER` sees `o[k]`, not a computed key in a pattern), so the script runs as a read, on a protected profile too (at ES5 the syntax is refused, `ES-LEVEL`); the never list reads the name it is given in a call by its own name only, not once the method is passed on |
-| On the text-scan path (a script that does not parse), a write method called otherwise than directly, as a tag, or through `.call` or `.apply`: an optional call (`gr.deleteRecord?.()`), a parenthesized member (`(gr.update)()`), a record's method called by its bare name inside `with (gr)`, or a method taken into a variable or by destructuring | the scan sees no call there, so no tier rule applies, and `--force --write` sends the script, as an approved write, on a profile that is not protected (`--force` alone sends no script that does not parse, FIX-009; a protected profile refuses any). The never list's fail-closed check still counts the record-write methods, `setProperty` and `set` named there, but not a method taken under a computed key the scan cannot read, nor a computed member called through an optional call or parentheses: a never-list write in such a form is sent with `--force --write` on a profile that is not protected |
+| On the text-scan path (a script that does not parse), a property write by a parenthesized member (`(gs.setProperty)('x', 'y')`) | the scan sees no call there, so no tier rule applies, and `--force --write` sends the script, as an approved write, on a profile that is not protected (`--force` alone sends no script that does not parse, FIX-009; a protected profile refuses any). The other record-write methods are `WRITE-UNRESOLVED-TABLE` in any form (an optional call, parentheses, a bare name inside `with`, a method taken into a variable or by destructuring), and so are `update` and `insert` of a record the scan knows, and of any other value where they are called in place, parentheses included, or stored in a variable the script calls (B-036); the next row has what is left. The never list's fail-closed check still counts the record-write methods, `setProperty` and `set` named there, but not a method taken under a computed key the scan cannot read, nor a computed member called through an optional call or parentheses: a never-list write in such a form is sent with `--force --write` on a profile that is not protected |
+| `update` or `insert` of a value the analyzer cannot type, taken without a call and then passed to a function, returned, or kept in an object or an array, in a script that parses or not | both are ordinary words (a digest's `update`), so `WRITE-UNRESOLVED-TABLE` counts them only where they are called, or stored in a variable the script calls (through `||`, `&&`, `?:`, a comma or a chained assignment too); taken from a record the analyzer knows, and for every other record-write method, they count however they are taken |
 | A property of the never list written by `set(…)` called by its bare name inside `with (GlideProperties)` | inside `with` the never list matches only the record methods and `setProperty`; in a script that parses only `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks; in one only the text scan judges nothing counts that call, and `--force --write` sends it on a profile that is not protected |
 | `GlideProperties` reached in a script that does not name it in a way the analyzer reads: from code it does not see (a script include's return value), or by a name it cannot build (`join`, a helper's parameters) read through an alias of the global object or `Reflect.get` | a `set(…)` on a value the analyzer cannot type counts as `GlideProperties.set` only where a word of the script's identifiers or strings, or of a `+` or a template it reads, names the class; elsewhere it is `GlideUpdateSet.set`'s `WRITE-UPDATESET` (tier W), which `--write` unlocks. A never-list property given to such a `set(…)` is still refused, in any script |
 | A property of the never list whose name the analyzer cannot resolve: built by `join` (`gs.setProperty(['ai4snow', 'kgfix'].join('.'), v)`), in a spread argument or an array in a variable given to `.apply`, bound by `.bind` from a value it cannot resolve, or given to `setProperty` or `GlideProperties.set` put where the analyzer does not follow the method to its call (an array, other code) | only `WRITE-PROPERTY` (and `EXEC-DYNAMIC-MEMBER`) applies, which `--allow` unlocks. FIX-048 closes it, for both methods. A name given to either method bound, kept in a variable, taken into a comma expression or run through `Reflect.apply` is read (FIX-106) |

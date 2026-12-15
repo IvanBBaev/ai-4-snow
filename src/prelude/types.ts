@@ -25,6 +25,8 @@ export interface PreludeParams {
    * analysis's literal tables, ops, fields and properties. B-265 shares the parameter.
    */
   targets?: WriteTargets;
+  /** In a write-mode run, shadows the record classes for the script (B-036, table-guard.ts). No CLI path sets it yet. */
+  tableGuard?: boolean;
 }
 
 export interface PreludePart {

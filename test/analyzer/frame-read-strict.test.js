@@ -16,7 +16,7 @@ import { lookupMethod } from "../../build/analyzer/api.js";
 import { judgeScript, RULE_CATALOG } from "../../build/analyzer/verdict.js";
 import { FRAME_LIST, REFLECTIVE_MEMBERS, frameListProblems, validateFrameList } from "../../build/analyzer/frame-list.js";
 import { FRAME_RULE_DEFS, frameListWords, spellsJavascript } from "../../build/analyzer/rules/frame.js";
-import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
+import { NEVER_LIST, neverRules } from "../../build/never/index.js";
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { TRANSFORMS } from "../../scripts/analyzer-mutate.mjs";
 import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
@@ -117,9 +117,12 @@ const CONSENTS = ["write", "allow", "force", "comment"];
 const subsets = (items) => items.reduce((all, item) => [...all, ...all.map((subset) => [...subset, item])], [[]]);
 const COMBINATIONS = [...subsets(CONSENTS), ["allowHeavy"], [...CONSENTS, "allowHeavy"]];
 
-/** The script with the consent's comments and the flags of the consent; `others` are the other rules the script triggers. */
-function withConsent(text, consent, others) {
-  const unlockable = others.filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule));
+/**
+ * The script with the consent's comments and the flags of the consent; `others` are the other rules the script
+ * triggers. `--allow` of a never rule is a usage error: in a frame, of WRITE-UNRESOLVED-TABLE too (B-036).
+ */
+function withConsent(text, consent, others, { frame = true } = {}) {
+  const unlockable = others.filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !neverRules({ frame }).has(rule));
   const comment = consent.includes("comment")
     ? `// ai4snow-disable-file ${RULE} -- approved\n// ai4snow-disable-file ${others.join(", ") || "CORR-NO-OUTPUT"} -- approved\n`
     : "";
@@ -204,8 +207,8 @@ const FRAMELESS = {
   "pos-trusted-name-call.js": ["pass", "protected"],
   "pos-unknown-class.js": ["pass", "protected"],
   "pos-unresolved-call.js": [
-    "block CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UPDATESET",
-    "protected CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UPDATESET",
+    "block CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UNRESOLVED-TABLE WRITE-UPDATESET",
+    "protected CORR-UPDATE-UNLOADED ES-LEVEL EXEC-DYNAMIC-MEMBER WRITE-DML WRITE-UNRESOLVED-TABLE WRITE-UPDATESET",
   ],
   "pos-untyped-member-value.js": ["block ES-LEVEL", "block ES-LEVEL"],
   "pos-wrapper-arguments.js": ["block ES-LEVEL", "block ES-LEVEL"],
@@ -224,7 +227,7 @@ test("without a frame each fixture keeps the verdict it had before the rule, and
     );
     const others = [...new Set(judge(text).findings.map((f) => f.rule))].filter((rule) => !rule.startsWith("META-"));
     for (const consent of COMBINATIONS) {
-      const { script, flags } = withConsent(text, consent, others);
+      const { script, flags } = withConsent(text, consent, others, { frame: false });
       for (const isProtected of [false, true]) {
         const verdict = judge(script, { ...flags, ...(isProtected ? { allowProtected: true, reason: "approved" } : {}) }, { protected: isProtected });
         assert.deepEqual([frameFindings(verdict).length, verdict.frameBlocked], [0, undefined], `${file} ${JSON.stringify(consent)} protected=${isProtected}`);

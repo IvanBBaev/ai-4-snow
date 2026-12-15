@@ -104,7 +104,7 @@ export function memberNameOf(member: MemberExpression, values: Values): string |
 }
 
 /** True for `Reflect.apply`, through an alias of either too. */
-function isReflectApply(callee: AnyNode, ctx: InvocationContext): boolean {
+export function isReflectApply(callee: AnyNode, ctx: InvocationContext): boolean {
   if (callee.type === "MemberExpression") {
     const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
     return (owner === "Reflect" || owner === "global.Reflect") && memberNameOf(callee, ctx.values) === "apply";

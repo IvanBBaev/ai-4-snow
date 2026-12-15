@@ -536,6 +536,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   build tag, `instance_name` or `instance_id`, also on an instance without knowledge
   (FIX-005). There `check` and `run` kept judging global scripts as es2021 after an upgrade or a
   clone.
+- Two commands that count a blocked script at the same moment no longer overwrite each other's count
+  (FIX-046): the file of the attempt guard, which every instance shares, is rewritten under a lock. A
+  blocked script whose count cannot be saved still gets its number, one more than the saved count.
 - `doctor` does not follow a link to an installed skill (FIX-024): a linked skill folder, or one below
   a linked folder, in the working folder or at home fails the skill check, which names the link and
   nothing behind it. It walked the target and printed its file names. An `AGENTS.md` whose

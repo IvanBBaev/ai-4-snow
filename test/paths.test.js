@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
 import path from "node:path";
 import { icaclsSave } from "../build/acl.js";
 import { permissionWarnings } from "../build/config.js";
@@ -149,20 +148,16 @@ test(
     const dir = path.join(home, "instances");
     const file = path.join(dir, "dev.env");
     const icacls = (target, ...args) => execFileSync("icacls", [target, ...args], { stdio: "pipe" });
-    // The two commands of doctor's hint, as cmd.exe splits them.
+    // The line of doctor's hint, run by cmd.exe as a user would: each command by itself, then the whole line.
     const { hint } = permissionsCheck({ AI4SNOW_HOME: home }, "win32", () => saved("(A;;FR;;;WD)"));
-    const commands = [.../icacls "<instances folder>(.*?)" (\/.*?)(?: and then|;)/g[Symbol.matchAll](hint)].map(([, below, args]) => [
-      `${dir}${below}`,
-      ...args.split(" ").map((arg) => arg.replaceAll('"', "").replace("%USERNAME%", userInfo().username)),
-    ]);
+    const line = hint.slice(hint.indexOf('icacls "')).replaceAll("<instances folder>", dir);
+    const commands = line.split(" && ");
     assert.equal(commands.length, 2, hint);
-    const close = () => {
-      for (const command of commands) {
-        icacls(...command);
-        assert.equal(readFileSync(file, "utf8"), "x", "the user can still read the profile after each command");
-      }
+    const cmd = (command) => {
+      execFileSync("cmd.exe", ["/d", "/s", "/c", `"${command}"`], { stdio: "pipe", windowsVerbatimArguments: true });
+      assert.equal(readFileSync(file, "utf8"), "x", "the user can still read the profile after each command");
     };
-    close();
+    commands.forEach(cmd);
     assert.deepEqual(judge(), []);
     for (const sid of ["S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-4", "S-1-5-32-546"]) {
       icacls(file, "/grant", `*${sid}:(R)`);
@@ -173,7 +168,7 @@ test(
     for (const sid of ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"]) icacls(file, "/grant", `*${sid}:(R)`);
     icacls(dir, "/grant", "*S-1-1-0:(OI)(CI)(R)");
     assert.deepEqual(judge(), [OPEN("the instances folder"), OPEN("dev.env")]);
-    close();
+    cmd(line);
     assert.deepEqual(judge(), []);
   },
 );

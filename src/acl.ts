@@ -64,7 +64,8 @@ const DENIES: ReadonlySet<string> = new Set(["D", "OD", "XD"]);
 
 /**
  * Whether the access list in `saved` (see AclReader) grants a broad group anything. A file without
- * a list is open to everyone. Throws when the text holds no list, or one without an entry.
+ * a list is open to everyone. Throws when the text holds no list, one without an entry, or one with
+ * an entry it cannot read.
  */
 export function grantsBroadAccess(saved: string): boolean {
   const list = /^D:(.*)$/m.exec(saved)?.[1];

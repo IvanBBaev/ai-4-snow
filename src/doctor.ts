@@ -257,10 +257,16 @@ export function layoutCheck(env: Env, platform: NodeJS.Platform): DoctorCheck {
   return ok("layout", "no files of the old layout");
 }
 
-/** For cmd.exe: the folder for the user alone, then its profiles back to what they inherit from it. Never the folder without (OI)(CI): its files could end up with no access at all. */
+/**
+ * For cmd.exe: the folder for the user alone, then its profiles back to what they inherit from it.
+ * Never the folder without (OI)(CI): its files could end up with no access at all. One line, since
+ * the second command would open a closed profile if the first one had failed. The account with its
+ * domain: the name alone can be another, local account.
+ */
 const ACL_HINT =
-  'give only your account access, in cmd: icacls "<instances folder>" /grant:r "%USERNAME%:(OI)(CI)F" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 /inheritance:r ' +
-  'and then: icacls "<instances folder>\\*.env" /reset; remove any other group that icacls still lists for the folder';
+  "give only your account access, and remove any other group that icacls lists for the folder; in cmd, as one line: " +
+  'icacls "<instances folder>" /grant:r "%USERDOMAIN%\\%USERNAME%:(OI)(CI)F" /remove:g *S-1-1-0 *S-1-5-11 *S-1-5-32-545 /inheritance:r ' +
+  '&& icacls "<instances folder>\\*.env" /reset';
 
 export function permissionsCheck(env: Env, platform: NodeJS.Platform, readAcl?: AclReader): DoctorCheck {
   const names = listInstanceNames(env);

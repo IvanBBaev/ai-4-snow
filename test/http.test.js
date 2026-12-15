@@ -443,6 +443,81 @@ test("an http proxy at an IPv6 address tunnels: http://[::1]:<port>", async (t) 
   assert.deepEqual(connects, [{ target: "127.0.0.1:443", auth: `Basic ${Buffer.from("user:s@cret").toString("base64")}` }]);
 });
 
+/** An https server on the IPv6 loopback with a certificate for `names`; undefined on a machine without one. */
+async function ipv6Server(names, received = []) {
+  const { key, cert } = selfSigned(names);
+  const server = https.createServer({ key, cert }, (req, res) => {
+    received.push(`${req.method} ${req.url} for ${req.headers.host}, SNI ${req.socket.servername || "none"}`);
+    res.end("direct");
+  });
+  try {
+    return { port: await listen(server, "::1"), cert };
+  } catch {
+    return undefined;
+  }
+}
+
+test("a host given as an IPv6 address connects directly, without SNI, to a server whose certificate names the address (FIX-097)", async (t) => {
+  const received = [];
+  const server = await ipv6Server(["::1"], received);
+  if (!server) return t.skip("no IPv6 loopback on this machine");
+  // The URL parser gives every spelling of the address its short form.
+  for (const host of ["[::1]", "[0:0:0:0:0:0:0:1]"]) {
+    const response = await createTransport({ env: {}, ca: server.cert })(`https://${host}:${server.port}/x`);
+    assert.equal(await response.text(), "direct");
+  }
+  assert.deepEqual(received, Array(2).fill(`GET /x for [::1]:${server.port}, SNI none`));
+});
+
+test("a profile with an IPv6 address signs in directly only when the certificate names the address; else exit 2 transport, nothing sent (FIX-097)", async (t) => {
+  for (const [names, refused] of [
+    [["::1"], false],
+    // Valid for this machine's other names and for another address, not for the one the profile gives.
+    [["localhost", "127.0.0.1", "::2"], true],
+  ]) {
+    const received = [];
+    const server = await ipv6Server(names, received);
+    if (!server) return t.skip("no IPv6 loopback on this machine");
+    const env = testEnv();
+    writeInstance(env, "lab", { host: "https://[::1]", customDomain: true });
+    const transport = createTransport({ env, ca: server.cert });
+    // A profile has port 443 only; the test server listens on another.
+    const fetchImpl = (input, init) => {
+      const url = new URL(input);
+      assert.equal(url.origin, "https://[::1]");
+      url.port = String(server.port);
+      return transport(url, init);
+    };
+    const { exit, json } = await runCli(["probe", "-i", "lab"], { env, fetchImpl });
+    if (refused) {
+      assert.deepEqual([exit, json.failure, json.ran, json.cause?.code], [2, "transport", "no", "ERR_TLS_CERT_ALTNAME_INVALID"]);
+      assert.deepEqual(received, []);
+    } else {
+      assert.notEqual(json.failure, "transport", JSON.stringify(json));
+      assert.match(received[0], /^POST \/login\.do/);
+    }
+  }
+});
+
+test("through a proxy, an instance at an IPv6 address needs a certificate for that address (FIX-097)", async () => {
+  for (const [names, refused] of [
+    [["2001:db8::1"], false],
+    [["2001:db8::2", "127.0.0.1"], true],
+  ]) {
+    const { key, cert } = selfSigned(names);
+    const connects = [];
+    const proxy = answeringProxy(
+      https.createServer({ key, cert }, (_req, res) => res.end("through")),
+      connects,
+    );
+    const env = { HTTPS_PROXY: `http://127.0.0.1:${await listen(proxy)}` };
+    const answer = createTransport({ env, ca: cert })("https://[2001:db8::1]/");
+    if (refused) await assert.rejects(answer, { code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+    else assert.equal(await (await answer).text(), "through");
+    assert.deepEqual(connects, [{ target: "[2001:db8::1]:443", auth: "" }]);
+  }
+});
+
 test("a refused proxy setting is never contacted: nothing reaches an https:// proxy, nor the host a misread password names", async () => {
   const seen = [];
   const port = await listen(

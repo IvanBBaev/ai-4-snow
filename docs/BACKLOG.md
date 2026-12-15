@@ -18808,6 +18808,66 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   fails before the fix; analyzer gates (mutation recall, the false-block corpus) stay green.
 - **Tests to add:** the four scripts as analyzer tests; a bounded-memory test for long names.
 
+### FIX-027 — PERF guards see bulk writes and getRowCount's exemptions
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-006 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** The retroactive review of B-612 (OD-38 C16): its findings that FIX-006 does not cover
+  (FIX-006 takes ORDERBY, GROUPBY and `GlideQuery.parse`). Two of its first four items are dropped:
+  `^NQ` groups (item 1) and `ISNOTEMPTY`, `ISEMPTY` and `ANYTHING` read as a window or a selective
+  condition (item 3) were verified closed on `main` (779fc212), offline. A review of the KB and PERF
+  checks on `main` (779fc212) confirms item 2: on a huge table such as `sysevent` or `ecc_queue`,
+  `updateMultiple()` and `deleteMultiple()` get only WRITE-NO-ROLLBACK; a protected profile refuses
+  the write anyway, and the syslog-class tables hit NEVER-EVIDENCE. What bounds `setLimit` and
+  `chooseWindow` is B-272's (PERF-PRECISION), whose spec settles literal bounds.
+- **Files:** `src/analyzer/rules/perf.ts`, `src/analyzer/rules/records.ts`, `test/analyzer/`.
+- **What to do:**
+  1. `updateMultiple()` and `deleteMultiple()` (GlideRecord's and GlideQuery's) are query sites for
+     PERF-HUGE-TABLE and the scan rules, as `query()` is.
+  2. PERF-GETROWCOUNT applies the same sys_id or number and limit exemptions as
+     PERF-UNBOUNDED-QUERY.
+- **Acceptance criteria:** `updateMultiple()` and `deleteMultiple()` on `sysevent` and on
+  `ecc_queue` without a time window report PERF-HUGE-TABLE, as a read does, and with the window they
+  do not; a `getRowCount()` that PERF-UNBOUNDED-QUERY's exemptions cover gets no PERF-GETROWCOUNT
+  block; each case is a test that fails before the fix, and the false-block corpus (OD-34) shows no
+  new block.
+- **Tests to add:** The bulk writes on both tables, with and without the window; the exempted
+  `getRowCount()` forms.
+
+### FIX-028 — HOT-TABLE-SCAN on `A4S.count` stays a warning on protected until PERF-PRECISION
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-227 ·
+  **Effort:** XS · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** OD-30 (C2: "HOT-TABLE-SCAN on `A4S.count` (B-253) stays a warning until"
+  PERF-PRECISION); the retroactive review of B-612.
+- **Files:** `src/analyzer/policy/prerun.ts` (~:165, the protected escalation),
+  `test/cli/protected.test.js`.
+- **What to do:** On a protected profile, PERF-HOT-TABLE-SCAN raised by `A4S.count(…)` is not
+  escalated to a block until B-272 lands; it stays a warning (with `warned=` where the trailer
+  already records warnings). Other PERF escalations on protected are unchanged.
+- **Acceptance criteria:** `A4S.count('task','state=3')` on a protected profile (confirmed, ticket)
+  passes with a warning; the same count through `new GlideAggregate` keeps today's verdict; a test
+  pins both and names B-272 as the item that revisits it.
+- **Tests to add:** The two counts on a protected profile.
+
+### FIX-029 — KB choice and reference checks on parent tables and name-keyed references
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** The retroactive review of B-315 (OD-38 C16), findings 3 and 4; not verified again on
+  `main`.
+- **Files:** `src/analyzer/rules/kb.ts` (KB-CHOICE-VALUE, KB-REFERENCE-LITERAL, `KEYED_BY_NAME`),
+  `src/knowledge/schema.ts`, `test/analyzer/`.
+- **What to do:**
+  1. KB-CHOICE-VALUE on a parent table (`task`) accepts a value from any descendant's choice list
+     for that field, or skips the check when a descendant redefines the list; its fix text never
+     proposes values that would change a correct query's answer.
+  2. KB-REFERENCE-LITERAL treats references keyed by name as such: `sys_db_object` joins
+     `KEYED_BY_NAME` (and fields with a `reference_key` once the knowledge extracts it); until then
+     the message says "may not match", never "matches no record", and never suggests a sys_id lookup
+     for a name-keyed reference.
+- **Acceptance criteria:** `new GlideAggregate('task')` with `sys_class_name=incident^state=6` gets
+  no wrong KB-CHOICE-VALUE warning; `new GlideRecord('sys_dictionary')` with
+  `internal_type=reference^reference=sys_user` gets no "matches no record" finding; tests for both.
+- **Tests to add:** The two cases.
+
 ### FIX-045 — B-234's dropped relaxations return where a proof holds: a fresh `new F()` result, a `Class.create` prototype, `Object.extendsObject` onto a declared target
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 · **Depends on:** B-234 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
@@ -19891,6 +19951,41 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `transport`, nothing sent.
 - **Tests to add:** the loopback IPv6 cases, skipped where the host has no IPv6 loopback.
 
+### FIX-098 — Instance text in `run`'s output and in KB-UNKNOWN-SCOPE's message is listed in `untrusted` and scanned
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-011, B-275 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** Train A's review (FIX-011, FIX-043): its `instance-text-unmarked` draft (OD-57).
+  `check --scope <unknown>` with knowledge: KB-UNKNOWN-SCOPE (`src/analyzer/target.ts` ~:93, from
+  the scope lookup in `src/cli.ts` ~:1768) puts `describe()` (`src/knowledge/schema.ts` ~:328), with
+  the instance's build tag, into the exit-64 `message` and onto stderr, unmarked. `run` prints
+  `build` (`glide.buildtag`), `live.instanceName`, `capture.updateSet.name` and
+  `capture.application.name` as the wrapper read them, and with `--kb` a warning that quotes both
+  build tags (`knowledgeWarnings`, `src/cli.ts` ~:1023); `RUN_UNTRUSTED` (`src/cli.ts` ~:1138), and
+  so the spill summary's list (B-275), leaves them out. B-275's review: its `run-excerpt-untrusted`
+  draft. `run`'s `excerpt` (at most 200 characters of an unrecognised sign-in page, tokens and
+  cookies redacted; `src/runner.ts` ~:380) is not in `RUN_UNTRUSTED` either, while `probe`
+  (`src/cli.ts` ~:2030, ~:2494) and `discover` (~:2544) mark it; `schemas/run.v1.json` (~:119) is
+  silent. SECURITY.md's and README's sentences that outputs with instance text list those fields in
+  `untrusted` name this item as their exception until it lands.
+- **Files:** `src/cli.ts` (`RUN_UNTRUSTED`, `knowledgeWarnings`, the scope lookup),
+  `src/analyzer/target.ts`, `schemas/run.v1.json`, `test/untrusted.test.js`,
+  `test/cli/output.test.js`, `test/cli/spill.test.js`, `test/cli/scope.test.js`,
+  `test/cli/kb-check.test.js`, README.md, SECURITY.md, CHANGELOG.md.
+- **What to do:**
+  1. `build`, `live`, `capture` and `excerpt` join `RUN_UNTRUSTED`, so the run document and its
+     spill summary list them.
+  2. KB-UNKNOWN-SCOPE's message keeps the build tag out, or the message is marked and scanned as
+     `analysis` is (FIX-011).
+  3. The build tags that the `--kb` warning quotes are scanned (B-214's tripwire), or the warning
+     names the builds by id only.
+  4. The exception in SECURITY.md and README goes.
+- **Acceptance criteria:** With a planted build tag, instance name, update set name, application
+  name and unrecognised sign-in page, each field is listed in `untrusted`, in the run document and
+  in its spill summary; an instruction-shaped value in any of them gives the tripwire's warning;
+  KB-UNKNOWN-SCOPE's message and the `--kb` warning carry no unmarked instance text.
+- **Tests to add:** The planted fields in `run`'s document and its spill summary; the scope refusal
+  with a planted build tag; the `--kb` warning with an instruction-shaped tag.
+
 ### FIX-099 — The fake CONNECT proxies in `test/http.test.js` handle an error on either end of their tunnel
 - **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-043 ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
@@ -19921,6 +20016,29 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      uncaught in a proxy without the listeners and handled in one with them. The Outcome shows
      both.
 - **Tests to add:** none beyond the change.
+
+### FIX-100 — SECURITY.md, the threat model and the claims register say how `--reason` and `--ticket` are masked
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-276 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-277's review: its `reason-ticket-masked-docs` draft (documents; class none);
+  FIX-002's Outcome: its `history-row-masking` draft. SECURITY.md's History row (~:939) and
+  `docs/threat-model.md`'s Repudiation row (~:72) say that `--reason` and `--ticket` are journaled
+  with nothing in them masked; SECURITY.md's Attribution paragraph (~:258) says so of the history,
+  and the claims register's C-24e row (`docs/claims.md`) of both copies. Since B-276 (f75f9326),
+  `sanitiseReason` (`src/protocol.ts` ~:609) masks their secrets by name and shape for the trailer
+  and the journal, and `appendHistory` (`src/history.ts` ~:1428) masks each line's free text again
+  (`maskLine`, ~:1306), the kept script included (`scriptMasked`).
+  `sanitiseReason("password=hunter2Secret!")` gives `password=[REDACTED:secret]`, while a bare
+  secret in prose (`rotate hunter2Secret! now`) stays. B-512 (78a1e81b) wrote the phrase before
+  B-276 landed, and FIX-057 kept it when it rewrote the History row.
+- **Files:** SECURITY.md (the Attribution paragraph, the History row), `docs/threat-model.md` (the
+  Repudiation row), `docs/claims.md` (C-24e's "Instead" column).
+- **What to do:** Each place says that `--reason` and `--ticket`, in the trailer and in the journal,
+  and the journal's kept script have their secrets masked by name and shape (B-276), and that a bare
+  secret in free text, under no secret-named key and in no credential's shape, stays.
+- **Acceptance criteria:** The four places match the code, and none says that nothing in them is
+  masked; `test/retired-claims.test.js` passes.
+- **Tests to add:** None (documents only).
 
 ### FIX-101 — The body-timeout case in `test/http.test.js` gives its headers a budget a loaded runner meets
 - **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-122 ·
@@ -20050,6 +20168,26 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** The blank-glyph and symbol-only reasons under both requirements; a one-letter
   reason that passes.
 
+### FIX-105 — The `--file` warning names a soft hyphen in hyphenated text and an emoji's variation selector, not only right-to-left text
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-067 ·
+  **Effort:** S · **Review:** contract · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-067's Outcome: its `file-warning-wording` draft (OD-57). The `--file` warning
+  (`hiddenParamWarning`, `src/script-input.ts` ~:195) says that right-to-left text carries hidden
+  characters legitimately; since FIX-067 it also counts a soft hyphen (U+00AD) in hyphenated text
+  and an emoji's variation selector (U+FE0F), which ordinary data holds. README (~:562) and
+  SECURITY.md (~:229) give the same reason. The warning's text is part of the output contract, and
+  `test/cli/hidden-chars.test.js` pins it three times.
+- **Files:** `src/script-input.ts` (`hiddenParamWarning`), `test/cli/hidden-chars.test.js`,
+  `test/analyzer/hidden.test.js`, README.md, SECURITY.md, CHANGELOG.md.
+- **What to do:** The warning, README and SECURITY.md name the cases the warning counts in ordinary
+  data: right-to-left text, a soft hyphen in hyphenated text and an emoji's variation selector. The
+  warning keeps its name, code points, count and advice to check the file, and CHANGELOG records the
+  changed wording.
+- **Acceptance criteria:** The warning for a `--file` with U+00AD and U+FE0F names those cases; the
+  three pinned warnings change only in that clause; README and SECURITY.md say the same.
+- **Tests to add:** The pinned warnings updated; a `--file` with only a soft hyphen, and one with
+  only U+FE0F.
+
 ### FIX-106 — A write method run through `.call`, `.apply`, `.bind` or `Reflect.apply` is judged as its call: `--write` with its reason, the table rules and the rollback warning
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-070 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
@@ -20151,6 +20289,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   their calls do, and block with `--write --reason` alone; a template with `${…}` gives a table the
   analyzer cannot determine; a tag whose text names an ordinary table keeps its call's verdict.
 - **Tests to add:** BLOCKED rows for each form; value-analysis cases for a tag's value.
+
+### FIX-109 — A tested `get()` whose callee is in parentheses guards the write after it, as its plain call does
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-070 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** The FIX-070/FIX-088 train's security review: its `parenthesized-tested-load` draft
+  (FIX-070's Outcome; OD-57). A tested `get()` whose callee is in parentheses (`if ((gr?.get)(id))
+  gr.update();`, `if ((gr.get)(id))`, as on `main` before the train) does not guard the write: the
+  guard's load is the call, which starts at the parenthesis, before the member the analyzer notes as
+  the get's unload, so the unload seems to come after the load and CORR-UPDATE-UNLOADED stays,
+  uncertain. Since FIX-070 a write by a tag after such a `get()` is reported so too.
+- **Files:** `src/analyzer/rules/correctness.ts` (CORR-UPDATE-UNLOADED),
+  `test/analyzer/fixtures/CORR-UPDATE-UNLOADED/`, `test/analyzer/update-unloaded.test.js`.
+- **What to do:** For a load whose callee is wrapped in parentheses or an optional chain, compare
+  from the member's start, so that a tested `get()` in that form guards the write after it.
+- **Acceptance criteria:** `if ((gr?.get)(id)) gr.update();` and `if ((gr.get)(id)) gr.update();`
+  get no CORR-UPDATE-UNLOADED; the plain forms keep their verdicts.
+- **Tests to add:** A negative fixture with both forms, and a tag after them.
 
 ### FIX-110 — A class-word member counts as class use wherever the analyzer cannot prove it is read as data
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** B-259 ·
@@ -20326,6 +20481,56 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   flags, with zero requests; B-259's pin is refused; `saveRecord` stays WRITE-UPDATESET-ADD.
 - **Tests to add:** The matcher's cases in every registered place; the pin moved.
 
+### FIX-115 — A namespace's member below its first counts only where it is used as a class, as an instance's member does
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-259, FIX-110 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-259's Outcome (B-259 is in review): its `namespace-static-members` draft (review
+  round 4), class other, a false block that fails safe. A member below a namespace's first member is
+  a class's static member, yet it counts on any use and in any case, so a static method or constant
+  whose name holds a class word is refused with no flag, while the same method on an instance
+  passes.
+- **Files:** `src/analyzer/rules/never.ts`, `src/analyzer/fallback.ts`, `test/never-list.test.js`,
+  `test/analyzer/bypass.test.js`, SECURITY.md.
+- **What to do:** Any use counts for the namespace's first member and for every segment of a Java
+  package path; below that, the class-use rule applies, as FIX-110 leaves it, failing closed
+  wherever the use may be a class.
+- **Acceptance criteria:** A static constant holding a class word two members below a namespace,
+  read as data, passes; the same member used as a class is refused; a namespace's first member and a
+  Java package path's segment are still refused on any use.
+- **Tests to add:** The static member and its neighbours on both profiles.
+
+### FIX-116 — PERF-HUGE-TABLE follows two GlideQuery variables written from each other without recursion
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-259, FIX-006 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-259's Outcome (B-259 is in review): its `glidequery-path-stack` draft, found while
+  rebasing over FIX-006, class other: it fails closed. FIX-006's PERF-HUGE-TABLE path rule follows
+  the definitions of two GlideQuery variables written from each other (one an alias of the other,
+  the other a narrowing of the first) by a recursion as deep as its 4,096-step bound, past Node's
+  default stack, on `main` too: the analysis fails closed with ANALYZER-INTERNAL, or not, by the
+  state of the stack.
+- **Files:** `src/analyzer/rules/perf.ts`, `test/analyzer/quality.test.js`.
+- **What to do:** Follow the paths without recursion (a worklist over the same steps and the same
+  bound), so that the verdict no longer depends on the stack.
+- **Acceptance criteria:** Two GlideQuery variables written from each other up to the 4,096-step
+  bound give the same verdict under Node's default stack and under a 4 MB one, with no
+  ANALYZER-INTERNAL.
+- **Tests to add:** That case at the bound.
+
+### FIX-117 — The text scan reads a long identifier once, in time linear in its length
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-259 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** B-259's Outcome (B-259 is in review): its `scan-long-identifier` draft (review round
+  6), class other, a bounded cost. The text scan takes time quadratic in the length of a single
+  identifier: about 2.5 s at 50 KB and 40 s at 200 KB of one name, on `main` too; B-259 makes it no
+  worse. Every such script ends in an ES-SYNTAX block, so only time is at stake.
+- **Files:** `src/analyzer/fallback.ts`, `test/analyzer/fallback.test.js`.
+- **What to do:** Find the step that reads the identifier again for each of its characters, and read
+  it once.
+- **Acceptance criteria:** A script of one identifier is scanned in time linear in its length, by
+  the ratio check of FIX-102's linearity tests (n and 2n, 100 KB and 200 KB), with the same findings
+  as today.
+- **Tests to add:** A long identifier in the scan's linear-time test.
+
 ### FIX-118 — Journal text that does not parse as code gets the stricter masking, so a value glued to its neighbours never shows
 - **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-002 ·
   **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
@@ -20416,6 +20621,50 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      a single-row write keep their verdicts; the negative corpus keeps 0 blocks.
 - **Tests to add:** The fourteen pins moved to BLOCKED; the member-run rows; the neighbours that
   keep their verdict.
+
+### FIX-121 — A `.call`, `.apply` or `.bind` whose `this` cannot be a record leaves a void condition's finding a warning in a script that only reads
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-095 ·
+  **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-095's Outcome: its `negated-literal-call-this` draft (review round 3), class
+  other (a finding's certainty: a read refused by `--write`, or not lowered by a comment or stale
+  knowledge). The write the analyzer cannot rule out counts any `.call`, `.apply` or `.bind` of a
+  value it cannot resolve, whatever the `this` argument, so common read idioms (an arguments copy, a
+  call with `null` as `this`, a method bound to its own object, an array method given a context)
+  make a void condition's finding certain in a script that only reads.
+- **Files:** `src/analyzer/rules/kb.ts`, `test/analyzer/kb.test.js`, README.md, SECURITY.md.
+- **What to do:** Count such a call only when its `this` argument may be a record (not `null`,
+  `undefined`, `arguments` or a literal); README's and SECURITY.md's "a read keeps its verdict" then
+  holds as written.
+- **Acceptance criteria:** `Array.prototype.slice.call(arguments)`, `f.call(null, x)`, `o.m.bind(o)`
+  and `list.forEach(fn, ctx)` in a script that only reads, beside a void negated condition, leave
+  its finding a warning that a comment and stale knowledge lower; with a `this` that may be a
+  record, the finding stays certain.
+- **Tests to add:** The four idioms and the record's neighbour.
+
+### FIX-122 — The platform facts behind the negated-literal checks are recorded, and the warnings they settle become certain
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** FIX-095 ·
+  **Effort:** M · **Review:** security · **Stability:** stable · **Needs owner / live instance:** yes (the facts on the PDI the owner names, A-002)
+- **Sources:** FIX-095's Outcome: its `negated-literal-facts` draft, class other (a finding's
+  certainty either way: a refusal that may be wrong, which nothing but the filter lifts, or a
+  warning that could be a refusal). What FIX-095's certain finding rests on beyond the knowledge is
+  not in the platform-facts register: how `LIKE` and `NOT LIKE` compare a reference field (the
+  stored sys_id or the display value); whether `%` and `_` in such a value are wildcards; whether
+  `!=` and `IN` ignore letter case; how a whole-number column compares text that is no number and
+  number text in another spelling (`7.0`); which tables have sys_ids that are not hex, beyond the
+  global scope's; and whether a choice field may hold a value outside its active list. The knowledge
+  holds neither the inactive choices nor each reference's key (`reference_key`).
+- **Files:** `docs/verification/platform-facts.md`, `src/knowledge/` (the extract),
+  `src/analyzer/rules/kb.ts`, `test/analyzer/kb.test.js`, `test/analyzer/kb-mini/`, SECURITY.md.
+- **What to do:** Record those facts in the platform-facts register from the PDI (A-002), add the
+  inactive choices (flagged) and each reference's key to the knowledge, then make certain the
+  warnings those facts settle (a child table's or an inactive choice, letter case, wildcards, a
+  table's name against `sys_db_object`, `global`, number spellings, text where 0 is stored), and
+  stop refusing a value that a reference keyed by another field, or a sys_id that is not hex, may
+  hold.
+- **Acceptance criteria:** Each fact has its row in the register; each warning it settles is certain
+  or gone, as its fact says; a reference keyed by another field accepts its key's values.
+- **Tests to add:** Knowledge fixtures with inactive choices and a reference key; the settled
+  findings.
 
 ### FIX-123 — A guard exempts no table the knowledge lacks
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-010 ·
@@ -20524,6 +20773,28 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   schedule exists exactly while the constant is off; a macOS leg's limit is 45 minutes.
 - **Tests to add:** the plan's legs with the constant off and on; the schedule and the limits
   against it.
+
+### CHORE-004 — `backlog.mjs check` refuses a `done <sha>` that HEAD's history lacks, and names the work commit of the same subject
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** — ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** On 2026-12-14 and 2026-12-15 about twenty items landed with a status file whose `done
+  <sha>` named a work commit from before a rebase, a commit `main` does not hold (B-931, B-276 and
+  FIX-014 among them, and FIX-006, FIX-015 and FIX-055 on 2026-12-15), each corrected by a later
+  Plan commit. `backlog.mjs done` names the branch's `<ID>:` work commit when it runs (BACKLOG rule
+  11), so a later rebase leaves the SHA stale, and `check` validates only the status's form. B-513's
+  `cut <milestone> --final`, part of its work, refuses a line whose `done <sha>` is not its item's
+  work commit inside the cut SHA, so this item is not in the cut.
+- **Files:** `scripts/backlog.mjs` (`checkRepository`), `test/backlog.test.js`, CONTRIBUTING.md
+  (step 5 of "Working on a backlog item").
+- **What to do:** `check` resolves each `done <sha>` and refuses one that is not a commit in HEAD's
+  history, naming the item, the SHA and the commit on HEAD whose subject is the item's work commit's
+  (`<ID>: …`, not `mark done` or `review record`, as `done` picks it), or saying that HEAD has none.
+  A shallow clone, such as a test leg's checkout, cannot tell: there the check says that it skipped,
+  and CI's `check` job, which fetches every commit, runs it.
+- **Acceptance criteria:** A stale SHA fails `check` with the item, the SHA and the work commit of
+  the same subject on HEAD; a SHA in HEAD's history passes; a shallow clone skips with its note.
+- **Tests to add:** Fixture repositories in `test/backlog.test.js`: a rebased work commit, a current
+  one, a missing commit, and a shallow clone.
 ---
 
 ## Coverage: finding → backlog item / owner decision

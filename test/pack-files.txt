@@ -21,6 +21,7 @@ build/analyzer/data/update-capture.json
 build/analyzer/encoded-query.js
 build/analyzer/fallback.js
 build/analyzer/frame-list.js
+build/analyzer/global-object.js
 build/analyzer/group.js
 build/analyzer/index.js
 build/analyzer/invocations.js

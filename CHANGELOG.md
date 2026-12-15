@@ -601,6 +601,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   remaining rows; a spilled summary keeps all three. The rollback and execution history links
   are read only from the page's own status header, never from the script's output, and a
   rollback context counts only for a run that asked for rollback recording (B-255).
+- An instance given as an IPv6 address (`SN_INSTANCE=https://[2001:db8::1]` with
+  `SN_CUSTOM_DOMAIN=true`) is reached, directly and through a proxy, when its certificate names the
+  address (FIX-097). A direct connection took the address with its brackets and failed with
+  `ENOTFOUND`, and the certificate check of some Node releases (22.23 among them) refuses every
+  certificate for an IPv6 address; OpenSSL's check of the same certificate decides now.
 - A request through an `HTTPS_PROXY` tunnel no longer waits past its timeout or an interrupt
   when the proxy answers the CONNECT and then stays silent, or when the instance never finishes
   the TLS handshake: the request's deadline now starts before the CONNECT, and a timeout or an
@@ -718,6 +723,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   line also names the masking version of its script (`maskVersion`), and an older masked script that
   does not parse prints as its outline. The journal's file is not changed: such a line stays in it as
   it was written until `history purge`.
+- A variable that holds the global object (`var g = global`, `globalThis` or the top level's
+  `this`, also through another variable) is judged as the global object: `g['eval']` and `g[name]`
+  get `EXEC-DYNAMIC-MEMBER`, and a global reached through it its own rule (`EXEC-DYNAMIC`,
+  `EXEC-JAVA`). So is a property of the global object that holds it (`this.o = this`), under its
+  plain name too, and an operator's value read at once (`(0, global)['eval']`). Before, `g['eval']`
+  gave no finding. A platform global read through such a name blocks as through `this`, so a guard
+  like `var g = typeof global !== 'undefined' ? global : this; g.gs.info('x')`, also one that starts
+  `var global = global || this;`, is refused now: name `gs` itself. Through a plain `var g = global`,
+  `g.gs.info('x')` passes as before (FIX-049).
 - A write method run without being called by its name is judged as its call: through `.call`,
   `.apply`, `.bind` (called, or used as a tag) or `Reflect.apply`, in parentheses and an optional
   chain, under a joined name, and through variables the method is kept in. It gets the write's own

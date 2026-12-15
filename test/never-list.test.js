@@ -157,6 +157,17 @@ const REFUSED_BY_DESIGN = {
     "var rows = [];\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(5);\ninc.query();\nwhile (inc.next()) rows.push(inc);\nrows.forEach(function (r) {\n  r.setValue('state', 7);\n  r.update();\n});\nvar s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.setLimit(1);\ns.query();\nreturn s.hasNext();",
     "NEVER-PLATFORM-APP",
   ],
+  // FIX-062 review round 1: a read of the dictionary beside a helper's write of a record the
+  // analyzer cannot type, which sets a field named at run time: the write may be the dictionary's.
+  // Review round 2: so is a method chosen at run time anywhere in the script, on a value the analyzer cannot type.
+  "a read of sys_dictionary beside a helper's write, and a method chosen at run time on a value the analyzer cannot type anywhere": [
+    "var d = new GlideRecord('sys_dictionary');\nd.addQuery('name', 'x_kg_app_task');\nd.setLimit(50);\nd.query();\nfunction save(r) {\n  r.setValue('short_description', 'kgfix');\n  r.update();\n}\nfunction invoke(o, p) {\n  return o[p ? 'run' : 'stop']();\n}\nvar t = new GlideRecord('x_kg_app_task');\nif (t.get('kgfix1')) save(t);\ninvoke(A4S.params, true);",
+    "NEVER-CONTROL",
+  ],
+  "a read of sys_dictionary beside a helper's write that sets a field named at run time": [
+    "var d = new GlideRecord('sys_dictionary');\nd.addQuery('name', 'x_kg_app_task');\nd.setLimit(50);\nd.query();\nfunction save(r, f) {\n  r.setValue(f, 'kgfix');\n  r.update();\n}\nvar t = new GlideRecord('x_kg_app_task');\nif (t.get('kgfix1')) save(t, kgfixField);",
+    "NEVER-CONTROL",
+  ],
 };
 
 /** A Rhino-only line the parser refuses: only the text scan (fallback.ts) judges what follows it. */
@@ -279,7 +290,55 @@ const BEFORE_CASES = {
     refused: [property("glide.sys.audit_off"), property("glide.ui.audit_deleted_tables")],
     neighbour: [property("glide.sys.aud"), property("glide.ui.audit_deleted_tablesx")],
   },
+  // FIX-062: the configuration tables of the audit and MFA controls.
+  "control-audit-dictionary": {
+    refused: [
+      table("sys_dictionary", ["update"], { fields: ["audit"] }),
+      table(" SYS_Dictionary ", ["update"], { fields: ["column_label", "Attributes"] }),
+      table("sys_dictionary", ["update"], { fieldsUnknown: true }),
+      table("sys_dictionary", ["insert", "update", "delete"], { fields: ["attributes"] }),
+      table("sys_dictionary", [], { fields: ["audit"] }),
+    ],
+    // Its one op is an update that sets the Audit flag or the attributes: an insert creates a new
+    // field, and a delete drops one (WRITE-SCHEMA).
+    neighbour: [
+      table("sys_dictionary", ["update"], { fields: ["column_label"] }),
+      table("sys_dictionary", ["insert"], { fields: ["attributes"] }),
+      table("sys_dictionary", ["delete"], { fields: ["audit"] }),
+      table("sys_dictionar", ["update"], { fields: ["audit"] }),
+    ],
+  },
+  // Review round 1: an override's attributes replace the field's on the extended table; every write of the table counts.
+  "control-audit-dictionary-override": {
+    refused: [
+      table("sys_dictionary_override", ["insert"], { fields: ["attributes"] }),
+      table("SYS_Dictionary_Override", ["update"], { fields: ["default_value"] }),
+      table(" sys_dictionary_override ", ["delete"]),
+      table("sys_dictionary_override", []),
+    ],
+    neighbour: [table("sys_dictionary_overrid", ["insert"]), table("sys_dictionary_overrides", ["update"]), table("x_acme_dictionary_override", ["delete"])],
+  },
   "control-mfa": { refused: [property("glide.authenticate.multifactor.enabled")], neighbour: [property("glide.authenticate.sso")] },
+  "control-mfa-criteria": {
+    refused: [
+      table("multi_factor_criteria", ["insert"]),
+      table("Multi_Factor_Criteria", ["update"]),
+      table(" multi_factor_criteria ", ["delete"]),
+      table("multi_factor_criteria", []),
+    ],
+    neighbour: [table("multi_factor_criteri", ["update"]), table("multi_factor_criteriax", ["delete"]), table("x_acme_multi_factor_criteria", ["insert"])],
+  },
+  "control-mfa-user-factors": {
+    refused: [
+      table("user_multifactor_auth", ["update"]),
+      table("SYS_User_Multi_Factor_Setup", ["delete"]),
+      table(" sys_user_public_credential ", ["insert"]),
+      table("user_multifactor_auth", ["insert", "update", "delete"]),
+      table("sys_user_multi_factor_setup", ["insert"]),
+      table("sys_user_public_credential", []),
+    ],
+    neighbour: [table("user_multifactor", ["update"]), table("sys_user_multi_factor", ["delete"]), table("sys_user_public_credentials", ["insert"])],
+  },
   "control-ip-restriction": { refused: [table("ip_access", ["insert"]), table("ip_access", ["delete"])], neighbour: [table("ip_accessx", ["update"])] },
   "platform-app": {
     refused: [table("sys_scope", ["update"]), table("sys_store_app", ["delete"]), table("sys_app", ["insert"]), table("sys_repo_config", ["update"])],
@@ -561,6 +620,105 @@ const CASES = {
       neighbour: ["return gs.getProperty('glide.sys.audit_inserts');", "gs.setProperty('glide.ui.audit_x_acme', 'x');"],
     },
   },
+  // FIX-062: the dictionary entry's Audit flag and its attributes (no_audit, no_audit_delete,
+  // audit=true, audit_type=whitelist) turn auditing on or off for a table or a field. Other
+  // dictionary writes stay WRITE-SCHEMA.
+  "control-audit-dictionary": {
+    analyzer: {
+      refused: [
+        "var d = new GlideRecord('sys_dictionary');\nd.addQuery('name', 'x_acme_request');\nd.addQuery('internal_type', 'collection');\nd.query();\nif (d.next()) {\n  d.audit = false;\n  d.update();\n}",
+        "var d = new GlideRecord('SYS_Dictionary');\nif (d.get('abc')) {\n  d.setValue('attributes', 'no_audit');\n  d.update();\n}",
+        "new GlideQuery('sys_dictionary').where('name', 'x_acme_request').where('element', 'u_note').updateMultiple({ attributes: 'no_audit' });",
+        "var d = new GlideRecord(' sys_dictionary ');\nd.get('abc');\nd[kgfixField] = 'x';\nA4S.mustUpdate(d);",
+        "var d = new GlideRecord('sys_dictionary');\nd.get('abc');\nd.applyEncodedQuery('audit=false');\nd.update();",
+        // Review round 1: a method chosen at run time may be a setter, also among two names, and an element's sets its own field.
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  d[kgfixMethod]('audit', false);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  d[kgfixPick ? 'setValue' : 'getValue']('audit', false);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nvar e = d;\nif (e.get('kgfix1')) {\n  e[kgfixMethod]`audit`;\n  e.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  d.audit[kgfixMethod](false);\n  d.update();\n}",
+        // Review round 2: an element's setter on a value the analyzer cannot trace to its field, a setter run
+        // by Function's or Array's methods, an element handed over, a record handed on from a helper's parameter.
+        "function kgfixOff(el) {\n  el.setValue(false);\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  kgfixOff(d.audit);\n  d.update();\n}",
+        "function kgfixEl(r) {\n  return r.getElement('attributes');\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  kgfixEl(d).setValue('no_audit=true');\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  d[kgfixPick ? 'getElement' : 'getValue']('audit').setValue(false);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  Function.prototype.call.call(d.setValue, d, 'audit', false);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  Array.prototype.forEach.call(['audit'], d.setValue, d);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  kgfixLib.off(d.audit);\n  d.update();\n}",
+        "function kgfixHand(r) {\n  kgfixLib.off(r);\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  kgfixHand(d);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  try {\n    throw d;\n  } catch (e) {\n    kgfixLib.off(e);\n  }\n  d.update();\n}",
+        // Review round 3: a tag's substitution, a parameter's default value, a destructuring, JSON.stringify's
+        // replacer, a name inside with, a direct eval.
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  kgfixLib.off`${d}`;\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nfunction kgfixF(r = d) {\n  kgfixLib.off(r);\n}\nif (d.get('kgfix1')) {\n  kgfixF();\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  var { audit } = d;\n  kgfixLib.off(audit);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  JSON.stringify(d, kgfixLib.replacer);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  with (d) {\n    kgfixLib.off(audit);\n  }\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  eval(kgfixCode);\n  d.update();\n}",
+        // Review round 4: JSON.stringify through call or by a computed key, an element as the object of with,
+        // a bare getElement inside with.
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  JSON.stringify.call(null, d, kgfixLib.replacer);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  JSON['stringify'](d, kgfixLib.replacer);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  with (d.audit) {\n    setValue(false);\n  }\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  with (d) {\n    kgfixLib.off(getElement('audit'));\n  }\n  d.update();\n}",
+      ],
+      neighbour: [
+        // Review round 4: JSON.stringify by a computed key without a replacer, and JSON.parse; an element read
+        // inside with; a bare getElement read inside with.
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON['stringify'](d) + JSON.parse('{}'));\n  with (d.column_label) {\n    gs.info(getDisplayValue());\n  }\n  with (d) {\n    gs.info(getElement('name').getDisplayValue());\n  }\n  d.column_label = 'Note';\n  d.update();\n}",
+        // Review round 3: JSON.stringify without a replacer the analyzer does not see, a tag given a read value,
+        // other fields taken by destructuring, a default that is no record, a name read inside with and logged.
+        "function kgfixReplacer(k, v) {\n  return v;\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON.stringify(d, null, 2) + JSON.stringify(d, ['name']) + JSON.stringify(d, kgfixReplacer));\n  gs.info(kgfixLib.fmt`label ${d.getValue('column_label')}`);\n  var { name, column_label } = d;\n  gs.info(name + column_label);\n  with (d) {\n    gs.info(element);\n  }\n  d.column_label = 'Note';\n  d.update();\n}",
+        "function kgfixLabel(entry, label = 'Note') {\n  entry.column_label = label;\n  entry.update();\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) kgfixLabel(d);",
+        // Review round 2: a helper that sets another field through its parameter; elements of other fields
+        // returned or handed to gs; a method chosen at run time on gs, which is no record.
+        "function kgfixLabel(entry, label) {\n  entry.column_label = label;\n  entry.update();\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) kgfixLabel(d, 'Note');",
+        "function kgfixDescribe(entry) {\n  return { table: entry.name, label: entry.column_label };\n}\nvar d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  gs.info(JSON.stringify(kgfixDescribe(d)));\n  gs.info(d.audit);\n  gs[kgfixPick ? 'info' : 'warn']('kgfix');\n  d.column_label = 'Note';\n  d.update();\n}",
+        // Every name a method chosen at run time may have reads.
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  var was = d[kgfixPick ? 'getValue' : 'getDisplayValue']('audit');\n  d.column_label = String(was);\n  d.update();\n}",
+        "var d = new GlideRecord('sys_dictionary');\nd.addQuery('name', 'x_acme_request');\nd.addQuery('audit', true);\nd.setLimit(10);\nd.query();\nreturn d.hasNext();",
+        "var d = new GlideRecord('sys_dictionary');\nif (d.get('abc')) {\n  d.column_label = 'Note';\n  d.update();\n}",
+        // An insert creates a new field, so it turns off no audit that was on.
+        "var d = new GlideRecord('sys_dictionary');\nd.initialize();\nd.name = 'x_acme_request';\nd.element = 'u_note';\nd.attributes = 'no_audit';\nd.insert();",
+      ],
+    },
+    // The scan cannot tell which fields a script sets: any update in a script that names sys_dictionary counts.
+    fallback: {
+      refused: [
+        "var d = new GlideRecord('sys_dictionary');\nd.get('abc');\nd.audit = false;\nd.update();",
+        "var t = 'SYS_' + 'DICTIONARY';\nvar d = new GlideRecord(t);\nd.get('abc');\nd.attributes = 'no_audit';\nd.update();",
+        "var d = new GlideRecord('sys_dictionary');\nd.get('abc');\nd.column_label = 'Note';\nd.update();",
+        "var d = new GlideRecord('sys_dictionary');\nd.get('kgfix1');\nd[kgfixMethod]('audit', false);\nd.update();",
+        "function kgfixOff(el) {\n  el.setValue(false);\n}\nvar d = new GlideRecord('sys_dictionary');\nd.get('kgfix1');\nkgfixOff(d.audit);\nd.update();",
+        "var d = new GlideRecord('sys_dictionary');\nd.get('kgfix1');\nkgfixLib.off`${d}`;\nd.update();",
+      ],
+      neighbour: [
+        "var d = new GlideRecord('sys_dictionary');\nd.addQuery('audit', true);\nd.query();\nreturn d.hasNext();",
+        "var d = new GlideRecord('sys_dictionary');\nd.initialize();\nd.attributes = 'no_audit';\nd.insert();",
+      ],
+    },
+  },
+  // Review round 1: a dictionary override's attributes replace the field's on the extended table,
+  // an existing field's too; any write of the table counts, as the flag's element name is not documented.
+  "control-audit-dictionary-override": {
+    analyzer: {
+      refused: [
+        "var o = new GlideRecord('sys_dictionary_override');\no.initialize();\no.name = 'x_kg_app_child';\no.element = 'u_kgfix';\no.attributes = 'no_audit=true';\no.insert();",
+        "var o = new GlideRecord('SYS_DICTIONARY_OVERRIDE');\nif (o.get('kgfix1')) {\n  o.setValue('default_value', '5');\n  o.update();\n}",
+        "new GlideQuery('sys_dictionary_override').where('name', 'x_kg_app_child').deleteMultiple();",
+      ],
+      neighbour: [
+        "var o = new GlideRecord('sys_dictionary_override');\no.addQuery('name', 'x_kg_app_child');\no.setLimit(10);\no.query();\nreturn o.hasNext();",
+        "var o = new GlideRecord('x_acme_dictionary_override');\no.initialize();\no.insert();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var t = 'sys_dictionary_' + 'override';\nvar o = new GlideRecord(t);\no.initialize();\no.attributes = 'no_audit=true';\no.insert();",
+        "var o = new GlideRecord('sys_dictionary_override');\no.get('kgfix1');\no.deleteRecord();",
+      ],
+      neighbour: ["var o = new GlideRecord('sys_dictionary_override');\no.addQuery('name', 'x_kg_app_child');\no.query();\nreturn o.hasNext();"],
+    },
+  },
   "control-mfa": {
     analyzer: {
       refused: ["gs.setProperty('glide.authenticate.multifactor', 'false');"],
@@ -569,6 +727,58 @@ const CASES = {
     fallback: {
       refused: ["var mfa = 'glide.authenticate.multifactor';\ngs.setProperty(mfa, 'false');"],
       neighbour: ["gs.setProperty('glide.authenticate.x_acme', 'false');"],
+    },
+  },
+  // FIX-062: the role-based MFA criteria, and each user's second factors.
+  "control-mfa-criteria": {
+    analyzer: {
+      refused: [
+        "var c = new GlideRecord('multi_factor_criteria');\nc.addQuery('active', true);\nc.query();\nwhile (c.next()) {\n  c.active = false;\n  c.update();\n}",
+        "new GlideQuery('multi_factor_criteria').where('active', true).deleteMultiple();",
+        "A4S.mustInsert(new GlideRecord('Multi_Factor_Criteria'));",
+      ],
+      neighbour: [
+        "var c = new GlideRecord('multi_factor_criteria');\nc.addQuery('active', true);\nc.setLimit(5);\nc.query();\nreturn c.hasNext();",
+        "var ga = new GlideAggregate('multi_factor_criteria');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;",
+        "var c = new GlideRecord('x_acme_multi_factor_criteria');\nc.initialize();\nc.insert();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var t = 'MULTI_FACTOR_CRITERIA';\nvar c = new GlideRecord(t);\nc.get('abc');\nc.active = false;\nc.update();",
+        "var p = 'multi_factor_';\nvar c = new GlideRecord(p + 'criteria');\nc.deleteMultiple();",
+        "new GlideQuery('multi_factor_criteria').where('active', true).updateMultiple({ active: false });",
+      ],
+      neighbour: [
+        "var c = new GlideRecord('multi_factor_criteria');\nc.addQuery('active', true);\nc.query();\nreturn c.hasNext();",
+        "var c = new GlideRecord('x_acme_multi_factor_criteria');\nc.initialize();\nc.insert();",
+      ],
+    },
+  },
+  "control-mfa-user-factors": {
+    analyzer: {
+      refused: [
+        "var m = new GlideRecord('user_multifactor_auth');\nm.addQuery('user', 'abc');\nm.query();\nif (m.next()) {\n  m.validated = false;\n  m.update();\n}",
+        "new GlideQuery('sys_user_multi_factor_setup').where('user', 'abc').deleteMultiple();",
+        "var k = new GlideRecord('SYS_USER_PUBLIC_CREDENTIAL');\nk.initialize();\nk.insert();",
+      ],
+      neighbour: [
+        "var m = new GlideRecord('user_multifactor_auth');\nm.addQuery('user', 'abc');\nm.setLimit(1);\nm.query();\nreturn m.hasNext();",
+        "var ga = new GlideAggregate('sys_user_multi_factor_setup');\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;",
+        "var k = new GlideRecord('sys_user_public_credential');\nk.addQuery('user', 'abc');\nk.setLimit(5);\nk.query();\nreturn k.hasNext();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var t = 'user_multifactor_auth';\nvar m = new GlideRecord(t);\nm.get('abc');\nm.validated = false;\nm.update();",
+        "new GlideMultipleDelete('sys_user_multi_factor_setup').execute();",
+        "var k = new global.GlideRecord('sys_user_public_' + 'credential');\nk.initialize();\nk.insert();",
+      ],
+      neighbour: [
+        "var m = new GlideRecord('user_multifactor_auth');\nm.addQuery('user', 'abc');\nm.query();\nreturn m.hasNext();",
+        "var s = new GlideRecord('sys_user_multi_factor_setup');\ns.addQuery('user', 'abc');\ns.query();\nreturn s.hasNext();",
+        "var k = new GlideRecord('sys_user_public_credential');\nk.addQuery('user', 'abc');\nk.query();\nreturn k.hasNext();",
+      ],
     },
   },
   "control-ip-restriction": {
@@ -624,8 +834,26 @@ const CASES = {
         "var t = new GlideRecord('sys_db_object');\nt.initialize();\nt[field] = 'x';\nt.insert();",
         // The record goes into an array the analyzer does not follow: any field may be set there.
         "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nvar done = [];\ndone.push(t);\nt.update();",
+        // FIX-062 review round 1: a method chosen at run time may be a setter.
+        "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  t[kgfixMethod]('create_access', true);\n  t.update();\n}",
+        // Review round 2: an element's setter through a helper's parameter, a setter run by Function's methods,
+        // an element handed over, a record handed on from a helper's parameter.
+        "function kgfixOn(el) {\n  el.setValue(true);\n}\nvar t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  kgfixOn(t.create_access);\n  t.update();\n}",
+        "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  Function.prototype.apply.call(t.setValue, t, ['create_access', true]);\n  t.update();\n}",
+        "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  kgfixLib.off(t.create_access);\n  t.update();\n}",
+        "function kgfixSame(r) {\n  return r;\n}\nvar t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  kgfixLib.off(kgfixSame(t));\n  t.update();\n}",
+        // Review round 3: a tag's substitution, a parameter's default value.
+        "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  kgfixLib.on`${t}`;\n  t.update();\n}",
+        "var t = new GlideRecord('sys_db_object');\nfunction kgfixF(r = t) {\n  kgfixLib.on(r);\n}\nif (t.get('kgfix1')) {\n  kgfixF();\n  t.update();\n}",
+        // Review round 4: JSON.stringify through call, an element as the object of with.
+        "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  JSON.stringify.call(null, t, kgfixLib.replacer);\n  t.update();\n}",
+        "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  with (t.create_access) {\n    setValue(true);\n  }\n  t.update();\n}",
       ],
       neighbour: [
+        // Review round 2: a helper that sets the label through its parameter.
+        "function kgfixRename(r, label) {\n  r.label = label;\n  r.update();\n}\nvar t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) kgfixRename(t, 'Requests');",
+        // Every name a method chosen at run time may have reads.
+        "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  var was = t[kgfixPick ? 'getValue' : 'getDisplayValue']('create_access');\n  t.label = String(was);\n  t.update();\n}",
         "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.label = 'Requests';\nt.update();",
         "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('label', 'Requests');\ngs.info(JSON.stringify(t.getValue('label')));\nA4S.mustUpdate(t);",
         "var s = new GlideRecord('x_acme_settings');\ns.initialize();\ns.create_access = true;\ns.insert();",
@@ -636,6 +864,9 @@ const CASES = {
       refused: [
         "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.create_access = false;\nt.update();",
         "var t = new GlideRecord('SYS_DB_OBJECT');\nt.initialize();\nt.insert();",
+        "var t = new GlideRecord('sys_db_object');\nt.get('kgfix1');\nt[kgfixMethod]('create_access', true);\nt.update();",
+        "function kgfixOn(el) {\n  el.setValue(true);\n}\nvar t = new GlideRecord('sys_db_object');\nt.get('kgfix1');\nkgfixOn(t.create_access);\nt.update();",
+        "var t = new GlideRecord('sys_db_object');\nt.get('kgfix1');\nkgfixLib.on`${t}`;\nt.update();",
       ],
       neighbour: [
         "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nreturn t.getValue('create_access');",
@@ -1139,9 +1370,9 @@ test("before() leaves every matcher without tables or properties alone: the copy
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 4, frozen, and its rows are the eight the story spec names: seven everywhere, one inside a frame", () => {
+test("the shipped list is valid, at version 5, frozen, and its rows are the eight the story spec names: seven everywhere, one inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 4);
+  assert.equal(NEVER_LIST.version, 5);
   const ids = [
     "WRITE-POLICY-PROPERTY",
     "NEVER-EVIDENCE",
@@ -1252,7 +1483,7 @@ test("an invalid list is refused whole, and each problem is named", () => {
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 4);
+  assert.equal(validateNeverList(good).version, 5);
 });
 
 test("names are matched trimmed and in any case; a property is taken by the first matcher that names it", () => {
@@ -1290,6 +1521,33 @@ test("names are matched trimmed and in any case; a property is taken by the firs
   assert.deepEqual(neverPropertyMentions("nameLIKEai4snow"), []);
   assert.ok(isNeverFieldTable(" SYS_DB_OBJECT"));
   assert.ok(!isNeverFieldTable("sys_audit"));
+  // FIX-062: exact names, every op of the MFA tables; the dictionary's update only, narrowed to its fields.
+  for (const name of [" Multi_Factor_Criteria ", "USER_MULTIFACTOR_AUTH", "sys_user_multi_factor_setup", "sys_user_public_credential"]) {
+    for (const op of ["insert", "update", "delete"]) {
+      assert.deepEqual(
+        neverTableHits(name, op).map((hit) => hit.row.rule),
+        ["NEVER-CONTROL"],
+        `${name} ${op}`,
+      );
+    }
+  }
+  for (const name of ["x_acme_multi_factor_criteria", "multi_factor_criteria_x", "sys_user_public_credentials", "sys_dictionary_overrides"]) {
+    assert.deepEqual(neverTableHits(name, "update"), [], name);
+  }
+  // Review round 1: every op of a dictionary override.
+  for (const op of ["insert", "update", "delete"]) {
+    assert.deepEqual(
+      neverTableHits(" SYS_Dictionary_Override ", op).map((hit) => hit.matcher.id),
+      ["control-audit-dictionary-override"],
+      op,
+    );
+  }
+  assert.deepEqual(
+    neverTableHits(" SYS_Dictionary ", "update").map((hit) => `${hit.matcher.id}:${hit.matcher.fields}`),
+    ["control-audit-dictionary:audit,attributes"],
+  );
+  assert.deepEqual([neverTableHits("sys_dictionary", "insert"), neverTableHits("sys_dictionary", "delete")], [[], []]);
+  assert.ok(isNeverFieldTable("SYS_DICTIONARY") && !isNeverFieldTable("multi_factor_criteria"));
 });
 
 // ---------------------------------------------------------------------------------------
@@ -1622,6 +1880,13 @@ test("the scan's check names a listed table or property only as a whole word, in
   assert.deepEqual(named("gs.setProperty('AI4SNOW.policy')"), ["policy-property:ai4snow.policy"]);
   assert.deepEqual(named("'glide.rollback.x' 'ai4snow.mode'"), ["control-properties:glide.rollback.*"]);
   assert.deepEqual(named("my.glide.rollback.x ai4snow glide.rollbacks"), []);
+  // FIX-062: the control tables are exact names.
+  assert.deepEqual(named("new GlideRecord('Multi_Factor_Criteria') // SYS_DICTIONARY"), [
+    "control-audit-dictionary:sys_dictionary",
+    "control-mfa-criteria:multi_factor_criteria",
+  ]);
+  assert.deepEqual(named("x_acme_multi_factor_criteria sys_dictionary_overrides user_multifactor_authx sys_user_public_credentials"), []);
+  assert.deepEqual(named("'sys_dictionary_override'"), ["control-audit-dictionary-override:sys_dictionary_override"]);
 });
 
 test("the scan's check names each class of a call matcher the text holds, not the matcher's first alone (FIX-114)", () => {
@@ -2214,7 +2479,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 4). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 5). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -2223,7 +2488,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 4). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 5). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],

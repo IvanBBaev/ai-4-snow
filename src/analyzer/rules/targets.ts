@@ -7,7 +7,10 @@
 // before the script's first line: a second place for the list (defence in depth), not a
 // replacement for the analyzer's rule (rules/never.ts), which also judges the writes it cannot
 // resolve. A target here is one the never rule sees as well, so `before()` refuses nothing the
-// analyzer lets through on its own.
+// analyzer lets through on its own. For a table the list narrows to fields, the target carries the
+// fields the never rule counts as set anywhere in the script, and a field it cannot name, as the
+// rule judged them (FIX-062 review round 1): a method chosen at run time, a setter taken without a
+// call, a record handed over.
 
 import type { AnyNode, AssignmentExpression, CallExpression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, stripGlobal } from "../api.js";
@@ -16,11 +19,11 @@ import { parseEncodedQuery } from "../encoded-query.js";
 import type { WriteOp, WriteTargets } from "../types.js";
 import { aliasedGlobalName, globalName, type AbstractValue } from "../values.js";
 import type { WalkContext, WalkRule } from "../walk.js";
-import { normalizeNeverName } from "../../never/index.js";
-import { isNeverMethod, neverGlobalOps, neverMethodOps } from "./never.js";
+import { isNeverFieldTable, normalizeNeverName } from "../../never/index.js";
+import { isNeverMethod, neverGlobalOps, neverMethodOps, type NeverFieldsSink } from "./never.js";
 
-/** Where the rule leaves its result: set in `finish`, when the walk ran to its end. */
-export interface TargetsSink {
+/** Where the rule leaves its result: set in `finish`, when the walk ran to its end; the never rule leaves its fields beside it. */
+export interface TargetsSink extends NeverFieldsSink {
   targets?: WriteTargets;
 }
 
@@ -220,6 +223,13 @@ export function targetsRule(sink: TargetsSink): WalkRule {
       },
     },
     finish() {
+      const never = sink.neverFields;
+      for (const [table, entry] of tables) {
+        if (entry.ops.size === 0 || !isNeverFieldTable(table)) continue;
+        for (const name of never?.names() ?? []) entry.fields.add(name);
+        // Without the never rule's fields, any field may be set: fail closed.
+        if (!never || never.unnamed()) entry.fieldsUnknown = true;
+      }
       const written = [...tables.entries()]
         .filter(([, entry]) => entry.ops.size > 0)
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))

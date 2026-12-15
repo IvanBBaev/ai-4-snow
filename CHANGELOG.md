@@ -748,6 +748,40 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- The never list v5: `NEVER-CONTROL` also names the configuration tables the platform's product
+  documentation names for the audit and MFA controls, so no flag unlocks a write that turns one
+  off through them: any update of a dictionary entry (`sys_dictionary`) that sets its Audit flag
+  or its attributes, whatever their value, or a field the analyzer cannot name; any write of a
+  dictionary override (`sys_dictionary_override`), whose attributes replace an inherited field's
+  on the extended table; and any write of the MFA criteria (`multi_factor_criteria`) and of the
+  users' second factors (`user_multifactor_auth`, `sys_user_multi_factor_setup`,
+  `sys_user_public_credential`). Such a write was `WRITE-SCHEMA` or `WRITE-SECURITY-TABLE`, which
+  `--allow` unlocks, or `WRITE-DML`, which `--write` alone unlocks (`multi_factor_criteria`,
+  `user_multifactor_auth`); it is refused on every profile now, and `before()`'s copy carries the
+  tables. Other dictionary writes stay `WRITE-SCHEMA`; reads of these tables run. For
+  `sys_dictionary` and `sys_db_object` (`NEVER-TABLE-ACCESS`), the rows narrowed to fields, the
+  analyzer now also counts a field set where it lost track of it; a write of such a table beside
+  one was sent with `--write --allow WRITE-SCHEMA`, and `--force` or `--allow EXEC-DYNAMIC-MEMBER`
+  where another finding asked for them. A method chosen at run time (`gr[m](…)`, also as a
+  tag) on such a record or on a value the analyzer cannot type, but not on `gs` or another
+  platform or ECMAScript global, sets a field it cannot name unless every name it may have sets
+  none; so does an element's `setValue` or `setDisplayValue` on a value it cannot trace to its
+  field (a helper's parameter or return value); an element of such a table handed to code it does
+  not follow, also as a tag's substitution, or stored, sets its field; such a record or element
+  given to the script's own function (by a call, `new` or a tag, or as a parameter's default
+  value), or taken by destructuring, is followed to code the analyzer does not follow, an array, a
+  returned, thrown or yielded value; `Function` and `Array` take a record handed to them, as
+  `Object` and `Reflect` do, and so does `JSON.stringify` given a replacer the analyzer does not
+  see, also by a computed key or through `call`, `apply` or `bind`; a name read inside `with` on
+  such a record or an untyped value may be its field, an element as the object of `with` is set
+  by a bare setter, and a bare `getElement(k)` inside `with` on such a record is its element `k`;
+  and a direct `eval` in such a script counts as any field. `before()`'s targets of either table
+  carry the fields the analyzer counts as set anywhere in the script, so, for a write whose table
+  the analysis resolves, `before()` refuses what the analyzer's never rule refuses. By design, a
+  script that only reads `sys_dictionary` and writes through a value the analyzer cannot type is
+  refused when, anywhere in the script, it sets one of the row's fields or a field the analyzer
+  cannot name, also an unrelated one. The names are `verified: false` until an instance run
+  confirms them; the documentation names no table of Scripting Governance's own (FIX-062).
 - A tagged template's value is its tag's call's: `A4S.table`, `GlideQuery.parse`, a table global
   (`` GlideMultipleDelete`sys_user_has_role` ``, also through an alias) and a GlideQuery step used as
   a tag keep their table, so a write of a role or schema table is shown as one and needs its

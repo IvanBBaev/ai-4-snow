@@ -316,6 +316,151 @@ test("the analysis's literal targets: tables with their ops, the fields set on t
   );
 });
 
+test("FIX-062 review round 1: a table narrowed to fields carries the fields the never rule counts, so before() refuses what the analyzer refuses", () => {
+  const judged = (script) => judgeScript(script, { flags: { ...flags, reason: "r", force: true }, context: { protected: false } });
+  const update = (body) => `var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  ${body}\n  d.update();\n}`;
+  const forms = {
+    "a method chosen at run time": update("d[kgfixMethod]('audit', false);"),
+    "one of two names, one a setter": update("d[kgfixPick ? 'setValue' : 'getValue']('audit', false);"),
+    "a method chosen at run time, as a tag": update("d[kgfixMethod]`audit`;"),
+    "an element's method chosen at run time": update("d.audit[kgfixMethod](false);"),
+    "sys_db_object's method chosen at run time":
+      "var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  t[kgfixMethod]('create_access', true);\n  t.update();\n}",
+    "GlideMultipleUpdate's setValue":
+      "var mu = new GlideMultipleUpdate('sys_dictionary');\nmu.addQuery('name', 'x_kg_app_task');\nmu.setValue('audit', false);\nmu.execute();",
+    "setValue through call": update("d.setValue.call(d, 'audit', false);"),
+    "setValue through apply": update("d.setValue.apply(d, ['audit', false]);"),
+    "setValue through bind": update("var s = d.setValue.bind(d);\n  s('audit', false);"),
+    "setValue through Reflect.apply": update("Reflect.apply(d.setValue, d, ['audit', false]);"),
+    "setValue taken by destructuring": update("var { setValue: s } = d;\n  s.call(d, 'audit', false);"),
+    "setValue as a tag": update("d.setValue`audit`;"),
+    "Object.assign": update("Object.assign(d, { audit: false });"),
+    "the record handed to a helper": update("kgfixConfigure(d);"),
+  };
+  for (const [name, script] of Object.entries(forms)) {
+    const verdict = judged(script);
+    assert.ok(
+      verdict.findings.some((f) => f.never),
+      `${name}: the analyzer refuses it`,
+    );
+    const target = verdict.writeTargets?.tables.find((t) => t.table === "sys_dictionary" || t.table === "sys_db_object");
+    assert.ok(
+      target?.fieldsUnknown === true || target?.fields?.some((field) => ["audit", "attributes", "create_access"].includes(field)),
+      `${name}: ${JSON.stringify(verdict.writeTargets)}`,
+    );
+    assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: verdict.writeTargets }).refusal?.kind, "never", name);
+  }
+  // Every name of a method chosen at run time reads: the label update carries its own field only, and runs.
+  const label = judged(update("var was = d[kgfixPick ? 'getValue' : 'getDisplayValue']('audit');\n  d.column_label = String(was);"));
+  assert.deepEqual(label.writeTargets?.tables, [{ table: "sys_dictionary", ops: ["update"], fields: ["column_label"] }]);
+  assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: label.writeTargets }).refusal, undefined);
+});
+
+test("FIX-062 review round 2: what a helper or a built-in hands on sets a field in before()'s targets too, on either table narrowed to fields", () => {
+  const judged = (script) => judgeScript(script, { flags: { ...flags, reason: "r", force: true }, context: { protected: false } });
+  const dictionary = (body, helper = "") => `${helper}var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  ${body}\n  d.update();\n}`;
+  const tableAccess = (body, helper = "") => `${helper}var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  ${body}\n  t.update();\n}`;
+  const forms = {
+    "an element set through a helper's parameter": dictionary("kgfixOff(d.audit);", "function kgfixOff(el) {\n  el.setValue(false);\n}\n"),
+    "an element returned by a helper and set": dictionary("kgfixEl(d).setValue(false);", "function kgfixEl(r) {\n  return r.audit;\n}\n"),
+    "an element by one of two names, set": dictionary("d[kgfixPick ? 'getElement' : 'getValue']('audit').setValue(false);"),
+    "a setter run by Function.prototype.call.call": dictionary("Function.prototype.call.call(d.setValue, d, 'audit', false);"),
+    "a setter run with the record as an array method's thisArg": dictionary("Array.from(['audit'], d.setValue, d);"),
+    "an element handed to code the analyzer does not follow": dictionary("kgfixLib.off(d.audit);"),
+    "a record handed on from a helper's parameter": dictionary("kgfixHand(d);", "function kgfixHand(r) {\n  kgfixLib.off(r);\n}\n"),
+    "a record thrown and handed over from the catch": dictionary("try {\n    throw d;\n  } catch (e) {\n    kgfixLib.off(e);\n  }"),
+    "sys_db_object's element set through a helper's parameter": tableAccess("kgfixOn(t.create_access);", "function kgfixOn(el) {\n  el.setValue(true);\n}\n"),
+    "sys_db_object's setter run by Function.prototype.apply.call": tableAccess("Function.prototype.apply.call(t.setValue, t, ['create_access', true]);"),
+    "sys_db_object's record returned by a helper and handed over": tableAccess("kgfixLib.off(kgfixSame(t));", "function kgfixSame(r) {\n  return r;\n}\n"),
+  };
+  for (const [name, script] of Object.entries(forms)) {
+    const verdict = judged(script);
+    assert.ok(
+      verdict.findings.some((f) => f.never),
+      `${name}: the analyzer refuses it`,
+    );
+    const target = verdict.writeTargets?.tables.find((t) => t.table === "sys_dictionary" || t.table === "sys_db_object");
+    assert.ok(
+      target?.fieldsUnknown === true || target?.fields?.some((field) => ["audit", "attributes", "create_access"].includes(field)),
+      `${name}: ${JSON.stringify(verdict.writeTargets)}`,
+    );
+    assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: verdict.writeTargets }).refusal?.kind, "never", name);
+  }
+  // A helper that sets another field through its parameter: the target carries that field only, and runs.
+  const label = judged(dictionary("kgfixLabel(d, 'Note');", "function kgfixLabel(entry, label) {\n  entry.column_label = label;\n}\n"));
+  assert.deepEqual(label.writeTargets?.tables, [{ table: "sys_dictionary", ops: ["update"], fields: ["column_label"] }]);
+  assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: label.writeTargets }).refusal, undefined);
+});
+
+test("FIX-062 review round 3: a tag, a default value, a destructuring, JSON.stringify's replacer, with and eval set a field in before()'s targets too", () => {
+  const judged = (script) => judgeScript(script, { flags: { ...flags, reason: "r", force: true }, context: { protected: false } });
+  const dictionary = (body, before = "") => `${before}var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  ${body}\n  d.update();\n}`;
+  const tableAccess = (body, before = "") => `${before}var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  ${body}\n  t.update();\n}`;
+  const forms = {
+    "a record handed to a tag of code the analyzer does not follow": dictionary("kgfixLib.off`${d}`;"),
+    "a record handed on from the script's own tag function": dictionary("kgfixTag`${d}`;", "function kgfixTag(strings, r) {\n  kgfixLib.off(r);\n}\n"),
+    "a record as a parameter's default value":
+      "var d = new GlideRecord('sys_dictionary');\nfunction kgfixF(r = d) {\n  kgfixLib.off(r);\n}\nif (d.get('kgfix1')) {\n  kgfixF();\n  d.update();\n}",
+    "an element taken by destructuring": dictionary("var { audit } = d;\n  kgfixLib.off(audit);"),
+    "JSON.stringify with a replacer the analyzer does not see": dictionary("JSON.stringify(d, kgfixLib.replacer);"),
+    "an element read inside with and handed over": dictionary("with (d) {\n    kgfixLib.off(audit);\n  }"),
+    "a field assigned inside with on a helper's parameter": dictionary("kgfixF(d);", "function kgfixF(r) {\n  with (r) {\n    audit = false;\n  }\n}\n"),
+    "a direct eval": dictionary("eval(kgfixCode);"),
+    "sys_db_object's record handed to a tag": tableAccess("kgfixLib.on`${t}`;"),
+    "sys_db_object's element taken by destructuring": tableAccess("var { create_access } = t;\n  kgfixLib.on(create_access);"),
+  };
+  for (const [name, script] of Object.entries(forms)) {
+    const verdict = judged(script);
+    assert.ok(
+      verdict.findings.some((f) => f.never),
+      `${name}: the analyzer refuses it`,
+    );
+    const target = verdict.writeTargets?.tables.find((t) => t.table === "sys_dictionary" || t.table === "sys_db_object");
+    assert.ok(
+      target?.fieldsUnknown === true || target?.fields?.some((field) => ["audit", "attributes", "create_access"].includes(field)),
+      `${name}: ${JSON.stringify(verdict.writeTargets)}`,
+    );
+    assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: verdict.writeTargets }).refusal?.kind, "never", name);
+  }
+  // JSON.stringify without a replacer the analyzer does not see, and a tag given a read value: the label update runs.
+  const label = judged(dictionary("gs.info(JSON.stringify(d, null, 2) + kgfixLib.fmt`${d.getValue('name')}`);\n  d.column_label = 'Note';"));
+  assert.deepEqual(label.writeTargets?.tables, [{ table: "sys_dictionary", ops: ["update"], fields: ["column_label"] }]);
+  assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: label.writeTargets }).refusal, undefined);
+});
+
+test("FIX-062 review round 4: JSON.stringify through call or a computed key, an element as the object of with, and a bare getElement there set a field in before()'s targets too", () => {
+  const judged = (script) => judgeScript(script, { flags: { ...flags, reason: "r", force: true }, context: { protected: false } });
+  const dictionary = (body) => `var d = new GlideRecord('sys_dictionary');\nif (d.get('kgfix1')) {\n  ${body}\n  d.update();\n}`;
+  const tableAccess = (body) => `var t = new GlideRecord('sys_db_object');\nif (t.get('kgfix1')) {\n  ${body}\n  t.update();\n}`;
+  const forms = {
+    "JSON.stringify through call": dictionary("JSON.stringify.call(null, d, kgfixLib.replacer);"),
+    "JSON.stringify by a computed key": dictionary("JSON['stringify'](d, kgfixLib.replacer);"),
+    "an element as the object of with, set by a bare setter": dictionary("with (d.audit) {\n    setValue(false);\n  }"),
+    "a bare getElement inside with, handed over": dictionary("with (d) {\n    kgfixLib.off(getElement('audit'));\n  }"),
+    "sys_db_object's record given to JSON.stringify through call": tableAccess("JSON.stringify.call(null, t, kgfixLib.replacer);"),
+    "sys_db_object's element as the object of with": tableAccess("with (t.create_access) {\n    setValue(true);\n  }"),
+  };
+  for (const [name, script] of Object.entries(forms)) {
+    const verdict = judged(script);
+    assert.ok(
+      verdict.findings.some((f) => f.never),
+      `${name}: the analyzer refuses it`,
+    );
+    const target = verdict.writeTargets?.tables.find((t) => t.table === "sys_dictionary" || t.table === "sys_db_object");
+    assert.ok(
+      target?.fieldsUnknown === true || target?.fields?.some((field) => ["audit", "attributes", "create_access"].includes(field)),
+      `${name}: ${JSON.stringify(verdict.writeTargets)}`,
+    );
+    assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: verdict.writeTargets }).refusal?.kind, "never", name);
+  }
+  // JSON.stringify by a computed key without a replacer, and an element read inside with: the label update runs.
+  const label = judged(
+    dictionary("gs.info(JSON['stringify'](d));\n  with (d.column_label) {\n    gs.info(getDisplayValue());\n  }\n  d.column_label = 'Note';"),
+  );
+  assert.deepEqual(label.writeTargets?.tables, [{ table: "sys_dictionary", ops: ["update"], fields: ["column_label"] }]);
+  assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: label.writeTargets }).refusal, undefined);
+});
+
 /** A CLI run whose POST gets `inject` added to its targets before the fake runtime runs it: the analysis bypassed. */
 async function cliRun(argv, inject) {
   const env = testEnv();

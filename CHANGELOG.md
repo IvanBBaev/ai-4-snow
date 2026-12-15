@@ -551,6 +551,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- A pipe or a link to a device in the history folder no longer hangs every command that reads or
+  writes the journal (FIX-058). The sweep leaves whatever is no regular file alone, with a warning;
+  no open of a history file waits for a pipe, and `history` on a journal that is a pipe or a device
+  exits 64. The sweep leaves a link to a regular file alone too: until now it put a scrubbed copy in
+  its place, as the next entry or `history purge --before` of that instance still does.
 - On Windows, the check of who can read a profile (`doctor`, `instances`, `run`) finds access for
   Everyone, Users and Authenticated Users in every language of Windows and on a path with spaces
   (FIX-016). It read English names only and missed the first entry on such a path, so it called an

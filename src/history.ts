@@ -67,10 +67,12 @@ import {
   unlinkSync,
   writeFileSync,
   writeSync,
+  statSync,
 } from "node:fs";
 import path from "node:path";
 import { canon, signedText } from "./canon.js";
 import { dataHome } from "./config.js";
+import { ConfigError } from "./errors.js";
 import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, writeCleanNote, type CleanNote } from "./history-clean.js";
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { MASK_VERSION, maskLogLine, maskScript } from "./mask/index.js";
@@ -309,6 +311,10 @@ export interface HistoryFs {
   fstatSync(fd: number): { isFile(): boolean; size: number };
   mkdirSync(path: string, options: { recursive: true; mode: number }): string | undefined;
 }
+
+const { O_APPEND, O_CREAT, O_EXCL, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY } = constants;
+/** An open never waits for the other end of a pipe (FIX-058); 0 where the platform has no such flag. */
+const NONBLOCK: number = constants.O_NONBLOCK ?? 0;
 
 const NODE_FS: HistoryFs = { openSync, readSync, writeSync, fsyncSync, closeSync, fstatSync, mkdirSync };
 
@@ -925,6 +931,30 @@ function writeAll(fd: number, data: Buffer, fs: Pick<HistoryFs, "writeSync"> = N
   }
 }
 
+/** A history file that is no regular file: the person's to move away (exit 64), an I/O failure for a write (`code`). */
+export class NotAFileError extends ConfigError {
+  readonly code = "EISDIR";
+  constructor(file: string) {
+    super(`the history file ${path.basename(file)} is not a regular file`, "move it out of the history folder, then run the command again");
+    this.name = "NotAFileError";
+  }
+}
+
+/**
+ * Opens a history file to read it, without waiting for a pipe's writer; what is no regular file is refused (FIX-058):
+ * a pipe, or a link to a device, whose read may never end.
+ */
+function openToRead(file: string): number {
+  const fd = openSync(file, O_RDONLY | NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new NotAFileError(file);
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+  return fd;
+}
+
 /** Flushes a folder's entries (a rename) to disk; Windows cannot open a folder for that. */
 function syncFolder(dir: string): void {
   if (process.platform === "win32") return;
@@ -949,12 +979,15 @@ function syncFolder(dir: string): void {
 function rewriteFile(file: string, first: string, map: (line: FileLine) => string | null, maxLine: number, lock: Lock): number {
   const fence = renewing(lock);
   const temp = `${file}.tmp-${process.pid}`;
-  const target = openSync(temp, "w", 0o600);
+  // A rewrite that was interrupted may have left one under this process id. A new file only: never what else stands
+  // there, such as a pipe, which the rename would put in the journal's place (FIX-058).
+  rmSync(temp, { force: true });
+  const target = openSync(temp, O_WRONLY | O_CREAT | O_EXCL, 0o600);
   let source: number | undefined;
   let written = 0;
   try {
     if (process.platform !== "win32") fchmodSync(target, 0o600);
-    source = existsSync(file) ? openSync(file, "r") : undefined;
+    source = existsSync(file) ? openToRead(file) : undefined;
     let pending = `${first}\n`;
     const flush = (): void => {
       fence(false);
@@ -1062,7 +1095,7 @@ export function historyFirstLineReads(): number {
 function firstLine(file: string): string {
   let fd: number;
   try {
-    fd = openSync(file, "r");
+    fd = openToRead(file);
   } catch {
     return "";
   }
@@ -1103,13 +1136,12 @@ export function historyCheckedBytes(): number {
 function withFile<T>(file: string, step: (fd: number, stat: BigIntStats) => T): T | undefined {
   let fd: number;
   try {
-    fd = openSync(file, "r");
+    fd = openToRead(file);
   } catch {
     return undefined;
   }
   try {
-    const stat = fstatSync(fd, { bigint: true });
-    return stat.isFile() ? step(fd, stat) : undefined;
+    return step(fd, fstatSync(fd, { bigint: true }));
   } catch {
     return undefined;
   } finally {
@@ -1268,11 +1300,15 @@ function scrubLocked(file: string, options: SweepOptions, lock: Lock): void {
 }
 
 function sweptAlready(marker: string): boolean {
+  let fd: number | undefined;
   try {
-    const swept = JSON.parse(readFileSync(marker, "utf8")) as { scrub?: unknown };
+    fd = openToRead(marker);
+    const swept = JSON.parse(readFileSync(fd, "utf8")) as { scrub?: unknown };
     return typeof swept.scrub === "number" && swept.scrub >= SCRUB_VERSION;
   } catch {
     return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -1342,8 +1378,24 @@ function removeOwnLeftovers(file: string, options: HistoryOptions): void {
 }
 
 /**
+ * What an entry of the folder is when it is no regular file (FIX-058), which the sweep never rewrites: a read of a pipe or of
+ * a link to a device may never end, and a rewrite would put a file in a link's place. Undefined for a file, and for
+ * what is gone meanwhile.
+ */
+function notAFile(entry: string): string | undefined {
+  try {
+    const stat = lstatSync(entry);
+    if (stat.isFile()) return undefined;
+    return stat.isSymbolicLink() ? "a link" : stat.isDirectory() ? "a folder" : stat.isFIFO() ? "a pipe" : "a device or a socket";
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
  * Sweeps a folder: removes the temporary files interrupted rewrites left (FIX-057), then scrubs every `*.jsonl` that needs
- * it (isScrubbed); false when one of either is left (a failure was reported).
+ * it (isScrubbed), but for what is no regular file; false when one of either is left (it was reported).
  */
 function sweepFolder(folder: string, options: SweepOptions, except: string | undefined, isHistoryFolder: boolean): boolean {
   let names: string[];
@@ -1360,7 +1412,11 @@ function sweepFolder(folder: string, options: SweepOptions, except: string | und
     const file = path.join(folder, name);
     if (file === except) continue;
     try {
-      if (!isScrubbed(file, options)) scrubFile(file, options);
+      const kind = notAFile(file);
+      // A link to a file that needs no scrub is no one's concern; nothing else that is no file is opened.
+      if ((kind === undefined || (kind === "a link" && statSync(file).isFile())) && isScrubbed(file, options)) continue;
+      if (kind !== undefined) throw new Error(`it is ${kind}, not a regular file`);
+      scrubFile(file, options);
     } catch (error) {
       complete = false;
       options.warn?.(`history file ${file} not scrubbed yet (tried again next time): ${reason(error)}`);
@@ -1403,13 +1459,17 @@ export function sweepHistory(home: string, options: HistoryOptions = {}, except?
   const marker = path.join(dir, LEGACY_SWEPT_FILE);
   if (sweptAlready(marker) || !sweepFolder(legacy, { ...options, oldLayout: true }, undefined, false) || !existsSync(dir)) return;
   try {
-    writeFileSync(marker, `${JSON.stringify({ scrub: SCRUB_VERSION, at: new Date(options.now ?? Date.now()).toISOString() })}\n`, { mode: 0o600 });
+    const fd = openSync(marker, O_WRONLY | O_CREAT | O_TRUNC | NONBLOCK, 0o600);
+    try {
+      writeFileSync(fd, `${JSON.stringify({ scrub: SCRUB_VERSION, at: new Date(options.now ?? Date.now()).toISOString() })}\n`);
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     /* the next sweep looks again; every file it scrubbed carries its own marker */
   }
 }
 
-const { O_APPEND, O_CREAT, O_EXCL, O_RDONLY, O_RDWR } = constants;
 /** Errno codes of a folder fsync that mean the platform cannot (not a failure of the write), as src/fs/atomic.ts has them. */
 const FOLDER_FSYNC_UNSUPPORTED = new Set(["EINVAL", "EPERM", "EISDIR", "EACCES", "ENOTSUP", "EBADF"]);
 
@@ -1422,7 +1482,7 @@ function openToAppend(fs: HistoryFs, file: string): { fd: number; created: boole
       if (errorCode(error) !== "EEXIST") throw error;
     }
     try {
-      return { fd: fs.openSync(file, O_RDWR | O_APPEND), created: false };
+      return { fd: fs.openSync(file, O_RDWR | O_APPEND | NONBLOCK), created: false };
     } catch (error) {
       // Removed between the two opens (by a person: every ai-4-snow writer holds the lock): create it again.
       if (errorCode(error) !== "ENOENT" || attempt >= 4) throw error;
@@ -1812,7 +1872,7 @@ export function readHistory(instance: string, home: string = dataHome(), options
   if (!existsSync(file)) return [];
   const lines: unknown[] = [];
   const maxPieces = options.maxPieces ?? MAX_LINE_PIECES;
-  const fd = openSync(file, "r");
+  const fd = openToRead(file);
   try {
     for (const line of fileLines(fd, options.maxLine ?? MAX_LINE_BYTES)) {
       for (const piece of linePieces(line, maxPieces)) {
@@ -1887,7 +1947,7 @@ export function readHistory(instance: string, home: string = dataHome(), options
 
 /** Entries of a file, counted from its raw bytes: non-blank lines other than the marker (a dropped line counts, as the part it stands for did). No line is built. */
 function countEntries(file: string): number {
-  const fd = openSync(file, "r");
+  const fd = openToRead(file);
   try {
     const chunk = Buffer.alloc(CHUNK_BYTES);
     let count = 0;

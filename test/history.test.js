@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, hkdfSync } from "node:crypto";
 import * as nodeFs from "node:fs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -2301,4 +2301,185 @@ test("FIX-057: the old layout's folder that B-239's build swept (scrub 2) is swe
     "",
   ]);
   assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 3, at: new Date(RESCRUB_AT).toISOString() });
+});
+
+// --- FIX-058: what is no regular file in the history folder ------------------------------------------------
+
+const support = (name) => pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "support", name)).href;
+/** Runs the CLI in a process of its own, killed after 60 s: a read that never ends blocks the process that makes it. */
+function inChild(env, argv) {
+  const code = `
+    const { runCli } = await import(${JSON.stringify(support("cli.mjs"))});
+    const { fakeFetch, scriptResult, scriptsBackground } = await import(${JSON.stringify(support("fake-fetch.mjs"))});
+    const { calls, fetchImpl } = fakeFetch(scriptsBackground(scriptResult(1)));
+    const { exit, stdout, stderr } = await runCli(${JSON.stringify(argv)}, { env: ${JSON.stringify(env)}, fetchImpl, stdinIsTTY: true });
+    console.log(JSON.stringify({ exit, stdout, stderr, requests: calls.length }));`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
+  assert.equal(child.signal, null, `${argv.join(" ")} never ended`);
+  assert.equal(child.status, 0, child.stderr);
+  // The first line alone: a test runner that the support files load reports after it.
+  return JSON.parse(child.stdout.split("\n")[0]);
+}
+const PLANTED = {
+  "a pipe": (entry) => execFileSync("mkfifo", [entry]),
+  "a link to a device": (entry) => nodeFs.symlinkSync("/dev/zero", entry),
+};
+const POSIX = { skip: process.platform === "win32" };
+
+test("FIX-058: a pipe and a link to a device in the history folder are skipped with a warning, and run completes", POSIX, () => {
+  const { env, script } = setup();
+  const dir = path.join(dataDir(env), "history");
+  const legacy = path.join(env.AI4SNOW_HOME, "history");
+  for (const folder of [dir, legacy]) {
+    mkdirSync(folder, { recursive: true });
+    for (const [kind, plant] of Object.entries(PLANTED)) plant(path.join(folder, `${kind.replaceAll(" ", "-")}.jsonl`));
+  }
+  const { exit, stderr } = inChild(env, ["run", script, "-i", "dev"]);
+  assert.equal(exit, 0, stderr);
+  for (const folder of [dir, legacy]) {
+    assert.ok(stderr.includes(`history file ${path.join(folder, "a-pipe.jsonl")} not scrubbed yet (tried again next time): it is a pipe, not a regular file`));
+    assert.ok(
+      stderr.includes(
+        `history file ${path.join(folder, "a-link-to-a-device.jsonl")} not scrubbed yet (tried again next time): it is a link, not a regular file`,
+      ),
+    );
+    assert.ok(nodeFs.lstatSync(path.join(folder, "a-pipe.jsonl")).isFIFO(), "left as it was");
+    assert.ok(nodeFs.lstatSync(path.join(folder, "a-link-to-a-device.jsonl")).isSymbolicLink(), "left as it was");
+  }
+  assert.equal(existsSync(path.join(dir, ".legacy-scrubbed")), false, "the old layout's folder is not taken as swept");
+  assert.equal(readHistory("dev", dataDir(env)).length, 1, "the run's own lines are in its journal");
+});
+
+test("FIX-058: an instance whose own journal is a pipe or a link to a device gets an error, never a command that hangs", POSIX, () => {
+  for (const [kind, plant] of Object.entries(PLANTED)) {
+    const { env, script } = setup();
+    const file = historyFile("dev", dataDir(env));
+    mkdirSync(path.dirname(file), { recursive: true });
+    plant(file);
+    const run = inChild(env, ["run", script, "-i", "dev"]);
+    assert.equal(run.exit, 0, `${kind}: on an unprotected instance a history line that cannot be written is a warning`);
+    assert.ok(JSON.parse(run.stdout).warnings.includes("history not written: EISDIR"), kind);
+    for (const argv of [["list"], ["show", "x"], ["purge"], ["purge", "--before", "2026-01-01"]]) {
+      const { exit, stdout } = inChild(env, ["history", ...argv, "-i", "dev"]);
+      const { failure, message, hint } = JSON.parse(stdout);
+      assert.deepEqual([exit, failure, message], [64, "config", "the history file dev.jsonl is not a regular file"], `${kind}: ${argv.join(" ")}`);
+      assert.match(hint, /^move it out of the history folder/);
+    }
+    assert.equal(nodeFs.lstatSync(file).isFile(), false, kind);
+
+    plant(historyFile("prod", dataDir(env)));
+    const refused = inChild(env, ["run", script, "-i", "prod", "--allow-protected", "--reason", "user confirmed", "--ticket", "CHG1"]);
+    assert.deepEqual([refused.exit, refused.requests], [2, 0], `${kind}: nothing is sent to a protected instance without the line`);
+  }
+});
+
+test("FIX-058: a pipe or a link to a device in the place of the old layout's marker hangs nothing", POSIX, () => {
+  for (const [kind, plant] of Object.entries(PLANTED)) {
+    const { env } = setup();
+    const legacy = path.join(env.AI4SNOW_HOME, "history", "dev.jsonl");
+    writeOld(legacy);
+    const marker = path.join(dataDir(env), "history", ".legacy-scrubbed");
+    mkdirSync(path.dirname(marker), { recursive: true });
+    plant(marker);
+    assert.equal(inChild(env, ["history", "list", "-i", "dev"]).exit, 0, kind);
+    assert.equal(lines(legacy)[0].kind, "scrubbed", kind);
+    assert.equal(nodeFs.lstatSync(marker).isFile(), false, `${kind}: left as it was, so the next command sweeps the folder again`);
+  }
+});
+
+test("FIX-058: a link to a regular file is skipped too: neither it nor what it points to is rewritten, and its entries still show scrubbed", POSIX, () => {
+  const home = tempDir("ai4snow-hlinked-");
+  const target = path.join(tempDir("ai4snow-hlinkedto-"), "kept.jsonl");
+  writeOld(target);
+  const text = readFileSync(target, "utf8");
+  const file = historyFile("dev", home);
+  mkdirSync(path.dirname(file), { recursive: true });
+  nodeFs.symlinkSync(target, file);
+  const warnings = [];
+  const records = readHistory("dev", home, { warn: (warning) => warnings.push(warning) });
+  assert.deepEqual(warnings, [`history file ${file} not scrubbed yet (tried again next time): it is a link, not a regular file`]);
+  assert.ok(records.length > 0);
+  for (const canary of PERSONAL) assert.ok(!JSON.stringify(records).includes(canary), canary);
+  assert.ok(nodeFs.lstatSync(file).isSymbolicLink());
+  assert.equal(readFileSync(target, "utf8"), text);
+});
+
+test("FIX-058: the sweep is silent about a link to a file that needs no scrub; an entry of the instance puts a scrubbed copy in a link's place", POSIX, () => {
+  const home = tempDir("ai4snow-hlinked-");
+  const target = path.join(tempDir("ai4snow-hlinkedto-"), "kept.jsonl");
+  const file = historyFile("dev", home);
+  const entry = (id) => ({ v: 3, kind: "started", id, at: "2026-01-04T00:00:00.000Z", command: "run", instance: "dev", flags: {} });
+  appendHistory("dev", entry("w"), home);
+  nodeFs.renameSync(file, target);
+  nodeFs.symlinkSync(target, file);
+  const warnings = [];
+  const warn = (warning) => warnings.push(warning);
+  readHistory("dev", home, { warn });
+  assert.deepEqual(warnings, []);
+  assert.ok(nodeFs.lstatSync(file).isSymbolicLink());
+
+  writeOld(target);
+  const text = readFileSync(target, "utf8");
+  appendHistory("dev", entry("x"), home, { warn });
+  assert.ok(nodeFs.lstatSync(file).isFile());
+  for (const canary of PERSONAL) assert.ok(!readFileSync(file, "utf8").includes(canary), canary);
+  assert.ok(readHistory("dev", home).some(({ id }) => id === "x"));
+  assert.equal(readFileSync(target, "utf8"), text, "what it pointed to is as it was");
+});
+
+test("FIX-058: a rewrite never uses what stands at the name of its temporary file", POSIX, () => {
+  const home = tempDir("ai4snow-htemp-");
+  const file = historyFile("dev", home);
+  const temp = `${file}.tmp-${process.pid}`;
+  const elsewhere = path.join(tempDir("ai4snow-helse-"), "kept.txt");
+  writeFileSync(elsewhere, "kept");
+  for (const plant of [PLANTED["a pipe"], (entry) => nodeFs.symlinkSync(elsewhere, entry)]) {
+    writeOld(file);
+    const before = readHistory("dev", home).length;
+    writeOld(file);
+    plant(temp);
+    // Held open at both ends, so that no open of the pipe waits or fails.
+    const fd = nodeFs.openSync(temp, nodeFs.constants.O_RDWR);
+    try {
+      purgeHistory("dev", home, 0);
+    } finally {
+      nodeFs.closeSync(fd);
+    }
+    assert.ok(nodeFs.lstatSync(file).isFile());
+    assert.equal(readHistory("dev", home).length, before);
+    assert.equal(existsSync(temp), false);
+  }
+  assert.equal(readFileSync(elsewhere, "utf8"), "kept");
+});
+
+test("FIX-058: a refused open leaves no descriptor open", POSIX, () => {
+  const home = tempDir("ai4snow-hfds-");
+  const file = historyFile("dev", home);
+  mkdirSync(path.dirname(file), { recursive: true });
+  PLANTED["a pipe"](file);
+  const open = () => readdirSync("/dev/fd").length;
+  const before = open();
+  for (let i = 0; i < 20; i++) assert.throws(() => readHistory("dev", home), { code: "EISDIR" });
+  assert.ok(open() < before + 20, `${before} descriptors, then ${open()}`);
+});
+
+test("FIX-058: the sweep does not open a pipe: a process that waits to write to it is still waiting", POSIX, async () => {
+  const home = tempDir("ai4snow-hwait-");
+  const pipe = historyFile("other", home);
+  mkdirSync(path.dirname(pipe), { recursive: true });
+  PLANTED["a pipe"](pipe);
+  // Its open for writing ends as soon as anyone opens the pipe to read it.
+  const writer = spawn(process.execPath, ["-e", `require("node:fs").openSync(${JSON.stringify(pipe)}, "w")`], { stdio: "ignore" });
+  let released = false;
+  writer.on("exit", () => (released = true));
+  try {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      readHistory("dev", home);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(released, false);
+  } finally {
+    writer.kill("SIGKILL");
+  }
 });

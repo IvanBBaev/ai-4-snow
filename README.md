@@ -1281,7 +1281,9 @@ restored from a backup later too) and, until it is done, of the old layout's (`h
 `~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result
 hashes, its shapes become maps, a line cut short by a crash that could hold a result keeps only
 its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":3}` line
-(a file that cannot be scrubbed yet gives a warning and is tried again next time); `history
+(a file that cannot be scrubbed yet gives a warning and is tried again next time; so does what is
+no regular file, such as a pipe or a link, which the sweep leaves alone, FIX-058: the instance's
+next entry, or `history purge --before`, still puts a scrubbed copy in a link's place); `history
 show` never prints an old value either. The scrub is at version 3 (FIX-057; version 2 is
 B-239's, which drops the plain hashes above): a file that version 1 (B-252) or 2 marked, and the
 old layout's folder, are scrubbed once more, with both rules in one rewrite, and a file version 3

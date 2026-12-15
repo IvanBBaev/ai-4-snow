@@ -170,7 +170,7 @@ import { DIAGRAM_COMMANDS, DIAGRAM_FLAGS, DIAGRAM_USAGE, diagramFlags, diagramPa
 import { failureDetail, HOOK_FAILURES, postedScript, type FailureDetail, type ProbeResult, type Ran } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
-import { inWriteMode, judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
+import { analyzerFailed, inWriteMode, judgeScript, queryBodyUnread, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
 import { ANALYZER_INTERNAL } from "./analyzer/fallback.js";
 import { NEVER_LIST } from "./never/index.js";
 import { SCHEMA_NAME, type AnalyzerKnowledge } from "./analyzer/rules/kb.js";
@@ -2016,14 +2016,17 @@ function blockedMessage(verdict: Verdict): string {
   const never = blocks.filter((f) => f.never).length;
   const fix = blocks.filter((f) => !f.never && f.resolve === "fix").length;
   // ANALYZER-INTERNAL is a bug to report, not an approval to ask for (FIX-009); no flag sends it (FIX-112).
-  const failed = blocks.filter((f) => !f.never && f.rule === ANALYZER_INTERNAL).length;
+  // One of a javascript: value's script the never list cannot read is no failure of the analyzer (FIX-113).
+  const failed = blocks.filter((f) => !f.never && analyzerFailed(f)).length;
+  const unread = blocks.filter((f) => !f.never && queryBodyUnread(f)).length;
   const approve = blocks.filter((f) => !f.never && f.rule !== ANALYZER_INTERNAL && f.resolve === "approve" && f.unlock).length;
-  const refused = blocks.length - never - fix - approve - failed;
+  const refused = blocks.length - never - fix - approve - failed - unread;
   const parts = [
     never ? `${never} on the never list, which no flag unlocks` : "",
     fix ? `${fix} finding(s) need a script change` : "",
     approve ? `${approve} need the user's approval` : "",
     failed ? "the analyzer failed on the script" : "",
+    unread ? "the never list cannot read a javascript: value's script, which no flag sends" : "",
     refused ? `${refused} refused here whatever the flags` : "",
   ].filter(Boolean);
   return `Not sent: ${parts.join(", ") || "the analyzer refused the script"}.`;

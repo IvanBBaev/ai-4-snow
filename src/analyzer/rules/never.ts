@@ -1238,18 +1238,47 @@ export interface NeverFields {
   unnamed(): boolean;
 }
 
+/**
+ * What a class-word member may go to as data, as the script lets the analyzer trust it (FIX-110):
+ * its data functions, `JSON.parse`, the run's parameters (`A4S.params`), a record's type.
+ */
+export interface DataTrust {
+  calls: boolean;
+  json: boolean;
+  params: boolean;
+  records: boolean;
+}
+
+/** Nothing trusted: a `javascript:` value's script whose script around it no walk read (FIX-113). */
+export const NO_DATA_TRUST: DataTrust = { calls: false, json: false, params: false, records: false };
+
 /** Where the never rule leaves its fields: set in `finish`, when the walk ran to its end. */
 export interface NeverFieldsSink {
   neverFields?: NeverFields;
+  /** What the script lets the never rule trust (FIX-110), for the scripts of its `javascript:` values (FIX-113): set in `finish`. */
+  dataTrust?: () => DataTrust;
 }
 
 /**
  * The never list's rows that apply outside a frame, as one rule of the shared walk. `raw`: the
  * script is sent without the wrapper (`--raw`), which refuses nothing at run time (FIX-112).
+ * `around`: the script's text around the code judged, when that code is the script of a
+ * `javascript:` value of the script (FIX-113), which runs with no wrapper around it either.
+ * `trust`: for such code, what the script around it lets the analyzer trust, as the value's script
+ * runs after what that script may have replaced: the code's own trust holds only where that one
+ * does, and `A4S` there is no wrapper's, so no run's parameters (FIX-110).
  */
-export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, sink: NeverFieldsSink = {}): WalkRule {
+export function neverRule(
+  options: Pick<AnalyzeOptions, "files" | "raw"> & { around?: string; trust?: () => DataTrust } = {},
+  sink: NeverFieldsSink = {},
+): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
   const files = Object.values(options.files ?? {});
+  /**
+   * The text of the script around the code judged, when the code is the script of a `javascript:`
+   * value of that script (FIX-113): read as strings of the code, for the names it checks script-wide.
+   */
+  const surrounding = options.around === undefined ? [] : [options.around];
   const reported = new Set<string>();
   const propertySites: RowSite[] = [];
   /** Property writes whose name is not one the walk saw to be listed (FIX-048). */
@@ -3127,8 +3156,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
    * `this`). `A4S.params` holds the run's parameters where the script reads it only as
    * `A4S.params.x` and writes nothing below it.
    */
-  let dataTrust: { calls: boolean; json: boolean; params: boolean; records: boolean } | undefined;
-  const trustOf = (ctx: WalkContext): { calls: boolean; json: boolean; params: boolean; records: boolean } => {
+  let dataTrust: DataTrust | undefined;
+  /** A context of the walk, for what the script's `javascript:` values' scripts trust (FIX-113): what `trustOf` asks, it asks of the nodes themselves. */
+  let walked: WalkContext | undefined;
+  const trustOf = (ctx: WalkContext): DataTrust => {
     if (dataTrust) return dataTrust;
     let replaced = false;
     let paramsEscape = false;
@@ -3226,7 +3257,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       }
       for (const child of childrenOf(node)) stack.push({ node: child.node, parent: node, key: child.key });
     }
-    return (dataTrust = { calls: !replaced, json: !replaced, params: !paramsEscape, records: !replaced && !recordClassWritten });
+    const own: DataTrust = { calls: !replaced, json: !replaced, params: !paramsEscape, records: !replaced && !recordClassWritten };
+    const outer = options.trust?.();
+    // The script of a `javascript:` value: what the script around it may have replaced runs first (FIX-113).
+    return (dataTrust = outer ? { calls: own.calls && outer.calls, json: own.json && outer.json, params: false, records: own.records && outer.records } : own);
   };
 
   /**
@@ -4898,8 +4932,8 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     return out;
   };
 
-  /** The texts of all the script's strings (B-287's check reads them all). */
-  const stringValues = (ctx: FinishContext): string[] => strings.flatMap((node) => runsOf(partsOf(node, ctx)));
+  /** The texts of all the script's strings (B-287's check reads them all), and the script around the code. */
+  const stringValues = (ctx: FinishContext): string[] => [...strings.flatMap((node) => runsOf(partsOf(node, ctx))), ...surrounding];
 
   /**
    * The table arguments as the script spells them (FIX-065): literals, templates and `+` as their
@@ -5104,7 +5138,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     stringNodes: readonly AnyNode[] = tableStrings,
     argumentNodes: readonly AnyNode[] = tableArgs,
   ): { named: Array<{ hit: NeverHit<NeverTableMatcher>; from: NameSource }>; sysProperties?: NameSource; userPreferences: boolean } => {
-    const texts = stringNodes.flatMap((node) => runsOf(partsOf(node, ctx)));
+    const texts = [...stringNodes.flatMap((node) => runsOf(partsOf(node, ctx))), ...surrounding];
     const maySpell = spelledNameTest(spelledArguments(argumentNodes, ctx));
     for (const root of queryRoots) {
       for (const query of runsOf(partsOf(root, ctx))) {
@@ -5167,6 +5201,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
           }
         }
         identifiers.add(node.name.toLowerCase());
+        walked ??= ctx;
         if (withObjects.length > 0 && isVariableName(ctx.parent, ctx.key) && unbound(node, ctx) && withObjects.some((object) => mayHoldFields(object, ctx)))
           withValues.add(node);
         visitGlobal(node, ctx);
@@ -5478,6 +5513,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
         if (!unnamedField) unnamedField = calls.some((call) => handedOver(call, ctx)) || escapes.some((node) => holdsFieldRecord(node, ctx));
       };
       if (fieldSites.length > 0) countFields();
+      sink.dataTrust = () => (walked ? trustOf(walked) : NO_DATA_TRUST);
       sink.neverFields = {
         names: () => {
           countFields();

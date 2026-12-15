@@ -824,7 +824,16 @@ do not stop the run; they come back in `analysis`.
   `addQuery`, a GlideQuery filter or `A4S.count`, split across known parts of a query the script
   joins (variables, parameters, `join`, `concat`), or in any other string of the script, is
   `EXEC-QUERY-SCRIPT` (X, with the query's `table`): `--allow EXEC-QUERY-SCRIPT` sends it, never
-  on a protected instance. Known parts are read in order across the text built at run time
+  on a protected instance. The never list judges such a value's script as code of the script, up
+  to the first text built at run time (FIX-113): in a script that parses, a never-list write in it
+  is refused on every profile whatever the flags, and so is a script there that does not parse
+  where the instance may run it (at a value's start, after a `,` or an `@` of an operator that has
+  such parts or that the analyzer cannot tell, in no value B-018's parser reads, prose and markup
+  too; an `ANALYZER-INTERNAL` that names no flag). In a script that does not parse, the text scan
+  judges the script in each string literal alone, as it reads and decodes the literal, and refuses
+  a `javascript:` anywhere else (a comment, a template, a regular expression) the same way; what
+  it misses is in [its known gaps](SECURITY.md#analyzer-limits). One allow-listed helper call is
+  not read. Known parts are read in order across the text built at run time
   between them, which may be empty: they fail only where they supply at least 6 characters of one
   `javascript:` (`'x=javasc' + v`, `'x=javas' + String() + 'c' + String() + 'ript:…'`) or end
   with a script that text could continue; ordinary parts pass (`'PRJ' + n`, `h + ':00'`,

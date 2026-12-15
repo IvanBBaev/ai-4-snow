@@ -760,6 +760,119 @@ export function queryScripts(query: string): QueryScript[] {
 export type QueryRole = "query" | "value" | "either";
 
 /**
+ * The script of one `javascript:` of a string, whole, as the never list reads it (FIX-113): the
+ * text after the keyword to where B-018 ends it (the end of its value, the next `@` of an `@`
+ * operator's value, or, for one in no value of a query, the next `^`), never cut.
+ */
+export interface QueryBody {
+  readonly body: string;
+  /**
+   * The instance may run it as a script: it starts a value, or a part after `@` or `,` for an
+   * operator with such parts or one the analyzer cannot tell, or it stands in no value B-018's
+   * parser reads (FIX-113 review round 1).
+   */
+  readonly runs: boolean;
+  /** Text built at run time after the string may go on with it (a `follower` was given, and the script does not end inside the string). */
+  readonly open: boolean;
+  /** It stands in no value B-018's parser reads: a related query, `ORDERBY`, a term it cannot read, as prose or markup (review round 2). */
+  readonly unparsed?: true;
+}
+
+/**
+ * The script of a `javascript:` in no value, as a term's value is read (review round 2): a `^^` is a
+ * caret inside the term, and a single `^` ends it, unless it is the text's last character and
+ * text built at run time follows (`follower`), which may make it half of a `^^`.
+ */
+function termScript(text: string, from: number, follower: boolean): { body: string; closed: boolean } {
+  const parts: string[] = [];
+  let at = from;
+  for (let caret = text.indexOf("^", at); caret !== -1; caret = text.indexOf("^", at)) {
+    parts.push(text.slice(at, caret));
+    if (text.charAt(caret + 1) !== "^") return { body: parts.join(""), closed: !(follower && caret === text.length - 1) };
+    parts.push("^");
+    at = caret + 2;
+  }
+  parts.push(text.slice(at));
+  return { body: parts.join(""), closed: false };
+}
+
+/**
+ * The scripts of every `javascript:` of `text` in its role (FIX-113): as an encoded query, its
+ * values per term and operator (`^^` unescaped, as {@link queryScripts} reads them), and a
+ * `javascript:` in no value its parser reads (a related query, `ORDERBY`, a term it cannot read)
+ * both to the next `^` and as a term's value is read ({@link termScript}); as a value, for `operator` (undefined: none, so the value has no parts); a
+ * string whose role is not known, both. Where the operator is not known (`null`: a call names one
+ * the analyzer cannot read; and a string whose role is not known), a `,` or an `@` may start a
+ * part, and a script runs to the value's end or to the next `@`: both are read (review round 1).
+ * `follower`: text built at run time comes after `text`. Undefined past {@link MAX_QUERY_SCRIPTS}
+ * values.
+ */
+export function queryBodies(text: string, role: QueryRole, operator?: string | null, follower?: "any" | "term"): QueryBody[] | undefined {
+  const matches = keywordMatches(text);
+  if (matches.length > MAX_QUERY_SCRIPTS) return undefined;
+  const out: QueryBody[] = [];
+  if (matches.length === 0) return out;
+  if (role !== "value") {
+    const terms = parseEncodedQuery(text)
+      .groups.flatMap((group) => group.terms)
+      .filter((term) => term.value !== undefined && term.valueStart !== undefined && term.valueEnd !== undefined && hasKeyword(term.value));
+    // Values come in source order, as in queryScripts.
+    let next = 0;
+    for (const match of matches) {
+      while (next < terms.length && terms[next]!.valueEnd! <= match.start) next++;
+      const term = terms[next];
+      if (term && match.start >= term.valueStart!) continue;
+      // B-018 cannot tell whether the instance runs it: it may (review round 1), to the next `^` as
+      // written, and as a term's value is read, through escaped carets (review round 2).
+      const end = text.indexOf("^", match.end);
+      const raw = text.slice(match.end, end === -1 ? text.length : end);
+      out.push({ body: raw, runs: true, open: follower !== undefined && end === -1, unparsed: true });
+      const read = termScript(text, match.end, follower !== undefined);
+      if (read.body !== raw) out.push({ body: read.body, runs: true, open: follower !== undefined && !read.closed, unparsed: true });
+    }
+    for (const term of terms) {
+      const value = term.value!;
+      const at = isAtOperator(term.operator);
+      const separators = at ? "@" : isListOperator(term.operator) ? "," : "";
+      // A keyword holds no `^`, so the value's keywords are the raw ones in its span, in order.
+      const raw = matches.filter((match) => match.start >= term.valueStart! && match.start < term.valueEnd!);
+      keywordMatches(value).forEach((match, i) => {
+        const stop = at ? value.indexOf("@", match.end) : -1;
+        const closed = raw[i] !== undefined && follower !== undefined && scriptClosed(text, raw[i], "query", undefined, follower);
+        out.push({
+          body: value.slice(match.end, stop === -1 ? value.length : stop),
+          runs: startsPart(value, match.start, separators),
+          open: follower !== undefined && !closed,
+        });
+      });
+    }
+  }
+  if (role !== "query") {
+    const valueOperator = role === "value" ? operator : null;
+    if (valueOperator === null) {
+      for (const match of matches) {
+        const runs = startsPart(text, match.start, ",@");
+        out.push({ body: text.slice(match.end), runs, open: follower !== undefined });
+        const stop = text.indexOf("@", match.end);
+        if (stop !== -1) out.push({ body: text.slice(match.end, stop), runs, open: false });
+      }
+      return out;
+    }
+    const at = isAtOperator(valueOperator);
+    const separators = at ? "@" : isListOperator(valueOperator) ? "," : "";
+    for (const match of matches) {
+      const stop = at ? text.indexOf("@", match.end) : -1;
+      out.push({
+        body: text.slice(match.end, stop === -1 ? text.length : stop),
+        runs: startsPart(text, match.start, separators),
+        open: follower !== undefined && !scriptClosed(text, match, "value", valueOperator, follower),
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * The first `javascript:` of `text` that does not pass in its role, or undefined when every one
  * passes. A value is judged for its `operator` (none known: a value without parts). A string whose
  * role is not known passes when it passes as a query or as a value.

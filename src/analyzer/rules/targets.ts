@@ -44,6 +44,30 @@ interface TableTargets {
   fieldsUnknown: boolean;
 }
 
+/** The targets of two pieces of code as one: the script's and those of its `javascript:` values' scripts (FIX-113). */
+export function mergeTargets(a: WriteTargets | undefined, b: WriteTargets | undefined): WriteTargets | undefined {
+  if (!a || !b) return a ?? b;
+  const tables = new Map<string, TableTargets>();
+  for (const target of [...a.tables, ...b.tables]) {
+    const entry = tables.get(target.table) ?? { ops: new Set<WriteOp>(), fields: new Set<string>(), fieldsUnknown: false };
+    for (const op of target.ops) entry.ops.add(op);
+    for (const field of target.fields ?? []) entry.fields.add(field);
+    entry.fieldsUnknown ||= target.fieldsUnknown === true;
+    tables.set(target.table, entry);
+  }
+  return {
+    tables: [...tables.entries()]
+      .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+      .map(([table, entry]) => ({
+        table,
+        ops: OP_ORDER.filter((op) => entry.ops.has(op)),
+        ...(entry.fields.size > 0 ? { fields: [...entry.fields].sort() } : {}),
+        ...(entry.fieldsUnknown ? { fieldsUnknown: true as const } : {}),
+      })),
+    properties: [...new Set([...a.properties, ...b.properties])].sort(),
+  };
+}
+
 /** The literal write targets of a script, as one rule of the shared walk. */
 export function targetsRule(sink: TargetsSink): WalkRule {
   const tables = new Map<string, TableTargets>();

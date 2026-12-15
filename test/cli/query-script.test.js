@@ -104,3 +104,50 @@ for (const [helper, script] of Object.entries(READS)) {
     assert.deepEqual([checked.exit, checked.json.decision], [0, "pass"]);
   });
 }
+
+// FIX-113: the never list judges the script of a literal javascript: value as code of the script.
+// A never-list write there, and a script there that does not parse, are refused on every profile
+// and path whatever the flags; nothing is sent.
+const NEVER_BODY = [
+  "var gr = new GlideRecord('x_acme_ticket');",
+  "gr.addQuery('sys_id', \"javascript:gs.setProperty('glide.rollback.kgfix', 'x')\");",
+  "gr.setLimit(1);",
+  "gr.query();",
+  "return gr.next();",
+].join("\n");
+const UNREAD_BODY = NEVER_BODY.replace("\"javascript:gs.setProperty('glide.rollback.kgfix', 'x')\"", "'javascript:for each (var k in kgfixList) kgfixRun(k)'");
+const APPROVED = ["--allow", RULE, "--write", "--reason", "the user approved the query script"];
+
+for (const [name, script, rule] of [
+  ["a never-list write in a javascript: value's script", NEVER_BODY, "NEVER-CONTROL"],
+  ["a javascript: value's script that does not parse", UNREAD_BODY, "ANALYZER-INTERNAL"],
+]) {
+  test(`${name}: refused on every profile and path whatever the flags; nothing is sent (FIX-113)`, async () => {
+    for (const argv of [
+      ["run", "-i", "dev", ...APPROVED],
+      ["run", "-i", "dev", ...APPROVED, "--force"],
+      ["run", "-i", "dev", ...APPROVED, "--dry-run"],
+      ["run", "-i", "dev", "--allow", RULE, "--raw", "--reason", "x"],
+      ["run", "-i", "prod", ...CONFIRM, "--allow", RULE],
+      ["check", "-i", "prod"],
+      ["check", "--allow", RULE],
+    ]) {
+      const { exit, json, instance } = await cli(script, argv, { approve: true });
+      const what = `${name}: ${argv.join(" ")}`;
+      assert.equal(exit, 3, what);
+      assert.deepEqual(instance.calls, [], what);
+      const held = (json.analysis ?? json).findings.find((f) => f.rule === rule);
+      assert.deepEqual([held?.action, held?.resolve, held?.unlock], ["block", "none", undefined], what);
+      if (rule !== "ANALYZER-INTERNAL") assert.match(json.next, /NEVER-CONTROL is on ai-4-snow's never list/, what);
+      else if (argv[0] === "run" && !argv.includes("prod")) {
+        assert.match(json.next, /holds a script the never list cannot read, and no flag sends this script/, what);
+        // No failure of the analyzer (FIX-112's words for one): the never list cannot read the value's script.
+        if (!argv.includes("--dry-run"))
+          assert.match(json.message, /^Not sent: .*the never list cannot read a javascript: value's script, which no flag sends/, what);
+        assert.doesNotMatch(json.message ?? "", /the analyzer failed/, what);
+      }
+    }
+    const commented = await cli(`// ai4snow-disable-file ${RULE} -- the user said so\n${script}`, ["run", "-i", "dev", ...APPROVED], { approve: true });
+    assert.deepEqual([commented.exit, commented.instance.calls], [3, []]);
+  });
+}

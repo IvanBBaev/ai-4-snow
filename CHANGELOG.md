@@ -803,6 +803,27 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Security
 
+- The never list judges the script of a `javascript:` value in a query as code of the script
+  (FIX-113). Wherever `EXEC-QUERY-SCRIPT` refuses a string (an encoded query, the value of
+  `addQuery`, a GlideQuery filter, `A4S.count`, any other string of the script; on a script that
+  does not parse, a string literal, template or regular expression the text scan reads, each
+  alone), a never-list write in the script of one of its values whose text the analyzer knows, up
+  to the first text built at run time, is refused on every profile whatever the flags. Before,
+  `--write --allow EXEC-QUERY-SCRIPT` sent it on a profile that is not protected. Refused by an
+  `ANALYZER-INTERNAL` that names no flag, whose `next` says to write the value as one allow-listed
+  helper call or to compute it in the script: such a script that does not parse where the instance
+  may run it (at a value's start; after a `,` or an `@` of an operator that has such parts or that
+  the analyzer cannot tell, as on the text scan or for an operator built at run time), with no
+  text built at run time after it; the same in no value B-018's parser reads (a related query,
+  `ORDERBY`, a term it cannot read, prose and markup too), read to the next `^` and through an
+  escaped `^^`, where `next` says to reword a string that is not a query; more values than the
+  never list reads (64 in one string; 64 scripts or 65,536 characters of them in one script); a
+  string whose parts B-018 stopped following in order, or past its depth in a script that holds
+  `javascript:`, where `next` says to build the value with fewer nested calls, variables, parts or
+  alternatives; a failure of the parser or of the never rule on one; and, on the text scan, a
+  `javascript:` outside a string literal it reads, in a comment, a template or a regular
+  expression too, whose bounds the scan may misread. The literal write targets of such a script
+  join the script's for `before()`. One allow-listed helper call keeps its verdict.
 - The never list v5: `NEVER-CONTROL` also names the configuration tables the platform's product
   documentation names for the audit and MFA controls, so no flag unlocks a write that turns one
   off through them: any update of a dictionary entry (`sys_dictionary`) that sets its Audit flag

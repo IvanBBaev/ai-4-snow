@@ -628,6 +628,47 @@ evaluator, `new Function`), Java, and anything done outside a script sent throug
 not stopped ([Analyzer limits](#analyzer-limits)). The owner's policy may only add rows (OD-42 D6); every row
 added or changed bumps the version.
 
+The script of a `javascript:` value in a query, which the instance runs when the query runs, is code
+of the script (FIX-113). Wherever `EXEC-QUERY-SCRIPT` (B-018, [Analyzer limits](#analyzer-limits))
+refuses a string, the never list judges the script of each of its `javascript:` values whose text
+the analyzer knows, whole and as B-018 ends it, up to the first text built at run time: in an
+encoded query, the value of `addQuery`, a GlideQuery filter, `A4S.count` or any other string of the
+script, on the parsed path joined from literals and templates too, and, in a script that does not
+parse, in each string literal, template and regular expression the text scan reads, each alone and
+as the scan decodes it. Such a script is parsed as the analyzer parses a script and judged by the
+never rule as one with no wrapper around it, as on a `--raw` run (a member by a name the analyzer
+cannot read, of a value that may hold a switch method, counts as each switch: FIX-112) that runs
+after the script around it, so it trusts what a class-word member read as data goes to (a log call,
+`JSON.parse`, a record's type) only where that script does, and `A4S.params` there holds no run's
+parameters (FIX-110), with the `--file` texts and the rest of the script's text (its strings that
+hold a `javascript:` left out) as its own strings, and the words the whole script spells as its own
+(a class or a preference method the script names elsewhere), in a story frame also by
+`WRITE-UNRESOLVED-TABLE`; its literal write targets join the script's for `before()`. A never-list
+write there is refused like any other, on every profile, and `--allow EXEC-QUERY-SCRIPT` lifts only
+B-018's own finding. Where such a script does not parse, no text built at run time goes on with it,
+and the instance may run it, the never list cannot exclude it: an `ANALYZER-INTERNAL` that names no
+flag (`resolve: "none"`) refuses the script on every profile, and `next` says to write the value as
+one allow-listed helper call or to compute it in the script. The instance may run it where it starts
+a value; after a `,` or an `@` of an operator that has such parts, or of one the analyzer cannot
+tell (a string it cannot follow to a query, every string on the text scan, an operator built at run
+time or chosen among literals); and where it stands in no value B-018's parser reads (a related
+query, `ORDERBY`, a term it cannot read, as prose or markup), whose script is read to the next `^`
+as written and, through an escaped `^^`, as a term's value is read. There `next` says to reword a
+string that is not a query instead. Only a `javascript:` after other text of its value or part,
+where the analyzer knows the operator, is taken to run nothing there. Refused the same way wherever
+they stand: more than 64 `javascript:` values in one string, more than 64 such scripts or 65,536
+characters of them in one script, a string whose parts B-018 stopped following in order (more than
+128 alternatives or 32 parts) and a value B-018 stopped following past its depth (32 variables,
+parameters, calls or nested lists) in a script that holds `javascript:` (`next` says to build the
+value with fewer nested calls, variables, parts or alternatives), a failure of the parser (other
+than a syntax error, as a stack overflow on deep nesting) or of the never rule on one, and, on the
+text scan, a `javascript:` outside a string literal it reads: in a comment, a template or a regular
+expression too, as the scan takes their bounds by the token before them and what it takes for one
+may be a literal it misread (a template's and a regular expression's scripts are judged all the
+same), and in an E4X literal (`next` says to remove it from there). A string literal's bounds are
+the scan's reading too, which a quote it misreads before the literal moves
+(FIX-NEW-scan-misread-literal-exemption). One allow-listed helper call is not read.
+
 The update set's rows (B-259) match calls, preferences and class names as well as tables. A call
 counts on an object of the class (also through an alias, `global.`, a computed key, the prototype, a
 method taken without a call, destructuring, `with` or a template's tag), on a value the analyzer
@@ -1317,7 +1358,9 @@ cannot see before and after it, unless it is a whole argument of a query call, a
 no definer, `Reflect`, `.constructor` or `Object` as a value and uses no member key the scan cannot
 read, or a call of a global the script uses only to call it (`gs.info`); the literals are also read
 in order across the text between them. The allow-list is `verified: false` until B-137's register
-names its facts.
+names its facts. The never list judges the script of each such value whose text the analyzer knows
+as code of the script, up to the first text built at run time, and refuses one that does not parse
+where the instance may run it, whatever the flags ([The never list](#the-never-list), FIX-113).
 
 | Gap                                                                                                                                                                              | Why it passes                                                                                                                                                                                                                                                         |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1356,10 +1399,13 @@ names its facts.
 | `GlideProperties` reached in a script that does not name it in a way the analyzer reads: from code it does not see (a script include's return value), or by a name it cannot build (`join`, a helper's parameters) read through the global object in a form the next row names | a `set(…)` on a value the analyzer cannot type counts as `GlideProperties.set` only where a word of the script's identifiers or strings, or of a `+` or a template it reads, names the class; elsewhere it is `GlideUpdateSet.set`'s `WRITE-UPDATESET` (tier W), which `--write` unlocks. A never-list property given to such a `set(…)` is still refused, in any script; a name the analyzer cannot resolve is not |
 | The global object in a form the analyzer does not follow: passed to a function or returned by one, kept in an object or an array, in a variable that also gets another value, that a pattern, a parameter's default, a loop or a `catch` writes, or that is written from another variable or a property and that one from it; the `this` of a function kept in a variable or read behind an operator; a namespace (`sn_ws`) reached through the global object in any form but `global` itself or a plain `g = global`, or taken from such a `g` and kept | only a variable whose every write is the global object, and a property of the global object that holds it, are taken for it (FIX-049); a member read on another value counts as a member of an ordinary object, so `EXEC-DYNAMIC-MEMBER` and the rules of the global it names do not apply to the read |
 | A copy of a platform object: an object literal that spreads it, read by the walk, or `new Object(x)`, read by the text scan | the walk types such a literal as data and the scan types `new Object(x)` as ECMAScript's `Object`, so a switch called on a copy of the session object is not matched on that path; the other path refuses it (FIX-NEW-receiver-copy-typing, B-259 review round 9) |
-| A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages`, a `javascript:` value in a query | only `EXEC-DYNAMIC`, `EXEC-JAVA` or `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks |
+| A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages`; in the script of a `javascript:` value in a query, the known text after text built at run time (`'x=javascript:f(); ' + v + '; g()'`, a template's later parts, on both paths), the known part before it where that part does not parse (`'x=javascript:f(' + v + ')'`), and a script after other text of its value or part, where the analyzer knows the operator, where it does not parse | only `EXEC-DYNAMIC`, `EXEC-JAVA` or `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks. The never list judges every other script of a `javascript:` value whose text the analyzer knows, up to the first text built at run time, and that known part where it parses (FIX-113; FIX-NEW-query-script-runtime-never-body); B-018's model runs no script from a `javascript:` after other text of its value or part where it knows the operator (B-137) |
 | A control of the never list turned off through a record or a property the list does not name: Scripting Governance's group membership, data-type ACLs and jobs, MFA's exemption group's membership, audit and MFA configuration whose table, or whose field's element name, the platform's product documentation does not give (MFA's policy context and policies, its providers, the role list of its role-based criteria, the MFA field of the Users table, the Audit Management Console's retention), field encryption (the platform does not audit an encrypted field), and audit or MFA properties outside `NEVER-CONTROL`'s patterns | the list names the tables the documentation names for audit and MFA (FIX-062); the rest are records of tables that also hold ordinary data, names the documentation does not give, or tables not assessed (field encryption's), so only their own rules apply (`WRITE-SECURITY-TABLE`, `EXEC-ASYNC-JOB`, `WRITE-PROPERTY`, `WRITE-DML`), which flags unlock (FIX-NEW-control-shared-records, FIX-NEW-control-undocumented-tables, FIX-NEW-control-properties-coverage) |
 | A record of `sys_dictionary` or `sys_db_object` stored in a global the script does not declare, which code the analyzer does not see (a script include) reads and changes before the script's own update | the analyzer does not follow the global object to such code, and a script include's effects are not seen; counting such a global as handed over would refuse a script that only omits `var` (FIX-NEW-narrowed-row-global-object) |
 | A `TableUtils` drop used as the tag of a template, or run through `.call`, `.apply`, `.bind` or `Reflect.apply` | it gets its call's `WRITE-SCHEMA` (FIX-070, FIX-106), but its table is unresolved where the tag or the run gives it no literal argument (B-035). As for any drop, a never-listed table is not a never-list refusal: the table rows count record writes (FIX-NEW-never-list-table-drop) |
+| On the text scan, the script of a `javascript:` value that a `+` goes on with into the next literal (`'x=javascript:f();' + 'g()'`, a literal that ends with the keyword) | the scan reads each literal alone, as B-018's scan does, so the never list reads only the literal that holds the keyword; the parsed path reads such a value whole. `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks, beside the scan's own forceable finding (FIX-NEW-scan-joined-literal-never-body) |
+| On the text scan, a literal the engine decodes otherwise: a legacy octal escape, which Rhino decodes in code that is not strict and the scan reads as its digits, and a tagged template, which the scan reads by its cooked text only (`String.raw` gives the raw one) | a never-list name or call written that way in a value's script is judged as other text, and a `javascript:` spelled with an octal escape hides its value from B-018's scan as well (FIX-NEW-scan-literal-decoding) |
+| On the text scan, the script of a `javascript:` value in a string literal whose bounds the scan misreads: a quote in what it misread before the literal (an E4X literal's text, a regular expression it takes for a division, as `/'/` after `if (…)`) starts what it takes for a literal, which ends at the next such quote | the never list judges the script up to the quote the scan ends the literal with, and the engine's string may go on past it, behind what the scan then takes for a comment. `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks; a `javascript:` in a template, a regular expression or a comment the scan reads is refused whatever the flags (FIX-NEW-scan-misread-literal-exemption) |
 | An update set object from code the analyzer does not see (a script include's return value) switched by `set()`, in a script that names no update-set class | the receiver is untyped and the script does not name `GlideUpdateSet`, so only `WRITE-UPDATESET` (W) applies |
 | A class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` reached by a computed name the analyzer cannot resolve (`global[String.fromCharCode(…)]`) | a computed global is `EXEC-DYNAMIC-MEMBER` only, which `--allow` unlocks |
 | A class-word member of a value from code the analyzer does not see that is a namespace or a class at run time, read as data: a log call, a comparison, a string, a test, the script's result, or an ECMAScript method called directly on it (`forEach`, `join` and the like) | a read as data counts as no class use: such a value counts as no namespace unless the script itself puts one where the analyzer does not follow it (B-259's holder rule), so the read may load the class it names, and an ECMAScript method called on it runs that class's static method of the name, which may build it, and the array methods hand each element to their callback; anything else done with the member counts (FIX-110; FIX-NEW-unseen-namespace-data-read, FIX-NEW-ecmascript-named-static-call) |

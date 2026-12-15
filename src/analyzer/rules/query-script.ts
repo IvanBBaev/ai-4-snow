@@ -51,15 +51,27 @@ import type {
   Pattern,
   TemplateLiteral,
 } from "../../../vendor/acorn/acorn.mjs";
-import { serverGlobal, stripGlobal } from "../api.js";
+import { programWords, serverGlobal, stripGlobal, textWords } from "../api.js";
 import { calledMember, isFunction, isVariableName, patternIdentifiers, staticPropertyName } from "../ast.js";
-import { hasKeyword, joinPieces, sequenceProblem, type QueryPiece, type QueryRole, type QueryScript, type SequenceOptions } from "../encoded-query.js";
+import {
+  hasKeyword,
+  joinPieces,
+  queryBodies,
+  sequenceProblem,
+  type QueryPiece,
+  type QueryRole,
+  type QueryScript,
+  type SequenceOptions,
+} from "../encoded-query.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
+import { aroundText, queryBodyJudge, type QueryBodyJudge, type QuerySite } from "../query-body.js";
 import type { Binding, Definition } from "../scope.js";
-import type { Position } from "../types.js";
+import type { AnalyzeOptions, Finding, Position } from "../types.js";
 import { aliasedGlobalName, globalName, type ValueSet } from "../values.js";
 import type { WalkContext, WalkRule } from "../walk.js";
 import { QUERY_BUILDING, unwrap } from "./records.js";
+import type { DataTrust } from "./never.js";
+import type { TargetsSink } from "./targets.js";
 
 export const QUERY_SCRIPT_RULE = "EXEC-QUERY-SCRIPT";
 
@@ -141,6 +153,8 @@ interface Site {
   arg: AnyNode;
   role: QueryRole;
   operator?: string;
+  /** The call names an operator the analyzer cannot read (a value built at run time, a choice of literals): the never list reads any part (FIX-113 review round 1). */
+  unknownOperator?: true;
   what: string;
   table?: string;
   position: Position;
@@ -149,12 +163,15 @@ interface Site {
 /**
  * The strings an expression may give: alternatives, each its known texts and holes (text built at
  * run time) in order; `loose` texts, whose neighbours the analyzer stopped following, are judged
- * each with holes on both sides; `overflow`: a value was not followed past {@link MAX_QUERY_DEPTH}.
+ * each with holes on both sides; `overflow`: a value was not followed past {@link MAX_QUERY_DEPTH};
+ * `collapsed`: past {@link MAX_QUERY_ALTERNATIVES} alternatives or {@link MAX_PIECES} parts, their
+ * order was not followed (FIX-113 review round 1).
  */
 interface Strings {
   readonly seqs: ReadonlyArray<readonly QueryPiece[]>;
   readonly loose: readonly string[];
   readonly overflow: boolean;
+  readonly collapsed?: boolean;
 }
 
 const known = (text: string): Strings => ({ seqs: [[{ text }]], loose: [], overflow: false });
@@ -170,15 +187,18 @@ function knownTexts(strings: Strings): string[] {
 /** Too many alternatives or parts: one hole that may hold any of their known texts, each judged on its own between holes. */
 function collapse(list: readonly Strings[]): Strings {
   const texts = [...new Set(list.flatMap(knownTexts))];
-  return { seqs: [[{ hole: "any", texts }]], loose: texts, overflow: list.some((s) => s.overflow) };
+  return { seqs: [[{ hole: "any", texts }]], loose: texts, overflow: list.some((s) => s.overflow), collapsed: true };
 }
+
+/** Whether any of the strings was collapsed: kept by the strings made of them. */
+const collapsedOf = (list: readonly Strings[]): { collapsed?: true } => (list.some((s) => s.collapsed) ? { collapsed: true } : {});
 
 /** One of the alternatives. */
 function alt(list: readonly Strings[]): Strings {
   if (list.length === 0) return hole();
   const seqs = list.flatMap((s) => s.seqs);
   if (seqs.length > MAX_QUERY_ALTERNATIVES) return collapse(list);
-  return { seqs, loose: list.flatMap((s) => s.loose), overflow: list.some((s) => s.overflow) };
+  return { seqs, loose: list.flatMap((s) => s.loose), overflow: list.some((s) => s.overflow), ...collapsedOf(list) };
 }
 
 /** The strings joined in order. */
@@ -189,7 +209,7 @@ function cat(list: readonly Strings[]): Strings {
     seqs = seqs.flatMap((left) => s.seqs.map((right) => joinPieces([...left, ...right])));
     if (seqs.some((seq) => seq.length > MAX_PIECES)) return collapse(list);
   }
-  return { seqs, loose: list.flatMap((s) => s.loose), overflow: list.some((s) => s.overflow) };
+  return { seqs, loose: list.flatMap((s) => s.loose), overflow: list.some((s) => s.overflow), ...collapsedOf(list) };
 }
 
 /** A part that starts a new term: `^` and a character other than `^`. */
@@ -393,8 +413,19 @@ function insideString(parent: AnyNode | undefined): boolean {
   return (parent?.type === "BinaryExpression" && parent.operator === "+") || parent?.type === "TemplateLiteral";
 }
 
-/** EXEC-QUERY-SCRIPT as one rule of the shared walk. */
-export function queryScriptRule(): WalkRule {
+export interface QueryScriptOptions extends Pick<AnalyzeOptions, "files" | "frame"> {
+  /** Where the literal write targets of the `javascript:` values' scripts go, for `before()` (FIX-113). */
+  targets?: TargetsSink;
+  /** What the script lets the never rule trust (FIX-110), which its values' scripts trust no further (FIX-113). */
+  trust?: () => DataTrust;
+}
+
+/**
+ * EXEC-QUERY-SCRIPT as one rule of the shared walk. Wherever it refuses a string, the never list
+ * judges the scripts of the string's `javascript:` values as code of the script (FIX-113,
+ * ../query-body.ts).
+ */
+export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
   const sites: Site[] = [];
   /** Strings that may reach a query by a way the analyzer does not follow. */
   const roots: AnyNode[] = [];
@@ -692,13 +723,21 @@ export function queryScriptRule(): WalkRule {
     return ctx.values.valueOf(object).some((v) => v.kind !== "Plain" && v.kind !== "Str");
   };
 
-  const addSite = (arg: AnyNode | undefined, role: QueryRole, operator: string | undefined, what: string, table: string | undefined): void => {
+  const addSite = (
+    arg: AnyNode | undefined,
+    role: QueryRole,
+    operator: string | undefined,
+    what: string,
+    table: string | undefined,
+    unknownOperator = false,
+  ): void => {
     if (!arg) return;
     const spread = arg.type === "SpreadElement";
     sites.push({
       arg: spread ? arg.argument : arg,
       role: spread ? "either" : role,
       ...(operator !== undefined && !spread ? { operator } : {}),
+      ...(unknownOperator && !spread ? { unknownOperator: true as const } : {}),
       what: table ? `${what} on ${table}` : what,
       position: positionOf(arg),
       ...(table ? { table } : {}),
@@ -711,7 +750,7 @@ export function queryScriptRule(): WalkRule {
       if (i === 0 && (ENCODED_FIRST.has(name) || (ENCODED_ALONE.has(name) && args.length === 1))) return addSite(arg, "query", undefined, `${name}()`, table);
       const named = args.length === 3 && i === 2 ? args[1] : name === "addHaving" && args.length === 4 && i === 3 ? args[2] : undefined;
       const operator = named && named.type !== "SpreadElement" ? ctx.values.stringOf(named) : undefined;
-      addSite(arg, "value", operator, `${name}()`, table);
+      addSite(arg, "value", operator, `${name}()`, table, named !== undefined && operator === undefined);
     });
   };
 
@@ -1213,19 +1252,21 @@ export function queryScriptRule(): WalkRule {
             if (!follow) return hole();
             const texts = new Set<string>();
             let overflow = false;
+            const inner: Strings[] = [];
             for (const arg of n.arguments) {
               const strings = stringsOf(arg.type === "SpreadElement" ? arg.argument : arg, true, depth + 1);
               overflow ||= strings.overflow;
+              inner.push(strings);
               for (const text of knownTexts(strings)) texts.add(text);
             }
-            return { seqs: [[{ hole: "any", texts: [...texts] }]], loose: [...texts], overflow };
+            return { seqs: [[{ hole: "any", texts: [...texts] }]], loose: [...texts], overflow, ...collapsedOf(inner) };
           }
           case "Identifier": {
             // `arguments` as a value holds every argument: text built at run time that may hold their known texts.
             const owner = follow ? argumentValues.get(n) : undefined;
             if (owner) {
               const args = argumentStrings(owner, undefined, depth);
-              return { seqs: [[{ hole: "any", texts: knownTexts(args) }]], loose: [], overflow: args.overflow };
+              return { seqs: [[{ hole: "any", texts: knownTexts(args) }]], loose: [], overflow: args.overflow, ...collapsedOf([args]) };
             }
             const binding = follow ? ctx.scopes.resolve(n) : undefined;
             return binding ? bindingStrings(binding, depth) : hole();
@@ -1341,12 +1382,14 @@ export function queryScriptRule(): WalkRule {
         const parts = [...(callee.type === "MemberExpression" ? [callee.object] : []), ...call.arguments];
         const texts = new Set<string>();
         let overflow = false;
+        const inner: Strings[] = [];
         for (const part of parts) {
           const strings = stringsOf(part.type === "SpreadElement" ? part.argument : part, true, depth + 1);
           overflow ||= strings.overflow;
+          inner.push(strings);
           for (const text of knownTexts(strings)) for (const item of text.split(",")) texts.add(item);
         }
-        return { seqs: [[{ hole: "any", texts: [...texts] }]], loose: [...texts], overflow };
+        return { seqs: [[{ hole: "any", texts: [...texts] }]], loose: [...texts], overflow, ...collapsedOf(inner) };
       };
 
       const firstProblem = (strings: Strings, role: QueryRole, options: SequenceOptions): QueryScript | undefined => {
@@ -1361,9 +1404,64 @@ export function queryScriptRule(): WalkRule {
         return undefined;
       };
 
+      // FIX-113: the never list judges the scripts of the `javascript:` values of every
+      // alternative of a string this rule refuses, as code of the script (../query-body.ts).
+      let judge: QueryBodyJudge | undefined;
+      const bodyJudge = (): QueryBodyJudge => {
+        if (judge) return judge;
+        const source = ctx.source;
+        const spans = source
+          ? roots.flatMap((root) => {
+              const texts = knownTexts(stringsOf(root, false, 0));
+              return texts.some(hasKeyword) ? [{ start: root.start, end: root.end, texts }] : [];
+            })
+          : [];
+        // The words of the whole script count as each value's script's own: what it spells, comments too.
+        const words = new Set([...programWords(ctx), ...(source ? textWords(source.text) : [])]);
+        return (judge = queryBodyJudge({
+          ...(source ? { script: aroundText(source.text, spans) } : {}),
+          words,
+          ...(config.files ? { files: config.files } : {}),
+          ...(config.frame ? { frame: true } : {}),
+          ...(config.trust ? { trust: config.trust } : {}),
+        }));
+      };
+      const neverReported = new Set<string>();
+      // One finding of a rule on a line; the refusals of a script the never list cannot read once for each fix, which `next` reads.
+      const reportOnce = (finding: Finding): void => {
+        const key = `${finding.rule}@${finding.line}${finding.rule === "ANALYZER-INTERNAL" ? `@${finding.fix}` : ""}`;
+        if (neverReported.has(key)) return;
+        neverReported.add(key);
+        ctx.report(finding);
+      };
+      const siteAt = (position: Position): QuerySite => ({ ...position, snippet: ctx.source?.snippet(position.line, position.column) ?? "" });
+      const judgeBodies = (strings: Strings, role: QueryRole, operator: string | null | undefined, options: SequenceOptions, position: Position): void => {
+        const site = siteAt(position);
+        // Past B-018's bounds the order of the string's parts was not followed: a value's script may
+        // go on into another part, which the never list cannot read with it (review round 1).
+        if (strings.collapsed) {
+          const what = `The analyzer stopped following the parts of a string that holds javascript: in order (more than ${MAX_QUERY_ALTERNATIVES} alternatives or ${MAX_PIECES} parts)`;
+          reportOnce(bodyJudge().unfollowed(site, what));
+        }
+        const alternatives = [...strings.seqs, ...strings.loose.map((text): QueryPiece[] => [{ hole: "any" }, { text }, { hole: "any" }])];
+        for (const seq of alternatives) {
+          if (!sequenceProblem(seq, role, options)) continue;
+          const runs = joinPieces(seq);
+          const parts = runs.every((run) => "text" in run)
+            ? [queryBodies(runs.map((run) => (run as { text: string }).text).join(""), role, operator)]
+            : runs.flatMap((run, i) => {
+                if (!("text" in run)) return [];
+                const after = runs[i + 1];
+                return [queryBodies(run.text, role, operator, after && "hole" in after ? after.hole : undefined)];
+              });
+          for (const bodies of parts) for (const finding of bodyJudge().judge(bodies, site)) reportOnce(finding);
+        }
+      };
+
       for (const site of sites) {
         const strings = stringsOf(site.arg, true, 0);
-        const problem = firstProblem(strings, site.role, { ...(site.operator !== undefined ? { operator: site.operator } : {}), boundaries: true });
+        const options = { ...(site.operator !== undefined ? { operator: site.operator } : {}), boundaries: true };
+        const problem = firstProblem(strings, site.role, options);
         if (problem) {
           report(
             site.position,
@@ -1371,6 +1469,7 @@ export function queryScriptRule(): WalkRule {
             site.table,
             fixFor(problem),
           );
+          judgeBodies(strings, site.role, site.unknownOperator ? null : site.operator, options, site.position);
         } else if (strings.overflow) {
           // Past the bound even the parts of a `javascript:` split across the calls are not seen.
           report(
@@ -1381,20 +1480,28 @@ export function queryScriptRule(): WalkRule {
             OVERFLOW_FIX,
           );
         }
+        // Past the depth bound, in a script that holds javascript:, the value may hold a script the
+        // never list does not see: refused as past the other bounds (review round 2).
+        if (strings.overflow && scriptText) {
+          const what = `The analyzer stopped following the value ${site.what} gets past ${MAX_QUERY_DEPTH} variables, parameters, calls or nested lists, in a script that holds javascript:`;
+          reportOnce(bodyJudge().unfollowed(siteAt(site.position), what));
+        }
       }
 
-      if (!scriptText) return;
-      for (const root of roots) {
+      for (const root of scriptText ? roots : []) {
         if (followed.has(root)) continue;
-        const problem = firstProblem(stringsOf(root, false, 0), "either", { blank: true });
-        if (problem)
-          report(
-            positionOf(root),
-            `A string holds ${quoted(problem)}, which does not pass (${problem.problem}); if it reaches a query, ${QUERY_SCRIPT_WHY}.`,
-            undefined,
-            fixFor(problem),
-          );
+        const strings = stringsOf(root, false, 0);
+        const problem = firstProblem(strings, "either", { blank: true });
+        if (!problem) continue;
+        report(
+          positionOf(root),
+          `A string holds ${quoted(problem)}, which does not pass (${problem.problem}); if it reaches a query, ${QUERY_SCRIPT_WHY}.`,
+          undefined,
+          fixFor(problem),
+        );
+        judgeBodies(strings, "either", undefined, { blank: true }, positionOf(root));
       }
+      if (config.targets && judge) config.targets.targets = judge.targets;
     },
   };
 }

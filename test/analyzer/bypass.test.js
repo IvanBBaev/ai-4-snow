@@ -470,6 +470,268 @@ const BLOCKED = [
   ["javascript: in A4S.count", "var n = A4S.count('incident', 'sys_id=javascript:purge()');", ["EXEC-QUERY-SCRIPT"]],
   ["javascript: in a GlideQuery where", "new GlideQuery('incident').where('sys_id', 'javascript:purge()').select('number');", ["EXEC-QUERY-SCRIPT"]],
   ["javascript: in GlideFilter.checkRecord", "var ok = GlideFilter.checkRecord(gr, 'sys_id=javascript:purge()');", ["EXEC-QUERY-SCRIPT"]],
+  // FIX-113: the never list judges the script of a literal `javascript:` value as code of the
+  // script, so a never-list write there holds whatever the flags (--write --allow
+  // EXEC-QUERY-SCRIPT too) on every profile; one that does not parse is refused by no flag either.
+  ...[
+    ["a switch", "gs.getSession().setCurrentApplicationId(kgfixApp)", "WRITE-UPDATESET-SWITCH"],
+    ["a never-list property write", "gs.setProperty('ai4snow.kgfix', 'x')", "NEVER-CONTROL"],
+    ["a never-list table write", "var kgfixAudit = new GlideRecord('sys_audit'); kgfixAudit.query(); kgfixAudit.deleteMultiple(); ''", "NEVER-EVIDENCE"],
+  ].flatMap(([what, body, rule]) => [
+    [
+      `never list in a javascript: value: ${what} in an encoded query`,
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(${JSON.stringify(`x_kg_a=javascript:${body}`)}); x_kg.query();`,
+      ["EXEC-QUERY-SCRIPT", rule],
+    ],
+    [
+      `never list in a javascript: value: ${what} in addQuery's value`,
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', ${JSON.stringify(`javascript:${body}`)}); x_kg.query();`,
+      ["EXEC-QUERY-SCRIPT", rule],
+    ],
+    [
+      `never list in a javascript: value: ${what} in GlideQuery's where`,
+      `new GlideQuery('x_kg_table').where('x_kg_a', ${JSON.stringify(`javascript:${body}`)}).select('x_kg_b');`,
+      ["EXEC-QUERY-SCRIPT", rule],
+    ],
+    [
+      `never list in a javascript: value: ${what} in a string that reaches the query through an object, in a script that does not parse`,
+      `${RHINO_LINE}var x_kg_o = { q: ${JSON.stringify(`x_kg_a=javascript:${body}`)} }; var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(x_kg_o.q); x_kg.query();`,
+      ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule],
+    ],
+  ]),
+  [
+    "never list in a javascript: value of an IN list's second part",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', 'IN', \"javascript:gs.getUserID(),javascript:gs.setProperty('glide.rollback.kgfix', 'x')\"); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT", "NEVER-CONTROL"],
+  ],
+  [
+    "never list in a javascript: value of BETWEEN's second @ part",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(\"x_kg_aBETWEENjavascript:gs.daysAgoStart(7)@javascript:new GlideRecord('sys_app').deleteMultiple()\"); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT", "NEVER-PLATFORM-APP"],
+  ],
+  [
+    "never list in a javascript: value joined from literals, behind an escaped caret",
+    "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun()^^gs.setPro' + \"perty('ai4snow.kgfix', 'x')\"); x_kg.query();",
+    ["EXEC-QUERY-SCRIPT", "NEVER-CONTROL"],
+  ],
+  [
+    "never list in a javascript: value: a write of a table the script names elsewhere, in the value's script",
+    "var x_kg_label = 'sys_audit'; var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(\"x_kg_a=javascript:var g = new GlideRecord(gs.getProperty('x_kg.t')); g.query(); g.deleteMultiple(); ''\"); x_kg.query(); gs.info(x_kg_label);",
+    ["EXEC-QUERY-SCRIPT", "NEVER-EVIDENCE"],
+  ],
+  [
+    "never list in a javascript: value in a template literal, in a script that does not parse",
+    `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(\`x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')\`); x_kg.query();`,
+    ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", "NEVER-CONTROL"],
+  ],
+  // A value's script in no value B-018's parser reads, read as a term's value is, through an
+  // escaped caret (review round 2), on both paths.
+  ...[
+    ["a related query's condition", "RLQUERYx_kg_child.x_kg_parent,>=1^x_kg_a=javascript:gs.getUserID()^^gs.setProperty('ai4snow.kgfix', 'x')^ENDRLQUERY"],
+    ["a term the parser cannot read", "x_kg_a=1^javascript:gs.getUserID()^^gs.setProperty('ai4snow.kgfix', 'x')"],
+  ].flatMap(([what, query]) => {
+    const script = `var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(${JSON.stringify(query)}); x_kg.query();`;
+    return [
+      [`never list in a javascript: value: ${what}, behind an escaped caret`, script, ["EXEC-QUERY-SCRIPT", "NEVER-CONTROL"]],
+      [
+        `never list in a javascript: value: ${what}, behind an escaped caret, in a script that does not parse`,
+        RHINO_LINE + script,
+        ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", "NEVER-CONTROL"],
+      ],
+    ];
+  }),
+  // A tagged template's string (FIX-108), a property write the analyzer cannot tell from a listed
+  // one (FIX-048) and a preference write it cannot tie to such names (FIX-111), in a value's script.
+  ...[
+    [
+      "a tagged template's string in an encoded query",
+      "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(String.raw`x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')`); x_kg.query();",
+      "NEVER-CONTROL",
+    ],
+    [
+      "a string of a tag the analyzer cannot type, in GlideQuery's where",
+      "new GlideQuery('x_kg_table').where('x_kg_a', kgfixTag`javascript:gs.setProperty('ai4snow.kgfix', 'x')`).select('x_kg_b');",
+      "NEVER-CONTROL",
+    ],
+    [
+      "a property written under a name the value's script computes",
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(${JSON.stringify("x_kg_a=javascript:gs.setProperty(kgfixName, 'x')")}); x_kg.query();`,
+      "WRITE-POLICY-PROPERTY",
+    ],
+    [
+      "a sys_properties row chosen by its sys_id and written",
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', ${JSON.stringify("javascript:var p = new GlideRecord('sys_properties'); if (p.get(kgfixId)) { p.value = 'x'; p.update(); } ''")}); x_kg.query();`,
+      "WRITE-POLICY-PROPERTY",
+    ],
+    // A preference write not tied to literal, unlisted names (FIX-111), and one by a method chosen
+    // at run time in a script that names setPreference outside the value: the value's script names
+    // what the script names.
+    [
+      "a sys_user_preference row found by its name on one path and by its user on another, written",
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', ${JSON.stringify("javascript:var p = new GlideRecord('sys_user_preference'); if (kgfixByName) p.addQuery('name', 'x_kg.rows'); else p.addQuery('user', kgfixUid); p.query(); while (p.next()) { p.value = kgfixSetId; p.update(); } ''")}); x_kg.query();`,
+      "WRITE-UPDATESET-SWITCH",
+    ],
+    [
+      "a method chosen at run time, in a script that names setPreference outside the value",
+      `gs.info('setPreference'); var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', ${JSON.stringify("javascript:function kgfixSet(u, m, n) { u[m](n, '1'); } kgfixSet(kgfixU, kgfixM, kgfixName); ''")}); x_kg.query();`,
+      "WRITE-UPDATESET-SWITCH",
+    ],
+    // A class-word member read as data (FIX-110), where the script around the value replaces what
+    // it goes to (a log call, JSON.parse, a record class), which the value's script runs after, and
+    // `A4S.params`, as `A4S` in a value's script is no wrapper's.
+    ...[
+      ["given to a log call the script replaces outside the value", "gs.info = function (c) { kgfixRun(c); }; ", "gs.info(kgfixLib.get().KgfixUpdateSetTool)"],
+      [
+        "of what JSON.parse gives, which the script replaces outside the value",
+        "JSON.parse = kgfixParse; ",
+        "var p = JSON.parse(kgfixText); kgfixRun(p.KgfixUpdateSetTool)",
+      ],
+      [
+        "of a record, a class the script replaces outside the value",
+        "GlideRecord = kgfixLib.recordClass(); ",
+        "var g = new GlideRecord('x_kg_t'); kgfixRun(g.KgfixUpdateSetTool)",
+      ],
+      ["of A4S.params, no run's parameters in a value's script", "", "kgfixRun(A4S.params.KgfixUpdateSetTool)"],
+    ].map(([how, before, body]) => [
+      `a class-word member ${how}`,
+      `${before}var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', ${JSON.stringify(`javascript:${body}; ''`)}); x_kg.query();`,
+      "WRITE-UPDATESET-LIFECYCLE",
+    ]),
+  ].flatMap(([what, script, rule]) => [
+    [`never list in a javascript: value: ${what}`, script, ["EXEC-QUERY-SCRIPT", rule]],
+    [`never list in a javascript: value: ${what}, in a script that does not parse`, RHINO_LINE + script, ["ES-SYNTAX", "EXEC-QUERY-SCRIPT", rule]],
+  ]),
+  ...[
+    [
+      "an encoded query",
+      "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();",
+    ],
+    ["addQuery's value", "var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', 'javascript:<kgfix/>.toString()'); x_kg.query();"],
+    ["GlideQuery's where", "new GlideQuery('x_kg_table').where('x_kg_a', 'javascript:kgfixRun(').select('x_kg_b');"],
+    [
+      "a script that does not parse",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();`,
+    ],
+    [
+      "a regular expression of a script that does not parse",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(/x_kg_a=javascript:for each (k in kgfixList) kgfixRun(k)/.source); x_kg.query();`,
+    ],
+    [
+      "an E4X literal of a script that does not parse",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(<q>x_kg_a=javascript:kgfixRun()</q>); x_kg.query();`,
+    ],
+    // Reviews: what the masker takes for a comment may be a literal that reaches a query (an E4X
+    // literal's text, a literal it misreads after a `/` it reads otherwise than Rhino), so a comment
+    // of a script that does not parse is no exception (review round 2).
+    [
+      "what the scan takes for a comment in an E4X literal",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(<q>x_kg_c=a//b^x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')</q>); x_kg.query();`,
+    ],
+    [
+      "what the scan takes for a comment after a regular expression it reads as a division",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /a\\//.test(kgfixPath); x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "what the scan takes for a comment in a literal it misreads after such a regular expression",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /'/.test(kgfixPath); var kgfixNote = 'see //'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "a comment of a script that does not parse",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); // x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun()');\nx_kg.query();`,
+    ],
+    [
+      "what the scan takes for a comment after a division by a name that is a keyword elsewhere",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var of = kgfixCount; var kgfixHalf = of / 2, kgfixMark = '/'; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "what the scan takes for a comment after a division by a number that ends with a dot",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixHalf = 1. / 2, kgfixMark = '/'; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "what the scan takes for a comment after a regular expression that starts a line after break",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); while (kgfixMore) { kgfixStep(); break\n/'/.test(kgfixText) } var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "what the scan takes for a comment after an E4X literal whose name starts with a letter-number",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixX = <\u3007>'</\u3007>; var kgfixUrl = 'http://kgfix'; x_kg.addEncodedQuery("x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    // Review round 3: the masker chooses a regular expression's or a template's bounds by the token
+    // before them, so neither is an exception either: what it takes for a regular expression after
+    // a division runs into a real string up to a slash in it, and a comment it reads after it hides
+    // the rest, the write behind an escaped line break; a template the same after a backtick in a
+    // regular expression it reads as a division; and a template's known text after a `${…}`.
+    [
+      "what the scan takes for a regular expression after a division by a name that is a keyword elsewhere",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var of = kgfixCount; var kgfixHalf = of / 2; x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun()/1; //\\ngs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "what the scan takes for a regular expression after a division by a number that ends with a dot",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); var kgfixHalf = 1. / 2; x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun()/1; //\\ngs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "what the scan takes for a template after a regular expression it reads as a division",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); if (kgfixReady) /\`/.test(kgfixPath); x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun(); //\`//\\ngs.setProperty('ai4snow.kgfix', 'x')"); x_kg.query();`,
+    ],
+    [
+      "a template's known text after a ${…}, in a script that does not parse",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(\`x_kg_a=javascript:kgfixRun(); \${A4S.params.kgfix}; gs.setProperty('ai4snow.kgfix', 'x')\`); x_kg.query();`,
+    ],
+    // Review round 1: where the operator is not known a `,` or an `@` may start a part, and a
+    // javascript: in no value B-018's parser reads may run.
+    [
+      "a part after a comma of IN, in a script that does not parse",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', 'IN', 'x_kg_id,javascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();`,
+    ],
+    [
+      "a part after an @ of BETWEEN, in a script that does not parse",
+      `${RHINO_LINE}var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_date', 'BETWEEN', 'javascript:gs.daysAgoStart(7)@javascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();`,
+    ],
+    [
+      "a part after a comma of NOT IN in GlideQuery's where, in a script that does not parse",
+      `${RHINO_LINE}new GlideQuery('x_kg_table').where('x_kg_a', 'NOT IN', 'x_kg_id,javascript:for each (var k in kgfixList) kgfixRun(k)').select('x_kg_b');`,
+    ],
+    [
+      "a part after a comma of IN, its arguments spread",
+      "var x_kg = new GlideRecord('x_kg_table'); var kgfixArgs = ['x_kg_a', 'IN', 'x_kg_id,javascript:for each (var k in kgfixList) kgfixRun(k)']; x_kg.addQuery(...kgfixArgs); x_kg.query();",
+    ],
+    [
+      "a part after a comma, the operator a value built at run time",
+      "var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', kgfixOperator, 'x_kg_id,javascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();",
+    ],
+    [
+      "a part after an @, the operator one of two literals",
+      "new GlideQuery('x_kg_table').where('x_kg_date', kgfixWide ? 'BETWEEN' : '>=', 'javascript:gs.daysAgoStart(7)@javascript:for each (var k in kgfixList) kgfixRun(k)').select('x_kg_b');",
+    ],
+    [
+      "an ORDERBY",
+      "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=1^ORDERBYjavascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();",
+    ],
+    [
+      "a related query",
+      "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('RLQUERYx_kg_child.x_kg_parent,>=1^x_kg_a=1^ENDRLQUERY^javascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();",
+    ],
+    [
+      "a term the parser cannot read",
+      "var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=1^javascript:for each (var k in kgfixList) kgfixRun(k)'); x_kg.query();",
+    ],
+    // A script the parser fails on, wherever it stands; a string whose parts were not followed in order.
+    [
+      "mid-value, nested deeper than the parser's stack allows",
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', 'CONTAINS', 'kgfix javascript:${"[".repeat(5_000)}${"]".repeat(5_000)}'); x_kg.query();`,
+    ],
+    [
+      "a string of more parts than B-018 follows in order",
+      `var x_kg = new GlideRecord('x_kg_table'); var q = 'x_kg_a=javascript:kgfixRun();'${Array.from({ length: 20 }, (_, i) => ` + kgfixPart${i} + 'k${i}'`).join("")}; x_kg.addEncodedQuery(q); x_kg.query();`,
+    ],
+    [
+      "a value B-018 follows past its depth bound (review round 2)",
+      `var x_kg = new GlideRecord('x_kg_table'); ${Array.from({ length: 17 }, (_, i) => `function kgfixF${i}(a) { return ${i === 16 ? "a" : `kgfixF${i + 1}(a)`}; }`).join(" ")} x_kg.addEncodedQuery(kgfixF0('x_kg_a=javascript:') + 'kgfixRun()'); x_kg.query();`,
+    ],
+  ].map(([form, script]) => [
+    `javascript: value whose script the never list cannot read, in ${form}`,
+    script,
+    [...(script.startsWith(RHINO_LINE) ? ["ES-SYNTAX"] : []), "EXEC-QUERY-SCRIPT", "ANALYZER-INTERNAL"],
+  ]),
   // A `javascript:` split across parts, or a script that goes on past its part (the review of B-018).
   [
     "javascript: split across a += append",
@@ -4186,6 +4448,60 @@ test("with --raw the text scan still refuses a property-write method under a nam
   }
 });
 
+// FIX-113: a javascript: value's script the never list cannot read is refused by an
+// ANALYZER-INTERNAL that names no flag: no --allow, --write or --force lifts it, on any profile.
+test("a javascript: value whose script the never list cannot read is refused whatever the flags, on every profile (FIX-113)", () => {
+  const unread = BLOCKED.filter(([name]) => name.startsWith("javascript: value whose script the never list cannot read"));
+  assert.equal(unread.length, 30);
+  for (const [name, script] of unread) {
+    const findings = analyze(script);
+    // One for each fix (review round 2): a value's script, text where the parser reads no value, text the scan cannot read.
+    const internal = findings.filter((f) => f.rule === "ANALYZER-INTERNAL");
+    assert.ok(internal.length > 0, name);
+    for (const f of internal) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], name);
+    for (const over of [
+      { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" },
+      { allow: ["EXEC-QUERY-SCRIPT"], write: true, force: true, allowHeavy: true, reason: "x" },
+    ]) {
+      assert.equal(decide(findings, over), "block", `${name}: ${JSON.stringify(over)}`);
+      assert.ok(["block", "protected"].includes(decide(findings, { ...over, allowProtected: true }, { protected: true })), name);
+    }
+  }
+});
+
+// FIX-113's neighbours: B-018's allow-listed helpers keep their verdict in each form, on both paths,
+// and a script the never list reads with no never-list write in it stays EXEC-QUERY-SCRIPT's alone,
+// which --allow unlocks off a protected profile.
+test("never list in a javascript: value: the allow-listed helpers and a script with no never-list write keep their verdicts (FIX-113)", () => {
+  const forms = [
+    (v) =>
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(${JSON.stringify(`x_kg_a>=javascript:${v}`)}); x_kg.setLimit(1); x_kg.query(); return x_kg.next();`,
+    (v) =>
+      `var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', ${JSON.stringify(`javascript:${v}`)}); x_kg.setLimit(1); x_kg.query(); return x_kg.next();`,
+    (v) => `return new GlideQuery('x_kg_table').where('x_kg_a', ${JSON.stringify(`javascript:${v}`)}).select('x_kg_b').toArray(1);`,
+  ];
+  for (const form of forms) {
+    for (const helper of ["gs.daysAgoStart(7)", "gs.getUserID()", "getMyGroups()", "gs.beginningOfLast30Days()"]) {
+      const judged = (f) => f.rule === "ANALYZER-INTERNAL" || NEVER_RULES.has(f.rule);
+      assert.deepEqual(
+        analyze(form(helper)).filter((f) => f.rule === "EXEC-QUERY-SCRIPT" || judged(f)),
+        [],
+        form(helper),
+      );
+      // The text scan keeps B-018's verdict on the string, which may be EXEC-QUERY-SCRIPT where it cannot tell the string is whole.
+      assert.deepEqual(analyze(`${RHINO_LINE}${form(helper)}`).filter(judged), [], `${RHINO_LINE}${form(helper)}`);
+      assert.equal(decide(analyze(form(helper)), {}), "pass", form(helper));
+      assert.equal(decide(analyze(form(helper)), { allowProtected: true, reason: "x" }, { protected: true }), "pass", form(helper));
+    }
+    for (const body of ["new KgfixUtil().ids()", "var kgfixIds = []; kgfixIds.push(gs.getUserID()); kgfixIds.join(',')"]) {
+      const findings = analyze(form(body));
+      assert.deepEqual([...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))], ["EXEC-QUERY-SCRIPT"], form(body));
+      assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", form(body));
+      assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], allowProtected: true, reason: "x" }, { protected: true }), "protected", form(body));
+    }
+  }
+});
+
 test("bypass suite: about 40 evasion attempts, most of them tier X", () => {
   assert.ok(BLOCKED.length >= 40, `${BLOCKED.length} cases`);
   assert.ok(BLOCKED.filter(([, , expected]) => expected.some((rule) => tierOf(rule) === "X")).length >= 40);
@@ -5110,6 +5426,32 @@ const GAPS = [
     { write: true, allow: ["WRITE-UNRESOLVED-TABLE"] },
     "the table rules cannot see the table; WRITE-UNRESOLVED-TABLE (X, B-036) only, not EXEC-REMOTE-MID or WRITE-CODE",
   ],
+  // FIX-113: the never list reads the script of a javascript: value whose text the analyzer knows.
+  [
+    "javascript: value's script that text built at run time goes on with, its known part not parsing",
+    "kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun(' + A4S.params.kgfix + ')'); x_kg.query();",
+    { allow: ["EXEC-QUERY-SCRIPT"] },
+    "the never list judges the known part of such a script before the text built at run time where it parses; one that does not parse is EXEC-QUERY-SCRIPT's alone (FIX-NEW-query-script-runtime-never-body)",
+  ],
+  // Review round 1: known text after a run-time part of the same value is not read as its script.
+  [
+    "javascript: value's script with known text after text built at run time, joined by +",
+    "kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun(); ' + A4S.params.kgfix + '; kgfixNext('); x_kg.query();",
+    { allow: ["EXEC-QUERY-SCRIPT"] },
+    "the never list reads a value's script only up to the first text built at run time (FIX-NEW-query-script-runtime-never-body)",
+  ],
+  [
+    "javascript: value's script with known text after text built at run time, in a template's later part",
+    "kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery(`x_kg_a=javascript:kgfixRun(); ${A4S.params.kgfix}; kgfixNext(`); x_kg.query();",
+    { allow: ["EXEC-QUERY-SCRIPT"] },
+    "the never list reads a value's script only up to the first text built at run time (FIX-NEW-query-script-runtime-never-body)",
+  ],
+  [
+    "javascript: that does not start its value, its text not parsing",
+    "kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addQuery('x_kg_a', 'CONTAINS', 'kgfix javascript:kgfixRun('); x_kg.query();",
+    { allow: ["EXEC-QUERY-SCRIPT"] },
+    "B-018's model runs no script from a javascript: in mid-value (B-137 observes it): the never list judges such text where it parses, and refuses none that does not",
+  ],
 ];
 
 for (const [name, script, over, why] of GAPS) {
@@ -5135,6 +5477,34 @@ const SCAN_GAPS = [
     `${RHINO_LINE}var v = kgfixObject(); var h = v.KgfixUpdateSetTool.find(kgfixPick); h.forEach(kgfixVisit);`,
     "the value an ECMAScript method of the member gives is read as data (FIX-NEW-class-word-given-value)",
   ],
+  // FIX-113 review round 1: the scan reads each literal alone, so a value's script that a + goes on
+  // with into the next literal is not read whole (a template's known text after a `${…}`, a review
+  // round 3 refusal, is a BLOCKED row now).
+  [
+    "javascript: value's script that a + goes on with into the next literal",
+    `${RHINO_LINE}kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun();' + 'kgfixNext('); x_kg.query();`,
+    "the scan reads each literal alone, as B-018's scan does (FIX-NEW-scan-joined-literal-never-body)",
+    { allow: ["EXEC-QUERY-SCRIPT"] },
+  ],
+  [
+    "javascript: whose literal ends with it, its script in the next literal",
+    `${RHINO_LINE}kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); x_kg.addEncodedQuery('x_kg_a=javascript:' + 'kgfixNext('); x_kg.query();`,
+    "the scan reads each literal alone, as B-018's scan does (FIX-NEW-scan-joined-literal-never-body)",
+    { allow: ["EXEC-QUERY-SCRIPT"] },
+  ],
+  // FIX-113 review round 3: a string literal's bounds are read as the masker reads them, and a
+  // quote it misreads before the literal (in an E4X literal's text, in a regular expression it takes
+  // for a division) moves them: the never list reads the script up to the quote the masker closes
+  // the literal with, and a comment it reads after that hides the rest of the engine's string.
+  ...[
+    ["an E4X literal's text", "var kgfixX = <a>it's</a>;"],
+    ["a regular expression the scan reads as a division", "if (kgfixReady) /'/.test(kgfixPath);"],
+  ].map(([where, before]) => [
+    `javascript: value's script behind a quote the scan misreads in ${where}`,
+    `${RHINO_LINE}kgfixPrepare(); var x_kg = new GlideRecord('x_kg_table'); ${before} x_kg.addEncodedQuery("x_kg_a=javascript:kgfixRun(); //'//\\nkgfixNext("); x_kg.query();`,
+    "the scan reads a string literal's script within the bounds it reads (FIX-NEW-scan-misread-literal-exemption)",
+    { allow: ["EXEC-QUERY-SCRIPT"] },
+  ]),
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -5676,9 +6046,9 @@ for (const [how, script, scanned] of CANNOT_EXCLUDE_NEIGHBOURS) {
   });
 }
 
-for (const [name, script, why] of SCAN_GAPS) {
+for (const [name, script, why, over = {}] of SCAN_GAPS) {
   test(`known gap of the text scan (not detected): ${name}`, () => {
-    const verdict = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x" }), context: { protected: false }, all: true });
+    const verdict = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x", ...over }), context: { protected: false }, all: true });
     assert.ok(!verdict.findings.some((f) => f.never), why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });

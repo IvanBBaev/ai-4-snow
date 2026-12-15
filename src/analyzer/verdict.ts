@@ -32,6 +32,7 @@ import { QUERY_SCRIPT_RULES } from "./rules/query-script.js";
 import { TRAILER_RULES } from "./rules/trailer.js";
 import { UNRESOLVED_TABLE_RULE, UNRESOLVED_TABLE_RULES } from "./rules/unresolved-table.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
+import { QUERY_BODY_FIX, QUERY_SCAN_FIX, QUERY_TEXT_FIX, QUERY_UNFOLLOWED_FIX } from "./query-body.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { Analysis, EsLevel, Finding, WriteTargets } from "./types.js";
 import { quoteInstance } from "../untrusted.js";
@@ -66,6 +67,45 @@ export const MAX_SHOWN_FINDINGS = 10;
 /** The first sentence of `next` when the analyzer failed (ANALYZER-INTERNAL): nothing was sent, and no flag sends it (FIX-112). */
 const ANALYZER_FAILED =
   "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent, and no flag sends it. Report the failure to the user.";
+
+/**
+ * The `next` of a script that holds a `javascript:` value whose script the never list cannot read
+ * (FIX-113, query-body.ts): its ANALYZER-INTERNAL names that fix, and no flag sends the script.
+ */
+const QUERY_BODY_NEXT =
+  "A javascript: value in a query holds a script the never list cannot read, and no flag sends this script: " +
+  "write the value as one call of an allow-listed read-only helper with literal arguments, or compute the value in the script.";
+
+/**
+ * The `next` of such a script where the query parser reads no value (review round 2): text that is
+ * no query (a message, markup) is reworded, not computed.
+ */
+const QUERY_TEXT_NEXT =
+  "A string holds javascript: where the query parser reads no value, and the never list cannot read the script that may follow it there, so no flag sends this script: " +
+  "if the string is not a query (a message, markup), reword it so that it does not hold javascript:.";
+
+/** The `next` of a `javascript:` the text scan cannot read (review rounds 2 and 3): a comment, a regular expression, a template, not a value to compute. */
+const QUERY_SCAN_NEXT =
+  "The script does not parse, and a javascript: stands where the text scan cannot read the script it may hold (a comment, a regular expression, a template, an E4X literal), " +
+  "so no flag sends this script: remove it from there, or write the script so that it parses.";
+
+/** The `next` of a query's value the analyzer stopped following, in a script that holds `javascript:` (review round 3): no value script to rewrite. */
+const QUERY_UNFOLLOWED_NEXT =
+  "The analyzer stopped following a query's value (past 32 nested calls, variables, parameters or lists, or 128 alternatives or 32 parts) in a script that holds javascript:, " +
+  "so the never list cannot read the scripts it may hold, and no flag sends this script: build the value with fewer nested calls, variables, parts or alternatives.";
+
+/** The fixes of a `javascript:` value's script the never list cannot read (query-body.ts), and the `next` of each. */
+const QUERY_BODY_NEXTS: ReadonlyMap<string, string> = new Map([
+  [QUERY_BODY_FIX, QUERY_BODY_NEXT],
+  [QUERY_TEXT_FIX, QUERY_TEXT_NEXT],
+  [QUERY_SCAN_FIX, QUERY_SCAN_NEXT],
+  [QUERY_UNFOLLOWED_FIX, QUERY_UNFOLLOWED_NEXT],
+]);
+
+/** An ANALYZER-INTERNAL of the analyzer's own failure, not of a `javascript:` value's script it cannot read (FIX-113). */
+export const analyzerFailed = (f: Pick<Finding, "rule" | "fix">): boolean => f.rule === ANALYZER_INTERNAL && !QUERY_BODY_NEXTS.has(f.fix ?? "");
+/** An ANALYZER-INTERNAL of a `javascript:` value's script the never list cannot read (FIX-113): no failure of the analyzer, and no flag sends it. */
+export const queryBodyUnread = (f: Pick<Finding, "rule" | "fix">): boolean => f.rule === ANALYZER_INTERNAL && QUERY_BODY_NEXTS.has(f.fix ?? "");
 
 /** What `next` asks for before the consent to a write on a table the analyzer cannot resolve (B-036): the person sees which tables, and how many records. */
 const COUNT_FIRST =
@@ -251,7 +291,7 @@ export function nextStep(
       never.map((f) => f.rule),
       {
         ...(unnamed.length > 0 ? { unnamed: unnamed.length === policy.length ? "only" : "some" } : {}),
-        failed: findings.some((f) => f.rule === ANALYZER_INTERNAL),
+        failed: findings.some(analyzerFailed),
         ...(framed
           ? { framed }
           : {
@@ -271,11 +311,15 @@ export function nextStep(
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
   const fix = blocks.filter((f) => f.resolve === "fix");
   // A script the analyzer failed on is never sent (FIX-112): `next` names no flag, only the bug to
-  // report, as no approval of another finding sends it.
-  const failed = blocks.some((f) => f.rule === ANALYZER_INTERNAL);
+  // report, as no approval of another finding sends it. A javascript: value's script the never list
+  // cannot read is no failure of the analyzer (FIX-113): its own `next` follows.
+  const failed = blocks.some(analyzerFailed);
   const approve = failed ? [] : blocks.filter((f) => f.resolve === "approve" && f.unlock);
   const parts: string[] = failed ? [ANALYZER_FAILED] : [];
   if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
+  // FIX-113: no flag sends a script with a javascript: value's script the never list cannot read, so `next` names none.
+  const unread = blocks.filter(queryBodyUnread);
+  if (unread.length > 0) return [...parts, ...[...QUERY_BODY_NEXTS].filter(([fix]) => unread.some((f) => f.fix === fix)).map(([, next]) => next)].join(" ");
   // FIX-009: the text scan can miss a write, so an unparsed script is forced only as an approved write.
   const needsWrite = force.needsWrite === true && !failed;
   if (needsWrite) parts.push("The analyzer could not parse this script, so it may write unseen: --force is accepted only together with --write.");

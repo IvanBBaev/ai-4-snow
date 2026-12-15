@@ -736,16 +736,36 @@ function actedTables(tableArg: number, args: readonly Argument[] | undefined, re
 /** The words each script spells, computed once, on first need. */
 const scriptWords = new WeakMap<AnyNode, ReadonlySet<string>>();
 const WORDS = /[\w$]+/g;
+/** The words of the script around a `javascript:` value's script, which count as that script's own (FIX-113). */
+const aroundWords = new WeakMap<AnyNode, ReadonlySet<string>>();
+
+/** The words the script spells, as {@link namesClass} reads them. */
+export function programWords(ctx: EffectContext): ReadonlySet<string> {
+  let words = scriptWords.get(ctx.program);
+  if (!words) scriptWords.set(ctx.program, (words = scriptWordsOf(ctx.program, ctx.values)));
+  return words;
+}
+
+/** The words of a text (FIX-113): of the script around a `javascript:` value's script, comments too. */
+export const textWords = (text: string): ReadonlySet<string> => new Set(text.match(WORDS) ?? []);
+
+/**
+ * Counts `words` as spelled by `program`, the script of a `javascript:` value: it is code of the
+ * script that holds the value, whose names it names too (FIX-113).
+ */
+export function countAround(program: AnyNode, words: ReadonlySet<string>): void {
+  aroundWords.set(program, words);
+}
 
 /**
  * True when the script names `cls` (its last dotted part) as an identifier (a variable, a member
  * or a key), as a word of a string or a template's text, or as a word of what a `+` or a template
- * spells where the analyzer reads its parts (`'Glide' + 'Properties'`) (FIX-063).
+ * spells where the analyzer reads its parts (`'Glide' + 'Properties'`) (FIX-063); for the script of
+ * a `javascript:` value, also as a word of the script around it (FIX-113).
  */
 export function namesClass(ctx: EffectContext, cls: string): boolean {
-  let words = scriptWords.get(ctx.program);
-  if (!words) scriptWords.set(ctx.program, (words = scriptWordsOf(ctx.program, ctx.values)));
-  return words.has(cls.slice(cls.lastIndexOf(".") + 1));
+  const word = cls.slice(cls.lastIndexOf(".") + 1);
+  return programWords(ctx).has(word) || aroundWords.get(ctx.program)?.has(word) === true;
 }
 
 /**

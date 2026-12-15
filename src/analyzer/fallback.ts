@@ -71,8 +71,19 @@
 // scan-windows.ts). And it reports CORR-UPDATE-UNLOADED (FIX-088) for a write on a
 // variable whose record no call in the text loads (scan-loads.ts).
 
-import { CATALOGUE, closedClass, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
-import { keywordAcross, keywordMatches, partsShown, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
+import {
+  CATALOGUE,
+  closedClass,
+  knownClass,
+  lookupBareMethod,
+  lookupMethod,
+  serverGlobal,
+  stripGlobal,
+  tableEffects,
+  textWords,
+  type ArgCondition,
+} from "./api.js";
+import { hasKeyword, keywordAcross, keywordMatches, partsShown, queryBodies, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
 import {
   NEVER_OPS,
   NEVER_PREFERENCE_TABLE,
@@ -138,6 +149,7 @@ import {
   type NameSource,
   type UnseenName,
 } from "./rules/never.js";
+import { aroundText, queryBodyJudge, type QueryBodyJudge } from "./query-body.js";
 import { QUERY_METHODS, QUERY_SCRIPT_RULE, QUERY_SCRIPT_WHY, reachesDefiner, RECORD_GETTERS, shownScript } from "./rules/query-script.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableEffect } from "./rules/unresolved-table.js";
 import { unfollowedClass } from "./scan-class-object.js";
@@ -240,6 +252,8 @@ export interface MaskedSource {
   templates: TemplateParts[];
   /** The comments, in source order. */
   comments: CommentSpan[];
+  /** The regular expression literals, in source order: from the opening `/` to just past the closing one, and the pattern as written (FIX-113). */
+  regexes: Array<{ start: number; end: number; pattern: string }>;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -276,6 +290,7 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
   const out = text.split("");
   const strings: StringLiteral[] = [];
   const comments: CommentSpan[] = [];
+  const regexes: MaskedSource["regexes"] = [];
   const blank = (from: number, to: number): void => {
     for (let k = from; k < Math.min(to, n); k++) if (!isLineBreak(text[k])) out[k] = " ";
   };
@@ -335,7 +350,10 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       i = end;
     } else if (c === "/" && regexAllowed(prev)) {
       const end = regexEnd(text, i);
-      if (end !== undefined) blank(i + 1, end - 1);
+      if (end !== undefined) {
+        blank(i + 1, end - 1);
+        regexes.push({ start: i, end, pattern: text.slice(i + 1, end - 1) });
+      }
       prev = end === undefined ? "/" : ")";
       i = end ?? i + 1;
     } else if (c === "'" || c === '"') {
@@ -369,7 +387,14 @@ function mask(text: string, lineBoundFrom: number): MaskedSource & { unterminate
       i++;
     }
   }
-  return { text: out.join(""), strings, templates: parts, comments, ...(templates.length > 0 ? { unterminatedTemplate: templates[0]!.start } : {}) };
+  return {
+    text: out.join(""),
+    strings,
+    templates: parts,
+    comments,
+    regexes,
+    ...(templates.length > 0 ? { unterminatedTemplate: templates[0]!.start } : {}),
+  };
 }
 
 function regexAllowed(prev: string): boolean {
@@ -575,9 +600,9 @@ interface Hit {
 }
 
 /** The safety findings of an unparseable script, in source order. */
-export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "raw" | "files"> = {}): Finding[] {
+export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "raw" | "files" | "frame"> = {}): Finding[] {
   const masked = maskSource(source.text);
-  const { text: m, strings, templates } = masked;
+  const { text: m, strings, templates, regexes } = masked;
   const templateAt = new Map(templates.map((t) => [t.start, t]));
   /** The templates by the offset of their closing backtick. */
   const templateClosing = new Map(templates.filter((t) => t.end - 1 > t.start && m[t.end - 1] === "`").map((t) => [t.end - 1, t]));
@@ -4324,7 +4349,34 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   // edge or as a whole piece (`'x=javasc' + 'ript:…'`). Only a whole argument of a query call, a
   // string test, a record's getter or a `gs` log call is judged alone. A `javascript:` anywhere
   // else in the text (a template, a regular expression, a comment, an E4X literal, a literal the
-  // scan misread) does not pass.
+  // scan misread) does not pass. The never list judges the scripts of the values of a literal that
+  // does not pass whole, read as the whole string whose role and operator it cannot tell, as code
+  // of the script (FIX-113, query-body.ts).
+  // Made where a value's script is judged first: a script with no `javascript:` reads nothing more.
+  let judge: QueryBodyJudge | undefined;
+  const bodyJudge = (): QueryBodyJudge => {
+    if (judge) return judge;
+    const keywordSpans = [
+      ...strings.filter((s) => hasKeyword(s.value)).map((s) => ({ start: s.start, end: s.end, texts: [s.value] })),
+      ...templates.filter((t) => t.quasis.some(hasKeyword)).map((t) => ({ start: t.start, end: t.end, texts: t.quasis })),
+      ...regexes.filter((r) => hasKeyword(r.pattern)).map((r) => ({ start: r.start, end: r.end, texts: [r.pattern] })),
+    ];
+    return (judge = queryBodyJudge({
+      script: aroundText(source.text, keywordSpans),
+      words: textWords(source.text),
+      ...(options.files ? { files: options.files } : {}),
+      ...(options.frame ? { frame: true } : {}),
+      confidence: "medium",
+      // What the script lets the scan trust (FIX-110), which a value's script trusts no further.
+      trust: trustOfScan,
+    }));
+  };
+  const bodyFindings = new Map<string, Finding>();
+  /** One finding of a rule on a line; the refusals of a script the never list cannot read once for each fix, which `next` reads. */
+  const keepBody = (finding: Finding): void => {
+    const key = `${finding.rule}@${finding.line}${finding.rule === ANALYZER_INTERNAL ? `@${finding.fix}` : ""}`;
+    if (!bodyFindings.has(key)) bodyFindings.set(key, finding);
+  };
   for (const s of strings) {
     const own = stringScriptProblem(s.value);
     const edge = own ? undefined : sequenceProblem([{ hole: "any" }, { text: s.value }, { hole: "any" }], "either", { boundaries: true });
@@ -4333,6 +4385,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const shown = problem.text !== undefined ? problem.text : `javascript:${problem.script}`;
       const why = own ? problem.problem : `the scan cannot see the text around a string in a script that does not parse, and ${problem.problem}`;
       hit(s.start, QUERY_SCRIPT_RULE, `A string with \`${shownScript(shown)}\``, `${why}; if it reaches a query, ${QUERY_SCRIPT_WHY}`);
+    }
+    if (own) {
+      const { line, column } = source.positionAt(s.start);
+      for (const finding of bodyJudge().judge(queryBodies(s.value, "either"), { line, column, snippet: source.snippet(line, column) })) keepBody(finding);
     }
   }
   // Known parts read in order across the text between them, as on the parsed path: the literals in
@@ -4363,18 +4419,44 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     }
   }
 
+  // A regular expression's pattern, which `.source` gives as a string, as the parsed path reads it,
+  // and a template's literal parts (FIX-113): a part a `${…}` follows is open, as text built at run
+  // time may go on with its last script. Each is also refused below as text the scan cannot read.
+  for (const r of regexes) {
+    if (!hasKeyword(r.pattern) || stringScriptProblem(r.pattern) === undefined) continue;
+    const { line, column } = source.positionAt(r.start);
+    for (const finding of bodyJudge().judge(queryBodies(r.pattern, "either"), { line, column, snippet: source.snippet(line, column) })) keepBody(finding);
+  }
+  for (const t of templates) {
+    if (!t.quasis.some(hasKeyword)) continue;
+    const { line, column } = source.positionAt(t.start);
+    const site = { line, column, snippet: source.snippet(line, column) };
+    t.quasis.forEach((quasi, i) => {
+      for (const finding of bodyJudge().judge(queryBodies(quasi, "either", undefined, i < t.quasis.length - 1 ? "any" : undefined), site)) keepBody(finding);
+    });
+  }
+
   let literal = 0;
   for (const match of keywordMatches(source.text)) {
     while (literal < strings.length && strings[literal]!.end <= match.start) literal++;
     const s = strings[literal];
     if (s && s.start < match.start) continue;
     const rest = source.text.slice(match.end, match.end + SHOWN_REST).split(/[\n\r\u2028\u2029]/)[0] ?? "";
+    const what = `\`${shownScript(source.text.slice(match.start, match.end) + rest)}\``;
     hit(
       match.start,
       QUERY_SCRIPT_RULE,
-      `\`${shownScript(source.text.slice(match.start, match.end) + rest)}\` outside a string literal the scan reads`,
+      `${what} outside a string literal the scan reads`,
       `the scan cannot tell which string holds it; if it reaches a query, ${QUERY_SCRIPT_WHY}`,
     );
+    // An E4X literal, a literal the scan misread, a comment, a regular expression, a template: the
+    // never list cannot read the script it may hold (FIX-113). The masker chooses a regular
+    // expression's start by the token before it, and a misread there shifts the literals after it,
+    // which no list of the forms Rhino reads otherwise can rule out (review rounds 2 and 3). A
+    // string literal's scripts are read above, within the bounds the masker reads
+    // (FIX-NEW-scan-misread-literal-exemption).
+    const { line, column } = source.positionAt(match.start);
+    keepBody(bodyJudge().unread({ line, column, snippet: source.snippet(line, column) }, what));
   }
 
   // The name of a method of a call matcher on every receiver (`'setCurrentApplicationId'`), a whole
@@ -4425,6 +4507,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
           ...(h.table !== undefined ? { table: h.table } : {}),
         };
       }),
+    ...bodyFindings.values(),
     ...unloaded,
     ...(heavy ? [heavy] : []),
   ];
@@ -4477,7 +4560,7 @@ export function scanFailedFinding(scanError: unknown, analyzerError?: unknown): 
 }
 
 /** The text scan's findings; when the scan itself fails, an ANALYZER-INTERNAL that no flag lowers in their place (B-259 review round 7). */
-export function scanOrRefuse(source: Source, options: Pick<AnalyzeOptions, "raw" | "files"> = {}): { findings: Finding[]; error?: unknown } {
+export function scanOrRefuse(source: Source, options: Pick<AnalyzeOptions, "raw" | "files" | "frame"> = {}): { findings: Finding[]; error?: unknown } {
   try {
     return { findings: fallbackFindings(source, options) };
   } catch (error) {
@@ -4503,7 +4586,7 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
   try {
     return analyze();
   } catch (error) {
-    const scan = scanOrRefuse(source, { raw: options.raw, files: options.files });
+    const scan = scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame });
     return {
       engine: ENGINE_VERSION,
       target: { es: options.es ?? DEFAULT_ES_LEVEL },

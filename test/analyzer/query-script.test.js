@@ -7,9 +7,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeScript } from "../../build/analyzer/index.js";
-import { queryScriptVerdict } from "../../build/analyzer/encoded-query.js";
+import { queryBodies, queryScriptVerdict } from "../../build/analyzer/encoded-query.js";
+import { MAX_QUERY_BODIES, MAX_QUERY_BODY_TEXT, QUERY_BODY_FIX, QUERY_SCAN_FIX, QUERY_UNFOLLOWED_FIX } from "../../build/analyzer/query-body.js";
 import { MAX_QUERY_DEPTH } from "../../build/analyzer/rules/query-script.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
+import { NEVER_LIST } from "../../build/never/index.js";
+import { assertLinear } from "../support/timing.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RULE = "EXEC-QUERY-SCRIPT";
@@ -588,4 +591,278 @@ test("a script that does not parse: a javascript: outside a string literal the s
     );
     assert.match(findings[0].message, /outside a string literal the scan reads/, text);
   }
+});
+
+// ---------------------------------------------------------------------------------------
+// FIX-113: the never list judges the script of a literal javascript: value as code of the script
+
+const NEVER_FLAGS = [{}, { write: true, reason: "approved", allow: [RULE] }, { write: true, reason: "approved", allow: [RULE], force: true }];
+const verdictOf = (script, over = {}, context = { protected: false }) => judgeScript(script, { flags: flags(over), context, includeInfo: true, all: true });
+
+test("the scripts of a string's javascript: values, whole, as B-018 ends them: per term and operator, in a value, or both (FIX-113)", () => {
+  const bodies = (...args) => queryBodies(...args)?.map((b) => `${b.body}|${b.runs ? "runs" : "-"}|${b.open ? "open" : "-"}`);
+  assert.deepEqual(bodies("a=javascript:kgfix(1)^b=x", "query"), ["kgfix(1)|runs|-"]);
+  // `^^` is an escaped caret, read as `^` in the value; a script is not cut at 256 characters.
+  assert.deepEqual(bodies("a=javascript:x()^^y()", "query"), ["x()^y()|runs|-"]);
+  assert.deepEqual(bodies(`a=javascript:${"k".repeat(300)}`, "query")[0].length, 300 + "|runs|-".length);
+  // `@` parts of an `@` operator, `,` parts of IN; a javascript: in mid-value of a known operator does not run as a script.
+  assert.deepEqual(bodies("aBETWEENjavascript:x()@javascript:y()", "query"), ["x()|runs|-", "y()|runs|-"]);
+  assert.deepEqual(bodies("aINjavascript:x(),javascript:y()", "query"), ["x(),javascript:y()|runs|-", "y()|runs|-"]);
+  assert.deepEqual(bodies("aLIKEsee javascript:x()", "query"), ["x()|-|-"]);
+  assert.deepEqual(bodies("javascript:x()^a=1", "value"), ["x()^a=1|runs|-"]);
+  assert.deepEqual(bodies("x,javascript:y()", "value", "IN"), ["y()|runs|-"]);
+  assert.deepEqual(bodies("x,javascript:y()", "value"), ["y()|-|-"]);
+  assert.deepEqual(bodies("a=javascript:x()", "either"), ["x()|runs|-", "x()|-|-"]);
+  // Review round 1: one in no value the parser reads (a related query, ORDERBY, a term it cannot
+  // read) may run, to the next `^`; where the operator is not known (null: a call names one the
+  // analyzer cannot read; a string whose role is not known), a `,` or an `@` may start a part,
+  // and a script runs to the value's end or to the next `@`.
+  assert.deepEqual(bodies("javascript:x()^a=1", "query"), ["x()|runs|-"]);
+  assert.deepEqual(bodies("a=1^ORDERBYjavascript:x(", "query"), ["x(|runs|-"]);
+  assert.deepEqual(bodies("x,javascript:y()", "value", null), ["y()|runs|-"]);
+  assert.deepEqual(bodies("x,javascript:y()", "either"), ["y()|runs|-", "y()|runs|-"]);
+  assert.deepEqual(bodies("javascript:x()@javascript:y()", "value", null), ["x()@javascript:y()|runs|-", "x()|runs|-", "y()|runs|-"]);
+  assert.deepEqual(bodies("see javascript:x()", "value", null), ["x()|-|-"]);
+  assert.deepEqual(bodies("javascript:x()@y", "value", null, "any"), ["x()@y|runs|open", "x()|runs|-"]);
+  // Review round 2: one in no value is read to the next `^` as written and as a term's value is
+  // read, through an escaped caret to the next single `^`, where the two differ.
+  assert.deepEqual(bodies("a=1^javascript:x()^^y()^b=2", "query"), ["x()|runs|-", "x()^y()|runs|-"]);
+  assert.deepEqual(bodies("RLQUERYc.p,>=1^a=javascript:x()^^y()^ENDRLQUERY", "query"), ["x()|runs|-", "x()^y()|runs|-"]);
+  assert.deepEqual(bodies("a=1^javascript:x()^^", "query", undefined, "any"), ["x()|runs|-", "x()^|runs|open"]);
+  // Text built at run time after the string: open where the script runs to its end.
+  assert.deepEqual(bodies("a=javascript:x(", "query", undefined, "any"), ["x(|runs|open"]);
+  assert.deepEqual(bodies("a=javascript:x()^b=", "query", undefined, "any"), ["x()|runs|-"]);
+  assert.deepEqual(bodies("a=javascript:x()", "query", undefined, "term"), ["x()|runs|-"]);
+  assert.deepEqual(bodies("a=javascript:x()^", "query", undefined, "term"), ["x()|runs|open"]);
+  assert.deepEqual(bodies("javascript:x()@", "value", "BETWEEN", "any"), ["x()|runs|-"]);
+  assert.deepEqual(bodies("no keyword", "either"), []);
+  assert.equal(queryBodies("javascript:x(),".repeat(65), "value"), undefined);
+});
+
+test("a never-list write in a javascript: value's script is the never list's, at the string, whatever the flags (FIX-113)", () => {
+  const script = `${pre}x_kg.addQuery('x_kg_a', "javascript:var g = new GlideRecord('sys_app'); g.query(); g.deleteMultiple(); ''");\nx_kg.query();`;
+  for (const over of NEVER_FLAGS) {
+    for (const context of [{ protected: false }, { protected: true }]) {
+      const verdict = verdictOf(script, context.protected ? { ...over, allowProtected: true, reason: "x" } : over, context);
+      assert.deepEqual([verdict.decision, verdict.neverBlocked], ["block", true], JSON.stringify([over, context]));
+      const never = verdict.findings.filter((f) => f.never);
+      assert.deepEqual(
+        never.map((f) => [f.rule, f.line, f.column, f.action, f.resolve, f.unlock, f.table]),
+        [["NEVER-PLATFORM-APP", 2, 25, "block", "none", undefined, "sys_app"]],
+      );
+      assert.match(
+        never[0].message,
+        /^In the script of the javascript: value `javascript:var g = new GlideRecord\('sys_app'\); g\.query\(\); g\.deleteMultiple\(\); ''`, which the instance runs when the query runs: GlideRecord\.deleteMultiple\(\) deletes records of sys_app/,
+      );
+      assert.match(verdict.next, /NEVER-PLATFORM-APP is on ai-4-snow's never list/);
+    }
+  }
+  // B-018's finding stays beside it, and an allow-listed helper is not read.
+  assert.ok(verdictOf(script).findings.some((f) => f.rule === RULE));
+  assert.deepEqual(found(`${pre}x_kg.addEncodedQuery('sys_created_on>=javascript:gs.daysAgoStart(7)');`), []);
+});
+
+test("a value's script that does not parse, where the instance runs it, is refused by no flag; text built at run time or in mid-value is B-018's alone (FIX-113)", () => {
+  const unread = `${pre}x_kg.addEncodedQuery('x_kg_a=javascript:for each (var k in kgfixList) kgfixRun(k)');\nx_kg.query();`;
+  for (const over of NEVER_FLAGS) {
+    const verdict = verdictOf(unread, over);
+    assert.equal(verdict.decision, "block", JSON.stringify(over));
+    const [internal, ...rest] = verdict.findings.filter((f) => f.rule === "ANALYZER-INTERNAL");
+    assert.deepEqual(rest, []);
+    assert.deepEqual([internal.line, internal.action, internal.resolve, internal.unlock, internal.never], [2, "block", "none", undefined, undefined]);
+    assert.equal(internal.fix, QUERY_BODY_FIX);
+    assert.match(
+      internal.message,
+      /^The script of the javascript: value `javascript:for each \(var k in kgfixList\) kgfixRun\(k\)` cannot be read by the never list: it does not parse/,
+    );
+    assert.equal(
+      verdict.next,
+      "A javascript: value in a query holds a script the never list cannot read, and no flag sends this script: " +
+        "write the value as one call of an allow-listed read-only helper with literal arguments, or compute the value in the script.",
+    );
+  }
+  const refused = verdictOf(unread, { allow: [RULE], allowProtected: true, reason: "x" }, { protected: true });
+  assert.equal(refused.decision, "protected");
+  assert.ok(refused.findings.some((f) => f.rule === "ANALYZER-INTERNAL" && f.resolve === "none"));
+  for (const script of [
+    `${pre}x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun(' + A4S.params.x_kg + ')');\nx_kg.query();`,
+    `${pre}x_kg.addQuery('x_kg_a', 'CONTAINS', 'kgfix javascript:kgfixRun(');\nx_kg.query();`,
+    `${pre}var x_kg_note = 'x_kg_a=see javascript:kgfixRun(';\nreturn x_kg_note;`,
+  ]) {
+    const verdict = verdictOf(script, { allow: [RULE], reason: "x" });
+    assert.ok(["pass", "warn"].includes(verdict.decision), `${script}: ${verdict.decision}`);
+    assert.ok(!verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL" || f.never), script);
+  }
+  // A term the parser cannot read (markup, prose) may run as an encoded query, as B-018 cannot tell
+  // whether it does (review round 1).
+  const markup = verdictOf(`${pre}var x_kg_link = '<a href="javascript:void(0)">kgfix</a>';\nreturn x_kg_link;`, { allow: [RULE], reason: "x" });
+  assert.equal(markup.decision, "block");
+  assert.ok(markup.findings.some((f) => f.rule === "ANALYZER-INTERNAL" && f.resolve === "none"));
+  // Its next asks to reword text that is no query, not to compute a value (review round 2).
+  assert.match(
+    markup.next,
+    /^A string holds javascript: where the query parser reads no value, .*: if the string is not a query \(a message, markup\), reword it/,
+  );
+  assert.doesNotMatch(markup.next, /compute the value/);
+});
+
+test("past its bounds the never list reads no more javascript: values' scripts, and the script is refused (FIX-113)", () => {
+  const sites = (n, body = (i) => `kgfixRun(${i})`) =>
+    `${pre}${Array.from({ length: n }, (_, i) => `x_kg.addEncodedQuery('x_kg_a=javascript:${body(i)}');`).join("\n")}\nx_kg.query();`;
+  const internal = (script) => analyzeScript(script).findings.filter((f) => f.rule === "ANALYZER-INTERNAL");
+  assert.equal(MAX_QUERY_BODIES, 64);
+  assert.deepEqual(internal(sites(MAX_QUERY_BODIES)), []);
+  const [past] = internal(sites(MAX_QUERY_BODIES + 1));
+  assert.deepEqual([past.line, past.resolve], [MAX_QUERY_BODIES + 2, "none"]);
+  assert.match(past.message, /more javascript: values in strings than the never list reads \(64 scripts of 65536 characters in all\)/);
+  // The same script in many places is read once.
+  assert.deepEqual(internal(sites(200, () => "kgfixRun()")), []);
+  assert.equal(MAX_QUERY_BODY_TEXT, 65_536);
+  const long = (n) => `kgfixRun("${"k".repeat(n)}")`;
+  assert.deepEqual(internal(sites(1, () => long(MAX_QUERY_BODY_TEXT - 12))), []);
+  assert.equal(internal(sites(1, () => long(MAX_QUERY_BODY_TEXT - 11))).length, 1);
+  const many = internal(`${pre}x_kg.addQuery('x_kg_a', 'IN', '${"javascript:kgfixRun(),".repeat(65)}');`);
+  assert.match(many[0]?.message ?? "", /^A string holds more than 64 javascript: values, so the never list does not read the scripts/);
+  // A value's script the walk fails on is refused, whatever B-018's model says of its place.
+  const deep = `kgfixPad${".k".repeat(10_000)}`;
+  for (const script of [sites(1, () => deep), `${pre}x_kg.addQuery('x_kg_a', 'CONTAINS', 'kgfix javascript:${deep}');`]) {
+    const [failed] = internal(script);
+    assert.match(failed?.message ?? "", /cannot be read by the never list: the never list failed on it \(RangeError/, script.slice(0, 120));
+  }
+  // So is one the parser fails on, which it reports as a syntax error of its own (review round 1).
+  const nested = `${"[".repeat(5_000)}${"]".repeat(5_000)}`;
+  for (const script of [sites(1, () => nested), `${pre}x_kg.addQuery('x_kg_a', 'CONTAINS', 'kgfix javascript:${nested}');`]) {
+    const [failed] = internal(script);
+    assert.match(
+      failed?.message ?? "",
+      /cannot be read by the never list: the parser failed on it \(SyntaxError: Not enough stack space/,
+      script.slice(0, 120),
+    );
+  }
+  // And a string whose parts B-018 stopped following in order: a script may go on into another
+  // part. Fifteen joins make 31 parts, sixteen 33, past the 32 it follows.
+  const parts = (n) =>
+    `${pre}var q = 'x_kg_a=javascript:kgfixRun();'${Array.from({ length: n }, (_, i) => ` + kgfixPart${i} + 'k${i}'`).join("")};\nx_kg.addEncodedQuery(q);`;
+  assert.deepEqual(internal(parts(15)), []);
+  const [unfollowed] = internal(parts(16));
+  assert.match(
+    unfollowed?.message ?? "",
+    /^The analyzer stopped following the parts of a string that holds javascript: in order \(more than 128 alternatives or 32 parts\)/,
+  );
+  assert.equal(unfollowed.resolve, "none");
+  // Neither stopped refusal is a value's script to rewrite: its own fix and next (review round 3).
+  const stopped = (script) => {
+    const verdict = verdictOf(script, { write: true, force: true, allow: [RULE], reason: "x" });
+    assert.equal(verdict.decision, "block");
+    assert.match(
+      verdict.next,
+      /^The analyzer stopped following a query's value .*: build the value with fewer nested calls, variables, parts or alternatives\.$/,
+    );
+    assert.doesNotMatch(verdict.next, /allow-listed helper|compute the value/);
+  };
+  assert.equal(unfollowed.fix, QUERY_UNFOLLOWED_FIX);
+  stopped(parts(16));
+  // And a value followed past the depth bound, in a script that holds javascript: (review round 2):
+  // sixteen functions that hand it on stay inside it, seventeen pass it.
+  const calls = (n) =>
+    `${pre}${Array.from({ length: n }, (_, i) => `function kgfixF${i}(a) { return ${i === n - 1 ? "a" : `kgfixF${i + 1}(a)`}; }`).join("\n")}\nx_kg.addEncodedQuery(kgfixF0('x_kg_a=javascript:') + 'kgfixRun()');`;
+  assert.deepEqual(internal(calls(16)), []);
+  const [deeper] = internal(calls(17));
+  assert.match(
+    deeper?.message ?? "",
+    /^The analyzer stopped following the value addEncodedQuery\(\) on x_kg_table gets past 32 variables, parameters, calls or nested lists, in a script that holds javascript:/,
+  );
+  assert.equal(deeper.resolve, "none");
+  assert.equal(deeper.fix, QUERY_UNFOLLOWED_FIX);
+  stopped(calls(17));
+});
+
+test("a value's script counts the script's names, not its own text twice; its literal write targets reach before() (FIX-113)", () => {
+  const body = "var g = new GlideRecord(gs.getProperty('x_kg.t')); g.query(); g.deleteMultiple(); ''";
+  const query = `x_kg.addEncodedQuery("x_kg_a=javascript:${body}");`;
+  const rules = (script) =>
+    verdictOf(script, NEVER_FLAGS[2])
+      .findings.filter((f) => f.never)
+      .map((f) => [f.rule, f.confidence]);
+  assert.deepEqual(rules(`${pre}var x_kg_t = 'sys_audit';\n${query}\nreturn x_kg_t;`), [["NEVER-EVIDENCE", "medium"]]);
+  assert.deepEqual(rules(`${pre}${query}\nreturn 1;`), []);
+  // A listed name the value's own script puts where the never list does not count it stays uncounted.
+  const logged = `x_kg.addEncodedQuery("x_kg_a=javascript:function f(r) { r.update(); } var i = new GlideRecord('incident'); if (i.get('abc')) f(i); gs.info('see the syslog'); ''");`;
+  assert.deepEqual(rules(`${pre}${logged}\nreturn 1;`), []);
+  const targets = verdictOf(
+    `${pre}x_kg.addQuery('x_kg_a', "javascript:gs.setProperty('x_kg.flag', 'x'); var g = new GlideRecord('x_kg_log'); g.insert(); ''");\nx_kg.query();`,
+    {
+      allow: [RULE],
+      write: true,
+      reason: "x",
+    },
+  ).writeTargets;
+  assert.deepEqual(targets, { tables: [{ table: "x_kg_log", ops: ["insert"] }], properties: ["x_kg.flag"] });
+});
+
+test("in a story frame a value's script is judged by the frame's row of the never list too (FIX-113)", () => {
+  const frame = { id: "x-acme-frame", neverVersion: NEVER_LIST.version };
+  const script = `${pre}x_kg.addEncodedQuery("x_kg_a=javascript:var g = new GlideRecord(gs.getProperty('x_kg.t')); g.initialize(); g.insert(); ''");\nx_kg.query();\nreturn x_kg.next();`;
+  const verdict = verdictOf(script, {}, { protected: false, frame });
+  assert.ok(
+    verdict.findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.never && f.line === 2),
+    JSON.stringify(verdict.findings),
+  );
+  assert.ok(!verdictOf(script, { allow: [RULE, "WRITE-UNRESOLVED-TABLE"], reason: "x" }).findings.some((f) => f.never));
+});
+
+test("a script that does not parse: the never list reads a string literal's javascript: values, and refuses one anywhere else, a template's and a regular expression's judged too (FIX-113)", () => {
+  const broken = (text) => `for each (var kgfixItem in kgfixItems) {}\n${pre}${text}\nx_kg.query();`;
+  const judged = (text) =>
+    verdictOf(broken(text), { ...NEVER_FLAGS[2] })
+      .findings.filter((f) => f.never || f.rule === "ANALYZER-INTERNAL")
+      .map((f) => [f.rule, f.line, f.confidence]);
+  const fixes = (text) =>
+    verdictOf(broken(text), { ...NEVER_FLAGS[2] })
+      .findings.filter((f) => f.rule === "ANALYZER-INTERNAL")
+      .map((f) => f.fix);
+  assert.deepEqual(judged("x_kg.addEncodedQuery(\"x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')\");"), [["NEVER-CONTROL", 3, "medium"]]);
+  assert.deepEqual(judged("x_kg.addEncodedQuery('x_kg_a=javascript:for each (var k in kgfixList) kgfixRun(k)');"), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  assert.deepEqual(fixes("x_kg.addEncodedQuery('x_kg_a=javascript:for each (var k in kgfixList) kgfixRun(k)');"), [QUERY_BODY_FIX]);
+  // A template's parts and a regular expression's pattern (read as `.source` gives it) are judged,
+  // and refused as text the scan cannot read: the scan takes their bounds by the token before them,
+  // and no list of Rhino's forms rules out a misread (review round 3).
+  const template = "x_kg.addEncodedQuery(`x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')`);";
+  assert.deepEqual(judged(template), [
+    ["NEVER-CONTROL", 3, "medium"],
+    ["ANALYZER-INTERNAL", 3, "medium"],
+  ]);
+  assert.deepEqual(fixes(template), [QUERY_SCAN_FIX]);
+  assert.deepEqual(judged("x_kg.addEncodedQuery(/x_kg_a=javascript:gs.setProperty('ai4snow.kgfix', 'x')/.source);"), [
+    ["NEVER-CONTROL", 3, "medium"],
+    ["ANALYZER-INTERNAL", 3, "medium"],
+  ]);
+  assert.deepEqual(fixes("x_kg.addEncodedQuery(/x_kg_a=javascript:for each (k in kgfixList) kgfixRun(k)/.source);"), [QUERY_BODY_FIX, QUERY_SCAN_FIX]);
+  assert.deepEqual(judged("if (/^javascript:/i.test(A4S.params.x_kg)) gs.info('x');"), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  assert.deepEqual(judged("x_kg.addEncodedQuery(`x_kg_a>=javascript:gs.daysAgoStart(7)`);"), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  // What the masker took for a regular expression after `of` or a number that ends with a dot runs
+  // into a real string (review round 3).
+  assert.deepEqual(judged("var of = kgfixCount; var kgfixHalf = of / 2; x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun()/1');"), [
+    ["ANALYZER-INTERNAL", 3, "medium"],
+  ]);
+  assert.deepEqual(judged("var kgfixHalf = 1. / 2; x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun()/1');"), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  assert.deepEqual(judged("var x_kg_q = <q>x_kg_a=javascript:kgfixRun()</q>;"), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  // What the masker takes for a comment may be a literal it misread, which no list of Rhino's forms
+  // rules out: a javascript: in a comment is refused as well (review round 2).
+  assert.deepEqual(judged("// javascript:kgfixRun("), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  assert.deepEqual(judged("var x_kg_x = <a>1</a>;\n// javascript:kgfixRun("), [["ANALYZER-INTERNAL", 4, "medium"]]);
+  assert.deepEqual(judged("if (x_kg) /a\\//.test(x_kg_p); x_kg.addEncodedQuery('x_kg_a=javascript:kgfixRun()');"), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  // A template's part a `${…}` follows may go on with text built at run time; the template is
+  // refused as text the scan cannot read all the same.
+  assert.deepEqual(judged("x_kg.addEncodedQuery(`x_kg_a=javascript:kgfixRun(${x_kg_n})`);"), [["ANALYZER-INTERNAL", 3, "medium"]]);
+  assert.deepEqual(fixes("x_kg.addEncodedQuery(`x_kg_a=javascript:kgfixRun(${x_kg_n})`);"), [QUERY_SCAN_FIX]);
+  // One allow-listed helper call in a string literal is not read.
+  assert.deepEqual(judged("x_kg.addEncodedQuery('x_kg_a>=javascript:gs.daysAgoStart(7)');"), []);
+});
+
+test("the never list reads each javascript: value's script once, in time linear in the script's size (FIX-113)", () => {
+  const script = (n) =>
+    `${pre}${Array.from({ length: n }, (_, i) => `x_kg.addEncodedQuery("x_kg_a${i}=javascript:new KgfixUtil().run(${i % 32})^x_kg_b=javascript:gs.setProperty('x_kg.flag', ${i % 16})");`).join("\n")}\nx_kg.query();`;
+  const many = assertLinear(analyzeScript, script, [250, 2_000], 3, "javascript: values");
+  assert.equal(many.findings.filter((f) => f.rule === "ANALYZER-INTERNAL").length, 0);
 });

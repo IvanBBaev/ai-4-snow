@@ -14,10 +14,10 @@ import { esRule, unparsedFindings } from "./rules/es.js";
 import { frameRule, frameUnparsedFinding } from "./rules/frame.js";
 import { hiddenCharFindings } from "./rules/hidden.js";
 import { kbRule, type KbSink } from "./rules/kb.js";
-import { neverRule } from "./rules/never.js";
+import { NO_DATA_TRUST, neverRule } from "./rules/never.js";
 import { perfRule } from "./rules/perf.js";
 import { queryScriptRule } from "./rules/query-script.js";
-import { targetsRule, type TargetsSink } from "./rules/targets.js";
+import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
 import { knowledgeHooks, recordTracker } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
 import { unresolvedTableRules } from "./rules/unresolved-table.js";
@@ -53,9 +53,11 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const sink: TargetsSink = {};
     // Two rules read what the script does with its records; correctnessRule runs the tracker.
     const tracker = recordTracker();
+    // The literal write targets of the scripts of the script's `javascript:` values (FIX-113).
+    const bodySink: TargetsSink = {};
     // A text scan that fails leaves, beside the parse error, an ANALYZER-INTERNAL that no flag
     // lowers (B-259 review round 7).
-    const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files });
+    const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame });
     const kb: KbSink = {};
     const findings = parsed.ok
       ? walk(
@@ -66,7 +68,13 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
             dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
             neverRule({ files: options.files, raw: options.raw }, sink),
             ...unresolvedTableRules({ raw: options.raw, frame: options.frame }),
-            queryScriptRule(),
+            // After the never rule too: its `finish` leaves in the sink what the script lets it trust.
+            queryScriptRule({
+              ...(options.files ? { files: options.files } : {}),
+              ...(options.frame ? { frame: true } : {}),
+              targets: bodySink,
+              trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
+            }),
             dataRule(),
             kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb }),
             correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
@@ -78,12 +86,13 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
           { source },
         ).findings
       : [...unparsedFindings(source, parsed.error, { raw: options.raw }), ...scan!.findings];
+    const targets = mergeTargets(sink.targets, bodySink.targets);
     return {
       engine: ENGINE_VERSION,
       target: { es },
       parsed: parsed.ok,
       findings,
-      ...(sink.targets ? { targets: sink.targets } : {}),
+      ...(targets ? { targets } : {}),
       ...(scan?.error !== undefined ? { internalError: internalErrorOf(scan.error) } : {}),
       ...(kb.checkExempted ? { checkExempted: true as const } : {}),
     };

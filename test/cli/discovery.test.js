@@ -1,10 +1,12 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeKnowledge } from "../../build/knowledge/store.js";
-import { runCli, testEnv, writeInstance, dataDir } from "../support/cli.mjs";
+import { CAPABILITIES_FILE, readCapabilities, recordCapabilities } from "../../build/knowledge/capabilities.js";
+import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
+import { runCli, testEnv, writeInstance, dataDir, FIXED_NOW } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { keysetPage, pageRequest, plausible } from "../support/knowledge.mjs";
 import { DATASETS } from "../../build/knowledge/extract.js";
@@ -117,6 +119,63 @@ test("discover builds index.db, or keeps to the TSV files and says why (B-602)",
       setSqliteStatus(undefined);
     }
   }
+});
+
+/** A capability record of dev1 as a probe a minute ago left it; returns the profile's knowledge folder. */
+function recorded(env, build, instanceName) {
+  const folder = knowledgeDir("dev", dataDir(env));
+  const at = new Date(FIXED_NOW - 60_000).toISOString();
+  recordCapabilities(folder, { at, host: "dev1.service-now.com", build, globalEs: "es2021", live: { instanceName } });
+  return folder;
+}
+
+test("FIX-005: a discover that reads another build or instance_name voids the recorded capability, also the first one and one that fails later", async () => {
+  for (const fail of [undefined, (file) => file === "fields"]) {
+    for (const [build, instanceName, kept] of [
+      ["glide-test", "dev1", true],
+      ["glide-before", "dev1", false],
+      ["glide-test", "dev9", false],
+    ]) {
+      const { env } = setup();
+      const folder = recorded(env, build, instanceName);
+      const { exit } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance(fail).fetchImpl });
+      assert.equal(exit, fail ? 2 : 0);
+      assert.equal(readCapabilities(folder) !== undefined, kept, `${build} ${instanceName} ${fail ? "failed" : "completed"}`);
+    }
+  }
+});
+
+test("FIX-005: a record that discover cannot remove is a warning; the knowledge is built and the exit code stays", async () => {
+  const { env } = setup();
+  const folder = recorded(env, "glide-before", "dev1");
+  const file = path.join(folder, CAPABILITIES_FILE);
+  const instance = pagingInstance();
+  const remove = fs.rmSync;
+  const refusing = mock.method(fs, "rmSync", (target, options) => {
+    if (target === file) throw Object.assign(new Error(`EPERM: ${target}`), { code: "EPERM" });
+    return remove(target, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
+    assert.equal(exit, 0);
+    assert.ok(json.warnings.includes("capability record not voided: EPERM"), JSON.stringify(json.warnings));
+  } finally {
+    refusing.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(existsSync(file));
+});
+
+test("FIX-005: a resume that stops at a clone voids the recorded capability, without knowledge", async () => {
+  const { env } = setup();
+  const failed = await runCli(["discover", "-i", "dev"], { env, fetchImpl: pagingInstance((file) => file === "fields").fetchImpl });
+  assert.equal(failed.exit, 2);
+  const folder = recorded(env, "glide-test", "dev1");
+  const clone = { ...KNOWLEDGE.info, instanceName: "dev9" };
+  const stopped = await runCli(["discover", "-i", "dev", "--resume"], { env, fetchImpl: pagingInstance(undefined, {}, clone).fetchImpl });
+  assert.match(stopped.json.message, /clone or reset suspected/);
+  assert.equal(readCapabilities(folder), undefined);
 });
 
 test("discover --resume continues an interrupted discover; progress goes to stderr only on a TTY", async () => {

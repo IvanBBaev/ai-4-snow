@@ -525,6 +525,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- The result of `probe --capabilities` ends at the first run or `discover` that reports another
+  build tag, `instance_name` or `instance_id`, also on an instance without knowledge
+  (FIX-005). There `check` and `run` kept judging global scripts as es2021 after an upgrade or a
+  clone.
 - The message of a `discover` stopped between two of its scripts no longer says that the script did
   not run: an earlier one was sent. Its exit stays 2 (FIX-080).
 - A time window needs a value (FIX-126): one whose value can only be `null`, `undefined` or a blank

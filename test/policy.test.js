@@ -342,7 +342,7 @@ const WRITES = "var gr = new GlideRecord('incident');\ngr.query();\nwhile (gr.ne
 /**
  * A fixture flow that writes every store the CLI has today, for `dev` (two discovers, a cached
  * page, a spilled run that deletes the build before, masked by an older version, and records it,
- * a third discover, a blocked script, the capability probe, a run that makes the knowledge stale)
+ * a third discover, a blocked script, a run that makes the knowledge stale, the capability probe)
  * and `other` (a run, a blocked script, an interrupted discover, a failed sign-in).
  */
 async function fixtureFlow() {
@@ -380,7 +380,6 @@ async function fixtureFlow() {
   // A build before again, for the sweeps below.
   await cli(["discover", "-i", "dev"]);
   await cli(["run", scripts.writes, "-i", "dev"], fake.fetchImpl, 3);
-  await cli(["probe", "-i", "dev", "--capabilities"]);
   // Another build tag than the knowledge's: the run writes STALE.md.
   const seed = loadSeed();
   seed.properties["glide.buildtag"] = "glide-fake-02-02-2026__patch1-fake";
@@ -388,6 +387,8 @@ async function fixtureFlow() {
   seed.properties.instance_id = "fake-instance-1";
   const moved = await cli(["run", scripts.one, "-i", "dev"], fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ seed })))).fetchImpl);
   assert.equal(moved.json.kb.stale.reason, "build");
+  // After it: a run on another build voids the capability (FIX-005).
+  await cli(["probe", "-i", "dev", "--capabilities"]);
   await cli(["run", scripts.one, "-i", "other"]);
   await cli(["run", scripts.writes, "-i", "other"], fake.fetchImpl, 3);
   // A discover whose pages come back malformed after the first: a checkpoint stays to resume.

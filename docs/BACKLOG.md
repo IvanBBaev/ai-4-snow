@@ -20901,6 +20901,32 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      today, plus what was added.
 - **Tests to add:** one case per writer; the second command; the bounded read.
 
+### FIX-132 — FIX-002's linearity test in the masking suite compares the cost per character, not milliseconds
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-002 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** two branch gates on 2026-12-15. The test "FIX-002's scans stay linear: …" in
+  `test/masking.test.js` gives each of its shapes a wall-clock budget, `budgetMs(4_000)` (8,000 on a
+  shared Windows runner). It failed `check`'s Ubuntu leg on Node 26 with no change to the masking:
+  run 49511153265 at 4,227 ms and run 49524356322 at 4,189 ms, and once on a loaded developer
+  machine. Both runs stopped at the shape `https://h/a%2Ftoken%2Fx/…`, linear but among the slowest
+  of the list. FIX-102 moved the analyzer's tests of this kind off milliseconds; B-129, which
+  takes the other budgets out of the gate, is not in the cut.
+- **Files:** `test/masking.test.js`; `src/` stays as it is.
+- **What to do:**
+  1. Each shape is timed at two sizes on one runner, in each of the four maskings the test calls, and
+     the check compares the cost per character. The sizes lie far enough apart that quadratic work is
+     well over the bound and linear work well under it (B-129: FIX-102's `n` against `2n` let a
+     quadratic build pass), and every part of a shape grows with the size. No absolute budget stays.
+  2. Every shape stays. The two megabytes of unclosed regular expressions are linear only because
+     their scans share a budget, and without it they are linear too, with a larger constant: that
+     shape also gets a check that sees the constant.
+- **Acceptance criteria:**
+  1. With a scan made quadratic on purpose, for a quote shape and for the scan for a regular
+     expression's end, the test fails in every one of at least 10 runs; so it does with the shared
+     budget removed. The Outcome gives the numbers.
+  2. The unmodified code passes at least 20 runs, with the machine kept busy.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

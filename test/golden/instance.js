@@ -1,4 +1,6 @@
 var p = function (n) { return String(gs.getProperty(n, '') || ''); };
+var prodText = p('glide.installation.production').replace(/^\s+|\s+$/g, '').toLowerCase();
+var production = prodText === 'true' ? 'true' : prodText === 'false' ? 'false' : 'unknown';
 var dictCount = -1, dictUpdated = '';
 try {
   var ga = new GlideAggregate('sys_dictionary');
@@ -19,6 +21,7 @@ try {
 } catch (e) { ds = null; }
 if (ds) { try { domain = String(gs.getSession().getCurrentDomainID() || ''); } catch (e) { domain = ''; } }
 return {
+  production: production,
   instanceName: p('instance_name'),
   instanceId: p('instance_id'),
   build: p('glide.buildtag'),

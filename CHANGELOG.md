@@ -19,6 +19,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (`--reason`, `--approve`, rollback recorded). `META-UNUSED-WRITE` no longer says to drop
   `--write` for a script that did not parse. `ANALYZER-INTERNAL` says to report the failure, and
   its `unlock` names `--force --write` only when the text scan found a W or X finding and none of the never list (FIX-009).
+- An instance that says it is production (`glide.installation.production` is `true`) is refused before
+  the script's first line: exit 3 `production`, `ran: "no"`, and `discover` reads only that property.
+  Any other value is unknown and runs. Runs report the flags they read (`production`, `smtp`)
+  in the meta marker (B-268, in part).
 - `run --dry-run` goes through the stdout budget and `--out` as a run's document does: above the
   budget (its `wrapped` with a large `--file` counts when `--show-wrapped` or `--verbose` shows
   it, and a write's wrapper with the never list's copy is above the default budget) the document

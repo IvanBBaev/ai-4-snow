@@ -81,7 +81,7 @@ test("the golden wrapper adds no database query: properties and session reads on
   // GlideDateTime constructor the clock slot reads the instance's time with (B-350): no record, no query.
   assert.deepEqual(created.sort(), ["CLOCK()", "Function(A4S,)", "GlideRecord(sys_scope)", "GlideRecord(sys_update_set)", "GlideUpdateSet()"]);
   assert.match(text, /var CLOCK = typeof GlideDateTime === 'undefined' \? null : GlideDateTime,/);
-  assert.deepEqual(props, ["glide.buildtag", "instance_name", "instance_id"]);
+  assert.deepEqual(props, ["glide.buildtag", "instance_name", "instance_id", "glide.installation.production", "glide.email.smtp.active"]);
   assert.doesNotMatch(text, /sys_dictionary/);
   assert.equal(text.match(/GlideAggregate/g)?.length, 1, "only A4S.count aggregates");
   assert.equal(text.match(/\.query\(/g)?.length, 2, "only the sample body and A4S.count query");
@@ -158,9 +158,13 @@ test("the wrapper of a protected instance has no A4S write helpers and nothing e
   const api = (text) => /API = \{([^}]*)\}/.exec(text)?.[1];
   assert.equal(api(readOnly), " version: 2, params: P.params, table: table, count: count, assertSchema: assertSchema ");
   // The core's write helpers end with mustInsert; the must-update slot's helper follows the slots before it (B-350's clock).
-  const helpers = /function tableOf\(gr\) \{[\s\S]*?function mustInsert\(gr\) \{[^\n]*?return str\(id\); \} /.exec(full)?.[0];
-  const mustUpdate = /function mustUpdate\(gr\) \{[^\n]*?return str\(id\); \} /.exec(full)?.[0];
+  // The production slot's helpers (B-268) sit between the two, so both wrappers lose them first.
+  const production = /function prodFlag\(text\)[^\n]*?SMTP = prodFlag\(prop\('glide\.email\.smtp\.active'\)\); /;
+  assert.ok(production.test(full) && production.test(readOnly), "both wrappers read the production flags");
+  const [fullBase, readOnlyBase] = [full.replace(production, ""), readOnly.replace(production, "")];
+  const helpers = /function tableOf\(gr\) \{[\s\S]*?function mustInsert\(gr\) \{[^\n]*?return str\(id\); \} /.exec(fullBase)?.[0];
+  const mustUpdate = /function mustUpdate\(gr\) \{[^\n]*?return str\(id\); \} /.exec(fullBase)?.[0];
   assert.ok(helpers && mustUpdate, "the full wrapper's write helpers are found");
-  assert.equal(full.replace(helpers, "").replace(mustUpdate, "").replace("mustInsert: mustInsert, mustUpdate: mustUpdate, ", ""), readOnly);
+  assert.equal(fullBase.replace(helpers, "").replace(mustUpdate, "").replace("mustInsert: mustInsert, mustUpdate: mustUpdate, ", ""), readOnlyBase);
   assert.doesNotThrow(() => parseEs5(readOnly));
 });

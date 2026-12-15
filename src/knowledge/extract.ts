@@ -570,6 +570,8 @@ export function pageScript(spec: DatasetSpec, after: string): string {
  */
 export const INSTANCE_SCRIPT = [
   "var p = function (n) { return String(gs.getProperty(n, '') || ''); };",
+  "var prodText = p('glide.installation.production').replace(/^\\s+|\\s+$/g, '').toLowerCase();",
+  "var production = prodText === 'true' ? 'true' : prodText === 'false' ? 'false' : 'unknown';",
   "var dictCount = -1, dictUpdated = '';",
   "try {",
   "  var ga = new GlideAggregate('sys_dictionary');",
@@ -590,6 +592,7 @@ export const INSTANCE_SCRIPT = [
   "} catch (e) { ds = null; }",
   "if (ds) { try { domain = String(gs.getSession().getCurrentDomainID() || ''); } catch (e) { domain = ''; } }",
   "return {",
+  "  production: production,",
   "  instanceName: p('instance_name'),",
   "  instanceId: p('instance_id'),",
   "  build: p('glide.buildtag'),",
@@ -632,6 +635,16 @@ export interface Extracted {
 }
 
 export class ExtractError extends Error {}
+
+/** The instance says it is production (B-268): no discover mode or capabilities probe reads a dataset page. */
+export class ProductionRefused extends ExtractError {
+  constructor() {
+    super(
+      "The instance says it is production (glide.installation.production is true). No flag unlocks this. Nothing was read beyond that property; " +
+        "the CLI never sets it: the person sets it to false in the instance UI.",
+    );
+  }
+}
 
 /** Why a script failed. The platform's error line and a script error are instance output: masked as log lines, since a skipped dataset keeps its reason (B-250). */
 function describe(result: Awaited<ReturnType<ScriptExecutor["exec"]>>): string {
@@ -795,7 +808,9 @@ async function extractDataset(
 /** Runs the instance info script and checks its answer. */
 export async function instanceInfo(executor: ScriptExecutor, attribution: Attribution): Promise<InstanceInfo> {
   const infoRun = await executor.exec(INSTANCE_SCRIPT, { trailer: infoTrailer(attribution) });
+  if (!infoRun.ok && infoRun.precondition?.kind === "production") throw new ProductionRefused();
   if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
+  if (isRecord(infoRun.result) && infoRun.result.production === "true") throw new ProductionRefused();
   const info = checkInfo(infoRun.result);
   if (typeof info === "string") throw new ExtractError(`instance info is malformed: ${info}`);
   return info;

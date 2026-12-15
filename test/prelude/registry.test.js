@@ -25,9 +25,9 @@ test("the registry has 18 slots in one order, one file each", () => {
   assert.deepEqual(files.map((f) => f.replace(/\.ts$/, "")).sort(), [...SLOT_NAMES].sort());
 });
 
-test("only the moved parts and the filled slots have content: the must-update helpers, the schema check and the clock (B-350)", () => {
+test("only the moved parts and the filled slots have content: the must-update helpers, the schema check, the clock (B-350) and the production check (B-268)", () => {
   const filled = SLOT_NAMES.filter((name) => Object.keys(SLOTS[name]({ readOnly: false, schema: { incident: ["x"] }, params: {} })).length);
-  assert.deepEqual(filled.sort(), ["clock", "fields", "must-update"]);
+  assert.deepEqual(filled.sort(), ["clock", "fields", "must-update", "production"]);
   const readOnly = preludeParts({ readOnly: true, params: {} });
   assert.deepEqual([readOnly.helpers.some((h) => /mustUpdate/.test(h)), readOnly.api.length], [false, 0]);
 });

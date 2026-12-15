@@ -42,13 +42,13 @@ import { effectsAt, memberEffects, serverGlobal, stripGlobal, tableEffects, type
 import { isFunction, staticPropertyName, valueFlow } from "../ast.js";
 import { isReflectApply } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
-import type { Binding } from "../scope.js";
+import { isScriptFunction, type Binding } from "../scope.js";
 import type { Position } from "../types.js";
 import { aliasedGlobalName, globalName } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { NEVER_OPS, type NeverOp } from "../../never/index.js";
 import { CALLED_FACT, TIER_X, tableMessage } from "./dangerous.js";
-import { NEVER_DML_METHODS, NEVER_FIX, isScriptFunction, neverGlobalOps, neverMethodOps, opsOfNames, opsOfThisCall, verbOf } from "./never.js";
+import { NEVER_DML_METHODS, NEVER_FIX, neverGlobalOps, neverMethodOps, opsOfNames, opsOfThisCall, verbOf } from "./never.js";
 import { globalNames, valueParts } from "./global-names.js";
 import { unwrap } from "./records.js";
 import { runs } from "./runs.js";

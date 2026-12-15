@@ -157,6 +157,7 @@ import { failureDetail, HOOK_FAILURES, postedScript, type FailureDetail, type Pr
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
 import { inWriteMode, judgeScript, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
+import { ANALYZER_INTERNAL } from "./analyzer/fallback.js";
 import { NEVER_LIST } from "./never/index.js";
 import { SCHEMA_NAME, type AnalyzerKnowledge } from "./analyzer/rules/kb.js";
 import { createSource } from "./analyzer/source.js";
@@ -1903,9 +1904,9 @@ function blockedMessage(verdict: Verdict): string {
   // B-019: a never finding, or one a protected instance refuses, waits for no approval.
   const never = blocks.filter((f) => f.never).length;
   const fix = blocks.filter((f) => !f.never && f.resolve === "fix").length;
-  const approve = blocks.filter((f) => !f.never && f.resolve === "approve" && f.unlock).length;
-  // FIX-009: ANALYZER-INTERNAL on a script without a write names no unlock: a bug to report, not an approval to ask for.
-  const failed = blocks.filter((f) => !f.never && f.resolve === "approve" && !f.unlock).length;
+  // ANALYZER-INTERNAL is a bug to report, not an approval to ask for (FIX-009); no flag sends it (FIX-112).
+  const failed = blocks.filter((f) => !f.never && f.rule === ANALYZER_INTERNAL).length;
+  const approve = blocks.filter((f) => !f.never && f.rule !== ANALYZER_INTERNAL && f.resolve === "approve" && f.unlock).length;
   const refused = blocks.length - never - fix - approve - failed;
   const parts = [
     never ? `${never} on the never list, which no flag unlocks` : "",

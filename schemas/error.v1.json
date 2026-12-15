@@ -254,7 +254,7 @@
                   "approve",
                   "none"
                 ],
-                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock; ANALYZER-INTERNAL has none when the text scan found no W or X finding, or one of the never list: report it, FIX-009); none: nothing unlocks it (on a protected instance every refused W or X finding, ANALYZER-INTERNAL and META-WRITE-REFUSED, B-227; on every profile a finding of the never list, B-019)."
+                "description": "fix: change the script; approve: only the user's flag unlocks it (see unlock); none: nothing unlocks it (on a protected instance every refused W or X finding and META-WRITE-REFUSED, B-227; on every profile a finding of the never list, B-019, and ANALYZER-INTERNAL, an analysis that did not complete, FIX-112)."
               },
               "line": {
                 "type": "integer",

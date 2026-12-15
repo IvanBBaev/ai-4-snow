@@ -893,6 +893,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
 
   return {
     name: "dangerous",
+    // A member read by reflection is that member (FIX-112).
+    reflected: true,
     enter: {
       CallExpression: visitCall,
       NewExpression(node, ctx) {

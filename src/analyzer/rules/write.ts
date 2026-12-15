@@ -242,6 +242,8 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
 
   return {
     name: "write",
+    // A member read by reflection is that member (FIX-112).
+    reflected: true,
     enter: {
       CallExpression: visit,
       TaggedTemplateExpression: visit,

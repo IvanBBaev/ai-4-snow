@@ -1571,6 +1571,32 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   (`var f = 'Assignment group'; if (…) f = 'Caller';` passed). A run in read mode checks no such
   name, nor a member read with capitals, on the instance before the script's first line any more,
   so a read with one warns and runs instead of stopping (FIX-034).
+- What the analyzer or its text scan cannot complete or resolve now fails closed: the never list
+  cannot be excluded, so the run is refused on every profile and no flag sends it, not `--force`,
+  `--write`, `--allow` or `--allow-protected`. A script the analyzer fails on (a nesting deeper than
+  its walk) was judged by the text scan alone beside an `ANALYZER-INTERNAL` that `--force --write`
+  sent on a profile that is not protected, so what only the walk refuses (`this.<Name>` in a
+  function, a member of a function's return value or of a namespace handed to the script's own
+  function) ran; its `ANALYZER-INTERNAL` now names no flag, and `next` names none. On a `--raw` run,
+  which has no wrapper to refuse it, a switch called by a method name built at run time is refused
+  as `WRITE-UPDATESET-SWITCH` before any request; the policy passed it as an approved write, which
+  only the CLI's refusal of `--raw` in write mode kept from running. A member read by reflection
+  (`Reflect.get`, a property descriptor's `value`, also through `Reflect.apply`, `.call`, `.apply`,
+  `.bind`, an alias, destructuring, `with`, the global object, or a bracketed name that is a literal
+  or that the analyzer folds to one string) is read as that member, so an update-set or application
+  switch, a never-list property write or another never-list call reached that way is refused; a
+  getter, `Reflect` or `Object` held where the analyzer does not see its call, or reached by a
+  bracketed name it cannot fold to one string, a function that a call of code it does not see
+  returns, given an object and a name, and the values of anything but data enumerated
+  (`Object.values` of a parameter) read a member by a name it cannot resolve, on both paths; and a
+  switch method's name handed to code the analyzer does not see
+  (`lib.getter()(gs, 'setCurrentApplicationId')`) counts as that call. A member called by a
+  `for … in` key, also through a variable it is taken into, of a value that may hold a switch
+  method, counts as each switch. A `set(…)` called by its bare name inside `with` on
+  `GlideProperties` or on a value the analyzer cannot type, also through `call` or `apply`, is a
+  property write on both paths: a never-list property given to it was `EXEC-DYNAMIC-MEMBER` only,
+  which `--allow` unlocks, or nothing in a script that does not parse. `next` no longer asks for
+  `--force --write` beside a block no flag lowers (FIX-112).
 
 ## [0.1.0] - 2026-12-12
 

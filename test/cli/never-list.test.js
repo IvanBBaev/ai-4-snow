@@ -264,19 +264,67 @@ test("a script only the text scan judges is refused when it writes and names a l
   }
 });
 
-// B-259 review round 9: a parsed --raw run of a switch by a name the analyzer cannot read, in a
-// script that names no switch method. The walk reports EXEC-DYNAMIC-MEMBER alone, which --allow
-// lifts at the policy; the run is then in write mode, for which the CLI refuses --raw (B-024), with
-// --write or without it, before any request.
-test("a parsed --raw run of a switch by a name the analyzer cannot read is refused in write mode, nothing sent", async () => {
-  const script = "var kgfixGo = false;\nif (kgfixGo) gs[String.fromCharCode(115, 101, 116, 67, 117, 114, 114, 101, 110, 116, 65, 112, 112)]('abc');";
-  for (const argv of [
-    ["run", "--raw", "--allow", "EXEC-DYNAMIC-MEMBER"],
-    ["run", "--raw", "--write", "--reason", "x", "--allow", "EXEC-DYNAMIC-MEMBER"],
+// FIX-112: what the analysis cannot complete or resolve is refused on every profile, before any
+// request. A --raw run has no wrapper to refuse a member read by a name the analyzer cannot read,
+// so a switch called by a name built at run time is refused as the never list's, in a script that
+// parses and in one only the text scan judges, whatever the flags (B-259 review rounds 8 and 9 had
+// the parsed form refused only as a write-mode run, which --raw may not be, B-024). A script the walk
+// fails on, and code nested past the stack, are refused with --force --write as well.
+const RAW_PARSED = "var kgfixGo = false;\nif (kgfixGo) gs[String.fromCharCode(115, 101, 116, 67, 117, 114, 114, 101, 110, 116, 65, 112, 112)]('abc');";
+const RAW_RHINO = `${RHINO}var kgfixM = 'setCurrent' + kgfixSuffix;\ngs[kgfixM]('abc');`;
+
+test("what the analysis cannot complete or resolve is refused on every profile: a --raw run of a switch by a name built at run time, nothing sent", async () => {
+  for (const [script, flags] of [
+    [RAW_PARSED, []],
+    [RAW_PARSED, ["--allow", "EXEC-DYNAMIC-MEMBER"]],
+    [RAW_PARSED, ["--force", "--allow", "EXEC-DYNAMIC-MEMBER"]],
+    [RAW_RHINO, ["--force"]],
+    [RAW_RHINO, []],
   ]) {
-    const out = await cli(argv, script);
-    assert.deepEqual([out.exit, out.json.failure, out.instance.calls], [64, "usage", []], `${argv.join(" ")}: ${JSON.stringify(out.json)}`);
-    assert.match(out.json.message, /^--raw is refused/, argv.join(" "));
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      const at = `${name} --raw ${flags.join(" ")}: ${script}`;
+      if (!profile.protected) {
+        await refusedTwice("WRITE-UPDATESET-SWITCH", ["run", "--raw", ...flags], script, profile, at);
+        continue;
+      }
+      // A protected instance refuses --raw itself, before the script is read.
+      const out = await cli(["run", "--raw", ...flags, ...TICKET], script, profile);
+      assert.deepEqual([out.exit, out.json.failure, out.instance.calls], [64, "usage", []], at);
+    }
+  }
+  // --write is refused with --raw before the script is read (B-024).
+  for (const script of [RAW_PARSED, RAW_RHINO]) {
+    const out = await cli(["run", "--raw", "--write", "--reason", "x", "--force", "--allow", "EXEC-DYNAMIC-MEMBER"], script);
+    assert.deepEqual([out.exit, out.json.failure, out.instance.calls], [64, "usage", []], JSON.stringify(out.json));
+  }
+});
+
+test("what the analysis cannot complete or resolve is refused on every profile: a script the walk fails on, and code nested past the stack, nothing sent", async () => {
+  const nested = `var gr = new GlideRecord(${"(".repeat(60_000)}'sys_audit'${")".repeat(60_000)});\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;`;
+  for (const [script, why] of [
+    [
+      `${CRASH}return 1;`,
+      /^The analyzer failed on this script \(RangeError: [^)]*\), so it could not check the script against the never list, and no flag sends it\./,
+    ],
+    [nested, /^The text scan failed on this script \(RangeError: [^)]*\), so nothing checked it, and no flag sends it\./],
+  ]) {
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      const combinations = profile.protected
+        ? [TICKET, [...TICKET, "--write", "--force"]]
+        : [[], ["--force"], ["--write", "--reason", "x", "--force"], ["--write", "--reason", "x", "--force", "--allow-heavy"]];
+      for (const flags of combinations) {
+        const at = `${name} ${flags.join(" ")}: ${script.slice(0, 40)}`;
+        const out = await cli(["run", ...flags], script, profile);
+        assert.equal(out.exit, 3, `${at}: ${out.stdout.slice(0, 400)}`);
+        assert.deepEqual([out.json.ran, out.instance.calls], ["no", []], at);
+        const failed = out.json.analysis.findings.find((f) => f.rule === "ANALYZER-INTERNAL");
+        assert.deepEqual([failed?.action, failed?.resolve, failed?.unlock], ["block", "none", undefined], at);
+        assert.match(failed.message, why, at);
+        assert.doesNotMatch(out.json.next, /--force|--write|--allow/, `${at}: ${out.json.next}`);
+        // Nothing asks for the user's consent: no flag sends it (a protected profile refuses the write first).
+        assert.notEqual(out.json.needsUserConfirmation, true, at);
+      }
+    }
   }
 });
 

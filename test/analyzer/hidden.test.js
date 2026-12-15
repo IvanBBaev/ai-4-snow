@@ -426,7 +426,7 @@ test("U+2028 and U+2029 end a line outside the set: an editor may show no break,
   }
 });
 
-test("a script the analyzer failed on keeps the block: --force --write lowers ANALYZER-INTERNAL, never META-HIDDEN-CHAR", () => {
+test("a script the analyzer failed on keeps the block: --force --write lowers neither ANALYZER-INTERNAL (FIX-112) nor META-HIDDEN-CHAR", () => {
   // Knowledge that throws makes the analysis fail inside its fail-closed path.
   const broken = new Proxy(
     {},
@@ -451,6 +451,7 @@ test("a script the analyzer failed on keeps the block: --force --write lowers AN
     assert.equal(result.decision, "block");
     assert.equal(result.findings.find((f) => f.rule === RULE).action, "block");
     assert.ok(!result.forced.includes(RULE));
+    assert.ok(!result.forced.includes("ANALYZER-INTERNAL"));
   }
 });
 
@@ -481,7 +482,7 @@ test("FIX-067: each added code point keeps the block where the analysis failed o
   );
   const rhino = "for each (var k in [1]) {}\nreturn 1;";
   for (const cp of ADDED) {
-    // The analysis failed: --force --write lowers ANALYZER-INTERNAL, never META-HIDDEN-CHAR.
+    // The analysis failed: --force --write lowers neither ANALYZER-INTERNAL (FIX-112) nor META-HIDDEN-CHAR.
     const analysis = analyzeScript(`// ${char(cp)}\nreturn 1;`, { knowledge: broken });
     assert.deepEqual(
       analysis.findings.map((f) => f.rule),

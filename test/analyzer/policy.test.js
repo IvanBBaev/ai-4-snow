@@ -554,11 +554,21 @@ test("--force never overrides ES-RHINO-EXT, or anything in a script that did not
   assert.deepEqual([unparsed.decision, unparsed.forced], ["block", []]);
 });
 
-test("--force overrides ANALYZER-INTERNAL only together with --write", () => {
-  assert.equal(decide({ findings: [finding("ANALYZER-INTERNAL")], flags: { force: true } }).decision, "block");
-  const r = decide({ findings: [finding("ANALYZER-INTERNAL")], flags: { force: true, write: true, reason: "r" } });
-  assert.equal(r.decision, "warn");
-  assert.deepEqual(r.forced, ["ANALYZER-INTERNAL"]);
+// FIX-112 retires B-209's forced ANALYZER-INTERNAL: an analysis that did not complete cannot
+// exclude the never list, so no flag sends it, however the finding says it resolves.
+test("--force never overrides ANALYZER-INTERNAL, not even with --write, on any profile (FIX-112)", () => {
+  for (const resolve of ["approve", "fix", "none"]) {
+    for (const flags of [{ force: true }, { force: true, write: true, reason: "r" }, { force: true, write: true, reason: "r", allowHeavy: true }]) {
+      const r = decide({ findings: [finding("ANALYZER-INTERNAL", { resolve })], flags });
+      assert.deepEqual([r.decision, r.forced], ["block", []], `${resolve} ${JSON.stringify(flags)}`);
+    }
+    const refused = decide({
+      findings: [finding("ANALYZER-INTERNAL", { resolve })],
+      flags: { force: true, allowProtected: true, reason: "r" },
+      context: { protected: true },
+    });
+    assert.deepEqual([refused.decision, refused.forced], ["block", []], resolve);
+  }
 });
 
 test("--force lowers nothing in a script that did not parse without --write, and says when --write is all it lacks (FIX-009)", () => {

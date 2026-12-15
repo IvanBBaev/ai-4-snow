@@ -15,6 +15,8 @@
 // only together with `--write` (FIX-009): only a text scan judged it, so neither the load guard nor
 // the exact write rules ran, and a write the scan missed runs as a write or not at all. The PERF
 // escalations of a protected instance stay forceable and suppressible until PERF-PRECISION (OD-30).
+// An analysis that did not complete (ANALYZER-INTERNAL: the walk or the text scan failed) is never
+// forced, on any profile: the never list cannot be excluded (FIX-112).
 //
 // The policy runs on ungrouped findings, one per occurrence; grouping into `lines` is
 // done later by the output layer.
@@ -126,7 +128,8 @@ export interface PolicyResult {
   forced: string[];
   /**
    * `--force` was refused only for want of `--write` (FIX-009): the script has Rhino-only syntax,
-   * and with `--write` too the flag would lower every block of it that asks for a fix.
+   * and with `--write` too the flag would lower every block of it that asks for a fix; none that no
+   * flag lowers stands (FIX-112).
    */
   forceNeedsWrite: boolean;
   /** Tier W and X rule IDs refused on a protected instance; no flag unlocks them (OD-11). */
@@ -303,8 +306,13 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     }
   }
   const toFix = findings.filter((f) => f.action === "block" && f.resolve === "fix");
+  // Not where a block no flag lowers stands (a never row, an ANALYZER-INTERNAL): no flag sends the script (FIX-112).
   const forceNeedsWrite =
-    flags.force && !flags.write && toFix.some((f) => f.rule === RHINO_RULE) && toFix.every((f) => isForceable(f, { ...flags, write: true }, context));
+    flags.force &&
+    !flags.write &&
+    toFix.some((f) => f.rule === RHINO_RULE) &&
+    toFix.every((f) => isForceable(f, { ...flags, write: true }, context)) &&
+    !findings.some((f) => f.action === "block" && (f.never || f.resolve === "none"));
 
   // No flag unlocks anything on a protected instance, so there is nothing to report as unused.
   if (!context.protected) findings.push(...unusedFlagFindings(findings, flags, tierOf, rules, Boolean(context.unparsed)));
@@ -394,10 +402,11 @@ function rawRefusal(f: PolicyFinding, context: PolicyContext): boolean {
 function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContext): boolean {
   if (f.never) return false;
   // A script that was not fully parsed is sent only as an approved write (FIX-009), and never to a
-  // protected instance (B-227); one the text scan could not read either (`resolve: "none"`) is
-  // never sent (B-259 review round 7).
+  // protected instance (B-227).
   if ((context.unparsed || UNPARSED_RULES.has(f.rule)) && (context.protected || !flags.write)) return false;
-  if (f.rule === "ANALYZER-INTERNAL") return f.resolve !== "none";
+  // An analysis that did not complete (ANALYZER-INTERNAL: the walk or the text scan failed) cannot
+  // exclude the never list, so nothing sends it, on any profile (FIX-112; B-259 review round 7).
+  if (f.rule === "ANALYZER-INTERNAL") return false;
   if (f.certain || rawRefusal(f, context) || f.resolve !== "fix" || f.rule === "ES-SYNTAX" || f.rule === HEAVY_RULE) return false;
   return !(context.protected && f.rule.startsWith("KB-UNKNOWN-"));
 }

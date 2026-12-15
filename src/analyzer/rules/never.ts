@@ -86,7 +86,7 @@ import { parseEncodedQuery, type EncodedQuery, type QueryTerm } from "../encoded
 import { UNTYPED_METHODS, frameRow } from "../frame-list.js";
 import { argumentsFrom, memberNameOf, methodRuns, takenFlow, takenMethod, type Argument } from "../invocations.js";
 import { POLICY_PROPERTY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.js";
-import type { Binding, Definition, ScopeAnalysis } from "../scope.js";
+import { isScriptFunction, onlyCalledIn, type Binding, type Definition, type ScopeAnalysis } from "../scope.js";
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
 import { aliasedGlobalName, globalName, isUntyped, mayBeOther, UNKNOWN, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
@@ -102,6 +102,7 @@ import {
   neverCallHit,
   neverClassCallHits,
   neverClassWordHit,
+  neverEveryReceiverCallHits,
   neverNamesIn,
   neverPreferenceHit,
   neverPreferenceRunTimeHits,
@@ -396,7 +397,8 @@ const ELEMENT_NON_SETTERS: ReadonlySet<string> = new Set(frameRow("glide-element
 const THIS_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
 /**
  * The ECMAScript built-ins that may change a record handed to them, or run a function with it as
- * `this` (FIX-062 review round 2): the others only read their arguments.
+ * `this` (FIX-062 review round 2): the others only read their arguments. They also hand out other
+ * objects' members or methods (`Object.values`, `Reflect.get`, `Function.prototype.call`; FIX-112).
  */
 const HANDING_BUILTINS: ReadonlySet<string> = new Set(["Object", "Reflect", "Function", "Array"]);
 /** The groups of server globals whose names are no record: a method chosen at run time on one sets no field. */
@@ -462,6 +464,29 @@ const isFieldRecord = (v: AbstractValue): boolean =>
 const isFieldElement = (v: AbstractValue): v is Extract<AbstractValue, { kind: "Element" }> =>
   v.kind === "Element" && (v.table === null || isNeverFieldTable(v.table));
 
+/** A name a method may have: what a string handed to code the analyzer does not see may name (FIX-112). */
+const METHOD_NAME = /^[A-Za-z_$][\w$]*$/;
+
+/** The values whose members are known: the script's own literals, a string, a record and its elements, none a switch method. */
+const KNOWN_MEMBERS: ReadonlySet<AbstractValue["kind"]> = new Set(["Plain", "Str", "GR", "GQ", "Element"]);
+
+/** Function and class literals: their members are the script's own, or of Function.prototype. */
+const OWN_LITERALS: ReadonlySet<string> = new Set(["FunctionExpression", "ArrowFunctionExpression", "ClassExpression", "Literal", "TemplateLiteral"]);
+
+/**
+ * Whether a member of `receiver` may be a method of a call matcher (FIX-112): of a value the analyzer
+ * cannot type, `gs`, a user, a session or a class; not of the script's own literals, a string, a
+ * record or its element, nor of an ECMAScript built-in that hands out no other object's methods (`Math`).
+ */
+const mayHoldMethods = (receiver: AnyNode | undefined, ctx: Pick<FinishContext, "values" | "scopes">): boolean => {
+  if (receiver === undefined) return true;
+  const node = unwrap(receiver);
+  if (OWN_LITERALS.has(node.type)) return false;
+  const root = globalName(node, ctx.scopes)?.split(".")[0];
+  if (root !== undefined && serverGlobal(root)?.id === "ecmascript" && !HANDING_BUILTINS.has(root)) return false;
+  return ctx.values.valueOf(node).some((v) => !KNOWN_MEMBERS.has(v.kind));
+};
+
 /**
  * The ops of a call whose method name is one of `names` (each value of a computed key): those of
  * its write methods; every op when a name is not a known string (fail closed).
@@ -498,18 +523,8 @@ function returnsValue(fn: AnyNode): boolean {
   return false;
 }
 
-/** A function the script defines: the walk sees its body. */
-export function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
-  if (callee.type === "FunctionExpression" || callee.type === "ArrowFunctionExpression") return true;
-  if (callee.type !== "Identifier") return false;
-  const binding = scopes.resolve(callee);
-  if (!binding || binding.definitions.length === 0) return false;
-  return binding.definitions.every(
-    (d) =>
-      d.kind === "function" ||
-      ((d.kind === "init" || d.kind === "assign") && (d.value?.type === "FunctionExpression" || d.value?.type === "ArrowFunctionExpression")),
-  );
-}
+/** A function the script defines: the walk sees its body (in `scope.ts`, which the walk reads too: FIX-112). */
+export { isScriptFunction };
 
 /** The functions of the script a callee may be (B-259 review round 8, FIX-062 review round 2): none when it may be another. */
 function scriptFunctions(callee: AnyNode, scopes: ScopeAnalysis): AnyNode[] {
@@ -649,7 +664,7 @@ function nestedFunctionAt(fn: AnyNode, at: number): AnyNode | undefined {
  * The classes a receiver may be, for the call matchers: a global or an alias of one by its name, a
  * typed value by its class; `untyped` when a value may be anything (a plain value is never a class).
  */
-function receiverClasses(object: AnyNode, ctx: WalkContext): { classes: string[]; untyped: boolean } {
+function receiverClasses(object: AnyNode, ctx: Pick<WalkContext, "scopes" | "values">): { classes: string[]; untyped: boolean } {
   const owner = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
   if (owner !== undefined) return { classes: [stripGlobal(owner)], untyped: false };
   const classes = new Set<string>();
@@ -1029,6 +1044,16 @@ interface TableMention {
   read: boolean;
 }
 
+/** A member by a name the analyzer cannot read (B-259 review round 8). */
+interface UnnamedSite extends Site {
+  /** Its name is a for-in loop's key: it names an enumerable member of what the loop reads (FIX-112). */
+  forIn?: boolean;
+  /** It is called (directly, by `new`, as a tag, or through `call`, `apply` or `bind`), not only taken. */
+  called?: boolean;
+  /** It is only printed: a whole argument of a `gs` log call (`gs.info(row[k])`). */
+  printed?: boolean;
+}
+
 /** What a call passes as the name of a field or a property: one known string, or none it can tell. */
 type FirstName = { node: AnyNode | null | undefined } | { text: string | undefined };
 
@@ -1048,7 +1073,10 @@ export interface NeverFieldsSink {
   neverFields?: NeverFields;
 }
 
-/** The never list's rows that apply outside a frame, as one rule of the shared walk. */
+/**
+ * The never list's rows that apply outside a frame, as one rule of the shared walk. `raw`: the
+ * script is sent without the wrapper (`--raw`), which refuses nothing at run time (FIX-112).
+ */
 export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, sink: NeverFieldsSink = {}): WalkRule {
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
   const files = Object.values(options.files ?? {});
@@ -1125,7 +1153,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
   /** Members of values the analyzer cannot type, judged once the script's names are known. */
   const untypedCalls: UntypedCallSite[] = [];
   /** Members by a computed name the analyzer cannot read that may be a method, judged once the script's names are known (review round 8). */
-  const unnamedMembers: Site[] = [];
+  const unnamedMembers: UnnamedSite[] = [];
+  /** A for-in loop's member taken into a variable (`var f = o[k]`), counted where the variable is called (FIX-112). */
+  const forInHeld: Array<{ site: UnnamedSite; binding: Binding }> = [];
+  /** The names the script calls: directly, by `new`, as a tag, or through `call`, `apply` or `bind` (FIX-112). */
+  const calledNames = new Set<AnyNode>();
   /** Writes of user preference records. */
   const preferenceSites: PreferenceSite[] = [];
   /** Calls of a method chosen at run time, of values the analyzer cannot type (FIX-111). */
@@ -2432,6 +2464,20 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
   const isWithElement = (node: AnyNode): boolean =>
     node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "getElement" && withValues.has(node.callee);
 
+  /**
+   * Whether a call runs code the analyzer does not see that may read a member by a name it is given
+   * (FIX-112): one `unseenCall` counts as code that may change what it is handed, not of a
+   * catalogued class, nor a method of a value whose members are known (a record, a string, the
+   * script's own literal).
+   */
+  const namedToUnseen = (node: CallLike, ctx: FinishContext): boolean => {
+    if (!unseenCall(node, ctx)) return false;
+    const callee = unwrap(calleeOf(node));
+    if (callee.type === "MemberExpression") return mayHoldMethods(callee.object, ctx);
+    const name = globalName(callee, ctx.scopes) ?? aliasedGlobalName(callee, ctx.scopes);
+    return name === undefined || knownClass(name) === undefined;
+  };
+
   /** A name the script does not bind itself: inside `with`, it may be a member of the object. */
   const unbound = (id: AnyNode, ctx: WalkContext): boolean => {
     if (id.type !== "Identifier") return false;
@@ -2465,6 +2511,53 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     if ([...NEVER_CALL_CLASSES].some((cls) => isNamedCall(neverCallHit(cls, method)))) untypedCalls.push({ ...site, method });
   };
 
+  /** Whether `key` is a for-in loop's key: every write of it is such a loop's head (FIX-112). */
+  const forInKey = (key: AnyNode, ctx: WalkContext): boolean => {
+    const binding = key.type === "Identifier" ? ctx.binding(key) : undefined;
+    return (
+      binding !== undefined && binding.definitions.length > 0 && binding.definitions.every((d) => d.kind === "iterate" && d.node.type === "ForInStatement")
+    );
+  };
+
+  /** Whether the member `node` is called: directly, by `new`, as a tag, or through `call`, `apply` or `bind` (FIX-112). */
+  const isCalledMember = (node: MemberExpression, ctx: WalkContext): boolean => {
+    const ancestors = ctx.ancestors;
+    let child: AnyNode = node;
+    let i = ancestors.length - 1;
+    while (i >= 0 && (ancestors[i]!.type === "ChainExpression" || ancestors[i]!.type === "ParenthesizedExpression")) child = ancestors[i--]!;
+    const parent = ancestors[i];
+    const calls = (outer: AnyNode | undefined, inner: AnyNode): boolean =>
+      ((outer?.type === "CallExpression" || outer?.type === "NewExpression") && outer.callee === inner) ||
+      (outer?.type === "TaggedTemplateExpression" && outer.tag === inner);
+    if (calls(parent, child)) return true;
+    if (parent?.type !== "MemberExpression" || parent.object !== child || !THIS_METHODS.has(memberName(parent, ctx) ?? "")) return false;
+    return calls(ancestors[i - 1], parent);
+  };
+
+  /** The variable the member `node` is taken into whole (`var f = o[k]`, `f = o[k]`), if any (FIX-112). */
+  const heldIn = (node: MemberExpression, ctx: WalkContext): Binding | undefined => {
+    const ancestors = ctx.ancestors;
+    let child: AnyNode = node;
+    let i = ancestors.length - 1;
+    while (i >= 0 && (ancestors[i]!.type === "ChainExpression" || ancestors[i]!.type === "ParenthesizedExpression")) child = ancestors[i--]!;
+    const parent = ancestors[i];
+    if (parent?.type === "VariableDeclarator" && parent.init === child && parent.id.type === "Identifier") return ctx.binding(parent.id);
+    if (parent?.type === "AssignmentExpression" && parent.right === child && parent.operator === "=" && parent.left.type === "Identifier")
+      return ctx.binding(parent.left);
+    return undefined;
+  };
+
+  /** Notes the name a call runs (`f(…)`, `f.call(…)`, `f.bind(t)(…)`), for a for-in loop's member taken into it (FIX-112). */
+  const noteCalledName = (callee: AnyNode, ctx: WalkContext): void => {
+    let target = unwrap(callee);
+    if (target.type === "CallExpression") {
+      const inner = unwrap(target.callee);
+      if (inner.type !== "MemberExpression" || memberName(inner, ctx) !== "bind") return;
+      target = unwrap(inner.object);
+    } else if (target.type === "MemberExpression" && THIS_METHODS.has(memberName(target, ctx) ?? "")) target = unwrap(target.object);
+    if (target.type === "Identifier") calledNames.add(target);
+  };
+
   /**
    * True when a member may be taken as a method (review round 8): not assigned, and not read for a
    * member of its own other than `call`, `apply` or `bind` (`rows[i].name` reads data).
@@ -2475,6 +2568,22 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     if (parent?.type !== "MemberExpression" || parent.object !== node) return true;
     const next = memberName(parent, ctx);
     return next === undefined || next === "call" || next === "apply" || next === "bind";
+  };
+
+  /**
+   * Whether `node` is a whole argument of a log call of the global `gs` (`gs.info(row[k])`), which
+   * only prints it, in a script that uses `gs` only to call its methods.
+   */
+  let gsOnlyCalled: boolean | undefined;
+  const printedArgument = (node: AnyNode, ctx: WalkContext): boolean => {
+    const parent = ctx.parent;
+    if (parent?.type !== "CallExpression" || !parent.arguments.some((arg) => arg === node)) return false;
+    if (!(gsOnlyCalled ??= ctx.source !== undefined && onlyCalledIn(ctx.source.text, "gs"))) return false;
+    const callee = unwrap(parent.callee);
+    if (callee.type !== "MemberExpression") return false;
+    const name = memberName(callee, ctx);
+    const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
+    return name !== undefined && GS_TEXT_METHODS.has(name) && owner !== undefined && stripGlobal(owner) === "gs";
   };
 
   /** What a member reference is, for messages: a call, a tag, or a method taken without a call. */
@@ -3182,6 +3291,10 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       const values = ctx.values.valueOf(object);
       if (Object.hasOwn(METHOD_OPS, name)) recordWrite(ctx, { ...site, receiver: object }, METHOD_OPS[name]!, recordTables(values));
       if (mayHoldProperties(object, name, ctx)) propertyWrite(ctx, site, first, true);
+      // A bare `set(…)` inside `with` on a value the analyzer cannot type may be GlideProperties.set,
+      // in any script: a listed property given to it counts (FIX-112, FIX-063's glideproperties-with).
+      else if (UNTYPED_PROPERTY_METHODS.has(name) && values.some(isUntyped))
+        propertyWrite(ctx, { ...site, what: `${site.what} (which may be GlideProperties.set)` }, first, false);
       if ((name === "setPreference" || name === "savePreference") && values.some((v) => isUserValue(v) || isUntyped(v))) {
         preferenceWrite(ctx, site, first);
       }
@@ -3205,6 +3318,19 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       }
       callReference(ctx, object, name, site);
     }
+  };
+
+  /**
+   * A bare name inside `with` run through `call` or `apply` (`set.call(t, name, v)`,
+   * `set.apply(t, [name, v])`): a call of the `with` object's member by that name (FIX-112).
+   */
+  const withRun = (ctx: WalkContext, node: CallExpression, callee: MemberExpression, how: string): void => {
+    const target = unwrap(callee.object);
+    if (withObjects.length === 0 || how === "bind" || target.type !== "Identifier" || !unbound(target, ctx)) return;
+    const list = node.arguments[1] && node.arguments[1].type !== "SpreadElement" ? unwrap(node.arguments[1]) : undefined;
+    const args: readonly AnyNode[] =
+      how === "call" ? node.arguments.slice(1) : list?.type === "ArrayExpression" ? list.elements.flatMap((e) => (e === null ? [] : [e])) : [];
+    withCall(ctx, target.name, { position: positionOf(target), what: `${target.name}.${how}() inside with` }, { node: args[0] }, args);
   };
 
   /** `GlideProperties.set(name, …)` (also through an alias): a property write, matched here whatever the catalogue holds. */
@@ -3490,6 +3616,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
 
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {
     if (node.arguments.length > 0) calls.push(node);
+    noteCalledName(node.callee, ctx);
     // `Object.extendsObject`'s first argument is the base class, which it reads only (review round 8).
     const base = stripGlobal(globalName(unwrap(node.callee), ctx.scopes) ?? "") === "Object.extendsObject" ? node.arguments[0] : undefined;
     for (const argument of node.arguments) if (argument !== base) noteEscape(argument, ctx);
@@ -3548,6 +3675,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       }
       thisCall(ctx, node, callee, site);
       thisCallOnClass(ctx, node, callee, site);
+      withRun(ctx, node, callee, name);
     }
     if (name === "set" && isGlideProperties(callee.object, ctx)) propertyWrite(ctx, site, first, node.arguments.length > 0);
     if (FIELD_SETTERS.has(name) || QUERY_SETTERS.has(name)) fieldSetterCall(ctx, callee, name, first, node.arguments.length);
@@ -3570,6 +3698,7 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
     // A tag gets the template's values as its arguments (B-259 review round 8, FIX-062 review round 3).
     if (node.quasi.expressions.length > 0) calls.push(node);
     handedByName(node, ctx);
+    noteCalledName(node.tag, ctx);
     const tag = unwrap(node.tag);
     const first: FirstName = { text: templateText(node) };
     if (tag.type === "Identifier") {
@@ -3739,7 +3868,17 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       const values = ctx.values.valueOf(node.property);
       const texts = values.flatMap((v) => (v.kind === "Str" ? [v.value] : []));
       if (texts.length === values.length) for (const text of new Set(texts)) callReference(ctx, node.object, text, site);
-      else unnamedMembers.push(site);
+      else {
+        const unnamed: UnnamedSite = {
+          ...site,
+          ...(forInKey(node.property, ctx) ? { forIn: true } : {}),
+          ...(isCalledMember(node, ctx) ? { called: true } : {}),
+          ...(printedArgument(node, ctx) ? { printed: true } : {}),
+        };
+        unnamedMembers.push(unnamed);
+        const held = unnamed.forIn && !unnamed.called ? heldIn(node, ctx) : undefined;
+        if (held) forInHeld.push({ site: unnamed, binding: held });
+      }
     }
     classWordReference(node, ctx);
     if (!isAssignTarget(node, ctx)) return;
@@ -4042,10 +4181,13 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
 
   return {
     name: "never",
+    // A member read by reflection is that member (FIX-112).
+    reflected: true,
     enter: {
       CallExpression: visitCall,
       NewExpression(node, ctx) {
         if (node.arguments.length > 0) calls.push(node);
+        noteCalledName(node.callee, ctx);
         for (const argument of node.arguments) noteEscape(argument, ctx);
         noteArgumentPositions(node, ctx);
         handedByName(node, ctx);
@@ -4241,7 +4383,11 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
       }
       // A member by a computed name the analyzer cannot read, in a script whose code or strings name
       // a method of a call matcher on every receiver (`setCurrentUpdateSetId`): that call (review
-      // round 8), as a computed call is a write of a listed table the script names (B-019).
+      // round 8), as a computed call is a write of a listed table the script names (B-019). On a
+      // `--raw` run, which posts no wrapper to refuse such a read (META-WRAPPER-INTERNAL), the never
+      // list cannot be excluded: such a member of a value that may hold a switch method is each of
+      // those calls, whatever the script names (FIX-112).
+      for (const { site, binding } of forInHeld) if (binding.references.some((r) => calledNames.has(r))) site.called = true;
       if (unnamedMembers.length > 0) {
         const words = new Set(identifiers);
         for (const text of stringValues(ctx)) for (const word of text.toLowerCase().match(/[a-z0-9_$]+/g) ?? []) words.add(word);
@@ -4259,6 +4405,50 @@ export function neverRule(options: Pick<AnalyzeOptions, "files" | "raw"> = {}, s
               site.position,
               "medium",
             );
+          // A for-in key, which names an enumerable member, counts where the member is called, also
+          // through a variable it is taken into; a copy of what the loop reads (`this[k] = o[k]`) is
+          // judged where it is called by its own name.
+          const counted = site.forIn ? site.called === true : options.raw === true && site.printed !== true;
+          if (!counted || !mayHoldMethods(site.receiver, ctx)) continue;
+          const why = site.forIn
+            ? "by a for-in loop's key, which may name any method of what the loop reads"
+            : "by a name the analyzer cannot read, on a --raw run, which has no wrapper to refuse it";
+          for (const hit of neverEveryReceiverCallHits()) {
+            if (!named.has(hit.matcher.id)) report(ctx, hit.row.rule, neverCallMessage(site.what, hit, why), site.position, "medium");
+          }
+        }
+      }
+      // The name of a method of a call matcher handed to code the analyzer does not see (FIX-112): a
+      // function from such code (`lib.getter()(gs, 'setCurrentApplicationId')`) may read that member
+      // of what it is given and call it, as a getter read by reflection would, so it counts as that
+      // call, also on an object of a class another argument may be.
+      for (const call of calls) {
+        if (!namedToUnseen(call, ctx)) continue;
+        const callee = calleeOf(call);
+        const { args } = argumentsOf(call);
+        const classes = new Set<string>();
+        for (const arg of args) if (arg && arg.type !== "SpreadElement") for (const cls of receiverClasses(arg, ctx).classes) classes.add(cls);
+        for (const arg of args) {
+          if (!arg || arg.type === "SpreadElement") continue;
+          const values = ctx.values.valueOf(arg);
+          if (!values.every((v) => v.kind === "Str")) continue;
+          for (const name of new Set(values.map((v) => (v as { value: string }).value))) {
+            if (!METHOD_NAME.test(name)) continue;
+            const hits = new Map<string, NeverHit<NeverCallMatcher>>();
+            for (const cls of [undefined, ...classes]) {
+              const hit = neverCallHit(cls, name);
+              if (hit && !hits.has(hit.matcher.id)) hits.set(hit.matcher.id, hit);
+            }
+            const what = `${sourceName(unwrap(callee)) || "a function"}(…) given '${name}'`;
+            for (const hit of hits.values())
+              report(
+                ctx,
+                hit.row.rule,
+                neverCallMessage(what, hit, "a name handed to code the analyzer does not see, which may read and call it"),
+                positionOf(arg),
+                "medium",
+              );
+          }
         }
       }
       // The user preferences (B-259): a sys_user_preference write (or one of a table the analyzer

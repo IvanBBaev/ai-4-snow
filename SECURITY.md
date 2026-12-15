@@ -164,10 +164,12 @@ These hold today, on `main`:
   guarantee: code in a string, Java and a property object the script does not name, among others, get past it
   ([Analyzer limits](#analyzer-limits)). A blocked script exits 3 (`failure: "blocked"`) and
   nothing is sent. `--force` turns only fixable findings into warnings; it never unlocks a W or
-  X tier or a syntax error. A script that only the text scan judged (Rhino-only syntax, or a
-  script the analyzer failed on) is forced only together with `--write`, on an unprotected
-  profile: the scan can miss a write (one a script include makes, say), so such a
-  script goes only as a write, with its reason, approval and rollback record (FIX-009). A write needs explicit write flags in a command the harness shows;
+  X tier or a syntax error. A script that only the text scan judged (Rhino-only syntax) is
+  forced only together with `--write`, on an unprotected profile: the scan can miss a write (one a
+  script include makes, say), so such a script goes only as a write, with its reason, approval and
+  rollback record (FIX-009). A script the analyzer failed on is not forced at all: the walk did not
+  complete, so the never list cannot be excluded (FIX-112). A write needs explicit write flags in a
+  command the harness shows;
   where the harness asks before it runs a command, the person approving it sees them there.
   Inline suppression comments exist (B-212): `// ai4snow-disable-next-line RULE -- <reason>`
   (also `-line`, and `-file` in the first 10 lines), always with a reason. They lower only a
@@ -212,8 +214,12 @@ These hold today, on `main`:
   so are the `for … in` key of the same object and a computed name on an array or object literal
   or a record while the script can neither re-point the loop's object nor forge the type (B-227's
   read of `.caller` on a typed value alike), and a script that does not parse blocks on any
-  computed name its text scan cannot spell. A read through a reflective call or a bare name
-  inside `with` is a known gap ([Analyzer limits](#analyzer-limits)). Nor can a script change
+  computed name its text scan cannot spell. A member read by reflection (`Reflect.get`, a
+  property descriptor's `value`) is read as that member, and one through a getter the analyzer
+  cannot follow (held where it does not see its call, or reached by a bracketed name it cannot fold
+  to one string), or the values of anything but data enumerated (`Object.values`), as a member by a
+  name it cannot resolve (FIX-112); a bare name inside `with` is a known gap
+  ([Analyzer limits](#analyzer-limits)). Nor can a script change
   what the markers are printed with: the prelude captures `JSON.stringify`, `gs.print`, the
   built-in methods and the meta marker's platform calls before the script's first line, reads
   the build and instance identity then, and writes its error, capped and meta markers by hand, so
@@ -496,7 +502,8 @@ on the class, an alias, `global.GlideProperties`, and through `.call`, `.apply` 
 script, so does a `set(…)` on a value the analyzer cannot type, and a `setProperty` or `set` taken
 by destructuring (in a declaration, an assignment, a loop head, a parameter or a catch clause, also
 inside a rest element), or any method taken under a key the analyzer cannot resolve, and called by
-its own name (FIX-063).
+its own name (FIX-063), and a `set(…)` called by its bare name inside `with` on `GlideProperties`
+or on a value the analyzer cannot type, also through `.call` or `.apply` (FIX-112).
 
 A property write whose name the analyzer cannot tell from a listed one is refused too, as
 `WRITE-POLICY-PROPERTY`, or as the row its known start may spell (FIX-048):
@@ -525,9 +532,9 @@ record is refused whatever its filter.
 
 A script the analyzer cannot parse (a Rhino extension) or fails on is judged by a text scan alone, which fails closed as well:
 any write it sees (a write method named anywhere, called or not, `setProperty`, `set` as a member or
-a key however it is called or taken, `set` or `setProperty` by a literal name in a computed member
-or a quoted key, a GlideMultiple* global, a call whose method it cannot name, `.call`, `.apply` or
-`.bind`) in a script whose code
+a key however it is called or taken, `set` called by its bare name in a script with `with`, `set`
+or `setProperty` by a literal name in a computed member or a quoted key, a GlideMultiple* global, a
+call whose method it cannot name, `.call`, `.apply` or `.bind`) in a script whose code
 or strings (not its comments), or a `--file` it is given, name a listed table or property as a
 whole word, in any case, is refused for the ops of that write. The scan also spells the first argument of a class that may
 create a record (a GlideRecord-like, GlideQuery, GlideMultipleUpdate or GlideMultipleDelete,
@@ -538,9 +545,23 @@ grows, as in a script that parses (FIX-065). It knows no scopes, so variables of
 as one, and an argument it cannot place (nested more than 200 deep, a variable in a script that
 writes names with an escape) counts as listed. Its `next` says to fix
 the syntax, or, when the analyzer failed on a script that parses, to simplify the script and
-report the failure as a bug. When the text scan itself fails, it leaves an ANALYZER-INTERNAL that
-names no flag, and no flag sends the script, whatever parse error stands beside it (B-259 review
-round 7). It is an accident guard (R-10), like the rest of the analyzer: a
+report the failure as a bug.
+
+**What the analysis cannot complete or resolve fails closed (FIX-112).** When the analyzer's walk
+or its text scan cannot complete (a stack it overflows, a bound it reaches) or cannot resolve a
+name a row may match (a method name built at run time, a member read by reflection, a bare name
+inside `with` it cannot tie to its object, a table argument past its limits), the never list
+cannot be excluded: the run is refused on every profile, and no flag sends it, not `--force`,
+`--write`, `--allow` or `--allow-protected`. A walk or a text scan that fails leaves an
+ANALYZER-INTERNAL that names no flag (`resolve: "none"`), whatever parse error stands beside it
+(B-259 review round 7 for the scan); `--force --write` no longer sends, on a profile that is not
+protected, a script the analyzer failed on (B-209's contract, which FIX-009 kept for a script that
+writes, retired), and a `--raw` run of such a script is refused before any request. A name it
+cannot resolve counts as each row it may match, or, where a wrapped run already refuses the read
+(a member by a name the analyzer cannot resolve, of a value it cannot type: META-WRAPPER-INTERNAL,
+FIX-041, which nothing lowers), as that; a table argument the scan cannot place counts as listed
+(above). A later finding of this kind is a case of this rule.
+It is an accident guard (R-10), like the rest of the analyzer: a
 write on a table whose name the script spells neither whole nor in part (built by `join`, decoded
 from character codes, an object key) is refused as `WRITE-UNRESOLVED-TABLE`, which `--allow`
 unlocks outside a frame, and not as a row of the list; code in a string (`eval`, an
@@ -556,7 +577,23 @@ method of the class in a function the analyzer cannot follow that runs with such
 `this`. A member by a computed name counts as each name the analyzer reads for it (a literal held in
 a variable, joined by `+`, a template, one of a choice of literals); one it cannot read, in a script
 whose code or strings name a switch method (`setCurrentUpdateSetId`), counts as that switch, as a
-computed call counts as a write of a listed table the script names (review round 8). A GlideUser's
+computed call counts as a write of a listed table the script names (review round 8); on a `--raw`
+run, which has no wrapper to refuse such a read, and as a for-in loop's key where the member is
+called (also through a variable it is taken into), one it cannot read of a value that may hold such
+a method counts as each switch, whatever the script names, unless it is only printed (a whole
+argument of a `gs` log call) (FIX-112). A member read by reflection is that member (FIX-112):
+`Reflect.get(o, k)` and a property descriptor's `value` (`Reflect.getOwnPropertyDescriptor`,
+`Object.getOwnPropertyDescriptor`), also through `Reflect.apply`, `.call`, `.apply` or `.bind`, a
+local alias, destructuring, `with`, the global object, or a bracketed name that is a literal or that
+the analyzer's values fold to one string; a getter, `Reflect` or `Object` held where the analyzer
+does not see its call (passed, stored, returned, in a branch) or reached by a bracketed name it
+cannot fold to one string, a read it would view past 64 enclosing expressions, a function a call of
+code the analyzer does not see returns, given an object and a name (`lib.getter()(o, k)`), and the
+values of anything but data enumerated (`Object.values`, `Object.entries` of a parameter, a global
+or a value from code the analyzer does not see, also inside `with` on `Object`) read a member by a
+name it cannot resolve; and a switch
+method's name handed to code the analyzer does not see
+(`lib.getter()(gs, 'setCurrentApplicationId')`) counts as that call. A GlideUser's
 method chosen at run time (`u[m](name, v)`, also on `new GlideUser()`) is a
 preference write of its first argument, and so is such a method of a value the analyzer cannot type
 when that name is listed. When the analyzer cannot resolve that name either, the call is refused in a
@@ -651,11 +688,23 @@ binding, nested or a parameter's); where it stops reading (past the eighth name 
 past sixteen steps of an operand's look back, in a pattern or a parameter list longer than 2,048
 characters) it counts a class word as a namespace's member, and it reads a pattern of any depth and
 an assignment's value, a pattern's source, a `with` object and a pattern's computed key whole,
-however long (review round 8). A script the analyzer fails on (a nesting deeper than its walk) is
-judged by the text scan alone, with the scan's limits: what only the walk refuses (`this.<Name>`
-inside a function, a member of a function's return value, a namespace handed to the script's own
-function) runs there beside an ANALYZER-INTERNAL that `--force --write` sends on a profile that is
-not protected (B-209), and a protected profile refuses the script.
+however long (review round 8). It reads a member by reflection in the same forms (FIX-112): the
+getters and `Object`'s enumerators by a dotted name, a bracketed one it spells as one string as it
+tells a record's table (no name in a script with `with`, only one no pattern binds), an alias,
+destructuring or a bare name in a script with `with` on their owner, on `Reflect` or `Object` also
+as the global object's member, dotted or bracketed, and a bracketed member of any value by a name
+it reads only loosely (a pattern's default, a name a `with` object may shadow) as either;
+`Reflect`, `Object`, a getter or an enumerator held where it does not read the member used, or
+followed by a bracket it cannot spell, as a member by a name it cannot spell (`Object` where it
+hands nothing on is not: a test by `instanceof`, `typeof` or a comparison, a call or `new` of it,
+an object literal's key, another value's member). It reads a call of a call's result given an
+object and a name (not of a function the script declares) as a member by a name it cannot spell,
+and a switch method's name, as a whole argument of a call other than a query, a string test, a
+record's getter or a `gs` log call, as that switch (FIX-112). A script the analyzer fails on (a
+nesting deeper than its walk) is refused on every profile, whatever the flags: the walk did not
+complete, so what only it refuses (`this.<Name>` inside a function, a member of a function's
+return value, a namespace handed to the script's own function) cannot be excluded, and its
+ANALYZER-INTERNAL names no flag (FIX-112); the text scan's findings stand beside it.
 Their
 `next` says that a person selects the update set and the application in the instance's UI, and that
 for a separate AI account only a person's signed selection at frame opening may select it (B-945,
@@ -1178,7 +1227,8 @@ names its facts.
 | A `javascript:` value in a query built at run time: an object's property assembled or read back (`o.q += …`, `o.q + ',…'`), a parameter destructured from another value, a record's field set and read back (`r.setValue('f', '…')`, then `r.getValue('f')`), a rest parameter, the arguments of a call the analyzer does not see (a function called as a method, through a stored `arguments.callee`, or otherwise let escape) or written through `arguments` passed to another function, a method that changes the text (`replace`, `slice`, `fromCharCode`), a `--file` parameter, or a keyword whose known parts supply fewer than 6 of its characters (`'x=java' + v`) | the analyzer judges the strings the script spells and the known parts around what it cannot follow; what a value built at run time holds is left to B-953 (OD-47) |
 | The platform's query parser as the analyzer models it: `javascript:` matched as Java's case-insensitive comparison matches it, with white space and control characters inside it; a single `^` ends a term and its script (`^^` is an escaped caret); `@` ends a script only in the value of `BETWEEN`, `ON` and the other `@` operators; `,` parts only an `IN` value | none of it is observed on an instance yet (B-137 confirms each); a parser that differs, for example one that runs a script past a `^`, would run text the analyzer judged as the next term |
 | A change of the wrapper's print path whose target or name the analyzer cannot resolve (`Object.defineProperty(x, name, …)`, a prototype reached through `Object.getPrototypeOf`) | `META-WRAPPER-INTERNAL` checks the targets and names it can resolve; the prelude captures what its markers use before the script's first line, so such a change reaches only the script's own result. B-219 confirms the capture (`Function.prototype.bind`) on a PDI |
-| A scope member of a value the analyzer cannot type, read without a member expression: through a reflective call that takes the member's name as an argument, or as a bare name inside `with` | `META-WRAPPER-INTERNAL` judges member reads, by a name or a computed one, and destructuring; a reflective call takes the name as an argument, and a `with` block resolves a bare name against its object, which is no `EXEC-DYNAMIC-MEMBER` either. FIX-041's Outcome drafts the fix (FIX-NEW-wrapper-internal-indirect-reads); until then a script could reach the calling function this way |
+| A scope member of a value the analyzer cannot type, read as a bare name inside `with` | `META-WRAPPER-INTERNAL` judges member reads, by a name or a computed one, destructuring and reads by reflection (FIX-112); a `with` block resolves a bare name against its object, which is no `EXEC-DYNAMIC-MEMBER` either. FIX-041's Outcome drafts the fix (FIX-NEW-wrapper-internal-indirect-reads); until then a script could reach the calling function this way |
+| A never-list call reached through reflection in a form FIX-112's rule does not read yet: `Reflect` or `Object` obtained by a reflective read of the global object; a switch method's name inside an array or an object handed to code the analyzer does not see, or, on the text-scan path, joined from parts; a bare `set` inside `with` on `GlideProperties` taken into a variable or handed to a function, on the text-scan path; on a `--raw` run, an entry of `Object.getOwnPropertyDescriptors` read by a name the analyzer cannot read; a bare getter or enumerator name (`get`, `values`) inside `with` on an object from code the analyzer does not see; on a `--raw` run, a top-level variable rewritten through the global object, which keeps the value it is declared with; a variable the script names `Object` holding `Reflect`, on the text-scan path; on the text-scan path, a computed member of `gs` whose key is a name a `with` object may shadow or a destructuring pattern's default, read as that default | cases of FIX-112's rule not closed yet: where they pass, the walk reads them at most as `EXEC-DYNAMIC-MEMBER`, which `--allow` unlocks, and the text scan or a `--raw` run ties no never-list call to them (FIX-112's drafts FIX-NEW-reflected-owner, FIX-NEW-switch-name-in-container, FIX-NEW-with-bare-set-scan, FIX-NEW-raw-descriptor-map, FIX-NEW-with-unseen-getter, FIX-NEW-raw-global-rewrite, FIX-NEW-own-object-reflect, FIX-NEW-scan-loose-computed-key) |
 | A replaced method of a platform object the meta marker gets only after the script (the session's `getCurrentDomainID`, a message list's `get`)                                   | the prelude binds `gs`'s calls and the records it reads before the script, not objects that do not exist yet; such a script could change the meta marker's session domain or platform messages. B-219 checks whether a script can replace them                        |
 | A hidden character the script writes as an escape or builds at run time (`'\u202E'`, `String.fromCharCode(0x202E)`), for example into a widget's template | `META-HIDDEN-CHAR` refuses the raw characters in the script's text; what a script writes into a record is for B-282's payload analysis |
 | A `--file` with hidden characters that the script writes into a record | the run only warns about the file (one warning per parameter) until B-282's payload analysis |
@@ -1196,9 +1246,8 @@ names its facts.
 | `update` or `insert` of a value the analyzer cannot type, taken without a call and then passed to a function, returned, or kept in an object or an array, in a script that parses or not | both are ordinary words (a digest's `update`), so `WRITE-UNRESOLVED-TABLE` counts them only where they are called, or stored in a variable the script calls (through `||`, `&&`, `?:`, a comma or a chained assignment too); taken from a record the analyzer knows, and for every other record-write method, they count however they are taken |
 | A property-write method of `gs` or `GlideProperties` taken by a platform function that hands out an object's members without their names, or by code given the object and the method's name other than written in one call's arguments (in a variable that holds both, in two calls, in a call's own result, through a `Reflect.get` spelled or kept so that the analyzer does not follow it; or where `gs` itself is reached through a property or a parameter); or, with `--raw`, picked by a name the analyzer cannot resolve and given a property's name it cannot resolve either | no member and no call shows the method, so at most `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks. Without `--raw` a name it cannot resolve is refused in `gs[name]` as `META-WRAPPER-INTERNAL` |
 | A row of `sys_properties` chosen by a variable that has no value yet: a `function` declaration that reads it and is called above the assignment | the analyzer takes a variable for assigned when its assignment stands above the use, in a block around it; it does not follow the calls |
-| `GlideProperties` reached in a script that does not name it in a way the analyzer reads: from code it does not see (a script include's return value), or by a name it cannot build (`join`, a helper's parameters) read through the global object in a form the next row names or `Reflect.get` | a `set(…)` on a value the analyzer cannot type counts as `GlideProperties.set` only where a word of the script's identifiers or strings, or of a `+` or a template it reads, names the class; elsewhere it is `GlideUpdateSet.set`'s `WRITE-UPDATESET` (tier W), which `--write` unlocks. A never-list property given to such a `set(…)` is still refused, in any script; a name the analyzer cannot resolve is not |
+| `GlideProperties` reached in a script that does not name it in a way the analyzer reads: from code it does not see (a script include's return value), or by a name it cannot build (`join`, a helper's parameters) read through the global object in a form the next row names | a `set(…)` on a value the analyzer cannot type counts as `GlideProperties.set` only where a word of the script's identifiers or strings, or of a `+` or a template it reads, names the class; elsewhere it is `GlideUpdateSet.set`'s `WRITE-UPDATESET` (tier W), which `--write` unlocks. A never-list property given to such a `set(…)` is still refused, in any script; a name the analyzer cannot resolve is not |
 | The global object in a form the analyzer does not follow: passed to a function or returned by one, kept in an object or an array, in a variable that also gets another value, that a pattern, a parameter's default, a loop or a `catch` writes, or that is written from another variable or a property and that one from it; the `this` of a function kept in a variable or read behind an operator; a namespace (`sn_ws`) reached through the global object in any form but `global` itself or a plain `g = global`, or taken from such a `g` and kept | only a variable whose every write is the global object, and a property of the global object that holds it, are taken for it (FIX-049); a member read on another value counts as a member of an ordinary object, so `EXEC-DYNAMIC-MEMBER` and the rules of the global it names do not apply to the read |
-| A never-list call or write reached through a reflective getter: a member read by `Reflect.get`, other than a property write's method (FIX-048), or as a property descriptor's `value` (`Reflect.getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptor`) | the walk and the text scan read such a call as a plain call, not as the member it names, so an update-set or application switch or another never-list call reached that way, and a property write reached through a descriptor under a name the analyzer cannot resolve or through `getOwnPropertyDescriptors`, has no never-list finding (at most `EXEC-DYNAMIC-MEMBER`); on `main` this holds for B-019's rows too (FIX-NEW-reflect-get-member, B-259 review round 9) |
 | A copy of a platform object: an object literal that spreads it, read by the walk, or `new Object(x)`, read by the text scan | the walk types such a literal as data and the scan types `new Object(x)` as ECMAScript's `Object`, so a switch called on a copy of the session object is not matched on that path; the other path refuses it (FIX-NEW-receiver-copy-typing, B-259 review round 9) |
 | A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages`, a `javascript:` value in a query | only `EXEC-DYNAMIC`, `EXEC-JAVA` or `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks |
 | A control of the never list turned off through a record or a property the list does not name: Scripting Governance's group membership, data-type ACLs and jobs, MFA's exemption group's membership, audit and MFA configuration whose table, or whose field's element name, the platform's product documentation does not give (MFA's policy context and policies, its providers, the role list of its role-based criteria, the MFA field of the Users table, the Audit Management Console's retention), field encryption (the platform does not audit an encrypted field), and audit or MFA properties outside `NEVER-CONTROL`'s patterns | the list names the tables the documentation names for audit and MFA (FIX-062); the rest are records of tables that also hold ordinary data, names the documentation does not give, or tables not assessed (field encryption's), so only their own rules apply (`WRITE-SECURITY-TABLE`, `EXEC-ASYNC-JOB`, `WRITE-PROPERTY`, `WRITE-DML`), which flags unlock (FIX-NEW-control-shared-records, FIX-NEW-control-undocumented-tables, FIX-NEW-control-properties-coverage) |
@@ -1207,8 +1256,6 @@ names its facts.
 | A class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` reached by a computed name the analyzer cannot resolve (`global[String.fromCharCode(…)]`) | a computed global is `EXEC-DYNAMIC-MEMBER` only, which `--allow` unlocks |
 | A class whose name holds a class word, a member of a value whose namespace origin the analyzer cannot see (code it does not see returns it, a parameter, a parsed object) in a script that stores, returns and hands no namespace object where the analyzer does not follow it, taken as a plain value and constructed by code the analyzer does not follow (handed to a helper or a platform API, stored, returned); such a member whose name starts in lower case, used as a class, or read from a namespace the script itself holds (in an array, a member, an object literal, a return or a call's argument) | such a member counts only where the script itself uses it as a class, so data read from a value (`JSON.parse(t).CommitId`) stays a read; in lower case it is a method. A namespace object the script puts in an array, a member, an object literal, a return, a call's argument or a `throw` makes every such capitalised read count (B-259 review rounds 7, 8 and 9); a namespace's class or constant handed on does not, so a class-word member of one held in an array passes (pinned, review round 9; FIX-NEW-class-word-value-flow) |
 | On the text-scan path (a script that does not parse), `this.<Name>` inside a function and a member of a function's return value holding a class word, read as a value | the scan cannot tell where `this` is the global object or what a function returns, so it counts them only where they are used as a class (FIX-NEW-class-word-value-flow) |
-| A script the analyzer fails on (a nesting deeper than its walk, such as a member chain thousands of names long) that holds what only the walk refuses: `this.<Name>` inside a function, a member of a function's return value, or of a namespace handed to the script's own function, holding a class word | the text scan alone judges a script the walk fails on, with its limits (it cannot tell where `this` is the global object, what a function returns or what it is handed), beside an ANALYZER-INTERNAL that `--force --write` sends on a profile that is not protected (B-209); a protected one refuses the script (FIX-NEW-walk-failure-scan) |
-| On a `--raw` run (of a script that does not parse, sent with `--force --write`, or of one that parses, with `--allow EXEC-DYNAMIC-MEMBER`): an update-set or application switch called by a method name the analyzer cannot read (built at run time, in part or whole), in a script whose code and strings name no switch method | a wrapped run refuses a member read by a name the analyzer cannot read (META-WRAPPER-INTERNAL), which nothing sends; a raw run has no wrapper at stake, so the scan does not see the call and the walk sees only `EXEC-DYNAMIC-MEMBER` (B-019's class), which `--allow` unlocks. The CLI refuses both forms today: `--force` sends a script that does not parse only with `--write` (FIX-009), and the parsed form's finding makes the run a write-mode one, which `--raw` may not be (B-024), so the gap is the policy's (FIX-NEW-raw-scan-run-time-call, B-259 review round 9) |
 | A write of a never-list table, property or preference sent to the instance's own REST API (the Table API) by an outbound call the person allowed (`SIDE-OUTBOUND`) | the analyzer judges the script's own calls, not the URL or body of the request an approved outbound call sends; the call itself stays `SIDE-OUTBOUND` (X) |
 | A `GlideUpdateManager2` method other than `saveRecord` and `loadXML` on a value the analyzer cannot type (a helper's parameter or return value, a member, an array's element, a subclass, the class read through `this` or by a computed name), in a script that parses | the analyzer knows the class there only by a method's name, and `loadXML` is the one it knows besides `saveRecord`; on an object it types, each method but `saveRecord` is refused. In a script that does not parse, what stays open is the class or its variable reached without its name in the text: by a name built at run time, or by a walk over the members of the object that holds it (FIX-114) |
 | An update-set API of another class whose name holds no class word (`UpdateSet`, `Upgrade`, `Backout`, `Commit`) | no catalogue names it, so nothing tells it from any other class |

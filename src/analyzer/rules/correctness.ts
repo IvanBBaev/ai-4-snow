@@ -1382,6 +1382,8 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
   const own: WalkRule = {
     name: "correctness",
+    // A member read by reflection is that member (FIX-112).
+    reflected: true,
     enter: {
       Identifier: visitIdentifier,
       CallExpression: visitCall,

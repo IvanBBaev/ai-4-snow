@@ -108,24 +108,42 @@ test("a read-only script the analyzer failed on: the finding and next say to rep
   assert.deepEqual([exit, json.failure, json.message], [3, "blocked", "Not sent: the analyzer failed on the script."]);
   const finding = findingsOf(json).find((f) => f.rule === "ANALYZER-INTERNAL");
   assert.equal(finding.unlock, undefined);
-  assert.match(finding.message, /so the script was not checked\. This is a bug in ai-4-snow, not in the script: report the failure to the user\.$/);
+  assert.match(
+    finding.message,
+    /so it could not check the script against the never list, and no flag sends it\. This is a bug in ai-4-snow, not in the script\.$/,
+  );
   assert.ok(!json.next.includes("--") && json.next.includes("Report the failure to the user"), json.next);
   assert.deepEqual(instance.calls, []);
 });
 
-test("an analyzer failure on a script that writes, under --raw: next names --force --write without --raw", async () => {
-  const { file, instance, cli } = setup(
-    `var kgfix = {};\nkgfix${".k".repeat(4000)};\nvar gr = new GlideRecord('incident');\ngr.get('abc');\ngr.deleteRecord();`,
-  );
-  for (const [raw, end] of [
-    [[], "."],
-    [["--raw"], ", without --raw."],
-  ]) {
-    const { exit, json } = await cli(["run", file, "-i", "dev", "--force", ...raw]);
-    assert.equal(exit, 3);
-    assert.equal(findingsOf(json).find((f) => f.rule === "ANALYZER-INTERNAL").unlock, "--force --write");
-    assert.ok(json.next.endsWith(`rerun with --force --write --reason "<why>"${end}`), json.next);
+// FIX-112: the walk did not complete, so the never list cannot be excluded: a script that writes is
+// not sent either, with --force --write or under --raw, and next names no flag.
+test("an analyzer failure on a script that writes, with or without --raw: no flag sends it, and next names none", async () => {
+  for (const flags of [["--force"], ["--force", "--raw"], ["--force", ...WRITE]]) {
+    const { file, instance, cli } = setup(
+      `var kgfix = {};\nkgfix${".k".repeat(4000)};\nvar gr = new GlideRecord('incident');\ngr.get('abc');\ngr.deleteRecord();`,
+    );
+    const { exit, json } = await cli(["run", file, "-i", "dev", ...flags], { approve: true });
+    assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"], flags.join(" "));
+    assert.match(json.message, /the analyzer failed on the script\.$/, flags.join(" "));
+    const finding = findingsOf(json).find((f) => f.rule === "ANALYZER-INTERNAL");
+    assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock], ["block", "none", undefined], flags.join(" "));
+    assert.ok(!json.next.includes("--") && json.next.includes("Report the failure to the user"), json.next);
+    assert.deepEqual(instance.calls, [], flags.join(" "));
   }
+});
+
+// FIX-112 review round 1: beside a text scan that failed, --force alone gets no advice to add --write.
+test("a Rhino-only script whose text scan failed, with --force: next names no flag, and nothing is sent", async () => {
+  const { file, instance, cli } = setup(
+    `for each (var x in [1]) {}\nvar gr = new GlideRecord(${"(".repeat(60_000)}'incident'${")".repeat(60_000)});\ngr.addQuery('active', false);\ngr.deleteMultiple();`,
+  );
+  const { exit, json } = await cli(["run", file, "-i", "dev", "--force"], { approve: true });
+  assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"]);
+  const internal = findingsOf(json).find((f) => f.rule === "ANALYZER-INTERNAL");
+  assert.deepEqual([internal?.action, internal?.resolve, internal?.unlock], ["block", "none", undefined]);
+  assert.ok(findingsOf(json).some((f) => f.rule === "ES-RHINO-EXT"));
+  assert.ok(!json.next.includes("--") && json.next.includes("Report the failure to the user"), json.next);
   assert.deepEqual(instance.calls, []);
 });
 

@@ -502,6 +502,20 @@ export function neverCallClasses(place: NeverPlace = {}): ReadonlySet<string> {
   );
 }
 
+/**
+ * The call matchers with a pattern of every receiver (`*.method`), in file order: those a call of a
+ * method the place cannot name may meet on any receiver, where nothing else refuses such a call (a
+ * `--raw` run, which has no wrapper; FIX-112).
+ */
+export function neverEveryReceiverCallHits(place: NeverPlace = {}): NeverHit<NeverCallMatcher>[] {
+  const out: NeverHit<NeverCallMatcher>[] = [];
+  for (const { row, matcher } of at(place).calls) {
+    const pattern = matcher.calls.find((p) => callParts(p).cls === "*");
+    if (pattern !== undefined) out.push({ row, matcher, pattern });
+  }
+  return out;
+}
+
 /** The preference matcher that takes the name `name`: the first in file order that matches it. */
 export function neverPreferenceHit(name: string, place: NeverPlace = {}): NeverHit<NeverPreferenceMatcher> | undefined {
   const normalized = normalizeNeverName(name);

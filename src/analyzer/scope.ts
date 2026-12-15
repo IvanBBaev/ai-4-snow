@@ -103,6 +103,31 @@ class ScopeImpl implements Scope {
   }
 }
 
+/** A function the script defines: the walk sees its body. */
+export function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
+  if (callee.type === "FunctionExpression" || callee.type === "ArrowFunctionExpression") return true;
+  if (callee.type !== "Identifier") return false;
+  const binding = scopes.resolve(callee);
+  if (!binding || binding.definitions.length === 0) return false;
+  return binding.definitions.every(
+    (d) =>
+      d.kind === "function" ||
+      ((d.kind === "init" || d.kind === "assign") && (d.value?.type === "FunctionExpression" || d.value?.type === "ArrowFunctionExpression")),
+  );
+}
+
+/**
+ * Whether the text uses the global `name` only to call its methods (`gs.info(…)`): every word
+ * `name` in it, in strings and comments too, is followed by `.method(`. A write of it or of a member
+ * (`gs.info = f`, `this.gs = o`), or a use that hands it on, is not.
+ */
+export function onlyCalledIn(text: string, name: string): boolean {
+  for (const match of text.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])`, "g"))) {
+    if (!/^\s*\.\s*[A-Za-z_$][\w$]*\s*\(/.test(text.slice(match.index + name.length, match.index + name.length + 160))) return false;
+  }
+  return true;
+}
+
 export function analyzeScopes(program: Program): ScopeAnalysis {
   const global = new ScopeImpl("global", null, null);
   const programScope = new ScopeImpl("program", program, global);

@@ -246,7 +246,7 @@ test("in a script that does not parse, each character is judged a bounded number
   assert.deepEqual(findingsOf("var x = ;\nvar t = `a${x}\n// ai-4-snow ${x}`;"), [3]);
 });
 
-test("a script the analyzer failed on keeps the block: --force --write lowers ANALYZER-INTERNAL, never META-TRAILER-FORGED", () => {
+test("a script the analyzer failed on keeps the block: --force --write lowers neither ANALYZER-INTERNAL (FIX-112) nor META-TRAILER-FORGED", () => {
   // Knowledge that throws makes the analysis fail inside its fail-closed path.
   const broken = new Proxy(
     {},
@@ -274,6 +274,7 @@ test("a script the analyzer failed on keeps the block: --force --write lowers AN
     assert.equal(result.decision, "block");
     assert.equal(result.findings.find((f) => f.rule === RULE).action, "block");
     assert.ok(!result.forced.includes(RULE));
+    assert.ok(!result.forced.includes("ANALYZER-INTERNAL"));
   }
 });
 

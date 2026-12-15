@@ -77,6 +77,7 @@ import {
   NEVER_RULES,
   neverCallHit,
   neverClassCallHits,
+  neverEveryReceiverCallHits,
   neverNamesIn,
   normalizeNeverClass,
   neverPreferenceHit,
@@ -133,6 +134,7 @@ import { unloadedWrites } from "./scan-loads.js";
 import { scannedNames } from "./scan-names.js";
 import { scanText } from "./scan-text.js";
 import { windowedTables } from "./scan-windows.js";
+import { onlyCalledIn } from "./scope.js";
 import type { Source } from "./source.js";
 import { spelledNameTest } from "./spelled.js";
 import { DEFAULT_ES_LEVEL, ENGINE_VERSION, type Analysis, type AnalyzeOptions, type Finding } from "./types.js";
@@ -500,6 +502,16 @@ const MAX_SPELL_DEPTH = 8;
 const MAX_OPERAND = 512;
 /** A word that may name a method, in code or in a string. */
 const METHOD_WORD = /[A-Za-z_$][\w$]*/g;
+/** A name a method may have: what a string handed to a call may name (FIX-112). */
+const METHOD_NAME = /^[A-Za-z_$][\w$]*$/;
+/** The longest text of a value that names a reflective getter or its owner (`globalThis.Reflect.getOwnPropertyDescriptor`, spaced). */
+const MAX_GETTER_TEXT = 128;
+/** The local aliases followed in a row to Reflect, Object or a getter (`var R = Reflect; var S = R;`); past them a name is not followed, and its alias reads one the scan cannot (FIX-112). */
+const MAX_ALIAS_LINKS = 64;
+/** The getters whose call reads a member, or holds it as its descriptor's `value` (FIX-112). */
+const REFLECTIVE_GETTERS: ReadonlySet<string> = new Set(["Reflect.get", "Reflect.getOwnPropertyDescriptor", "Object.getOwnPropertyDescriptor"]);
+/** The calls that hand out an object's members' values, by names the scan cannot tell (FIX-112). */
+const REFLECTIVE_ENUMERATORS: ReadonlySet<string> = new Set(["Object.values", "Object.entries"]);
 /** The classes whose first argument is a record's table. */
 const RECORD_CLASSES: ReadonlySet<string> = new Set([
   "GlideRecord",
@@ -638,6 +650,11 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   /** The names the script declares or assigns: its own, not the platform's (B-259). */
   const declared = new Set<string>([...assignedAt.keys(), ...writtenOtherwise]);
   for (const match of m.matchAll(DECLARATION)) declared.add(match[1]!);
+  /** The script's own functions: declared by `function`, and by nothing else nor written (FIX-112). */
+  const ownFunctions = new Set<string>();
+  const otherDeclarations = new Set<string>();
+  for (const match of m.matchAll(DECLARATION)) (match[0].startsWith("function") ? ownFunctions : otherDeclarations).add(match[1]!);
+  for (const name of ownFunctions) if (assignedAt.has(name) || writtenOtherwise.has(name) || otherDeclarations.has(name)) ownFunctions.delete(name);
   const key = (spelling: Spelling): string => JSON.stringify(spelling);
   const union = (a: readonly Spelling[], b: readonly Spelling[]): Spelling[] => {
     const out = new Map<string, Spelling>();
@@ -1134,16 +1151,32 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 
   /** True when the member read by a literal key between `open` and `close` (`v['UpdateSetMover']`) is used as a class: built by `new`, called, a tag's function, or a call through it. */
   function keyClassUse(open: number, close: number): boolean {
-    const after = skip(close + 1);
     const { head, capped } = operandStart(open);
-    if (capped || m[after] === "(" || m[after] === "`" || newAt(head)) return true;
-    const paren = back(head - 1);
-    if (m[paren] === "(" && CLASS_ARGUMENT_CALLEES.has(stripGlobal(receiverBefore(paren) ?? "")) && (m[after] === "," || m[after] === ")")) return true;
-    if (m[after] !== ".") return false;
-    const word = wordAt(skip(after + 1));
-    if (word === undefined) return false;
-    const chain = chainFrom(skip(after + 1), decodeEscapes(word), skip(after + 1) + word.length);
-    return chain.capped || chainClassUse(["", ...chain.names], [close + 1, ...chain.ends], 0, close + 1);
+    return capped || classUseFrom(head, close);
+  }
+
+  /**
+   * True when the member that starts at offset `head` and ends at `close` is used as a class: built
+   * by `new`, called, a tag's function, the first argument of a class's callee, or a call through
+   * it; also in parentheses (`new (Reflect.get(o, 'X'))()`, FIX-112).
+   */
+  function classUseFrom(head: number, close: number): boolean {
+    // Out through each pair of parentheses around it, without recursion.
+    for (let from = head, to = close; ;) {
+      const after = skip(to + 1);
+      if (m[after] === "(" || m[after] === "`" || newAt(from)) return true;
+      const paren = back(from - 1);
+      if (m[paren] === "(" && CLASS_ARGUMENT_CALLEES.has(stripGlobal(receiverBefore(paren) ?? "")) && (m[after] === "," || m[after] === ")")) return true;
+      if (m[after] === ".") {
+        const word = wordAt(skip(after + 1));
+        if (word === undefined) return false;
+        const chain = chainFrom(skip(after + 1), decodeEscapes(word), skip(after + 1) + word.length);
+        return chain.capped || chainClassUse(["", ...chain.names], [to + 1, ...chain.ends], 0, to + 1);
+      }
+      if (m[paren] !== "(" || m[after] !== ")" || closeOf[paren] !== after) return false;
+      from = paren;
+      to = after;
+    }
   }
 
   /** True when the word ending just before offset `start` is `new`. */
@@ -2448,6 +2481,14 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       if (call) propertyWrite(start, `${name}()`, call.paren);
       else writes.push({ offset: start, what: name });
     }
+    // A property-write method too common to match on any receiver (`set`), called by its bare name
+    // in a script with `with`, directly or through `call` or `apply`: a write of the property it is
+    // given, as `GlideProperties.set(…)` inside `with (GlideProperties)` is (FIX-112, FIX-063's
+    // glideproperties-with).
+    if (hasWith && untypedPropertyMethods.has(name) && !declared.has(name)) {
+      const call = callAfter(start + raw.length);
+      if (call) propertyWrite(start, `${name}() inside with (which may be GlideProperties.set)`, call.paren ?? runNameAt(start + raw.length));
+    }
     // A preference method called by its bare name (inside `with`, B-259).
     if ((name === "setPreference" || name === "savePreference") && !declared.has(name)) {
       const call = callAfter(start + raw.length);
@@ -2589,6 +2630,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   chosenPreferenceCalls();
   /** Members by a computed name the scan cannot spell, where it stands (B-259 review round 8). */
   const unspelledMembers: number[] = [];
+  /** The brackets of such a member `o[k]`, by where it stands. */
+  const bracketsOf = new Map<number, [number, number]>();
   computedNames();
   // `Reflect.get(gs, 'setProperty')` and a method's name kept in a variable: the name alone counts.
   for (const s of strings) {
@@ -2714,6 +2757,434 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     unseenProperty(offset, what, "taken");
   }
 
+  reflectedMembers();
+  resultCalls();
+
+  /**
+   * A call of a function a call returns, given an object and a name (`lib.getter()(gs, k)`, also as
+   * a tag): one from code the scan does not see may read and call a member by the name it is given,
+   * as a getter read by reflection does (FIX-112). It counts as a member by a name the scan cannot
+   * spell, read from a value it cannot type (META-WRAPPER-INTERNAL on a wrapped run).
+   */
+  function resultCalls(): void {
+    for (let close = m.indexOf(")"); close !== -1; close = m.indexOf(")", close + 1)) {
+      const next = skip(close + 1);
+      const open = openOf[close]!;
+      if ((m[next] !== "(" && m[next] !== "`") || open < 0) continue;
+      const before = back(open - 1);
+      const c = m[before];
+      let word = "";
+      let start = before;
+      if (c !== undefined && isWordChar(c)) {
+        while (start > 0 && isWordChar(m[start - 1]!)) start--;
+        word = m.slice(start, before + 1);
+      }
+      if (c !== ")" && c !== "]" && (word === "" || CALL_KEYWORDS.has(word))) continue;
+      // The script's own function is scanned: a getter it returns counts where it stands.
+      if (ownFunctions.has(word) && m[back(start - 1)] !== ".") continue;
+      const end = m[next] === "(" ? closeOf[next]! : -1;
+      if (m[next] === "(" && (end <= next || argumentRanges(next, end).length < 2)) continue;
+      unspelledMembers.push(next);
+      if (!options.raw && m[next] === "(") internal(next, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
+    }
+  }
+
+  /**
+   * A member read by reflection (FIX-112): `Reflect.get(o, k)` reads `o[k]`, and a property
+   * descriptor of `o` at `k` (`Reflect.getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptor`)
+   * holds it as its `value` (the descriptor itself counts when no `.value` follows). Each name the
+   * scan spells counts as the member by that name does, called or taken: the update set's calls, a
+   * namespace's class word or a capitalised one used as a class, a write method, a property or
+   * preference method; one it cannot spell counts as a member by a computed name does
+   * (META-WRAPPER-INTERNAL, a switch in a script that names one or on a `--raw` run, a computed
+   * call). So does a getter, Reflect or an alias of either the scan does not see called where it
+   * stands (passed, stored, in a branch, read by a computed name), and an enumeration of an object's
+   * values (`Object.values`, `Object.entries`) of anything but a literal, which hands out its members.
+   */
+  function reflectedMembers(): void {
+    // Local names for Reflect, Object or a getter (`var R = Reflect`, `var g = Reflect.get`, `var S = R`), by the text of what they are written with.
+    const rootNames = new Map<string, string>([
+      ["Reflect", "Reflect"],
+      ["Object", "Object"],
+    ]);
+    const getterNames = new Map<string, string>();
+    /** Local names for an enumerator (`var v = Object.values`, `var { values } = Object`, a bare `values` in a script with `with (Object)`). */
+    const enumeratorNames = new Map<string, string>();
+    /** Where an alias's value, a destructuring's source or a `with` object names one: no read there. */
+    const sources = new Set<number>();
+    /** A value's text without spaces or the global object's names in front (`global.`, `globalThis.`, `this.`): a short text only. */
+    const short = (from: number, to: number): string =>
+      to - from > MAX_GETTER_TEXT
+        ? ""
+        : m
+            .slice(from, to)
+            .replace(/\s+/g, "")
+            .replace(/^(?:(?:global|globalThis|this)\.)+/, "");
+    /** The global a dotted name stands for, through the aliases known so far (`Reflect.get` for `R.get`). */
+    const resolved = (value: string): string => {
+      const dot = value.indexOf(".");
+      const root = rootNames.get(dot < 0 ? value : value.slice(0, dot));
+      if (root !== undefined) return dot < 0 ? root : `${root}${value.slice(dot)}`;
+      return getterNames.get(value) ?? value;
+    };
+    /** The global a value's text names whole (`Reflect`, `global.Reflect.get`, `R.get`), if any. */
+    const named = (from: number, to: number): string => resolved(short(from, to));
+    const written: Array<{ name: string; k: number; value: string }> = [];
+    for (const [name, sites] of assignedAt) {
+      for (const k of sites) {
+        const value = short(k, expressionEnd(k));
+        if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(value)) written.push({ name, k, value });
+      }
+    }
+    for (let links = 0, added = true; added && links < MAX_ALIAS_LINKS; links++) {
+      added = false;
+      for (const { name, k, value } of written) {
+        const meaning = resolved(value);
+        if (meaning === "Reflect" || meaning === "Object") {
+          if (!rootNames.has(name)) added = true;
+          rootNames.set(name, meaning);
+          sources.add(k);
+        } else if (REFLECTIVE_GETTERS.has(meaning)) {
+          if (!getterNames.has(name)) added = true;
+          getterNames.set(name, meaning);
+          sources.add(k);
+        } else if (REFLECTIVE_ENUMERATORS.has(meaning)) {
+          enumeratorNames.set(name, meaning);
+          sources.add(k);
+        }
+      }
+    }
+    // A getter destructured from its owner (`var { get } = Reflect`), and, fail closed, a bare
+    // getter's name anywhere in a script with `with` on its owner. A pattern the scan does not read
+    // whole leaves its source a read it cannot follow.
+    for (const { node, source } of patterns) {
+      const owner = source ? named(source[0], source[1]) : "";
+      if (owner !== "Reflect" && owner !== "Object") continue;
+      let whole = true;
+      for (const item of node.items) {
+        if (isPatternNode(item) || item.key === undefined || item.name === undefined) whole = false;
+        else if (REFLECTIVE_GETTERS.has(`${owner}.${item.key}`)) getterNames.set(item.name, `${owner}.${item.key}`);
+        else if (REFLECTIVE_ENUMERATORS.has(`${owner}.${item.key}`)) enumeratorNames.set(item.name, `${owner}.${item.key}`);
+      }
+      if (whole) sources.add(skip(source![0]));
+    }
+    for (const match of m.matchAll(WITH_HEAD)) {
+      const paren = match.index + match[0].length - 1;
+      const close = closeOf[paren] ?? -1;
+      const owner = close > paren ? named(paren + 1, close) : "";
+      if (owner !== "Reflect" && owner !== "Object") continue;
+      sources.add(skip(paren + 1));
+      for (const getter of [...REFLECTIVE_GETTERS, ...REFLECTIVE_ENUMERATORS]) {
+        const [root, method] = getter.split(".") as [string, string];
+        if (root !== owner || declared.has(method)) continue;
+        if (REFLECTIVE_GETTERS.has(getter)) getterNames.set(method, getter);
+        else enumeratorNames.set(method, getter);
+      }
+    }
+    /**
+     * The one name a bracketed key spells (`['get']`, `[k]` with `k` holding `'get'`, `['g' + 'et']`),
+     * read as B-036 tells a table (`spelledTables`): no name in a script with `with`, whose object
+     * may hold another, and only a plain one, as a pattern spells only its default (review round 2).
+     * Where that declines, `loose` holds what B-019's speller reads; no `name`: the bracket is unread.
+     */
+    const keyRead = (open: number, close: number): { name?: string; loose?: readonly string[] } => {
+      const key = skip(open + 1);
+      if (key >= close) return {};
+      const whole = (spelled: { spellings: Spelling[]; end: number }): string[] | undefined =>
+        skip(spelled.end) === close && spelled.spellings.every((sp) => sp.every((part) => part !== null))
+          ? [...new Set(spelled.spellings.map((sp) => sp.join("")))]
+          : undefined;
+      const loose = whole(spellExpression(key, 0));
+      if (loose === undefined) return {};
+      if (hasWith && /[A-Za-z_$\\]/.test(m.slice(key, close))) return { loose };
+      let tied: string[] | undefined;
+      tying = true;
+      try {
+        tied = whole(spellExpression(key, 0));
+      } finally {
+        tying = false;
+      }
+      return tied?.length === 1 ? { name: tied[0]! } : { loose };
+    };
+    const keyName = (open: number, close: number): string | undefined => keyRead(open, close).name;
+    /**
+     * Whether Object alone, its text from `at` to `end`, hands nothing on: a test (`x instanceof
+     * Object`, `typeof Object`, a comparison), a call or `new` of Object itself, an object literal's
+     * key, or the member of a value other than the global object (`java.lang.Object`). Bracketed
+     * (`this['Object']`), only a call of it.
+     */
+    const objectHandsNothing = (at: number, end: number, bracketed: boolean): boolean => {
+      const after = skip(end + 1);
+      if (m[after] === "(") return true;
+      if (bracketed) return false;
+      let before = back(at - 1);
+      if (m[before] === "." && m[before - 1] !== ".") {
+        const receiver = receiverBefore(before);
+        if (receiver === undefined || !/^(?:(?:global|globalThis|this)\.)*(?:global|globalThis|this)$/.test(receiver)) return true;
+        before = back(operandStart(before).head - 1);
+      }
+      let word = before;
+      while (word > 0 && isWordChar(m[word - 1]!)) word--;
+      if (isWordChar(m[before] ?? " ") && ["instanceof", "typeof", "new"].includes(m.slice(word, before + 1))) return true;
+      if (m.startsWith("==", after) || m.startsWith("!=", after)) return true;
+      if (m[before] === "=" && (m[before - 1] === "=" || m[before - 1] === "!")) return true;
+      return m[after] === ":" && (m[before] === "{" || m[before] === ",");
+    };
+    /**
+     * A dotted chain (`chainFrom`), also through bracketed names it spells as one string
+     * (`Object['values']`); `unread`: it stops at a bracket whose name the scan cannot spell so.
+     */
+    const reflectChain = (first: string, firstEnd: number): { names: string[]; ends: number[]; unread: boolean } => {
+      const names = [first];
+      const ends = [firstEnd];
+      let k = skip(firstEnd);
+      while (names.length < MAX_CHAIN) {
+        if (m[k] === "." && m[k + 1] !== ".") {
+          const w = skip(k + 1);
+          const word = wordAt(w);
+          if (word === undefined || /^\d/.test(word)) break;
+          names.push(decodeEscapes(word));
+          ends.push(w + word.length);
+          k = skip(w + word.length);
+        } else if (m[k] === "[" && memberBracket(back(k - 1))) {
+          const close = closeOf[k]!;
+          const name = close > k ? keyName(k, close) : undefined;
+          if (name === undefined) return { names, ends, unread: true };
+          names.push(name);
+          ends.push(close + 1);
+          k = skip(close + 1);
+        } else break;
+      }
+      return { names, ends, unread: false };
+    };
+    // Reflect or Object as a bracketed member (`this['Reflect']`, `global[k]` with `k` holding
+    // `'Object'`), as the dotted member of anything is read; a bracketed member of anything by a
+    // name the scan reads only loosely (a pattern's default, a name a `with` object may shadow)
+    // may be either, as the value may be the global object (review rounds 2 and 3).
+    const heads: Array<{ at: number; name: string; end: number; bracketed: boolean }> = [];
+    for (let k = m.indexOf("["); k !== -1; k = m.indexOf("[", k + 1)) {
+      const close = closeOf[k]!;
+      if (close <= k || !memberBracket(back(k - 1))) continue;
+      const read = keyRead(k, close);
+      const owners = read.name !== undefined ? [read.name] : read.loose !== undefined ? ["Reflect", "Object"] : [];
+      for (const name of owners) {
+        if ((name === "Reflect" || name === "Object") && !declared.has(name)) heads.push({ at: skip(k + 1), name, end: close + 1, bracketed: true });
+      }
+    }
+    const local = [...rootNames.keys(), ...getterNames.keys(), ...enumeratorNames.keys()].map((name) => name.replace(/[$]/g, "\\$")).join("|");
+    for (const match of m.matchAll(new RegExp(`(?<![\\w$])(?:${local})(?![\\w$])`, "g"))) {
+      heads.push({ at: match.index, name: decodeEscapes(match[0]), end: match.index + match[0].length, bracketed: false });
+    }
+    for (const head of heads) {
+      // The getter: `Reflect.get`, a descriptor's getter or an alias of one, then `.call` or `.apply`, then `(`.
+      const { bracketed } = head;
+      const chain = reflectChain(head.name, head.end);
+      const parts = [...chain.names];
+      const ends = [...chain.ends];
+      if (parts[0] === "global" || parts[0] === "globalThis") {
+        parts.shift();
+        ends.shift();
+      }
+      // The script's own Reflect or Object is no getter, nor is a member named like a local alias
+      // (`o.R`), nor a name written there (`var R = Reflect`: its reads are judged).
+      const global = parts[0] === "Reflect" || parts[0] === "Object";
+      if (
+        !bracketed &&
+        ((global && declared.has(parts[0]!)) || (!global && m[back(head.at - 1)] === ".") || sources.has(head.at) || (parts.length === 1 && assigned(head.end)))
+      )
+        continue;
+      const chainEnd = ends[ends.length - 1]! - 1;
+      let getter: string | undefined;
+      let used = 0;
+      const alias = getterNames.get(parts[0]!);
+      const owner = bracketed ? parts[0] : rootNames.get(parts[0]!);
+      const enumerator = bracketed ? undefined : enumeratorNames.get(parts[0]!);
+      if (alias !== undefined && owner === undefined) {
+        getter = alias;
+        used = 1;
+      } else if (owner !== undefined && parts.length >= 2 && REFLECTIVE_GETTERS.has(`${owner}.${parts[1]}`)) {
+        getter = `${owner}.${parts[1]}`;
+        used = 2;
+      }
+      // A bracket whose name the scan cannot spell, on Reflect, Object, a getter or an enumerator: a
+      // member by a name it cannot resolve, which may be a getter or a method that runs one.
+      const run = getter !== undefined && (parts[used] === "call" || parts[used] === "apply" || parts[used] === "bind") ? parts[used] : undefined;
+      if (
+        chain.unread &&
+        ((owner !== undefined && parts.length === 1) ||
+          (enumerator !== undefined && parts.length === 1) ||
+          (getter !== undefined && parts.length === used + (run ? 1 : 0)))
+      ) {
+        unreadMember(head.at, chainEnd);
+        continue;
+      }
+      if (getter === undefined) {
+        // Another member of Reflect or Object (`Reflect.apply`, `Object.keys`) reads none by reflection,
+        // nor does Object where it hands nothing on (`x instanceof Object`, `Object(x)`); an enumeration
+        // of values hands out every member of anything but a literal, and Reflect, Object, an
+        // enumerator or an alias alone may be called where the scan does not see it.
+        const paren = skip(chainEnd + 1);
+        const enumeration =
+          enumerator !== undefined ? parts.length === 1 : owner === "Object" && parts.length === 2 && REFLECTIVE_ENUMERATORS.has(`Object.${parts[1]}`);
+        if (enumeration && m[paren] === "(") {
+          // A literal, or JSON.parse's result, is data: no global is behind it.
+          const arg = skip(paren + 1);
+          const data = "{[".includes(m[arg] ?? "") || /^JSON\s*\.\s*parse\s*\(/.test(m.slice(arg, arg + 24));
+          if (!data) unreadMember(head.at, closeOf[paren]! >= 0 ? closeOf[paren]! : chainEnd, true);
+        } else if (enumeration) unreadMember(head.at, chainEnd, true);
+        else if (owner !== undefined && parts.length === 1 && !(owner === "Object" && objectHandsNothing(head.at, chainEnd, bracketed)))
+          unreadMember(head.at, chainEnd);
+        continue;
+      }
+      // A property of the getter (`Reflect.get.length`) reads none.
+      if (parts.length > used + (run ? 1 : 0)) continue;
+      const paren = skip(ends[ends.length - 1]!);
+      let close = m[paren] === "(" ? (closeOf[paren] ?? -1) : -1;
+      if (close < 0) {
+        unreadMember(head.at, chainEnd);
+        continue;
+      }
+      let args = argumentRanges(paren, close);
+      // `Reflect.get.bind(t, o)(k)`: the bound arguments, then those of the call of what it binds.
+      if (run === "bind") {
+        const next = skip(close + 1);
+        const nextClose = m[next] === "(" ? (closeOf[next] ?? -1) : -1;
+        if (nextClose < 0) {
+          unreadMember(head.at, close);
+          continue;
+        }
+        args = [...args.slice(1), ...argumentRanges(next, nextClose)];
+        close = nextClose;
+      }
+      // Where the member ends: the call, or a descriptor's `.value` right after it.
+      let end = close;
+      if (getter !== "Reflect.get") {
+        const dot = skip(close + 1);
+        const at = skip(dot + 1);
+        if (m[dot] === "." && m[dot + 1] !== "." && wordAt(at) === "value") end = at + "value".length - 1;
+      }
+      const start = head.at;
+      if (run === "call") args = args.slice(1);
+      else if (run === "apply") {
+        const list = args[1];
+        const open = list ? skip(list[0]) : -1;
+        const listEnd = open >= 0 && m[open] === "[" ? (closeOf[open] ?? -1) : -1;
+        args = listEnd > open && skip(listEnd + 1) === list![1] ? argumentRanges(open, listEnd) : [];
+      }
+      const [first, second] = args;
+      const spread = (range: [number, number] | undefined): boolean => range !== undefined && m.startsWith("...", skip(range[0]));
+      if (!first || !second || spread(first) || spread(second)) {
+        unreadMember(paren, end);
+        continue;
+      }
+      const keyAt = skip(second[0]);
+      const spelled = spellExpression(keyAt, 0);
+      const names =
+        skip(spelled.end) === second[1] && spelled.spellings.every((sp) => sp.every((part) => part !== null))
+          ? [...new Set(spelled.spellings.map((sp) => sp.join("")))]
+          : undefined;
+      if (names === undefined) {
+        unreadMember(keyAt, end);
+        continue;
+      }
+      // The receiver: a dotted name or `new` of a class that is the whole first argument, else one the scan cannot type.
+      const from = skip(first[0]);
+      const to = back(first[1] - 1) + 1;
+      const text = m.slice(from, to);
+      const receiver = /^[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*$/.test(text)
+        ? receiverBefore(to)
+        : /^new\b/.test(text) && m[back(to - 1)] === ")"
+          ? newBefore(to)
+          : undefined;
+      const root = receiver?.split(".")[0];
+      const namespace =
+        (root !== undefined && (isNamespaceName(stripGlobal(receiver!)) || namespaceLocals.has(root) || (!declared.has(root) && isNamespaceName(receiver!)))) ||
+        spellsNamespace(from, to);
+      const call = callAfter(end + 1);
+      if (!options.raw) {
+        const scope = names.find((n) => SCOPE_MEMBERS.has(n));
+        if (scope !== undefined) internal(keyAt, (where, snippet) => scopeMemberFinding(scope, where, snippet));
+      }
+      for (const name of names) {
+        const what = `${receiver ?? "…"}['${name}']`;
+        if (NEVER_DML_METHODS.has(name)) writes.push({ offset: keyAt, what: name, ops: neverMethodOps(name) });
+        callReference(keyAt, name, receiver);
+        if (namespace) classWordHit(keyAt, what, name, true);
+        else if (classUseFrom(start, end)) classWordHit(keyAt, `…['${name}']`, name, false);
+        if (call) {
+          methodCall(keyAt, name, receiver, call.paren, skip(to));
+          if (name === "set" && stripGlobal(receiver ?? "") === "GlideProperties") propertyWrite(keyAt, "GlideProperties.set()", call.paren);
+          continue;
+        }
+        if (name === "setProperty" || untypedPropertyMethods.has(name)) writes.push({ offset: keyAt, what: name });
+        if (name === "setPreference" || name === "savePreference") preferenceWrite(keyAt, name, undefined);
+      }
+    }
+    unknownDescriptorGetters(rootNames, getterNames);
+  }
+
+  /**
+   * A descriptor's getter read as a member of a value the scan does not name as Reflect, Object or
+   * an alias of either (`[Object][0].getOwnPropertyDescriptor`), or by a bare name it does not
+   * know: a member by reflection it cannot read (FIX-112).
+   */
+  function unknownDescriptorGetters(rootNames: ReadonlyMap<string, string>, getterNames: ReadonlyMap<string, string>): void {
+    for (const match of m.matchAll(/(?<![\w$])getOwnPropertyDescriptor(?![\w$])/g)) {
+      const dot = back(match.index - 1);
+      if (m[dot] === ".") {
+        const receiver = m[dot - 1] === "." ? undefined : receiverBefore(m[dot - 1] === "?" ? dot - 1 : dot);
+        if (receiver !== undefined && rootNames.has(receiver.split(".").pop()!)) continue;
+      } else if (getterNames.has(match[0]) || declared.has(match[0])) continue;
+      unreadMember(match.index, match.index + match[0].length - 1);
+    }
+  }
+
+  /**
+   * A member by reflection whose name the scan cannot spell, ending at `end`: as a member by a
+   * computed name is. `handed`: an enumeration hands out every member, whatever reads its result.
+   */
+  function unreadMember(at: number, end: number, handed = false): void {
+    if (handed || !dataRead(end + 1)) unspelledMembers.push(at);
+    if (!options.raw) internal(at, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
+    if (callAfter(end + 1)) {
+      writes.push({ offset: at, what: "a computed call", ops: NEVER_OPS });
+      anyMethodCalls.push(at);
+    }
+  }
+
+  /**
+   * Where the name a function run through `call` or `apply` is given starts, after the word that
+   * ends at `end` (`f.call(t, name, …)`, `f.apply(t, [name, …])`): the offset before it, as a
+   * call's `(` is, for the spelling of its first argument; undefined where the scan cannot tell.
+   */
+  function runNameAt(end: number): number | undefined {
+    const w = skip(skip(end) + 1);
+    const how = wordAt(w);
+    const paren = skip(w + (how?.length ?? 0));
+    if (m[paren] !== "(" || closeOf[paren]! < 0) return undefined;
+    const second = argumentRanges(paren, closeOf[paren]!)[1];
+    if (second === undefined) return undefined;
+    if (how === "call") return second[0] - 1;
+    const list = skip(second[0]);
+    return m[list] === "[" ? list : undefined;
+  }
+
+  /** The arguments of the call whose `(` is at `open` and `)` at `close`: where each starts and ends, at their own level. */
+  function argumentRanges(open: number, close: number): Array<[number, number]> {
+    const out: Array<[number, number]> = [];
+    let from = open + 1;
+    for (let at = open + 1; at < close; at++) {
+      const c = m[at]!;
+      if ("([{".includes(c) && closeOf[at]! > at && closeOf[at]! < close) at = closeOf[at]!;
+      else if (c === ",") {
+        out.push([from, at]);
+        from = at + 1;
+      }
+    }
+    if (out.length > 0 || skip(from) < close) out.push([from, close]);
+    return out;
+  }
+
   /**
    * A member read by a computed name other than one string literal (FIX-041): `x[k]`, `x?.[k]`, and
    * a computed key `{ [k]: v }`, which may destructure. A name the scan spells (literals joined by
@@ -2747,7 +3218,10 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       if (member) {
         const receiver = receiverBefore(at) ?? newBefore(at);
         if (names !== undefined) for (const name of new Set(names)) callReference(key, name, receiver);
-        else if (read && !dataRead(close + 1)) unspelledMembers.push(key);
+        else if (read && !dataRead(close + 1)) {
+          unspelledMembers.push(key);
+          bracketsOf.set(key, [at, close]);
+        }
       }
       if (names === undefined) {
         if (read && !options.raw) internal(key, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
@@ -2829,6 +3303,9 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   // A member by a name the scan cannot spell (`gs[k]`, called or not), in a script whose code or
   // strings name a method of a call matcher on every receiver (`setCurrentUpdateSetId`): that call
   // (B-259 review round 8), as a computed call is a write of a listed table the script names (B-019).
+  // On a `--raw` run, which posts no wrapper to refuse such a read (META-WRAPPER-INTERNAL), the never
+  // list cannot be excluded: each such call, whatever the script names (FIX-112; counted below).
+  let rawSwitches: ReturnType<typeof neverEveryReceiverCallHits> = [];
   if (unspelledMembers.length > 0) {
     const named = new Map<string, { h: NonNullable<ReturnType<typeof neverCallHit>>; word: string }>();
     const seen = new Set<string>();
@@ -2841,6 +3318,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         if (h && !named.has(h.matcher.id)) named.set(h.matcher.id, { h, word });
       }
     }
+    if (options.raw) rawSwitches = neverEveryReceiverCallHits().filter((h) => !named.has(h.matcher.id));
     for (const offset of unspelledMembers) {
       for (const { h, word } of named.values())
         hit(offset, h.row.rule, "a member the scan cannot name", neverCallEffect(h, `by a name the scan cannot spell, in a script that names ${word}`));
@@ -3082,6 +3560,32 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     return ALONE_CALLS.has(global) && usedOnlyToCall(global.split(".")[0]!);
   };
 
+  // On a `--raw` run, a member by a name the scan cannot spell is each switch method (FIX-112),
+  // unless it is only printed: a whole argument of a `gs` log call (`gs.info(row[k])`), in a script
+  // that uses `gs` only to call its methods, is data.
+  const printedMember = (offset: number): boolean => {
+    const brackets = bracketsOf.get(offset);
+    if (brackets === undefined) return false;
+    const { head, capped } = operandStart(brackets[0]);
+    const before = back(head - 1);
+    const after = m[skip(brackets[1] + 1)];
+    if (capped || (m[before] !== "(" && m[before] !== ",") || (after !== ")" && after !== ",")) return false;
+    const paren = m[before] === "(" ? before : openParen(before - 1);
+    const name = paren === undefined ? undefined : receiverBefore(paren);
+    const global = name === undefined ? undefined : stripGlobal(name);
+    return global !== undefined && global.startsWith("gs.") && ALONE_CALLS.has(global) && onlyCalledIn(source.text, "gs");
+  };
+  for (const offset of rawSwitches.length > 0 ? unspelledMembers : []) {
+    if (printedMember(offset)) continue;
+    for (const h of rawSwitches)
+      hit(
+        offset,
+        h.row.rule,
+        "a member the scan cannot name",
+        neverCallEffect(h, "by a name the scan cannot spell, on a --raw run, which has no wrapper to refuse it"),
+      );
+  }
+
   // A `javascript:` value (B-018). The scan follows no variable and no `+`, so a string literal
   // is judged as a part with text the scan cannot see before and after it: each of its scripts
   // must pass as rules/query-script.ts judges a string it cannot follow, its last script must end
@@ -3142,6 +3646,18 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     );
   }
 
+  // The name of a method of a call matcher on every receiver (`'setCurrentApplicationId'`), a whole
+  // argument of a call other than a query, a string test, a record's getter or a `gs` log call:
+  // handed to code that may read that member of what it is given and call it (FIX-112).
+  for (const s of strings) {
+    if (!METHOD_NAME.test(s.value)) continue;
+    const h = neverCallHit(undefined, s.value);
+    const before = m[back(s.start - 1)];
+    const after = m[skip(s.end)];
+    if (!h || (before !== "(" && before !== ",") || (after !== ")" && after !== ",") || alone(s)) continue;
+    hit(s.start, h.row.rule, `'${s.value}' handed to a call`, neverCallEffect(h, "a name handed to code the scan cannot follow, which may read and call it"));
+  }
+
   // PERF-HUGE-TABLE (FIX-006): a huge table named in a literal, with no window the scan can tie to its queries (FIX-125).
   const literals = [
     ...strings,
@@ -3187,21 +3703,23 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
 // Fail closed
 
 /**
- * The finding for a crash of the analyzer: a block to report. It names the unlock only for a script
- * the text scan found a W or X finding in (`writes`), as `next` does (FIX-026, FIX-009).
+ * The finding for a crash of the analyzer (FIX-112): the walk did not complete, so the never list
+ * cannot be excluded, and only the text scan, with its limits, judged the script. Like a scan that
+ * fails (B-259 review round 7), it names no flag and no flag sends it (`resolve: "none"`), on every
+ * profile, whatever the scan found (FIX-026 and FIX-009 named `--force --write` for a script that
+ * writes).
  */
-export function internalFinding(error: unknown, writes = false): Finding {
+export function internalFinding(error: unknown): Finding {
   return {
     rule: ANALYZER_INTERNAL,
     action: "block",
-    resolve: "approve",
+    resolve: "none",
     line: 0,
     column: 0,
     snippet: "",
     message:
-      `The analyzer failed on this script (${errorMessage(error)}), so the script was not checked. ` +
-      "This is a bug in ai-4-snow, not in the script: report the failure to the user.",
-    ...(writes ? { unlock: "--force --write" } : {}),
+      `The analyzer failed on this script (${errorMessage(error)}), so it could not check the script against the never list, ` +
+      "and no flag sends it. This is a bug in ai-4-snow, not in the script.",
   };
 }
 
@@ -3245,10 +3763,10 @@ export function internalErrorOf(error: unknown): NonNullable<Analysis["internalE
 }
 
 /**
- * Runs `analyze` and turns any exception into an ANALYZER-INTERNAL analysis, with the
- * fallback scan's findings when that scan still works; when it fails too, one ANALYZER-INTERNAL
- * that no flag lowers (B-259 review round 7). `internalError` carries the stack for the history
- * entry.
+ * Runs `analyze` and turns any exception into an ANALYZER-INTERNAL analysis that no flag lowers
+ * (FIX-112), with the fallback scan's findings when that scan still works; when it fails too, one
+ * ANALYZER-INTERNAL that names both failures (B-259 review round 7). `internalError` carries the
+ * stack for the history entry.
  */
 export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analyze: () => Analysis): Analysis {
   try {
@@ -3259,12 +3777,9 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
       engine: ENGINE_VERSION,
       target: { es: options.es ?? DEFAULT_ES_LEVEL },
       parsed: false,
-      // A W or X finding waits for an approval; with one of the never list, no flag unlocks the script.
-      // When the text scan fails too, one ANALYZER-INTERNAL that no flag lowers (B-259 review round 7).
-      findings:
-        scan.error === undefined
-          ? [internalFinding(error, scan.findings.some((f) => f.resolve === "approve") && !scan.findings.some((f) => f.never)), ...scan.findings]
-          : [scanFailedFinding(scan.error, error)],
+      // The walk did not complete: an ANALYZER-INTERNAL that no flag lowers beside the text scan's
+      // findings (FIX-112); when the text scan fails too, one that names both (B-259 review round 7).
+      findings: scan.error === undefined ? [internalFinding(error), ...scan.findings] : [scanFailedFinding(scan.error, error)],
       internalError: internalErrorOf(error),
     };
   }

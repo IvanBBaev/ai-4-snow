@@ -523,10 +523,11 @@ Every `run` is analysed before anything is sent (parsing, ES level, writes, side
 A script that fails the gate exits 3 with `failure: "blocked"`, `ran: "no"`, the findings in
 `analysis` (blocks first) and a `next` sentence that says exactly what to do: fix the findings
 with `resolve: "fix"`, or show the script to the user and rerun with the flags it names. Syntax
-errors are never forceable. In a script only a text scan judged (Rhino-only syntax the analyzer
-cannot parse, `ES-RHINO-EXT`, or a script it failed on, `ANALYZER-INTERNAL`) `--force` lowers
-nothing without `--write`, since the scan can miss a write, and nothing at all on a protected
-instance. Warnings do not stop the run; they come back in `analysis`.
+errors are never forceable, nor is an analysis that did not complete (`ANALYZER-INTERNAL`, on any
+profile: the never list cannot be excluded, FIX-112). In a script only a text scan judged
+(Rhino-only syntax the analyzer cannot parse, `ES-RHINO-EXT`) `--force` lowers nothing without
+`--write`, since the scan can miss a write, and nothing at all on a protected instance. Warnings
+do not stop the run; they come back in `analysis`.
 
 - Writes (`insert`, `update`, `deleteRecord`, `setWorkflow(false)`, …) need
   `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need

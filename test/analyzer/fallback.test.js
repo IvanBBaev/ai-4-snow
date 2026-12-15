@@ -795,6 +795,30 @@ test("the scan is linear on adversarial input", () => {
   ];
   const repeatTo = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
   const tables = (size) => Array.from({ length: size / 40 }, (_, i) => `g = new GlideRecord('t${i}'); g.update();`).join("\n");
+  // FIX-112: members read by reflection, through aliases, `.bind`, `with` and destructuring, values
+  // enumerated, string arguments that name a switch method, calls of a call's result, and a bare
+  // property-write method inside `with`, called or run through `call` or `apply`.
+  const reflection = [
+    "Reflect.get(",
+    "Reflect.get(gs,'x')(",
+    "var R=Reflect;R.get(o,k);",
+    "Reflect.get.bind(o,",
+    "Object.getOwnPropertyDescriptor(o,k).value(",
+    "with(Reflect)get(",
+    "var{get}=Reflect;",
+    "f(Reflect,",
+    "[Reflect][0].get(",
+    "Object.values(",
+    "x.getOwnPropertyDescriptor(",
+    "var S=R;",
+    "f('setCurrentApplicationId',",
+    "f()(",
+    "with(o){set(",
+    "with(o){set.call(t,",
+    "with(o){set.apply(t,[",
+    "Object.values(gs);\n",
+    "o.getOwnPropertyDescriptor;\n",
+  ];
   const pad = `/*${"x".repeat(2100)}*/`;
   const chain = (links) =>
     Array.from({ length: links }, (_, i) => `var k${links - i} = k${links - i - 1};`)
@@ -811,9 +835,18 @@ test("the scan is linear on adversarial input", () => {
     ["a padded parameter pattern", repeatTo(`function f(a ${pad}, { Commit: C }) {}\n`)],
     ["a long string beside a namespace", repeatTo(`var t = '${"x".repeat(2100)}' && x_kg_app; t.Commit;\n`)],
     ["sequences before a namespace", (size) => `${"a=(b,".repeat(Math.ceil(size / 5))}\nb = x_kg_app;`],
+    // FIX-112: reflection at length.
+    ["getters inside one another", (size) => `${"Reflect.get(".repeat(Math.ceil(size / 13))}${")".repeat(Math.ceil(size / 13))}`],
+    ["an alias of Reflect read again and again", (size) => `var R = Reflect;\n${"R.get(o, k);".repeat(Math.ceil(size / 12))}`],
+    [
+      "aliases of Reflect in a row",
+      (size) => `var a0 = Reflect;\n${Array.from({ length: Math.ceil(size / 20) }, (_, i) => `var a${i + 1} = a${i};`).join("\n")}`,
+    ],
+    ["Reflect handed on again and again", (size) => `f(${"Reflect, ".repeat(Math.ceil(size / 9))}0);`],
+    ["calls of calls' results in a row", (size) => `${"f()".repeat(Math.ceil(size / 3))}(1);`],
   ];
   const shapes = [
-    ...[...units, ...classWords, ...pastCaps, ...wholeReads].map((unit) => [JSON.stringify(unit), repeatTo(unit)]),
+    ...[...units, ...classWords, ...pastCaps, ...wholeReads, ...reflection].map((unit) => [JSON.stringify(unit), repeatTo(unit)]),
     ["a table per line", tables],
     ...long,
   ];
@@ -831,7 +864,7 @@ test("the scan is linear on adversarial input", () => {
   for (const [what, text] of deep) assertLinear(scan, text, [250, 8_000], 8, what);
 });
 
-test("an analyzer crash fails closed with ANALYZER-INTERNAL, the fallback findings and the stack", () => {
+test("an analyzer crash fails closed with an ANALYZER-INTERNAL that names no flag, the fallback findings and the stack (FIX-112)", () => {
   const source = createSource("var gr = new GlideRecord('incident');\ngr.deleteMultiple();");
   const analysis = analyzeFailClosed(source, {}, () => {
     throw new TypeError("boom");
@@ -841,12 +874,15 @@ test("an analyzer crash fails closed with ANALYZER-INTERNAL, the fallback findin
   assert.deepEqual(
     analysis.findings.map((f) => [f.rule, f.action, f.resolve, f.line]),
     [
-      [ANALYZER_INTERNAL, "block", "approve", 0],
+      [ANALYZER_INTERNAL, "block", "none", 0],
       ["WRITE-BULK", "block", "approve", 2],
     ],
   );
-  assert.match(analysis.findings[0].message, /TypeError: boom/);
-  assert.equal(analysis.findings[0].unlock, "--force --write");
+  assert.match(
+    analysis.findings[0].message,
+    /^The analyzer failed on this script \(TypeError: boom\), so it could not check the script against the never list, and no flag sends it\./,
+  );
+  assert.equal(analysis.findings[0].unlock, undefined);
   assert.equal(analysis.internalError.message, "TypeError: boom");
   assert.match(analysis.internalError.stack, /TypeError: boom\n\s+at /);
 
@@ -854,10 +890,10 @@ test("an analyzer crash fails closed with ANALYZER-INTERNAL, the fallback findin
     throw "not an Error";
   });
   assert.deepEqual(thrown.internalError, { message: "not an Error" });
-  // FIX-009: the finding says what its next says: report it, and no unlock where no write was found.
+  // FIX-009: the finding says what its next says; FIX-112: no unlock, whatever the scan found.
   assert.equal(
     thrown.findings[0].message,
-    "The analyzer failed on this script (not an Error), so the script was not checked. This is a bug in ai-4-snow, not in the script: report the failure to the user.",
+    "The analyzer failed on this script (not an Error), so it could not check the script against the never list, and no flag sends it. This is a bug in ai-4-snow, not in the script.",
   );
   assert.equal("unlock" in thrown.findings[0], false);
   const failedOn = (script) =>
@@ -942,25 +978,29 @@ test("a text scan that fails leaves an ANALYZER-INTERNAL that no flag lowers (B-
       [],
       "block",
     ),
-    "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent. Report the failure to the user.",
+    "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent, and no flag sends it. Report the failure to the user.",
   );
 });
 
-test("the policy sends an ANALYZER-INTERNAL script only with --force and --write", () => {
+// FIX-112 retires B-209's contract, which sent a script the analyzer failed on with --force --write
+// on a profile that is not protected: the walk did not complete, so the never list cannot be excluded.
+test("what the analysis cannot complete or resolve is refused on every profile: the policy sends no ANALYZER-INTERNAL script, not with --force --write", () => {
   const rules = new Map(FALLBACK_RULES.map((r) => [r.id, r]));
   const findings = analyzeFailClosed(createSource("x();"), {}, () => {
     throw new Error("boom");
   }).findings;
-  const decide = (flags) =>
-    decidePrerun({ findings, rules, flags: { write: false, allow: [], force: false, allowProtected: false, ...flags }, context: { protected: false } })
+  const decide = (flags, isProtected = false) =>
+    decidePrerun({ findings, rules, flags: { write: false, allow: [], force: false, allowProtected: false, ...flags }, context: { protected: isProtected } })
       .decision;
   assert.equal(decide({}), "block");
   assert.equal(decide({ force: true }), "block");
   assert.equal(decide({ write: true, reason: "r" }), "block");
-  assert.equal(decide({ force: true, write: true, reason: "r" }), "warn");
+  assert.equal(decide({ force: true, write: true, reason: "r" }), "block");
+  assert.equal(decide({ force: true, write: true, reason: "r", allowHeavy: true }), "block");
+  assert.equal(decide({ force: true, allowProtected: true, reason: "r" }, true), "block");
 });
 
-test("an analyzer failure's next says to report it and names --force --write only for a script that writes", () => {
+test("an analyzer failure's next says to report it and names no flag, as none sends the script (FIX-112)", () => {
   const failed = (script, flags = {}) => {
     const { findings } = analyzeFailClosed(createSource(script), {}, () => {
       throw new RangeError("Maximum call stack size exceeded");
@@ -973,13 +1013,14 @@ test("an analyzer failure's next says to report it and names --force --write onl
     });
     return [policy.decision, nextStep(policy.findings, policy.refused, policy.decision)];
   };
-  const report = "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent. Report the failure to the user.";
+  const report =
+    "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent, and no flag sends it. Report the failure to the user.";
   assert.deepEqual(failed("var gr = new GlideRecord('incident');\ngr.query();\nreturn gr.getRowCount();"), ["block", report]);
-  // Only the user may send a script that writes unchecked (--write with --force).
-  const unchecked = `${report} This script writes data or calls out. Show it to the user; only if they approve, rerun with --force --write --reason "<why>".`;
+  // A script that writes is not sent either: no flag is named, not --write for its write.
   const write = "var gr = new GlideRecord('incident');\ngr.deleteMultiple();";
-  assert.deepEqual(failed(write), ["block", unchecked]);
-  assert.deepEqual(failed(write, { write: true, reason: "r" }), ["block", unchecked]);
+  assert.deepEqual(failed(write), ["block", report]);
+  assert.deepEqual(failed(write, { write: true, reason: "r" }), ["block", report]);
+  assert.deepEqual(failed(write, { write: true, force: true, reason: "r" }), ["block", report]);
 });
 
 test("a script that does not parse gets PERF-HUGE-TABLE (medium) when a literal is a huge table's name and its query has no sys_created_on window (FIX-006)", () => {

@@ -60,8 +60,9 @@ export const RULE_CATALOG: RuleCatalog = new Map<string, RuleDef>(
 
 export const MAX_SHOWN_FINDINGS = 10;
 
-/** The first sentence of `next` when the analyzer failed (ANALYZER-INTERNAL): nothing was sent. */
-const ANALYZER_FAILED = "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent. Report the failure to the user.";
+/** The first sentence of `next` when the analyzer failed (ANALYZER-INTERNAL): nothing was sent, and no flag sends it (FIX-112). */
+const ANALYZER_FAILED =
+  "The analyzer failed on this script (a bug in ai-4-snow), so it was not checked and not sent, and no flag sends it. Report the failure to the user.";
 
 /** What `next` asks for before the consent to a write on a table the analyzer cannot resolve (B-036): the person sees which tables, and how many records. */
 const COUNT_FIRST =
@@ -266,18 +267,18 @@ export function nextStep(
   // Counted as the agent sees them: one entry per rule and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
   const fix = blocks.filter((f) => f.resolve === "fix");
-  // A script the analyzer failed on is sent unchecked only as an approved write (--force
-  // --write): without a write finding, `next` names no flag, only the bug to report.
+  // A script the analyzer failed on is never sent (FIX-112): `next` names no flag, only the bug to
+  // report, as no approval of another finding sends it.
   const failed = blocks.some((f) => f.rule === ANALYZER_INTERNAL);
-  const writes = findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R");
-  const approve = blocks.filter((f) => f.resolve === "approve" && f.unlock && (writes || !failed));
+  const approve = failed ? [] : blocks.filter((f) => f.resolve === "approve" && f.unlock);
   const parts: string[] = failed ? [ANALYZER_FAILED] : [];
   if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
   // FIX-009: the text scan can miss a write, so an unparsed script is forced only as an approved write.
-  if (force.needsWrite) parts.push("The analyzer could not parse this script, so it may write unseen: --force is accepted only together with --write.");
+  const needsWrite = force.needsWrite === true && !failed;
+  if (needsWrite) parts.push("The analyzer could not parse this script, so it may write unseen: --force is accepted only together with --write.");
   if (approve.some((f) => f.rule === UNRESOLVED_TABLE_RULE)) parts.push(COUNT_FIRST);
-  if (approve.length || force.needsWrite) {
-    const unlocks = [...approve.map((f) => f.unlock ?? ""), ...(force.needsWrite ? ["--force --write"] : [])];
+  if (approve.length || needsWrite) {
+    const unlocks = [...approve.map((f) => f.unlock ?? ""), ...(needsWrite ? ["--force --write"] : [])];
     const flags = [...new Set(unlocks.flatMap((unlock) => unlock.split(" --").map((part, i) => (i ? `--${part}` : part))))].filter(Boolean);
     // --allow takes one comma-separated list (a repeated --allow keeps only the last).
     const allowed = flags
@@ -288,7 +289,7 @@ export function nextStep(
     const unlock = [...others, ...(allowed.length ? [`--allow ${allowed.join(",")}`] : [])];
     const reason = others.includes("--write") || allowed.length ? ' --reason "<why>"' : "";
     const what = approve.length ? "This script writes data or calls out. Show it to the user" : "Show the script to the user";
-    const noRaw = force.raw && (force.needsWrite || failed) && others.includes("--write") ? ", without --raw" : "";
+    const noRaw = force.raw && needsWrite && others.includes("--write") ? ", without --raw" : "";
     parts.push(`${what}; only if they approve, rerun with ${unlock.join(" ")}${reason}${noRaw}.`);
   }
   return parts.join(" ") || "Do not send this script; report the findings to the user.";

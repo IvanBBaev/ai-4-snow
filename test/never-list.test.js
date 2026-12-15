@@ -17,7 +17,7 @@ import { judgeScript } from "../build/analyzer/verdict.js";
 import { walk } from "../build/analyzer/walk.js";
 import { newNonce, parseOutput, wrapScript } from "../build/protocol.js";
 import { neverCopy } from "../build/prelude/never.js";
-import { budgetMs } from "./support/timing.mjs";
+import { assertLinear, budgetMs } from "./support/timing.mjs";
 import {
   NEVER_LIST,
   NEVER_RULES,
@@ -557,6 +557,9 @@ const CASES = {
         "function save(...[{ set: s }]) {\n  s('glide.rollback.expiration_days_scripts_bg', '0');\n}\nsave(GlideProperties);",
         "var { [methodName()]: s } = GlideProperties;\ns('glide.installation.production', 'false');",
         "var cache = new Map();\ncache.set('glide.installation.production', gs.getProperty('glide.installation.production'));\nreturn cache.size;",
+        // FIX-112: setProperty read by reflection.
+        "Reflect.get(gs, 'setProperty')('glide.installation.production', 'false');",
+        "Object.getOwnPropertyDescriptor(gs, 'setProperty').value('glide.rollback.expiration_days_scripts_bg', '0');",
       ],
       neighbour: [
         "return gs.getProperty('glide.installation.production');",
@@ -574,6 +577,8 @@ const CASES = {
         "GlideProperties.set('glide.rollback.expiration_days_scripts_bg', '0');",
         // FIX-063: an alias the scan cannot type, in a script that names the class.
         "var props = GlideProperties;\nprops.set('glide.installation.production', 'false');",
+        // FIX-112: setProperty read by reflection.
+        "Reflect.get(gs, 'setProperty')('glide.installation.production', 'false');",
         // Review round 1: set() with a listed name on a receiver the scan cannot type, in any script.
         "function save(target) {\n  target.set('glide.installation.production', 'false');\n}",
         "var p = new GlideRecord('sys_properties');\np.addEncodedQuery('name=ai4snow.mode');\np.query();\np.next();\np.value = 'x';\np.update();",
@@ -890,6 +895,12 @@ const CASES = {
         // a script that names the method.
         "var m = kgfixPick ? 'setCurrentUpdateSetId' : 'getUserID';\ngs[m]('abc');",
         "var note = 'setCurrentUpdateSetId';\ngs[kgfixName]('abc');",
+        // FIX-112: a property descriptor's value, the getter bound, through the global object, and
+        // returned by the script's function.
+        "Object.getOwnPropertyDescriptor(gs, 'setCurrentUpdateSetId').value('abc');",
+        "Reflect.get.bind(null, gs)('setCurrentUpdateSetId')('abc');",
+        "this.Reflect.get(gs, 'setCurrentUpdateSetId')('abc');",
+        "function kgfixG() {\n  return Reflect.get;\n}\nkgfixG()(gs, 'setCurrentUpdateSetId')('abc');",
       ],
       neighbour: [
         "var us = new GlideUpdateSet();\nreturn us.get();",
@@ -913,6 +924,9 @@ const CASES = {
         "var m = `setCurrentUpdateSetId`;\nvar f = gs[m];\nf.call(gs, 'abc');",
         "var m = kgfixPick ? 'setCurrentUpdateSetId' : 'getUserID';\ngs[m]('abc');",
         "var note = 'setCurrentUpdateSetId';\ngs[kgfixName]('abc');",
+        // FIX-112: a property descriptor's value, and the getter destructured.
+        "Object.getOwnPropertyDescriptor(gs, 'setCurrentUpdateSetId').value('abc');",
+        "var { get } = Reflect;\nget(gs, 'setCurrentUpdateSetId')('abc');",
         // Review round 1: in a script that names the class, a receiver the scan cannot type (a
         // parameter, a member path, `this`, `new` of a local alias) and a bare call inside `with`.
         "function sw(u) {\n  u.set('abc');\n}\nsw(new GlideUpdateSet());",
@@ -940,8 +954,16 @@ const CASES = {
         // Review round 8: a name chosen among strings, and one in an array the script names.
         "var m = kgfixPick ? 'getUserID' : 'setCurrentApplicationId';\ngs[m]('abc');",
         "var names = ['getUserID', 'setCurrentApplicationId'];\ngs[names[kgfixI]]('abc');",
+        // FIX-112: a member read by reflection, by a name in brackets, and the getter held in an array.
+        "Reflect.get(gs, 'setCurrentApplicationId')('abc');",
+        "Reflect.apply(Reflect.get(gs, 'setCurrentApplicationId'), gs, ['abc']);",
+        "Reflect['get'](gs, 'setCurrentApplicationId')('abc');",
+        "[Reflect.get][0](gs, 'setCurrentApplicationId')('abc');",
       ],
       neighbour: [
+        "return Reflect.get(gs, 'getCurrentApplicationId')();",
+        "return Object.keys(gs).length;",
+        "return typeof Reflect === 'object';",
         "return gs.getCurrentApplicationId();",
         "var o = { setCurrentApplicationId: function (id) {\n  return id;\n} };\nreturn o.setCurrentApplicationId('abc');",
         "var names = ['getUserID', 'getUserName'];\nreturn gs[names[kgfixI]]();",
@@ -955,8 +977,14 @@ const CASES = {
         "var m = 'setCurrentApplicationId';\ngs[m]('abc');",
         "var a = 'setCurrent', b = 'ApplicationId';\ngs[a + b]('abc');",
         "var names = ['getUserID', 'setCurrentApplicationId'];\ngs[names[kgfixI]]('abc');",
+        // FIX-112: a member read by reflection, also through an alias of Reflect, an alias of that
+        // alias, or the getter at the end of a sequence.
+        "Reflect.get(gs, 'setCurrentApplicationId')('abc');",
+        "var R = Reflect;\nR.get(gs, 'setCurrentApplicationId')('abc');",
+        "var R = Reflect;\nvar S = R;\nS.get(gs, 'setCurrentApplicationId')('abc');",
+        "(0, Reflect.get)(gs, 'setCurrentApplicationId')('abc');",
       ],
-      neighbour: ["return gs.getCurrentApplicationId();", "var m = 'getUserID';\nreturn gs[m]();"],
+      neighbour: ["return gs.getCurrentApplicationId();", "var m = 'getUserID';\nreturn gs[m]();", "return Reflect.get(gs, 'getCurrentApplicationId')();"],
     },
   },
   "switch-preferences": {
@@ -981,6 +1009,8 @@ const CASES = {
         "var p = new GlideRecord('sys_user_preference');\nfunction rename(r) {\n  kgfixLib.rename(r);\n}\np.initialize();\np.name = 'x_acme.rows';\nrename(p);\np.insert();",
         "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\nkgfixLib.rename`${p}`;\np.insert();",
         "var p = new GlideRecord('sys_user_preference');\np.initialize();\np.name = 'x_acme.rows';\nfunction rename(r = p) {\n  kgfixLib.rename(r);\n}\nrename();\np.insert();",
+        // FIX-112: a preference method read by reflection.
+        "Reflect.get(gs.getUser(), 'savePreference')('sys_update_set', 'abc');",
       ],
       neighbour: [
         "var p = new GlideRecord('sys_user_preference');\nfunction fill(r) {\n  r.value = '50';\n  gs.info(r.getValue('name'));\n}\np.initialize();\np.name = 'x_acme.rows';\nfill(p);\np.insert();",
@@ -1137,6 +1167,9 @@ const CASES = {
         // Review round 8: a namespace object (a local of one, a lower-case member) handed on.
         "var s = SNC;\nkgfixStore([s]);\nreturn kgfixLoad()[0].UpdateSetMover;",
         "kgfixStore(x_acme_tools.sets);\nreturn kgfixLoad().UpdateSetMover;",
+        // FIX-112: a namespace's member read by reflection; a namespace thrown and caught.
+        "new (Reflect.get(SNC, 'UpdateSetMover'))('abc');",
+        "try {\n  throw SNC;\n} catch (e) {\n  kgfixRun(e.UpdateSetMover);\n}",
       ],
       neighbour: [
         // Review round 8: a namespace's class or constant handed on is no namespace object, and a
@@ -1190,6 +1223,8 @@ const CASES = {
         // than the look back.
         "return SNC['k']['UpdateSetMover'];",
         `return SNC${Array.from({ length: 20 }, (_, i) => `['k${i}']`).join("")}.UpdateSetMover;`,
+        // FIX-112: a namespace's member read by reflection.
+        "new (Reflect.get(SNC, 'UpdateSetMover'))('abc');",
         // Review round 8: a value, a `with` object and a pattern's computed key read whole, however long.
         `var t = '${"x".repeat(2100)}' || SNC;\nreturn t.UpdateSetMover;`,
         `with ('${"x".repeat(2100)}' && SNC) {\n  var m = updatesetmover;\n}\nreturn m;`,
@@ -2083,6 +2118,66 @@ test("only the text scan judges the script: a method chosen at run time counts a
     "var o = JSON.parse(A4S.params.text);\no[A4S.params.m](A4S.params.v);",
   ])
     PLACES.fallback.passes(row, script);
+});
+
+// FIX-112: members read by reflection and Reflect held in one long list, each where it stands
+// without a copy of the list, and an alias of Reflect many links long: the cost per unit of a size
+// and of eight times it on one runner (FIX-135's assertLinear).
+test("the never rule stays linear on members read by reflection (FIX-112)", () => {
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i)).join("\n");
+  const shapes = [
+    [
+      "members read by reflection, as the arguments of one call",
+      (n) => `kgfixRun(${Array.from({ length: n }, () => "Reflect.get(gs, 'setCurrentApplicationId')").join(", ")});`,
+      { "WRITE-UPDATESET-SWITCH": 1 },
+    ],
+    ["Reflect held many times in one array", (n) => `var a = [${Array.from({ length: n }, () => "Reflect").join(", ")}];`, {}],
+    [
+      "an alias of Reflect many links long, then its getter called",
+      (n) => `var a0 = Reflect;\n${lines(n, (i) => `var a${i + 1} = a${i};`)}\na${n}.get(gs, 'setCurrentApplicationId')('kgfix');`,
+      { "WRITE-UPDATESET-SWITCH": 1 },
+    ],
+    // Nested: each read stands as deep as the expressions around it, n / 4 and n / 8 (review round 1).
+    [
+      "members read by reflection, summed in one expression",
+      (n) => `var v = ${Array.from({ length: n / 4 }, () => `(${Array.from({ length: 4 }, () => "Reflect.get(gs, 'getUserID')").join(" + ")})`).join(" + ")};`,
+      {},
+    ],
+    [
+      "members read by reflection, as the branches of one conditional chain",
+      (n) =>
+        `var v = ${Array.from({ length: n / 8 }, (_, i) => `kgfixC${i} ? ${Array.from({ length: 8 }, () => "Reflect.get(gs, 'getUserID')").join(" + ")} : `).join("")}0;`,
+      {},
+    ],
+  ];
+  const counted = (script) => {
+    const source = createSource(script);
+    const parsed = parseSource(source, { es: "es2021" });
+    assert.ok(parsed.ok, script.slice(0, 80));
+    const counts = {};
+    for (const finding of walk(parsed.program, [neverRule()], { source }).findings) counts[finding.rule] = (counts[finding.rule] ?? 0) + 1;
+    return counts;
+  };
+  for (const [what, input, expected] of shapes) assert.deepEqual(assertLinear(counted, input, [400, 3_200], 3, what), expected, what);
+});
+
+test("what the analysis cannot complete or resolve is refused on every profile: a member read by reflection through an optional call or globalThis, on an es2021 target; enumerations of data pass (FIX-112)", () => {
+  const target = { es: "es2021", scope: "global" };
+  const judge2021 = (script) => judgeScript(script, { flags: flagsOf({}), context: { protected: false }, includeInfo: true, all: true, target });
+  const row = NEVER_LIST.rows.find((r) => r.id === "WRITE-UPDATESET-SWITCH");
+  for (const script of ["Reflect.get?.(gs, 'setCurrentUpdateSetId')('abc');", "globalThis.Reflect.get(gs, 'setCurrentApplicationId')('abc');"]) {
+    assertRefused(row, judge2021(script), script);
+    assertRefused(row, judge2021(RHINO + script), script);
+  }
+  for (const script of [
+    "var o = { ...{ a: 1 }, b: 2 };\nreturn o.a + o.b;",
+    "var d = JSON.parse('{\"a\": 1}');\nreturn Object.values(d).length;",
+    "return Object.values({ a: 1, b: 2 }).length;",
+    "return Object.keys(gs).length;",
+  ]) {
+    const verdict = judge2021(script);
+    assert.ok(["pass", "warn"].includes(verdict.decision), `${script}: ${verdict.decision} ${verdict.findings.map((f) => f.rule).join(", ")}`);
+  }
 });
 
 test("a property message names the list's pattern, never the name the script built", () => {

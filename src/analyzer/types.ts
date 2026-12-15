@@ -11,7 +11,8 @@ export type Action = "block" | "warn" | "info";
 
 /**
  * `fix`: the agent rewrites the script. `approve`: only the user can unlock it (see `unlock`).
- * `none`: nothing unlocks it (a write refused on a protected instance, B-227; the never list, B-019).
+ * `none`: nothing unlocks it (a write refused on a protected instance, B-227; the never list, B-019;
+ * an analysis that did not complete, ANALYZER-INTERNAL, FIX-112).
  */
 export type Resolve = "fix" | "approve" | "none";
 

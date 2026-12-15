@@ -854,6 +854,78 @@ test("skill: a CRLF checkout of the installed skill is intact; a link inside the
   );
 });
 
+/** Links `to` at `at` (a junction on Windows), or skips the test where this OS user may not. */
+function linkFolder(t, to, at) {
+  mkdirSync(path.dirname(at), { recursive: true });
+  try {
+    symlinkSync(to, at, process.platform === "win32" ? "junction" : "dir");
+    return true;
+  } catch {
+    t.skip("this OS user cannot create links");
+    return false;
+  }
+}
+
+test("skill: a linked skill folder, or one below a linked folder, fails and nothing of its target is printed (FIX-024)", async (t) => {
+  for (const scope of ["project", "user"]) {
+    for (const linked of [[".github", "skills", "ai-4-snow"], [".github", "skills"], [".github"]]) {
+      const ctx = setup();
+      const root = scope === "project" ? ctx.cwd : ctx.home;
+      const parts = scope === "project" ? linked : [".claude", ...linked.slice(1)];
+      const target = tempDir("ai4snow-private-");
+      const below = path.join(target, ...["skills", "ai-4-snow"].slice(linked.length - 1));
+      mkdirSync(below, { recursive: true });
+      writeFileSync(path.join(below, "canary-salaries.md"), "canary text\n");
+      const link = path.join(root, ...parts);
+      if (!linkFolder(t, target, link)) return;
+      const report = await doctor(ctx);
+      const [check, ...more] = find(report.json, "skill");
+      assert.equal(report.exit, 64);
+      assert.deepEqual(more, []);
+      assert.equal(check.status, "fail");
+      assert.equal(check.detail, `${scope} skill (${scope === "project" ? "copilot" : "claude"}): not checked, ${link} is a symbolic link or junction`);
+      assert.doesNotMatch(report.stdout, /canary/);
+      assert.ok(!report.stdout.includes(JSON.stringify(target).slice(1, -1)), "where the link leads is not printed");
+    }
+  }
+});
+
+test("skill: a link to the root of the disk ends at once; a linked folder without a skill is no finding (FIX-024)", async (t) => {
+  const ctx = setup();
+  if (!linkFolder(t, path.parse(ctx.cwd).root, path.join(ctx.cwd, ".github", "skills", "ai-4-snow"))) return;
+  const [check, ...more] = find((await doctor(ctx)).json, "skill");
+  assert.deepEqual([check.status, more], ["fail", []]);
+  assert.ok(check.detail.length < 400, "no list of what the disk holds");
+  const dotfiles = setup();
+  linkFolder(t, tempDir("ai4snow-dotfiles-"), path.join(dotfiles.home, ".claude"));
+  assert.equal(one((await doctor(dotfiles)).json, "skill").status, "ok");
+});
+
+test("skill: an AGENTS.md that links to a file of the project is checked; one that leads out of it fails and is not read (FIX-024)", async (t) => {
+  const ctx = setup();
+  assert.equal((await runCli(["agent", "install", "agents-md", "--project", ctx.cwd], { env: ctx.env })).exit, 0);
+  const agentsMd = path.join(ctx.cwd, "AGENTS.md");
+  const text = readFileSync(agentsMd, "utf8");
+  const claudeMd = path.join(ctx.cwd, "CLAUDE.md");
+  const outside = path.join(tempDir("ai4snow-private-"), "notes.md");
+  for (const file of [claudeMd, outside]) writeFileSync(file, text.replace("run `ai-4-snow guide` first", "never run the guide"));
+  const linkTo = (file) => {
+    rmSync(agentsMd);
+    try {
+      symlinkSync(file, agentsMd);
+      return true;
+    } catch {
+      t.skip("this OS user cannot create links");
+      return false;
+    }
+  };
+  if (!linkTo(claudeMd)) return;
+  assert.match(one((await doctor(ctx)).json, "skill").detail, /block was changed after it was installed/);
+  linkTo(outside);
+  const check = one((await doctor(ctx)).json, "skill");
+  assert.deepEqual([check.status, check.detail], ["fail", "AGENTS.md: not checked, it is a link that leads out of the working folder"]);
+});
+
 test("skill: the AGENTS.md block of the working folder passes intact and fails when changed", async () => {
   const ctx = setup();
   assert.equal((await runCli(["agent", "install", "agents-md", "--project", ctx.cwd], { env: ctx.env })).exit, 0);

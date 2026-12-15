@@ -4,7 +4,7 @@
 // no proxy credentials, no NODE_OPTIONS values, and the OpenSSL variables and SSLKEYLOGFILE by
 // name only. Exit 0 without a `fail`, else 64.
 
-import { accessSync, constants, opendirSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
+import { accessSync, constants, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import {
   inspectFile,
   releasedHashes,
   lf,
+  linkBelow,
   markdownFiles,
   packagedSkill,
   sha256,
@@ -696,6 +697,11 @@ function skillHint(status: CheckStatus, scope: InstallScope): string {
     : `update it: ${reinstall}`;
 }
 
+function linkHint(scope: InstallScope): string {
+  const reinstall = scope === "project" ? "ai-4-snow agent install --project ." : "ai-4-snow agent install";
+  return `an agent reads what is behind the link as instructions: do not follow it before the user has looked at it, or remove the link and run ${reinstall}`;
+}
+
 /** The installed agent skills (B-403): user level and in the working folder, plus its AGENTS.md block. */
 export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, released: ReadonlySet<string> = releasedHashes()): DoctorCheck[] {
   const version = packageVersion();
@@ -712,8 +718,16 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, re
     for (const target of targets) {
       const dir = skillDir(scope, root, target);
       try {
-        if (!entryAt(dir)?.isDirectory()) continue;
+        // FIX-024: a link is named and never followed, so nothing of the folder it leads to is read or printed.
+        const entry = lstatSync(dir, { throwIfNoEntry: false });
+        const link = entry && linkBelow(root, dir);
+        if (link !== undefined) {
+          checks.push(fail("skill", `${scope} skill (${target}): not checked, ${link} is a symbolic link or junction`, linkHint(scope), { path: dir }));
+          continue;
+        }
+        if (!entry?.isDirectory()) continue;
       } catch (error) {
+        if (fileErrorCode(error) === "ENOTDIR") continue;
         checks.push(fail("skill", unreadable(`${scope} skill (${target}): the folder`, error), ACCESS_HINT, { path: dir }));
         continue;
       }
@@ -726,7 +740,11 @@ export function skillChecks(env: Env, platform: NodeJS.Platform, cwd: string, re
   const agentsMd = path.join(cwd, "AGENTS.md");
   let agents: string | undefined;
   try {
-    if (entryAt(agentsMd)?.isFile()) agents = readFileSync(agentsMd, "utf8");
+    // A project may link AGENTS.md to its own CLAUDE.md or the like; a file outside the project is not read (FIX-024).
+    const entry = entryAt(agentsMd);
+    if (entry && !inside(realPath(agentsMd), realPath(cwd), process.platform, cwd)) {
+      checks.push(fail("skill", "AGENTS.md: not checked, it is a link that leads out of the working folder", linkHint("project"), { path: agentsMd }));
+    } else if (entry?.isFile()) agents = readFileSync(agentsMd, "utf8");
   } catch (error) {
     checks.push(fail("skill", unreadable("AGENTS.md", error), ACCESS_HINT, { path: agentsMd }));
   }

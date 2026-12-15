@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { describeValue } from "../../build/analyzer/values.js";
+import { composeRules } from "../../build/analyzer/rules/records.js";
 
 const parse = (script) => {
   const source = createSource(script);
@@ -222,4 +223,40 @@ test("finish hooks run once, after the whole walk, in rule order", () => {
     { name: "y", finish: () => order.push("finish y") },
   ]);
   assert.deepEqual(order, ["call", "call", "finish x", "finish y"]);
+});
+
+test("the parts of a composed rule run in their order, at its place among the rules, nested ones too (FIX-138)", () => {
+  const order = [];
+  const rule = (name) => ({
+    name,
+    enter: { CallExpression: () => order.push(name) },
+    leave: { CallExpression: () => order.push(`${name} leaves`) },
+    finish: () => order.push(`${name} finishes`),
+  });
+  run("a();", [rule("x"), composeRules("c", [rule("c1"), composeRules("d", [rule("d1"), rule("d2")]), rule("c2")]), rule("y")]);
+  const each = ["x", "c1", "d1", "d2", "c2", "y"];
+  assert.deepEqual(order, [...each, ...each.map((n) => `${n} leaves`), ...each.map((n) => `${n} finishes`)]);
+});
+
+test("the rules of one node read the same copy of its ancestors and loops; the next node has its own (FIX-138)", () => {
+  const kept = [];
+  const read = (_node, ctx) => kept.push({ ancestors: ctx.ancestors, loops: ctx.loops, types: ctx.ancestors.map((a) => a.type), depth: ctx.loops.length });
+  run("while (x) { a(); if (y) b(); }\nc();", [
+    { name: "x", enter: { CallExpression: read } },
+    { name: "y", enter: { CallExpression: read } },
+  ]);
+  assert.equal(kept.length, 6);
+  for (let i = 0; i < kept.length; i += 2) assert.equal(kept[i].ancestors, kept[i + 1].ancestors);
+  // What a rule kept still says what it said at its node.
+  for (const { ancestors, loops, types, depth } of kept) {
+    assert.deepEqual(
+      ancestors.map((a) => a.type),
+      types,
+    );
+    assert.equal(loops.length, depth);
+  }
+  assert.deepEqual(
+    kept.map((k) => k.depth),
+    [1, 1, 1, 1, 0, 0],
+  );
 });

@@ -153,7 +153,7 @@ export interface PointsTo {
 }
 
 /** The node types `gatherOne` reads. */
-const GATHERED: ReadonlySet<AnyNode["type"]> = new Set([
+const GATHERED_TYPES = [
   "VariableDeclarator",
   "AssignmentExpression",
   "ForOfStatement",
@@ -163,7 +163,9 @@ const GATHERED: ReadonlySet<AnyNode["type"]> = new Set([
   "ArrowFunctionExpression",
   "ReturnStatement",
   "CallExpression",
-] as const);
+] as const;
+type GatheredNode = Extract<AnyNode, { type: (typeof GATHERED_TYPES)[number] }>;
+const GATHERED: ReadonlySet<AnyNode["type"]> = new Set(GATHERED_TYPES);
 
 type Args = { list: readonly AnyNode[] } | { applied: AnyNode | undefined };
 
@@ -1214,7 +1216,7 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
     const stack: Array<{ node: AnyNode; fn: FunctionNode | undefined; self: FunctionNode | undefined; part: boolean }> = [
       { node: root, fn: undefined, self: undefined, part: false },
     ];
-    const all: Array<[AnyNode, FunctionNode | undefined]> = [];
+    const all: Array<[GatheredNode, FunctionNode | undefined]> = [];
     while (stack.length > 0) {
       const { node, fn, self, part } = stack.pop()!;
       nodes++;
@@ -1224,7 +1226,7 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
       if (node.type === "ThisExpression" && self) functionOf.set(node, self);
       const built = node.type === "TemplateLiteral" || (node.type === "BinaryExpression" && node.operator === "+");
       if (built ? !part : node.type === "Literal" && typeof node.value === "string") written.push(node);
-      if (GATHERED.has(node.type)) all.push([node, fn]);
+      if (GATHERED.has(node.type)) all.push([node as GatheredNode, fn]);
       const children = childrenOf(node);
       for (let i = children.length - 1; i >= 0; i--) stack.push({ node: children[i]!.node, fn: inner, self: own, part: built });
     }
@@ -1232,8 +1234,8 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
     for (const [node, fn] of all) gatherOne(node, fn);
   };
 
-  // Its node types are GATHERED's.
-  const gatherOne = (node: AnyNode, fn: FunctionNode | undefined): void => {
+  // A case for each of GATHERED's types and for no other: the compiler refuses the rest.
+  const gatherOne = (node: GatheredNode, fn: FunctionNode | undefined): void => {
     switch (node.type) {
       case "VariableDeclarator":
         if (node.init) bind(node.id, slotOf(node.init));
@@ -1275,6 +1277,8 @@ export function pointsTo(program: Program, scopes: ScopeAnalysis, wanted: Wanted
       case "CallExpression":
         slotOf(node);
         return;
+      default:
+        node satisfies never;
     }
   };
 

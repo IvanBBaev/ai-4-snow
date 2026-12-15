@@ -132,6 +132,7 @@ build/knowledge/store.js
 build/knowledge/view.js
 build/local-file.js
 build/lock.js
+build/mask-broken.js
 build/mask.js
 build/masking.json
 build/net-errors.js

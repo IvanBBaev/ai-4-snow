@@ -677,6 +677,15 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback warning. A
   method called through an optional chain in parentheses (`(gr?.update)()`) gets them too
   (FIX-070).
+- Broken text that names a secret is masked more strictly (FIX-118). A script the journal keeps that
+  does not parse keeps only its outline (the language's and the platform's own words), also when it
+  holds the text of a marker. In a condition, an encoded query or a log line that is neither code that
+  parses nor a whole query, SQL condition or JSON, the values next to a secret's name and the runs
+  shaped like a value are masked too, more of them where pieces are glued with no separator. In text
+  that parses, a comment or a regular expression
+  that names a secret, and a bare value the parser takes for a name, are read that way as well; the
+  rest of it keeps the reading of FIX-002. Broken text can lose more than its values; what can still
+  show is in SECURITY.md. The masking version is 8, so the next `discover` reads everything again.
 - A result value written before B-252 could stay on disk in a part of a history line that the
   scrub kept as it was: a finished line glued onto a `started` or `blocked` line in a file the
   scrub had already marked, an entry glued where a value starts, a line past the 1,024-piece cap

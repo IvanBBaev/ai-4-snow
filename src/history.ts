@@ -1344,7 +1344,8 @@ const maskedOr = <T extends string | null | undefined>(text: T): T => (typeof te
  * The line with the secrets of its free text masked (B-276): the kept script (and `scriptMasked`
  * says so), the reason, the ticket, the outcome's message, a blocked line's message and its
  * suppression reasons. The masker is B-250's, which reads the script as code (FIX-002) and the rest as
- * log lines; the line's other fields hold no free text.
+ * log lines, and text that does not parse the stricter way (FIX-118: of such a script that names a
+ * secret only the outline stays); the line's other fields hold no free text.
  */
 export function maskLine(line: HistoryLine): HistoryLine {
   if (line.kind === "started") {
@@ -1354,7 +1355,7 @@ export function maskLine(line: HistoryLine): HistoryLine {
       reason: maskedOr(reason),
       ticket: maskedOr(ticket),
       ...(ticketWaiver !== undefined ? { ticketWaiver: masked(ticketWaiver) } : {}),
-      ...(script !== undefined ? { script: maskScript(script).value, scriptMasked: true as const } : {}),
+      ...(script !== undefined ? { script: maskScript(script, line.scriptMasked === true).value, scriptMasked: true as const } : {}),
     };
   }
   if (line.kind === "finished") {

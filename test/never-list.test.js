@@ -23,6 +23,8 @@ import {
   neverListProblems,
   neverNamesIn,
   neverPropertyHit,
+  neverPropertyMayHit,
+  neverPropertyMayStart,
   neverPropertyMentions,
   neverRows,
   neverRules,
@@ -30,7 +32,7 @@ import {
   neverTableHits,
   validateNeverList,
 } from "../build/never/index.js";
-import { UNKNOWN_NAME, UNREAD_NAME, spelledNameTest, textName } from "../build/analyzer/spelled.js";
+import { UNKNOWN_NAME, UNREAD_NAME, propertyNameTest, spelledNameTest, textName } from "../build/analyzer/spelled.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
@@ -1698,6 +1700,16 @@ test("B-259: a preference written through a helper is refused, and next says to 
   assert.doesNotMatch(judge("gs.getUser().setPreference('sys_update_set', 'abc');").next, /inline the helper/);
 });
 
+test("B-259: a preference that a GlideQuery insert's object names is not refused for another record's missing name", () => {
+  const script =
+    "new GlideQuery('sys_user_preference').insert({ name: 'x_acme.rows', value: '1' });\nvar p = new GlideRecord('sys_user_preference');\nif (p.get(A4S.params.id)) p.update();";
+  const found = neverOf(judge(script));
+  assert.deepEqual(
+    found.map((f) => [f.rule, f.line]),
+    [["WRITE-UPDATESET-SWITCH", 3]],
+  );
+});
+
 test("B-259 review round 2: inside a story frame the never words give no hint to restructure a write", () => {
   const script =
     "var p = new GlideRecord('sys_user_preference');\np.addQuery('name', 'x_acme.rows');\np.query();\nfunction save(r) {\n  r.value = '1';\n  r.update();\n}\nif (p.next()) save(p);\nreturn 1;";
@@ -1706,6 +1718,17 @@ test("B-259 review round 2: inside a story frame the never words give no hint to
   assert.ok(framed.next.includes("WRITE-UPDATESET-SWITCH") && framed.next.includes("No flag unlocks this"), framed.next);
   assert.doesNotMatch(framed.next, /inline the helper|name the table where the record is created|write the record where it is created/, framed.next);
   assert.match(judge(script).next, /write the record where it is created, or inline the helper/);
+});
+
+test("inside a story frame a property write whose name the analyzer cannot tell is to be removed, not named (FIX-048)", () => {
+  const frame = { id: "x_acme_frame_0001", neverVersion: NEVER_LIST.version };
+  const nextOf = (script) => judge(script, {}, { protected: false, frame }).next;
+  const unnamed = nextOf("gs.setProperty(kgfixName, 'x');\nreturn 1;");
+  assert.match(unnamed, /Remove each property write whose name the analyzer cannot tell from ai4snow\.policy/);
+  assert.doesNotMatch(unnamed, /Name each property|Remove the write to/);
+  const both = nextOf("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty(kgfixName, 'x');\nreturn 1;");
+  assert.match(both, /Remove the write to ai4snow\.policy: .* Remove each property write whose name/);
+  assert.doesNotMatch(nextOf("gs.setProperty('ai4snow.policy', 'x');\nreturn 1;"), /Remove each property write/);
 });
 
 /** A test of the patterns against the names `names` spell: `null` is a part no check can read, an array a join. */
@@ -1984,7 +2007,19 @@ test("a listed property named only in a --file counts as one the script spells, 
       assert.deepEqual(neverOf(judgeFiles({ t: "incident", n }, untyped, flags)), [], `${matcher.id}: no sys_properties named`);
     }
   }
-  for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeFiles({ n: "x_acme.flag" }, path + typed, flags)), []);
+  // A file that names no listed property does not say which row `A4S.params.n` loads (FIX-048).
+  for (const path of ["", RHINO]) {
+    const found = neverOf(judgeFiles({ n: "x_acme.flag" }, path + typed, flags));
+    assert.deepEqual(
+      found.map((f) => f.rule),
+      ["WRITE-POLICY-PROPERTY"],
+    );
+    assert.doesNotMatch(found[0].message, /--file/);
+  }
+  // The text scan takes a write it cannot tie to a record for one of a sys_properties that a file names.
+  const untied = `${RHINO}kgfixRecord(A4S.params.t).update();`;
+  assert.deepEqual(neverOf(judgeFiles({ t: "x_acme_task" }, untied, flags)), []);
+  assert.ok(neverOf(judgeFiles({ t: "sys_properties" }, untied, flags)).some((f) => f.rule === "WRITE-POLICY-PROPERTY"));
   // The message tells the file apart from the script's own strings, also for ai4snow.policy, and only when the file adds a name.
   const messages = (files, script) => neverOf(judgeFiles(files, script, flags)).map((f) => f.message);
   assert.match(messages({ n: "ai4snow.policy" }, typed)[0], /a script given a --file that names the property ai4snow\.policy, which is reserved/);
@@ -2008,6 +2043,116 @@ test("a --file that names a listed table leaves reads, and writes whose table th
   }
   // The text scan knows no tables, so there a write beside such a file is refused, as beside such a string.
   assert.equal(judgeFiles(files, `${RHINO}var gr = new GlideRecord('incident');\nif (gr.get('abc')) gr.update();`, APPROVED).decision, "block");
+});
+
+// ---------------------------------------------------------------------------------------
+// Property names the analyzer cannot tell (FIX-048)
+
+test("a property's name may be a listed one unless its known parts rule that out (FIX-048)", () => {
+  const join = (...parts) => ({ kind: "join", parts: parts.map((part) => (part === null ? UNKNOWN_NAME : typeof part === "string" ? textName(part) : part)) });
+  const mayBe = (name, pattern) => propertyNameTest([name])(pattern)[0];
+  assert.ok(mayBe(UNKNOWN_NAME, "ai4snow.policy"), "nothing of the name is known");
+  assert.ok(mayBe(join(null, null), "glide.rollback.*"));
+  assert.ok(mayBe(join("ai4", null), "ai4snow.policy"));
+  assert.ok(mayBe(join("AI4Snow.", null), "ai4snow.policy"), "in any case");
+  assert.ok(mayBe(join(" ai4snow.", null), "ai4snow.policy"), "white space does not set a name apart");
+  assert.ok(mayBe(join(null, ".policy"), "ai4snow.policy"));
+  assert.ok(!mayBe(join(null, ".flag"), "ai4snow.policy"));
+  assert.ok(mayBe(join(null, ".flag"), "ai4snow.*"), "a name under a prefix may end in anything");
+  assert.ok(!mayBe(join("x_acme.", null), "ai4snow.policy"));
+  assert.ok(!mayBe(join("x_acme.", null), "ai4snow.*"));
+  assert.ok(!mayBe(join("x_acme-$ ", null), "ai4snow.*"), "a known part may hold any character");
+  // One answer for each name.
+  assert.deepEqual(propertyNameTest([join("x_acme.", null), UNKNOWN_NAME, join("ai4snow.mo", null)])("ai4snow.*"), [false, true, true]);
+  assert.deepEqual(propertyNameTest([])("ai4snow.*"), []);
+  // A name the check gave up reading, and a check past its work, count as listed.
+  assert.ok(mayBe(UNREAD_NAME, "ai4snow.policy"));
+  assert.deepEqual(propertyNameTest([join("x_acme.", null), join("x_b.", null)], 1)("ai4snow.policy"), [true, true]);
+  // The first matcher of the list, in file order, that the name may be.
+  assert.equal(neverPropertyMayHit(() => true)?.row.rule, "WRITE-POLICY-PROPERTY");
+  assert.equal(neverPropertyMayHit((pattern) => pattern === "glide.rollback.*")?.row.rule, "NEVER-CONTROL");
+  assert.equal(
+    neverPropertyMayHit(() => false),
+    undefined,
+  );
+});
+
+test("a start may begin a listed property's name, in any case, until a letter sets it apart (FIX-048)", () => {
+  for (const row of neverRows()) {
+    for (const pattern of row.match.flatMap((m) => m.properties ?? [])) {
+      const stem = pattern.replace(/\*$/, "");
+      for (const start of ["", stem.slice(0, 1), stem.slice(0, -1), stem.toUpperCase(), stem]) assert.ok(neverPropertyMayStart(start), `${pattern}: ${start}`);
+      if (pattern.endsWith("*")) assert.ok(neverPropertyMayStart(`${stem}kgfix`), pattern);
+    }
+  }
+  for (const start of ["x_acme.", "ai5", "glide.rollbacks", "glide.email."]) assert.ok(!neverPropertyMayStart(start), start);
+});
+
+/** A property write or a `sys_properties` write whose property the analyzer cannot tell, with what its finding says. */
+const UNSEEN = {
+  name: [
+    "gs.setProperty(kgfixName, 'x');",
+    /writes a property whose name the analyzer cannot resolve, so it may be ai4snow\.policy, which is reserved/,
+    /name as a literal/,
+  ],
+  taken: ["kgfixRun(gs.setProperty);", /goes where the analyzer cannot follow it/, /name as a literal/],
+  row: [
+    "var p = new GlideRecord('sys_properties');\nif (p.get(kgfixId)) p.update();",
+    /cannot tie to a property by a literal name/,
+    /load it by a literal name \(p\.get\('name', 'x_acme\.flag'\)\)/,
+  ],
+  table: [
+    "function save(r) {\n  r.update();\n}\nvar p = new GlideRecord('sys_properties');\nif (p.get(kgfixId)) save(p);",
+    /of a table the analyzer cannot determine, in a script that names sys_properties/,
+    /keep the record in a variable of its own/,
+  ],
+};
+
+for (const [unseen, [script, message, fix]] of Object.entries(UNSEEN)) {
+  test(`a property write the analyzer cannot name (${unseen}): its message, its fix and next say how to show the name, and no comment or flag lowers it (FIX-048)`, () => {
+    const verdict = judge(script);
+    const [found, ...rest] = neverOf(verdict);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(
+      [found.rule, found.confidence, found.action, found.resolve, found.unlock],
+      ["WRITE-POLICY-PROPERTY", "medium", "block", "none", undefined],
+    );
+    assert.match(found.message, message);
+    assert.match(found.fix, fix);
+    assert.match(verdict.next, /^Name each property the script writes as a literal/);
+    assert.match(verdict.next, /No flag unlocks this\./);
+    assert.doesNotMatch(verdict.next, /Remove the write to ai4snow\.policy|name the table where the record is created|--/);
+    const row = neverRows().find((r) => r.rule === "WRITE-POLICY-PROPERTY");
+    const allow = [...new Set(verdict.findings.filter((f) => f.action === "block" && !f.never).map((f) => f.rule))];
+    const flags = { write: true, allow, reason: "approved", force: true, allowHeavy: true, allowProtected: true };
+    for (const isProtected of [false, true])
+      assertRefused(row, judge(`// ai4snow-disable-file WRITE-POLICY-PROPERTY -- approved\n${script}`, flags, { protected: isProtected }), script);
+  });
+}
+
+test("next keeps both words when one write names ai4snow.policy and another names none (FIX-048)", () => {
+  const { next } = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty(kgfixName, 'x');");
+  assert.match(next, /Remove the write to ai4snow\.policy: .* Name each property the script writes as a literal/);
+  assert.doesNotMatch(judge("gs.setProperty('ai4snow.policy', 'x');").next, /Name each property/);
+  // A name that may be under a prefix of the list is that row's, with its own words.
+  const partial = judge("gs.setProperty('glide.rollback.' + kgfixName, 'x');");
+  assert.deepEqual(
+    neverOf(partial).map((f) => f.rule),
+    ["NEVER-CONTROL"],
+  );
+  assert.match(partial.next, /NEVER-CONTROL/);
+});
+
+test("2,000 property writes that show their names stay within the check's work bound, so none is refused (FIX-048)", () => {
+  for (const lines of [200, 2000]) {
+    const names = Array.from({ length: lines }, (_, i) => `gs.setProperty('x_acme.' + kgfixKey + '.k${i}', 'x');`);
+    assert.deepEqual(neverOf(judge(names.join("\n"))), [], `${lines} lines`);
+    const rows = Array.from(
+      { length: lines },
+      (_, i) => `var p${i} = new GlideRecord('sys_properties');\nif (p${i}.get('name', 'x_acme.k${i}')) p${i}.update();`,
+    );
+    assert.deepEqual(neverOf(judge(rows.join("\n"))), [], `${lines} rows`);
+  }
 });
 
 test("--allow of a never rule is a usage error, alone or among others", () => {

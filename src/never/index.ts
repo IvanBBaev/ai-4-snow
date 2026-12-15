@@ -386,6 +386,23 @@ export function neverPropertyHit(name: string, place: NeverPlace = {}): NeverHit
   return undefined;
 }
 
+/** True when a name that starts with `prefix` may be a listed property's. */
+export function neverPropertyMayStart(prefix: string, place: NeverPlace = {}): boolean {
+  const start = normalizeNeverName(prefix);
+  return at(place).properties.some(({ matcher }) =>
+    matcher.properties.some((p) => (p.endsWith("*") ? start.startsWith(p.slice(0, -1)) || p.startsWith(start) : p.startsWith(start))),
+  );
+}
+
+/** The first property matcher, in file order, one of whose patterns `mayMatch` accepts: for a name the analyzer knows in parts only (FIX-048). */
+export function neverPropertyMayHit(mayMatch: (pattern: string) => boolean, place: NeverPlace = {}): NeverHit<NeverPropertyMatcher> | undefined {
+  for (const { row, matcher } of at(place).properties) {
+    const pattern = matcher.properties.find(mayMatch);
+    if (pattern !== undefined) return { row, matcher, pattern };
+  }
+  return undefined;
+}
+
 /**
  * The property matchers whose names `text` spells anywhere, in any case (an exact name: the text
  * contains it; a prefix: the text contains the prefix). A name is taken by the first matcher

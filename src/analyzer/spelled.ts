@@ -11,6 +11,10 @@
 // of a variable grows until nothing changes. A name counts only when the script spells some of it:
 // a match made of unknown parts alone is no match. A variable whose every value holds a variable of
 // the same kind (`t = t + s` alone) got its first value where no check looked, so it is unknown too.
+//
+// A property's name (FIX-048) is read the other way round: the write is refused unless its name
+// cannot be a listed one, so a name made of unknown parts alone counts as well, and its known parts
+// may hold any character.
 
 /** A name, or a part of one, as a script spells it. */
 export type SpelledName =
@@ -55,6 +59,23 @@ const textOfCode = (code: number): number => -3 - code;
  * the names of `roots`: true when one of them may spell a name the pattern matches.
  */
 export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WORK): (pattern: string) => boolean {
+  const test = compileNames(roots, false, maxWork);
+  return (pattern) => test(pattern).some(Boolean);
+}
+
+/**
+ * The same test for each name of a property on its own (FIX-048): which of `roots` the pattern may
+ * match. A name no part of which is known may be any, so it matches every pattern.
+ */
+export function propertyNameTest(roots: readonly SpelledName[], maxWork = MAX_WORK): (pattern: string) => readonly boolean[] {
+  return compileNames(roots, true, maxWork);
+}
+
+/**
+ * Both tests: `property` gives an answer for each of `roots`, and counts a name made of unknown
+ * parts alone; without it there is one answer, for all of them together.
+ */
+function compileNames(roots: readonly SpelledName[], property: boolean, maxWork: number): (pattern: string) => readonly boolean[] {
   const composites: Composite[] = [];
   const texts: string[] = [];
   const indexOf = new Map<SpelledName, number>();
@@ -69,8 +90,9 @@ export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WOR
       return UNREAD;
     }
     if (name.kind === "text") {
-      const text = name.text.toLowerCase();
-      if (!NAME_TEXT.test(text)) return undefined;
+      // The list compares a property's name trimmed: white space in a part of one does not set it apart.
+      const text = property ? name.text.toLowerCase().replace(/\s+/g, "") : name.text.toLowerCase();
+      if (!property && !NAME_TEXT.test(text)) return undefined;
       let index = textIndex.get(text);
       if (index === undefined) textIndex.set(text, (index = texts.push(text) - 1));
       return codeOfText(index);
@@ -84,7 +106,8 @@ export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WOR
     }
     return index;
   };
-  const root = codeOf({ kind: "choice", of: [...roots] })!;
+  const rootCodes = (property ? roots.map((root) => [root]) : [[...roots]]).map((of) => codeOf({ kind: "choice", of })!);
+  const all = (answer: boolean): readonly boolean[] => rootCodes.map(() => answer);
   while (pending.length > 0) {
     const [name, composite] = pending.pop()!;
     const codes = (name.kind === "join" ? name.parts : name.kind === "choice" ? name.of : []).map(codeOf);
@@ -117,17 +140,17 @@ export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WOR
   composites.forEach((composite, i) => {
     if (!finite[i] && !composite.join) composite.operands.push(UNKNOWN);
   });
-  if (!unread && !texts.some((text) => text !== "")) return () => false;
+  if (!property && !unread && !texts.some((text) => text !== "")) return () => all(false);
 
   let work = 0;
   return (pattern) => {
-    if (work > maxWork) return true;
+    if (work > maxWork) return all(true);
     const whole = pattern.endsWith("*") ? pattern.slice(0, -1) : pattern;
     const target = whole.slice(0, MAX_PATTERN);
     const prefix = pattern.endsWith("*") || whole.length > MAX_PATTERN;
     const end = target.length;
     const states = end + 1;
-    const all = 2 ** states - 1;
+    const everyEnd = 2 ** states - 1;
     // Per text: the positions it fits at inside the pattern, and those from which it completes a prefix.
     const fits = texts.map((text) => {
       let inside = 0;
@@ -143,7 +166,7 @@ export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WOR
     const plainEnds = new Int32Array(composites.length * states);
     const knownEnds = new Int32Array(composites.length * states);
     const textEnds = (ends: number, fit: (typeof fits)[number]): number => ((ends & fit.inside) << fit.length) | ((ends & fit.completes) !== 0 ? 1 << end : 0);
-    const unknownEnds = (ends: number): number => (ends === 0 ? 0 : all & -(ends & -ends));
+    const unknownEnds = (ends: number): number => (ends === 0 ? 0 : everyEnd & -(ends & -ends));
     const through = (ends: number, relation: Int32Array, composite: number): number => {
       let out = 0;
       for (let rest = ends; rest !== 0; rest &= rest - 1) out |= relation[composite * states + (31 - Math.clz32(rest & -rest))]!;
@@ -158,7 +181,7 @@ export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WOR
       const { join, foreign, operands, usedBy } = composites[index]!;
       if (join && foreign) continue;
       work += operands.length + 1;
-      if (work > maxWork) return true;
+      if (work > maxWork) return all(true);
       let changed = false;
       for (let start = 0; start < states; start++) {
         let plain = 0;
@@ -204,13 +227,13 @@ export function spelledNameTest(roots: readonly SpelledName[], maxWork = MAX_WOR
         changed = true;
       }
       if (!changed) continue;
-      if (index === root && (knownEnds[root * states]! & (1 << end)) !== 0) return true;
+      if (!property && index === rootCodes[0] && (knownEnds[index * states]! & (1 << end)) !== 0) return all(true);
       for (const user of usedBy) {
         if (queued[user]) continue;
         queued[user] = 1;
         queue.push(user);
       }
     }
-    return false;
+    return property ? rootCodes.map((root) => ((plainEnds[root * states]! | knownEnds[root * states]!) & (1 << end)) !== 0) : all(false);
   };
 }

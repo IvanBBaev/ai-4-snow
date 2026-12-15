@@ -574,13 +574,13 @@ for (const [name, script] of Object.entries(POLICY_WRITES)) {
   });
 }
 
-test("a property written under a dynamic name stays WRITE-PROPERTY, which --allow unlocks", async () => {
-  const { exit, json } = await run("var name = gs.getProperty('x_acme.n');\ngs.setProperty(name, 'x');\nreturn 1;", [
-    "--allow",
-    "WRITE-PROPERTY",
-    "--reason",
-    "x",
-  ]);
-  assert.equal(exit, 0);
-  assert.ok(!json.analysis.findings.some((f) => f.rule === "WRITE-POLICY-PROPERTY"));
+test("a property written under a name the analyzer cannot resolve is refused, also with --allow WRITE-PROPERTY (FIX-048)", async () => {
+  const script = "var name = gs.getProperty('x_acme.n');\ngs.setProperty(name, 'x');\nreturn 1;";
+  const refused = await run(script, ["--allow", "WRITE-PROPERTY", "--reason", "x"]);
+  assert.deepEqual([refused.exit, refused.json.failure, refused.json.ran], [3, "blocked", "no"]);
+  assert.deepEqual(refused.instance.calls, []);
+  assert.ok(refused.json.analysis.findings.some((f) => f.rule === "WRITE-POLICY-PROPERTY" && f.never === true));
+  const named = await run(script.replace("gs.getProperty('x_acme.n')", "'x_acme.n'"), ["--allow", "WRITE-PROPERTY", "--reason", "x"]);
+  assert.equal(named.exit, 0, named.stdout);
+  assert.ok(!named.json.analysis.findings.some((f) => f.rule === "WRITE-POLICY-PROPERTY"));
 });

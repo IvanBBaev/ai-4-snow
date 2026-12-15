@@ -604,15 +604,15 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   scripts are among its limits. No command opens a frame yet (B-915, B-948); without one nothing
   changes.
 - Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
-  instance; ai-4-snow never creates or edits it. The analyzer refuses the literal forms on every
-  profile, with `WRITE-POLICY-PROPERTY`, the never list's first row (`gs.setProperty` with the
-  name spelled out, or an insert or update of a `sys_properties` record in a script that spells
-  it, in any case): no `--allow`, `--force`, `--write` or comment lifts it. This is an accident
-  guard, not a guarantee: a name built at run time (`join`, `fromCharCode`, `substring`), or a
-  `sys_properties` write filtered by `LIKE` or by `sys_id`, stays `WRITE-PROPERTY` and
-  `WRITE-SECURITY-TABLE`, which `--allow` unlocks, until FIX-048 adds those forms to the never
-  list; a `setProperty` taken by destructuring gets no tier rule at the ES2021 level, and only the
-  name given to it in a call by its own name is refused (SECURITY.md, Analyzer limits).
+  instance; ai-4-snow never creates or edits it. The analyzer refuses a write of it on every
+  profile, with `WRITE-POLICY-PROPERTY`, the never list's first row: no `--allow`, `--force`,
+  `--write` or comment lifts it. A property write whose script does not show that its property is
+  another one is refused the same way: `gs.setProperty` or `GlideProperties.set` with a name
+  built at run time (`join`, `fromCharCode`, a run parameter), and a `sys_properties` write
+  filtered by `LIKE` or by `sys_id`, or an insert without a literal name. Write the name as a
+  literal (`gs.setProperty('x_acme.flag', value)`), or start it with a part of your own
+  (`'x_acme.' + key`); such a write stays `WRITE-PROPERTY`, which `--allow` unlocks. This is an
+  accident guard, not a guarantee (SECURITY.md, Analyzer limits).
 - Hidden characters (Trojan Source, B-021, FIX-067): bidi embeddings, overrides, isolates and marks
   (U+202A–U+202E, U+2066–U+2069, U+061C), zero-width and invisible format characters
   (U+200B–U+200F, U+2060–U+2064, U+FEFF, the soft hyphen U+00AD, U+180E), Unicode tags

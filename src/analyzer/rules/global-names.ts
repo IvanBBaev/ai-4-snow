@@ -21,11 +21,10 @@
 
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import { stripGlobal } from "../api.js";
-import { staticPropertyName } from "../ast.js";
+import { isAssignTarget, staticPropertyName } from "../ast.js";
 import type { Binding } from "../scope.js";
 import { aliasedGlobalName, globalName } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
-import { isAssignTarget } from "./never.js";
 import { unwrap } from "./records.js";
 
 /** Variables followed from one value to the next, at most: past it the value may have changed. */
@@ -35,7 +34,7 @@ const MAX_FLOW_STEPS = 64;
 /** The methods whose first argument the value model reads: the table of `A4S.table(t)` and `GlideQuery.parse(t, q)`. */
 const TABLE_METHODS: ReadonlySet<string> = new Set(["table", "parse"]);
 /** Expressions whose value is one of their parts' own. */
-const PASSES_VALUE: ReadonlySet<string> = new Set(["ConditionalExpression", "LogicalExpression", "AssignmentExpression", "SequenceExpression"]);
+export const PASSES_VALUE: ReadonlySet<string> = new Set(["ConditionalExpression", "LogicalExpression", "AssignmentExpression", "SequenceExpression"]);
 const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(["global", "globalThis"]);
 
 export interface GlobalNames {
@@ -43,6 +42,8 @@ export interface GlobalNames {
   readonly rule: WalkRule;
   /** True when a name the value of `expr` depends on may be written through the global object. */
   mayChange(expr: AnyNode, ctx: FinishContext): boolean;
+  /** True when the script writes the platform global or its member that `callee` names (`gs.info = …`, `global.gs = …`). */
+  mayReplace(callee: AnyNode, ctx: FinishContext): boolean;
   /** True when the function a variable holds may be reached as a member of the global object. */
   mayBeReached(binding: Binding, ctx: FinishContext): boolean;
 }
@@ -130,6 +131,8 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
   const named = new Set<string>();
   /** The members of platform globals the script writes, by their whole name (`A4S.table`). */
   const replaced = new Set<string>();
+  /** The names the script writes on the global object itself: `global.gs = …`, or `this.gs = …` outside any function. */
+  const onGlobal = new Set<string>();
   /** The objects of members whose name the analyzer cannot resolve. */
   const unnamed: Array<{ object: AnyNode | undefined; write: boolean }> = [];
   /** `this` or `global` goes where the analyzer does not follow it: any value it cannot type may be one. */
@@ -152,8 +155,14 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
     // `this.global` is the global object too.
     if (names.some((name) => GLOBAL_OBJECTS.has(name!)) && goesAway(node, ctx)) escapes = true;
     const owner = write ? (globalName(node.object, ctx.scopes) ?? aliasedGlobalName(node.object, ctx.scopes)) : undefined;
+    const isOnGlobal =
+      write &&
+      (owner === undefined
+        ? unwrap(node.object).type === "ThisExpression" && !ctx.ancestors.some((a) => a.type === "FunctionDeclaration" || a.type === "FunctionExpression")
+        : GLOBAL_OBJECTS.has(owner));
     for (const name of names as string[]) {
       named.add(name);
+      if (isOnGlobal) onGlobal.add(name);
       if (write) written.add(name);
       if (owner !== undefined) replaced.add(`${stripGlobal(owner)}.${name}`);
     }
@@ -286,6 +295,10 @@ export function globalNames(options: { raw?: boolean } = {}): GlobalNames {
   return {
     rule,
     mayChange,
+    mayReplace: (callee, ctx) => {
+      const root = globalName(callee, ctx.scopes)?.split(".")[0];
+      return (root !== undefined && onGlobal.has(root)) || (callee.type === "MemberExpression" && ownChange(callee, ctx));
+    },
     mayBeReached: (binding, ctx) => isProperty(binding, ctx) && (named.has(binding.name) || unnamedAny(ctx)),
   };
 }

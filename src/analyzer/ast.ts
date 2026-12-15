@@ -159,6 +159,32 @@ export function staticPropertyName(node: NodeOf<"MemberExpression">): string | u
   return undefined;
 }
 
+/** A member write target: `x.f = …`, `x.f++`, `for (x.f in …)`, `({ a: x.f } = …)`. */
+export function isAssignTarget(
+  node: NodeOf<"MemberExpression">,
+  at: { readonly parent: AnyNode | undefined; readonly key: string; readonly ancestors: readonly AnyNode[] },
+): boolean {
+  const { parent, key } = at;
+  if (!parent) return false;
+  switch (parent.type) {
+    case "AssignmentExpression":
+    case "ForInStatement":
+    case "ForOfStatement":
+      return key === "left";
+    case "UpdateExpression":
+    case "ArrayPattern":
+    case "RestElement":
+      return true;
+    case "AssignmentPattern":
+      return key === "left";
+    case "Property":
+      // The walk copies its ancestors at each read.
+      return key === "value" && at.ancestors[at.ancestors.length - 2]?.type === "ObjectPattern";
+    default:
+      return false;
+  }
+}
+
 /** A node that calls a function: a call, or a template with its tag (`gr.update`x`` calls gr.update). */
 export type CallNode = NodeOf<"CallExpression" | "TaggedTemplateExpression">;
 

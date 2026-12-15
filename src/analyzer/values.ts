@@ -7,6 +7,7 @@
 
 import type { AnyNode, NewExpression } from "../../vendor/acorn/acorn.mjs";
 import { staticPropertyName } from "./ast.js";
+import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 
 export type GlideRecordClass = "GlideRecord" | "GlideRecordSecure" | "GlideAggregate";
@@ -35,8 +36,8 @@ export const UNKNOWN: AbstractValue = Object.freeze({ kind: "Unknown" });
 /** Unions larger than this collapse to `Unknown`. */
 export const MAX_UNION = 16;
 
-/** A variable whose value is reached through more variables than this (`a2 = a1`, …) is `Unknown`. */
-const MAX_CHAIN = 256;
+/** The methods whose value depends on their first argument (`evaluateCall`). */
+const ARGUMENT_METHODS = new Set(["table", "parse", "getElement"]);
 
 const GLIDE_RECORD_CLASSES = new Set<string>(["GlideRecord", "GlideRecordSecure", "GlideAggregate"]);
 
@@ -61,6 +62,17 @@ export function describeValue(value: AbstractValue): string {
     case "Unknown":
       return "?";
   }
+}
+
+/** True when `value` is `of` with more calls on it (a GlideQuery) or a longer path (a field). */
+function extendsValue(value: AbstractValue, of: AbstractValue): boolean {
+  if (value.kind === "GQ" && of.kind === "GQ") {
+    return value.table === of.table && value.chain.length > of.chain.length && of.chain.every((method, i) => method === value.chain[i]);
+  }
+  if (value.kind === "Element" && of.kind === "Element") {
+    return value.table === of.table && value.path.length > of.path.length && of.path.every((name, i) => name === value.path[i]);
+  }
+  return false;
 }
 
 /** Union of value sets, deduplicated, in first-seen order; collapses to `Unknown` past {@link MAX_UNION}. */
@@ -125,7 +137,11 @@ export interface ImplicitAggregate {
 export interface Values {
   /** The abstract value of an expression. */
   valueOf(expr: AnyNode): ValueSet;
-  /** The union of every value written to a binding; `Unknown` when it is never written. */
+  /**
+   * The union of every value written to a binding; `Unknown` when it is never written. A chain of
+   * variables resolves at any length, from either end, and variables that depend on each other have
+   * the same values whichever is read first: each starts as `Unknown` (FIX-087).
+   */
   bindingValue(binding: Binding): ValueSet;
   /** The string an expression always evaluates to, if it is a single known string. */
   stringOf(expr: AnyNode): string | undefined;
@@ -136,36 +152,37 @@ export interface Values {
 type Primitive = string | number | boolean | null;
 
 export function createValues(scopes: ScopeAnalysis): Values {
-  const memo = new Map<Binding, ValueSet>();
-  const inProgress = new Set<Binding>();
+  /** The expressions read: what resolving a variable costs. */
+  let work = 0;
+  const bindingValue = createResolver<ValueSet>({
+    definitions: (binding) => binding.definitions.map((d) => (d.kind === "init" || d.kind === "assign" ? d.value : undefined)),
+    read: (expr) => valueOf(expr),
+    union: (sets) => union(...sets),
+    same: (a, b) => {
+      if (a === b) return true;
+      if (a.length !== b.length) return false;
+      const values = new Set(a.map(describeValue));
+      return b.every((value) => values.has(describeValue(value)));
+    },
+    turn: (next, held) => {
+      const longer = (value: AbstractValue): boolean => held.some((h) => extendsValue(value, h));
+      return next.some(longer) ? next.filter((value) => !longer(value) || held.some((h) => describeValue(h) === describeValue(value))) : next;
+    },
+    unknown: [UNKNOWN],
+    // It still fits a union: one more value would make every alias of the variable unknown.
+    withUnknown: (set) => [...set.filter((value) => value.kind !== "Unknown").slice(0, MAX_UNION - 1), UNKNOWN],
+    work: () => work,
+  });
 
-  const bindingValue = (binding: Binding): ValueSet => {
-    const cached = memo.get(binding);
-    if (cached) return cached;
-    // A binding whose value depends on itself (`s = s + 'x'`) is unknown on that path, and so is
-    // one at the end of too long a chain of variables: the recursion stays within the stack.
-    if (inProgress.has(binding) || inProgress.size >= MAX_CHAIN) return [UNKNOWN];
-    inProgress.add(binding);
-    const sets = binding.definitions.map((definition) =>
-      (definition.kind === "init" || definition.kind === "assign") && definition.value ? valueOf(definition.value) : [UNKNOWN],
-    );
-    inProgress.delete(binding);
-    const value = union(...sets);
-    memo.set(binding, value);
-    return value;
-  };
-
-  const stringsOf = (expr: AnyNode): string[] | undefined => {
-    const values = valueOf(expr);
-    return values.every((v) => v.kind === "Str") ? values.map((v) => (v as { value: string }).value) : undefined;
-  };
+  const stringsIn = (values: ValueSet): string[] | undefined =>
+    values.every((v) => v.kind === "Str") ? values.map((v) => (v as { value: string }).value) : undefined;
 
   // Each possible primitive value of an operand of `+` or a template literal.
   const primitivesOf = (expr: AnyNode): Primitive[] | undefined => {
     if (expr.type === "Literal" && !expr.regex && expr.bigint === undefined) {
       return [expr.value as Primitive];
     }
-    return stringsOf(expr);
+    return stringsIn(valueOf(expr));
   };
 
   const product = (parts: Primitive[][], combine: (values: Primitive[]) => Primitive): Primitive[] | undefined => {
@@ -180,10 +197,10 @@ export function createValues(scopes: ScopeAnalysis): Values {
   const strings = (values: Primitive[] | undefined): ValueSet =>
     values && values.every((v) => typeof v === "string") ? union(values.map((value) => ({ kind: "Str", value: value as string }))) : [UNKNOWN];
 
+  const tablesIn = (values: ValueSet = [UNKNOWN]): Array<string | null> => values.map((v) => (v.kind === "Str" ? v.value : null));
   const tablesOf = (args: NewExpression["arguments"]): Array<string | null> => {
     const first = args[0];
-    if (!first || first.type === "SpreadElement") return [null];
-    return valueOf(first).map((v) => (v.kind === "Str" ? v.value : null));
+    return tablesIn(first && first.type !== "SpreadElement" ? valueOf(first) : undefined);
   };
 
   const evaluateNew = (node: NewExpression): ValueSet => {
@@ -203,17 +220,23 @@ export function createValues(scopes: ScopeAnalysis): Values {
   const evaluateCall = (node: Extract<AnyNode, { type: "CallExpression" }>): ValueSet => {
     const callee = node.callee;
     if (callee.type !== "MemberExpression") return [UNKNOWN];
+    // The parts are read first, whatever the method's value is (resolve.ts); the argument only for
+    // a method that may use it, so that a long chain of calls does not read each one again.
     const method = memberName(callee);
+    const object = valueOf(callee.object);
+    const written = staticPropertyName(callee);
+    const first = written === undefined || ARGUMENT_METHODS.has(written) ? node.arguments[0] : undefined;
+    const argument = first && first.type !== "SpreadElement" ? valueOf(first) : undefined;
     if (method === undefined) return [UNKNOWN];
     const receiver = globalName(callee.object, scopes);
     // The wrapper's helper A4S.table(name) returns a GlideRecord on that table (B-614).
     if (receiver === "A4S" && method === "table") {
-      return union(tablesOf(node.arguments).map((table) => ({ kind: "GR", class: "GlideRecord", table })));
+      return union(tablesIn(argument).map((table) => ({ kind: "GR", class: "GlideRecord", table })));
     }
     // GlideQuery.parse(table, encodedQuery) is a GlideQuery on that table (FIX-006).
     const receiverClass = receiver ?? aliasedGlobalName(callee.object, scopes);
     if ((receiverClass === "GlideQuery" || receiverClass === "global.GlideQuery") && method === "parse") {
-      return union(tablesOf(node.arguments).map((table) => ({ kind: "GQ", table, chain: [] })));
+      return union(tablesIn(argument).map((table) => ({ kind: "GQ", table, chain: [] })));
     }
     if (receiver === "gs") {
       if (method === "getUser") return [{ kind: "User" }];
@@ -221,11 +244,10 @@ export function createValues(scopes: ScopeAnalysis): Values {
       return [UNKNOWN];
     }
     return union(
-      ...valueOf(callee.object).map((value): ValueSet => {
+      ...object.map((value): ValueSet => {
         if (value.kind === "GQ") return [{ kind: "GQ", table: value.table, chain: [...value.chain, method] }];
         if (value.kind === "GR" && method === "getElement") {
-          const arg = node.arguments[0];
-          const fields = arg && arg.type !== "SpreadElement" ? stringsOf(arg) : undefined;
+          const fields = argument && stringsIn(argument);
           if (!fields) return [UNKNOWN];
           return fields.map((field) => element(value.table, field.split(".")));
         }
@@ -252,9 +274,10 @@ export function createValues(scopes: ScopeAnalysis): Values {
 
   const evaluateMember = (node: Extract<AnyNode, { type: "MemberExpression" }>): ValueSet => {
     const name = memberName(node);
+    const object = valueOf(node.object);
     if (name === undefined) return [UNKNOWN];
     return union(
-      ...valueOf(node.object).map((value): ValueSet => {
+      ...object.map((value): ValueSet => {
         if (value.kind === "GR") return [element(value.table, [name])];
         if (value.kind === "Element") return [element(value.table, [...value.path, name])];
         return [UNKNOWN];
@@ -262,12 +285,17 @@ export function createValues(scopes: ScopeAnalysis): Values {
     );
   };
 
+  // It asks for every variable the value can depend on, whatever the values of the others are
+  // (resolve.ts), and reads each part once.
   const valueOf = (expr: AnyNode): ValueSet => {
+    work++;
     switch (expr.type) {
       case "Literal":
         return typeof expr.value === "string" ? [{ kind: "Str", value: expr.value }] : [UNKNOWN];
       case "TemplateLiteral": {
         const parts: Primitive[][] = [];
+        // Every part is read, also after an unknown one (resolve.ts).
+        let known = true;
         for (let i = 0; i < expr.quasis.length; i++) {
           const cooked = expr.quasis[i]!.value.cooked;
           if (cooked === null || cooked === undefined) return [UNKNOWN];
@@ -275,10 +303,11 @@ export function createValues(scopes: ScopeAnalysis): Values {
           const sub = expr.expressions[i];
           if (sub) {
             const values = primitivesOf(sub);
-            if (!values) return [UNKNOWN];
-            parts.push(values);
+            if (values) parts.push(values);
+            else known = false;
           }
         }
+        if (!known) return [UNKNOWN];
         return strings(product(parts, (values) => values.map(String).join("")));
       }
       case "BinaryExpression": {

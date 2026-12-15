@@ -22,7 +22,7 @@ header.top .wrap{display:flex;align-items:center;justify-content:space-between;h
 .brand{display:flex;align-items:center;gap:10px;font-weight:700}
 .brand .mark{display:grid;place-items:center;width:30px;height:30px;font-size:12px;font-family:var(--mono)}
 nav a{margin-left:22px;font-size:15px}
-@media(max-width:720px){nav a:not(.gh){display:none}}
+@media(max-width:720px){nav a:not(.gh):not(.sponsor){display:none}}
 .hero{padding:88px 0 60px}.badge{display:inline-block;font-size:13px;margin-bottom:22px;font-family:var(--mono)}
 h1{margin:0 0 20px;font-size:clamp(34px,5.4vw,58px);line-height:1.08}
 .lead{max-width:760px;margin:0 0 32px;font-size:clamp(17px,2vw,20px)}
@@ -48,7 +48,7 @@ footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:18px}
 :root{--mono:ui-monospace,Menlo,Consolas,monospace}
 body{background:#f5f7fb;color:#0f1b2d;font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header.top{background:#fff;box-shadow:0 1px 0 #e3e8f0}.brand .mark{background:linear-gradient(135deg,#2563eb,#1e3a8a);color:#fff;border-radius:8px}
-nav a{color:#475569}nav a.gh{background:#0f1b2d;color:#fff;padding:7px 14px;border-radius:8px}
+nav a{color:#475569}nav a.gh{background:#0f1b2d;color:#fff;padding:7px 14px;border-radius:8px}nav a.sponsor{color:#db2777;font-weight:600}nav a.sponsor:hover{color:#be185d}#support{background:linear-gradient(180deg,#fdf2f8,#f5f7fb)}#support .card .icon{background:#fce7f3;color:#be185d}#support a.card:hover{box-shadow:0 12px 32px rgba(219,39,119,.18)}
 .hero{background:linear-gradient(160deg,#1e3a8a 0%,#2563eb 55%,#3b82f6 100%);color:#fff;padding:96px 0 80px;border-radius:0 0 36px 36px}
 .badge{background:rgba(255,255,255,.14);border-radius:999px;padding:4px 12px;color:#dbeafe}
 h1{font-weight:800;letter-spacing:-.03em}h1 .accent{color:#bfdbfe}.lead{color:#dbeafe}
@@ -78,6 +78,7 @@ footer{background:#0f1b2d;color:#94a3b8}footer a{color:#93c5fd}
           <a href="#start">Quick start</a>
           <a href="#agents">Agents</a>
           <a href="#safety">Safety</a>
+          <a class="sponsor" href="#support">♥ Sponsor</a>
           <a class="gh" href="https://github.com/IvanBBaev/ai-4-snow">GitHub →</a>
         </nav>
       </div>
@@ -376,6 +377,29 @@ ga.query();
             <a class="card" href="https://github.com/IvanBBaev/ai-4-snow/blob/main/CHANGELOG.md"
               ><h3>Changelog</h3>
               <p>What changed in each version.</p></a
+            >
+          </div>
+        </div>
+      </section>
+      <section id="support">
+        <div class="wrap">
+          <h2>Support the project</h2>
+          <p class="sub">ai-4-snow is built in my own time. If it saves you or your team time, you can support its development.</p>
+          <div class="grid">
+            <a class="card" href="https://github.com/sponsors/IvanBBaev"
+              ><div class="icon">♥ preferred</div>
+              <h3>GitHub Sponsors</h3>
+              <p>One-off or recurring, with no platform fee.</p></a
+            >
+            <a class="card" href="https://ko-fi.com/ivanbbaev"
+              ><div class="icon">☕ one-off</div>
+              <h3>Ko-fi</h3>
+              <p>Quick one-off support; also accepts PayPal.</p></a
+            >
+            <a class="card" href="https://donatr.ee/ivanbbaev/"
+              ><div class="icon">✓ no account</div>
+              <h3>Donatree</h3>
+              <p>Donate without creating an account.</p></a
             >
           </div>
         </div>

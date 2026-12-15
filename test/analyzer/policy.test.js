@@ -454,6 +454,7 @@ test("--write refuses a certain KB warning by rule name only: every KB rule's de
     "KB-CHOICE-VALUE": ["warn", "block"],
     "KB-REFERENCE-LITERAL": ["warn", "block"],
     "KB-ENCODED-QUERY": ["warn", "warn"],
+    "KB-UNREAD-CONDITION": ["warn", "block"],
     "KB-STALE": ["warn", "warn"],
   });
 });

@@ -307,7 +307,7 @@ const BLOCKED = [
   ["write method read into a variable", "var gr = new GlideRecord('incident'); gr.get(id); var f = gr.deleteRecord; f.call(gr);", ["EXEC-DYNAMIC-MEMBER"]],
   ["write method through .call", "gs.setProperty.call(gs, 'a', 'b');", ["EXEC-DYNAMIC-MEMBER"]],
   ["write method through .apply", "var gr = new GlideRecord('incident'); gr.deleteMultiple.apply(gr, []);", ["EXEC-DYNAMIC-MEMBER"]],
-  ["write method in an array", "var fns = [gs.setProperty]; fns[0]('a', 'b');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["write method in an array", "var fns = [gs.setProperty]; fns[0]('a', 'b');", ["EXEC-DYNAMIC-MEMBER", "WRITE-POLICY-PROPERTY"]],
   ["write method in an object", "var gr = new GlideRecord('incident'); var o = { d: gr.deleteRecord }; o.d.call(gr);", ["EXEC-DYNAMIC-MEMBER"]],
   ["write method as an indirect callee", "var gr = new GlideRecord('incident'); (0, gr.deleteRecord)();", ["EXEC-DYNAMIC-MEMBER"]],
   ["write method of an untyped value, called later", "var o = { r: x }; var f = o.r.deleteRecord; f.call(o.r);", ["EXEC-DYNAMIC-MEMBER"]],
@@ -320,7 +320,11 @@ const BLOCKED = [
   ["escaped identifier", "var gr = new GlideRecord('incident'); gr.get(id); gr.d\\u0065leteRecord();", ["WRITE-DML"]],
   ["optional call", "var gr = new GlideRecord('incident'); gr.get(id); gr?.deleteRecord?.();", ["WRITE-DML"]],
   // Tables and filters built at run time
-  ["table name concatenated", "var t = 'sys_' + 'properties'; var gr = new GlideRecord(t); gr.get(id); gr.update();", ["WRITE-PROPERTY"]],
+  [
+    "table name concatenated",
+    "var t = 'sys_' + 'properties'; var gr = new GlideRecord(t); gr.get(id); gr.update();",
+    ["WRITE-PROPERTY", "WRITE-POLICY-PROPERTY"],
+  ],
   ["unfiltered bulk delete", "var gr = new GlideRecord('incident'); gr.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
   ["empty encoded query", "var gr = new GlideRecord('incident'); gr.addEncodedQuery(''); gr.deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
   ["order-only encoded query", "var gr = new GlideRecord('incident'); gr.addEncodedQuery('ORDERBYnumber'); gr.updateMultiple();", ["WRITE-UNFILTERED-BULK"]],
@@ -921,7 +925,11 @@ const BLOCKED = [
     ["ES-SYNTAX", "WRITE-SECURITY-TABLE", "WRITE-UPDATESET-SWITCH"],
   ],
   ["security table in capitals, write method taken", "var r = new GlideRecord('SYS_USER_HAS_ROLE'); var f = r.insert; f.call(r);", ["WRITE-SECURITY-TABLE"]],
-  ["property record in capitals", "var p = new GlideRecord('SYS_PROPERTIES'); p.get(id); p.value = v; p.update();", ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"]],
+  [
+    "property record in capitals",
+    "var p = new GlideRecord('SYS_PROPERTIES'); p.get(id); p.value = v; p.update();",
+    ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE", "WRITE-POLICY-PROPERTY"],
+  ],
   // A named group's table (B-259): WRITE-SCHEMA alone, as in lower case.
   ["dictionary in mixed case", "var d = new GlideRecord('Sys_Dictionary'); d.initialize(); d.insert();", ["WRITE-SCHEMA"]],
   ["scheduled job by record in capitals", "var t = new GlideRecord('SYS_TRIGGER'); t.script = code; t.insert();", ["EXEC-ASYNC-JOB"]],
@@ -1376,8 +1384,7 @@ const BLOCKED = [
     ["WRITE-POLICY-PROPERTY"],
   ],
   // A property-write method bound without its name, kept in a variable, taken into a comma expression
-  // or reached through Reflect.apply, followed to the name it is given (FIX-106). A name the analyzer
-  // cannot resolve stays a gap (FIX-048).
+  // or reached through Reflect.apply, followed to the name it is given (FIX-106).
   ...Object.entries({
     "gs.setProperty": "gs",
     "GlideProperties.set": "GlideProperties",
@@ -2268,6 +2275,362 @@ const BLOCKED = [
   ],
 ];
 
+// A property the analyzer cannot tell from ai4snow.policy or another listed one (FIX-048): eleven of
+// these forms were in GAPS. Each form of a name is tried with both methods. A name with a known end
+// may be one under a prefix of the list, so it is that row's.
+const UNSEEN_NAMES = {
+  "built by join": "['ai4snow', 'policy'].join('.')",
+  "decoded by String.fromCharCode": "String.fromCharCode(97, 105, 52, 115, 110, 111, 119, 46, 112, 111, 108, 105, 99, 121)",
+  "cut by substring": "'xai4snow.policyx'.substring(1, 15)",
+  "built by replace": "'ai4snow-policy'.replace('-', '.')",
+  "returned by a function": "kgfixName()",
+  "from the parameters": "A4S.params.name",
+  "in a template": "`${kgfixFirst}${kgfixSecond}`",
+};
+const SYS_PROPERTIES = "kgfixPrepare(); var p = new GlideRecord('sys_properties'); ";
+const UNSEEN_PROPERTY_WRITES = [
+  ...["gs.setProperty", "GlideProperties.set"].flatMap((method) => {
+    const owner = method.slice(0, method.indexOf("."));
+    return [
+      ...Object.entries(UNSEEN_NAMES).map(([name, code]) => [name, `${method}(${code}, 'x');`]),
+      ["known only at its end", `${method}(kgfixPrefix + '.x_kg_flag', 'x');`, "NEVER-CONTROL"],
+      ["known only at its end, in a template", `${method}(\`\${kgfixPrefix}.x_kg_flag\`, 'x');`, "NEVER-CONTROL"],
+      ["in a spread argument", `var a = ['glide.rollback.kgfix', kgfixValue]; ${method}(...a);`],
+      ["in an array given to .apply", `var a = ['ai4snow.kgfix', kgfixValue]; ${method}.apply(${owner}, a);`],
+      ["in an array given to Reflect.apply", `var a = ['ai4snow.kgfix', kgfixValue]; Reflect.apply(${method}, ${owner}, a);`],
+      ["the analyzer cannot resolve, given to .call", `${method}.call(${owner}, kgfixName, 'x');`],
+      ["the analyzer cannot resolve, bound by .bind", `var set = ${method}.bind(${owner}, kgfixName); set('x');`],
+      ["the analyzer cannot resolve, as a tag", `${method}\`${"$"}{kgfixName}\`;`],
+      ["the script also writes through the global object", `n = 'x_kg_flag'; this.n = kgfixName(); ${method}(n, 'x');`],
+      ["a with may take from its object", `var n = 'x_kg_flag'; with (kgfixObject) { ${method}(n, 'x'); }`],
+      ["given to the parameter of a helper", `function kgfixSave(n) { ${method}(n, 'x'); } kgfixSave('x_kg_flag');`],
+    ].map(([name, script, rule]) => [`${method} with a name ${name}`, `kgfixPrepare(); ${script}`, rule]);
+  }),
+  // A method the analyzer does not follow to the name it is given
+  ["a property-write method handed to other code", "kgfixPrepare(); kgfixRun(gs.setProperty);"],
+  ["a property-write method kept in an object", "kgfixPrepare(); var o = { f: GlideProperties.set }; o.f('x_kg_flag', 'x');"],
+  ["a bound property-write method handed to other code", "kgfixPrepare(); var f = gs.setProperty.bind(gs); kgfixRun(f);"],
+  [
+    "a destructured setProperty passed on before the call",
+    "kgfixPrepare(); var { setProperty: kgfixSp } = gs; var kgfixAlias = kgfixSp; kgfixAlias('glide.rollback.kgfix', 'x');",
+  ],
+  ["a destructured set with a name the analyzer cannot resolve", "kgfixPrepare(); var { set: kgfixSet } = GlideProperties; kgfixSet(kgfixName, 'x');"],
+  ["a setProperty destructured into a member", "kgfixPrepare(); var o = {}; ({ setProperty: o.f } = gs); o.f('x_kg_flag', 'x');"],
+  ["a setProperty taken inside with (gs)", "kgfixPrepare(); with (gs) { var f = setProperty; f('x_kg_flag', 'x'); }"],
+  ["a name the analyzer cannot resolve inside with (gs)", "kgfixPrepare(); with (gs) { setProperty(kgfixName, 'x'); }"],
+  ["a name the analyzer cannot resolve inside with (GlideProperties)", "kgfixPrepare(); with (GlideProperties) { set(kgfixName, 'x'); }"],
+  // The method picked by a name: one of several, or read off the object by another call
+  ...[
+    ["one of two, called", "gs[m]('ai4snow.policy', 'x');"],
+    ["one of two, with a name the analyzer cannot resolve", "gs[m](kgfixName, 'x');"],
+    ["one of two, as a tag", "gs[m]`ai4snow.policy`;"],
+    ["one of two, kept in a variable", "var f = gs[m]; f('x_kg_flag', 'x');"],
+    ["one of two, run by .call", "gs[m].call(gs, 'x_kg_flag', 'x');"],
+    ["one of two, taken by destructuring", "var { [m]: f } = gs; f(kgfixName, 'x');"],
+  ].map(([name, code]) => [`a property-write method picked by a computed name: ${name}`, `kgfixPrepare(); var m = c ? 'setProperty' : 'getProperty'; ${code}`]),
+  ["a property-write method read by Reflect.get", "kgfixPrepare(); Reflect.get(gs, 'setProperty')('x_kg_flag', 'x');"],
+  ["a property-write method read by an alias of Reflect.get", "kgfixPrepare(); var get = Reflect.get; get(GlideProperties, 'set')('x_kg_flag', 'x');"],
+  ["a method of gs read by Reflect.get under a name the analyzer cannot resolve", "kgfixPrepare(); Reflect.get(gs, kgfixKey)('x_kg_flag', 'x');"],
+  ["a property-write method other code gets by its name", "kgfixPrepare(); kgfixTake(gs, 'setProperty');"],
+  [
+    "a property-write method picked by a computed name: the second of two, taken by destructuring",
+    "kgfixPrepare(); var { [c ? 'getProperty' : 'setProperty']: f } = gs; f(kgfixName, 'x');",
+  ],
+  ...[
+    "Object.getOwnPropertyDescriptor(gs, 'setProperty')",
+    "Reflect.getOwnPropertyDescriptor(gs, 'setProperty')",
+    "Object.getOwnPropertyDescriptor(GlideProperties, 'set')",
+  ].map((code) => [`a property-write method of a descriptor: ${code}`, `kgfixPrepare(); ${code}.value('x_kg_flag', 'x');`]),
+  ...["this.gs = { info: kgfixKeep }", "global.gs = { info: kgfixKeep }", "var g = global; g.gs = { info: kgfixKeep }"].map((code) => [
+    `a sys_properties field given to gs replaced through the global object: ${code}`,
+    `var e; function kgfixKeep(x) { e = x; } ${code}; ${SYS_PROPERTIES}p.next(); gs.info(p.value); var q = new GlideRecord(e.getTableName()); if (q.get(id)) q.update();`,
+  ]),
+  [
+    "a sys_properties field given to String replaced through the global object",
+    `var e; function kgfixKeep(x) { e = x; } global.String = kgfixKeep; ${SYS_PROPERTIES}p.next(); String(p.value); var q = new GlideRecord(e.getTableName()); if (q.get(id)) q.update();`,
+  ],
+  ...Object.entries({
+    "Reflect.get run by .apply": "Reflect.get.apply(null, [gs, 'setProperty'])('x_kg_flag', 'x');",
+    "Reflect.get run by Reflect.apply": "Reflect.apply(Reflect.get, null, [gs, 'setProperty'])('x_kg_flag', 'x');",
+    "Reflect.get with spread arguments": "Reflect.get(...[gs, 'setProperty'])('x_kg_flag', 'x');",
+    "Reflect.get with spread arguments, under a name the analyzer cannot resolve": "Reflect.get(...[gs, kgfixKey])('x_kg_flag', 'x');",
+    "Reflect.get run by .call, under a name the analyzer cannot resolve": "Reflect.get.call(null, gs, kgfixKey)('x_kg_flag', 'x');",
+    "Reflect.get run by .call with its arguments in a spread": "Reflect.get.call(...[null, gs, kgfixKey], 'a', 'b')('x_kg_flag', 'x');",
+    "Reflect.get run by .apply, under a name the analyzer cannot resolve": "Reflect.get.apply(Reflect, [gs, kgfixKey])('x_kg_flag', 'x');",
+    "Reflect.get run by Reflect.apply, under a name the analyzer cannot resolve": "Reflect.apply(Reflect.get, null, [gs, kgfixKey])('x_kg_flag', 'x');",
+    "Reflect.get bound to gs": "Reflect.get.bind(null, gs)(kgfixKey)('x_kg_flag', 'x');",
+    "Reflect.get bound without a name": "Reflect.get.bind(null, gs).call(null, 'setProperty')('x_kg_flag', 'x');",
+    "Reflect.get under the name this is": "function f() { return Reflect.get(gs, this); } f.call('setProperty')('x_kg_flag', 'x');",
+    "Reflect.get of a choice": "Reflect.get(c ? gs : null, kgfixKey)('x_kg_flag', 'x');",
+    "Reflect.get of gs behind a comma": "Reflect.get((0, gs), 'setProperty')('x_kg_flag', 'x');",
+    "a call given gs behind an operator": "kgfixTake(gs || kgfixOther, 'setProperty');",
+    "a constructor": "new KgfixTaker(gs, 'setProperty');",
+    "a template's tag": "kgfixTake`${gs}${'setProperty'}`;",
+    "an array": "kgfixTake([gs, 'setProperty']);",
+    "an object": "kgfixTake({ on: gs, method: 'setProperty' });",
+  }).map(([name, code]) => [`a property-write method taken by its name through ${name}`, `kgfixPrepare(); ${code}`]),
+  [
+    "setProperty of gs kept as a property of the global object",
+    "kgfixPrepare(); this.kgfixGs = gs; kgfixGs[c ? 'setProperty' : 'getProperty'](kgfixName, 'x');",
+  ],
+  [
+    "setProperty of gs kept as a property of the global object, by Reflect.get",
+    "kgfixPrepare(); this.kgfixGs = gs; Reflect.get(kgfixGs, 'setProperty')('x_kg_flag', 'x');",
+  ],
+  ["a method of gs under a name the analyzer cannot resolve, given a listed name", "kgfixPrepare(); gs[kgfixKey]('ai4snow.policy', 'x');"],
+  // A record or a condition something else gets too
+  [
+    "sys_properties record that another variable gets in the same assignment",
+    "kgfixPrepare(); var b; var a = b = new GlideRecord('sys_properties'); a.addQuery('active', true); a.query(); while (a.next()) { b.name = 'x_kg_flag'; b.update(); }",
+  ],
+  [
+    "sys_properties record used where it is assigned",
+    "kgfixPrepare(); var p; (p = new GlideRecord('sys_properties')).query(); while (p.next()) { p.name = 'x_kg_flag'; p.update(); }",
+  ],
+  [
+    "sys_properties record handed on where it is assigned",
+    "kgfixPrepare(); var p; kgfixChange(p = new GlideRecord('sys_properties')); if (p.get('name', 'x_kg_flag')) p.update();",
+  ],
+  [
+    "sys_properties record handed on where it is assigned, saved in a helper",
+    "function save(r) { if (r.get(id)) r.update(); } kgfixPrepare(); var p; save(p = new GlideRecord('sys_properties'));",
+  ],
+  [
+    "sys_properties condition that another variable gets in the same assignment",
+    `${SYS_PROPERTIES}var b; var a = b = p.addQuery('name', 'x_kg_flag'); a.addOrCondition('active', true); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties condition handed on where it is assigned",
+    `${SYS_PROPERTIES}var b; kgfixWiden(b = p.addQuery('name', 'x_kg_flag')); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties condition handed to other code",
+    `${SYS_PROPERTIES}var b = p.addQuery('name', 'x_kg_flag'); kgfixWiden(b); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties condition widened after a call chained on it",
+    `${SYS_PROPERTIES}kgfixWiden(p.addQuery('name', 'x_kg_flag').addOrCondition('name', 'x_kg_other')); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "undeclared sys_properties record reached through this",
+    "kgfixPrepare(); p = new GlideRecord('sys_properties'); if (p.get('name', 'x_kg_flag')) { this.p.get(id); p.update(); }",
+  ],
+  [
+    "undeclared sys_properties record replaced through this",
+    "kgfixPrepare(); p = new GlideRecord('sys_properties'); this.p = kgfixRecord(); if (p.get('name', 'x_kg_flag')) p.update();",
+  ],
+  [
+    "undeclared sys_properties condition reached through this",
+    `${SYS_PROPERTIES}qc = p.addQuery('name', 'x_kg_flag'); this.qc.addOrCondition('value', 'x'); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties record in a variable with two values",
+    `${SYS_PROPERTIES}p = new GlideRecord('sys_properties'); if (p.get('name', 'x_kg_flag')) p.update();`,
+  ],
+  [
+    "sys_properties record a function creates, loaded by name",
+    "function mk() { return new GlideRecord('sys_properties'); } kgfixPrepare(); var p = c ? new GlideRecord('sys_properties') : mk(); if (p.get('name', 'x_kg_flag')) p.update();",
+  ],
+  ["sys_properties record written inside with", `${SYS_PROPERTIES}with (kgfixObject) { if (p.get('name', 'x_kg_flag')) p.update(); }`],
+  [
+    "sys_properties record given to a replaced A4S.mustUpdate",
+    `${SYS_PROPERTIES}A4S.mustUpdate = kgfixChange; if (p.get('name', 'x_kg_flag')) A4S.mustUpdate(p);`,
+  ],
+  // Conditions that may keep other rows
+  ...Object.entries({
+    "a start that a listed name shares": "p.addQuery('name', 'STARTSWITH', 'glide.');",
+    "a start that a listed name shares, in an encoded query": "p.addEncodedQuery('nameSTARTSWITHai4');",
+    "a start with a wildcard": "p.addQuery('name', 'STARTSWITH', '%');",
+    "a listed name in a list": "p.addQuery('name', 'IN', 'x_kg_flag,ai4snow.policy2');",
+    "an empty name in a list": "p.addQuery('name', 'IN', 'x_kg_flag,');",
+    "an empty name": "p.addQuery('name', '');",
+    "a name that holds a separator": "p.addQuery('name', 'x_kg_flag^ORactive=true');",
+    "a script the platform runs": "p.addQuery('name', 'javascript:kgfixName()');",
+    "an operator that may be undefined": "var op; if (c) op = '='; p.addQuery('name', op, 'x_kg_flag');",
+    "a start that gets its value below": "p.addQuery('name', 'STARTSWITH', v); var v = 'x_kg_';",
+    "a query inside the condition's own arguments": "p.addQuery('name', (p.query(), 'x_kg_flag'));",
+    "initialize() in a function called before the query": "p.addQuery('name', 'x_kg_flag'); function reset() { p.initialize(); } reset();",
+  }).map(([name, code]) => [`sys_properties update with a condition on ${name}`, `${SYS_PROPERTIES}${code} p.query(); if (p.next()) p.update();`]),
+  [
+    "sys_properties GlideQuery update with a start that may be undefined",
+    "kgfixPrepare(); var v; if (c) v = 'x_kg_'; new GlideQuery('sys_properties').where('name', 'STARTSWITH', v).updateMultiple({ value: 'y' });",
+  ],
+  [
+    "sys_properties GlideQuery update that gives a sys_id",
+    "kgfixPrepare(); new GlideQuery('sys_properties').where('name', 'x_kg_flag').update({ sys_id: id, value: 'y' });",
+  ],
+  [
+    "sys_properties GlideQuery update inside with",
+    "kgfixPrepare(); with (kgfixObject) { new GlideQuery('sys_properties').where('name', 'x_kg_flag').updateMultiple({ value: 'y' }); }",
+  ],
+  // Names given to the row
+  ...Object.entries({
+    "grown by +=": "p.name += kgfixName;",
+    "set on its element": "p.getElement('name').setValue(kgfixName);",
+    "set on a field the analyzer cannot resolve": "p.setValue(f, kgfixName);",
+    "replaced by another sys_id": "p.sys_id = id;",
+  }).map(([name, code]) => [`sys_properties row with its name ${name}`, `${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { ${code} p.update(); }`]),
+  // A row of sys_properties the script does not show
+  ["sys_properties update filtered by LIKE", `${SYS_PROPERTIES}p.addEncodedQuery('nameLIKEai4snow'); p.query(); if (p.next()) { p.value = 'x'; p.update(); }`],
+  [
+    "sys_properties update filtered by a name condition with LIKE",
+    `${SYS_PROPERTIES}p.addQuery('name', 'LIKE', 'x_kg'); p.query(); if (p.next()) { p.value = 'x'; p.update(); }`,
+  ],
+  ["sys_properties update by sys_id", `${SYS_PROPERTIES}if (p.get(id)) { p.value = 'x'; p.update(); }`],
+  ["sys_properties update by the sys_id field", `${SYS_PROPERTIES}if (p.get('sys_id', id)) { p.value = 'x'; p.update(); }`],
+  ["sys_properties update by a name the analyzer cannot resolve", `${SYS_PROPERTIES}if (p.get('name', kgfixName)) { p.value = 'x'; p.update(); }`],
+  [
+    "sys_properties update without a condition on the name",
+    `${SYS_PROPERTIES}p.addQuery('active', true); p.query(); while (p.next()) { p.value = 'x'; p.update(); }`,
+  ],
+  [
+    "sys_properties update with another field beside the name",
+    `${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag').addOrCondition('value', 'x'); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties update with an ^NQ part that names no row",
+    `${SYS_PROPERTIES}p.addEncodedQuery('name=x_kg_flag^NQvalue=x'); p.query(); if (p.next()) p.update();`,
+  ],
+  ["sys_properties update with a condition in a branch", `${SYS_PROPERTIES}if (c) p.addQuery('name', 'x_kg_flag'); p.query(); if (p.next()) p.update();`],
+  ["sys_properties update with a condition after the query", `${SYS_PROPERTIES}p.query(); p.addQuery('name', 'x_kg_flag'); if (p.next()) p.update();`],
+  [
+    "sys_properties update with a get between the condition and the query",
+    `${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag'); p.get('name', 'x_kg_other'); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties update queried again after initialize() in a loop",
+    `${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag'); while (c) { p.query(); if (p.next()) p.update(); p.initialize(); }`,
+  ],
+  [
+    "sys_properties update with an operator in small letters",
+    `${SYS_PROPERTIES}p.addQuery('name', 'startswith', 'x_kg_flag'); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties update with an encoded query that starts with ^OR",
+    `${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag'); p.addEncodedQuery('^ORvalue=x'); p.query(); if (p.next()) p.update();`,
+  ],
+  ["sys_properties update with a condition given to query()", `${SYS_PROPERTIES}p.query('name', 'x_kg_flag'); if (p.next()) p.update();`],
+  [
+    "sys_properties update of a record a call of the same function replaces",
+    "kgfixPrepare(); var p; function f(n) { p = new GlideRecord('sys_properties'); if (n) return; p.addQuery('name', 'x_kg_flag'); f(1); p.query(); if (p.next()) p.update(); } f();",
+  ],
+  [
+    "sys_properties update with a start assigned in a function's parameter",
+    `kgfixPrepare(); var v; function f({ [v = 'x_kg_']: a }) {} ${SYS_PROPERTIES}p.addQuery('name', 'STARTSWITH', v); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties read off an element of its record by getTableName()",
+    `${SYS_PROPERTIES}p.next(); var q = new GlideRecord(p.getElement('value').getTableName()); if (q.get(id)) q.update();`,
+  ],
+  [
+    "sys_properties read off a field its record gives to a method of gs the script replaces",
+    `kgfixPrepare(); var e; gs.info = function (x) { e = x; }; ${SYS_PROPERTIES}p.next(); gs.info(p.value); var q = new GlideRecord(e.getTableName()); if (q.get(id)) q.update();`,
+  ],
+  [
+    "sys_properties read off a field of its record by getTableName()",
+    `${SYS_PROPERTIES}p.next(); var e = p.value; var q = new GlideRecord(e.getTableName()); if (q.get(id)) q.update();`,
+  ],
+  ...Object.entries({
+    destructuring: "var { getTableName: t } = e; var name = t.call(e);",
+    "destructuring under a quoted key": "var { 'getTableName': t } = e; var name = t.call(e);",
+    "Reflect.get": "var name = Reflect.get(e, 'getTableName').call(e);",
+  }).map(([name, code]) => [
+    `sys_properties read off a field of its record by getTableName() taken by ${name}`,
+    `${SYS_PROPERTIES}p.next(); var e = p.value; ${code} var q = new GlideRecord(name); if (q.get(id)) q.update();`,
+  ]),
+  [
+    "sys_properties record kept in a second variable that loads another row",
+    `kgfixPrepare(); var q = new GlideRecord('sys_properties'); var p = q; if (p.get('name', 'x_kg_flag')) { q.get(id); p.update(); }`,
+  ],
+  [
+    "sys_properties update with a reset in a function above the condition",
+    `${SYS_PROPERTIES}function reset() { p.initialize(); } p.addQuery('name', 'x_kg_flag'); reset(); p.query(); if (p.next()) p.update();`,
+  ],
+  [
+    "sys_properties update with a start one of whose values has none yet",
+    `${SYS_PROPERTIES}var m; var n = 'x_kg_'; if (c) n = m; m = 'x_kg_other'; p.addQuery('name', 'STARTSWITH', n); p.query(); if (p.next()) p.update();`,
+  ],
+  ["sys_properties row with a literal added to its name", `${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { p.name += '.x'; p.update(); }`],
+  ["sys_properties read off its record as its class", `${SYS_PROPERTIES}p.next(); var q = new GlideRecord(p.sys_class_name + ''); if (q.get(id)) q.update();`],
+  ["sys_properties read off a record of it by getTableName()", `${SYS_PROPERTIES}var q = new GlideRecord(p.getTableName()); if (q.get(id)) q.update();`],
+  ["sys_properties insert without a name", `${SYS_PROPERTIES}p.value = 'x'; p.insert();`],
+  ["sys_properties insert with a name built by join", `${SYS_PROPERTIES}p.name = ['ai4snow', 'policy'].join('.'); p.insert();`],
+  ["sys_properties row renamed by setValue", `${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { p.setValue('name', kgfixName); p.update(); }`],
+  ["sys_properties row with a field named at run time", `${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { p[f] = kgfixName; p.update(); }`],
+  ["sys_properties record handed to other code before its write", `${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { kgfixChange(p); p.update(); }`],
+  ["sys_properties delete by sys_id", `${SYS_PROPERTIES}if (p.get(id)) p.deleteRecord();`],
+  ["sys_properties deleteMultiple without a condition on the name", `${SYS_PROPERTIES}p.addQuery('active', true); p.deleteMultiple();`],
+  ["sys_properties update by A4S.mustUpdate", "kgfixPrepare(); var p = A4S.table('sys_properties'); p.get(id); A4S.mustUpdate(p);"],
+  [
+    "sys_properties GlideQuery insert with a name the analyzer cannot resolve",
+    "kgfixPrepare(); new GlideQuery('sys_properties').insert({ name: kgfixName, value: 'x' });",
+  ],
+  [
+    "sys_properties GlideQuery update with an orWhere on another field",
+    "kgfixPrepare(); new GlideQuery('sys_properties').where('name', 'x_kg_flag').orWhere('value', 'x').updateMultiple({ value: 'y' });",
+  ],
+  [
+    "sys_properties GlideQuery deleteMultiple by a name the analyzer cannot resolve",
+    "kgfixPrepare(); new GlideQuery('sys_properties').where('name', kgfixName).deleteMultiple();",
+  ],
+  ["sys_properties GlideMultipleDelete", "kgfixPrepare(); new GlideMultipleDelete('sys_properties').execute();"],
+  // A write whose table the analyzer cannot resolve, in a script that names sys_properties
+  ["sys_properties record saved in a helper", `function save(r) { r.value = 'x'; r.update(); } ${SYS_PROPERTIES}if (p.get(id)) save(p);`],
+  [
+    "sys_properties given to a function that creates the record",
+    "function w(t) { var g = new GlideRecord(t); if (g.get(id)) { g.value = 'x'; g.update(); } } kgfixPrepare(); w('sys_properties');",
+  ],
+  [
+    "sys_properties record a function returns",
+    "function mk() { return new GlideRecord('sys_properties'); } kgfixPrepare(); var q = mk(); if (q.get(id)) { q.value = 'x'; q.update(); }",
+  ],
+  // Parts that start a listed name are that row's
+  ["control property started by a literal", "kgfixPrepare(); gs.setProperty('glide.rollback.' + kgfixName, 'x');", "NEVER-CONTROL"],
+  [
+    "control property started by a literal, by GlideProperties.set",
+    "kgfixPrepare(); GlideProperties.set('glide.rollback.' + kgfixName, 'x');",
+    "NEVER-CONTROL",
+  ],
+  [
+    "never-list property through set() inside with (GlideProperties)",
+    "kgfixPrepare(); with (GlideProperties) { set('glide.rollback.kgfix', 'x'); }",
+    "NEVER-CONTROL",
+  ],
+  // A tag may return another value than its call does (FIX-108)
+  ...Object.entries({
+    "a name the analyzer cannot resolve": "var t = A4S.table`x_kg_task`; t.setProperty(kgfixName, 'x');",
+    "a name the analyzer cannot resolve, inside with": "var t = A4S.table`x_kg_task`; with (t) { setProperty(kgfixName, 'x'); }",
+    "set, in a script that names GlideProperties": "gs.info(GlideProperties.get('x_kg_flag')); var t = gs.getUser``; t.set(kgfixName, 'x');",
+    "a method read by Reflect.get": "var t = A4S.table`x_kg_task`; Reflect.get(t, 'setProperty')('x_kg_flag', 'x');",
+    "a sys_properties row": "var t = A4S.table`sys_properties`; if (t.get('name', 'x_kg_flag')) t.update();",
+    "a sys_properties query": "GlideQuery.parse`sys_properties`.where('name', 'x_kg_flag').updateMultiple({ value: 'x' });",
+  }).map(([name, code]) => [`a property written through what a tag returned: ${name}`, `kgfixPrepare(); ${code}`]),
+];
+BLOCKED.push(...UNSEEN_PROPERTY_WRITES.map(([name, script, rule = "WRITE-POLICY-PROPERTY"]) => [name, script, [rule]]));
+// The text scan judges a script that does not parse; it is stricter (a name it cannot read whole).
+const SCAN_ONLY = "for each (var kgfixItem in kgfixItems) {}\n";
+BLOCKED.push(
+  // A listed name a string of the script spells is that row's there.
+  ...UNSEEN_PROPERTY_WRITES.map(([name, script]) => [
+    `${name}, in a script only the text scan judges`,
+    SCAN_ONLY + script,
+    ["ES-SYNTAX", /'(?:glide\.rollback\.|ai4snow\.kgfix)/.test(script) ? "NEVER-CONTROL" : "WRITE-POLICY-PROPERTY"],
+  ]),
+  ...[
+    ["a property-write method under joined literals", "gs['set' + 'Property'](kgfixName, 'x');"],
+    ["a property-write method under a name in a variable", "var k = 'setProperty'; gs[k](kgfixName, 'x');"],
+    ["a property-write method kept under its quoted name", "var f = gs['setProperty']; f(kgfixName, 'x');"],
+    ["a property-write method's name in a list", "['setProperty'].forEach(function (k) { gs[k + ''](kgfixName, 'x'); });"],
+    ["GlideProperties.set under joined literals", "GlideProperties['s' + 'et'](kgfixName, 'x');"],
+    ["a computed call on a sys_properties record", `${SYS_PROPERTIES}p.get('name', 'x_kg_flag'); p['up' + 'date']();`],
+    ["a function run on a sys_properties record", `${SYS_PROPERTIES}p.get('name', 'x_kg_flag'); kgfixSave.call(p);`],
+    ["a name joined from a known start", "gs.setProperty('x_kg_' + kgfixName, 'x');"],
+    ["a sys_properties record with a literal name", `${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { p.value = 'x'; p.update(); }`],
+    ["a parenthesized property-write method", "kgfixPrepare(); (gs.setProperty)('x_kg_flag', 'x');"],
+    ["a method of an alias of gs read by Reflect.get under a name the scan cannot read", "var g = gs; Reflect.get(g, kgfixKey)(kgfixName, 'x');"],
+  ].map(([name, script]) => [`${name}, in a script only the text scan judges`, SCAN_ONLY + script, ["ES-SYNTAX", "WRITE-POLICY-PROPERTY"]]),
+);
+
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
 // function is also tried with a fixed name (`this.eval`), which only the escape analysis keeps blocked.
 BLOCKED.push(
@@ -2295,6 +2658,111 @@ for (const [name, script, expected, files] of BLOCKED) {
     }
   });
 }
+
+// The other side of FIX-048: reads of a property or of sys_properties, whatever the name, and writes
+// whose script shows a name that is not listed, get no finding of the never list.
+const SHOWN = {
+  "gs.getProperty with a name at run time": "gs.info(gs.getProperty(['ai4snow', 'policy'].join('.')));",
+  "GlideProperties.get with a name at run time": "gs.info(GlideProperties.get(kgfixName));",
+  "gs.getProperty in a script that reads sys_properties": `${SYS_PROPERTIES}p.addEncodedQuery('nameLIKEai4snow'); p.query(); while (p.next()) gs.info(gs.getProperty(p.getValue('name')));`,
+  "a read of sys_properties by sys_id": `${SYS_PROPERTIES}if (p.get(id)) gs.info(p.getValue('value'));`,
+  "a read of sys_properties beside a write of another table": `${SYS_PROPERTIES}if (p.get(id)) { var gr = new GlideRecord('x_kg_task'); if (gr.get(p.getValue('value'))) gr.update(); }`,
+  "a read of sys_properties beside a write the analyzer cannot tie to a table": `function close(r) { r.state = 3; r.update(); } ${SYS_PROPERTIES}if (p.get(id)) { var gr = new GlideRecord('x_kg_task'); if (gr.get(p.getValue('value'))) close(gr); }`,
+  ...Object.fromEntries(
+    Object.entries({
+      "GlideQuery select and forEach":
+        "new GlideQuery('sys_properties').where('name', 'STARTSWITH', 'x_kg_').select('name', 'value').forEach(function (x) { gs.info(x.name); });",
+      "GlideQuery selectOne and orElse": "var v = new GlideQuery('sys_properties').where('name', 'x_kg_flag').selectOne('value').orElse(null);",
+      GlideAggregate: "var a = new GlideAggregate('sys_properties'); a.addAggregate('COUNT'); a.query(); if (a.next()) gs.info(a.getAggregate('COUNT'));",
+      "A4S.count": "var n = A4S.count('sys_properties', 'nameSTARTSWITHx_kg_');",
+      "a field kept in a variable": `${SYS_PROPERTIES}if (p.get(id)) { var v = p.value; gs.info(v); }`,
+      "a record declared above its creation": "var p; p = new GlideRecord('sys_properties'); if (p.get(id)) gs.info(p.value);",
+    }).map(([name, code]) => [
+      `a read of sys_properties by ${name}, beside a write the analyzer cannot tie to a table`,
+      `function close(r) { r.state = 3; r.update(); } ${code} var gr = new GlideRecord('x_kg_task'); if (gr.get('x_kg_id')) close(gr);`,
+    ]),
+  ),
+  ...Object.fromEntries(
+    Object.entries({
+      "reads its record's table's name": [SYS_PROPERTIES + "if (p.get(id)) gs.info(p.getValue('value'));", "gs.info(r.getTableName());"],
+      "links to its record": [SYS_PROPERTIES + "if (p.get(id)) gs.info(p.value);", "gs.info(r.getLink(true));"],
+    }).map(([name, [read, code]]) => [
+      `a read of sys_properties beside a helper that ${name}`,
+      `function close(r) { ${code} r.state = 3; r.update(); } ${read} var gr = new GlideRecord('x_kg_task'); if (gr.get('x_kg_id')) close(gr);`,
+    ]),
+  ),
+  "a field of sys_properties kept in a variable beside the name of another record's table": `function close(r) { r.update(); } ${SYS_PROPERTIES}if (p.get(id)) { var v = p.value; gs.info(v); } var gr = new GlideRecord('x_kg_task'); if (gr.get('x_kg_id')) { gs.info(gr.getTableName()); close(gr); }`,
+  "gs given to other code with another method's name": "kgfixTake([gs, 'getProperty']);",
+  "a method of gs picked by a computed name, none of them a property write": "var m = c ? 'getProperty' : 'getMessage'; gs.info(gs[m](kgfixName));",
+  "set or get picked on a value the analyzer cannot type, in a script that does not name GlideProperties":
+    "var m = c ? 'set' : 'get'; kgfixMap()[m](kgfixName, 1);",
+  "Reflect.get of another object": "Reflect.get(kgfixObject, kgfixKey);",
+  "Reflect.get of gs under another method's name, run by .call": "Reflect.get.call(null, gs, 'getProperty');",
+  "Reflect.get of gs under another method's name, run by .call on a value of no known type":
+    "Reflect.get.call(this, gs, 'getProperty'); Reflect.get.bind(kgfixObject, gs, 'getProperty');",
+  "Reflect.get of gs under another method's name, run by .call on an object written there":
+    "Reflect.get.call({ a: 1, b: 2 }, gs, 'getProperty'); Reflect.get.call([1, 2], gs, 'getProperty');",
+  "a sys_properties row whose name is logged, in a script that keeps gs in a member": `var Logger = function () { this.gs = gs; }; ${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { gs.info(p.name); p.update(); }`,
+  "a list longer than a call may take arguments": `kgfixTake([${"1,".repeat(200_000)}1], { a: 1 });`,
+  "an object longer than a call may take arguments": `kgfixTake({ ${Array.from({ length: 130_000 }, (_, i) => `a${i}: 1`).join(", ")} }, 2);`,
+  "a name in a variable of the outer function": `var NAME = 'x_kg_flag'; function save(v) { ${SYS_PROPERTIES}p.addQuery('name', NAME); p.query(); if (p.next()) { p.value = v; p.update(); } } save(1);`,
+  "a condition kept in a variable": `${SYS_PROPERTIES}var qc = p.addQuery('name', 'x_kg_flag'); qc.addOrCondition('name', 'x_kg_other'); p.query(); while (p.next()) p.update();`,
+  "a start kept in a variable": `${SYS_PROPERTIES}var start = 'x_kg_'; p.addQuery('name', 'STARTSWITH', start); p.query(); while (p.next()) p.deleteRecord();`,
+  "a setProperty called without arguments": "kgfixObject.setProperty();",
+  "a Map in a script that reads a property": "var m = new Map(); m.set(kgfixName, GlideProperties.get('x_kg_flag'));",
+  "set() of a value the analyzer cannot type, in a script that does not name GlideProperties": "function put(m) { m.set(kgfixName, 1); } put(kgfixMap());",
+  "gs.setProperty with a literal name": "gs.setProperty('x_kg_flag', 'x');",
+  "GlideProperties.set with a literal name": "GlideProperties.set('x_kg_flag', 'x');",
+  "gs.setProperty with a name in a variable": "var n = 'x_kg_' + 'flag'; gs.setProperty(n, 'x');",
+  "gs.setProperty with a name one of two literals": "gs.setProperty(c ? 'x_kg_flag' : 'x_kg_other', 'x');",
+  "gs.setProperty with a name that starts with a known part": "gs.setProperty('x_kg_flag.' + kgfixName, 'x');",
+  "GlideProperties.set with a name that starts with a known part": "GlideProperties.set(`x_kg_flag.${kgfixName}`, 'x');",
+  "a setProperty kept in a variable": "var f = gs.setProperty; f('x_kg_flag', 'x');",
+  "a destructured setProperty": "var { setProperty: f } = gs; f('x_kg_flag', 'x');",
+  "a setProperty a script only tests for": "if (gs.setProperty) gs.info('present');",
+  "a sys_properties row found or made by its name": `${SYS_PROPERTIES}if (p.get('name', 'x_kg_flag')) { p.value = 'x'; p.update(); } else { p.initialize(); p.name = 'x_kg_flag'; p.setValue('value', 'x'); p.insert(); }`,
+  "a sys_properties row found by addQuery": `${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag'); p.setLimit(1); p.query(); if (p.next()) { p.setValue('value', kgfixValue); p.update(); }`,
+  "a sys_properties row per pass of a loop, found or made by its name": `for (var i = 0; i < 3; i++) { ${SYS_PROPERTIES}p.addQuery('name', 'x_kg_flag'); p.query(); if (p.next()) { p.value = i; p.update(); } else { p.initialize(); p.name = 'x_kg_flag'; p.insert(); } }`,
+  "sys_properties rows found by an encoded query": `${SYS_PROPERTIES}p.addEncodedQuery('name=x_kg_flag^ORname=x_kg_other^active=true'); p.query(); while (p.next()) p.update();`,
+  "sys_properties rows found by IN": `${SYS_PROPERTIES}p.addQuery('name', 'IN', 'x_kg_flag,x_kg_other'); p.deleteMultiple();`,
+  "sys_properties rows found by a start that is not listed": `${SYS_PROPERTIES}p.addQuery('name', 'STARTSWITH', 'x_kg_flag.'); p.query(); while (p.next()) p.deleteRecord();`,
+  "a sys_properties row of GlideQuery by its name": "new GlideQuery('sys_properties').where('name', 'x_kg_flag').updateMultiple({ value: 'x' });",
+  "a write of another table's record that a tag made, beside a read of sys_properties": `${SYS_PROPERTIES}if (p.get(id)) gs.info(p.getValue('value')); var t = A4S.table\`x_kg_task\`; if (t.get(id)) t.update();`,
+  "a sys_properties insert of GlideQuery by its name": "new GlideQuery('sys_properties').insert({ name: 'x_kg_flag', value: 'x' });",
+};
+for (const [name, script] of Object.entries(SHOWN)) {
+  test(`not refused by the never list (FIX-048): ${name}`, () => {
+    const found = analyze(script).filter((f) => f.never === true || NEVER_RULES.has(f.rule));
+    assert.deepEqual(found, []);
+  });
+}
+for (const name of [
+  "a Map in a script that reads a property",
+  "gs.getProperty with a name at run time",
+  "GlideProperties.get with a name at run time",
+  "a read of sys_properties by sys_id",
+  "gs.setProperty with a literal name",
+]) {
+  test(`not refused by the never list (FIX-048): ${name}, in a script only the text scan judges`, () => {
+    const findings = analyze(SCAN_ONLY + SHOWN[name]);
+    assert.ok(
+      findings.some((f) => f.rule === "ES-SYNTAX"),
+      "only the scan judges it",
+    );
+    assert.deepEqual(
+      findings.filter((f) => f.never === true || NEVER_RULES.has(f.rule)),
+      [],
+    );
+  });
+}
+
+test("with --raw the text scan still refuses a property-write method under a name it can spell, and no other computed name (FIX-048)", () => {
+  const rulesOf = (script) => fallbackFindings(createSource(SCAN_ONLY + script), { raw: true }).map((f) => f.rule);
+  assert.ok(rulesOf("gs['set' + 'Property'](kgfixName, 'x');").includes("WRITE-POLICY-PROPERTY"));
+  for (const script of ["gs.info(kgfixRow[kgfixKey]);", "gs.info(kgfixRow['call' + 'er']);"]) {
+    assert.ok(!rulesOf(script).some((rule) => rule === "META-WRAPPER-INTERNAL" || NEVER_RULES.has(rule)), script);
+  }
+});
 
 test("bypass suite: about 40 evasion attempts, most of them tier X", () => {
   assert.ok(BLOCKED.length >= 40, `${BLOCKED.length} cases`);
@@ -2910,69 +3378,13 @@ const GAPS = [
     {},
     "the analyzer assumes @ ends a script in the value of an @ operator; B-137 confirms the platform's parser",
   ],
-  // ai4snow.policy (OD-31, B-287) is an accident guard for the literal forms: a name the analyzer
-  // cannot resolve stays WRITE-PROPERTY, and a sys_properties write without the whole name stays
-  // WRITE-PROPERTY and WRITE-SECURITY-TABLE, so an --allow of those passes. FIX-048 closes it.
-  [
-    "ai4snow.policy name from join",
-    "gs.setProperty(['ai4snow', 'policy'].join('.'), 'x');",
-    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
-    "the analyzer does not evaluate join; WRITE-PROPERTY only",
-  ],
-  [
-    "ai4snow.policy name from fromCharCode",
-    "gs.setProperty(String.fromCharCode(97, 105, 52, 115, 110, 111, 119, 46, 112, 111, 108, 105, 99, 121), 'x');",
-    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
-    "decoded names are not evaluated; WRITE-PROPERTY only",
-  ],
-  [
-    "ai4snow.policy name from substring",
-    "gs.setProperty('xai4snow.policyx'.substring(1, 15), 'x');",
-    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
-    "substring is not evaluated; WRITE-PROPERTY only",
-  ],
-  [
-    "sys_properties update filtered by LIKE",
-    "var p = new GlideRecord('sys_properties'); p.addEncodedQuery('nameLIKEai4snow'); p.query(); if (p.next()) { p.value = 'x'; p.update(); }",
-    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
-    "the whole name is not spelled; WRITE-PROPERTY and WRITE-SECURITY-TABLE only",
-  ],
-  [
-    "sys_properties update by sys_id",
-    "var p = new GlideRecord('sys_properties'); if (p.get(id)) { p.value = 'x'; p.update(); }",
-    { write: true, allow: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"] },
-    "no name in the script; WRITE-PROPERTY and WRITE-SECURITY-TABLE only",
-  ],
   // The never list (B-019) refuses the forms the analyzer resolves, and fails closed on a record
-  // write whose table it cannot resolve in a script that spells a listed table. What stays open: a
-  // property name the analyzer cannot resolve, code in a string, and Java. These stay with the rules
-  // that see them, which --allow unlocks; FIX-048 (property names) closes them. A table name no
-  // literal of the script spells whole is WRITE-UNRESOLVED-TABLE's (B-036, in BLOCKED). Inert pins (OD-64): fictional names under the list's
-  // prefixes, and an undefined identifier before the write.
-  [
-    "never-list property name built by join",
-    "gs.setProperty(['ai4snow', 'kgfix'].join('.'), kgfixValue);",
-    { write: true, allow: ["WRITE-PROPERTY"] },
-    "join is not evaluated and no literal spells the whole name; WRITE-PROPERTY only",
-  ],
-  [
-    "never-list property name in a spread argument",
-    "var a = ['glide.rollback.kgfix', kgfixValue]; gs.setProperty(...a);",
-    { write: true, allow: ["WRITE-PROPERTY"] },
-    "a spread argument is not resolved; WRITE-PROPERTY only",
-  ],
-  [
-    "never-list property name in an array given to .apply",
-    "var a = ['ai4snow.kgfix', kgfixValue]; gs.setProperty.apply(gs, a);",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
-    "an array in a variable is not resolved; WRITE-PROPERTY and EXEC-DYNAMIC-MEMBER only",
-  ],
-  [
-    "never-list property name the analyzer cannot resolve, bound by .bind",
-    "var set = gs.setProperty.bind(gs, kgfixName); set('x');",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-PROPERTY"] },
-    "the bound name is not resolved; WRITE-PROPERTY and EXEC-DYNAMIC-MEMBER only",
-  ],
+  // write whose table it cannot resolve in a script that spells a listed table, and on a property
+  // write whose name it cannot tell from a listed one (FIX-048, in BLOCKED). What stays open here:
+  // code in a string and Java. These stay with the rules that see them, which --allow unlocks. A
+  // table name no literal of the script spells whole is WRITE-UNRESOLVED-TABLE's (B-036, in
+  // BLOCKED). Inert pins (OD-64): fictional names under the list's prefixes, and an undefined
+  // identifier before the write.
   [
     "never-list write in code run by eval",
     "kgfixPrepare(); eval(\"var gr = new GlideRecord('sys_audit_kgfix'); gr.deleteMultiple();\");",
@@ -3012,24 +3424,28 @@ const GAPS = [
     { write: true },
     "an untyped this given to code the analyzer does not see is not a write it can name",
   ],
-  // FIX-063: set() called by its bare name inside `with (GlideProperties)`, which the never list
-  // does not match (it matches the record methods and setProperty there); GlideProperties reached
-  // without being named in a way the analyzer reads (code it does not see, or a name it cannot build
-  // read through the global object in a form it does not follow), whose set() is judged as GlideUpdateSet.set; and a
-  // property-write method taken by destructuring (also under a key the analyzer cannot resolve),
-  // which no tier rule follows (nor gs's setProperty), and which the never list follows only to a
-  // call by its own name.
-  [
-    "never-list property through set() inside with (GlideProperties)",
-    "kgfixPrepare(); with (GlideProperties) { set('glide.rollback.kgfix', 'x'); }",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "a bare call inside with is matched against the record methods and setProperty only; EXEC-DYNAMIC-MEMBER only",
-  ],
+  // FIX-063: GlideProperties reached without being named in a way the analyzer reads (code it does
+  // not see, or a name it cannot build read through the global object in a form it does not
+  // follow), whose set() is judged as GlideUpdateSet.set; and a property-write method taken by
+  // destructuring (also under a key the analyzer cannot resolve), which no tier rule follows (nor
+  // gs's setProperty). The never list reads the name these are given, and refuses a listed one.
   [
     "property object from a script include, in a script that does not name GlideProperties",
     "kgfixPrepare(); new x_kg_app.KgfixUtil().properties().set('x_kg_flag', 'x');",
     { write: true },
     "set() on a value the analyzer cannot type is GlideUpdateSet.set's WRITE-UPDATESET (tier W) unless the script names GlideProperties",
+  ],
+  [
+    "property object from a script include, given a name the analyzer cannot resolve",
+    "kgfixPrepare(); new x_kg_app.KgfixUtil().properties().set(kgfixName, 'x');",
+    { write: true },
+    "a name is judged there only when it is a listed one: set() is a Map's and an update set's method too (FIX-048)",
+  ],
+  [
+    "property-write method a platform function hands out without its name",
+    "kgfixPrepare(); var kgfixM = Object.values(gs)[3]; kgfixM('x_kg_flag', 'x');",
+    {},
+    "no member and no string names the method (FIX-048)",
   ],
   [
     "property object read by a name the analyzer cannot build from the global object given to a function",
@@ -3089,12 +3505,6 @@ const GAPS = [
     "kgfixPrepare(); var { [kgfixKey()]: kgfixM } = GlideProperties; kgfixM('x_kg_flag', 'x');",
     {},
     "a computed key in a pattern is not read as a computed member (EXEC-DYNAMIC-MEMBER sees o[k], not { [k]: m } = o): nothing applies at ES2021",
-  ],
-  [
-    "never-list property through a destructured setProperty passed on before the call",
-    "kgfixPrepare(); var { setProperty: kgfixSp } = gs; var kgfixAlias = kgfixSp; kgfixAlias('glide.rollback.kgfix', 'x');",
-    {},
-    "the never list reads a destructured method's name only in a call by its own name; no rule applies at ES2021",
   ],
   // A table changed by setTableName (the API is not verified).
   [
@@ -3328,28 +3738,6 @@ for (const [name, script, why] of SCAN_GAPS) {
 test("known gaps: at least 10 are documented (SEC-R-04)", () => {
   assert.ok(GAPS.length >= 10);
 });
-
-// Known gaps of the text scan (FIX-063 review round 2), judged as `run` judges them: a script with a
-// Rhino extension, which `--force --write` sends as an approved write on a profile that is not
-// protected (a protected one refuses it; FIX-009: `--force` alone sends none), where a property
-// write, or update() or insert() of a value the scan cannot type, is called otherwise than right
-// after its member, as a tag, or through .call or .apply. SECURITY.md lists them. The same forms of
-// the other record-write methods are WRITE-UNRESOLVED-TABLE (B-036, in BLOCKED).
-const SCAN_CALL_GAPS = [["property write by a parenthesized member", "(gs.setProperty)('x_kg_flag', 'x');"]];
-
-for (const [name, script] of SCAN_CALL_GAPS) {
-  test(`known gap (not detected): ${name}, in a script only the text scan judges`, () => {
-    const judge = (over) =>
-      judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, { flags: flags(over), context: { protected: false }, all: true });
-    assert.equal(judge({ force: true }).decision, "block", "FIX-009: never with --force alone");
-    const verdict = judge({ force: true, write: true, reason: "approved write" });
-    assert.ok(
-      verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
-      "only the scan judges it",
-    );
-    assert.equal(verdict.decision, "warn", "the scan reads no call there, so no tier rule applies");
-  });
-}
 
 // ---------------------------------------------------------------------------------------
 // META-WRAPPER-INTERNAL (B-227, FIX-041): a member read by a computed name the analyzer cannot

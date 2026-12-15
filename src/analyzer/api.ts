@@ -618,7 +618,7 @@ const WORDS = /[\w$]+/g;
  * or a key), as a word of a string or a template's text, or as a word of what a `+` or a template
  * spells where the analyzer reads its parts (`'Glide' + 'Properties'`) (FIX-063).
  */
-function namesClass(ctx: EffectContext, cls: string): boolean {
+export function namesClass(ctx: EffectContext, cls: string): boolean {
   let words = scriptWords.get(ctx.program);
   if (!words) scriptWords.set(ctx.program, (words = scriptWordsOf(ctx.program, ctx.values)));
   return words.has(cls.slice(cls.lastIndexOf(".") + 1));

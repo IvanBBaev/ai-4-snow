@@ -145,13 +145,14 @@ These hold today, on `main`:
   stay forceable and suppressible until B-273.
 - **No accidental write.** Every `run` is analysed before anything is sent (B-210): writes
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
-  properties, security tables, impersonation, decryption, dynamic evaluation, Java access,
-  scheduled jobs, unfiltered bulk writes, writes on a table the analyzer
-  cannot resolve, …) also need `--allow RULE`, except the rules of [the never list](#the-never-list), which no flag unlocks (`--allow` of one exits 64). Tiers W
+  properties, security tables, code tables, MID server writes, impersonation, decryption, dynamic
+  evaluation, Java access, scheduled jobs, unfiltered bulk writes, writes on a table the analyzer
+  cannot resolve, …) also need `--allow RULE`, except the rules of
+  [the never list](#the-never-list), which no flag unlocks (`--allow` of one exits 64). Tiers W
   and X are refused on a protected instance whatever the flags. The rules of the analyzer's
-  built-in table lists (`WRITE-SECURITY-TABLE`, `WRITE-PROPERTY`, `WRITE-SCHEMA`,
-  `WRITE-UPDATESET`, `SIDE-EMAIL`, `EXEC-ASYNC-JOB`, `DATA-CREDENTIAL-TABLE`, `PERF-HUGE-TABLE`,
-  `PERF-HOT-TABLE-SCAN`) match a table's name in any letter case (FIX-096).
+  built-in table lists (`WRITE-SECURITY-TABLE`, `WRITE-PROPERTY`, `WRITE-SCHEMA`, `WRITE-CODE`,
+  `WRITE-UPDATESET`, `SIDE-EMAIL`, `EXEC-ASYNC-JOB`, `EXEC-REMOTE-MID`, `DATA-CREDENTIAL-TABLE`,
+  `PERF-HUGE-TABLE`, `PERF-HOT-TABLE-SCAN`) match a table's name in any letter case (FIX-096).
   The property `ai4snow.policy` is
   reserved for the instance owner and ai-4-snow never creates or edits it (OD-31). The analyzer
   refuses the literal forms (`WRITE-POLICY-PROPERTY`, the never list's first row: `setProperty`
@@ -398,6 +399,8 @@ each refused on every profile, protected, unprotected and `confidential`, under 
 | `NEVER-CONTROL` | A write of the properties `ai4snow.*`, `glide.installation.production`, `glide.script_processor.*`, `glide.rollback.*`, of Scripting Governance (`glide.security.scripting_governance.*`, `glide.security.scripting_role.*`), of audit (`glide.sys.audit*`, `glide.ui.audit_deleted_tables`) and of MFA (`glide.authenticate.multifactor*`), and any write of the IP restrictions (`ip_access`). Other `glide.security.*` properties stay `WRITE-PROPERTY`, refused on protected profiles (OD-66) | the audit, MFA and IP restriction names not yet (`verified: false`) |
 | `NEVER-PLATFORM-APP` | Any write of `sys_scope`, `sys_app`, `sys_store_app` and `sys_repo_config` | yes |
 | `NEVER-TABLE-ACCESS` | An insert or update of `sys_db_object` that sets `access`, `read_access`, `create_access`, `update_access`, `delete_access`, `ws_access`, `caller_access` or `configuration_access`, or a field the analyzer cannot name. Other `sys_db_object` writes stay `WRITE-SCHEMA` | not yet (B-904, PDI-7) |
+| `WRITE-UPDATESET-SWITCH` | Switching the update set or the application (B-259; OD-43): `GlideUpdateSet.set`, a method named `setCurrentUpdateSet*` or `setCurrentApplication*` on any object, and a write of the user preferences `sys_update_set`, `updateSetForScope*` and `apps.current_app`, or of a preference whose name the analyzer cannot resolve, through `setPreference`, `savePreference` or a `sys_user_preference` record. Another literal preference name stays `WRITE-PREFERENCE` (W) | not yet (the preferences wait for B-219d, P15) |
+| `WRITE-UPDATESET-LIFECYCLE` | The update set's lifecycle (B-259; OD-43, OD-42 D6): any write of `sys_update_set*` (state, `is_default`, the application, any field, the frame's set included), `sys_remote_update_set*` and `sys_update_preview_*`, an insert into `sys_update_xml` (its updates and deletes are `NEVER-EVIDENCE`), `GlideUpdateSet.create` and every `GlideUpdateSet` method but `get` (commit, back out, preview, retrieve, merge, move), and, failing closed, a class or global whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` that no catalogue names. `GlideUpdateManager2.saveRecord` is `WRITE-UPDATESET-ADD` (X), not on the list | not yet (`verified: false`) |
 | `WRITE-UNRESOLVED-TABLE` | Inside a story frame only (the file's scope `frame`; no command opens a frame yet, B-915): a record write on a table the analyzer cannot resolve to a literal name. Outside a frame the same finding is tier X: [`--allow` unlocks it](#writes-on-a-table-the-analyzer-cannot-resolve) | names no table |
 
 A finding of a row carries `never: true`, `resolve: "none"` and no `unlock`; the run exits 3 with
@@ -471,7 +474,9 @@ grows, as in a script that parses (FIX-065). It knows no scopes, so variables of
 as one, and an argument it cannot place (nested more than 200 deep, a variable in a script that
 writes names with an escape) counts as listed. Its `next` says to fix
 the syntax, or, when the analyzer failed on a script that parses, to simplify the script and
-report the failure as a bug. It is an accident guard (R-10), like the rest of the analyzer: a
+report the failure as a bug. When the text scan itself fails, it leaves an ANALYZER-INTERNAL that
+names no flag, and no flag sends the script, whatever parse error stands beside it (B-259 review
+round 7). It is an accident guard (R-10), like the rest of the analyzer: a
 write on a table whose name the script spells neither whole nor in part (built by `join`, decoded
 from character codes, an object key) is refused as `WRITE-UNRESOLVED-TABLE`, which `--allow`
 unlocks outside a frame, and not as a row of the list; a property name the
@@ -479,6 +484,89 @@ analyzer cannot resolve, code in a string (`eval`, an
 evaluator, `new Function`), Java, and anything done outside a script sent through ai-4-snow are
 not stopped ([Analyzer limits](#analyzer-limits)). The owner's policy may only add rows (OD-42 D6); every row
 added or changed bumps the version.
+
+The update set's rows (B-259) match calls, preferences and class names as well as tables. A call
+counts on an object of the class (also through an alias, `global.`, a computed key, the prototype, a
+method taken without a call, destructuring, `with` or a template's tag), on a value the analyzer
+cannot type in a script whose code or strings name the class (confidence medium), and as every
+method of the class in a function the analyzer cannot follow that runs with such an object as
+`this`. A member by a computed name counts as each name the analyzer reads for it (a literal held in
+a variable, joined by `+`, a template, one of a choice of literals); one it cannot read, in a script
+whose code or strings name a switch method (`setCurrentUpdateSetId`), counts as that switch, as a
+computed call counts as a write of a listed table the script names (review round 8). A GlideUser's
+method chosen at run time (`u[m](name, v)`, also on `new GlideUser()`) is a
+preference write of its first argument, and so is such a method of a value the analyzer cannot type
+when that name is listed. A `sys_user_preference` insert, update or delete is refused when a name
+the script gives such a record (a set name, an equality or `IN` filter, an encoded query, a
+GlideQuery `where` or write object) is listed or known only at run time (a field the analyzer cannot
+name, a value that spells `javascript:`, which the instance evaluates, a filter by any other
+operator, an OR that joins the name filter to another condition: `addOrCondition`, `orWhere`, `^OR`,
+`^NQ`; a template, a record handed to code it does not follow, also by the script's own functions,
+a tag's values or a parameter's default, or thrown: review round 8), or when the record it writes is
+neither selected nor named by a literal name (an update of every preference of a user; a record
+loaded by `sys_id` or another field, also through an alias of its variable, by a method chosen at
+run time or by a bare `get` inside `with`; a variable that holds another record than the one named).
+A GlideQuery is immutable: only the chain a write is built from names it, so a `where` called as a
+statement names nothing, and `q = q.where('name', …)` before the write in the same block does. A
+filter's run-time name does not refuse an insert whose record the script names by a literal set; a
+record a filter loaded and then inserts keeps it. The names given to such records are checked
+script-wide, so a listed name in a filter or a set anywhere in the script refuses every such write.
+A write of a table the analyzer cannot resolve, in a script that names `sys_user_preference` (for a
+read too), counts as such a write: named only when every preference record of the script is named by
+a literal name, or its own record is, and never on a value the analyzer cannot type (a helper's
+parameter), which may be a GlideQuery write of an object it cannot read; as with the never list's
+tables, write the record where it is created, or inline the helper. Inside `with` on a value the
+analyzer cannot type, a variable the script declares may be that value's member at run time, so a
+record write through it counts as a write of a table the analyzer cannot resolve, and as one of an
+unnamed preference record. A class word counts on any use in a global the script does not declare
+(one whose name starts in lower case where it is created, called or read from), in any member of a
+namespace (`x_*`, `sn_*`, `global`, `globalThis`, `Packages`, `java`, `javax`, `SNC`): directly, by a
+literal key, through a plain alias, a spread or a rest element, in a key destructured from it (also
+in a nested pattern or a parameter's default) and in a bare name inside `with` on it; in
+`this.<Name>` where `this` may be the global object; and in a member of a value the source shows may
+be a namespace (chosen by `?:` or `||`, an assignment's value, an object literal's member, the
+return value of a function of the script that returns one or `this`). A capitalised class-word
+member of any other value (one the analyzer cannot type, or a known global such as `gs`, `JSUtil`
+or `A4S.params`, but an ECMAScript built-in) counts only where it is used as a class: built by `new`
+or `Reflect.construct`, called or a tag's function, run by `call`, `apply`, `bind` or
+`Reflect.apply`, a call or `new` through it (but an ECMAScript method called directly on it, such as
+`forEach` or `join`), its `prototype` read, extended by `Object.extendsObject`, also through a local
+alias or a destructured binding (nested, a parameter's) chosen by `?:`, `||` or a reassignment; read
+as data (`JSON.parse(t).CommitId`, `push.Commits.length`) it is no class, and a member the script
+assigns is its own. But in a script that stores, returns or hands a value that may be a namespace
+object (a namespace, a local that holds one, or a member of one whose name may name one: in lower
+case, computed, or a namespace's own such as `global.SNC`) where the analyzer does not follow it
+(in an array, a member, an object literal, a return, a call's argument other than
+`Object.extendsObject`'s base class, or a `throw`: review round 9), a capitalised class word read
+from a value it cannot type,
+destructured or a bare name inside `with`, counts on any use: it may be that namespace's member
+(B-259 review rounds 7 and 8). A namespace's class or constant handed on (`x_kg_app.KgfixConst`,
+`global.AbstractAjaxProcessor`) is no namespace object, its own read judged where it stands, and a
+lower-case class word stays a method's name there (`tx.commit()`). The text scan refuses every
+`sys_user_preference` record write, whose name it
+cannot tell; in a script whose text, literals joined by `+` or escaped identifiers name a call
+matcher's class, it counts that class's calls on every receiver it cannot type as another known
+class (a parameter, a member path, `new` of a local alias) and a method called by its bare name
+(inside `with`); a member by a computed name it spells counts as each name, and one it cannot spell
+counts as a switch in a script whose code or strings name a switch method (review round 8); it
+counts a class word on any use in a member of a local whose value spells a
+namespace or `this` outside a function (assigned, destructured, a parameter's default), of an
+operand that spells one (`(c ? SNC : o).X`, `SNC['k']['X']`), in a key destructured from one and in a bare name inside
+`with` on one, and where it is used as a class in a capitalised member of any other local, of a
+value it cannot spell (`f().X`, `a[0].X`) and in a local that holds one (an alias, a destructured
+binding, nested or a parameter's); where it stops reading (past the eighth name of a dotted chain,
+past sixteen steps of an operand's look back, in a pattern or a parameter list longer than 2,048
+characters) it counts a class word as a namespace's member, and it reads a pattern of any depth and
+an assignment's value, a pattern's source, a `with` object and a pattern's computed key whole,
+however long (review round 8). A script the analyzer fails on (a nesting deeper than its walk) is
+judged by the text scan alone, with the scan's limits: what only the walk refuses (`this.<Name>`
+inside a function, a member of a function's return value, a namespace handed to the script's own
+function) runs there beside an ANALYZER-INTERNAL that `--force --write` sends on a profile that is
+not protected (B-209), and a protected profile refuses the script.
+Their
+`next` says that a person selects the update set and the application in the instance's UI, and that
+for a separate AI account only a person's signed selection at frame opening may select it (B-945,
+which ai-4-snow does not offer yet); inside a story frame it gives no hint to restructure a write.
 
 The second place is the wrapper's `before()` (B-034), a check on the instance after the script
 compiled and before its first line. In a write-mode run (`--write`, or a W or X finding) the
@@ -499,7 +587,8 @@ script's compile. A target that matches a row ends `before()` with `failure: "pr
 one the analyzer's rule sees too, so it refuses nothing the analyzer passes, and a write the
 analyzer cannot tie to a literal is not a target. Nor are the forms only the analyzer's rule
 reads: a record handed to code the walk does not follow, a write method taken with `.call`,
-`.apply` or `.bind`, a `sys_properties` record write, and a property given to a property-write
+`.apply` or `.bind`, a `sys_properties` record write, the update set's calls, preferences and
+class names (B-259), and a property given to a property-write
 method taken by destructuring or under a key the analyzer cannot resolve, or to a `set(…)` on a
 value it cannot type in a script that does not name `GlideProperties`; for those this place adds nothing. A read run's wrapper carries no copy, and
 `--raw` posts no wrapper at all, so only the analyzer judges a `--raw` script.
@@ -1012,8 +1101,21 @@ names its facts.
 | `GlideProperties` reached in a script that does not name it in a way the analyzer reads: from code it does not see (a script include's return value), or by a name it cannot build (`join`, a helper's parameters) read through the global object in a form the next row names or `Reflect.get` | a `set(…)` on a value the analyzer cannot type counts as `GlideProperties.set` only where a word of the script's identifiers or strings, or of a `+` or a template it reads, names the class; elsewhere it is `GlideUpdateSet.set`'s `WRITE-UPDATESET` (tier W), which `--write` unlocks. A never-list property given to such a `set(…)` is still refused, in any script |
 | The global object in a form the analyzer does not follow: passed to a function or returned by one, kept in an object or an array, in a variable that also gets another value, that a pattern, a parameter's default, a loop or a `catch` writes, or that is written from another variable or a property and that one from it; the `this` of a function kept in a variable or read behind an operator; a namespace (`sn_ws`) reached through the global object in any form but `global` itself or a plain `g = global`, or taken from such a `g` and kept | only a variable whose every write is the global object, and a property of the global object that holds it, are taken for it (FIX-049); a member read on another value counts as a member of an ordinary object, so `EXEC-DYNAMIC-MEMBER` and the rules of the global it names do not apply to the read |
 | A property of the never list whose name the analyzer cannot resolve: built by `join` (`gs.setProperty(['ai4snow', 'kgfix'].join('.'), v)`), in a spread argument or an array in a variable given to `.apply`, bound by `.bind` from a value it cannot resolve, or given to `setProperty` or `GlideProperties.set` put where the analyzer does not follow the method to its call (an array, other code) | only `WRITE-PROPERTY` (and `EXEC-DYNAMIC-MEMBER`) applies, which `--allow` unlocks. FIX-048 closes it, for both methods. A name given to either method bound, kept in a variable, taken into a comma expression or run through `Reflect.apply` is read (FIX-106) |
+| A never-list call or write reached through a reflective getter: a member read by `Reflect.get` or as a property descriptor's `value` (`Reflect.getOwnPropertyDescriptor`, `Object.getOwnPropertyDescriptor`) | the walk and the text scan read such a call as a plain call, not as the member it names, so an update-set or application switch, a never-list property write or another never-list call reached that way has no never-list finding (at most `EXEC-DYNAMIC-MEMBER`); on `main` this holds for B-019's rows too (FIX-NEW-reflect-get-member, B-259 review round 9) |
+| A copy of a platform object: an object literal that spreads it, read by the walk, or `new Object(x)`, read by the text scan | the walk types such a literal as data and the scan types `new Object(x)` as ECMAScript's `Object`, so a switch called on a copy of the session object is not matched on that path; the other path refuses it (FIX-NEW-receiver-copy-typing, B-259 review round 9) |
 | A write of the never list in code the analyzer does not read: a string run by `eval`, an evaluator or `new Function`, a Java class reached through `Packages`, a `javascript:` value in a query | only `EXEC-DYNAMIC`, `EXEC-JAVA` or `EXEC-QUERY-SCRIPT` applies, which `--allow` unlocks |
 | A method that reads a secret field or property used as the tag of a template, or run through `.call`, `.apply`, `.bind` or `Reflect.apply`; a table helper, a table global or a GlideQuery step used as a tag | such a read gets no `DATA-SECRET-*` finding (FIX-107); the tag's table is not read, so a write of it needs `--write` but not the `--allow` its table needs (FIX-108). A write method used as a tag (FIX-070) or run in one of those ways (FIX-106) is judged as its call |
+| An update set object from code the analyzer does not see (a script include's return value) switched by `set()`, in a script that names no update-set class | the receiver is untyped and the script does not name `GlideUpdateSet`, so only `WRITE-UPDATESET` (W) applies |
+| A class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` reached by a computed name the analyzer cannot resolve (`global[String.fromCharCode(…)]`) | a computed global is `EXEC-DYNAMIC-MEMBER` only, which `--allow` unlocks |
+| A class whose name holds a class word, a member of a value whose namespace origin the analyzer cannot see (code it does not see returns it, a parameter, a parsed object) in a script that stores, returns and hands no namespace object where the analyzer does not follow it, taken as a plain value and constructed by code the analyzer does not follow (handed to a helper or a platform API, stored, returned); such a member whose name starts in lower case, used as a class, or read from a namespace the script itself holds (in an array, a member, an object literal, a return or a call's argument) | such a member counts only where the script itself uses it as a class, so data read from a value (`JSON.parse(t).CommitId`) stays a read; in lower case it is a method. A namespace object the script puts in an array, a member, an object literal, a return, a call's argument or a `throw` makes every such capitalised read count (B-259 review rounds 7, 8 and 9); a namespace's class or constant handed on does not, so a class-word member of one held in an array passes (pinned, review round 9; FIX-NEW-class-word-value-flow) |
+| On the text-scan path (a script that does not parse), `this.<Name>` inside a function and a member of a function's return value holding a class word, read as a value | the scan cannot tell where `this` is the global object or what a function returns, so it counts them only where they are used as a class (FIX-NEW-class-word-value-flow) |
+| A script the analyzer fails on (a nesting deeper than its walk, such as a member chain thousands of names long) that holds what only the walk refuses: `this.<Name>` inside a function, a member of a function's return value, or of a namespace handed to the script's own function, holding a class word | the text scan alone judges a script the walk fails on, with its limits (it cannot tell where `this` is the global object, what a function returns or what it is handed), beside an ANALYZER-INTERNAL that `--force --write` sends on a profile that is not protected (B-209); a protected one refuses the script (FIX-NEW-walk-failure-scan) |
+| On a `--raw` run (of a script that does not parse, sent with `--force --write`, or of one that parses, with `--allow EXEC-DYNAMIC-MEMBER`): an update-set or application switch called by a method name the analyzer cannot read (built at run time, in part or whole), in a script whose code and strings name no switch method | a wrapped run refuses a member read by a name the analyzer cannot read (META-WRAPPER-INTERNAL), which nothing sends; a raw run has no wrapper at stake, so the scan does not see the call and the walk sees only `EXEC-DYNAMIC-MEMBER` (B-019's class), which `--allow` unlocks. The CLI refuses both forms today: `--force` sends a script that does not parse only with `--write` (FIX-009), and the parsed form's finding makes the run a write-mode one, which `--raw` may not be (B-024), so the gap is the policy's (FIX-NEW-raw-scan-run-time-call, B-259 review round 9) |
+| A write of a never-list table, property or preference sent to the instance's own REST API (the Table API) by an outbound call the person allowed (`SIDE-OUTBOUND`) | the analyzer judges the script's own calls, not the URL or body of the request an approved outbound call sends; the call itself stays `SIDE-OUTBOUND` (X) |
+| An update-set API of a class whose name holds no class word (`GlideUpdateManager2`'s methods other than `saveRecord`) | the catalogue does not list them, so they have no effect (FIX-NEW-update-manager-methods) |
+| A write of a record whose table the analyzer cannot resolve (`new GlideRecord(gs.getProperty(…))`) that is a user preference, in a script whose preference records all have literal, unlisted names | the names are checked script-wide: such a write counts as a preference write only when a preference record of the script is unnamed, or a name it gives one is listed or known only at run time (FIX-NEW-preference-record-flow); it is WRITE-UNRESOLVED-TABLE's (X, B-036), which `--allow WRITE-UNRESOLVED-TABLE` unlocks outside a story frame |
+| A name filter of a `sys_user_preference` record off the path to the write (in one branch of an `if`, another selection in the other), or a reload of a named record by `sys_id` in a helper the record is handed to; the record's `name` element handed to code the analyzer does not see (`lib.rename(p.name)`) | a name filter names the record's variable wherever it stands in the script, a load inside a helper of the script is not followed, and only the record handed over counts, not its element (FIX-NEW-preference-record-flow) |
+| A preference method chosen at run time on a value the analyzer cannot type, with a name it cannot resolve (`u[m](n, v)`) | neither the object, the method nor the name is known; only `EXEC-DYNAMIC-MEMBER` applies, which `--allow` unlocks (FIX-NEW-dynamic-preference-method) |
 | An update or a delete of a record nothing loaded, in a form the analyzer does not follow: a record kept in an object, an array or on `this`, returned by a function, or handed to a function that writes it; a function the record is handed to that unloads it between the load and the write; the write's own function called again between them; an alias kept from an earlier loop iteration; a method name built at run time, a method kept in an object or an array, a bound `get()` or `next()` run between the load and the write, or a bound method handed to other code or bound again into its own variable (`EXEC-DYNAMIC-MEMBER` blocks these unless allowed) | `CORR-UPDATE-UNLOADED` (B-037) follows a record's own variables, their plain aliases and the other variables that may hold it, by source order and structure within the write's function, and does not follow calls; the wrapper's update helper refuses a record that was not loaded at run time, before it updates |
 | An update or a delete of a record nothing loaded, in a script that does not parse, where something in the text counts as its load: a load anywhere on a variable of that name, also after the write, in another function or on another path; a `next()` whose result nothing tests; a `get()` whose result goes into an expression or a variable that nothing tests (`void gr.get(id)`, a `get()` after a statement label); where the variable is also given a value the scan does not know (a function's result, a `?:`, a value in parentheses) or is the name of a parameter, a loop's or a `catch`'s variable or a pattern's name anywhere in the text; where the record is handed to other code beside a load on a name that holds no record the scan knows; where the record has no variable of its own (`new GlideRecord(t).update()`); where, in a function in parentheses, a regular expression after a `)` holds a `}` (the scan takes it for the function's end, and an unused `get()` after it for an argument); or where the write is in a form the scan does not read: a method named at run time, or one in parentheses (`(gr.update)()`) or on an expression (`(0, gr).update()`), called by its bare name inside `with`, taken into a variable, bound, run through `Reflect.apply` or the prototype (`WRITE-UNRESOLVED-TABLE` blocks all these but the first unless allowed), or by `A4S.mustUpdate` | the text scan judges such a script without its paths (FIX-088): it reports `CORR-UPDATE-UNLOADED` for a variable that holds only records made in place and that nothing in the text loads, a `get()` that stands as a statement of its own counted as no load, and no flag lowers it. A load it cannot see (by code outside the script, by a `get()` alone in the braces of an E4X literal, or on a line whose E4X literal holds `//` or a quote, which the scan takes for a comment or a string) does not count, so such a write is refused until the script tests `gr.isValidRecord()`. `A4S.mustUpdate` refuses a record that was not loaded at run time |
 | A full scan of a rotated or huge table (`PERF-HUGE-TABLE`, FIX-006) in a form the analyzer does not follow: a table name with a part the script does not hold (a run parameter of `A4S.params`, a field of a record, a system property, a script include's return value), unless what stands before that part already names a huge table (`syslog…`), or one it holds in a way the analyzer does not follow (on a class or an instance a constructor makes, in `arguments`, a thrown, yielded or promised value, `JSON.parse`, `Reflect`, a tagged template, a list turned into text without `join`, parts that a loop adds to a list, an order or a selection that a function gives (`sort`, `filter`, then `join`), a list changed by `shift` or `splice`, or one whose order is not known (an object's keys, a Set, `flat`), then `join`, character codes in a list, a replacement by a pattern with a repetition, by a function or with `$`, a number the script computes, any list or string method that FIX-124's Outcome does not name, or more than 64 parts of a name, or functions, in one variable); a record variable that also holds a value other than a record (`var gr = null`); a window whose code an exception skips (a `throw` in `try` before it); an operand the analyzer does not know after the window's operator that holds `^OR` or `^NQ` (`'sys_created_on>=' + since`); a window added with `addQuery` beside an encoded query it cannot read or one with `^NQ` (before or after it); a callback that a script's own `forEach` keeps and calls later; with `--raw`, a top-level function reached through an alias of `this`, `globalThis` or `(0, this)`; a one-sided window that keeps the older rows (`sys_created_on < 30 days ago`) or two windows joined by `^OR` that together keep every row; a window whose value is `null` or empty through a parameter, a property, an element, a destructured variable or a call, an empty text added to a variable (`since += ''`), or `null` in a variable while a property of `this` with its name is set to a value; in a script that does not parse, a window literal anywhere in it | the rule reads the tables whose names the script holds (FIX-124), the record's own variables, the order and paths of plain control flow and of the calls it can follow (it fails closed on a function passed, stored, reached through `arguments` or run later than its call), takes an unknown operand in a value's place as a value, and counts any comparison of the window field with a value; the text scan cannot tell which query a literal belongs to |
@@ -1171,8 +1273,10 @@ would change the object instead of carrying the file.
   after the script ran (B-217). The person selects the set and the application in the
   instance's UI; the CLI verifies and never switches them (OD-43, which closed R-14). Today that
   verification is the `capture` report; a check of the expected set before the script runs is
-  planned (B-265). A script that switches the set itself (`GlideUpdateSet.set`) is a write that
-  needs `--write` today, and refusing it outright is planned (B-259). Completing the set stays
+  planned (B-265). A script that switches the set or the application itself (`GlideUpdateSet.set`,
+  a switching preference) or changes a set's lifecycle is refused on every profile, and no flag
+  unlocks that ([the never list](#the-never-list), B-259); `GlideUpdateManager2.saveRecord`, which
+  puts a record into the current set, is tier X (`WRITE-UPDATESET-ADD`). Completing the set stays
   the person's step, and ai-4-snow never promotes it. Use a dedicated account whose current
   update set you control.
 

@@ -393,9 +393,10 @@ function rawRefusal(f: PolicyFinding, context: PolicyContext): boolean {
 function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContext): boolean {
   if (f.never) return false;
   // A script that was not fully parsed is sent only as an approved write (FIX-009), and never to a
-  // protected instance (B-227).
+  // protected instance (B-227); one the text scan could not read either (`resolve: "none"`) is
+  // never sent (B-259 review round 7).
   if ((context.unparsed || UNPARSED_RULES.has(f.rule)) && (context.protected || !flags.write)) return false;
-  if (f.rule === "ANALYZER-INTERNAL") return true;
+  if (f.rule === "ANALYZER-INTERNAL") return f.resolve !== "none";
   if (f.certain || rawRefusal(f, context) || f.resolve !== "fix" || f.rule === "ES-SYNTAX" || f.rule === HEAVY_RULE) return false;
   return !(context.protected && f.rule.startsWith("KB-UNKNOWN-"));
 }

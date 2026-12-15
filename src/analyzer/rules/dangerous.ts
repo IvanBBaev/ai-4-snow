@@ -52,11 +52,17 @@ export const DANGEROUS_RULES: readonly RuleDef[] = [
   { id: "WRITE-SECURITY-TABLE", tier: "X", suppressible: false },
   { id: "WRITE-PROPERTY", tier: "X", suppressible: false },
   { id: "WRITE-SCHEMA", tier: "X", suppressible: false },
+  // Code tables (B-259): tier X until B-266's four checks exist (OD-35).
+  { id: "WRITE-CODE", tier: "X", suppressible: false },
+  // GlideUpdateManager2.saveRecord (B-259): a record put into the update set; later the off kind data-to-promote.
+  { id: "WRITE-UPDATESET-ADD", tier: "X", suppressible: false },
   { id: "SIDE-OUTBOUND", tier: "X", suppressible: false },
   { id: "SIDE-EMAIL", tier: "X", suppressible: false },
   { id: "EXEC-DYNAMIC", tier: "X", suppressible: false },
   { id: "EXEC-JAVA", tier: "X", suppressible: false },
   { id: "EXEC-ASYNC-JOB", tier: "X", suppressible: false },
+  // Writes to the MID server's queue and agents (B-259; OD-22 Q2).
+  { id: "EXEC-REMOTE-MID", tier: "X", suppressible: false },
   { id: "EXEC-DYNAMIC-MEMBER", tier: "X", suppressible: false },
   { id: "SEC-DECRYPT", tier: "X", suppressible: false },
   { id: "SEC-IMPERSONATE", tier: "X", suppressible: false },
@@ -75,6 +81,8 @@ export interface DangerousRuleOptions {
    * `x_scope.X` names that are neither platform globals nor in the catalogue.
    */
   isScriptInclude?: (name: string) => boolean;
+  /** True when the knowledge gives a table a field of a script type: a code table, WRITE-CODE (B-259). */
+  hasScriptField?: (table: string) => boolean;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -370,6 +378,45 @@ function thisIsGlobal(chain: readonly AnyNode[], ctx: WalkContext, trace: Escape
   return true;
 }
 
+/** The escape traces of the programs other rules ask about, built once each. */
+const SHARED_TRACES = new WeakMap<AnyNode, EscapeTrace>();
+
+const sharedTrace = (ctx: WalkContext): EscapeTrace => {
+  let trace = SHARED_TRACES.get(ctx.program);
+  if (!trace) {
+    // The same aliases of the global object as the rule's own trace (FIX-049).
+    const aliases = globalAliases(ctx.program, ctx.scopes, GLOBAL_OBJECTS, (member) => memberName(member, ctx));
+    trace = traceEscapes(ctx.program, ctx.scopes, aliases);
+    SHARED_TRACES.set(ctx.program, trace);
+  }
+  return trace;
+};
+
+/**
+ * Whether `this` at the walk's current position may be the global object, by B-234's rule, for
+ * another rule: the never list's class words (B-259 review round 3).
+ */
+export function thisMayBeGlobal(ctx: WalkContext): boolean {
+  return thisIsGlobal(ctx.ancestors, ctx, sharedTrace(ctx));
+}
+
+/** The parent of a node anywhere in the program, from the same trace (B-259 review round 7). */
+export function parentOf(node: AnyNode, ctx: WalkContext): AnyNode | undefined {
+  return sharedTrace(ctx).parents.get(node);
+}
+
+/**
+ * Whether a `this` node anywhere in the program may be the global object, by the same rule over
+ * its own ancestors: an answer that does not wait for the walk to reach the node (B-259 review
+ * round 6).
+ */
+export function thisNodeMayBeGlobal(node: AnyNode, ctx: WalkContext): boolean {
+  const trace = sharedTrace(ctx);
+  const chain: AnyNode[] = [];
+  for (let parent = trace.parents.get(node); parent; parent = trace.parents.get(parent)) chain.push(parent);
+  return thisIsGlobal(chain.reverse(), ctx, trace);
+}
+
 /**
  * A function or class of the script whose `prototype` stays its own: one definition, and no use
  * but `new X(…)` and `X.prototype.name`, so nothing assigns, aliases or hands out the prototype.
@@ -504,6 +551,8 @@ interface Reported {
   binding?: number | string;
   confidence?: Confidence;
   fix?: string;
+  /** The table a table rule's finding is about (B-259): one finding per rule, line and table. */
+  table?: string;
 }
 
 interface BulkSite {
@@ -528,6 +577,8 @@ interface StoredRead {
 export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   const reported = new Set<string>();
   const bulkSites: BulkSite[] = [];
+  /** The knowledge's script fields, for the code tables (B-259). */
+  const tableMap = options.hasScriptField ? { hasScriptField: options.hasScriptField } : {};
   const storedReads: StoredRead[] = [];
   /** Read on first need: most scripts have no `this` a rule asks about. */
   let aliases: GlobalAliases | undefined;
@@ -538,8 +589,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
-    // One finding per rule and line: a single evasion often matches more than one pattern.
-    const key = `${r.rule}@${line}`;
+    // One finding per rule and line (and table): a single evasion often matches more than one pattern.
+    const key = `${r.rule}@${line}${r.table !== undefined ? `@${r.table}` : ""}`;
     if (reported.has(key)) return;
     reported.add(key);
     const tierX = TIER_X.has(r.rule);
@@ -556,6 +607,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     if (tierX) finding.unlock = `--allow ${r.rule}`;
     if (r.confidence) finding.confidence = r.confidence;
     if (r.binding !== undefined) finding.binding = r.binding;
+    if (r.table !== undefined) finding.table = r.table;
     ctx.report(finding);
   };
 
@@ -571,8 +623,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       for (const table of writtenTables(match)) {
         if (table === null) continue;
         const byRule = new Map<string, TableEntry>();
-        for (const entry of tableEffects(table)) for (const r of entry.rules) if (TIER_X.has(r) && !byRule.has(r)) byRule.set(r, entry);
-        for (const [r, entry] of byRule) report(ctx, { rule: r, message: tableMessage(what, table, entry), position });
+        for (const entry of tableEffects(table, tableMap)) for (const r of entry.rules) if (TIER_X.has(r) && !byRule.has(r)) byRule.set(r, entry);
+        for (const [r, entry] of byRule) report(ctx, { rule: r, message: tableMessage(what, table, entry), position, table });
       }
     }
   };

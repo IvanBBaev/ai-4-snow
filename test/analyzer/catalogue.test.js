@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
+import { DANGEROUS_RULES } from "../../build/analyzer/rules/dangerous.js";
 import {
   CATALOGUE,
   EFFECT_RULES,
@@ -13,7 +14,11 @@ import {
   HOT_TABLES,
   SECRET_PATTERNS,
   SERVER_GLOBALS,
+  CODE_TABLES,
+  NAMED_GROUP_RULES,
   catalogueEntries,
+  codeTableEntry,
+  isScriptType,
   effectsAt,
   hotTable,
   isCredentialTable,
@@ -39,7 +44,7 @@ import { HUGE_TABLES, hugeTable } from "../../build/analyzer/rules/perf.js";
 import { UPDATE_CAPTURE, updateCapture } from "../../build/analyzer/rules/write.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const DATA_FILES = ["glide-api", "server-globals", "hot-tables", "es-features", "secret-patterns"];
+const DATA_FILES = ["glide-api", "server-globals", "hot-tables", "es-features", "secret-patterns", "code-tables"];
 const { $comment: _, ...FIXTURES } = JSON.parse(readFileSync(new URL("./catalogue-fixtures.json", import.meta.url), "utf8"));
 
 // Every effect a script triggers: method and global matches, plus the table entries of
@@ -131,15 +136,12 @@ const SECTION_4_2 = [
     ["GlidePluginManager", "activatePlugin"],
     ["table", "sys_db_object"],
     ["table", "sys_dictionary"],
+    ["table", "sys_dictionary_override"],
   ],
-  [
-    "WRITE-UPDATESET",
-    ["GlideUpdateSet", "set"],
-    ["GlideUpdateSet", "create"],
-    ["GlideUpdateManager2", "saveRecord"],
-    ["table", "sys_update_set"],
-    ["table", "sys_update_xml"],
-  ],
+  // The never list refuses switching and the set's lifecycle (B-259); these entries keep their W
+  // finding for a receiver the analyzer cannot type. saveRecord is X (WRITE-UPDATESET-ADD).
+  ["WRITE-UPDATESET", ["GlideUpdateSet", "set"], ["GlideUpdateSet", "create"], ["table", "sys_update_set"], ["table", "sys_update_xml"]],
+  ["WRITE-UPDATESET-ADD", ["GlideUpdateManager2", "saveRecord"]],
   ["WRITE-PREFERENCE", ["GlideUser", "savePreference"], ["GlideUser", "setPreference"]],
   [
     "WRITE-SECURITY-TABLE",
@@ -152,18 +154,24 @@ const SECTION_4_2 = [
       "sys_security_acl_role",
       "sys_user",
       "sys_properties",
-      "sys_script",
-      "sys_script_include",
-      "sys_db_object",
-      "sys_dictionary",
       "sys_scope",
+      "sys_scope_privilege",
       "sys_plugins",
       "sys_auth_profile_basic",
       "oauth_entity",
       "sys_certificate",
-      "sys_ui_action",
+      "sys_ui_section",
+      "sys_update_set",
     ].map((table) => ["table", table]),
   ],
+  // The named groups give their own rule IDs (B-259; OD-35 C11): code tables by code-tables.json.
+  [
+    "WRITE-CODE",
+    ...["sys_script", "sys_script_include", "sys_script_client", "sys_ui_action", "sys_ui_policy", "sys_ui_policy_action", "sys_choice", "sp_widget"].map(
+      (table) => ["table", table],
+    ),
+  ],
+  ["EXEC-REMOTE-MID", ["table", "ecc_queue"], ["table", "ecc_agent"], ["table", "ecc_agent_script_include"], ["JavascriptProbe"]],
   ["SIDE-EVENT", ["gs", "eventQueue"], ["gs", "eventQueueScheduled"]],
   [
     "SIDE-FLOW",
@@ -313,7 +321,7 @@ test("lookup of globals: exact names, prefixes and the global scope prefix", () 
 test("table effects: patterns, multiple rules and the safe-write exception", () => {
   const rules = (table) => [...new Set(tableEffects(table).flatMap((e) => e.rules))].sort();
   assert.deepEqual(rules("sys_properties"), ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"]);
-  assert.deepEqual(rules("sys_dictionary_override"), ["WRITE-SCHEMA", "WRITE-SECURITY-TABLE"]);
+  assert.deepEqual(rules("sys_dictionary_override"), ["WRITE-SCHEMA"]);
   assert.deepEqual(rules("sys_user_preference"), []);
   assert.deepEqual(rules("incident"), []);
   assert.deepEqual(rules("sysauto_script"), ["EXEC-ASYNC-JOB"]);
@@ -330,12 +338,13 @@ test("the built-in table lists spell their tables in lower case, trimmed", () =>
   const tables = [
     ...CATALOGUE.tables.flatMap((e) => [e.table, ...e.except]),
     ...[...HOT_TABLES.tables, ...HUGE_TABLES, ...SECRET_PATTERNS.credentialTables, ...UPDATE_CAPTURE.tracked].map((e) => e.table),
+    ...CODE_TABLES.tables.map((e) => e.table),
   ];
   for (const table of tables) assert.match(table, /^[a-z0-9_]+\*?$/, table);
 });
 
 test("table effects: a name in another letter case has every entry of the lower-case name", () => {
-  for (const { table: pattern } of CATALOGUE.tables) {
+  for (const { table: pattern } of [...CATALOGUE.tables, ...CODE_TABLES.tables]) {
     const table = concreteTable(pattern);
     const ids = tableEffects(table).map((e) => e.id);
     assert.ok(ids.length > 0, table);
@@ -403,6 +412,74 @@ test("hot, huge and credential tables: a name in another letter case is the same
   for (const name of otherSpellings("x_kg_item")) {
     assert.deepEqual([hotTable(name), hugeTable(name), isCredentialTable(name)], [undefined, undefined, false], JSON.stringify(name));
   }
+});
+
+test("the table map (B-259): named groups give their rule IDs, all tier X; the sys_* catch-all only for a table no named group names", () => {
+  const rules = (table, options) => [...new Set(tableEffects(table, options).flatMap((e) => e.rules))].sort();
+  const map = {
+    // WRITE-SECURITY-TABLE: ACLs, roles, grants, users, properties, credentials.
+    sys_security_acl: ["WRITE-SECURITY-TABLE"],
+    sys_user_role: ["WRITE-SECURITY-TABLE"],
+    sys_user_has_role: ["WRITE-SECURITY-TABLE"],
+    sys_user: ["WRITE-SECURITY-TABLE"],
+    sys_properties: ["WRITE-PROPERTY", "WRITE-SECURITY-TABLE"],
+    sys_auth_profile_basic: ["WRITE-SECURITY-TABLE"],
+    oauth_entity: ["WRITE-SECURITY-TABLE"],
+    // WRITE-SCHEMA: sys_db_object and sys_dictionary*.
+    sys_db_object: ["WRITE-SCHEMA"],
+    sys_dictionary: ["WRITE-SCHEMA"],
+    // The executors.
+    sys_trigger: ["EXEC-ASYNC-JOB"],
+    sysauto_script: ["EXEC-ASYNC-JOB"],
+    ecc_queue: ["EXEC-REMOTE-MID"],
+    ecc_agent: ["EXEC-REMOTE-MID"],
+    ecc_agent_property: ["EXEC-REMOTE-MID"],
+    // WRITE-CODE by code-tables.json, outside sys_* too.
+    sys_script_include: ["WRITE-CODE"],
+    sys_script: ["WRITE-CODE"],
+    sys_ui_policy_action: ["WRITE-CODE"],
+    sys_ui_action: ["WRITE-CODE"],
+    sys_choice: ["WRITE-CODE"],
+    sp_widget: ["WRITE-CODE"],
+    catalog_script_client: ["WRITE-CODE"],
+    // Review round 1: without knowledge, the known child tables of a listed code table are listed too.
+    sp_header_footer: ["WRITE-CODE"],
+    expert_script_client: ["WRITE-CODE"],
+    // Every other sys_* table stays X under the catch-all; a W entry (WRITE-UPDATESET) names no group.
+    sys_ui_section: ["WRITE-SECURITY-TABLE"],
+    sys_update_set: ["WRITE-SECURITY-TABLE", "WRITE-UPDATESET"],
+    sys_email: ["SIDE-EMAIL", "WRITE-SECURITY-TABLE"],
+    // Not X: data tables and the user's preferences.
+    incident: [],
+    x_acme_request: [],
+    sys_user_preference: [],
+    x_acme_ecc_queue_log: [],
+  };
+  for (const [table, expected] of Object.entries(map)) assert.deepEqual(rules(table), expected, table);
+  // FIX-096: a group's and a code table's names match in any letter case, trimmed; an exception only
+  // as it is spelled, so another spelling of the user's preferences falls to the catch-all.
+  for (const [table, expected] of Object.entries(map)) {
+    const other = table === "sys_user_preference" ? ["WRITE-SECURITY-TABLE"] : expected;
+    for (const name of otherSpellings(table)) assert.deepEqual(rules(name), other, JSON.stringify(name));
+  }
+  // Every rule of a named group is tier X: never a lower tier.
+  for (const rule of NAMED_GROUP_RULES) assert.equal(DANGEROUS_RULES.find((r) => r.id === rule)?.tier, "X", rule);
+  // A table the knowledge gives a script field is a code table, outside sys_* too; it joins a named group's rule.
+  const scriptFields = new Set(["x_acme_rule", "sys_security_acl", "sysauto_script"]);
+  const hasScriptField = (table) => scriptFields.has(table);
+  assert.deepEqual(rules("x_acme_rule", { hasScriptField }), ["WRITE-CODE"]);
+  assert.deepEqual(rules("x_acme_request", { hasScriptField }), []);
+  assert.deepEqual(rules("sys_security_acl", { hasScriptField }), ["WRITE-CODE", "WRITE-SECURITY-TABLE"]);
+  assert.deepEqual(rules("sysauto_script", { hasScriptField }), ["EXEC-ASYNC-JOB", "WRITE-CODE"]);
+  assert.equal(codeTableEntry("x_acme_rule", { hasScriptField }).id, "code:knowledge");
+  assert.equal(codeTableEntry("sp_widget").id, "code:sp_widget");
+  assert.equal(codeTableEntry("x_acme_rule"), undefined);
+  // The knowledge spells a table in lower case: its script field is found for another spelling too.
+  for (const name of otherSpellings("x_acme_rule")) assert.deepEqual(rules(name, { hasScriptField }), ["WRITE-CODE"], JSON.stringify(name));
+  // The script types are the dictionary's internal_type names; a string is none.
+  assert.ok(isScriptType("script") && isScriptType("script_plain") && isScriptType("condition_string"));
+  assert.ok(!isScriptType("string") && !isScriptType("html"));
+  assert.equal(CODE_TABLES.scriptTypes.length, 9);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -496,6 +573,8 @@ function entriesOf(file, data) {
       return [...data.tables, ...data.huge];
     case "es-features":
       return [...data.syntax, ...data.reservedWords, ...Object.values(data.targets).flatMap((t) => [...t.missing, ...t.unsupported])];
+    case "code-tables":
+      return [...data.scriptTypes, ...data.tables];
     case "secret-patterns":
       return [...data.fieldNames, ...data.fieldTypes, ...data.credentialTables, ...data.values, ...data.text, ...data.piiFields];
   }

@@ -153,16 +153,22 @@ export function readOnlyNext(refused: readonly string[]): string {
 export interface NeverNextHints {
   /** A finding has confidence medium: the analyzer could not see the table or field a write goes to. */
   coarse?: boolean;
+  /** A finding of the update set's rows has confidence medium: the analyzer could not see the object or the preference a call or write goes to (B-259). */
+  coarseUpdateSet?: boolean;
   /** The script did not parse: only the text scan judged it. */
   unparsed?: boolean;
   /** The analyzer failed on the script (ANALYZER-INTERNAL): only the text scan judged it. */
   failed?: boolean;
 }
 
+/** The never list's rows about the update set and the application (B-259). */
+const UPDATE_SET_RULES: ReadonlySet<string> = new Set(["WRITE-UPDATESET-SWITCH", "WRITE-UPDATESET-LIFECYCLE"]);
+
 /**
  * The `next` of a script the never list refuses (B-019), on every profile: it names the rules and
  * the list's version, and no flag, since none unlocks them. The reserved `ai4snow.policy` (OD-31)
- * keeps its own words. A coarse refusal says how to let the analyzer see the write.
+ * keeps its own words, and the update set's rows (B-259) say who selects the set. A coarse refusal
+ * says how to let the analyzer see the write.
  */
 export function neverNext(rules: readonly string[], hints: NeverNextHints = {}): string {
   const sorted = [...new Set(rules)].sort();
@@ -176,14 +182,26 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
       `Remove the writes ${others.join(", ")} found${others.length < sorted.length ? " too" : ""}; if such a change is needed, a person makes it in the instance.`,
     );
   }
+  if (sorted.some((rule) => UPDATE_SET_RULES.has(rule))) {
+    parts.push(
+      "A person selects the update set and the application in the instance's UI, and completes the set there; for a separate AI account, only a person's signed selection when a story frame opens may select it (B-945, which ai-4-snow does not offer yet). No script switches them or changes a set.",
+    );
+  }
   if (hints.failed) {
     parts.push("The analyzer failed on this script, so only a text scan judged it: simplify the script, and report the failure as a bug in ai-4-snow.");
   } else if (hints.unparsed) {
     parts.push("The script does not parse, so only a text scan judged it: fix the syntax, so the analyzer can check each write.");
-  } else if (hints.coarse) {
-    parts.push(
-      "Where the analyzer could not see the table or field a write goes to (confidence medium), name the table where the record is created, or inline the helper, so it can check the write.",
-    );
+  } else {
+    if (hints.coarse) {
+      parts.push(
+        "Where the analyzer could not see the table or field a write goes to (confidence medium), name the table where the record is created, or inline the helper, so it can check the write.",
+      );
+    }
+    if (hints.coarseUpdateSet) {
+      parts.push(
+        "Where the analyzer could not see the object or the preference a call or write goes to (confidence medium), create the object where it is used, name a preference by its literal name, and write the record where it is created, or inline the helper, so it can check it.",
+      );
+    }
   }
   parts.push(
     `${sorted.join(", ")} ${sorted.length > 1 ? "are" : "is"} on ai-4-snow's never list (version ${NEVER_LIST.version}). No flag unlocks this. Tell the user.`,
@@ -204,14 +222,23 @@ export function nextStep(
   if (decision !== "block" && decision !== "protected") return undefined;
   // The never list comes first, on every profile: nothing else the agent could do sends the script.
   const never = findings.filter((f) => f.never && f.action === "block");
-  const neverWords = (): string =>
+  const medium = never.filter((f) => f.confidence === "medium");
+  const neverWords = (framed = false): string =>
     neverNext(
       never.map((f) => f.rule),
-      { coarse: never.some((f) => f.confidence === "medium"), unparsed, failed: findings.some((f) => f.rule === ANALYZER_INTERNAL) },
+      // In a frame a script only reads, so no hint says how to restructure a write (B-259 review round 2).
+      framed
+        ? { failed: findings.some((f) => f.rule === ANALYZER_INTERNAL) }
+        : {
+            coarse: medium.some((f) => !UPDATE_SET_RULES.has(f.rule)),
+            coarseUpdateSet: medium.some((f) => UPDATE_SET_RULES.has(f.rule)),
+            unparsed,
+            failed: findings.some((f) => f.rule === ANALYZER_INTERNAL),
+          },
     );
   // In a frame, FRAME-READ-STRICT's words list what the script may use (B-967), and the never list's follow.
   if (findings.some((f) => f.rule === FRAME_RULE && f.action === "block")) {
-    return frameNext({ unparsed, ...(never.length > 0 ? { never: neverWords() } : {}) });
+    return frameNext({ unparsed, ...(never.length > 0 ? { never: neverWords(true) } : {}) });
   }
   if (never.length > 0) return neverWords();
   if (writeRefused) return readOnlyNext(refused);

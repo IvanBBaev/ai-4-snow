@@ -311,7 +311,7 @@
               },
               "table": {
                 "type": "string",
-                "description": "The table the finding is about, when the analyzer knows it (EXEC-QUERY-SCRIPT: the table of the query, B-018)."
+                "description": "The table the finding is about, when the analyzer knows it: the table of the query for EXEC-QUERY-SCRIPT (B-018), the table rules (WRITE-SECURITY-TABLE, WRITE-SCHEMA, WRITE-CODE, EXEC-REMOTE-MID, …) and the never list's table rows (B-259)."
               }
             },
             "required": [

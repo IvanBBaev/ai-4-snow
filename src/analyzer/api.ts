@@ -19,6 +19,7 @@ import { argumentsFrom, memberNameOf, methodRuns, type Argument, type MethodRun 
 import type { ScopeAnalysis } from "./scope.js";
 import type { EsLevel } from "./types.js";
 import { aliasedGlobalName, globalName, type Values } from "./values.js";
+import codeTablesData from "./data/code-tables.json" with { type: "json" };
 import esFeaturesData from "./data/es-features.json" with { type: "json" };
 import glideApiData from "./data/glide-api.json" with { type: "json" };
 import hotTablesData from "./data/hot-tables.json" with { type: "json" };
@@ -35,6 +36,7 @@ export const EFFECT_RULES: readonly string[] = [
   "WRITE-PROPERTY",
   "WRITE-SCHEMA",
   "WRITE-UPDATESET",
+  "WRITE-UPDATESET-ADD",
   "WRITE-PREFERENCE",
   "SIDE-EVENT",
   "SIDE-FLOW",
@@ -44,6 +46,7 @@ export const EFFECT_RULES: readonly string[] = [
   "EXEC-DYNAMIC",
   "EXEC-JAVA",
   "EXEC-ASYNC-JOB",
+  "EXEC-REMOTE-MID",
   "SEC-DECRYPT",
   "SEC-IMPERSONATE",
   "SEC-SESSION-MUTATION",
@@ -116,6 +119,8 @@ export interface TableEntry extends EntryBase {
   readonly fields: readonly string[];
   /** The §4.2 rules a record write on the table triggers. */
   readonly rules: readonly string[];
+  /** The `sys_*` catch-all: it applies only to a table no named group names (B-259). */
+  readonly fallback: boolean;
 }
 
 export type ApiEntry = MethodEntry | GlobalEntry;
@@ -134,7 +139,7 @@ interface RawCatalogue {
     verified: boolean;
   }>;
   globals: Array<{ name: string; prefix?: boolean; tableArg?: number; rule: string | null; effect: string; verified: boolean }>;
-  tables: Array<{ table: string; except?: string[]; fields?: string[]; rules: string[]; effect: string; verified: boolean }>;
+  tables: Array<{ table: string; except?: string[]; fields?: string[]; fallback?: boolean; rules: string[]; effect: string; verified: boolean }>;
 }
 
 const rawCatalogue = glideApiData as RawCatalogue;
@@ -184,6 +189,7 @@ export const CATALOGUE: Catalogue = Object.freeze({
       rules: Object.freeze(t.rules),
       effect: t.effect,
       verified: t.verified,
+      fallback: t.fallback ?? false,
     }),
   ),
 });
@@ -289,10 +295,88 @@ export function lookupGlobal(name: string): GlobalEntry[] {
   return exact.length === 0 ? under : CATALOGUE.globals.filter((e) => e.name === bare || under.includes(e));
 }
 
-/** The table entries a record write on `table` triggers. An `except` name counts only as it is spelled: it lifts an entry. */
-export function tableEffects(table: string): TableEntry[] {
+// ---------------------------------------------------------------------------------------
+// The table map (B-259; OD-35 C11, OD-22 Q2-Q3): named groups and code tables (code-tables.json)
+
+/**
+ * The rules of the named groups: a table one of them names gets their rule IDs, and the `sys_*`
+ * catch-all (`fallback`) does not apply to it. Each is tier X: never a lower tier.
+ */
+export const NAMED_GROUP_RULES: ReadonlySet<string> = new Set(["WRITE-SECURITY-TABLE", "WRITE-SCHEMA", "EXEC-ASYNC-JOB", "EXEC-REMOTE-MID", "WRITE-CODE"]);
+
+/** The rule of a write on a code table: tier X until B-266's four checks exist (OD-35). */
+export const CODE_RULE = "WRITE-CODE";
+
+interface CodeTables {
+  scriptTypes: Array<{ type: string; verified: boolean }>;
+  tables: Array<{ table: string; effect: string; verified: boolean }>;
+}
+
+export const CODE_TABLES: Readonly<CodeTables> = codeTablesData as CodeTables;
+
+const scriptTypes: ReadonlySet<string> = new Set(CODE_TABLES.scriptTypes.map((t) => t.type));
+
+/** True when a dictionary type (`internal_type`) is a script type (code-tables.json `scriptTypes`). */
+export function isScriptType(type: string): boolean {
+  return scriptTypes.has(type);
+}
+
+const codeEntry = (table: string, effect: string, verified: boolean, id: string): TableEntry =>
+  Object.freeze({
+    kind: "table",
+    id,
+    table,
+    except: Object.freeze([]),
+    fields: Object.freeze([]),
+    rules: Object.freeze([CODE_RULE]),
+    effect,
+    verified,
+    fallback: false,
+  });
+
+const CODE_ENTRIES: readonly TableEntry[] = CODE_TABLES.tables.map((t) => codeEntry(t.table, t.effect, t.verified, `code:${t.table}`));
+
+/** What the table map asks of the knowledge of the instance (B-259). */
+export interface TableMapOptions {
+  /** True when the knowledge gives `table` a field of a script type, its own or inherited. */
+  hasScriptField?: (table: string) => boolean;
+}
+
+/**
+ * The code-table entry of `table`: from code-tables.json, in any letter case as the catalogue's
+ * tables match (FIX-096), else from the knowledge's script fields, asked for the name as it is
+ * spelled and in lower case; none otherwise.
+ */
+export function codeTableEntry(table: string, options: TableMapOptions = {}): TableEntry | undefined {
+  return codeEntryOf(table, table.trim(), options);
+}
+
+/** {@link codeTableEntry} of `table`, trimmed once by the caller as `name`. */
+function codeEntryOf(table: string, name: string, options: TableMapOptions): TableEntry | undefined {
+  const listed = CODE_ENTRIES.find((e) => matchesTable(e.table, name));
+  if (listed) return listed;
+  const known = options.hasScriptField;
+  if (!known) return undefined;
+  const lower = name.toLowerCase();
+  return known(table) === true || (lower !== table && known(lower) === true)
+    ? codeEntry(table, "changes a table with a script field (the knowledge's dictionary)", true, "code:knowledge")
+    : undefined;
+}
+
+/**
+ * The table entries a record write on `table` triggers (the table map, B-259): the catalogue's
+ * entries and the code-table entry, and the `sys_*` catch-all only when no named group names the
+ * table. Named groups give their rule IDs; every rule they give is tier X. A table matches in any
+ * letter case (FIX-096); an `except` name counts only as it is spelled: it lifts an entry.
+ */
+export function tableEffects(table: string, options: TableMapOptions = {}): TableEntry[] {
   const name = table.trim();
-  return CATALOGUE.tables.filter((e) => matchesTable(e.table, name) && !e.except.includes(table));
+  const matching = CATALOGUE.tables.filter((e) => matchesTable(e.table, name) && !e.except.includes(table));
+  const out = matching.filter((e) => !e.fallback);
+  const code = codeEntryOf(table, name, options);
+  if (code) out.push(code);
+  if (!out.some((e) => e.rules.some((rule) => NAMED_GROUP_RULES.has(rule)))) out.push(...matching.filter((e) => e.fallback));
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------

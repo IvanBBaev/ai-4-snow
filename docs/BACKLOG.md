@@ -19933,32 +19933,27 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      how this was checked.
 - **Tests to add:** none beyond the change.
 
-### FIX-102 — The nested-ifs test of PERF-HUGE-TABLE compares two runs on one runner instead of an absolute budget
+### FIX-102 — FIX-006's PERF-HUGE-TABLE linearity tests assert linearity, not milliseconds
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-006 ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** FIX-006 (ae7b167) and the branch gates after it. The test "PERF-HUGE-TABLE stays
-  linear with many conditions deep in nested ifs before 64 queries" in
-  `test/analyzer/quality.test.js` times one analysis of 3,000 conditions and 64 queries inside
-  600 nested `if`s against `budgetMs(1500)`. It takes about 0.6 s on a developer machine under
-  coverage and 1.5–2 s on CI legs that run the test files in parallel: it failed the Windows
-  Node 22 and ubuntu Node 26 legs and another session's `wp/fix-055`, and passed on re-run. The
-  quadratic form it guards, each query checking every arm of every condition (FIX-006 review
-  round 4), takes about 6 s on CI, but about 0.9 s on an idle developer machine (Node 22; 2.4 s
-  under coverage, against a budget of 4.5 s there): the budget fails a loaded runner and passes
-  the regression locally. B-129 keeps a complexity ratio in the gate and takes absolute budgets
-  out of it.
-- **Files:** `test/analyzer/quality.test.js`; `src/` stays as it is.
+- **Sources:** branch gates on 2026-12-15. FIX-006's linearity tests in
+  `test/analyzer/quality.test.js` (the cases at about lines 140, 205, 221, 238 and 255) assert
+  wall-clock budgets, `budgetMs(2000)` and `budgetMs(1500)`, which scale only under coverage
+  (`test/support/timing.mjs`), so a loaded runner fails them with no defect in the analyzer.
+  B-275's gate (run 49440924007, Windows on Node 22.13.0) failed only on two of them, at 2,147 ms
+  and 1,504 ms; FIX-055's and FIX-002's runs were red in 3 of 4 runs on Windows 22.13.0 and on
+  Node 26 on Ubuntu. Until this lands, every gate that runs the analyzer suite is a coin toss.
+- **Files:** `test/analyzer/quality.test.js`; `src/analyzer` stays as it is.
 - **What to do:**
-  1. The test times the same nested script with 64 queries and with one, on the same runner,
-     interleaved and best of three each. The quadratic form costs the queries times the
-     conditions times the depth, the linear one about the conditions times the depth whatever the
-     number of queries, so the ratio of the two times separates them. The bound leaves at least
-     twice the ratio measured for the linear code.
-  2. The findings assertion stays (64 findings with 64 queries).
+  1. Each of these cases asserts linearity, not milliseconds: it times the analysis at size n and
+     at 2n, the best of 3 runs each, and checks that the ratio stays under a bound that a linear
+     analysis meets on a loaded runner and a quadratic one does not.
+  2. An absolute ceiling stays only as a catastrophe guard, about ten times today's budget.
+  3. Every other assertion of these cases stays as it is.
 - **Acceptance criteria:**
-  1. The test fails against the quadratic arm check, reintroduced in a copy of the build, on
-     Node 22, 24 and 26, plain and under coverage. The Outcome shows how this was checked.
-  2. In 20 rounds of four runs of the file in parallel, the test passes all 80 runs.
+  1. The cases pass 20 runs in a row with four runs of the file in parallel on one machine, and
+     with the machine kept busy.
+  2. A quadratic analysis, forced on purpose, fails the ratio check. The Outcome shows how.
 - **Tests to add:** none beyond the change.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`

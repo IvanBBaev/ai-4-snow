@@ -361,8 +361,9 @@ These hold today, on `main`:
 One versioned data file, `src/never/never-v1.json`, names what never runs (version 1; `check`,
 the dry run and a run's `blocked` or `protected` refusal show it as `analysis.neverList.version`).
 Two places enforce it today: the analyzer, and the wrapper's `before()` of a write-mode run
-(B-034); the change set's and the frame's validators load the same file in their own items
-(B-909, B-908). Its rows, each refused on every profile,
+(B-034). The frame's validator (B-908) loads the same file and refuses a frame that names a
+table of a row, in any operation, but no command opens a frame yet (B-915); the change set's
+validator loads it in its own item (B-909). Its rows, each refused on every profile,
 protected, unprotected and `confidential`, under any `--write`, `--allow`, `--force`,
 `--allow-heavy`, `--approve` (B-931), ticket or suppression comment:
 
@@ -478,7 +479,7 @@ GlideDateTime's constructor, getters and date arithmetic, `gs.getProperty`, `JSO
 `JSON.stringify`, the wrapper's `A4S.table`, `A4S.count` and `A4S.params`, and ECMAScript's own
 objects. The file is validated when it loads: an unknown key, a reflective member or a query call
 that is none of its row's calls refuses it whole. The rule applies only once frames exist: no
-command opens one yet (B-908), `run` hands the frame to the analyzer in B-948, and without a frame
+command opens one yet (B-915), `run` hands the frame to the analyzer in B-948, and without a frame
 no verdict changes.
 
 Anything else the analyzer sees in the script's text is refused before any request, one finding

@@ -272,6 +272,22 @@ export function dataPolicy(input: PolicyInput, gates: Readonly<Gates> = GATES): 
   };
 }
 
+/**
+ * A story frame on this profile (OD-41 D2, OD-59 I4-Q32; B-908): on only when the instance is not
+ * protected and the class in force is `synthetic`, so a production signal, a suspected clone or
+ * domain separation (each raises the class to `confidential`) turns it off as the class does.
+ * The frame's own check (src/story/frame.ts) reads this cell and adds the environment role, the
+ * kinds, the account and the cadence; it never admits a frame that this cell refuses.
+ */
+export function frameCell(policy: DataPolicy): Cell {
+  if (policy.protected) return refusal("protected", "a story frame is off because the instance is protected; no flag unlocks it");
+  if (policy.dataClass !== "synthetic") {
+    const raised = policy.raisedBy.length ? ` (raised from ${policy.declared}: ${policy.raisedBy.map((floor) => FLOOR_TEXT[floor]).join(", ")})` : "";
+    return refusal("class", `a story frame is off because the class is ${policy.dataClass}${raised}; story v1 opens frames on synthetic instances only`);
+  }
+  return ON;
+}
+
 /** A personal developer instance (PDI): exactly `dev` and 4 to 6 digits under service-now.com. */
 const PDI_HOST = /^dev\d{4,6}\.service-now\.com$/;
 

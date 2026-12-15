@@ -30,8 +30,8 @@ export const frame = {
   policyHash: sha("e"),
   planHash: sha("f"),
   platform: {
-    historyExpires: { value: "2030-02-01T00:00:00.000Z", source: "property" },
-    rollbackUntil: { value: null, source: "default" },
+    historyExpires: { value: "30", source: "property" },
+    rollbackUntil: { value: "10", source: "default" },
   },
   info: { harness: "demo", rowCap: 50 },
   authId: null,

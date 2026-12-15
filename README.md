@@ -545,7 +545,7 @@ stop the run; they come back in `analysis`.
   analyzer resolves. No flag or comment lifts it,
   `--allow FRAME-READ-STRICT` exits 64, and `next` lists the allowed APIs. It is an accident
   guard: a string built at run time, the platform's own conversions and the instance's read-time
-  scripts are among its limits. No command opens a frame yet (B-908, B-948); without one nothing
+  scripts are among its limits. No command opens a frame yet (B-915, B-948); without one nothing
   changes.
 - Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
   instance; ai-4-snow never creates or edits it. The analyzer refuses the literal forms on every

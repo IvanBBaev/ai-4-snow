@@ -99,7 +99,7 @@
     "policyHash": { "$ref": "#/$defs/sha" },
     "planHash": { "$ref": "#/$defs/sha" },
     "platform": {
-      "description": "B-915's opening facts; the two horizon properties are required, each with its value and its source.",
+      "description": "B-915's opening facts; the two horizon properties are required, each with its value and its source. For the two horizon properties the value is the retention in whole days (the property's, or the family's recorded default), null when it did not resolve; horizon() is then unknown (B-908).",
       "type": "object",
       "required": ["historyExpires", "rollbackUntil"],
       "additionalProperties": { "$ref": "#/$defs/fact" },

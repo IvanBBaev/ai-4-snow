@@ -8,7 +8,6 @@
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { errnoCode } from "../fs/errors.js";
 import { acquireLock, LockLostError, retryFs, type Lock } from "../lock.js";
 
 export const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
@@ -103,7 +102,7 @@ function changeAttempts<T>(home: string, change: (lock: Lock | undefined) => T):
       return change(lock);
     });
   } catch (error) {
-    if (locked || !UNUSABLE.has(errnoCode(error))) throw error;
+    if (locked || !UNUSABLE.has((error as { code?: string }).code ?? "")) throw error;
     return change(undefined);
   }
 }

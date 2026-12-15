@@ -7,8 +7,9 @@
 // loads, and an invalid file throws: nothing runs with a list it cannot read (fail closed).
 //
 // Rows of scope `everywhere` apply to every run, rows of scope `frame` only inside a story frame
-// (WRITE-UNRESOLVED-TABLE, B-036). Names are compared trimmed and in lower case; a pattern's trailing `*` matches by
-// prefix.
+// (WRITE-UNRESOLVED-TABLE, B-036; NEVER-TABLEUTILS-DROP, B-035, a call, which no place matches in
+// a frame before B-947). Names are compared trimmed and in lower case; a pattern's trailing `*`
+// matches by prefix.
 //
 // A matcher names one kind of change (B-019; B-259 added the last three): record writes on
 // `tables`, writes of system `properties`, API `calls` (`class.method`), writes of user
@@ -281,7 +282,13 @@ function patternProblem(pattern: string): string | undefined {
 
 function callProblem(pattern: string): string | undefined {
   if (pattern !== pattern.toLowerCase()) return "is not lower case";
-  return CALL.test(pattern) ? undefined : "is not class.method (the class * for any receiver; a method prefix ending in *, or *)";
+  if (!CALL.test(pattern)) return "is not class.method (the class * for any receiver; a method prefix ending in *, or *)";
+  // A place strips `global.` and a trailing `.prototype` from the class it resolves
+  // (normalizeNeverClass), so a pattern whose class keeps either could never match (B-035).
+  const cls = pattern.slice(0, pattern.lastIndexOf("."));
+  return cls.startsWith("global.") || cls.endsWith(".prototype")
+    ? "names its class with global. or .prototype, which a place strips from a call, so it never matches"
+    : undefined;
 }
 
 function deepFreeze<T>(value: T): T {

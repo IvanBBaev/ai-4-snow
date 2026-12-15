@@ -14,23 +14,27 @@
 //   - EXEC-DYNAMIC-MEMBER: a call of a computed member whose name is not a known string
 //     (`gr[m]()`), a computed member of a platform global (`gs[x]`), access through
 //     `this[…]`/`global[…]`, `with`, a write method read without a call
-//     (`var f = gr.deleteRecord`), and `.call`/`.apply`/`.bind` with a platform object as
-//     `this`.
+//     (`var f = gr.deleteRecord`) or taken by destructuring (`var { drop } = tu`), and
+//     `.call`/`.apply`/`.bind` with a platform object as `this`.
 // What stays invisible (script includes, business rules, flows) is listed by
 // test/analyzer/bypass.test.js; CALL-SCRIPT-INCLUDE names the script-include calls as info.
 
-import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../../vendor/acorn/acorn.mjs";
+import type { AnyNode, CallExpression, Identifier, MemberExpression, NewExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
 import {
+  dropWord,
   effectsAt,
   globalsNamed,
   hasMethods,
   knownClass,
   lookupGlobal,
   memberEffects,
+  namesClass,
+  patternEffects,
   scopeNamespace,
   serverGlobal,
   stripGlobal,
   tableEffects,
+  unnamedMemberEffects,
   type EffectMatch,
   type TableEntry,
 } from "../api.js";
@@ -104,6 +108,8 @@ const GLIDE_QUERY_FILTERS: ReadonlySet<string> = new Set(DANGEROUS_DATA.glideQue
 const NOTIFICATION_EVENT = new RegExp(DANGEROUS_DATA.notificationEvents.pattern, DANGEROUS_DATA.notificationEvents.flags);
 const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(DANGEROUS_DATA.globalObjects);
 const FUNCTION_METHODS: ReadonlySet<string> = new Set(["call", "apply", "bind"]);
+/** The `Object` functions that hand out an object's member values. */
+const MEMBER_ENUMERATORS: ReadonlySet<string> = new Set(["values", "entries", "getOwnPropertyDescriptors"]);
 
 // ---------------------------------------------------------------------------------------
 // Bulk-write filters (WRITE-UNFILTERED-BULK)
@@ -126,6 +132,11 @@ function queryFilter(chain: readonly string[]): FilterState {
 const FILTER_FACT = "dangerous.filter";
 /** A binding that is called: `f()`, `f.call(…)`, `f.apply(…)`, `f.bind(…)`. */
 export const CALLED_FACT = "dangerous.called";
+/**
+ * A use of a variable that may hold a method taken without a call: called (also as a tag or
+ * through `.call`, `.apply` and `.bind`), passed on, stored or returned (B-035).
+ */
+const USED_FACT = "dangerous.used";
 
 interface FilterFact {
   start: number;
@@ -535,18 +546,56 @@ function storedInto(node: AnyNode, ctx: WalkContext): Binding | undefined {
   return undefined;
 }
 
-function effectMessage(match: EffectMatch, name: string): string {
+/**
+ * True when only prefix rows (`drop*`, `activate*`, `flush*`, `loadUserBy*`) match the name, in a
+ * script that names none of their classes: a word such as `dropdown` or `activated` (B-035).
+ */
+function prefixWord(matches: readonly EffectMatch[], ctx: WalkContext): boolean {
+  return matches.length > 0 && matches.every((m) => m.entry.kind === "method" && m.entry.method.endsWith("*") && !namesClass(ctx, m.entry.class));
+}
+
+/**
+ * The values a pattern takes apart: a declaration's initializer, an assignment's right side, a
+ * default's value. `unseen` when it may take apart a value the analyzer does not see: a parameter's,
+ * a loop head's, a catch clause's, a member or element of another pattern's value, or the value a
+ * default stands in for.
+ */
+function patternSources(node: ObjectPattern, ctx: WalkContext): { sources: AnyNode[]; unseen: boolean } {
+  const parent = ctx.parent;
+  if (parent?.type === "VariableDeclarator" && parent.id === node)
+    return parent.init ? { sources: [parent.init], unseen: false } : { sources: [], unseen: true };
+  if (parent?.type === "AssignmentExpression" && parent.left === node) return { sources: [parent.right], unseen: false };
+  if (parent?.type === "AssignmentPattern" && parent.left === node) return { sources: [parent.right], unseen: true };
+  return { sources: [], unseen: true };
+}
+
+/** The name a pattern's property takes: an identifier, a literal key or a computed key that is a known string. */
+function patternKey(property: Extract<ObjectPattern["properties"][number], { type: "Property" }>, ctx: WalkContext): string | undefined {
+  if (property.computed) return ctx.values.stringOf(property.key);
+  if (property.key.type === "Identifier") return property.key.name;
+  return property.key.type === "Literal" ? String(property.key.value) : undefined;
+}
+
+/** A few of the methods a match list names, for a message. */
+function methodsOf(matches: readonly EffectMatch[]): string {
+  const names = [...new Set(matches.map((m) => (m.entry.kind === "method" ? `${m.receiver ?? m.entry.class}.${m.entry.method}()` : m.entry.name)))];
+  return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+}
+
+function effectMessage(match: EffectMatch, name: string, table?: string | null): string {
   const entry = match.entry;
   const tail = entry.rule === "EXEC-DYNAMIC" ? " The analyzer cannot check that code, so no other rule applies to it." : "";
   if (entry.kind === "global") return `${name || entry.name} ${entry.effect}.${tail}`;
   const method = name || entry.method;
+  // A method that acts on a table (B-035) names it, or says the analyzer cannot resolve it.
+  const on = table === undefined ? "" : ` on ${table ?? "a table the analyzer cannot resolve"}`;
   if (match.via === "bare") {
     return (
       `${method}() is called on a value whose type the analyzer cannot determine, so it is treated as ` +
-      `${entry.class}.${method}(), which ${entry.effect}.${tail}`
+      `${entry.class}.${method}()${on}, which ${entry.effect}.${tail}`
     );
   }
-  return `${match.receiver ?? entry.class}.${method}() ${entry.effect}.${tail}`;
+  return `${match.receiver ?? entry.class}.${method}()${on} ${entry.effect}.${tail}`;
 }
 
 /** The tables a match writes records to: DML methods and constructors with a table argument. */
@@ -571,7 +620,7 @@ interface Reported {
   binding?: number | string;
   confidence?: Confidence;
   fix?: string;
-  /** The table a table rule's finding is about (B-259): one finding per rule, line and table. */
+  /** The table the finding is about: a table rule's (B-259) or a TableUtils drop's (B-035). One finding per rule, line and table. */
   table?: string;
 }
 
@@ -603,7 +652,8 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
 
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
-    // One finding per rule and line (and table): a single evasion often matches more than one pattern.
+    // One finding per rule and line (and table): a single evasion often matches more than one
+    // pattern, while each table a line writes (B-259) or drops (B-035) gets its own finding.
     const key = `${r.rule}@${line}${r.table !== undefined ? `@${r.table}` : ""}`;
     if (reported.has(key)) return;
     reported.add(key);
@@ -632,7 +682,14 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   const reportMatches = (ctx: WalkContext, matches: readonly EffectMatch[], position: Position, name: string): void => {
     for (const match of matches) {
       const rule = match.entry.rule;
-      if (rule !== null && TIER_X.has(rule)) report(ctx, { rule, message: effectMessage(match, name), position });
+      if (rule !== null && TIER_X.has(rule)) {
+        if (match.entry.kind === "method" && match.entry.tableArg !== undefined) {
+          // B-035: one finding per table the method acts on; one the analyzer cannot resolve has no table.
+          for (const table of new Set(match.tables.length > 0 ? match.tables : [null])) {
+            report(ctx, { rule, message: effectMessage(match, name, table), position, ...(table !== null ? { table } : {}) });
+          }
+        } else report(ctx, { rule, message: effectMessage(match, name), position });
+      }
       const what = match.entry.kind === "method" ? `${match.receiver ?? match.entry.class}.${name || match.entry.method}()` : name || match.entry.name;
       for (const table of writtenTables(match)) {
         if (table === null) continue;
@@ -728,6 +785,28 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     });
   };
 
+  /**
+   * `Object.values(tu)`, `Object.entries(tu)`, `Object.getOwnPropertyDescriptors(tu)`: they hand out
+   * every member of a platform object, methods included, as a rest element does (B-035).
+   */
+  const enumeratedMembers = (node: CallExpression, ctx: WalkContext): void => {
+    const callee = unwrap(node.callee);
+    if (callee.type !== "MemberExpression") return;
+    const name = staticPropertyName(callee);
+    const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
+    if (owner !== "Object" || name === undefined || !MEMBER_ENUMERATORS.has(name)) return;
+    const arg = node.arguments[0];
+    if (!arg || arg.type === "SpreadElement") return;
+    const { matches } = unnamedMemberEffects([arg], false, ctx);
+    if (matches.length === 0) return;
+    dynamicMember(
+      ctx,
+      positionOf(callee.property),
+      `Object.${name}() hands out every member of ${sourceName(arg) || matches[0]!.receiver}, among them ${methodsOf(matches)}, ` +
+        "so the analyzer cannot follow where they are called.",
+    );
+  };
+
   /** A call, or a template whose tag is a method: `gr.insert`x`` calls gr.insert (FIX-070). */
   const visitCall = (node: CallNode, ctx: WalkContext): void => {
     const call = node.type === "CallExpression" ? node : undefined;
@@ -783,6 +862,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     if (!call) return;
     functionMethod(call, ctx);
     scriptInclude(call, ctx);
+    enumeratedMembers(call, ctx);
   };
 
   const visitGlobalReference = (node: AnyNode, ctx: WalkContext): void => {
@@ -872,6 +952,9 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       const matches = memberEffects(node, undefined, ctx).filter((m) => m.entry.rule !== null);
       if (matches.length === 0) return;
       const typed = matches.filter((m) => m.via === "class");
+      // A word only B-035's `TableUtils.drop*` row matches (`dropdown`) handed straight to a function
+      // is judged as before the row (`dropWord`); the other prefix rows keep FIX-106's rule.
+      if (flow === "function" && dropWord(matches, ctx)) return;
       // Where no call the analyzer reads runs the method, its tables and effects are judged here (FIX-106).
       if (takenMethod(node, typed.length > 0, ctx)) {
         reportMatches(ctx, matches, position, name);
@@ -884,11 +967,82 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       if (typed.length > 0 || flow === "function") {
         dynamicMember(ctx, position, message);
       } else if (flow === "stored") {
-        // An untyped receiver: report only when the variable it is stored in is called.
+        // An untyped receiver: report once the variable it is stored in is used, and at once when it
+        // is stored anywhere else (a property, an array element, a return value), which the
+        // analyzer does not follow (B-035). Not at once for a word only a prefix row matches
+        // (`dropdown`, `activated`) in a script that names none of its classes.
         const binding = storedInto(node, ctx);
         if (binding) storedReads.push({ binding, position, message });
+        else if (!prefixWord(matches, ctx)) dynamicMember(ctx, position, message);
       }
     }
+  };
+
+  /**
+   * A member taken by destructuring is a member taken without a call (B-035): `var { drop: d } =
+   * new TableUtils()` as `var d = tu.drop`. A method with a rule of a value the analyzer types is
+   * EXEC-DYNAMIC-MEMBER where the pattern takes it, and so is a member of such a value taken under
+   * a key the analyzer cannot read or by a rest element. A method it finds by its bare name, on a
+   * value it cannot type or does not see (a parameter, a loop head, a catch clause, a member or
+   * element of another pattern's value), is EXEC-DYNAMIC-MEMBER once the variable the pattern binds
+   * it to is used: called, passed on, stored or returned; at once when the pattern stores it in a
+   * member. A pattern nested under the method takes members of the function, which run nothing.
+   */
+  const visitPattern = (node: ObjectPattern, ctx: WalkContext): void => {
+    const { sources, unseen } = patternSources(node, ctx);
+    const from = sources.map(sourceName).find((name) => name !== "");
+    for (const property of node.properties) {
+      if (property.type === "RestElement") {
+        const { matches } = unnamedMemberEffects(sources, unseen, ctx);
+        if (matches.length === 0) continue;
+        dynamicMember(
+          ctx,
+          positionOf(property),
+          `A rest element copies every member of ${from ?? matches[0]!.receiver}, among them ${methodsOf(matches)}, ` +
+            "so the analyzer cannot follow where they are called.",
+        );
+        continue;
+      }
+      const target = property.value.type === "AssignmentPattern" ? property.value.left : property.value;
+      if (target.type === "ObjectPattern" || target.type === "ArrayPattern") continue;
+      const key = patternKey(property, ctx);
+      let typed: boolean;
+      let prefix = false;
+      let message: string;
+      if (key !== undefined) {
+        const matches = patternEffects(sources, unseen, key, ctx).filter((m) => m.entry.rule !== null);
+        if (matches.length === 0) continue;
+        const match = matches.find((m) => m.via === "class");
+        typed = match !== undefined;
+        prefix = prefixWord(matches, ctx);
+        const effect = (match ?? matches[0]!).entry.effect;
+        message = match
+          ? `${from ?? match.receiver}.${key} is taken by destructuring, without a call, so the analyzer cannot follow where it is called; it ${effect}.`
+          : `${key} is taken by destructuring from a value whose type the analyzer cannot determine, so it is treated as ` +
+            `${methodsOf(matches)}, and the analyzer cannot follow where it is called; it ${effect}.`;
+      } else {
+        const { matches, untyped } = unnamedMemberEffects(sources, unseen, ctx);
+        if (matches.length === 0 && !untyped) continue;
+        typed = matches.length > 0;
+        message =
+          `A member of ${from ?? matches[0]?.receiver ?? "a value the analyzer cannot type"} is taken by destructuring under a name ` +
+          `computed at run time, so the analyzer cannot tell which method it takes (${typed ? `among them ${methodsOf(matches)}` : "a write among them"}) ` +
+          "or follow where it is called.";
+      }
+      const position = positionOf(property.key);
+      const binding = target.type === "Identifier" ? ctx.scopes.resolve(target) : undefined;
+      if (typed) dynamicMember(ctx, position, message);
+      else if (binding) storedReads.push({ binding, position, message });
+      else if (!prefix) dynamicMember(ctx, position, message);
+    }
+  };
+
+  /** A use of a variable (USED_FACT): not where it is declared or written, nor where it is only read or tested. */
+  const noteUse = (node: Identifier, ctx: WalkContext): void => {
+    if (!isVariableName(ctx.parent, ctx.key)) return;
+    const binding = ctx.scopes.resolve(node);
+    if (!binding || binding.declarations.includes(node) || binding.definitions.some((d) => d.target === node)) return;
+    if (isDirectCallee(node, ctx) || flowOf(node, ctx) !== undefined) ctx.addFact(binding, USED_FACT, node.start);
   };
 
   return {
@@ -902,8 +1056,12 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
         scriptInclude(node, ctx);
       },
       TaggedTemplateExpression: visitCall,
-      Identifier: visitGlobalReference,
+      Identifier(node, ctx) {
+        visitGlobalReference(node, ctx);
+        noteUse(node, ctx);
+      },
       MemberExpression: visitMember,
+      ObjectPattern: visitPattern,
       WithStatement(node, ctx) {
         const object = node.object;
         const name = globalName(object, ctx.scopes);
@@ -918,7 +1076,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
     },
     finish(ctx) {
       for (const read of storedReads) {
-        if (ctx.facts(read.binding, CALLED_FACT).length === 0) continue;
+        if (ctx.facts(read.binding, USED_FACT).length === 0) continue;
         report(ctx, { rule: "EXEC-DYNAMIC-MEMBER", message: read.message, position: read.position, confidence: "medium" });
       }
       if (bulkSites.length === 0) return;

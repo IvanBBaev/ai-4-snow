@@ -3205,6 +3205,467 @@ const BLOCKED = [
     [`FIX-110 with FIX-112: class-word member: ${how}`, body, ["WRITE-UPDATESET-LIFECYCLE"]],
     [`FIX-110 with FIX-112: Rhino-syntax script, class-word member: ${how}`, `${RHINO_LINE}${body}`, ["WRITE-UPDATESET-LIFECYCLE"]],
   ]),
+  // B-035 (OD-53 I4-U4): TableUtils's drops are WRITE-SCHEMA, tier X, in every form the analyzer can
+  // tie to the class; a form it cannot is tier X too (EXEC-DYNAMIC-MEMBER). Each was a read before.
+  ["TableUtils drop: SCR's p19", "var t = 'x_acme_tmp'; new TableUtils(t).dropTableAndExtensions(t);", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: the table in the method", "var tu = new TableUtils(); tu.dropAndClean('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: an alias of the class", "var T = TableUtils; new T('x_acme_tmp').drop();", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: global.TableUtils", "new global.TableUtils('x_acme_tmp').dropAndClean('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: a computed member of global", "new global['TableUtils']('x_acme_tmp').drop();", ["WRITE-SCHEMA", "EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: the class read by a joined key from an alias of global",
+    "var g = global; var C = g['Table' + 'Utils']; new C('x_acme_tmp').drop();",
+    ["WRITE-SCHEMA", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["TableUtils drop: a computed name", "var u = new TableUtils('x_acme_tmp'); u['dro' + 'p']();", ["WRITE-SCHEMA"]],
+  [
+    "TableUtils drop: a name in a variable",
+    "var m = 'dropTableAnd' + 'Extensions'; var u = new TableUtils('x_acme_tmp'); u[m]('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  ["TableUtils drop: a name joined at run time", "var u = new TableUtils('x_acme_tmp'); u[['dr', 'op'].join('')]();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: a helper that returns the instance", "function mk(t) { return new TableUtils(t); } mk('x_acme_tmp').drop();", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: the class called without new", "TableUtils('x_acme_tmp').drop();", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: an instance passed to a callback", "[new TableUtils()].forEach(function (u) { u.dropAndClean('x_acme_tmp'); });", ["WRITE-SCHEMA"]],
+  [
+    "TableUtils drop: an instance as a script class's prototype",
+    "var C = Class.create(); C.prototype = new TableUtils(); new C().drop('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  ["TableUtils drop: the prototype's method on its own", "var p = TableUtils.prototype; p.drop('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: a drop method the API page does not list", "new TableUtils('x_acme_tmp').dropColumn('u_note');", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: through .call", "var u = new TableUtils(); u.drop.call(u, 'x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: through .apply", "var u = new TableUtils(); u.dropTableAndExtensions.apply(u, ['x_acme_tmp']);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: the prototype's method through .call", "TableUtils.prototype.drop.call(null, 'x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: through .bind", "var u = new TableUtils(); u.drop.bind(u)('x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: through Reflect.apply", "var u = new TableUtils(); Reflect.apply(u.drop, u, ['x_acme_tmp']);", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: a method taken into a variable", "var u = new TableUtils(); var d = u.drop; d('x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  // FIX-070 judges a tag as its call: the drop, its table unresolved.
+  ["TableUtils drop: a tag", "var u = new TableUtils(); u.drop`x_acme_tmp`;", ["WRITE-SCHEMA", "EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: an unparseable script",
+    "for each (var k in [1]) {}\nvar u = new TableUtils('x_acme_tmp');\nu.dropTableAndExtensions('x_acme_tmp');",
+    ["ES-SYNTAX", "WRITE-SCHEMA"],
+  ],
+  // B-035: a member taken by destructuring is a member taken without a call. A drop taken from a
+  // value the analyzer types is EXEC-DYNAMIC-MEMBER where the pattern takes it; one taken from a value
+  // it does not see (a parameter, a loop head, a catch clause, a member or element of another
+  // pattern's value), once the variable is used. Each ran as a read before, on a protected profile too.
+  ["TableUtils drop: destructured", "var { drop: kgfixDrop } = new TableUtils(); kgfixDrop('x_kg_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: destructured by a const", "function wipe(t) { const { drop } = new TableUtils(t); drop(); } wipe('x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: destructured and renamed", "const u = new TableUtils(); const { dropAndClean: d } = u; d('x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: destructured with a default",
+    "var u = new TableUtils('x_acme_tmp'); var { dropTableAndExtensions: d = null } = u; d();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: destructured by its name with a default",
+    "var { drop = function () {} } = new TableUtils('x_acme_tmp'); drop();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: destructured from global.TableUtils",
+    "var { dropAndClean } = new global.TableUtils('x_acme_tmp'); dropAndClean();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["TableUtils drop: destructured from an alias of the class", "var T = TableUtils; var { drop } = new T('x_acme_tmp'); drop();", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: a drop the API page does not list, destructured",
+    "var { dropColumn } = new TableUtils('x_acme_tmp'); dropColumn('u_note');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["TableUtils drop: destructured by an assignment", "var d; ({ drop: d } = new TableUtils('x_acme_tmp')); d();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: destructured into a member", "var o = {}; ({ drop: o.run } = new TableUtils('x_acme_tmp')); o.run();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: a computed key", "var { ['dro' + 'p']: d } = new TableUtils('x_acme_tmp'); d();", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: a key the analyzer cannot resolve",
+    "function wipe(k) { var { [k]: m } = new TableUtils('x_acme_tmp'); m(); } wipe('drop');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["TableUtils drop: a rest element", "var { ...all } = new TableUtils('x_acme_tmp'); Reflect.apply(Object.values(all)[0], all, []);", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: a nested pattern",
+    "var kgfixHolder = { tu: new TableUtils('x_acme_tmp') }; var { tu: { drop } } = kgfixHolder; drop();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["TableUtils drop: an element's pattern", "var [{ drop }] = [new TableUtils('x_acme_tmp')]; drop();", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: the prototype's method by a nested pattern",
+    "var { prototype: { drop } } = TableUtils; Reflect.apply(drop, new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: destructured in a parameter",
+    "function wipe({ dropAndClean }) { dropAndClean('x_acme_tmp'); } wipe(new TableUtils());",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["TableUtils drop: a parameter's default", "function wipe({ drop } = new TableUtils('x_acme_tmp')) { drop(); } wipe();", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: an arrow's parameter", "var wipe = ({ drop }) => drop('x_acme_tmp'); wipe(new TableUtils());", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: a loop head", "for (var { drop } of [new TableUtils()]) drop('x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: a catch clause", "try { throw new TableUtils(); } catch ({ drop }) { drop('x_acme_tmp'); }", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: destructured from a parameter and passed on",
+    "function wipe(x, u) { var { drop } = x; Reflect.apply(drop, u, ['x_acme_tmp']); } wipe(new TableUtils(), new TableUtils());",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: destructured from a parameter and aliased",
+    "function wipe(x) { var { drop } = x; var run = drop; run('x_acme_tmp'); } wipe(new TableUtils());",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: a key the analyzer cannot resolve, on a parameter",
+    "function wipe(x, k) { var { [k]: m } = x; m('x_acme_tmp'); } wipe(new TableUtils(), 'drop');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // The same for every catalogued method with a rule; the first two were known gaps (FIX-063).
+  [
+    "property write by set() taken from GlideProperties by destructuring",
+    "var { set: kgfixSet } = GlideProperties; kgfixSet('x_kg_flag', 'x');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "property write by a method taken from GlideProperties by destructuring under a key the analyzer cannot resolve",
+    "var { [kgfixKey()]: kgfixM } = GlideProperties; kgfixM('x_kg_flag', 'x');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["property write by a setProperty destructured from gs", "var { setProperty: kgfixSp } = gs; kgfixSp('x_kg_flag', 'x');", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "record write by a method destructured from the record",
+    "var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); var { deleteRecord: kgfixDel } = gr; Reflect.apply(kgfixDel, gr, []);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["plugin activation destructured", "var { activatePlugin: kgfixOn } = new GlidePluginManager(); kgfixOn('com.x_kg');", ["EXEC-DYNAMIC-MEMBER"]],
+  // B-035: a method of a value the analyzer cannot type, taken into a variable without a call, counts
+  // once the variable is used, not only once it is called: passed on, aliased or handed to a callback.
+  [
+    "TableUtils drop: a parameter's method taken into a variable and passed on",
+    "function wipe(tu) { var d = tu.drop; Reflect.apply(d, tu, ['x_acme_tmp']); } wipe(new TableUtils());",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: a parameter's method taken into a variable and aliased",
+    "function wipe(tu) { var d = tu.dropAndClean; var run = d; run.call(tu, 'x_acme_tmp'); } wipe(new TableUtils());",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: a parameter's method taken into a variable and handed to a callback",
+    "function wipe(tu) { var d = tu.dropTableAndExtensions; ['x_acme_tmp'].forEach(d, tu); } wipe(new TableUtils());",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "property write by a parameter's setProperty taken into a variable and passed on",
+    "function put(g) { var sp = g.setProperty; Reflect.apply(sp, g, ['x_kg_flag', 'x']); } put(gs);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "record write by a parameter's method taken into a variable and passed on",
+    "function save(r) { var u = r.update; Reflect.apply(u, r, []); } var gr = new GlideRecord('x_kg_task'); gr.get(kgfixId); save(gr);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // Two of B-036's gaps (in GAPS): the write rules do not count them, this rule does.
+  [
+    "record write by update() of an untyped value stored in a variable and passed on",
+    "kgfixPrepare(); var kgfixSave = kgfixRecord(A4S.params.t).update; kgfixRun(kgfixSave);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "record write by insert() of an untyped value stored in an object",
+    "kgfixPrepare(); var kgfixJob = { save: kgfixRecord(A4S.params.t).insert }; kgfixJob.save();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // B-035 review round 2: more destructuring heads, each a read on a protected profile before.
+  ["TableUtils drop: a for-of head that assigns", "var d; for ({ drop: d } of [new TableUtils()]) d('x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: a for-in head", "for (var { drop } in { x: 1 }) drop('x_acme_tmp');", ["EXEC-DYNAMIC-MEMBER"]],
+  ["TableUtils drop: a rest parameter's pattern", "function wipe(...[{ drop }]) { drop('x_acme_tmp'); } wipe(new TableUtils());", ["EXEC-DYNAMIC-MEMBER"]],
+  [
+    "TableUtils drop: a method's parameter",
+    "var o = { wipe({ dropAndClean }) { dropAndClean('x_acme_tmp'); } }; o.wipe(new TableUtils());",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // B-035 review round 2: TableUtils is an open class. A script can replace the class, its prototype or
+  // an instance's prototype, so a method no TableUtils row matches is looked up by its name, as before
+  // B-035: a record write or a never-list write through such a value is refused.
+  [
+    "TableUtils replaced through global",
+    "global.TableUtils = GlideRecord; var t = new TableUtils('sys_audit'); t.query(); t.deleteMultiple();",
+    ["NEVER-EVIDENCE", "WRITE-BULK"],
+  ],
+  [
+    "TableUtils replaced through an alias of global",
+    "var g = global; g.TableUtils = GlideRecord; var t = new TableUtils('sys_audit'); t.deleteMultiple();",
+    ["NEVER-EVIDENCE", "WRITE-BULK"],
+  ],
+  [
+    "TableUtils replaced by a property definer",
+    "Object.defineProperty(global, 'TableUtils', { value: GlideRecord }); var t = new TableUtils('sys_audit'); t.deleteMultiple();",
+    ["NEVER-EVIDENCE", "WRITE-BULK"],
+  ],
+  [
+    "TableUtils replaced through this",
+    "this.TableUtils = GlideRecord; var t = new TableUtils('sys_audit'); t.deleteMultiple();",
+    ["NEVER-EVIDENCE", "WRITE-BULK"],
+  ],
+  [
+    "TableUtils replaced by a function that returns gs",
+    "this.TableUtils = function () { return gs; }; new TableUtils().setProperty('glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL", "WRITE-PROPERTY"],
+  ],
+  [
+    "TableUtils's prototype replaced",
+    "TableUtils.prototype = new GlideRecord('sys_audit'); new TableUtils().deleteMultiple();",
+    ["NEVER-EVIDENCE", "WRITE-BULK"],
+  ],
+  [
+    "a TableUtils instance re-chained onto a record",
+    "var t = new TableUtils(); Object.setPrototypeOf(t, new GlideRecord('sys_audit')); t.deleteMultiple();",
+    ["NEVER-EVIDENCE", "WRITE-BULK"],
+  ],
+  // B-035 review round 2: a catalogued class's prototype is typed as the class, so its drop taken without
+  // a call is EXEC-DYNAMIC-MEMBER wherever it is kept, as an instance's is.
+  [
+    "TableUtils drop: the prototype's method kept in an object member",
+    "var o = { d: TableUtils.prototype.drop }; Reflect.apply(o.d, new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: the prototype's method under a literal key",
+    "var o = { 'd': TableUtils.prototype.dropAndClean }; Reflect.apply(o['d'], new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: the prototype's method in an array",
+    "var a = [TableUtils.prototype.drop]; Reflect.apply(a[0], new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: the prototype's method returned by a getter",
+    "var o = { get d() { return TableUtils.prototype.drop; } }; Reflect.apply(o.d, new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: the prototype's method as a property definer's value",
+    "var o = {}; Object.defineProperty(o, 'd', { value: TableUtils.prototype.drop }); Reflect.apply(o.d, new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: the prototype's method as a parameter's default",
+    "function wipe(d = TableUtils.prototype.drop) { Reflect.apply(d, new TableUtils(), ['x_acme_tmp']); } wipe();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: the prototype's method written back under a read's name",
+    "TableUtils.prototype.getTables = TableUtils.prototype.drop; new TableUtils('x_acme_tmp').getTables();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: an alias of the prototype's method kept in an object member",
+    "var p = TableUtils.prototype; var o = { d: p.dropTableAndExtensions }; Reflect.apply(o.d, new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // B-035 review round 2: an object literal with a `__proto__` key, or an object given to a prototype
+  // setter, may be any object: its methods are looked up by their names, as Object.create's are.
+  ["TableUtils drop: a __proto__ key of the prototype", "var o = { __proto__: TableUtils.prototype }; o.drop('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: a __proto__ key of an instance", "var o = { __proto__: new TableUtils() }; o.dropAndClean('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  ["TableUtils drop: a quoted __proto__ key", "var o = { '__proto__': new TableUtils() }; o.drop('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  [
+    "TableUtils drop: Object.setPrototypeOf onto the prototype",
+    "var o = {}; Object.setPrototypeOf(o, TableUtils.prototype); o.drop('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop: Reflect.setPrototypeOf onto an instance",
+    "var o = {}; Reflect.setPrototypeOf(o, new TableUtils()); o.drop('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop: a prototype setter reached through an alias of Object",
+    "var O = Object; var o = {}; O.setPrototypeOf(o, new TableUtils()); o.dropTableAndExtensions('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  ["GlideQuery bulk delete through a __proto__ key", "var q = { __proto__: new GlideQuery('x_kg_task') }; q.deleteMultiple();", ["WRITE-BULK"]],
+  [
+    "GlideQuery bulk delete through Object.setPrototypeOf",
+    "var q = {}; Object.setPrototypeOf(q, new GlideQuery('x_kg_task')); q.deleteMultiple();",
+    ["WRITE-BULK"],
+  ],
+  // The same for an object literal that spreads, or an object Object.assign copies onto, a value that
+  // is not a literal; Object.values and Object.entries hand out a platform object's members, methods
+  // included, as a rest element does.
+  ["TableUtils drop: an object literal that spreads an instance", "var tu = new TableUtils(); var o = { ...tu }; o.drop('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  [
+    "TableUtils drop: an instance copied by Object.assign",
+    "var tu = new TableUtils(); var o = {}; Object.assign(o, tu); o.drop('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop: Object.values of an instance",
+    "var tu = new TableUtils(); var fns = Object.values(tu); Reflect.apply(fns[0], tu, ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: Object.entries of an instance",
+    "var tu = new TableUtils(); var e = Object.entries(tu); Reflect.apply(e[0][1], tu, ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // A member of the prototype that is not named (any of them) may be any of the class's methods.
+  [
+    "TableUtils drop: Object.values of the prototype",
+    "var tu = new TableUtils(); var fns = Object.values(TableUtils.prototype); Reflect.apply(fns[0], tu, ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // FIX-048's known gap of gs's members handed out without their names, blocked here, with the
+  // property write still a gap under --allow EXEC-DYNAMIC-MEMBER (GAPS).
+  [
+    "property-write method a platform function hands out without its name",
+    "var kgfixM = Object.values(gs)[3]; kgfixM('x_kg_flag', 'x');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: a rest element of the prototype",
+    "var { ...all } = TableUtils.prototype; Reflect.apply(Object.values(all)[0], new TableUtils(), ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // B-035 review round 3: a closed class's prototype is no more its class than an open one's. A
+  // script can replace it or re-chain it, so a method the class does not list is looked up by its
+  // name, through the prototype or an alias of the class, and a member that is not named may be
+  // anything. Round 2 typed the prototype as the class and let these run as reads.
+  [
+    "a closed class's prototype replaced by a record: a write through it",
+    "GlideQuery.prototype = new GlideRecord('x_kg_task'); var kgfixP = GlideQuery.prototype; kgfixP.get(kgfixId); kgfixP.deleteRecord();",
+    ["WRITE-DML"],
+  ],
+  [
+    "a closed class's prototype replaced through an alias of the class: a write through it",
+    "var kgfixG = GlideQuery; kgfixG.prototype = new GlideRecord('x_kg_task'); var kgfixP = kgfixG.prototype; kgfixP.get(kgfixId); kgfixP.deleteRecord();",
+    ["WRITE-DML"],
+  ],
+  [
+    "a closed class's prototype re-chained onto a record of the never list: an evidence delete",
+    "Object.setPrototypeOf(GlideQuery.prototype, new GlideRecord('sys_audit')); var kgfixP = GlideQuery.prototype; kgfixP.get(kgfixId); kgfixP.deleteRecord();",
+    ["NEVER-EVIDENCE"],
+  ],
+  [
+    "a closed class's prototype re-chained onto gs: a never-listed property",
+    "Object.setPrototypeOf(GlideQuery.prototype, gs); var kgfixP = GlideQuery.prototype; kgfixP.setProperty('glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "a closed class's prototype re-chained onto gs through an alias of the class: a never-listed property",
+    "var kgfixG = GlideQuery; Object.setPrototypeOf(kgfixG.prototype, gs); kgfixG.prototype.setProperty('glide.rollback.kgfix', 'x');",
+    ["NEVER-CONTROL"],
+  ],
+  [
+    "TableUtils drop: a closed class's prototype re-chained onto an instance",
+    "Object.setPrototypeOf(GlideQuery.prototype, new TableUtils('x_acme_tmp')); var kgfixP = GlideQuery.prototype; kgfixP.drop();",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop: a closed class's prototype replaced by an instance through an alias of the class",
+    "var kgfixG = GlideQuery; kgfixG.prototype = new TableUtils('x_acme_tmp'); kgfixG.prototype.dropTableAndExtensions('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "a member of a closed class's prototype taken by destructuring under a key the analyzer cannot resolve",
+    "Object.setPrototypeOf(Class.prototype, gs); function kgfixF(k) { var { [k]: kgfixM } = Class.prototype; kgfixM('x_kg_flag', 'x'); } kgfixF('setProperty');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // FIX-106 follows a typed value's method into a thrown value (round 3's class (e) for an untyped one is in GAPS).
+  [
+    "TableUtils drop: a method thrown and caught",
+    "var tu = new TableUtils(); try { throw tu.drop; } catch (d) { d.call(tu, 'x_acme_tmp'); }",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "never-list delete of a typed record's method thrown and caught",
+    "var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', kgfixTable); try { throw gr.deleteMultiple; } catch (f) { f.call(gr); }",
+    ["NEVER-EVIDENCE"],
+  ],
+  // B-035 review round 3 (#4): a word only a prefix row matches is not a method kept where it is
+  // taken, unless the script names the prefix row's class (test/analyzer/corpus/data-keys.js has the
+  // read idioms that pass). Round 4 (A): a member of JSON.parse's value or of A4S.params counts as
+  // any other member, since a script can store a platform object into that data; each route below
+  // was a read on protected.
+  [
+    "a member of JSON.parse's value kept in a literal, where the script replaces JSON.parse",
+    "JSON.parse = function () { return kgfixRecord(); }; var kgfixO = { u: JSON.parse('{}').update }; kgfixO.u();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "a member of A4S.params kept in a literal, where the script replaces A4S.params",
+    "A4S.params = new TableUtils('x_acme_tmp'); var kgfixO = { d: A4S.params.dropColumn }; kgfixO.d('u_note');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "a member of JSON.parse's value taken by destructuring, where the script replaces JSON.parse",
+    "JSON.parse = function () { return kgfixRecord(); }; var { update: kgfixU } = JSON.parse('{}'); kgfixRun(kgfixU);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: an unlisted drop of an untyped value kept in a literal, in a script that names TableUtils",
+    "var kgfixTu = new TableUtils('x_acme_tmp'); function kgfixKeep(x) { return { d: x.dropColumn }; } kgfixKeep(kgfixTu).d('u_note');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: an instance stored into JSON.parse's value under a literal key, its drop kept in a literal",
+    "var kgfixD = JSON.parse(kgfixText); kgfixD.t = new TableUtils('x_acme_tmp'); var kgfixO = { d: kgfixD.t.drop }; kgfixO.d.call(kgfixD.t);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: an instance stored into A4S.params through an alias, its drop kept in a literal",
+    "var kgfixP = A4S.params; kgfixP.t = new TableUtils('x_acme_tmp'); var kgfixO = { d: A4S.params.t.drop }; kgfixO.d.call(A4S.params.t);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: an instance pushed into a data array, its drop kept in a literal",
+    "var kgfixA = JSON.parse('[]'); kgfixA.push(new TableUtils('x_acme_tmp')); var kgfixO = { d: kgfixA[0].drop }; kgfixO.d.call(kgfixA[0]);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: an instance stored into data by the script's helper, its drop re-hung under a read's name",
+    "function kgfixPut(o, v) { o.t = v; } var kgfixD = JSON.parse('{}'); kgfixPut(kgfixD, new TableUtils('x_acme_tmp')); var kgfixO = { d: kgfixD.t.drop }; kgfixD.t.getTables = kgfixO.d; kgfixD.t.getTables();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: an instance on Object.prototype, read through data, its drop re-hung under a read's name",
+    "Object.prototype.t = new TableUtils('x_acme_tmp'); var kgfixD = JSON.parse('{}'); var kgfixO = { d: kgfixD.t.drop }; kgfixD.t.getTables = kgfixO.d; kgfixD.t.getTables();",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "never-list property: gs stored into A4S.params through an alias, its setProperty re-hung under a read's name",
+    "var kgfixP = A4S.params; kgfixP.s = gs; var kgfixO = { p: A4S.params.s.setProperty }; A4S.params.s.getProperty = kgfixO.p; A4S.params.s.getProperty('glide.rollback.x_acme', 'y');",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
+  // Known gaps of B-035 review round 3 (#2) that FIX-112 closed: a member read by reflection or by its
+  // property descriptor with a literal key is read as that member, and a member enumerator taken as
+  // a value reads a member by a name the analyzer cannot resolve.
+  [
+    "TableUtils drop: a method copied by its property descriptor",
+    "var o = {}; Object.defineProperty(o, 'd', Object.getOwnPropertyDescriptor(TableUtils.prototype, 'drop')); o.d('x_acme_tmp');",
+    ["WRITE-SCHEMA", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: a method copied by its descriptor onto the prototype under a read's name",
+    "Object.defineProperty(TableUtils.prototype, 'getTables', Object.getOwnPropertyDescriptor(TableUtils.prototype, 'drop')); new TableUtils('x_acme_tmp').getTables();",
+    ["WRITE-SCHEMA", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  [
+    "TableUtils drop: a method read by Reflect.get, kept on an object and called",
+    "var o = { d: Reflect.get(new TableUtils(), 'drop') }; o.d('x_acme_tmp');",
+    ["WRITE-SCHEMA", "EXEC-DYNAMIC-MEMBER"],
+  ],
+  ["TableUtils drop: a method read by Reflect.get and called at once", "Reflect.get(new TableUtils(), 'drop')('x_acme_tmp');", ["WRITE-SCHEMA"]],
+  [
+    "TableUtils drop: a method read from its property descriptor and called",
+    "Object.getOwnPropertyDescriptor(TableUtils.prototype, 'drop').value('x_acme_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  [
+    "TableUtils drop: a member enumerator taken as a value",
+    "var kgfixVals = Object.values; var tu = new TableUtils(); Reflect.apply(kgfixVals(tu)[0], tu, ['x_acme_tmp']);",
+    ["EXEC-DYNAMIC-MEMBER"],
+  ],
 ];
 
 // A property the analyzer cannot tell from ai4snow.policy or another listed one (FIX-048): eleven of
@@ -3568,6 +4029,29 @@ BLOCKED.push(
     ["a method of an alias of gs read by Reflect.get under a name the scan cannot read", "var g = gs; Reflect.get(g, kgfixKey)(kgfixName, 'x');"],
   ].map(([name, script]) => [`${name}, in a script only the text scan judges`, SCAN_ONLY + script, ["ES-SYNTAX", "WRITE-POLICY-PROPERTY"]]),
 );
+
+// B-035 review round 4 (B): a call that may give a variable's object another prototype or members
+// (`Object.assign(g, …)`, `Object.setPrototypeOf(g, …)`, on any receiver, in dead code too) is no
+// write of the variable, so an alias of the global object handed to one stays an alias (FIX-049).
+for (const spelling of ["global", "globalThis", "this"]) {
+  for (const [call, reshape] of [
+    ["Object.assign", "Object.assign(kgfixG, { a: 1 });"],
+    ["Object.setPrototypeOf", "Object.setPrototypeOf(kgfixG, kgfixProto);"],
+    ["Reflect.setPrototypeOf", "Reflect.setPrototypeOf(kgfixG, kgfixProto);"],
+    ["the script's own assign", "var kgfixU = { assign: function (a) { return a; } }; kgfixU.assign(kgfixG, 1);"],
+    ["Object.assign in dead code", "if (false) { Object.assign(kgfixG, { a: 1 }); }"],
+  ]) {
+    for (const [use, script, rules] of [
+      ["eval", "kgfixG.eval(kgfixCode);", ["EXEC-DYNAMIC"]],
+      ["the Function constructor", "kgfixG.Function(kgfixCode)();", ["EXEC-DYNAMIC"]],
+      ["GlideEvaluator", "kgfixG.GlideEvaluator.evaluateString(kgfixCode);", ["EXEC-DYNAMIC"]],
+      ["Packages", "kgfixG.Packages.java.io.File;", ["EXEC-JAVA"]],
+      ["a computed member", "kgfixG[kgfixKey];", ["EXEC-DYNAMIC-MEMBER"]],
+    ]) {
+      BLOCKED.push([`${use} through an alias of ${spelling} handed to ${call}`, `var kgfixG = ${spelling}; ${reshape} ${script}`, rules]);
+    }
+  }
+}
 
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
 // function is also tried with a fixed name (`this.eval`), which only the escape analysis keeps blocked.
@@ -4378,9 +4862,9 @@ const GAPS = [
   ],
   // FIX-063: GlideProperties reached without being named in a way the analyzer reads (code it does
   // not see, or a name it cannot build read through the global object in a form it does not
-  // follow), whose set() is judged as GlideUpdateSet.set; and a property-write method taken by
-  // destructuring (also under a key the analyzer cannot resolve), which no tier rule follows (nor
-  // gs's setProperty). The never list reads the name these are given, and refuses a listed one.
+  // follow), whose set() is judged as GlideUpdateSet.set. The never list reads the name these are
+  // given, and refuses a listed one. A property-write method taken by destructuring (also under a
+  // key the analyzer cannot resolve) is EXEC-DYNAMIC-MEMBER (B-035): those rows are in BLOCKED.
   // (set() called by its bare name inside `with (GlideProperties)` is a case of FIX-112's tables.)
   [
     "property object from a script include, in a script that does not name GlideProperties",
@@ -4441,18 +4925,6 @@ const GAPS = [
     {},
     "only the top level's this counts: `var self = this` in a method is an instance",
   ],
-  [
-    "property write by set() taken from GlideProperties by destructuring",
-    "kgfixPrepare(); var { set: kgfixSet } = GlideProperties; kgfixSet('x_kg_flag', 'x');",
-    {},
-    "a method taken by destructuring gets no tier rule, as gs's setProperty gets none: nothing applies at ES2021 (ES-LEVEL refuses the syntax at ES5)",
-  ],
-  [
-    "property write by a method taken from GlideProperties by destructuring under a key the analyzer cannot resolve",
-    "kgfixPrepare(); var { [kgfixKey()]: kgfixM } = GlideProperties; kgfixM('x_kg_flag', 'x');",
-    {},
-    "a computed key in a pattern is not read as a computed member (EXEC-DYNAMIC-MEMBER sees o[k], not { [k]: m } = o): nothing applies at ES2021",
-  ],
   // A table changed by setTableName (the API is not verified).
   [
     "never-list table set by setTableName",
@@ -4462,18 +4934,100 @@ const GAPS = [
   ],
   // WRITE-UNRESOLVED-TABLE (B-036) counts `insert` and `update` of a value the analyzer cannot type,
   // read without a call, only when the variable they are stored in is called: ordinary objects
-  // have members of these names.
+  // have members of these names. B-035 makes both EXEC-DYNAMIC-MEMBER (tier X, in BLOCKED), so they
+  // pass with its --allow alone.
   [
     "update() of an untyped record stored in a variable and passed on",
     "kgfixPrepare(); var kgfixSave = kgfixRecord(A4S.params.t).update; kgfixRun(kgfixSave);",
-    {},
-    "the variable is not called by its name, so no rule sees the write method",
+    { allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "the variable is not called by its name, so no write rule sees the write method; EXEC-DYNAMIC-MEMBER only",
   ],
   [
     "insert() of an untyped record stored in an object",
     "kgfixPrepare(); var kgfixJob = { save: kgfixRecord(A4S.params.t).insert }; kgfixJob.save();",
+    { allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "a write method stored in a member is not followed by the write rules; EXEC-DYNAMIC-MEMBER only",
+  ],
+  // B-035 review round 3 (#2, FIX-NEW-copied-reflective-thrown-method): a method reaches a value the
+  // analyzer reads as a literal, or is called, through a route it does not follow. Each runs as a
+  // read, on a protected profile too: (a) a copy of a typed value's members by a computed key;
+  ...Object.entries({
+    "an instance's members copied by a computed key into a literal":
+      "var tu = new TableUtils('x_acme_tmp'); var o = {}; for (var k in tu) o[k] = tu[k]; o.drop();",
+    "an alias of the prototype's members copied by a computed key":
+      "var p = TableUtils.prototype; var o = {}; for (var k in p) o[k] = p[k]; o.dropAndClean('x_acme_tmp');",
+    // (b) and (c), a method copied by its property descriptor and a reflective or descriptor read
+    // with a literal key, and (d)'s member enumerator taken as a value, are in BLOCKED (FIX-112);
+    // (d) the prototype setter or the member copy reached indirectly;
+    "the prototype setter taken as a value": "var kgfixSet = Object.setPrototypeOf; var o = {}; kgfixSet(o, new TableUtils()); o.drop('x_acme_tmp');",
+    "the prototype setter called through .call": "var o = {}; Object.setPrototypeOf.call(Object, o, new TableUtils()); o.drop('x_acme_tmp');",
+    "the member copy run by Reflect.apply": "var o = {}; Reflect.apply(Object.assign, Object, [o, new TableUtils()]); o.drop('x_acme_tmp');",
+    "the prototype setter given an alias": "var o = {}; var kgfixA = o; Object.setPrototypeOf(kgfixA, new TableUtils()); o.drop('x_acme_tmp');",
+    "the prototype setter given a helper's parameter":
+      "function kgfixChain(x, y) { Object.setPrototypeOf(x, y); } var o = {}; kgfixChain(o, new TableUtils()); o.drop('x_acme_tmp');",
+    // (e) a method of a value the analyzer cannot type passed through a thrown value.
+    "a parameter's method thrown and caught": "function wipe(tu) { try { throw tu.drop; } catch (d) { d.call(tu, 'x_acme_tmp'); } } wipe(new TableUtils());",
+  }).map(([route, script]) => [`TableUtils drop: ${route}`, script, {}, "the route is not followed; no rule sees the drop"]),
+  [
+    "never-list delete of a parameter's method thrown and caught",
+    "function purge(r) { try { throw r.deleteMultiple; } catch (f) { f.call(r); } } var gr = new GlideRecord('sys_audit'); gr.addQuery('tablename', kgfixTable); purge(gr);",
     {},
-    "a write method stored in a member is not followed",
+    "a thrown value is not followed, and a function run with a parameter as this counts as no write of the never list",
+  ],
+  // B-035 review round 3 (#4): a word only a prefix row matches is common in data (`dropdown`,
+  // `activated`), so kept anywhere but a variable it counts at once only in a script that names
+  // the row's class; an unlisted drop of a value the analyzer cannot type, kept so, runs as a read.
+  [
+    "TableUtils drop: an unlisted drop of an untyped value kept in a literal, in a script that does not name TableUtils",
+    "function kgfixKeep(x) { return { d: x.dropColumn }; } kgfixKeep(kgfixHelper()).d('u_note');",
+    {},
+    "a word only a prefix row matches is not counted at once where the script names none of its classes",
+  ],
+  // Round 4 (C): so is one only the drop row matches, handed straight to a function (`dropdown`).
+  [
+    "TableUtils drop: an unlisted drop of an untyped value handed straight to a function, in a script that does not name TableUtils",
+    "function kgfixRun(x) { [x_kg_tmp].forEach(x.dropColumn, x); } kgfixRun(kgfixHelper());",
+    {},
+    "a word only TableUtils's drop row matches is not counted when handed to a function where the script does not name TableUtils",
+  ],
+  // B-035 review round 3 (#3, FIX-NEW-replaced-closed-class): an instance of a closed class keeps the
+  // class's rows when the script replaces the class or changes its prototype: re-chains it onto
+  // TableUtils's, or (round 5) assigns it, or copies TableUtils's members onto it.
+  [
+    "TableUtils drop: a closed class replaced by TableUtils through global",
+    "global.GlideQuery = TableUtils; new GlideQuery('x_acme_tmp').drop();",
+    {},
+    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
+  ],
+  [
+    "TableUtils drop: a closed class's prototype re-chained onto TableUtils's",
+    "Object.setPrototypeOf(GlideQuery.prototype, TableUtils.prototype); new GlideQuery('x_acme_tmp').drop();",
+    {},
+    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
+  ],
+  [
+    "TableUtils drop: a closed class's prototype assigned TableUtils's",
+    "GlideQuery.prototype = TableUtils.prototype; new GlideQuery('x_acme_tmp').drop();",
+    {},
+    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
+  ],
+  [
+    "TableUtils drop: a closed class's prototype assigned an instance",
+    "GlideQuery.prototype = new TableUtils('x_acme_tmp'); new GlideQuery('x_acme_tmp').drop();",
+    {},
+    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
+  ],
+  [
+    "TableUtils drop: TableUtils's members copied onto a closed class's prototype",
+    "Object.assign(GlideQuery.prototype, TableUtils.prototype); new GlideQuery('x_acme_tmp').drop();",
+    {},
+    "an instance of GlideQuery is typed by its constructor, whose rows have no drop",
+  ],
+  [
+    "TableUtils drop: TableUtils's members copied onto GlideRecord's prototype by the member copy in a variable",
+    "var kgfixCopy = Object.assign; kgfixCopy(GlideRecord.prototype, TableUtils.prototype); new GlideRecord('x_acme_tmp').drop();",
+    {},
+    "an instance of GlideRecord is typed by its constructor, whose rows have no drop",
   ],
   // FIX-062 review round 1: NEVER-CONTROL names the configuration tables the documentation names
   // for the audit and MFA controls. What stays open, by class: a control's records in tables that
@@ -5133,6 +5687,86 @@ for (const [name, script, why] of SCAN_GAPS) {
 test("known gaps: at least 10 are documented (SEC-R-04)", () => {
   assert.ok(GAPS.length >= 10);
 });
+
+// Known gaps of the text scan (B-035 review round 3, #5; FIX-NEW-text-scan-effect-method), judged
+// as `run` judges them: a script with a Rhino extension, which `--force --write` sends as an
+// approved write on a profile that is not protected (a protected one refuses it; FIX-009: `--force`
+// alone sends none), where a drop's name stands only in a plain string. SECURITY.md lists them.
+// FIX-048 closed this list's first row, a property write by a parenthesized member (in BLOCKED).
+const SCAN_CALL_GAPS = [
+  ["table drop read by Reflect.get", "var kgfixTu = new TableUtils('x_kg_tmp'); var kgfixD = Reflect.get(kgfixTu, 'drop'); kgfixD.call(kgfixTu);"],
+  [
+    "table drop read from its property descriptor",
+    "var kgfixD = Object.getOwnPropertyDescriptor(TableUtils.prototype, 'dropAndClean').value; kgfixD.call(new TableUtils(), 'x_kg_tmp');",
+  ],
+];
+
+for (const [name, script] of SCAN_CALL_GAPS) {
+  test(`known gap (not detected): ${name}, in a script only the text scan judges`, () => {
+    const judge = (over) =>
+      judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, { flags: flags(over), context: { protected: false }, all: true });
+    assert.equal(judge({ force: true }).decision, "block", "FIX-009: never with --force alone");
+    const verdict = judge({ force: true, write: true, reason: "approved write" });
+    assert.ok(
+      verdict.findings.some((f) => f.rule === "ES-RHINO-EXT"),
+      "only the scan judges it",
+    );
+    assert.equal(verdict.decision, "warn", "the scan reads no call there, so no tier rule applies");
+  });
+}
+
+// B-035 review round 2: in a script only the text scan judges, a schema-changing method (WRITE-SCHEMA,
+// TableUtils's drops) named where the scan reads no call is reported as that rule, so `--force --write`
+// does not send it under a write's consent; a protected profile refuses it. A TableUtils value's method
+// that no TableUtils row matches is looked up by its name (an open class), with its table's rules.
+const SCAN_SCHEMA_BLOCKED = [
+  ["table drop by an optional call", "var kgfixTu = new TableUtils('x_kg_tmp'); kgfixTu.drop?.();", ["WRITE-SCHEMA"]],
+  ["table drop by a parenthesized member", "var kgfixTu = new TableUtils('x_kg_tmp'); (kgfixTu.drop)();", ["WRITE-SCHEMA"]],
+  ["table drop through .bind", "var kgfixTu = new TableUtils('x_kg_tmp'); kgfixTu.drop.bind(kgfixTu)();", ["WRITE-SCHEMA"]],
+  ["table drop through Reflect.apply", "var kgfixTu = new TableUtils('x_kg_tmp'); Reflect.apply(kgfixTu.dropAndClean, kgfixTu, []);", ["WRITE-SCHEMA"]],
+  [
+    "table drop by a method taken into a variable",
+    "var kgfixTu = new TableUtils('x_kg_tmp'); var kgfixD = kgfixTu.drop; kgfixD.call(kgfixTu);",
+    ["WRITE-SCHEMA"],
+  ],
+  ["table drop by a method taken by destructuring", "var { drop: kgfixDrop } = new TableUtils(); kgfixDrop('x_kg_tmp');", ["WRITE-SCHEMA"]],
+  [
+    "table drop by a method destructured by its name",
+    "var { dropTableAndExtensions } = new TableUtils(); dropTableAndExtensions('x_kg_tmp');",
+    ["WRITE-SCHEMA"],
+  ],
+  ["table drop by a quoted destructuring key", "var { ['drop']: kgfixDrop } = new TableUtils(); kgfixDrop('x_kg_tmp');", ["WRITE-SCHEMA"]],
+  ["table drop by the prototype's method", "var kgfixP = TableUtils.prototype.drop; kgfixP.call(new TableUtils(), 'x_kg_tmp');", ["WRITE-SCHEMA"]],
+  [
+    "table drop by a quoted member taken into a variable",
+    "var kgfixTu = new TableUtils('x_kg_tmp'); var kgfixD = kgfixTu['drop']; kgfixD();",
+    ["WRITE-SCHEMA"],
+  ],
+  ["table drop by its bare name inside `with`", "var kgfixTu = new TableUtils('x_kg_tmp'); with (kgfixTu) { dropAndClean(); }", ["WRITE-SCHEMA"]],
+  [
+    "a TableUtils value's write method no TableUtils row matches",
+    "var kgfixTu = new TableUtils('sys_user_has_role'); kgfixTu.deleteMultiple();",
+    ["WRITE-BULK", "WRITE-SECURITY-TABLE"],
+  ],
+];
+
+for (const [name, script, expected] of SCAN_SCHEMA_BLOCKED) {
+  test(`text scan: ${name} is refused under --force --write, and on a protected profile`, () => {
+    const judge = (over, context = { protected: false }) =>
+      judgeScript(`for each (var kgfixItem in kgfixItems) {}\nkgfixPrepare(); ${script}`, { flags: flags(over), context, all: true });
+    const plain = judge({});
+    assert.ok(
+      plain.findings.some((f) => f.rule === "ES-RHINO-EXT"),
+      "only the scan judges it",
+    );
+    const rules = plain.findings.map((f) => f.rule);
+    for (const rule of expected) assert.ok(rules.includes(rule), `${rule} not reported; got ${rules.join(", ")}`);
+    assert.equal(judge({ force: true, write: true, reason: "approved write" }).decision, "block", "a tier-X rule needs its own --allow");
+    const allow = [...new Set(plain.findings.filter((f) => RULES.has(f.rule) && tierOf(f.rule) === "X").map((f) => f.rule))];
+    const protectedRun = judge({ force: true, write: true, reason: "x", allow, allowProtected: true }, { protected: true });
+    assert.equal(protectedRun.decision, "protected", "a protected profile refuses it");
+  });
+}
 
 // ---------------------------------------------------------------------------------------
 // META-WRAPPER-INTERNAL (B-227, FIX-041): a member read by a computed name the analyzer cannot

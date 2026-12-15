@@ -11,8 +11,8 @@
 // per block, `for` head and `switch` (for `let`, `const` and `class`). `var` and
 // function declarations bind in the nearest function scope.
 
-import type { AnyNode, Expression, Identifier, Program } from "../../vendor/acorn/acorn.mjs";
-import { childrenOf, isFunction, isVariableName, patternIdentifiers } from "./ast.js";
+import type { AnyNode, CallExpression, Expression, Identifier, Program } from "../../vendor/acorn/acorn.mjs";
+import { childrenOf, isFunction, isVariableName, patternIdentifiers, staticPropertyName } from "./ast.js";
 
 export type ScopeKind = "global" | "program" | "function" | "catch" | "block";
 
@@ -44,6 +44,13 @@ export interface Binding {
   readonly declarations: Identifier[];
   /** Every write, in source order. A declaration without an initializer is not a write. */
   readonly definitions: Definition[];
+  /**
+   * The calls that may give the binding's object another prototype or members (B-035): it is the
+   * first of two or more arguments of a `setPrototypeOf` or an `assign` (`Object`'s, `Reflect`'s,
+   * any receiver's: names are not resolved yet, so this fails closed). The binding's value stays
+   * what its definitions say; only the typing of its object (values.ts) reads these.
+   */
+  readonly reshapes: CallExpression[];
   /** Every identifier that names the binding, declarations included, in source order. */
   readonly references: Identifier[];
 }
@@ -141,7 +148,7 @@ export function analyzeScopes(program: Program): ScopeAnalysis {
   const declare = (scope: ScopeImpl, id: Identifier, kind: BindingKind): void => {
     let binding = scope.bindings.get(id.name);
     if (!binding) {
-      binding = { name: id.name, kind, scope, declarations: [], definitions: [], references: [] };
+      binding = { name: id.name, kind, scope, declarations: [], definitions: [], reshapes: [], references: [] };
       scope.bindings.set(id.name, binding);
       bindings.push(binding);
     }
@@ -193,6 +200,7 @@ export function analyzeScopes(program: Program): ScopeAnalysis {
 
   // Pass 2: resolve identifiers and record writes.
   const writes: Definition[] = [];
+  const reshapes: Array<{ target: Identifier; call: CallExpression }> = [];
   const writeTargets = new Set<Identifier>();
   const write = (definition: Definition): void => {
     writes.push(definition);
@@ -228,6 +236,20 @@ export function analyzeScopes(program: Program): ScopeAnalysis {
           write({ kind: "update", target: node.argument, node, operator: node.operator });
         }
         break;
+      case "CallExpression": {
+        // `Object.setPrototypeOf(x, p)`, `Object.assign(x, …)`, also through an alias of `Object`
+        // (on any receiver: names are not resolved yet, so this fails closed): x's object may become
+        // any object (B-035). No write of x, nor a write target: it never makes a platform global an
+        // implicit variable, and it changes no definition another rule reads (FIX-049's aliases of
+        // the global object among them).
+        const callee = node.callee;
+        const target = node.arguments[0];
+        const method = callee.type === "MemberExpression" ? staticPropertyName(callee) : undefined;
+        if ((method === "setPrototypeOf" || method === "assign") && node.arguments.length >= 2 && target?.type === "Identifier") {
+          reshapes.push({ target, call: node });
+        }
+        break;
+      }
       case "ForInStatement":
       case "ForOfStatement":
         if (node.left.type === "VariableDeclaration") {
@@ -261,7 +283,7 @@ export function analyzeScopes(program: Program): ScopeAnalysis {
     } else if (writeTargets.has(id)) {
       let created = implicit.get(id.name);
       if (!created) {
-        created = { name: id.name, kind: "implicit", scope: global, declarations: [], definitions: [], references: [] };
+        created = { name: id.name, kind: "implicit", scope: global, declarations: [], definitions: [], reshapes: [], references: [] };
         global.bindings.set(id.name, created);
         implicit.set(id.name, created);
       }
@@ -303,6 +325,7 @@ export function analyzeScopes(program: Program): ScopeAnalysis {
     bindings.push(binding);
   }
   for (const definition of writes) resolved.get(definition.target)?.definitions.push(definition);
+  for (const { target, call } of reshapes) resolved.get(target)?.reshapes.push(call);
 
   return {
     global,

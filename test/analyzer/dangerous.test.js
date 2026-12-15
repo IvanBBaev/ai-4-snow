@@ -212,3 +212,46 @@ test("the aliases of the global object are looked for wherever the script can ho
   assert.equal(dynamic("var global = {};\nvar g = global;\nreturn g[k];"), 0);
   assert.equal(dynamic("// this\nvar g = { a: 'this' };\nreturn g[k];"), 0);
 });
+
+test("B-035: a TableUtils drop is WRITE-SCHEMA (X) whose finding carries the table it drops, one finding per table; one the analyzer cannot resolve has none", () => {
+  const schema = (script) =>
+    analyze(script)
+      .filter((f) => f.rule === "WRITE-SCHEMA")
+      .map((f) => [f.line, f.table, f.message]);
+  const effect = "permanently deletes the table and its data; no rollback context covers DDL";
+  assert.deepEqual(schema("new TableUtils('x_acme_tmp').drop();"), [[1, "x_acme_tmp", `TableUtils.drop() on x_acme_tmp ${effect}.`]]);
+  // Two tables on one line give two findings, and a table the analyzer cannot resolve a third, without a table.
+  assert.deepEqual(schema("new TableUtils().drop(c ? 'x_acme_a' : 'x_acme_b'); new TableUtils(name).dropAndClean();"), [
+    [1, "x_acme_a", `TableUtils.drop() on x_acme_a ${effect}.`],
+    [1, "x_acme_b", `TableUtils.drop() on x_acme_b ${effect}.`],
+    [
+      1,
+      undefined,
+      "TableUtils.dropAndClean() on a table the analyzer cannot resolve permanently deletes the table and its data, and removes the references to it; no rollback context covers DDL.",
+    ],
+  ]);
+  assert.deepEqual(schema("function mk() {\n  return make();\n}\nmk().dropTableAndExtensions('x_acme_tmp');"), [
+    [
+      4,
+      "x_acme_tmp",
+      "dropTableAndExtensions() is called on a value whose type the analyzer cannot determine, so it is treated as TableUtils.dropTableAndExtensions() on x_acme_tmp, which permanently deletes the table, every table that extends it and their data, and removes the references to them; no rollback context covers DDL.",
+    ],
+  ]);
+  // A drop method the API page does not list fails closed by the prefix and names no table.
+  assert.deepEqual(schema("new TableUtils('x_acme_tmp').dropColumn('u_note');"), [[1, undefined, `TableUtils.dropColumn() ${effect}.`]]);
+  const [finding] = analyze("new TableUtils('x_acme_tmp').drop();").filter((f) => f.rule === "WRITE-SCHEMA");
+  assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "approve", "--allow WRITE-SCHEMA"]);
+});
+
+test("policy (B-035): a TableUtils drop needs --allow WRITE-SCHEMA, which --write and --force do not give, and a protected instance refuses it whatever the flags", () => {
+  const findings = analyze("var t = 'x_acme_tmp';\nnew TableUtils(t).dropTableAndExtensions(t);");
+  assert.equal(decide(findings, {}).decision, "block");
+  assert.equal(decide(findings, { write: true, force: true, reason: "x" }).decision, "block");
+  assert.equal(decide(findings, { allow: ["WRITE-SCHEMA"] }).decision, "pass");
+  const refused = decide(findings, { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SCHEMA"] }, { protected: true });
+  assert.deepEqual([refused.decision, refused.refused], ["protected", ["WRITE-SCHEMA"]]);
+  assert.deepEqual(
+    refused.findings.filter((f) => f.rule === "WRITE-SCHEMA").map((f) => [f.resolve, f.unlock, f.table]),
+    [["none", undefined, "x_acme_tmp"]],
+  );
+});

@@ -65,7 +65,11 @@ export interface Finding {
   suggestions?: string[];
   /** How sure the rule is; absent means high. The fallback scan of an unparseable script reports `medium`. */
   confidence?: Confidence;
-  /** The table the finding is about, when the analyzer knows it (EXEC-QUERY-SCRIPT: the table of the query, B-018; the table rules and the never list's table rows, B-259). */
+  /**
+   * The table the finding is about, when the analyzer knows it (EXEC-QUERY-SCRIPT: the table of the
+   * query, B-018; the table rules and the never list's table rows, B-259; WRITE-SCHEMA of a
+   * TableUtils drop: the table it drops, B-035). Absent when the analyzer cannot resolve it.
+   */
   table?: string;
 }
 

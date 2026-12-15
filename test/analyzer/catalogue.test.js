@@ -17,6 +17,7 @@ import {
   CODE_TABLES,
   NAMED_GROUP_RULES,
   catalogueEntries,
+  closedClass,
   codeTableEntry,
   isScriptType,
   effectsAt,
@@ -134,6 +135,11 @@ const SECTION_4_2 = [
     ["GlideTableDescriptor"],
     ["GlideDBObjectManager"],
     ["GlidePluginManager", "activatePlugin"],
+    // B-035: TableUtils's three documented drops, and any other drop method by the prefix.
+    ["TableUtils", "drop"],
+    ["TableUtils", "dropAndClean"],
+    ["TableUtils", "dropTableAndExtensions"],
+    ["TableUtils", "dropTableAndSequence"],
     ["table", "sys_db_object"],
     ["table", "sys_dictionary"],
     ["table", "sys_dictionary_override"],
@@ -249,6 +255,106 @@ test("§4.2: reads named in the table are catalogued without a rule", () => {
       [null],
     );
   }
+});
+
+// ---------------------------------------------------------------------------------------
+// TableUtils (B-035; OD-53 I4-U4)
+
+const TABLE_UTILS_PAGE = "https://www.servicenow.com/docs/r/australia/api-reference/server-api-reference/c_TableUtilsAPI.html";
+
+test("B-035: TableUtils is a catalogued class from its API page: its three drops and any other drop method are WRITE-SCHEMA, every other documented method is a read", () => {
+  assert.deepEqual(knownClass("global.TableUtils"), { name: "TableUtils", open: true, tableArg: 0, source: TABLE_UTILS_PAGE, verified: true });
+  const page = [
+    "drop",
+    "dropAndClean",
+    "dropTableAndExtensions",
+    "getAbsoluteBase",
+    "getAllExtensions",
+    "getHierarchy",
+    "getTables",
+    "getTableExtensions",
+    "hasExtensions",
+    "isBaseClass",
+    "isSoloClass",
+    "tableExists",
+  ];
+  // The rows follow the page, with the prefix after the three drops it does not shadow.
+  assert.deepEqual(
+    CATALOGUE.methods.filter((e) => e.class === "TableUtils").map((e) => e.method),
+    [...page.slice(0, 3), "drop*", ...page.slice(3)],
+  );
+  for (const method of page) {
+    const entries = lookupMethod("TableUtils", method);
+    assert.equal(entries.length, 1, method);
+    const [entry] = entries;
+    assert.equal(entry.verified, true, method);
+    if (method.startsWith("drop")) {
+      assert.deepEqual([entry.id, entry.rule, entry.tableArg, entry.dml], [`TableUtils.${method}`, "WRITE-SCHEMA", 0, false], method);
+      assert.match(entry.effect, /^permanently deletes the table.*; no rollback context covers DDL$/, method);
+    } else assert.deepEqual([entry.rule, entry.tableArg], [null, undefined], method);
+  }
+  // A drop method the page does not list fails closed by the prefix, which names no table argument.
+  for (const method of ["dropTableAndSequence", "dropColumn", "drop_"]) {
+    const [entry] = lookupMethod("TableUtils", method);
+    assert.deepEqual(
+      [entry.id, entry.rule, entry.tableArg, entry.verified, entry.effect],
+      ["TableUtils.drop*", "WRITE-SCHEMA", undefined, false, "permanently deletes the table and its data; no rollback context covers DDL"],
+      method,
+    );
+  }
+  // An exact row wins over the prefix of its class, on a typed receiver and on one the analyzer cannot type.
+  assert.deepEqual(
+    lookupBareMethod("drop").map((e) => e.id),
+    ["TableUtils.drop"],
+  );
+  assert.deepEqual(
+    lookupBareMethod("dropColumn").map((e) => e.id),
+    ["TableUtils.drop*"],
+  );
+  // Open (review round 2): a script can replace the class, its prototype or an instance's prototype,
+  // so a method no TableUtils row matches is looked up by its name, as before B-035, with no table
+  // from the constructor.
+  assert.deepEqual(lookupMethod("TableUtils", "deleteMultiple"), []);
+  assert.equal(closedClass("TableUtils"), undefined);
+  assert.deepEqual(
+    effectsOf("new TableUtils('x_acme_tmp').deleteMultiple();")
+      .filter((m) => m.entry.rule === "WRITE-BULK")
+      .map((m) => [m.entry.id, m.via, m.receiver, m.tables]),
+    [
+      ["GlideRecord.deleteMultiple", "bare", "TableUtils", [null]],
+      ["GlideQuery.deleteMultiple", "bare", "TableUtils", [null]],
+    ],
+  );
+  assert.ok(closedClass("GlideRecord"), "the other catalogued classes stay closed");
+});
+
+test("B-035: a drop acts on the table of the method's literal argument, else on the constructor's; anything else is unresolved", () => {
+  const dropped = (script) =>
+    effectsOf(script)
+      .filter((m) => m.entry.rule === "WRITE-SCHEMA")
+      .map((m) => [m.entry.id, m.via, m.tables]);
+  const tu = (args) => `new TableUtils(${args})`;
+  assert.deepEqual(dropped(`${tu("'x_acme_tmp'")}.drop();`), [["TableUtils.drop", "class", ["x_acme_tmp"]]]);
+  assert.deepEqual(dropped(`${tu("")}.dropAndClean('x_acme_tmp');`), [["TableUtils.dropAndClean", "class", ["x_acme_tmp"]]]);
+  // SCR's p19: both name it; the API page names the method's argument as the table it drops.
+  assert.deepEqual(dropped(`var t = 'x_acme_tmp';\n${tu("t")}.dropTableAndExtensions(t);`), [["TableUtils.dropTableAndExtensions", "class", ["x_acme_tmp"]]]);
+  assert.deepEqual(dropped(`${tu("'x_acme_a'")}.drop('x_acme_b');`), [["TableUtils.drop", "class", ["x_acme_b"]]]);
+  assert.deepEqual(dropped(`var T = TableUtils;\nnew T('x_acme_tmp').drop();`), [["TableUtils.drop", "class", ["x_acme_tmp"]]]);
+  assert.deepEqual(dropped("var u = new global.TableUtils('x_acme_tmp');\nu['dro' + 'p']();"), [["TableUtils.drop", "class", ["x_acme_tmp"]]]);
+  assert.deepEqual(dropped(`${tu("c ? 'x_acme_a' : 'x_acme_b'")}.drop();`), [["TableUtils.drop", "class", ["x_acme_a", "x_acme_b"]]]);
+  // Unresolved: a parameter, no table anywhere, a spread, a name that is no table, a receiver the analyzer cannot type.
+  assert.deepEqual(dropped(`function go(t) {\n  ${tu("t")}.dropTableAndExtensions(t);\n}`), [["TableUtils.dropTableAndExtensions", "class", [null]]]);
+  assert.deepEqual(dropped(`${tu("")}.drop();`), [["TableUtils.drop", "class", [null]]]);
+  assert.deepEqual(dropped(`${tu("'x_acme_tmp'")}.drop(...names);`), [["TableUtils.drop", "class", [null]]]);
+  assert.deepEqual(dropped(`${tu("'x_acme tmp'")}.drop();`), [["TableUtils.drop", "class", [null]]]);
+  assert.deepEqual(dropped(`function mk(t) {\n  return ${tu("t")};\n}\nmk('x_acme_tmp').drop();`), [["TableUtils.drop", "bare", [null]]]);
+  assert.deepEqual(dropped("function mk(t) {\n  return new TableUtils(t);\n}\nmk('x_acme_tmp').drop('x_acme_tmp');"), [
+    ["TableUtils.drop", "bare", ["x_acme_tmp"]],
+  ]);
+  // A drop method the page does not list acts on a table the analyzer does not name.
+  assert.deepEqual(dropped(`${tu("'x_acme_tmp'")}.dropColumn('u_note');`), [["TableUtils.drop*", "class", []]]);
+  // Reads stay reads.
+  assert.deepEqual(dropped(`var t = ${tu("'incident'")}.getTables();\nvar e = ${tu("'incident'")}.tableExists();`), []);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -758,16 +864,22 @@ test("the indexes of the catalogue give what reading every entry gives, in file 
     for (const name of [method, method.replace("*", ""), method.replace("*", "Once"), `${method}X`, method.slice(0, -1)]) names.add(name);
   const extended = new Map(classes.map((c) => [c.name, c.extends]));
   const owners = new Set([...classes.map((c) => c.name), ...methods.map((e) => e.class), "Unknown", "constructor"]);
+  // B-035: a prefix entry yields to an entry of its class that names the method itself.
+  const exactFirst = (list, name) =>
+    list.filter((e) => !e.method.endsWith("*") || !list.some((o) => o.class === e.class && o.method === name && !o.method.endsWith("*")));
   for (const name of names) {
     const covering = methods.filter((e) => matchesPattern(e.method, name));
     assert.deepEqual(
       lookupBareMethod(name),
-      covering.filter((e) => e.bare),
+      exactFirst(
+        covering.filter((e) => e.bare),
+        name,
+      ),
       name,
     );
     assert.deepEqual(
       lookupBareMethod(name, () => true),
-      covering,
+      exactFirst(covering, name),
       name,
     );
     for (const owner of owners) {
@@ -775,7 +887,10 @@ test("the indexes of the catalogue give what reading every entry gives, in file 
       for (let cls = owner; cls && !chain.includes(cls); cls = extended.get(cls)) chain.push(cls);
       assert.deepEqual(
         lookupMethod(owner, name),
-        covering.filter((e) => chain.includes(e.class)),
+        exactFirst(
+          covering.filter((e) => chain.includes(e.class)),
+          name,
+        ),
         `${owner}.${name}`,
       );
     }

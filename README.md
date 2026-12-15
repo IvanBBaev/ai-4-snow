@@ -622,7 +622,9 @@ do not stop the run; they come back in `analysis`.
   finding, not as the list's. A write-mode run's wrapper checks the script's literal write targets
   against a copy of the list once more before its first line (B-034): a match exits 3 with
   `failure: "precondition"`,
-  `precondition.kind: "never"`, `ran: "no"`.
+  `precondition.kind: "never"`, `ran: "no"`. Two rows have scope `frame`, so they apply inside a
+  story frame only: `WRITE-UNRESOLVED-TABLE` (the next item) and `NEVER-TABLEUTILS-DROP` (B-035),
+  which no place applies before B-947.
 - A write on a table the analyzer cannot resolve to a literal name is `WRITE-UNRESOLVED-TABLE`
   ([SECURITY.md](SECURITY.md#writes-on-a-table-the-analyzer-cannot-resolve), B-036), one finding
   per write beside the write's own: a `deleteRecord()` loop on
@@ -634,6 +636,55 @@ do not stop the run; they come back in `analysis`.
   whatever the flags; in a story frame it is a row of the never list. Reads are not concerned, but
   `update()` called on an object of the script's own class, whose type the analyzer cannot tell
   from a record's, is (tier X now, tier W before).
+- Table drops (B-035): `TableUtils.drop()`, `dropAndClean()` and `dropTableAndExtensions()`, and
+  any other `TableUtils` method whose name starts with `drop`, are `WRITE-SCHEMA` (tier X): they
+  permanently delete the table and its data, and no rollback context covers DDL. They need
+  `--allow WRITE-SCHEMA`, and a protected instance refuses them whatever the flags, a dry run with
+  `--allow-protected` included, in the forms the analyzer sees (SECURITY.md, Analyzer limits).
+  Used as a tag (FIX-070), or run through `.call`, `.apply`, `.bind` or `Reflect.apply`, also from
+  a variable it is kept in (FIX-106), a drop is judged as its call; kept where the analyzer does
+  not follow it (an object, an array, other code), it is that drop where it is taken, its table
+  unresolved, and `EXEC-DYNAMIC-MEMBER` (tier X) too. Taken without a call in a form no run the
+  analyzer reads follows (by destructuring, by reflection, among an instance's members handed out
+  at once, or by its bare name inside `with`), it is `EXEC-DYNAMIC-MEMBER` only, which
+  `--allow EXEC-DYNAMIC-MEMBER` unlocks without `WRITE-SCHEMA` and without a table (SECURITY.md,
+  Analyzer limits). The finding's `table` names the dropped table from the method's literal
+  argument, or else from the constructor's, and is absent when the analyzer cannot resolve it.
+  `getTables()` and `TableUtils`'s other documented reads stay reads. `TableUtils` is an open
+  class: a script can replace it or its prototype, so a method none of its rows matches is looked
+  up by its name, as on a value the analyzer cannot type (a record write found so has no table,
+  so it is `WRITE-UNRESOLVED-TABLE` too); a member of a catalogued class's prototype is the
+  class's method where the class lists it, and is looked up by its name where it does not. These
+  hold in the forms the analyzer sees: a drop reached through a route it does not follow (a copy
+  of members by a computed key, a prototype setter or member copy reached indirectly, a value
+  thrown and caught, an instance of another catalogued class whose global the script replaced
+  through `global` itself or a property definer, or whose prototype it changed: assigned,
+  re-chained, or given another class's members) gets no finding and runs as a read, on a protected
+  instance too; one whose class the script replaced through top-level `this` or an alias of the
+  global object is `EXEC-DYNAMIC-MEMBER` alone, which `--allow EXEC-DYNAMIC-MEMBER` sends without
+  `WRITE-SCHEMA` (through `globalThis`, no server-side global, `CORR-UNDEFINED-VAR` blocks it too;
+  SECURITY.md, Analyzer limits). In a script that does not parse, the text scan reports `WRITE-SCHEMA` where it finds a drop's name as a member, a key or a
+  bare word, called or not (a name only the `drop*` row matches, such as `dropdown`, in a script
+  that names `TableUtils`); a drop's name in a plain string is not read.
+- Destructuring and copies (B-035): a method taken by destructuring, for every catalogued method
+  with a rule (a drop, `setProperty`, `GlideProperties.set`, a record's write), is
+  `EXEC-DYNAMIC-MEMBER` (tier X) where the pattern takes it from a value the analyzer types
+  (renamed, with a default, by an assignment), and so is a member of such a value
+  whose class has such a method, under a key the analyzer cannot resolve or by a rest element, or
+  handed out by `Object.values` or `Object.entries`. From a value it cannot type or does not see (a
+  parameter, a loop head, a catch clause, a member or element of another pattern's value), it is
+  `EXEC-DYNAMIC-MEMBER` once the variable is called, passed on, stored or returned, as is such a
+  value's method taken into a variable, and at once when it is kept anywhere else. A member of
+  data (`JSON.parse`'s value, `A4S.params`) counts as any other: a script can store a platform
+  object there. Not counted so, in a script that names none of the row's classes: a word only a
+  prefix row matches (`dropdown`, `activated`, `flushed`) kept anywhere but a variable, and one
+  only the `drop*` row matches handed straight to a function (`rows.push(field.dropdown)`). An
+  object whose prototype
+  or members come from another value may be any object, in the forms the analyzer sees (a
+  `__proto__` key, a spread, a variable given to `Object.setPrototypeOf` or `Object.assign`
+  directly), so its methods are looked up by their names; a copy by a computed key, and a setter
+  or copy function reached indirectly, are not seen, while a copy by a descriptor is read as the
+  member (FIX-112; SECURITY.md, Analyzer limits).
 - Story frames ([SECURITY.md](SECURITY.md#strict-reads-in-a-story-frame-frame-read-strict),
   B-967): inside a story frame an agent's script passes only with FRAME-READ-STRICT's positive
   list of read APIs (GlideRecord, GlideRecordSecure and GlideAggregate reads, a field's reads,
@@ -656,8 +707,11 @@ do not stop the run; they come back in `analysis`.
   built at run time (`join`, `fromCharCode`, a run parameter), and a `sys_properties` write
   filtered by `LIKE` or by `sys_id`, or an insert without a literal name. Write the name as a
   literal (`gs.setProperty('x_acme.flag', value)`), or start it with a part of your own
-  (`'x_acme.' + key`); such a write stays `WRITE-PROPERTY`, which `--allow` unlocks. This is an
-  accident guard, not a guarantee (SECURITY.md, Analyzer limits).
+  (`'x_acme.' + key`); such a write stays `WRITE-PROPERTY`, which `--allow` unlocks. A
+  `setProperty` or `GlideProperties.set` taken by destructuring is `EXEC-DYNAMIC-MEMBER` (tier X,
+  B-035), and the never list still refuses a listed name it is given, a name the analyzer cannot
+  resolve, and the method passed on. This is an accident guard, not a guarantee (SECURITY.md,
+  Analyzer limits).
 - Hidden characters (Trojan Source, B-021, FIX-067): bidi embeddings, overrides, isolates and marks
   (U+202A–U+202E, U+2066–U+2069, U+061C), zero-width and invisible format characters
   (every Unicode format character and default-ignorable code point: U+200B–U+200F, U+2060–U+206F, U+FEFF, the soft hyphen U+00AD, U+180E), Unicode tags

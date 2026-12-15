@@ -6,9 +6,9 @@
   ],
   "rule": "FRAME-READ-STRICT",
   "listVersion": 1,
-  "scripts": 15,
+  "scripts": 16,
   "passed": 7,
-  "falseRefusals": 8,
+  "falseRefusals": 9,
   "entries": [
     {
       "script": "skill/example-1",
@@ -79,6 +79,18 @@
     {
       "script": "agent/count-open-by-priority.js",
       "verdict": "pass"
+    },
+    {
+      "script": "agent/data-keys.js",
+      "verdict": "refused",
+      "findings": [
+        {
+          "lines": [
+            8
+          ],
+          "message": "gs.info is not on the frame's read list; of gs the list has only getProperty: printing is outside the list, as the result comes back through return."
+        }
+      ]
     },
     {
       "script": "agent/deploy-payload-fields.js",

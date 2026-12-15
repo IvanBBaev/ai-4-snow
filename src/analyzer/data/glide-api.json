@@ -1,8 +1,8 @@
 {
   "$comment": [
     "Effect catalogue of platform APIs (reviews/07 §4.2), read by src/analyzer/api.ts.",
-    "classes: receivers whose effectful methods are all listed below; any other method on them has no effect.",
-    "methods: an effect of calling `method` on a receiver of `class` (a value class, or a global such as `gs`). A method ending in `*` matches by prefix. `when` limits the match to an argument value; a non-literal argument matches (fail closed). `dml: true` persists records, so the table rules apply too. `bare: false` marks a method name too common to match on any receiver: it matches a receiver the analyzer types as the class (the global, an alias, `global.X`), and a receiver it cannot type only in a script whose identifiers or strings name the class (FIX-063).",
+    "classes: receivers whose effectful methods are all listed below; any other method on them has no effect, unless `open: true`, where a method no row of the class matches is looked up by its bare name, as on an untyped receiver (B-035: a script can replace `TableUtils` or its prototype, so an instance may be any object). `tableArg` names the constructor's argument that holds the table an instance acts on (`new TableUtils('x')`); `source` is the API page a class's rows come from. A member of a catalogued class's `prototype` is the class's method where the class lists it.",
+    "methods: an effect of calling `method` on a receiver of `class` (a value class, or a global such as `gs`). A method ending in `*` matches by prefix, where no row of the same class names the method itself (`TableUtils.drop*` catches a drop method the API page does not list, B-035). `when` limits the match to an argument value; a non-literal argument matches (fail closed). `dml: true` persists records, so the table rules apply too. `bare: false` marks a method name too common to match on any receiver: it matches a receiver the analyzer types as the class (the global, an alias, `global.X`), and a receiver it cannot type only in a script whose identifiers or strings name the class (FIX-063). `tableArg` names the argument that holds the table the method acts on: the finding carries that table when the argument is a literal table name, or, when the call passes no such argument, the constructor's (B-035); else the table is unresolved, and the finding has none. `rule: null` marks a documented method without an effect of its own, such as a read.",
     "globals: any reference to the global name; `prefix: true` also covers every member below it. `tableArg` names the argument that holds a table.",
     "tables: record writes on matching tables; a pattern ending in `*` matches by prefix. A table is spelled in lower case here and matches in any letter case (FIX-096); an `except` name only as it is spelled. Named groups give their own rule IDs, never a lower tier (B-259; OD-35 C11): WRITE-SECURITY-TABLE (ACLs, roles, grants, users, properties, credentials), WRITE-SCHEMA (sys_db_object, sys_dictionary*), the executors (EXEC-ASYNC-JOB, EXEC-REMOTE-MID) and WRITE-CODE (code-tables.json and the knowledge's script fields). The entry with `fallback: true`, the sys_* catch-all, applies only to a table no named group names.",
     "verified: false marks behaviour taken from community sources or internal classes, not from the product documentation. B-219 confirms it on a PDI.",
@@ -21,6 +21,7 @@
     { "name": "GlideMultipleUpdate", "verified": false },
     { "name": "GlideMultipleDelete", "verified": false },
     { "name": "A4S", "verified": true },
+    { "name": "TableUtils", "open": true, "tableArg": 0, "source": "https://www.servicenow.com/docs/r/australia/api-reference/server-api-reference/c_TableUtilsAPI.html", "verified": true },
     { "name": "Class", "verified": true },
     { "name": "Object", "verified": true }
   ],
@@ -95,6 +96,19 @@
     { "class": "GlideUpdateSet", "method": "create", "rule": "WRITE-UPDATESET", "effect": "creates an update set", "verified": false },
     { "class": "GlideUpdateManager2", "method": "saveRecord", "rule": "WRITE-UPDATESET-ADD", "effect": "writes a record into the current update set, to be promoted with it", "verified": false },
     { "class": "GlidePluginManager", "method": "activate*", "rule": "WRITE-SCHEMA", "effect": "activates a plugin, which cannot be undone", "verified": false },
+    { "class": "TableUtils", "method": "drop", "rule": "WRITE-SCHEMA", "tableArg": 0, "effect": "permanently deletes the table and its data; no rollback context covers DDL", "verified": true },
+    { "class": "TableUtils", "method": "dropAndClean", "rule": "WRITE-SCHEMA", "tableArg": 0, "effect": "permanently deletes the table and its data, and removes the references to it; no rollback context covers DDL", "verified": true },
+    { "class": "TableUtils", "method": "dropTableAndExtensions", "rule": "WRITE-SCHEMA", "tableArg": 0, "effect": "permanently deletes the table, every table that extends it and their data, and removes the references to them; no rollback context covers DDL", "verified": true },
+    { "class": "TableUtils", "method": "drop*", "rule": "WRITE-SCHEMA", "effect": "permanently deletes the table and its data; no rollback context covers DDL", "verified": false },
+    { "class": "TableUtils", "method": "getAbsoluteBase", "rule": null, "effect": "reads the base table the table extends", "verified": true },
+    { "class": "TableUtils", "method": "getAllExtensions", "rule": null, "effect": "reads the tables that extend the table, the table included", "verified": true },
+    { "class": "TableUtils", "method": "getHierarchy", "rule": null, "effect": "reads the tables of the table's hierarchy", "verified": true },
+    { "class": "TableUtils", "method": "getTables", "rule": null, "effect": "reads the table and the tables it extends", "verified": true },
+    { "class": "TableUtils", "method": "getTableExtensions", "rule": null, "effect": "reads the tables that extend the table", "verified": true },
+    { "class": "TableUtils", "method": "hasExtensions", "rule": null, "effect": "reads whether a table extends the table", "verified": true },
+    { "class": "TableUtils", "method": "isBaseClass", "rule": null, "effect": "reads whether the table has no parent and has extensions", "verified": true },
+    { "class": "TableUtils", "method": "isSoloClass", "rule": null, "effect": "reads whether the table has no parent and no extensions", "verified": true },
+    { "class": "TableUtils", "method": "tableExists", "rule": null, "effect": "reads whether the table exists", "verified": true },
     { "class": "java.lang.Class", "method": "forName", "rule": "EXEC-JAVA", "effect": "loads a Java class by name", "verified": true },
     { "class": "A4S", "method": "mustInsert", "rule": "WRITE-DML", "dml": true, "effect": "inserts the record it is given", "verified": true },
     { "class": "A4S", "method": "mustUpdate", "rule": "WRITE-DML", "dml": true, "effect": "updates the record it is given", "verified": true }

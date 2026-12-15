@@ -78,6 +78,15 @@ interface EntryBase {
 export interface ClassEntry {
   readonly name: string;
   readonly extends?: string;
+  /**
+   * True when a method no row of the class matches is looked up by its bare name, as on an untyped
+   * receiver: a script can replace the class or its prototype (`TableUtils`, B-035).
+   */
+  readonly open?: boolean;
+  /** The constructor's argument that holds the table an instance acts on (`new TableUtils('x')`, B-035). */
+  readonly tableArg?: number;
+  /** The API page the class's rows come from. */
+  readonly source?: string;
   readonly verified: boolean;
 }
 
@@ -97,6 +106,11 @@ export interface MethodEntry extends EntryBase {
    * typed as its class, and an untyped one only in a script that names the class (FIX-063).
    */
   readonly bare: boolean;
+  /**
+   * The argument that holds the table the method acts on (`TableUtils.drop*`: the table it drops,
+   * B-035); a call without it acts on the table its receiver's constructor names.
+   */
+  readonly tableArg?: number;
 }
 
 export interface GlobalEntry extends EntryBase {
@@ -127,7 +141,7 @@ export type ApiEntry = MethodEntry | GlobalEntry;
 export type CatalogueEntry = MethodEntry | GlobalEntry | TableEntry;
 
 interface RawCatalogue {
-  classes: Array<{ name: string; extends?: string; verified: boolean }>;
+  classes: Array<{ name: string; extends?: string; open?: boolean; tableArg?: number; source?: string; verified: boolean }>;
   methods: Array<{
     class: string;
     method: string;
@@ -135,6 +149,7 @@ interface RawCatalogue {
     dml?: boolean;
     when?: ArgCondition;
     bare?: boolean;
+    tableArg?: number;
     effect: string;
     verified: boolean;
   }>;
@@ -163,6 +178,7 @@ export const CATALOGUE: Catalogue = Object.freeze({
       dml: m.dml ?? false,
       ...(m.when ? { when: Object.freeze({ ...m.when }) } : {}),
       bare: m.bare ?? true,
+      ...(m.tableArg !== undefined ? { tableArg: m.tableArg } : {}),
       effect: m.effect,
       verified: m.verified,
     }),
@@ -262,20 +278,45 @@ export function globalsNamed(name: string): readonly GlobalEntry[] {
   return globalsByName.get(name) ?? [];
 }
 
-/** A catalogued receiver class: its methods without an entry have no effect. */
+/** A catalogued receiver class. */
 export function knownClass(name: string): ClassEntry | undefined {
   return classesByName.get(stripGlobal(name));
+}
+
+/** A catalogued class that is not open: its methods without an entry have no effect. */
+export function closedClass(name: string): ClassEntry | undefined {
+  const entry = knownClass(name);
+  return entry?.open ? undefined : entry;
+}
+
+/**
+ * A prefix entry yields to an entry of its class that names the method itself (B-035:
+ * `TableUtils.drop` with its table argument, `TableUtils.drop*` for a drop method the API page
+ * does not list). A name spelled as the pattern (`'drop*'`) has no such entry.
+ */
+function exactFirst(entries: readonly MethodEntry[], method: string): MethodEntry[] {
+  const named = (e: MethodEntry): boolean => !e.method.endsWith("*") && e.method === method;
+  return entries.filter((e) => !e.method.endsWith("*") || !entries.some((other) => other.class === e.class && named(other)));
+}
+
+/** `className` and the classes it extends, nearest first. */
+function classChain(className: string): string[] {
+  const chain: string[] = [];
+  for (let name: string | undefined = stripGlobal(className); name && !chain.includes(name); name = classesByName.get(name)?.extends) {
+    chain.push(name);
+  }
+  return chain;
 }
 
 /** Entries for `method` on `className` or a class it extends. */
 export function lookupMethod(className: string, method: string): MethodEntry[] {
   const named = methodsNamed(method);
   if (named.length === 0) return [];
-  const chain: string[] = [];
-  for (let name: string | undefined = stripGlobal(className); name && !chain.includes(name); name = classesByName.get(name)?.extends) {
-    chain.push(name);
-  }
-  return named.filter((e) => chain.includes(e.class));
+  const chain = classChain(className);
+  return exactFirst(
+    named.filter((e) => chain.includes(e.class)),
+    method,
+  );
 }
 
 /**
@@ -283,7 +324,10 @@ export function lookupMethod(className: string, method: string): MethodEntry[] {
  * with `bare: false` counts only when `named` says the script names its class (FIX-063).
  */
 export function lookupBareMethod(method: string, named?: (cls: string) => boolean): MethodEntry[] {
-  return methodsNamed(method).filter((e) => e.bare || named?.(e.class) === true);
+  return exactFirst(
+    methodsNamed(method).filter((e) => e.bare || named?.(e.class) === true),
+    method,
+  );
 }
 
 /** The global entries covering a dotted global name (`Packages.java.io.File` → `Packages.*`). */
@@ -401,7 +445,10 @@ export interface EffectMatch {
   readonly receiver?: string;
   /** The receiver's type is not relied on ({@link mayBeOther}), so its method may be another one of that name ({@link untypedEffects}, FIX-108). */
   readonly other?: true;
-  /** For a `dml` method or a global with `tableArg`: the tables written, null when not known. */
+  /**
+   * For a `dml` method or a global with `tableArg`: the tables written. For a method with
+   * `tableArg`: the tables it acts on (B-035). Null for one the analyzer cannot resolve.
+   */
   readonly tables: readonly (string | null)[];
   /**
    * The method's run, for a call that runs it without calling it by its name (`gr.update.call(gr)`,
@@ -412,6 +459,7 @@ export interface EffectMatch {
 
 interface Receiver {
   name?: string;
+  /** A record's table, or the table a catalogued class's constructor names (`new TableUtils('x')`); null when not known. */
   table: string | null;
   other?: true;
 }
@@ -469,13 +517,21 @@ function globalTables(entry: GlobalEntry, node: AnyNode, ctx: EffectContext): Ar
 
 const PROTOTYPE = ".prototype";
 
-/** The receivers `object` may be, for a member of it named `method`. */
+/** The receivers `object` may be, for a member of it named `method`; "" for any member (a rest element, `Object.values`). */
 function receiversOf(object: AnyNode, method: string, ctx: EffectContext): Receiver[] {
   const name = globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes);
   if (name !== undefined) {
-    // `GlideRecord.prototype.update` is GlideRecord's method.
+    // `GlideRecord.prototype.update` is GlideRecord's method, and `TableUtils.prototype.drop`
+    // TableUtils's (B-035): a prototype holds an instance's methods. A script can replace or re-chain
+    // any prototype, so a method the class does not list is looked up by its name, and a member that
+    // is not named may be any of the class's methods or anything else.
     const bare = stripGlobal(name);
     const owner = bare.endsWith(PROTOTYPE) ? bare.slice(0, -PROTOTYPE.length) : undefined;
+    if (owner !== undefined && method === "" && knownClass(owner) !== undefined)
+      return [
+        { name: owner, table: null },
+        { name: bare, table: null },
+      ];
     return [{ name: owner !== undefined && lookupMethod(owner, method).length > 0 ? owner : bare, table: null }];
   }
   const receivers: Receiver[] = [];
@@ -503,7 +559,7 @@ function receiversOf(object: AnyNode, method: string, ctx: EffectContext): Recei
         typed(value, "GlideSession", null);
         break;
       case "Class":
-        receivers.push({ name: stripGlobal(value.name), table: null });
+        receivers.push({ name: stripGlobal(value.name), table: value.table ?? null });
         break;
       case "Unknown":
         receivers.push({ table: null });
@@ -590,26 +646,91 @@ export function memberEffects(
 /** The entries `method` triggers on a receiver the analyzer cannot type, with arguments that may be anything. */
 export const untypedEffects = (method: string, ctx: EffectContext): EffectMatch[] => effectsOn([{ table: null }], method, undefined, ctx);
 
+/**
+ * The method entries a member taken by destructuring would trigger when called, as for the same
+ * member read without a call (`tu.drop`, B-035): `method` on each value of the pattern's `sources`
+ * (an initializer, an assignment's right side, a default), and by its bare name when the pattern
+ * may take apart a value the analyzer does not see (`unseen`: a parameter, a loop head, a catch
+ * clause, a member or element of another pattern's value), as on an untyped receiver (fail closed).
+ */
+export function patternEffects(sources: readonly AnyNode[], unseen: boolean, method: string, ctx: EffectContext): EffectMatch[] {
+  return effectsOn(patternReceivers(sources, unseen, method, ctx), method, undefined, ctx);
+}
+
+/**
+ * What a member of a pattern's values may be when the analyzer cannot name it (a key computed at
+ * run time, a rest element): every method with a rule of each catalogued receiver among them and
+ * of the classes it extends; `untyped` when one of them is a value it cannot type or does not see,
+ * or a class whose unlisted methods are matched by their bare names.
+ */
+export function unnamedMemberEffects(sources: readonly AnyNode[], unseen: boolean, ctx: EffectContext): { matches: EffectMatch[]; untyped: boolean } {
+  const matches = new Map<string, EffectMatch>();
+  let untyped = false;
+  for (const receiver of patternReceivers(sources, unseen, "", ctx)) {
+    if (!receiver.name || !closedClass(receiver.name)) untyped = true;
+    if (!receiver.name) continue;
+    const chain = classChain(receiver.name);
+    for (const entry of CATALOGUE.methods) {
+      if (entry.rule === null || !chain.includes(entry.class) || matches.has(entry.id)) continue;
+      matches.set(entry.id, { entry, via: "class", receiver: receiver.name, tables: [] });
+    }
+  }
+  return { matches: [...matches.values()], untyped };
+}
+
+function patternReceivers(sources: readonly AnyNode[], unseen: boolean, method: string, ctx: EffectContext): Receiver[] {
+  const receivers = sources.flatMap((source) => receiversOf(source, method, ctx));
+  if (unseen) receivers.push({ table: null });
+  return receivers;
+}
+
 /** The entries `method` triggers on each receiver. An argument that `args` does not hold may be anything: its condition holds (fail closed). */
 function effectsOn(receivers: readonly Receiver[], method: string, args: readonly Argument[] | undefined, ctx: EffectContext): EffectMatch[] {
   const matches = new Map<string, { entry: MethodEntry; via: "class" | "bare"; receiver?: string; other?: true; tables: Array<string | null> }>();
   for (const receiver of receivers) {
     let entries = receiver.name ? lookupMethod(receiver.name, method) : [];
     let via: "class" | "bare" = "class";
-    if (entries.length === 0 && !(receiver.name && knownClass(receiver.name))) {
+    if (entries.length === 0 && !(receiver.name && closedClass(receiver.name))) {
       entries = lookupBareMethod(method, (cls) => namesClass(ctx, cls));
       via = "bare";
     }
+    // A method found by its bare name on an instance whose constructor names a table (`new
+    // TableUtils('x')`, B-035) writes a table that constructor does not vouch for. The record a
+    // detached method runs on (FIX-106) does.
+    const constructed = via === "bare" && receiver.name !== undefined && knownClass(receiver.name)?.tableArg !== undefined;
+    const table = constructed ? null : receiver.table;
     for (const entry of entries) {
       if (entry.when && args && !conditionHolds(entry.when, args, ctx)) continue;
       const key = `${entry.id}|${via}|${receiver.name ?? ""}`;
       const match = matches.get(key) ?? { entry, via, ...(receiver.name ? { receiver: receiver.name } : {}), tables: [] };
-      if (entry.dml && !match.tables.includes(receiver.table)) match.tables.push(receiver.table);
+      if (entry.dml && !match.tables.includes(table)) match.tables.push(table);
       if (receiver.other) match.other = true;
+      if (entry.tableArg !== undefined) {
+        for (const table of actedTables(entry.tableArg, args, receiver, ctx)) if (!match.tables.includes(table)) match.tables.push(table);
+      }
       matches.set(key, match);
     }
   }
   return [...matches.values()];
+}
+
+/** A table name a finding can carry: letters, digits and `_`; any other text names no table. */
+const TABLE_NAME = /^[A-Za-z0-9_]+$/;
+const tableName = (text: string | null): string | null => (text !== null && TABLE_NAME.test(text) ? text : null);
+
+/**
+ * The tables a method with `tableArg` acts on (B-035): the values of that argument where the run
+ * passes it, else the table the receiver's constructor names; null for one that is not a literal
+ * table name or that the analyzer does not see (a spread, an argument list it cannot read), and for
+ * a method taken without a call or used as a template's tag, whose arguments it does not read
+ * (fail closed).
+ */
+function actedTables(tableArg: number, args: readonly Argument[] | undefined, receiver: Receiver, ctx: EffectContext): Array<string | null> {
+  if (!args) return [null];
+  if (tableArg >= args.length) return [tableName(receiver.table)];
+  const arg = args[tableArg];
+  if (arg === undefined) return [null];
+  return ctx.values.valueOf(arg).map((value) => (value.kind === "Str" ? tableName(value.value) : null));
 }
 
 /** The words each script spells, computed once, on first need. */
@@ -625,6 +746,19 @@ export function namesClass(ctx: EffectContext, cls: string): boolean {
   let words = scriptWords.get(ctx.program);
   if (!words) scriptWords.set(ctx.program, (words = scriptWordsOf(ctx.program, ctx.values)));
   return words.has(cls.slice(cls.lastIndexOf(".") + 1));
+}
+
+/**
+ * True when only `TableUtils`'s `drop*` prefix row matches, on a value the analyzer cannot type, in
+ * a script that never names TableUtils: a word such as `dropdown`, which no row matched before
+ * B-035. Handed straight to a function, it is judged as before the row (B-035 review round 4).
+ */
+export function dropWord(matches: readonly EffectMatch[], ctx: EffectContext): boolean {
+  return (
+    matches.length > 0 &&
+    matches.every((m) => m.via !== "class" && m.entry.kind === "method" && m.entry.class === "TableUtils" && m.entry.method.endsWith("*")) &&
+    !namesClass(ctx, "TableUtils")
+  );
 }
 
 const isConcat = (node: AnyNode): node is Extract<AnyNode, { type: "BinaryExpression" }> => node.type === "BinaryExpression" && node.operator === "+";

@@ -292,7 +292,7 @@ const MATRIX = [
     "run",
     "a destructured A4S.mustUpdate",
     ["SCRIPT:HELPER_DESTRUCTURE", "-i", "prod", ...CONFIRM],
-    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "WRITE-UNRESOLVED-TABLE"] },
+    { exit: 3, failure: "protected", confirm: false, refused: ["WRITE-DML", "WRITE-UPDATESET", "EXEC-DYNAMIC-MEMBER", "WRITE-UNRESOLVED-TABLE"] },
   ],
   ["run", "--force on the wrapper's internals (an insert)", ["SCRIPT:WRAPPER_INSERT", "-i", "prod", ...CONFIRM, "--force"], { exit: 3 }],
   [

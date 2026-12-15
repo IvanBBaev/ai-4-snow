@@ -1,6 +1,6 @@
 {
   "$comment": [
-    "NEVER-LIST (B-019; OD-42 D6, OD-53 I4-U3): what ai-4-snow never sends, on every profile, whatever the flags or comments. No flag unlocks a row; the owner's policy only adds to the list, and a frame cannot change it.",
+    "NEVER-LIST (B-019; OD-42 D6, OD-53 I4-U3): what ai-4-snow never sends, whatever the flags or comments: a row of scope `everywhere` on every profile, a row of scope `frame` inside a story frame. No flag unlocks a row; the owner's policy only adds to the list, and a frame cannot change it.",
     "Loaded and validated by src/never/index.ts (a leaf: it imports nothing of the analyzer, the CLI or the output). Every row added or changed bumps `version`, and every row id is named in docs/story/story-v1.md section 13.",
     "A row: `id` (the never rule), `scope` (`everywhere`: every run; `frame`: inside a story frame only), `rule` (the rule ID its findings carry), `match` (one or more matchers), `source`, and `verified` (true only when every matcher is).",
     "A matcher: its own `id`, `source` and `verified`, and exactly one kind: `tables` with `ops` (insert, update, delete), optionally narrowed to a write that sets one of `fields` (or, with `fieldNamedAtRunTime`, a field the analyzer cannot name); `properties` (a write of a system property by that name); or `unresolvedTable` (true) with `ops` (a record write on a table the analyzer cannot resolve to a literal name).",
@@ -9,9 +9,10 @@
     "OD-66 (E6-Q12): no `glide.security.*` row as a whole; only the Scripting Governance prefixes below. verified: false marks names no family has confirmed yet (NEVER-TABLE-ACCESS until B-904's descriptor and PDI-7).",
     "Version 3 (B-259; OD-43, OD-42 D6 2): switching the update set or the application, and the update set's lifecycle. Three more kinds of matcher: `calls` (`class.method`, the class `*` for any receiver, a method prefix ending in `*` or `*` for any method; `except` leaves a call to the next matcher), `preferences` (a user preference by name, through setPreference, savePreference or a sys_user_preference record; with `nameAtRunTime`, a name the place cannot resolve too), and `classWords` (a reference to a class whose name holds the word, in any case, that no catalogue of the place names). A call or a preference is taken by the first matcher, in file order, that matches it.",
     "Version 4 (FIX-114): every method of `GlideUpdateManager2` but `saveRecord` is the update set's lifecycle (`update-set-api`), until a PDI (B-219) shows that it reads, or only adds to the set.",
-    "Version 5 (FIX-062; OD-42 D6 4): NEVER-CONTROL also names the configuration tables the platform's product documentation names for the audit and MFA controls, each source a page's title and section, verified: false until an instance run confirms them. The dictionary holds every table's and field's definition, so its matcher takes only an update of an entry that sets the Audit flag or the attributes, whatever their value, as NEVER-TABLE-ACCESS narrows sys_db_object; an insert creates a new table or field, so it turns off no audit that was on. A dictionary override's attributes replace a field's attributes on an extended table, an existing field's too, and the documentation does not give the element name of its Override attributes flag, so its matcher takes every write of the table. The documentation names no table of Scripting Governance's own: its properties above are its rows."
+    "Version 5 (FIX-062; OD-42 D6 4): NEVER-CONTROL also names the configuration tables the platform's product documentation names for the audit and MFA controls, each source a page's title and section, verified: false until an instance run confirms them. The dictionary holds every table's and field's definition, so its matcher takes only an update of an entry that sets the Audit flag or the attributes, whatever their value, as NEVER-TABLE-ACCESS narrows sys_db_object; an insert creates a new table or field, so it turns off no audit that was on. A dictionary override's attributes replace a field's attributes on an extended table, an existing field's too, and the documentation does not give the element name of its Override attributes flag, so its matcher takes every write of the table. The documentation names no table of Scripting Governance's own: its properties above are its rows.",
+    "Version 6 (B-035, OD-53 I4-U4) added NEVER-TABLEUTILS-DROP, a row of scope `frame` with a `calls` matcher (`tableutils.drop*`). No place applies it before B-947: the places apply the `calls` of the rows of scope `everywhere` only, so outside a frame a drop keeps its tier X (`WRITE-SCHEMA`). A call pattern's class never starts with `global.` and never ends in `.prototype`, which a place strips from the call it resolves."
   ],
-  "version": 5,
+  "version": 6,
   "rows": [
     {
       "id": "WRITE-POLICY-PROPERTY",
@@ -214,6 +215,21 @@
         }
       ],
       "source": "OD-53 (I4-Q13, I4-U3)",
+      "verified": true
+    },
+    {
+      "id": "NEVER-TABLEUTILS-DROP",
+      "scope": "frame",
+      "rule": "NEVER-TABLEUTILS-DROP",
+      "match": [
+        {
+          "id": "tableutils-drop",
+          "calls": ["tableutils.drop*"],
+          "source": "OD-53 (I4-U3, I4-U4, SCR); the TableUtils API page (drop, dropAndClean, dropTableAndExtensions)",
+          "verified": true
+        }
+      ],
+      "source": "OD-53 (I4-U3, I4-U4), OD-42 (D6), B-035",
       "verified": true
     }
   ]

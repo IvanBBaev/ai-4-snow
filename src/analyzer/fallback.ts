@@ -71,7 +71,7 @@
 // scan-windows.ts). And it reports CORR-UPDATE-UNLOADED (FIX-088) for a write on a
 // variable whose record no call in the text loads (scan-loads.ts).
 
-import { CATALOGUE, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
+import { CATALOGUE, closedClass, knownClass, lookupBareMethod, lookupMethod, serverGlobal, stripGlobal, tableEffects, type ArgCondition } from "./api.js";
 import { keywordAcross, keywordMatches, partsShown, sequenceProblem, stringScriptProblem, type QueryPiece } from "./encoded-query.js";
 import {
   NEVER_OPS,
@@ -902,6 +902,22 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     else if (!found.effects.includes(effect)) found.effects.push(effect);
   };
 
+  /**
+   * A schema-changing method (`WRITE-SCHEMA`: `TableUtils`'s drops) named as a member, a key or a
+   * bare word but not where the scan reads a call of it: through an optional call, parentheses,
+   * `.bind`, `Reflect.apply`, a variable, a destructuring key, the prototype, or by its bare name
+   * (inside `with`). It is reported as that rule, so `--force --write` does not send it under a
+   * write's consent (B-035). A word only a prefix row matches (`dropdown`, `activated`) counts in a
+   * script that names the row's class. A name in a plain string, such as a reflective read's key,
+   * is not read.
+   */
+  function schemaNamed(offset: number, name: string): void {
+    for (const entry of lookupBareMethod(name, namesClass)) {
+      if (entry.rule !== "WRITE-SCHEMA" || (entry.method.endsWith("*") && !namesClass(entry.class))) continue;
+      hit(offset, entry.rule, `${name} (named, not called)`, entry.effect);
+    }
+  }
+
   /** Writes of `sys_properties`, for the never list's property rows (B-019). */
   const propertyWrites: Array<{ offset: number; what: string }> = [];
   /** Writes that may be of a listed property: reported unless their line names one already. */
@@ -957,6 +973,13 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
     const before = back(s.start - 1);
     const after = m[skip(s.end)];
     if ((m[before] === "[" && after === "]") || (keyBefore(before) && after === ":")) writes.push({ offset: s.start, what: s.value });
+  }
+  // A schema-changing method under a quoted key (`{ 'drop': d } = tu`) or a quoted member name
+  // (`tu['drop']`), which may take it without a call (B-035).
+  for (const s of strings) {
+    const before = back(s.start - 1);
+    const after = m[skip(s.end)];
+    if ((m[before] === "[" && after === "]") || (keyBefore(before) && after === ":")) schemaNamed(s.start, s.value);
   }
 
   /** The never list's rows for a record write the scan found (B-019). */
@@ -2916,7 +2939,8 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
   function methodCall(offset: number, method: string, receiver: string | undefined, paren: number | undefined, dot: number): void {
     for (const r of receiversOf(receiver)) {
       let entries = r.name ? lookupMethod(r.name, method) : [];
-      const untyped = entries.length === 0 && !(r.name && knownClass(r.name));
+      // An open class (TableUtils, B-035) may be any object: a method it does not list is matched by name.
+      const untyped = entries.length === 0 && !(r.name && closedClass(r.name));
       if (untyped) entries = lookupBareMethod(method, namesClass);
       // `set(<a listed property>, …)` on a receiver the scan cannot type may be GlideProperties.set,
       // in any script; its other calls stay what the catalogue says (FIX-063).
@@ -3120,6 +3144,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
         if (name === "setProperty") writes.push({ offset: start, what: name });
         // A preference method taken without a call: the name it writes is not seen (B-259).
         if (name === "setPreference" || name === "savePreference") preferenceWrite(start, name, undefined);
+        schemaNamed(start, name);
         continue;
       }
       methodCall(start, name, receiver, call.paren, dot);
@@ -3149,6 +3174,7 @@ export function fallbackFindings(source: Source, options: Pick<AnalyzeOptions, "
       const call = callAfter(start + raw.length);
       if (call) propertyWrite(start, `${name}() inside with (which may be GlideProperties.set)`, call.paren ?? runNameAt(start + raw.length));
     }
+    schemaNamed(start, name);
     // A preference method called by its bare name (inside `with`, B-259).
     if ((name === "setPreference" || name === "savePreference") && !declared.has(name)) {
       const call = callAfter(start + raw.length);

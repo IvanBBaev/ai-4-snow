@@ -1638,6 +1638,68 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   ECMAScript method called directly on the member, the script's own result, a lower-case method's
   call (`tx.commit()`), a lower-case field of a record (not of a tag's value, FIX-108), parsed data
   and the run's parameters handed on, and a member the script's own class gives itself (FIX-110).
+- `TableUtils.drop()`, `dropAndClean()` and `dropTableAndExtensions()`, which permanently delete a
+  table and its data and which no rollback context covers, are `WRITE-SCHEMA` (tier X): they were
+  read as reads, so a script that dropped a table ran without a flag, on a protected profile too.
+  They now need `--allow WRITE-SCHEMA` and are refused on a protected profile whatever the flags,
+  its dry run with `--allow-protected` included, in the forms the analyzer sees (SECURITY.md,
+  Analyzer limits): on the class, an alias, `global.TableUtils`, a computed member of `global`, a
+  computed method name, an instance a helper returns, and in the text scan of a script that does
+  not parse, which reports `WRITE-SCHEMA` where it finds a drop's name as a member, a key or a bare
+  word, called or not (not in a plain string); any other `TableUtils` method whose name starts with
+  `drop` is `WRITE-SCHEMA` too. A drop used as a tag
+  (FIX-070), or run through `.call`, `.apply`, `.bind`, `Reflect.apply` or a variable it is kept in,
+  is judged as its call, and one kept where the analyzer does not follow it is that drop where it is
+  taken (FIX-106). One taken without a call in a form no run the analyzer reads follows (by
+  destructuring, by reflection, among members handed out at once, or by its bare name inside
+  `with`) is `EXEC-DYNAMIC-MEMBER` (tier X) alone, which `--allow EXEC-DYNAMIC-MEMBER` unlocks
+  without `WRITE-SCHEMA` and without a table (SECURITY.md, Analyzer limits). A drop reached through
+  a route the analyzer does not follow (a copy of members by a computed key, a prototype setter or
+  member copy reached indirectly, a value thrown and caught, an instance of
+  another catalogued class whose global the script replaced through `global` itself or a property
+  definer, or whose prototype it changed: assigned, re-chained, or given another class's members)
+  gets no finding and runs as a read, on a protected profile too; one whose class the script
+  replaced through top-level `this` or an alias of the global object is `EXEC-DYNAMIC-MEMBER` alone
+  (through `globalThis`, no server-side global, `CORR-UNDEFINED-VAR` blocks it too; SECURITY.md,
+  Analyzer limits). The finding's `table` names the table from the method's literal
+  argument, or else from the constructor's, and is absent when the analyzer cannot resolve it. `TableUtils`'s documented reads (`getTables()`, `tableExists()`, …) stay reads. `TableUtils`
+  is an open class: a script can replace the class, its prototype or an instance's prototype, so a
+  method none of its rows matches is looked up by its name, as on a value the analyzer cannot type,
+  and a record or never-list write through such a value is refused as before (a record write found
+  so has no table, so it is `WRITE-UNRESOLVED-TABLE` too, B-036); a member of a catalogued class's
+  prototype is the class's method where the class lists it, is looked up by its name where it does
+  not, and may be any of the class's methods or anything else where it is not named (a rest
+  element, `Object.values`), so a drop of it taken without a call is judged wherever it is kept,
+  in the forms the analyzer sees. The never list, now version 6, gains `NEVER-TABLEUTILS-DROP`, a row
+  of scope `frame` that names the drops with B-259's `calls` matcher (`tableutils.drop*`); a call
+  pattern whose class starts with `global.` or ends in `.prototype` is refused when the list loads,
+  since the call it would match never has one. The row applies inside a story frame only, which no
+  command opens yet, and B-947 applies it; outside a frame the drop keeps its tier X. The never list's table rows count record writes,
+  so a drop of a listed table is `WRITE-SCHEMA`, not a never-list refusal (SECURITY.md, the never
+  list; B-035, OD-53 I4-U4).
+- A method taken by destructuring is judged as one taken without a call, for every catalogued
+  method with a rule: before, no tier rule followed it, so a drop, a `setProperty`, a
+  `GlideProperties.set` or a record's write taken that way ran as a read at the ES2021 level, on a
+  protected profile too. From a value the analyzer types it is `EXEC-DYNAMIC-MEMBER` (tier X) where
+  the pattern takes it (renamed, with a default, by an assignment), and so is a member of such a
+  value whose class has such a method under a key the analyzer cannot resolve, by a rest element,
+  or handed out by `Object.values` or `Object.entries`; from a value it cannot type or does not see
+  (a parameter, a loop head, a catch clause, a member or element of another pattern's value), once
+  the variable is called, passed on, stored or returned. Such a value's method taken into a variable
+  counts the same way, and at once when it is kept anywhere else: it counted only once the variable
+  was called, so one passed on, aliased, handed to a callback or kept in an object ran as a read, on
+  a protected profile too. A member of data (`JSON.parse`'s value, `A4S.params`) counts as any
+  other, since a script can store a platform object there. Not counted so, in a script that names
+  none of the row's classes: a word only a prefix row matches (`dropdown`, `activated`, `flushed`)
+  kept anywhere but a variable, and one only the `drop*` row matches handed straight to a function
+  (`rows.push(field.dropdown)`). An
+  object whose prototype or members come from another value may be any object, in the forms the
+  analyzer sees (a `__proto__` key, a spread, a variable given to `Object.setPrototypeOf` or
+  `Object.assign` directly), so its methods are looked up by their names, as `Object.create`'s are;
+  before, a write or a drop through it ran as a read. A copy by a computed key, and a setter or
+  copy function reached indirectly, are not seen (SECURITY.md, Analyzer limits; B-035); a copy by
+  a property descriptor, and a member read by reflection with a literal key, are read as the
+  member (FIX-112).
 
 ## [0.1.0] - 2026-12-12
 

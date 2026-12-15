@@ -7,6 +7,7 @@
 
 import type { AnyNode, NewExpression, TemplateLiteral } from "../../vendor/acorn/acorn.mjs";
 import { calledMember, childrenOf, staticPropertyName, type CallNode } from "./ast.js";
+import glideApiData from "./data/glide-api.json" with { type: "json" };
 import { isHelper, mayReplaceTable } from "./helper-alias.js";
 import { createResolver } from "./resolve.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
@@ -28,8 +29,12 @@ export type AbstractValue =
   | { kind: "Element"; table: string | null; field: string; path: readonly string[]; tagged?: true }
   | { kind: "User"; tagged?: true }
   | { kind: "Session"; tagged?: true }
-  /** An instance of another platform class, by its qualified name (`sn_ws.RESTMessageV2`). */
-  | { kind: "Class"; name: string }
+  /**
+   * An instance of another platform class, by its qualified name (`sn_ws.RESTMessageV2`). For a
+   * class whose constructor names a table (the catalogue's `tableArg`, `new TableUtils('x')`),
+   * `table` is that table, null when not a known string; other classes have none.
+   */
+  | { kind: "Class"; name: string; table?: string | null }
   | { kind: "Str"; value: string }
   /** An array or object literal. */
   | { kind: "Plain" }
@@ -60,6 +65,13 @@ export const mayBeOther = (value: AbstractValue): boolean => "tagged" in value &
 /** A value the analyzer cannot type, or whose type it does not rely on. */
 export const isUntyped = (value: AbstractValue): boolean => value.kind === "Unknown" || mayBeOther(value);
 
+/** The catalogue's classes whose constructor names a table (`tableArg`), by the argument that holds it (B-035). */
+const CONSTRUCTOR_TABLES: ReadonlyMap<string, number> = new Map(
+  (glideApiData as { classes: Array<{ name: string; tableArg?: number }> }).classes.flatMap((c) =>
+    c.tableArg === undefined ? [] : [[c.name, c.tableArg] as const],
+  ),
+);
+
 /** A short, stable rendering, e.g. `GR{GlideRecord,incident}` or `Str{"active=true"}`. */
 export function describeValue(value: AbstractValue): string {
   const table = (t: string | null): string => t ?? "?";
@@ -72,7 +84,7 @@ export function describeValue(value: AbstractValue): string {
     case "Element":
       return `Element{${mark}${table(value.table)},${value.field}}`;
     case "Class":
-      return `Class{${value.name}}`;
+      return value.table === undefined ? `Class{${value.name}}` : `Class{${value.name},${table(value.table)}}`;
     case "Str":
       return `Str{${JSON.stringify(value.value)}}`;
     case "User":
@@ -222,7 +234,8 @@ export function createValues(scopes: ScopeAnalysis): Values {
   let reading = 0;
   const callValues = new Map<CallNode, ValueSet>();
   const bindingValue = createResolver<ValueSet>({
-    definitions: (binding) => definedBy(binding),
+    // A call that may give the variable's object another prototype or members makes it any object (B-035).
+    definitions: (binding) => [...definedBy(binding), ...binding.reshapes.map(() => undefined)],
     read: (expr) => {
       reading++;
       try {
@@ -272,9 +285,10 @@ export function createValues(scopes: ScopeAnalysis): Values {
     values && values.every((v) => typeof v === "string") ? union(values.map((value) => ({ kind: "Str", value: value as string }))) : [UNKNOWN];
 
   const tablesIn = (values: ValueSet = [UNKNOWN]): Array<string | null> => values.map((v) => (v.kind === "Str" ? v.value : null));
-  const tablesOf = (args: NewExpression["arguments"]): Array<string | null> => {
-    const first = args[0];
-    return tablesIn(first && first.type !== "SpreadElement" ? valueOf(first) : undefined);
+  /** The tables the argument at `index` names; a spread before or at it names none the analyzer knows. */
+  const tablesOf = (args: NewExpression["arguments"], index = 0): Array<string | null> => {
+    const arg = args.slice(0, index + 1).find((a) => a.type === "SpreadElement") ?? args[index];
+    return tablesIn(arg && arg.type !== "SpreadElement" ? valueOf(arg) : undefined);
   };
 
   const evaluateNew = (node: NewExpression): ValueSet => {
@@ -288,6 +302,8 @@ export function createValues(scopes: ScopeAnalysis): Values {
     if (bare === "GlideQuery") {
       return union(tablesOf(node.arguments).map((table) => ({ kind: "GQ", table, chain: [] })));
     }
+    const tableArg = CONSTRUCTOR_TABLES.get(bare);
+    if (tableArg !== undefined) return union(tablesOf(node.arguments, tableArg).map((table) => ({ kind: "Class", name, table })));
     return [{ kind: "Class", name }];
   };
 
@@ -449,8 +465,13 @@ export function createValues(scopes: ScopeAnalysis): Values {
       case "MemberExpression":
         return evaluateMember(expr);
       case "ArrayExpression":
-      case "ObjectExpression":
         return [{ kind: "Plain" }];
+      case "ObjectExpression": {
+        // A `__proto__` key sets the literal's prototype (Rhino honours it), and a spread copies another
+        // value's members: such a literal may be any object (B-035). Every part is read (resolve.ts).
+        const reshaped = expr.properties.map((p) => setsPrototype(p) || copiesMembers(p));
+        return reshaped.includes(true) ? [UNKNOWN] : [{ kind: "Plain" }];
+      }
       case "ConditionalExpression":
         return union(valueOf(expr.consequent), valueOf(expr.alternate));
       case "LogicalExpression":
@@ -556,6 +577,15 @@ export function createValues(scopes: ScopeAnalysis): Values {
 
   // The one string it is decides without the writes through `this`, which may be another variable's.
   const isNone = (expr: AnyNode): boolean => (noneOf(expr) & OTHER) === 0 || stringOf(expr) === "";
+
+  const copiesMembers = (property: Extract<AnyNode, { type: "ObjectExpression" }>["properties"][number]): boolean =>
+    property.type === "SpreadElement" && valueOf(property.argument).some((v) => v.kind !== "Plain" && v.kind !== "Str");
+
+  const setsPrototype = (property: Extract<AnyNode, { type: "ObjectExpression" }>["properties"][number]): boolean => {
+    if (property.type !== "Property") return false;
+    if (property.computed) return stringOf(property.key) === "__proto__";
+    return (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" ? String(property.key.value) : undefined) === "__proto__";
+  };
 
   const implicitAggregate = (node: AnyNode): ImplicitAggregate | undefined => {
     if (node.type !== "CallExpression" && node.type !== "TaggedTemplateExpression") return undefined;

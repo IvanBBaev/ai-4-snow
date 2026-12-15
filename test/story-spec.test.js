@@ -805,6 +805,7 @@ test("each cross-check binds on a planted disagreement", () => {
       "WRITE-UPDATESET-SWITCH",
       "WRITE-UPDATESET-LIFECYCLE",
       "WRITE-UNRESOLVED-TABLE",
+      "NEVER-TABLEUTILS-DROP",
     ],
   );
   assert.deepEqual(checkNeverList(spec, { version: 4, rows }), []);

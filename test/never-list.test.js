@@ -1,8 +1,10 @@
 // The never list (B-019; OD-42 D6, OD-53 I4-U3, OD-66 E6-Q12): one versioned data file,
 // src/never/never-v1.json, that every place enforcing it loads. Each row, through each of its
-// matchers, has a refused case and a passing neighbour at every registered place. A place
-// registers in its own item (the analyzer and its text scan here; `before()` with B-034; the
-// change set's and the frame's validators later): a row without a case for a registered place fails.
+// matchers, has a refused case and a passing neighbour at every registered place that applies it.
+// A place registers in its own item (the analyzer and its text scan here; `before()` with B-034;
+// the change set's and the frame's validators later): a row without a case for a registered place
+// that applies it fails. The `calls` of a row of scope `frame` (B-035's `TableUtils.drop*`) need
+// their cases once a place in a frame that applies them registers (B-947).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -22,6 +24,9 @@ import {
   NEVER_LIST,
   NEVER_RULES,
   isNeverFieldTable,
+  neverCallClasses,
+  neverCallHit,
+  neverClassCallHits,
   neverListProblems,
   neverNamesIn,
   neverPropertyHit,
@@ -189,7 +194,9 @@ function assertRefused(row, verdict, script) {
 
 /**
  * The places that enforce the list; each item that builds one adds it here, with its checks. A
- * place with `everywhereOnly` does not enforce the rows of scope `frame`.
+ * place with `everywhereOnly` does not enforce the rows of scope `frame`, and only a place with
+ * `frameCalls: true` applies the `calls` of a row of scope `frame` (B-035), which no place does
+ * before B-947.
  */
 const PLACES = {
   analyzer: {
@@ -1314,6 +1321,16 @@ CASES["unresolved-table"] = {
 
 for (const [id, cases] of Object.entries(BEFORE_CASES)) CASES[id].before = cases;
 
+/**
+ * Whether a place applies a matcher of a row by the row's scope: a place with `everywhereOnly`
+ * applies no row of scope `frame` (B-036), and the `calls` of a row of scope `frame` only a place
+ * with `frameCalls: true` (B-035): the analyzer and its text scan match the calls of the rows of
+ * scope `everywhere` (B-259), and B-947 builds the place in a frame. A place's `applies` names the
+ * kinds it reads (B-259).
+ */
+const applies = (row, matcher, place) =>
+  !(place.everywhereOnly && row.scope === "frame") && !(row.scope === "frame" && matcher.calls !== undefined && place.frameCalls !== true);
+
 /** What the cases lack for the list and the places: one line per missing case. */
 function missingCases(list, cases, places) {
   const problems = [];
@@ -1322,7 +1339,7 @@ function missingCases(list, cases, places) {
     for (const matcher of row.match) {
       ids.add(matcher.id);
       for (const [place, check] of Object.entries(places)) {
-        if (check.everywhereOnly && row.scope === "frame") continue;
+        if (!applies(row, matcher, check)) continue;
         const at = cases[matcher.id]?.[place];
         // A place that does not read the matcher needs no case, and one there would never run.
         if (check.applies && !check.applies(matcher)) {
@@ -1387,14 +1404,23 @@ test("every row × every registered place has a refused case and a passing neigh
     "NEVER-CONTROL control-audit × before: no refused case",
     "NEVER-CONTROL control-audit × before: no neighbour",
   ]);
-  assert.deepEqual(missingCases(NEVER_LIST, CASES, { ...PLACES, frame: PLACES.analyzer }).length, 2 * NEVER_LIST.rows.flatMap((row) => row.match).length);
+  // A place in a frame that applies every row and every kind (B-947's) needs its cases for each.
+  const inFrame = { ...PLACES, frame: { ...PLACES.analyzer, frameCalls: true } };
+  assert.deepEqual(missingCases(NEVER_LIST, CASES, inFrame).length, 2 * NEVER_LIST.rows.flatMap((row) => row.match).length);
+  // B-035: a frame row's calls need no case at the places registered today, which do not apply them,
+  // and both at a place in a frame that does.
+  assert.ok(NEVER_LIST.rows.some((row) => row.scope === "frame" && row.match.some((matcher) => matcher.calls)));
+  assert.deepEqual(
+    missingCases(NEVER_LIST, CASES, inFrame).filter((line) => line.startsWith("NEVER-TABLEUTILS-DROP ")),
+    ["NEVER-TABLEUTILS-DROP tableutils-drop × frame: no refused case", "NEVER-TABLEUTILS-DROP tableutils-drop × frame: no neighbour"],
+  );
   assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, stale: {} }, PLACES), ["stale: cases for a matcher the list does not have"]);
 });
 
 for (const row of NEVER_LIST.rows) {
   for (const matcher of row.match) {
     for (const [place, check] of Object.entries(PLACES)) {
-      if (check.everywhereOnly && row.scope === "frame") continue;
+      if (!applies(row, matcher, check)) continue;
       if (check.applies && !check.applies(matcher)) continue;
       test(`${row.id} (${matcher.id}) at the ${place}: refused, and its neighbour passes`, () => {
         const cases = CASES[matcher.id][place];
@@ -1448,9 +1474,9 @@ test("before() leaves every matcher without tables or properties alone: the copy
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 5, frozen, and its rows are the eight the story spec names: seven everywhere, one inside a frame", () => {
+test("the shipped list is valid, at version 6, frozen, and its rows are the nine the story spec names: seven everywhere, two inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 5);
+  assert.equal(NEVER_LIST.version, 6);
   const ids = [
     "WRITE-POLICY-PROPERTY",
     "NEVER-EVIDENCE",
@@ -1462,17 +1488,17 @@ test("the shipped list is valid, at version 5, frozen, and its rows are the eigh
   ];
   assert.deepEqual(
     NEVER_LIST.rows.map((row) => `${row.scope} ${row.id}`),
-    [...ids.map((id) => `everywhere ${id}`), "frame WRITE-UNRESOLVED-TABLE"],
+    [...ids.map((id) => `everywhere ${id}`), "frame WRITE-UNRESOLVED-TABLE", "frame NEVER-TABLEUTILS-DROP"],
   );
   assert.ok(NEVER_LIST.rows.every((row) => row.rule === row.id));
-  // Outside a frame no flag unlocks the five; inside one, the frame's row too (B-036).
+  // Outside a frame no flag unlocks the seven; inside one, the frame's rows too (B-036, B-035).
   assert.deepEqual([...NEVER_RULES], ids);
   assert.deepEqual(
     neverRows().map((row) => row.id),
     ids,
   );
   assert.equal(neverRules(), NEVER_RULES);
-  assert.deepEqual([...neverRules({ frame: true })], [...ids, "WRITE-UNRESOLVED-TABLE"]);
+  assert.deepEqual([...neverRules({ frame: true })], [...ids, "WRITE-UNRESOLVED-TABLE", "NEVER-TABLEUTILS-DROP"]);
   assert.deepEqual(neverRows({ frame: true }), NEVER_LIST.rows);
   assert.ok(Object.isFrozen(NEVER_LIST) && Object.isFrozen(NEVER_LIST.rows));
   for (const row of NEVER_LIST.rows) {
@@ -1484,6 +1510,9 @@ test("the shipped list is valid, at version 5, frozen, and its rows are the eigh
   }
   assert.throws(() => {
     NEVER_LIST.rows[1].match[0].tables.push("x");
+  }, TypeError);
+  assert.throws(() => {
+    NEVER_LIST.rows.find((row) => row.id === "NEVER-TABLEUTILS-DROP").match[0].calls.push("x.y");
   }, TypeError);
 });
 
@@ -1561,7 +1590,96 @@ test("an invalid list is refused whole, and each problem is named", () => {
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 5);
+  assert.equal(validateNeverList(good).version, 6);
+});
+
+test("B-035: a call pattern whose class starts with global. or ends in .prototype is refused: a place strips both from the call it resolves, so it could never match", () => {
+  const good = JSON.parse(read("src/never/never-v1.json"));
+  const at = good.rows.findIndex((row) => row.id === "NEVER-TABLEUTILS-DROP");
+  assert.deepEqual(good.rows[at].match[0].calls, ["tableutils.drop*"]);
+  const where = `rows\\[${at}\\]\\.match\\[0\\]`;
+  const problems = (key, list) => {
+    const copy = structuredClone(good);
+    copy.rows[at].match[0][key] = list;
+    return neverListProblems(copy).join("\n");
+  };
+  for (const [key, pattern] of [
+    ["calls", "global.tableutils.drop*"],
+    ["calls", "tableutils.prototype.drop*"],
+    ["calls", "global.tableutils.prototype.drop"],
+    ["except", "global.tableutils.drop"],
+    ["except", "tableutils.prototype.drop"],
+  ]) {
+    const escaped = pattern.replace(/[.*]/g, (c) => `\\${c}`);
+    assert.match(problems(key, [pattern]), new RegExp(`${where}\\.${key}\\[0\\] "${escaped}" names its class with global\\. or \\.prototype`), pattern);
+  }
+  // B-259's forms stay valid: any receiver, a method prefix, any method, a dotted class, an exception.
+  assert.equal(problems("calls", ["*.drop*", "tableutils.*", "sn_atf.scheduledrunsexecutor.start", "global.drop"]), "");
+  assert.equal(problems("except", ["tableutils.droptable"]), "");
+  // A malformed row is refused whole: nothing runs with a list it cannot read.
+  const edited = structuredClone(good);
+  edited.rows[at].match[0].calls = ["global.tableutils.drop*"];
+  assert.throws(() => validateNeverList(edited), /names its class with global\. or \.prototype/);
+  // The call a place resolves from `global.TableUtils` or the prototype meets the pattern without either.
+  for (const cls of ["global.TableUtils", "TableUtils.prototype", "global.TableUtils.prototype"]) {
+    assert.equal(neverCallHit(cls, "drop", { frame: true })?.pattern, "tableutils.drop*", cls);
+  }
+});
+
+test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets TableUtils's drops in a frame only; outside one the drop keeps its tier X, and no place applies the row until B-947", () => {
+  const row = NEVER_LIST.rows.find((r) => r.id === "NEVER-TABLEUTILS-DROP");
+  assert.deepEqual([row.scope, row.rule, row.verified, row.match.map((m) => m.id)], ["frame", "NEVER-TABLEUTILS-DROP", true, ["tableutils-drop"]]);
+  const hits = (cls, method, place = { frame: true }) => {
+    const hit = neverCallHit(cls, method, place);
+    return hit ? [`${hit.row.id}:${hit.pattern}`] : [];
+  };
+  for (const [cls, method] of [
+    ["TableUtils", "drop"],
+    ["TableUtils", "dropAndClean"],
+    ["TableUtils", "dropTableAndExtensions"],
+    ["TableUtils", "dropTableAndSequence"],
+    ["global.TableUtils", "drop"],
+    [" TABLEUTILS ", "DROP"],
+  ]) {
+    assert.deepEqual(hits(cls, method), ["NEVER-TABLEUTILS-DROP:tableutils.drop*"], `${cls}.${method}`);
+  }
+  // Its neighbours: a read of TableUtils, other classes, and every call outside a frame.
+  for (const [cls, method] of [
+    ["TableUtils", "getTables"],
+    ["TableUtils", "tableExists"],
+    ["GlideTableUtils", "drop"],
+    ["x_acme_app.TableUtils", "drop"],
+    ["TableUtilsX", "drop"],
+  ]) {
+    assert.deepEqual(hits(cls, method), [], `${cls}.${method}`);
+  }
+  assert.deepEqual(hits("TableUtils", "drop", {}), []);
+  // The analyzer and its text scan match the calls of the rows of scope everywhere (B-259): outside a
+  // frame no call class of this row is catalogued for them, and in one the place that would is B-947's.
+  assert.ok(!neverCallClasses().has("tableutils") && neverCallClasses({ frame: true }).has("tableutils"));
+  assert.deepEqual(neverClassCallHits("TableUtils"), []);
+  assert.ok(!NEVER_RULES.has(row.rule));
+  assert.ok(!neverRows().includes(row) && neverRows({ frame: true }).includes(row));
+  // Outside a frame the analyzer keeps the drop at its tier, WRITE-SCHEMA (X), with its table; the frame row is not reported.
+  const p19 = "var t = 'x_acme_tmp';\nnew TableUtils(t).dropTableAndExtensions(t);\nreturn 1;";
+  const outside = judge(p19);
+  const schema = outside.findings.find((f) => f.rule === "WRITE-SCHEMA");
+  assert.deepEqual(
+    [outside.decision, schema?.action, schema?.resolve, schema?.unlock, schema?.table, schema?.never],
+    ["block", "block", "approve", "--allow WRITE-SCHEMA", "x_acme_tmp", undefined],
+  );
+  assert.ok(!outside.findings.some((f) => f.rule === row.rule || f.never));
+  // In a frame today B-967's read list refuses it before any request, whatever the flags; B-947 adds the row behind it.
+  const frame = { protected: false, frame: FRAME };
+  for (const flags of [{}, { write: true, reason: "approved", allow: ["WRITE-SCHEMA"], force: true }]) {
+    const framed = judge(p19, flags, frame);
+    assert.equal(framed.decision, "block", JSON.stringify(flags));
+    assert.ok(
+      framed.findings.some((f) => f.rule === "FRAME-READ-STRICT" && f.action === "block"),
+      JSON.stringify(flags),
+    );
+    assert.ok(!framed.findings.some((f) => f.rule === row.rule), JSON.stringify(flags));
+  }
 });
 
 test("names are matched trimmed and in any case; a property is taken by the first matcher that names it", () => {
@@ -1757,8 +1875,10 @@ function classScripts(matcher) {
 const CONSENTS = ["write", "allow", "force", "comment"];
 const subsets = (items) => items.reduce((all, item) => [...all, ...all.map((subset) => [...subset, item])], [[]]);
 
+// Every row in the context it applies in; a frame row's calls wait for a place in a frame (B-947, B-035).
 for (const row of NEVER_LIST.rows) {
   for (const matcher of row.match) {
+    if (!applies(row, matcher, PLACES.analyzer)) continue;
     test(`${row.id} (${matcher.id}): each form is refused on unprotected and protected profiles under every combination of --write, --allow, --force, --allow-heavy and a comment`, () => {
       for (const base of scriptsOf(matcher)) {
         const plain = judge(base, {}, contextOf(row));
@@ -1798,6 +1918,7 @@ for (const row of NEVER_LIST.rows) {
 
 for (const row of NEVER_LIST.rows) {
   for (const matcher of row.match) {
+    if (!applies(row, matcher, PLACES.fallback)) continue;
     test(`${row.id} (${matcher.id}): each form is refused by the text scan when the script does not parse, with the flags that force the rest and a comment`, () => {
       for (const base of scriptsOf(matcher)) {
         PLACES.fallback.refuses(row, base);
@@ -2934,7 +3055,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 5). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 6). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -2943,7 +3064,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 5). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 6). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],

@@ -15,7 +15,7 @@
 
 import { WRITE_NO_ROLLBACK_FIX, WRITE_NO_ROLLBACK_MESSAGE } from "../../rollback-text.js";
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
-import { effectsAt, lookupMethod, matchesPattern, matchesTable, memberEffects, tableEffects, type EffectMatch } from "../api.js";
+import { dropWord, effectsAt, lookupMethod, matchesPattern, matchesTable, memberEffects, tableEffects, type EffectMatch } from "../api.js";
 import { calledMember, isCalled } from "../ast.js";
 import { memberNameOf, takenFlow, takenMethod, type MethodRun } from "../invocations.js";
 import updateCaptureData from "../data/update-capture.json" with { type: "json" };
@@ -202,7 +202,8 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
     const flow = takenFlow(node, ctx);
     if (flow === undefined) return;
     const matches = memberEffects(node, undefined, ctx).filter((match) => match.entry.rule !== null);
-    if (matches.length === 0) return;
+    // A word only TableUtils's `drop*` row matches (`dropdown`) handed straight to a function is no write (B-035).
+    if (matches.length === 0 || (flow === "function" && dropWord(matches, ctx))) return;
     const what = sourceName(node) || `….${memberNameOf(node, ctx.values) ?? ""}`;
     const helpers = matches.filter(isHelper);
     if (helpers.length > 0 && !isCalled(node, ctx.ancestors) && (flow !== "escaped" || helpers.some((match) => match.via === "class"))) {

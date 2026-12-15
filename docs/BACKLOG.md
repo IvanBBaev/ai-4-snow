@@ -20974,7 +20974,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   certain; a bound update there stays uncertain, as it is today.
 - **Tests to add:** the three forms and the two neighbours.
 
-### FIX-137 — Modules that came later join the review paths, and a test finds the next one that does not
+### FIX-137 — Modules that came later join the review paths, and a test follows the imports of the listed ones
 - **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-120 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
 - **Sources:** FIX-118 moved a part of the masking to `src/mask-broken.ts`, which no line of
@@ -20987,22 +20987,29 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
     (`src/flags/write-ahead.ts`), the `--out` and spill files (`src/flags/out.ts`), the way of a POST
     (`src/flags/timeout.ts`), `add`'s protected or not (`src/flags/add.ts`); and B-340's check of the data
     policy (`src/flags/all-domains.ts`);
-  - the refusal of node's own flags (`src/node-guard.ts`, FIX-017), and the script that reads a run's
-    rollback handles (`src/rollback-handles.ts`, B-028): the list says that it holds every generator
-    of a posted script.
+  - the refusal of node's own flags (`src/node-guard.ts`, FIX-017), `history resolve`
+    (`src/history-resolve.ts`, which B-921 fills), and the script that reads a run's rollback handles with
+    its data (`src/rollback-handles.ts`, `src/horizon-defaults.json`, B-028): the list says that it holds
+    every generator of a posted script;
+  - what masks stored knowledge again when it is shown (`src/knowledge/{grep,view}.ts`,
+    `src/knowledge/pages/{flow,objects,policies,table}.ts`, B-250), what cleans the instance's strings for
+    a page and a diagram (`src/knowledge/pages/{core,mermaid}.ts`), and what withholds the names of
+    domains (`src/knowledge/domains.ts`, B-340).
 - **Files:** `docs/review-records/review-paths.txt`, `test/review-gate.test.js`; the gate stays as it is.
 - **What to do:**
-  1. The modules above join the list. The masking's and the history's lines match by name, so a file
-     split off either is listed from its first commit.
-  2. A test fails when a module of `src/` that the list gives as `security` imports one that the list
-     does not hold, and names both. Imports of types alone do not count. The exceptions stand in the
-     test, each with its reason.
+  1. The files above join the list, and so does `test/review-gate.test.js`, which pins it. The masking's
+     modules and the history's match by name, `src/mask*.ts` and `src/history-*.ts`.
+  2. A test fails when a module of `src/` that the list gives as `security` imports a file that the list
+     does not hold, a data file too, or when a module that the list does not hold imports one that masks
+     (`src/mask*.ts`, `src/mask/**`, `src/redact.ts`). It names both. Imports of types alone do not count. The exceptions stand in the test, each with its
+     reason.
 - **Acceptance criteria:**
-  1. A change to each module above needs a record, whatever its item's class.
-  2. On the list as it was, the test names `src/mask-broken.ts`, `src/keys.ts`, `src/input-hash.ts` and
-     `src/flags/out.ts`.
+  1. A change to each file above needs a record, whatever its item's class.
+  2. On the list as it was, the test names at least `src/mask-broken.ts`, `src/keys.ts`,
+     `src/input-hash.ts`, `src/flags/out.ts` and the six modules that mask stored knowledge again.
   3. No path leaves the list.
-- **Tests to add:** the test of point 2; the modules of point 1 in the test of the list's own content.
+- **Tests to add:** the test of point 2 and one of the forms of import it reads; the files of point 1 in
+  the test of the list's own content.
 
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·

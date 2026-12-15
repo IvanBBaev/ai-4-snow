@@ -11,7 +11,7 @@
       "const": "history purge"
     },
     "ok": {
-      "const": true
+      "type": "boolean"
     },
     "instance": {
       "type": "string"
@@ -23,15 +23,57 @@
     "kept": {
       "type": "integer",
       "minimum": 0
+    },
+    "failure": {
+      "const": "busy",
+      "description": "FIX-076: another process still held the journal's lock after the wait (10 s, and as long again when older entries need a scrub first), or the purge lost the lock before its write (exit 2). No entry was removed: run the purge again, once that process ends when the message names one."
+    },
+    "message": {
+      "type": "string"
+    },
+    "hint": {
+      "type": "string"
+    },
+    "startedAt": {
+      "type": "string",
+      "description": "failure busy: when the process that holds the lock took it (ISO 8601); absent when no process holds it, or its lock file gives no such time."
     }
   },
   "required": [
     "v",
     "command",
     "ok",
-    "instance",
-    "removed",
-    "kept"
+    "instance"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "ok": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "removed",
+      "kept"
+    ],
+    "properties": {
+      "failure": false,
+      "message": false,
+      "hint": false,
+      "startedAt": false
+    }
+  },
+  "else": {
+    "required": [
+      "failure",
+      "message",
+      "hint"
+    ],
+    "properties": {
+      "removed": false,
+      "kept": false
+    }
+  }
 }

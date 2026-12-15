@@ -5,7 +5,19 @@ import * as nodeFs from "node:fs";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
-import { acquireLock, claimFile, KEEP_EPOCHS, LOCK_GRACE_MS, LockBusyError, LockLostError, markFile, processAlive, retryFs } from "../build/lock.js";
+import {
+  acquireLock,
+  claimFile,
+  KEEP_EPOCHS,
+  LOCK_GRACE_MS,
+  LockBusyError,
+  LockLostError,
+  markFile,
+  namedHolder,
+  processAlive,
+  retryFs,
+  takenOverText,
+} from "../build/lock.js";
 import { LocalIoError } from "../build/fs/errors.js";
 import { tempDir } from "./support/tmp.mjs";
 
@@ -403,5 +415,25 @@ test("retryFs gives up after about 10 s, and never retries other errors or other
     const op = failing([code]);
     assert.throws(() => retryFs(op.fn, { platform, sleep: () => assert.fail("no sleep") }), new RegExp(code));
     assert.equal(op.calls(), 1);
+  }
+});
+
+test("FIX-076: a lock's messages name its holder only in the form this CLI writes: the file may hold any text", () => {
+  const good = { pid: 12, host: "build-7.example", startedAt: "2026-01-02T03:04:05.000Z" };
+  assert.deepEqual(namedHolder({ ...good, epoch: 3 }), good);
+  assert.deepEqual(namedHolder(undefined), {});
+  assert.equal(new LockBusyError("lock", good).message, "locked since 2026-01-02T03:04:05.000Z by process 12 on build-7.example");
+  assert.equal(
+    new LockLostError("lock", 1, good).message,
+    "the lock of epoch 1 was taken over by process 12 on build-7.example, started 2026-01-02T03:04:05.000Z",
+  );
+  assert.equal(takenOverText(good), " started 2026-01-02T03:04:05.000Z (process 12 on build-7.example)");
+  for (const pid of [0, -1, 1.5, "12", NaN]) assert.equal("pid" in namedHolder({ ...good, pid }), false, String(pid));
+  for (const text of ["planted text", "2026-01-01 (planted text)", "planted\ntext", "", 5]) {
+    const holder = { pid: 0, host: text, startedAt: text };
+    assert.deepEqual(namedHolder(holder), {}, String(text));
+    assert.equal(new LockBusyError("lock", holder).message, "locked by another process");
+    assert.equal(new LockLostError("lock", 1, holder).message, "the lock of epoch 1 was taken over by another process");
+    assert.equal(takenOverText(holder), " (another process)");
   }
 });

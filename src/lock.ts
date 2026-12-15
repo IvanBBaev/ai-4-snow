@@ -76,12 +76,40 @@ export interface Lock {
   release(): void;
 }
 
+/**
+ * What a holder's lock file says in the form this CLI writes: the file may hold anything, and messages print it, so
+ * a field of any other form is left out (FIX-076).
+ */
+export function namedHolder(holder: LockInfo | undefined): { pid?: number; host?: string; startedAt?: string } {
+  if (!holder) return {};
+  const { pid, host, startedAt } = holder;
+  const at = typeof startedAt === "string" ? Date.parse(startedAt) : NaN;
+  return {
+    ...(Number.isSafeInteger(pid) && pid > 0 ? { pid } : {}),
+    ...(typeof host === "string" && /^[a-z0-9][a-z0-9._-]{0,252}$/i.test(host) ? { host } : {}),
+    ...(!Number.isNaN(at) && new Date(at).toISOString() === startedAt ? { startedAt } : {}),
+  };
+}
+
+/** "process 12 on host", as far as the lock file names them. */
+export function processText(holder: LockInfo): string {
+  const { pid, host } = namedHolder(holder);
+  return `${pid === undefined ? "another process" : `process ${pid}`}${host === undefined ? "" : ` on ${host}`}`;
+}
+
+/** " started <time> (process 12 on host)" of a holder whose lock was taken over, as far as the lock file says. */
+export function takenOverText(holder: LockInfo): string {
+  const { startedAt } = namedHolder(holder);
+  return `${startedAt ? ` started ${startedAt}` : ""} (${processText(holder)})`;
+}
+
 export class LockBusyError extends Error {
   constructor(
     readonly file: string,
     readonly holder: LockInfo,
   ) {
-    super(`locked since ${holder.startedAt} by process ${holder.pid} on ${holder.host}`);
+    const { startedAt } = namedHolder(holder);
+    super(`locked${startedAt ? ` since ${startedAt}` : ""} by ${processText(holder)}`);
     this.name = "LockBusyError";
   }
 }
@@ -94,9 +122,10 @@ export class LockLostError extends Error {
     /** The holder that has the lock now, when another one does. */
     readonly holder?: LockInfo,
   ) {
+    const { startedAt } = namedHolder(holder);
     super(
       holder
-        ? `the lock of epoch ${epoch} was taken over by process ${holder.pid} on ${holder.host}, started ${holder.startedAt}`
+        ? `the lock of epoch ${epoch} was taken over by ${processText(holder)}${startedAt ? `, started ${startedAt}` : ""}`
         : `the lock of epoch ${epoch} expired before it was renewed, or its file is gone`,
     );
     this.name = "LockLostError";

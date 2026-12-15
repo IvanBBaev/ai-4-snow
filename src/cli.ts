@@ -72,6 +72,7 @@ import {
   appendHistory,
   HISTORY_VERSION,
   historyResultsWarning,
+  HistoryBusyError,
   newRunId,
   purgeHistory,
   readHistory,
@@ -80,6 +81,7 @@ import {
   type JournalFile,
 } from "./history.js";
 import { maskShown } from "./history-view.js";
+import { takenOverText, type LockOptions } from "./lock.js";
 import {
   agentStderr,
   dryRunSpillHint,
@@ -227,6 +229,8 @@ export interface CliDeps {
   fs?: CliFs;
   /** Whether a process id is alive, as lock.ts asks (absent: its processAlive): a test seam no variable or option reaches. */
   processAlive?: (pid: number) => boolean;
+  /** Options of the journal's lock (its wait, clock and file calls; FIX-076): a test seam no variable or option reaches. */
+  historyLock?: LockOptions;
   /**
    * The approval key's folder (B-913): tests inject it; absent, B-913 takes the OS default under
    * os.userInfo().homedir, which no AI4SNOW_* or XDG variable moves (OD-53 I4-U9). No variable or
@@ -528,6 +532,24 @@ function write(sink: TextSink, text: string): void {
 
 function print(ctx: Context, output: Output): void {
   write(ctx.io.stdout, render(output, { pretty: ctx.values.pretty, verbose: ctx.values.verbose, ascii: ctx.values.ascii }));
+}
+
+/** A purge that met the journal's lock (FIX-076): exit 2 `busy`, with every entry still there. */
+function purgeBusy(instance: string, { pid, startedAt }: HistoryBusyError): CliError {
+  const why =
+    pid === undefined
+      ? "another ai-4-snow process holds its journal's lock, or the purge lost it"
+      : `another ai-4-snow process (pid ${pid}${startedAt ? `, since ${startedAt}` : ""}) holds its journal's lock`;
+  return new CliError(
+    `no history entry of "${instance}" was removed: ${why}`,
+    EXIT.notRun,
+    "busy",
+    pid === undefined ? "run the purge again" : "run the purge again once that process ends",
+    {
+      instance,
+      ...(startedAt ? { startedAt } : {}),
+    },
+  );
 }
 
 /**
@@ -2934,7 +2956,13 @@ const COMMANDS: readonly Command[] = [
           before = Date.parse(ctx.values.before);
           if (Number.isNaN(before)) throw new UsageError(`--before must be a date, e.g. 2026-01-31: "${ctx.values.before}"`);
         }
-        const { removed, kept } = purgeHistory(name, ctx.home, before, historyOptions(ctx));
+        let counts: { removed: number; kept: number };
+        try {
+          counts = purgeHistory(name, ctx.home, before, historyOptions(ctx));
+        } catch (error) {
+          throw error instanceof HistoryBusyError ? purgeBusy(name, error) : error;
+        }
+        const { removed, kept } = counts;
         print(ctx, { v: 1, command: "history purge", ok: true, instance: name, removed, kept });
         return EXIT.ok;
       }
@@ -3512,7 +3540,7 @@ async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: {
       const purged = purgeReplacedBuilds(home, deps.now());
       for (const [instance, ids] of Object.entries(purged.deleted)) progress(`deleted ${ids.length} build(s) of "${instance}" masked by an older version`);
       for (const { instance, holder } of purged.tookOver)
-        write(io.stderr, `ai-4-snow: warning: took over a stale lock of "${instance}" started ${holder.startedAt} (process ${holder.pid} on ${holder.host})\n`);
+        write(io.stderr, `ai-4-snow: warning: took over a stale lock of "${instance}"${takenOverText(holder)}\n`);
     } catch {
       /* best effort, never the command's outcome (a clock that fails): a later asking command deletes them */
     }

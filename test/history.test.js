@@ -14,6 +14,7 @@ import {
   HISTORY_LOCK_TTL_MS,
   historyFile,
   historyFirstLineReads,
+  HistoryBusyError,
   purgeHistory,
   readHistory,
   scrubShape,
@@ -405,7 +406,7 @@ test("a full purge that fails leaves its file to the next history command, which
   writeOld(file);
   // The purge's own sweep leaves the file it is about to delete alone; then the lock wait fails.
   writeFileSync(`${file}.lock`, JSON.stringify({ pid: process.ppid, host: hostname(), startedAt: new Date().toISOString() }));
-  assert.throws(() => purgeHistory("dev", home, undefined, { lockWaitMs: 50 }), /locked by another ai-4-snow process/);
+  assert.throws(() => purgeHistory("dev", home, undefined, { lockWaitMs: 50 }), HistoryBusyError);
   assert.equal(readFileSync(file, "utf8"), `${oldLines().join("\n")}\n`);
   rmSync(`${file}.lock`);
   readHistory("prod", home);
@@ -564,7 +565,7 @@ test("B-022: a purge whose lock was taken over refuses the write it fences: the 
         return nodeFs.openSync(name, flags, mode);
       },
     };
-    assert.throws(() => purgeHistory("dev", home, before, { lock: { fs: racing } }), LockLostError);
+    assert.throws(() => purgeHistory("dev", home, before, { lock: { fs: racing } }), HistoryBusyError);
     assert.equal(readFileSync(file, "utf8"), text, "the file is as it was");
     assert.deepEqual(
       readdirSync(path.dirname(file)).filter((name) => name.includes(".tmp-")),

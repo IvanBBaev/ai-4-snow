@@ -17,7 +17,7 @@
 
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
-import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, type Lock, type LockOptions } from "../lock.js";
+import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, takenOverText, type Lock, type LockOptions } from "../lock.js";
 import { sentLine } from "../flags/timeout.js";
 import { MASK_VERSION } from "../mask/index.js";
 import type { NetworkCause } from "../net-errors.js";
@@ -174,17 +174,15 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
     lock = acquireLock(lockFile(profile.name, home), { ttlMs: DISCOVER_LOCK_TTL_MS, root, ...options.lock });
   } catch (error) {
     if (!(error instanceof LockBusyError)) throw error;
-    const { startedAt } = error.holder;
+    const { startedAt, pid } = namedHolder(error.holder);
     return {
       ok: false,
       failure: "busy",
-      message: `another discover of "${profile.name}" has been running since ${startedAt} (process ${error.holder.pid}); nothing was sent. Wait for it to finish, then check: ai-4-snow kb status -i ${profile.name}`,
-      startedAt,
+      message: `another discover of "${profile.name}" ${startedAt ? `has been running since ${startedAt}` : "is running"}${pid ? ` (process ${pid})` : ""}; nothing was sent. Wait for it to finish, then check: ai-4-snow kb status -i ${profile.name}`,
+      ...(startedAt ? { startedAt } : {}),
     };
   }
-  const warnings = lock.tookOver
-    ? [`took over a stale lock of a discover started ${lock.tookOver.startedAt} (process ${lock.tookOver.pid} on ${lock.tookOver.host})`]
-    : [];
+  const warnings = lock.tookOver ? [`took over a stale lock of a discover${takenOverText(lock.tookOver)}`] : [];
   try {
     const result = await discoverLocked(profile, options, lock);
     return warnings.length ? { ...result, warnings: [...warnings, ...(result.warnings ?? [])] } : result;
@@ -202,10 +200,12 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
  */
 function lostLock(name: string, error: LockLostError, warnings: string[]): DiscoverResult {
   const { holder } = error;
+  const { startedAt, pid } = namedHolder(holder);
+  const known = [...(pid ? [`process ${pid}`] : []), ...(startedAt ? [`started ${startedAt}`] : [])].join(", ");
   const message = holder
-    ? `another discover of "${name}" (process ${holder.pid}, started ${holder.startedAt}) took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing. Wait for that discover to finish, then check: ai-4-snow kb status -i ${name}`
+    ? `another discover of "${name}"${known ? ` (${known})` : ""} took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing. Wait for that discover to finish, then check: ai-4-snow kb status -i ${name}`
     : `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again; --resume continues from the last stored page: ai-4-snow discover -i ${name} --resume`;
-  return { ok: false, failure: "busy", message, ...(holder ? { startedAt: holder.startedAt } : {}), ...(warnings.length ? { warnings } : {}) };
+  return { ok: false, failure: "busy", message, ...(startedAt ? { startedAt } : {}), ...(warnings.length ? { warnings } : {}) };
 }
 
 /** The staging folder as extractInto's target, renewing the instance lock before each page it writes (B-022). */

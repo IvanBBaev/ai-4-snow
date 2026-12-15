@@ -2006,6 +2006,28 @@ test("a stale lock left by a dead discover is taken over with a warning", async 
   assert.equal(existsSync(lockFile("dev")), false);
 });
 
+test("FIX-076: text planted in the knowledge lock's file does not reach the output of discover", async () => {
+  const env = { AI4SNOW_HOME: process.env.AI4SNOW_HOME };
+  writeInstance(env, "dev");
+  mkdirSync(knowledgeDir("dev"), { recursive: true });
+  const plant = (startedAt, rest) => writeFileSync(lockFile("dev"), JSON.stringify({ pid: process.ppid, host: "planted host", startedAt, ...rest }));
+  const run = async (argv) => {
+    const out = await runCli([...argv, "-i", "dev"], { env, stdinIsTTY: true, fetchImpl: fakeInstance(extracted).fetchImpl });
+    assert.ok(!`${out.stdout}${out.stderr}`.includes("planted"), `${out.stdout}${out.stderr}`);
+    return out;
+  };
+  // Date.parse reads a comment in parentheses as part of a date.
+  const started = "2026-01-01 (planted text)";
+  plant(started, { expiresAt: new Date(Date.now() + 600_000).toISOString(), epoch: 1, token: "planted" });
+  const busy = await run(["discover"]);
+  assert.deepEqual([busy.exit, busy.json.failure, "startedAt" in busy.json], [2, "busy", false]);
+  assert.match(busy.json.message, new RegExp(`^another discover of "dev" is running \\(process ${process.ppid}\\); nothing was sent`));
+  plant(started, { expiresAt: "2026-01-01T00:00:00.000Z", epoch: 1, token: "planted" });
+  const { exit, json } = await run(["discover"]);
+  assert.equal(exit, 0, json.message);
+  assert.equal(json.warnings[0], `took over a stale lock of a discover (process ${process.ppid})`);
+});
+
 test("B-022: a discover whose lock was taken over after its TTL stops before its next write and publishes nothing", async () => {
   const previous = writeKnowledge("dev", "dev1", extracted, 10);
   const first = gated(fakeInstance(next).fetchImpl);

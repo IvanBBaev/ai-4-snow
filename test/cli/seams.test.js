@@ -56,7 +56,7 @@ function constant(source, name) {
 /** The property names of an object literal. */
 const keys = (literal) => literal.properties.map((p) => p.name?.text ?? p.name?.getText());
 
-const SEAMS = ["story", "readSecret", "now", "sleep", "fs", "processAlive", "approvalKeyDir", "observeApproval", "observeInvocation"];
+const SEAMS = ["story", "readSecret", "now", "sleep", "fs", "processAlive", "approvalKeyDir", "observeApproval", "observeInvocation", "historyLock"];
 /** A name as an option or variable might spell a seam's: case, dashes and underscores aside. */
 const squash = (name) => name.replace(/[-_]/g, "").toLowerCase();
 

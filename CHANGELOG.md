@@ -551,6 +551,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Fixed
 
+- `history purge` exits 2 with `failure: "busy"` when another process holds the journal's lock or takes
+  it over during the purge (FIX-076), and says that no entry was removed. It exited 70 `internal`, as the
+  second of two whole purges at once did; that one now reports `removed: 0`. Messages about a lock
+  name its holder only when the lock file gives it in the form ai-4-snow writes.
 - A pipe or a link to a device in the history folder no longer hangs every command that reads or
   writes the journal (FIX-058). The sweep leaves whatever is no regular file alone, with a warning;
   no open of a history file waits for a pipe, and `history` on a journal that is a pipe or a device

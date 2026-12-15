@@ -77,7 +77,7 @@ import { cleanUpTo, readCleanNote, removeCleanNote, signatureOf, tailDigest, wri
 import { INSTALL_KEY_FILE, keyedFingerprint, type DerivedKey } from "./keys.js";
 import { MASK_VERSION, maskLogLine, maskScript } from "./mask/index.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
-import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
+import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
 
 /** The version of every line this CLI appends (B-239: keyed fingerprints only). Readers take v2 lines too. */
 export const HISTORY_VERSION = 3;
@@ -1235,8 +1235,28 @@ function isScrubbed(file: string, options: SweepOptions): boolean {
 /** A history file's lock still held by another process after the wait (B-252; for an append, B-024). */
 export class HistoryLockedError extends Error {
   constructor(readonly holder: LockInfo) {
-    super(`the history file is locked by another ai-4-snow process (pid ${holder.pid}) since ${holder.startedAt}`);
+    const { pid, startedAt } = namedHolder(holder);
+    super(`the history file is locked by another ai-4-snow process${pid ? ` (pid ${pid})` : ""}${startedAt ? ` since ${startedAt}` : ""}`);
     this.name = "HistoryLockedError";
+  }
+}
+
+/**
+ * A purge that removed no entry (FIX-076): another process held the journal's lock for the whole wait, or took it over
+ * before the write that removes them. The holder's process id and start are there when its lock file names them in the
+ * form this CLI writes: the file may hold anything, and they are printed.
+ */
+export class HistoryBusyError extends Error {
+  readonly pid?: number;
+  readonly startedAt?: string;
+  constructor(holder: LockInfo | undefined) {
+    super("the journal is locked by another ai-4-snow process, or its lock was lost: no entry was removed");
+    this.name = "HistoryBusyError";
+    const { pid, startedAt } = namedHolder(holder);
+    // Without a process id the file is not one this CLI wrote: its time is the file's own, not a holder's.
+    if (pid === undefined) return;
+    this.pid = pid;
+    if (startedAt !== undefined) this.startedAt = startedAt;
   }
 }
 
@@ -1979,9 +1999,19 @@ function countEntries(file: string): number {
  * runs started before `before` (the rest is streamed into a rewrite scrubbed as the sweep scrubs,
  * each piece judged by the time of what it becomes: a dropped line by its own, and one without a
  * time stays until a whole purge). Either way the temporary files interrupted rewrites of the
- * file left are removed first, under the same lock (FIX-057). Returns counts of entries.
+ * file left are removed first, under the same lock (FIX-057). Returns counts of entries; HistoryBusyError, with every
+ * entry still there, when another process holds the lock after the wait or takes it over before the write (FIX-076).
  */
 export function purgeHistory(instance: string, home: string = dataHome(), before?: number, options: HistoryOptions = {}): { removed: number; kept: number } {
+  try {
+    return purgeLocked(instance, home, before, options);
+  } catch (error) {
+    if (error instanceof HistoryLockedError || error instanceof LockLostError) throw new HistoryBusyError(error.holder);
+    throw error;
+  }
+}
+
+function purgeLocked(instance: string, home: string, before: number | undefined, options: HistoryOptions): { removed: number; kept: number } {
   const file = historyFile(instance, home);
   sweepHistory(home, options, before === undefined ? file : undefined);
   if (!existsSync(file)) {
@@ -1991,6 +2021,8 @@ export function purgeHistory(instance: string, home: string = dataHome(), before
   const lock = lockHistory(file, options);
   try {
     removeOwnLeftovers(file, options);
+    // Another purge removed the file while this one waited for the lock.
+    if (!existsSync(file)) return { removed: 0, kept: 0 };
     if (before === undefined) {
       const removed = countEntries(file);
       lock.renew();

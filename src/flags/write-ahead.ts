@@ -9,14 +9,17 @@ import { pathsFor, type Env, type InstanceProfile } from "../config.js";
 import { isBrokenPipe, UsageError } from "../errors.js";
 import { appendHistory, historyFile, HistoryLockedError, type HistoryFs, type HistoryLine, type HistoryOptions } from "../history.js";
 import { journalKey } from "../keys.js";
-import { LockLostError } from "../lock.js";
+import { LockLostError, type LockOptions } from "../lock.js";
 import type { IoDetail } from "../output.js";
 
 /** What these functions read of the CLI's Context: a structural subset, so this file never imports cli.ts. */
 export interface HistoryContext {
   io: { stderr: { write(chunk: string): unknown } };
-  /** `fs` and `processAlive` are CliDeps' test seams, which no variable or option reaches: the durable append's file calls and its lock's liveness check. */
-  deps: { env: Env; platform: NodeJS.Platform; now: () => number; fs?: HistoryFs; processAlive?: (pid: number) => boolean };
+  /**
+   * `fs`, `processAlive` and `historyLock` are CliDeps' test seams, which no variable or option reaches: the durable append's file calls,
+   * and its lock's liveness check and options.
+   */
+  deps: { env: Env; platform: NodeJS.Platform; now: () => number; fs?: HistoryFs; processAlive?: (pid: number) => boolean; historyLock?: LockOptions };
   /** The data folder, which holds the history. */
   home: string;
 }
@@ -60,7 +63,7 @@ export function historyOptions(ctx: Pick<HistoryContext, "io" | "deps" | "home">
       write(ctx.io.stderr, `ai-4-snow: warning: ${message}\n`);
     },
     ...(ctx.deps.fs ? { fs: ctx.deps.fs } : {}),
-    ...(ctx.deps.processAlive ? { lock: { isAlive: ctx.deps.processAlive } } : {}),
+    lock: { ...(ctx.deps.processAlive ? { isAlive: ctx.deps.processAlive } : {}), ...ctx.deps.historyLock },
   };
 }
 

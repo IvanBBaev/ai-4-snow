@@ -1716,6 +1716,14 @@ The agent-eval harness (`eval/`: a PATH shim that logs every call, mock instance
 deterministic graders, the tasks T1–T20 and T27, and headless drivers for Claude Code, Codex
 and Copilot CLI) is described in [eval/README.md](eval/README.md).
 
+## Support
+
+ai-4-snow is built in my own time. If it saves you or your team time, you can support it:
+
+- **[GitHub Sponsors](https://github.com/sponsors/IvanBBaev)**: one-off or recurring, no platform fee (preferred).
+- **[Ko-fi](https://ko-fi.com/ivanbbaev)**: quick one-off support; also accepts PayPal.
+- **[Donatree](https://donatr.ee/ivanbbaev/)**: no account needed.
+
 ## Licence
 
 Copyright (C) 2026 Ivan Baev.

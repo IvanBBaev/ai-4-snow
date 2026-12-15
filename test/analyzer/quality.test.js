@@ -137,6 +137,32 @@ test("PERF-GETROWCOUNT is only info on a table the row counts say is small", () 
   );
 });
 
+// FIX-102: a timing test compares two runs on the same runner, best of three, so that the
+// machine's speed does not decide it. `ceilingMs` only guards against a catastrophe.
+const LINEAR_RATIO = 3.5;
+
+/** Asserts that `run(2n)` takes at most LINEAR_RATIO times `run(n)`; returns the last 2n result. */
+function assertLinear(run, n, ceilingMs) {
+  const best = (size) => {
+    let fastest = Infinity;
+    let result;
+    for (let i = 0; i < 3; i++) {
+      const started = performance.now();
+      result = run(size);
+      fastest = Math.min(fastest, performance.now() - started);
+    }
+    return { fastest, result };
+  };
+  const small = best(n);
+  const large = best(2 * n);
+  assert.ok(
+    large.fastest <= Math.max(small.fastest, 5) * LINEAR_RATIO,
+    `not linear: ${Math.round(small.fastest)} ms at ${n}, ${Math.round(large.fastest)} ms at ${2 * n}`,
+  );
+  assert.ok(large.fastest < budgetMs(ceilingMs), `${Math.round(large.fastest)} ms at ${2 * n}`);
+  return large.result;
+}
+
 test("PERF-HUGE-TABLE reads the filters of 64 queries of one variable one by one; past that a query on a huge table blocks (medium), in linear time (FIX-006)", () => {
   assert.equal(MAX_QUERIES_PER_RECORD, 64);
   const window = "gr.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));";
@@ -147,9 +173,7 @@ test("PERF-HUGE-TABLE reads the filters of 64 queries of one variable one by one
   assert.deepEqual(heavy(analyzeScript(script(64))), []);
   assert.deepEqual(heavy(analyzeScript(script(66))), ["67:medium", "68:medium"]);
   assert.equal(judge(script(66)).decision, "block");
-  const started = performance.now();
-  const many = analyzeScript(script(20_000));
-  assert.ok(performance.now() - started < budgetMs(2000), `${Math.round(performance.now() - started)} ms`);
+  const many = assertLinear((n) => analyzeScript(script(n)), 10_000, 20_000);
   assert.equal(heavy(many).length, 20_000 - 64);
 });
 
@@ -212,9 +236,7 @@ test("PERF-HUGE-TABLE stays linear with many writes of a helper's table and many
       "}",
       ...Array.from({ length: n }, () => "h('syslog');"),
     ].join("\n");
-  const started = performance.now();
-  const findings = analyzeScript(script(2000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
-  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  const findings = assertLinear((n) => analyzeScript(script(n)), 1000, 15_000).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
   assert.equal(findings.length, 64);
 });
 
@@ -229,26 +251,38 @@ test("PERF-HUGE-TABLE stays linear with many writes in one helper and many calls
       ...Array.from({ length: 64 }, () => "gr.query();"),
       ...Array.from({ length: n }, () => "reset();"),
     ].join("\n");
-  const started = performance.now();
-  const findings = analyzeScript(script(4000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
-  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  const findings = assertLinear((n) => analyzeScript(script(n)), 2000, 15_000).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
   assert.equal(findings.length, 64);
 });
 
-test("PERF-HUGE-TABLE stays linear with many conditions deep in nested ifs before 64 queries (FIX-006)", () => {
+test("PERF-HUGE-TABLE stays linear with many conditions deep in nested ifs before 64 queries (FIX-006, FIX-102)", () => {
   // Each condition's arms were compared with the query's one by one: 19 s at a depth of 600 with
-  // 6,000 conditions (about 10 s with 3,000).
-  const script = (depth, conditions) =>
+  // 6,000 conditions. Linear code costs the conditions times the depth whatever the number of
+  // queries; the quadratic form costs 64 queries times that: about 1 against 5 on the same runner.
+  const script = (queries) =>
     [
       "var gr = new GlideRecord('syslog');",
-      ...Array.from({ length: depth }, (_, i) => `if (A4S.params.a${i % 5}) {`),
-      ...Array.from({ length: conditions }, () => "gr.addQuery('level', 2);"),
-      ...Array.from({ length: 64 }, () => "gr.query();"),
-      ...Array.from({ length: depth }, () => "}"),
+      ...Array.from({ length: 600 }, (_, i) => `if (A4S.params.a${i % 5}) {`),
+      ...Array.from({ length: 3000 }, () => "gr.addQuery('level', 2);"),
+      ...Array.from({ length: queries }, () => "gr.query();"),
+      ...Array.from({ length: 600 }, () => "}"),
     ].join("\n");
-  const started = performance.now();
-  const findings = analyzeScript(script(600, 3000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
-  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  const rounds = { one: Infinity, many: Infinity };
+  let findings;
+  for (let i = 0; i < 3; i++) {
+    for (const [key, queries] of [
+      ["one", 1],
+      ["many", 64],
+    ]) {
+      const started = performance.now();
+      const analysis = analyzeScript(script(queries));
+      rounds[key] = Math.min(rounds[key], performance.now() - started);
+      if (queries === 64) findings = analysis.findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
+    }
+  }
+  // 1.0 to 1.25 measured for the linear code, 4.4 to 6 for the quadratic arm check.
+  assert.ok(rounds.many <= rounds.one * 2.5, `64 queries ${Math.round(rounds.many)} ms, 1 query ${Math.round(rounds.one)} ms`);
+  assert.ok(rounds.many < budgetMs(15_000), `${Math.round(rounds.many)} ms`);
   assert.equal(findings.length, 64);
 });
 
@@ -266,9 +300,7 @@ test("PERF-HUGE-TABLE stays linear with many records, 64 queries each, and many 
       "}",
       ...Array.from({ length: calls }, () => "reset();"),
     ].join("\n");
-  const started = performance.now();
-  const findings = analyzeScript(script(50_000)).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
-  assert.ok(performance.now() - started < budgetMs(1500), `${Math.round(performance.now() - started)} ms`);
+  const findings = assertLinear((n) => analyzeScript(script(n)), 25000, 15_000).findings.filter((f) => f.rule === "PERF-HUGE-TABLE");
   // Past 16 calls the helper may have run before each query (fail closed).
   assert.equal(findings.length, records * 64);
   // A function called 130,000 times is a finding, not an analyzer failure.
@@ -397,9 +429,7 @@ test("names longer than 64 characters are never a typo: two 24 000-character nam
     doc.analysis.findings.map((f) => `${f.rule}:${f.action}`),
     ["CORR-UNDEFINED-VAR:warn"],
   );
-  const started = performance.now();
-  assert.equal(judge(script(24_000)).decision, "warn");
-  assert.ok(performance.now() - started < budgetMs(1000), `${Math.round(performance.now() - started)} ms`);
+  assert.equal(assertLinear((n) => judge(script(n)), 12_000, 10_000).decision, "warn");
   // Up to 64 characters a near name is still the typo that blocks.
   assert.equal(actionOf(judge(script(64)), "CORR-UNDEFINED-VAR"), "block");
   assert.equal(actionOf(judge(script(65)), "CORR-UNDEFINED-VAR"), "warn");

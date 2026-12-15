@@ -19933,6 +19933,29 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      how this was checked.
 - **Tests to add:** none beyond the change.
 
+### FIX-102 — FIX-006's PERF-HUGE-TABLE linearity tests assert linearity, not milliseconds
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-006 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** branch gates on 2026-12-15. FIX-006's linearity tests in
+  `test/analyzer/quality.test.js` (the cases at about lines 140, 205, 221, 238 and 255) assert
+  wall-clock budgets, `budgetMs(2000)` and `budgetMs(1500)`, which scale only under coverage
+  (`test/support/timing.mjs`), so a loaded runner fails them with no defect in the analyzer.
+  B-275's gate (run 49440924007, Windows on Node 22.13.0) failed only on two of them, at 2,147 ms
+  and 1,504 ms; FIX-055's and FIX-002's runs were red in 3 of 4 runs on Windows 22.13.0 and on
+  Node 26 on Ubuntu. Until this lands, every gate that runs the analyzer suite is a coin toss.
+- **Files:** `test/analyzer/quality.test.js`; `src/analyzer` stays as it is.
+- **What to do:**
+  1. Each of these cases asserts linearity, not milliseconds: it times the analysis at size n and
+     at 2n, the best of 3 runs each, and checks that the ratio stays under a bound that a linear
+     analysis meets on a loaded runner and a quadratic one does not.
+  2. An absolute ceiling stays only as a catastrophe guard, about ten times today's budget.
+  3. Every other assertion of these cases stays as it is.
+- **Acceptance criteria:**
+  1. The cases pass 20 runs in a row with four runs of the file in parallel on one machine, and
+     with the machine kept busy.
+  2. A quadratic analysis, forced on purpose, fails the ratio check. The Outcome shows how.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no

@@ -120,6 +120,9 @@ export interface CappedResult {
   shape: unknown;
 }
 
+/** A boolean property as the wrapper parses it: trimmed, case-insensitive `true` or `false`; anything else is unknown, which a run reports by leaving it out. */
+export type PropertyFlag = "true" | "false";
+
 export interface ParsedOutput {
   /**
    * A marker of this run was read (result, error, capped or meta: the wrapper prints them only
@@ -147,6 +150,9 @@ export interface ParsedOutput {
   platformLog?: string[];
   /** Anomalies in the output, e.g. more than one wrapper marker. */
   warnings?: string[];
+  /** glide.installation.production and glide.email.smtp.active as the run read them (B-268); absent when the run could not tell: neither is then true or false. */
+  production?: PropertyFlag;
+  smtp?: PropertyFlag;
   /** The instance's glide.buildtag, from the meta marker. */
   build?: string;
   /** instance_name, instance_id and the session domain, from the meta marker. */
@@ -932,6 +938,10 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
   }
   const instanceTime = instanceTimeOf(value.instanceTime);
   if (instanceTime) parsed.instanceTime = instanceTime;
+  for (const key of ["production", "smtp"] as const) {
+    const flag = value[key];
+    if (flag === "true" || flag === "false") parsed[key] = flag;
+  }
   if (typeof value.converted === "number" && value.converted > 0) {
     parsed.warnings = [
       ...(parsed.warnings ?? []),

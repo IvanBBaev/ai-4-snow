@@ -24,7 +24,7 @@ const MAX_READS = 1000;
 /** The uses followed for one taken method; past it the method is not followed. */
 const MAX_USES = 256;
 
-/** The arguments kept for a bound method; the rules read the first ones only. */
+/** The arguments kept for a bound method. Most rules read the first ones only; one that reads them all asks for `cut`. */
 const MAX_BOUND_ARGS = 8;
 
 /** What the resolution needs; a rule's walk context satisfies it. */
@@ -48,12 +48,14 @@ export interface MethodRun {
   readonly args: readonly Argument[];
   /** True when the method does not run through a call or a tag of the member itself. */
   readonly detached: boolean;
+  /** True when the method is bound with arguments that `args` leaves out: more than MAX_BOUND_ARGS, or in a spread. */
+  readonly cut: boolean;
 }
 
 /** A method taken as a value, and what `.bind` gave it. */
 interface Taken {
   readonly member: MemberExpression;
-  readonly bound?: { readonly on: AnyNode | undefined; readonly args: readonly Argument[] };
+  readonly bound?: { readonly on: AnyNode | undefined; readonly args: readonly Argument[]; readonly cut: boolean };
 }
 
 /**
@@ -180,11 +182,16 @@ function takenBy(expr: AnyNode, ctx: InvocationContext, depth = 0): TakenSet {
       if (callee.type !== "MemberExpression" || memberNameOf(callee, ctx.values) !== "bind") return NOTHING;
       const on = argumentsFrom(e.arguments, 0)[0];
       const args = argumentsFrom(e.arguments, 1);
+      const spread = e.arguments.some((arg) => arg.type === "SpreadElement");
       const { cycles } = resolved;
       const { methods, more, rebound } = next(callee.object);
       return {
         // A bound method keeps its first `this`; a later bind only adds arguments.
-        methods: methods.map(({ member, bound }): Taken => ({ member, bound: { on: bound ? bound.on : on, args: joined(bound?.args ?? [], args) } })),
+        methods: methods.map(({ member, bound }): Taken => {
+          const before = bound?.args ?? [];
+          const cut = bound?.cut === true || spread || before.length + args.length > MAX_BOUND_ARGS;
+          return { member, bound: { on: bound ? bound.on : on, args: joined(before, args), cut } };
+        }),
         // A method bound again and again in a cycle (`f = f.bind(gr, x)`) has more arguments than one turn gives it.
         more,
         rebound: rebound || cycles !== resolved.cycles,
@@ -263,6 +270,7 @@ function findRuns(node: CallNode, ctx: InvocationContext): MethodRun[] {
     on: t.bound ? t.bound.on : on,
     args: t.bound ? joined(t.bound.args, rest) : rest,
     detached: true,
+    cut: t.bound?.cut === true,
   });
   /** The runs of what `expr` may be, and of its methods on any value when some of it is not read (fail closed). */
   const runsOf = (expr: AnyNode, on: AnyNode | undefined, rest: readonly Argument[]): MethodRun[] => {
@@ -272,14 +280,14 @@ function findRuns(node: CallNode, ctx: InvocationContext): MethodRun[] {
     if (more) resolved.others.add(node);
     resolved.partial.add(node);
     const members = new Set(methods.map((t) => t.member));
-    return [...runs, ...[...members].map((member) => run({ member, bound: { on: undefined, args: UNSEEN } }, undefined, UNSEEN))];
+    return [...runs, ...[...members].map((member) => run({ member, bound: { on: undefined, args: UNSEEN, cut: true } }, undefined, UNSEEN))];
   };
   if (isReflectApply(called, ctx)) {
     const [method, on, list] = given;
     return method && node.type === "CallExpression" ? runsOf(method, on, argumentList(list)) : [];
   }
   if (called.type !== "MemberExpression") return runsOf(called, undefined, given);
-  const direct: MethodRun = { member: called, at: called.property, on: called.object, args: given, detached: false };
+  const direct: MethodRun = { member: called, at: called.property, on: called.object, args: given, detached: false, cut: false };
   const method = memberNameOf(called, ctx.values);
   if (method !== "call" && method !== "apply") return [direct];
   const on = node.type === "CallExpression" ? given[0] : undefined;
@@ -294,6 +302,8 @@ function findRuns(node: CallNode, ctx: InvocationContext): MethodRun[] {
 interface Uses {
   runs: boolean;
   calls: boolean;
+  /** Its own `.call`, `.apply` or `.bind` is taken without a call (`gr.update.call.call(…)`). */
+  borrowed: boolean;
   lost: boolean;
 }
 
@@ -324,7 +334,7 @@ function readsOf(binding: Binding, resolved: Resolved): readonly Identifier[] {
 function usesOf(member: MemberExpression, ctx: InvocationContext & { readonly program: AnyNode }): Uses {
   const resolved = resolvedOf(ctx);
   const parents = parentsOf(ctx.program, resolved);
-  const uses: Uses = { runs: false, calls: false, lost: false };
+  const uses: Uses = { runs: false, calls: false, borrowed: false, lost: false };
   const seen = new Set<Binding>();
   const queue: AnyNode[] = [member];
   const called = (call: CallNode): void => {
@@ -346,7 +356,7 @@ function usesOf(member: MemberExpression, ctx: InvocationContext & { readonly pr
   for (let node = queue.pop(); node; node = queue.pop()) {
     for (let child: AnyNode = node; ;) {
       // Past the bound it may run anywhere (fail closed).
-      if (++steps > MAX_USES) return { runs: uses.runs, calls: true, lost: true };
+      if (++steps > MAX_USES) return { ...uses, calls: true, lost: true };
       const p = parents.get(child);
       if (!p) break;
       if (passesOn(p, child)) child = p;
@@ -373,8 +383,10 @@ function usesOf(member: MemberExpression, ctx: InvocationContext & { readonly pr
           call = parents.get(outer);
         }
         const calls = (call?.type === "CallExpression" && call.callee === outer) || (call?.type === "TaggedTemplateExpression" && call.tag === outer);
-        if (!calls || (name !== "call" && name !== "apply" && name !== "bind")) {
+        const own = name === "call" || name === "apply" || name === "bind";
+        if (!calls || !own) {
           uses.lost = true;
+          if (own) uses.borrowed = true;
           break;
         }
         if (name !== "bind" || call!.type !== "CallExpression") {
@@ -431,6 +443,16 @@ export function takenFlow(
   if (p?.type === "ThrowStatement" || (p?.type === "PropertyDefinition" && p.value === child)) return "escaped";
   if (p?.type !== "MemberExpression" || p.object !== child) return undefined;
   return isCalled(p, ancestors.slice(0, i)) ? "escaped" : undefined;
+}
+
+/**
+ * True when the method of `member` reaches a call that `methodRuns` does not read completely: past a
+ * bound, bound again into its own variable, or through its own `.call`, `.apply` or `.bind` taken as
+ * a value. What it is given there may be anything. A method handed to other code is not one of these.
+ */
+export function runsUnread(member: MemberExpression, ctx: InvocationContext & { readonly program: AnyNode }): boolean {
+  const { calls, borrowed } = usesOf(member, ctx);
+  return calls || borrowed;
 }
 
 /**

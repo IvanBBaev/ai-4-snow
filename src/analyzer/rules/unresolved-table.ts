@@ -46,7 +46,7 @@ import type { Binding } from "../scope.js";
 import type { Position } from "../types.js";
 import { aliasedGlobalName, globalName } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
-import { NEVER_OPS, normalizeNeverName, type NeverOp } from "../../never/index.js";
+import { NEVER_OPS, type NeverOp } from "../../never/index.js";
 import { CALLED_FACT, TIER_X, tableMessage } from "./dangerous.js";
 import { NEVER_DML_METHODS, NEVER_FIX, isScriptFunction, neverGlobalOps, neverMethodOps, opsOfNames, opsOfThisCall, verbOf } from "./never.js";
 import { globalNames, valueParts } from "./global-names.js";
@@ -531,8 +531,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       let rules = rulesOfTable.get(table);
       if (!rules) {
         const byRule = new Map<string, TableEntry>();
-        for (const entry of tableEffects(normalizeNeverName(table)))
-          for (const rule of entry.rules) if (TIER_X.has(rule) && !byRule.has(rule)) byRule.set(rule, entry);
+        for (const entry of tableEffects(table)) for (const rule of entry.rules) if (TIER_X.has(rule) && !byRule.has(rule)) byRule.set(rule, entry);
         rulesOfTable.set(table, (rules = byRule));
       }
       for (const [rule, entry] of rules) {

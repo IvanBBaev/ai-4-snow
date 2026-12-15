@@ -15,7 +15,7 @@
 
 import { WRITE_NO_ROLLBACK_FIX, WRITE_NO_ROLLBACK_MESSAGE } from "../../rollback-text.js";
 import type { AnyNode, MemberExpression, ObjectPattern } from "../../../vendor/acorn/acorn.mjs";
-import { effectsAt, lookupMethod, matchesPattern, memberEffects, tableEffects, type EffectMatch } from "../api.js";
+import { effectsAt, lookupMethod, matchesPattern, matchesTable, memberEffects, tableEffects, type EffectMatch } from "../api.js";
 import { calledMember, isCalled } from "../ast.js";
 import { memberNameOf, takenFlow, takenMethod, type MethodRun } from "../invocations.js";
 import updateCaptureData from "../data/update-capture.json" with { type: "json" };
@@ -69,20 +69,24 @@ export const UPDATE_CAPTURE: { readonly tracked: readonly CaptureEntry[]; readon
 /** `tracked`: an application file; `free`: a data table; `unknown`: neither is known. */
 export type Capture = "tracked" | "free" | "unknown";
 
-/** Whether a record write on `table` is captured in an update set; null is a table not known. */
+/**
+ * Whether a record write on `table` is captured in an update set; null is a table not known. A
+ * `tracked` name matches in any case; a `free` one only as it is spelled, because it clears the
+ * write (FIX-096).
+ */
 export function updateCapture(table: string | null, parentOf?: (table: string) => string | undefined): Capture {
   if (table === null) return "unknown";
-  const direct = (entries: readonly CaptureEntry[]): boolean => entries.some((e) => matchesPattern(e.table, table));
-  if (direct(UPDATE_CAPTURE.tracked)) return "tracked";
-  if (direct(UPDATE_CAPTURE.free)) return "free";
+  const name = table.trim();
+  if (UPDATE_CAPTURE.tracked.some((e) => matchesTable(e.table, name))) return "tracked";
+  if (UPDATE_CAPTURE.free.some((e) => matchesPattern(e.table, table))) return "free";
   if (!parentOf) return "unknown";
   const seen = new Set<string>([table]);
   for (let parent = parentOf(table); parent && !seen.has(parent); parent = parentOf(parent)) {
     seen.add(parent);
     const ancestor = parent;
-    const inherited = (entries: readonly CaptureEntry[]): boolean => entries.some((e) => e.descendants === true && matchesPattern(e.table, ancestor));
-    if (inherited(UPDATE_CAPTURE.tracked)) return "tracked";
-    if (inherited(UPDATE_CAPTURE.free)) return "free";
+    const trimmed = ancestor.trim();
+    if (UPDATE_CAPTURE.tracked.some((e) => e.descendants === true && matchesTable(e.table, trimmed))) return "tracked";
+    if (UPDATE_CAPTURE.free.some((e) => e.descendants === true && matchesPattern(e.table, ancestor))) return "free";
   }
   return "unknown";
 }

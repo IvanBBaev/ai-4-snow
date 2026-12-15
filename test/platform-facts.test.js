@@ -9,10 +9,12 @@
 // table that a blank line splits, that lacks its delimiter row or that has a row without its leading
 // pipe, so that no row escapes the checks. B-153 (OD-63 E3-Q1; OD-58 I4-Q30): one window line above
 // the table, `D6 ended <date>` and nothing else, and a row seen only on employer instances stays
-// provisional until a PDI observes it.
+// provisional until a PDI observes it. FIX-096: an assumption nobody has observed has its own form: its
+// result is `not observed: assumed by <item>` and nothing else, every field of a probe is `none`, and
+// it is provisional, so an observed fact cannot take it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const register = readFileSync(new URL("../docs/verification/platform-facts.md", import.meta.url), "utf8");
 
@@ -39,6 +41,11 @@ const SOURCES = ["validation", "employer", "pdi"];
 const SYS_ID = /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/i;
 /** The day OD-63 (E3-Q1) ended the validation window; only a decision epoch changes it. */
 const D6_ENDED = "2026-12-13";
+/** The whole result of an assumption: a fact a check rests on that nobody has observed (FIX-096). */
+const ASSUMED = /^not observed: assumed by ([A-Z]+-\d+)$/;
+/** The fields an assumption has none of: what a probe or an instance would fill. */
+const PROBED = ["generator", "script sha256", "CLI commit", "oracle", "control", "family", "patch", "domain separation", "session zone", "source"];
+const isItem = (id) => id !== undefined && existsSync(new URL(`../docs/backlog/${id}.md`, import.meta.url));
 const WINDOW_LINE = (date) => `Employer instances are no longer used: D6 ended ${date}; their facts stay \`provisional\` until a PDI observes them.`;
 /** A line that speaks of the window: it must be the one window line. */
 const WINDOWISH = /D6|no longer used|window/i;
@@ -131,7 +138,13 @@ function problems(text) {
     if (status && !STATUSES.includes(status)) fail(`the status ${status} is not one of ${STATUSES.join(", ")}`);
     const source = row.get("source");
     const sources = source.split(",").map((entry) => entry.trim());
-    if (source && (sources.some((entry) => !SOURCES.includes(entry)) || new Set(sources).size !== sources.length)) {
+    const assumed = row.get("result").startsWith("not observed");
+    if (assumed) {
+      if (!isItem(ASSUMED.exec(row.get("result"))?.[1])) fail('the result is not "not observed: assumed by <item>" with an item of the backlog');
+      if (status !== "provisional") fail("an assumption nobody has observed is provisional");
+      for (const column of PROBED) if (row.get(column) !== "none") fail(`an assumption has no ${column}: none`);
+    }
+    if (!assumed && source && (sources.some((entry) => !SOURCES.includes(entry)) || new Set(sources).size !== sources.length)) {
       fail(`the source ${source} is not ${SOURCES.join(", ")} or a list of them`);
     }
     if (STATUSES.includes(status) && status !== "provisional") {
@@ -142,7 +155,7 @@ function problems(text) {
       fail("a fact seen only on an employer instance stays provisional until a PDI observes it");
     }
     const family = row.get("family");
-    if (family && !row.get("result").startsWith(`observed on one instance of family ${family}`)) {
+    if (!assumed && family && !row.get("result").startsWith(`observed on one instance of family ${family}`)) {
       fail(`the result does not open with "observed on one instance of family ${family}"`);
     }
     const hashes = row.get("script sha256");
@@ -211,6 +224,29 @@ test("a source other than validation, employer or pdi fails", () => {
   for (const source of [...SOURCES, "validation, pdi"]) {
     assert.deepEqual(problems(plant({ source, status: "provisional", gates: "nothing" })), [], source);
   }
+});
+
+test("an assumption nobody has observed: its item and nothing else, no field of a probe, provisional (FIX-096)", () => {
+  const none = Object.fromEntries(PROBED.map((column) => [column, "none"]));
+  const assumption = { ...none, result: "not observed: assumed by FIX-096", status: "provisional", gates: "nothing" };
+  assert.deepEqual(problems(plant(assumption)), []);
+  const form = /the result is not "not observed: assumed by <item>" with an item of the backlog$/m;
+  const cases = [
+    ...[
+      "not observed",
+      "not observed on one instance of family Zurich: yes",
+      "not observed: assumed by FIX-99999",
+      "not observed: assumed by FIX-096; seen on one employer instance of family Zurich: yes",
+      "not observed: assumed by FIX-096, observed on one instance of family Zurich: yes",
+    ].map((result) => [{ result }, form]),
+    [{ status: "observed" }, /an assumption nobody has observed is provisional$/m],
+    ...PROBED.map((column) => [{ [column]: FILLED[column] ?? "5" }, new RegExp(`an assumption has no ${column}: none$`, "m")]),
+    [{ gates: "a planted switch" }, /a provisional row gates nothing$/m],
+    // Without the assumption's result, a row still needs a source and the register form.
+    [{ result: "observed on one instance of family none: yes" }, /the source none is not validation, employer, pdi or a list of them$/m],
+    [{ result: "assumed by FIX-096" }, /the result does not open with "observed on one instance of family none"/],
+  ];
+  for (const [changes, expected] of cases) assert.match(problemsOf({ ...assumption, ...changes }), expected, JSON.stringify(changes));
 });
 
 test("`none` in a row that is not provisional fails; a provisional row may hold it", () => {

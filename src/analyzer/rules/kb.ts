@@ -50,8 +50,11 @@
 // Precision first: a receiver the analyzer cannot type, a table name that is not a literal, a
 // view or remote table, a table without field rows, a `ref_` downcast, a pseudo-field and a hop
 // through a non-reference field (CORR-DOTWALK-UNKNOWN) are not reported. A table the script
-// checks with isValid() or gs.tableExists() is not reported as unknown, but its fields are still
-// checked; a field it checks with isValidField() is not reported on the receiver's tables
+// checks with isValid() or gs.tableExists() is not reported as unknown on a run in read mode
+// only: in write mode (`write`: --write, or a W or X finding, B-255) or in a script with a write
+// the analyzer cannot rule out, named or not, that check exempts no table the knowledge lacks,
+// whose fields nothing checks (FIX-123). The fields of a known table are checked whatever the
+// script checks; a field it checks with isValidField() is not reported on the receiver's tables
 // (FIX-010).
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
@@ -541,8 +544,17 @@ function tablesOf(values: ValueSet, kind: "GR" | "GQ"): string[] | undefined {
 type Resolution =
   { ok: true; table: string; field?: FieldDef } | { ok: false; child: boolean; table: string; segment: string; at: number; below: string[]; column?: string };
 
+/** Where the rule leaves what the analysis reports beside its findings: set in `finish`. */
+export interface KbSink {
+  /**
+   * A check that a table exists kept a table the knowledge lacks from KB-UNKNOWN-TABLE, on a run
+   * the rule was not told is in write mode (FIX-123).
+   */
+  checkExempted?: true;
+}
+
 /** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. Without knowledge, only fields written as labels (FIX-008). */
-export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?: boolean } = {}): WalkRule {
+export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?: boolean; write?: boolean; sink?: KbSink } = {}): WalkRule {
   const tableUses: TableUse[] = [];
   const fieldUses: FieldUse[] = [];
   const queryUses: Array<Use & { query: string; tables: string[]; binding?: number | string; record?: AnyNode; own?: true }> = [];
@@ -1145,8 +1157,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         : " The run checks it on the instance before the script's first line and stops if it is missing.";
       const touched = new Set(tableUses.map((u) => u.table).filter((t) => schema.hasTable(t)));
 
-      // A table guard (isValid(), gs.tableExists()) proves only that the table exists: it silences
-      // its KB-UNKNOWN-TABLE below, never the checks of its fields (FIX-010).
+      // A table guard (isValid(), gs.tableExists()) proves only that the table exists: it never
+      // turns off the checks of its fields (FIX-010); it exempts a table the knowledge lacks from
+      // KB-UNKNOWN-TABLE on a run in read mode only (below, FIX-123).
       const checkable = (table: string): boolean => {
         const def = schema.table(table);
         return Boolean(def) && def!.kind === "table" && schema.fields(table).length > 0;
@@ -1213,7 +1226,8 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       };
       // A possible write (a member taken under a key the analyzer cannot read) counts only in a
       // script with a write the analyzer cannot rule out (see `writing`, and every write it
-      // records). A script with none only reads, and keeps its verdict (review round 2).
+      // records). A script with none only reads, and keeps its verdict (review round 2), and a
+      // table check of its own (FIX-123, below).
       const ruledIn = writing || writes.some((w) => !w.maybe);
       const reader = filters.reader(ctx, keysOf);
       const reachMemo = new Map<string, Reach | undefined>();
@@ -1835,8 +1849,18 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
 
       // A knowledge read that fails must not stop the analysis: the KB checks are skipped.
       try {
+        // FIX-123: a check that a table exists exempts a table the knowledge lacks on a run in read
+        // mode only: never in write mode (`write`, which judgeScript also passes for a W or X
+        // finding such as `eval(…)` that --allow runs without --write), nor in a script with a
+        // write the analyzer cannot rule out (`ruledIn`), named or not (`gr[m]()`).
+        const checksExempt = !options.write && !ruledIn;
         for (const use of tableUses) {
-          if (schema.hasTable(use.table) || guardedTables.has(use.table)) continue;
+          if (schema.hasTable(use.table)) continue;
+          const checked = guardedTables.has(use.table);
+          if (checked && checksExempt) {
+            if (options.sink) options.sink.checkExempted = true;
+            continue;
+          }
           const names = suggest(
             use.table,
             schema.tableNames().map((name) => ({ name, label: schema.table(name)?.label ?? "" })),
@@ -1852,7 +1876,10 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             });
             continue;
           }
-          report("KB-UNKNOWN-TABLE", use, `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).${newer}`, {
+          const exempts = checked
+            ? " The script checks that it exists, but on a run that may write such a check exempts no table the knowledge lacks, as none of its fields can be checked."
+            : "";
+          report("KB-UNKNOWN-TABLE", use, `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).${exempts}${newer}`, {
             ...(names.length ? { suggestions: names } : {}),
             fix,
             schemaRef: { table: use.table, suggestions: names },

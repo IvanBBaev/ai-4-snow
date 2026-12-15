@@ -34,7 +34,7 @@ import { TRAILER_RULES } from "./rules/trailer.js";
 import { UNRESOLVED_TABLE_RULE, UNRESOLVED_TABLE_RULES } from "./rules/unresolved-table.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
-import type { EsLevel, Finding, WriteTargets } from "./types.js";
+import type { Analysis, EsLevel, Finding, WriteTargets } from "./types.js";
 import { quoteInstance } from "../untrusted.js";
 
 /** Every rule the run-time analyzer can report, with its tier. */
@@ -367,19 +367,42 @@ function recording<T extends object>(schema: T, answered: Set<string>): T {
   });
 }
 
+/** The verdict's mode: "write" for a W or X finding, or for an unparsed script sent with --write, which may write unseen (FIX-009). */
+function modeOf(analysis: Analysis, write: boolean): Verdict["mode"] {
+  const unseen = !analysis.parsed && write;
+  return unseen || analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
+}
+
+/**
+ * B-255: a run is in write mode with --write, or when its verdict's mode is "write" (a W or X
+ * finding: a write --allow unlocks runs without --write). The CLI journals and never re-runs such a
+ * run as a write, and judgeScript judges a table check by it (FIX-123).
+ */
+export function inWriteMode(write: boolean, mode: Verdict["mode"]): boolean {
+  return write || mode === "write";
+}
+
 export function judgeScript(script: string, options: JudgeOptions): Verdict {
   const { target } = options;
   const answered = new Set<string>();
   const knowledge = options.knowledge && { ...options.knowledge, schema: recording(options.knowledge.schema, answered) };
   if (knowledge?.stale) answered.add(knowledge.stale);
-  const { analysis, comments, source } = analyzeWithComments(script, {
-    ...(options.raw ? { raw: true } : {}),
-    ...(options.rollback ? { rollback: true } : {}),
-    ...(knowledge ? { knowledge } : {}),
-    ...(target ? { es: target.es, scope: target.scope } : {}),
-    ...(options.context.frame ? { frame: true } : {}),
-    ...(options.files ? { files: options.files } : {}),
-  });
+  const analyse = (write: boolean): ReturnType<typeof analyzeWithComments> =>
+    analyzeWithComments(script, {
+      ...(options.raw ? { raw: true } : {}),
+      ...(options.rollback ? { rollback: true } : {}),
+      ...(write ? { write: true } : {}),
+      ...(knowledge ? { knowledge } : {}),
+      ...(target ? { es: target.es, scope: target.scope } : {}),
+      ...(options.context.frame ? { frame: true } : {}),
+      ...(options.files ? { files: options.files } : {}),
+    });
+  const first = analyse(options.flags.write);
+  // FIX-123: a check that a table exists exempts a table the knowledge lacks on a run in read mode
+  // only. When one did, a run in write mode (without --write: a W or X finding the KB rule does not
+  // count as a write) is judged again with `write`.
+  const writeMode = inWriteMode(options.flags.write, modeOf(first.analysis, options.flags.write));
+  const { analysis, comments, source } = writeMode && first.analysis.checkExempted ? analyse(true) : first;
   const inline = parseSuppressions(comments, source, RULE_CATALOG, {
     protected: options.context.protected,
     frame: options.context.frame !== undefined,
@@ -398,9 +421,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   });
   policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
-  // An unparsed script sent with --write may write unseen, so it is never shown as a read (FIX-009).
-  const unseen = !analysis.parsed && options.flags.write;
-  const mode = unseen || analysis.findings.some((f) => (RULE_CATALOG.get(f.rule)?.tier ?? "R") !== "R") ? "write" : "read";
+  const mode = modeOf(analysis, options.flags.write);
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
   // FRAME-READ-STRICT's next (B-967).

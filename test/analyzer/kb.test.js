@@ -1046,6 +1046,80 @@ test("a table-existence check silences only KB-UNKNOWN-TABLE: the fields stay ch
   assert.deepEqual([kbFindings(unknown.findings), unknown.schemaAssertions], [[], undefined]);
 });
 
+// FIX-123: a check that a table exists proves only that it exists on the instance, and nothing
+// checks the fields of a table the knowledge lacks (`actve` below: the platform drops the condition
+// and deletes every row). In write mode such a check exempts no table the knowledge lacks.
+const GUARD_BODY = "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\ngr.deleteMultiple();";
+/** Each guard form of the reproducer, with the line of its KB-UNKNOWN-TABLE. */
+const GUARD_FORMS = {
+  "a leading gs.tableExists()": [`if (!gs.tableExists('x_acme_new')) return;\n${GUARD_BODY}`, 2],
+  "isValid() on the record": [GUARD_BODY.replace("\n", "\nif (!gr.isValid()) return;\n"), 1],
+  "a trailing return of isValid()": [`${GUARD_BODY}\nreturn gr.isValid();`, 1],
+};
+const tableFindings = (verdict) => kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}@${f.line}`);
+/** What the finding of a checked table the knowledge lacks says, before B-253's words. */
+const EXEMPTS_NOTHING =
+  /\. The script checks that it exists, but on a run that may write such a check exempts no table the knowledge lacks, as none of its fields can be checked\. It may be newer/;
+
+test("with --write a guard exempts no table the knowledge lacks: each guard form is refused and asserted as the unguarded table is, unprotected and protected", () => {
+  const write = { flags: { write: true, reason: "r" } };
+  const prot = { flags: { write: true, reason: "r", allowProtected: true }, context: { protected: true } };
+  const unguarded = judge(GUARD_BODY, write);
+  assert.deepEqual([unguarded.decision, tableFindings(unguarded), unguarded.schemaAssertions], ["block", ["KB-UNKNOWN-TABLE:block@1"], { x_acme_new: [] }]);
+  for (const [name, [script, line]] of Object.entries(GUARD_FORMS)) {
+    const refused = judge(script, write);
+    assert.deepEqual(
+      [refused.decision, tableFindings(refused), refused.schemaAssertions],
+      ["block", [`KB-UNKNOWN-TABLE:block@${line}`], { x_acme_new: [] }],
+      name,
+    );
+    assert.match(refused.next, /^Fix the 1 finding\(s\) with resolve=fix/, name);
+    assert.match(refused.findings.find((f) => f.rule === "KB-UNKNOWN-TABLE").message, EXEMPTS_NOTHING, name);
+    // B-227 refuses every write on a protected instance as `protected`; the finding blocks there too.
+    const protectedRun = judge(script, prot);
+    assert.deepEqual([protectedRun.decision, tableFindings(protectedRun)], ["protected", [`KB-UNKNOWN-TABLE:block@${line}`]], `${name}, protected`);
+  }
+});
+
+/** A checked table the knowledge lacks, judged in write mode without --write: shown and asserted, and refused with --write. */
+const assertNoExemption = (name, script, flags, decision, line) => {
+  const verdict = judge(script, { flags });
+  assert.deepEqual(
+    [verdict.decision, verdict.mode, tableFindings(verdict), verdict.schemaAssertions],
+    [decision, "write", [`KB-UNKNOWN-TABLE:warn@${line}`], { x_acme_new: [] }],
+    name,
+  );
+  assert.match(verdict.findings.find((f) => f.rule === "KB-UNKNOWN-TABLE").message, EXEMPTS_NOTHING, name);
+  const refused = judge(script, { flags: { ...flags, write: true, reason: "r" } });
+  assert.deepEqual([refused.decision, tableFindings(refused)], ["block", [`KB-UNKNOWN-TABLE:block@${line}`]], `${name}, --write`);
+};
+
+test("without --write a guard exempts a table the knowledge lacks only in read mode: a write --write unlocks shows the table at once", () => {
+  // FIX-010's read case: the read keeps its own answer for a missing table, neither reported nor asserted.
+  const read = judge("if (!gs.tableExists('x_acme_new')) return;\nvar n = new GlideRecord('x_acme_new');\nn.addQuery('u_a', 1);\nreturn n.getTableName();");
+  assert.deepEqual([read.decision, read.mode, tableFindings(read), read.schemaAssertions], ["pass", "read", [], undefined]);
+  // The write blocks for --write, which then refuses the table; wherever the check sits, the verdict shows it.
+  for (const [name, [script, line]] of Object.entries(GUARD_FORMS)) assertNoExemption(name, script, {}, "block", line);
+  const insert = "var gr = new GlideRecord('x_acme_new');\ngr.initialize();\ngr.insert();\nreturn gs.tableExists('x_acme_new');";
+  assertNoExemption("gs.tableExists() after an insert", insert, {}, "block", 1);
+});
+
+test("a write --allow unlocks runs without --write (B-255), and a guard exempts no table the knowledge lacks there either", () => {
+  // A method the analyzer cannot name, or code it cannot read: the check before line 1 is all that is left.
+  const DYNAMIC = "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\nvar m = ['delete', 'Multiple'].join('');\ngr[m]();";
+  const EVAL = "var gr = new GlideRecord('x_acme_new');\ngr.addQuery('actve', false);\neval('gr.deleteMultiple()');";
+  const member = { allow: ["EXEC-DYNAMIC-MEMBER"] };
+  const evaluated = { allow: ["EXEC-DYNAMIC"] };
+  assertNoExemption("gr[m]() and a trailing return of isValid()", `${DYNAMIC}\nreturn gr.isValid();`, member, "warn", 1);
+  assertNoExemption("gs.tableExists() before gr[m]()", `if (!gs.tableExists('x_acme_new')) return;\n${DYNAMIC}`, member, "warn", 2);
+  assertNoExemption("eval() and a trailing return of isValid()", `${EVAL}\nreturn gr.isValid();`, evaluated, "warn", 1);
+  assertNoExemption("gs.tableExists() before eval()", `if (!gs.tableExists('x_acme_new')) return;\n${EVAL}`, evaluated, "warn", 2);
+  // Write mode is the CLI's (inWriteMode): any W or X finding, a call-out --allow unlocks too.
+  const callOut =
+    "if (!gs.tableExists('x_acme_new')) return;\nvar n = new GlideRecord('x_acme_new');\nn.setLimit(1);\nn.query();\nnew sn_ws.RESTMessageV2('x_acme_hook', 'post').execute();\nreturn n.hasNext();";
+  assertNoExemption("a read beside an allowed call-out", callOut, { allow: ["SIDE-OUTBOUND"] }, "warn", 2);
+});
+
 test("isValidField() vouches for a name on its own record's tables only", () => {
   const verdict = judge(
     [

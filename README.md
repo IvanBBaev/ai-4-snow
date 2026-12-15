@@ -810,7 +810,9 @@ instance. Warnings do not stop the run; they come back in `analysis`.
   that instance within 15 minutes) and `repeat: true` when the script is unchanged since the
   last block. The third blocked attempt adds `stopRetrying: true` and a `next` that starts with
   `STOP:` — report the findings and ask the user. A script that passes resets the count; it is
-  kept in `<data>/state/attempts.json`, so it works with `--no-history` too.
+  kept in `<data>/state/attempts.json`, so it works with `--no-history` too. While another command
+  holds that file for longer than about 2 seconds, or it cannot be written, the attempt is judged by
+  what the file says and the change is not saved.
 - `ai-4-snow check [file|-]` runs the same analysis offline, with no credentials (`-i <name>`
   adds that instance's protection and knowledge): exit 0 for pass or warn, 3 for block, 64 for
   usage errors. `check --write` takes the run's flags too and prints the `inputHash` and

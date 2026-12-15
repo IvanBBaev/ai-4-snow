@@ -12,13 +12,18 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { attemptsFile } from "../build/analyzer/attempts.js";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { attemptsFile, recordBlockedAttempt, resetAttempts } from "../build/analyzer/attempts.js";
 import { ConfigError, describeInstances, loadInstance, loadProfileFlags, parseDataClass, pathsFor } from "../build/config.js";
 import { profileCheck } from "../build/doctor.js";
 import { HISTORY_KEY_FILE, historyFile } from "../build/history.js";
@@ -29,7 +34,7 @@ import { MANIFEST_FILE, PAGES_DIR } from "../build/knowledge/pages/core.js";
 import { CHECKPOINT_FILE, STAGING_DIR } from "../build/knowledge/staging.js";
 import { BUILDS_DIR, CURRENT_FILE, currentBuild, DELETED_FILE, findBuild, knowledgeDir, lockFile, RAW_DIR, readMeta } from "../build/knowledge/store.js";
 import { CELLS, cloneDecision, DATA_CLASSES, dataPolicy, ENVIRONMENT_ROLES, GATES, isPdiHost, proposeClass, RECORD_STATES } from "../build/policy.js";
-import { claimFile, markFile, takeOverFile } from "../build/lock.js";
+import { acquireLock, claimFile, markFile, takeOverFile } from "../build/lock.js";
 import { authFailFile } from "../build/session.js";
 import { BINDING_FILE, SALT_FILE, saltFile, bindingFile, storyKey, storyKeyFile } from "../build/keys.js";
 import { ownerOf, STORE_IDS, STORES, sweepInstance } from "../build/stores.js";
@@ -422,7 +427,10 @@ test("every file the CLI writes into the data and config folders belongs to a re
   // The salt, the identity binding and the story keys are kept per instance key (B-025): dev1 and other1, the profiles' hosts.
   assert.deepEqual([...instances].sort(), ["dev", "dev1", "other", "other1"]);
   const shared = data.filter(({ owner, folder }) => "store" in owner && !owner.instance && !folder).map(({ relative }) => relative);
-  assert.deepEqual(shared.sort(), ["history/.legacy-scrubbed", "state/attempts.json"]);
+  // The guard's lock (FIX-046) is free, with the claims and marks of its epochs beside it.
+  const locks = shared.filter((relative) => ownerOf("data", relative).store === "locks");
+  assert.ok(locks.length > 0 && locks.every((relative) => /^state\/attempts\.json\.lock\.[er]\d+$/.test(relative)), locks.join(", "));
+  assert.deepEqual(shared.filter((relative) => !locks.includes(relative)).sort(), ["history/.legacy-scrubbed", "state/attempts.json"]);
 });
 
 test("the registry's names are the owning modules' names", async () => {
@@ -468,6 +476,10 @@ test("the registry's names are the owning modules' names", async () => {
   for (const relative of ["state/dev1/keys.salt.bak", "stories/dev1/story-1/journal.jsonl", "stories/dev1/story-1/x/story.key", "stories/dev1/../story.key"])
     assert.equal(ownerOf("data", relative), undefined, relative);
   assert.deepEqual(ownerOf("data", rel(attemptsFile(home))), { store: "attempts" });
+  assert.deepEqual(ownerOf("data", `${rel(attemptsFile(home))}.4711.tmp`), { store: "attempts" });
+  const guardLock = `${attemptsFile(home)}.lock`;
+  for (const file of [guardLock, claimFile(guardLock, 12), markFile(guardLock, 12), takeOverFile(guardLock, 13, "0123456789abcdef")])
+    assert.deepEqual(ownerOf("data", rel(file)), { store: "locks" }, file);
   assert.deepEqual(ownerOf("config", HISTORY_KEY_FILE), { store: "history-key" });
   assert.deepEqual(ownerOf("config", "instances/dev.env"), { store: "profile", instance: "dev" });
   // What no store owns is reported, not guessed: another store must register first.
@@ -478,6 +490,9 @@ test("the registry's names are the owning modules' names", async () => {
     "out/notes.txt",
     "cache/x",
     "state/dev/slots.json",
+    "state/attempts.json.lock.e0",
+    "state/attempts.json.lock.x1",
+    "state/attempts.json.locked",
     `${knowledge}/lock.e0`,
     `${knowledge}/lock.x1`,
     "history/dev.jsonl.lock.e01",
@@ -726,7 +741,16 @@ test("the attempt guard's file is never read or rewritten through a link, and it
   const target = path.join(tempDir("ai4snow-policy-outside-"), "target");
   writeFileSync(target, "theirs");
   symlinkSync(target, `${attemptsFile(third.dataDir)}.${process.pid}.tmp`);
-  assert.equal(sweepInstance("dev", { ...third, reason: "forget" }).complete, true);
+  const behind = sweepInstance("dev", { ...third, reason: "forget" });
+  assert.deepEqual(behind.skipped, [
+    {
+      location: "data",
+      path: `state/attempts.json.${process.pid}.tmp`,
+      why: "a link, never followed: the sweep removes the link only, not what it points to",
+    },
+  ]);
+  assert.deepEqual([behind.swept.find(({ store }) => store === "attempts").files, behind.swept.find(({ store }) => store === "attempts").bytes], [1, 0]);
+  assert.equal(existsSync(`${attemptsFile(third.dataDir)}.${process.pid}.tmp`), false);
   assert.equal(readFileSync(target, "utf8"), "theirs");
 });
 
@@ -757,6 +781,274 @@ test("a rewrite that cannot replace a stale temporary name is reported, not thro
   const receipt = sweepInstance("dev", { ...copy, reason: "forget" });
   assert.equal(receipt.complete, false);
   assert.equal(receipt.skipped[0].path, `state/${path.basename(temp)}`);
+});
+
+/** The attempt guard's counts by key, as its file holds them. */
+const guardCounts = (home) => Object.fromEntries(Object.entries(JSON.parse(readFileSync(attemptsFile(home), "utf8"))).map(([key, { count }]) => [key, count]));
+
+test("a save of another process during the sweep is not lost, nor one of two writers (FIX-046)", { timeout: 120_000 }, async () => {
+  const home = tempDir("ai4snow-policy-guard-");
+  const url = (...parts) => JSON.stringify(pathToFileURL(path.join(root, "build", ...parts)).href);
+  const SAVES = 40;
+  const go = path.join(home, "go");
+  // Only this process changes its key, so each attempt is one more than its last saved one; a lower
+  // number means that a save was lost. An attempt that was not saved, as another command held the lock,
+  // took at least the 2 seconds of the wait: the one after it may have the same number.
+  const script = `import { existsSync, writeFileSync } from "node:fs";
+import { recordBlockedAttempt } from ${url("analyzer", "attempts.js")};
+const [home, name] = process.argv.slice(1);
+writeFileSync(home + "/ready-" + name, "");
+while (!existsSync(home + "/go")) await new Promise((resolve) => setTimeout(resolve, 5));
+for (let saved = 0; saved < ${SAVES}; ) {
+  const start = performance.now();
+  const { attempt } = recordBlockedAttempt(home, name + "\\nstdin", "h", 1);
+  if (attempt <= saved) process.exit(9);
+  saved = performance.now() - start < 1900 ? attempt : attempt - 1;
+}`;
+  const names = ["other", "third"];
+  const children = names.map((name) => spawn(process.execPath, ["--input-type=module", "-e", script, home, name], { stdio: ["ignore", "ignore", "inherit"] }));
+  const writers = children.map((child) => new Promise((resolve) => child.on("close", resolve)));
+  let done = false;
+  const all = Promise.all(writers).finally(() => (done = true));
+  try {
+    while (!done && !names.every((name) => existsSync(path.join(home, `ready-${name}`)))) await new Promise((resolve) => setTimeout(resolve, 5));
+    writeFileSync(go, "");
+    for (let sweeps = 0; !done || sweeps < 5; sweeps++) {
+      recordBlockedAttempt(home, "dev\nstdin", "h", 1);
+      // The writers that paused for this attempt are saving again when the sweep starts.
+      await new Promise((resolve) => setTimeout(resolve, 5 * (sweeps % 8)));
+      const receipt = sweepInstance("dev", { dataDir: home, configDir: home, reason: "forget" });
+      for (const { why } of receipt.skipped) assert.equal(why, "another command holds its lock: the attempt guard's entries are not swept");
+      if (receipt.complete) assert.ok(!Object.keys(guardCounts(home)).includes("dev\nstdin"));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.deepEqual(await all, [0, 0]);
+  } finally {
+    for (const child of children) child.kill(); // a failure above would leave them waiting
+    await all;
+  }
+  const counts = guardCounts(home);
+  for (const name of names) assert.ok(counts[`${name}\nstdin`] >= SAVES, JSON.stringify(counts));
+});
+
+test("while another command holds the guard's lock the sweep says that the entries stay, and a blocked attempt is told its number but not saved (FIX-046)", () => {
+  const home = tempDir("ai4snow-policy-guard-");
+  recordBlockedAttempt(home, "dev\nstdin", "h", 1);
+  const before = readFileSync(attemptsFile(home), "utf8");
+  const lock = acquireLock(`${attemptsFile(home)}.lock`);
+  try {
+    const dry = sweepInstance("dev", { dataDir: home, configDir: home, reason: "forget", dryRun: true });
+    assert.deepEqual([dry.complete, dry.swept.find(({ store }) => store === "attempts").entries], [true, 1], "a dry run takes no lock");
+    const receipt = sweepInstance("dev", { dataDir: home, configDir: home, reason: "forget" });
+    assert.deepEqual(receipt.skipped, [
+      { location: "data", path: "state/attempts.json", why: "another command holds its lock: the attempt guard's entries are not swept" },
+    ]);
+    assert.equal(receipt.swept.find(({ store }) => store === "attempts").entries, 0);
+    assert.deepEqual(recordBlockedAttempt(home, "dev\nstdin", "h", 1), { attempt: 2, repeat: true, stopRetrying: false });
+    assert.throws(() => resetAttempts(home, "dev\nstdin", 1), { name: "LockBusyError" });
+    resetAttempts(home, "other\nstdin", 1); // nothing to reset: no lock
+  } finally {
+    lock.release();
+  }
+  assert.equal(readFileSync(attemptsFile(home), "utf8"), before);
+  resetAttempts(home, "dev\nstdin", 1);
+  assert.deepEqual(guardCounts(home), {});
+});
+
+test(
+  "a lock that this process may not read is not passed over: the attempt is told its number but not saved (FIX-046)",
+  { skip: (process.platform === "win32" || process.getuid?.() === 0) && "needs a file mode that refuses this user" },
+  () => {
+    const home = tempDir("ai4snow-policy-guard-");
+    recordBlockedAttempt(home, "dev\nstdin", "h", 1);
+    const before = readFileSync(attemptsFile(home), "utf8");
+    const lock = `${attemptsFile(home)}.lock`;
+    writeFileSync(lock, "{}", { mode: 0o000 });
+    assert.equal(recordBlockedAttempt(home, "dev\nstdin", "h", 1).attempt, 2);
+    assert.throws(() => resetAttempts(home, "dev\nstdin", 1), { code: "EACCES" });
+    assert.equal(readFileSync(attemptsFile(home), "utf8"), before);
+  },
+);
+
+test("what a crashed writer of the guard left is removed and counted, also without attempts.json; a folder in its place is reported (FIX-046)", () => {
+  const home = tempDir("ai4snow-policy-guard-");
+  const state = path.join(home, "state");
+  mkdirSync(state);
+  const stray = path.join(state, "attempts.json.4711.tmp");
+  const text = JSON.stringify({ "dev\nstdin": { count: 1, at: 1, hash: "h" } });
+  const forget = (more = {}) => sweepInstance("dev", { dataDir: home, configDir: home, reason: "forget", ...more });
+  const attempts = (receipt) => receipt.swept.find(({ store }) => store === "attempts");
+  writeFileSync(stray, text);
+  const expected = { store: "attempts", files: 1, bytes: text.length, entries: 0 };
+  assert.deepEqual(attempts(forget({ dryRun: true })), expected);
+  assert.ok(existsSync(stray));
+  const receipt = forget();
+  assert.deepEqual([receipt.complete, attempts(receipt)], [true, expected]);
+  assert.equal(existsSync(stray), false);
+  assert.deepEqual(attempts(forget()), { ...expected, files: 0, bytes: 0 });
+  // Raising the class keeps the guard, and what its writers left.
+  writeFileSync(stray, text);
+  assert.equal(forget({ reason: "raise" }).complete, true);
+  assert.ok(existsSync(stray));
+  rmSync(stray);
+  mkdirSync(stray);
+  assert.deepEqual(forget().skipped, [{ location: "data", path: "state/attempts.json.4711.tmp", why: "not a file: not swept" }]);
+});
+
+test("a reset keeps the counts of every other script and instance (FIX-046)", () => {
+  const home = tempDir("ai4snow-policy-guard-");
+  for (const key of ["dev\nstdin", "dev\n/a.js", "other\nstdin"]) recordBlockedAttempt(home, key, "h", 1);
+  resetAttempts(home, "dev\nstdin", 1);
+  assert.deepEqual(guardCounts(home), { "dev\n/a.js": 1, "other\nstdin": 1 });
+});
+
+/**
+ * Runs `act` as if this process was suspended for two minutes, past its lock's time, right after the
+ * first call of node:fs's `name` for which `when` holds. The lock keeps the clock it starts with.
+ */
+function suspendedAfter(name, when, act) {
+  const { [name]: call } = fs;
+  const now = Date.now;
+  let ahead = 0;
+  Date.now = () => now() + ahead;
+  fs[name] = (file, ...rest) => {
+    const answer = call(file, ...rest);
+    if (when(String(file))) ahead = 120_000;
+    return answer;
+  };
+  syncBuiltinESMExports();
+  try {
+    return act();
+  } finally {
+    Date.now = now;
+    fs[name] = call;
+    syncBuiltinESMExports();
+  }
+}
+const losingTheLock = (act) => suspendedAfter("writeFileSync", (file) => /attempts\.json\.\d+\.tmp$/.test(file), act);
+
+test("a writer that lost the guard's lock renames nothing and leaves no temporary file: the guard and the sweep (FIX-046)", () => {
+  const home = tempDir("ai4snow-policy-guard-");
+  for (const key of ["dev\nstdin", "other\nstdin"]) recordBlockedAttempt(home, key, "h", 1);
+  const before = readFileSync(attemptsFile(home), "utf8");
+  const temps = () => readdirSync(path.join(home, "state")).filter((name) => name.endsWith(".tmp"));
+  assert.equal(losingTheLock(() => recordBlockedAttempt(home, "dev\nstdin", "h", 1)).attempt, 2);
+  assert.deepEqual([readFileSync(attemptsFile(home), "utf8"), temps()], [before, []]);
+  // The lost lock stays until its time is over: the sweep gets a fresh one.
+  for (const name of readdirSync(path.join(home, "state"))) if (name.startsWith("attempts.json.lock")) rmSync(path.join(home, "state", name));
+  const receipt = losingTheLock(() => sweepInstance("dev", { dataDir: home, configDir: home, reason: "forget" }));
+  assert.deepEqual(receipt.skipped, [
+    { location: "data", path: "state/attempts.json", why: "cannot rewrite it (ELOCKLOST): the attempt guard's entries are not swept" },
+  ]);
+  assert.deepEqual([readFileSync(attemptsFile(home), "utf8"), temps()], [before, []]);
+});
+
+test("a sweep that lost the guard's lock removes no temporary file: it may be the next holder's (FIX-046)", () => {
+  const home = tempDir("ai4snow-policy-guard-");
+  recordBlockedAttempt(home, "dev\nstdin", "h", 1);
+  const theirs = `${attemptsFile(home)}.99.tmp`;
+  writeFileSync(theirs, "{}");
+  const locked = () => existsSync(`${attemptsFile(home)}.lock`);
+  const receipt = suspendedAfter(
+    "lstatSync",
+    (file) => file === theirs && locked(),
+    () => sweepInstance("dev", { dataDir: home, configDir: home, reason: "forget" }),
+  );
+  assert.ok(existsSync(theirs));
+  assert.deepEqual(receipt.skipped[0], { location: "data", path: "state/attempts.json.99.tmp", why: "cannot remove it (ELOCKLOST): not swept" });
+});
+
+test("a guard's file that is no JSON object goes whole, as the instance's keys may be in it (FIX-046)", () => {
+  for (const text of ['{"dev\\nstdin":{"count":1,', '["dev\\nstdin"]']) {
+    const home = tempDir("ai4snow-policy-guard-");
+    mkdirSync(path.join(home, "state"));
+    writeFileSync(attemptsFile(home), text);
+    const forget = (dryRun) => sweepInstance("dev", { dataDir: home, configDir: home, reason: "forget", dryRun });
+    const expected = { store: "attempts", files: 1, bytes: text.length, entries: 0 };
+    for (const dryRun of [true, false]) {
+      const receipt = forget(dryRun);
+      assert.deepEqual([receipt.complete, receipt.swept.find(({ store }) => store === "attempts")], [true, expected]);
+      assert.equal(existsSync(attemptsFile(home)), dryRun);
+    }
+  }
+});
+
+test(
+  "the guard never writes through a link at its temporary name (FIX-046)",
+  { skip: process.platform === "win32" ? "needs the right to create links" : false },
+  () => {
+    const home = tempDir("ai4snow-policy-guard-");
+    mkdirSync(path.join(home, "state"));
+    const target = path.join(tempDir("ai4snow-policy-outside-"), "target");
+    writeFileSync(target, "theirs");
+    symlinkSync(target, `${attemptsFile(home)}.${process.pid}.tmp`);
+    recordBlockedAttempt(home, "dev\nstdin", "h", 1);
+    assert.equal(readFileSync(target, "utf8"), "theirs");
+    assert.ok(lstatSync(attemptsFile(home)).isFile());
+  },
+);
+
+test("the receipt counts what was removed, not what was planned (FIX-046)", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const spill = path.join(copy.dataDir, "out");
+  const files = readdirSync(spill).filter((name) => name.startsWith("dev-"));
+  assert.ok(files.length > 0);
+  const count = (receipt) => receipt.swept.find(({ store }) => store === "spill");
+  const planned = count(sweepInstance("dev", { ...copy, reason: "forget", dryRun: true }));
+  assert.equal(planned.files, files.length);
+  // One file is gone before its turn, as another command's clean-up would leave it, and one has grown.
+  const gone = path.join(spill, files[0]);
+  const size = statSync(gone).size;
+  const live = path.join(knowledgeDir("dev", copy.dataDir), LIVE_FILE);
+  const grown = statSync(live).size + 5;
+  const change = (file) => {
+    if (file === gone) rmSync(gone);
+    if (file === live) appendFileSync(live, "12345");
+  };
+  const receipt = sweepInstance("dev", { ...copy, reason: "forget", beforeRemove: change });
+  assert.equal(receipt.complete, true, JSON.stringify(receipt.skipped));
+  assert.deepEqual(count(receipt), { store: "spill", files: planned.files - 1, bytes: planned.bytes - size });
+  assert.equal(receipt.swept.find(({ store }) => store === "live").bytes, grown);
+});
+
+test(
+  "a file that turned into a link since the plan is removed as a link, and the receipt says so (FIX-046)",
+  { skip: process.platform === "win32" && "creating a link needs a privilege" },
+  async () => {
+    const { cwd: _cwd, ...copy } = await copyOfFlow();
+    const live = path.join(knowledgeDir("dev", copy.dataDir), LIVE_FILE);
+    const target = path.join(tempDir("ai4snow-policy-target-"), "kept.json");
+    writeFileSync(target, "{}");
+    const turn = (file) => {
+      if (file !== live) return;
+      rmSync(live);
+      symlinkSync(target, live);
+    };
+    const receipt = sweepInstance("dev", { ...copy, reason: "forget", beforeRemove: turn });
+    assert.equal(receipt.complete, false);
+    assert.ok(receipt.skipped.some(({ path: p, why }) => p.endsWith(`/${LIVE_FILE}`) && why.startsWith("a link, never followed")));
+    assert.equal(lstatSync(live, { throwIfNoEntry: false }), undefined);
+    assert.equal(readFileSync(target, "utf8"), "{}");
+  },
+);
+
+test("a file that could not be removed is skipped and not counted (FIX-046)", async () => {
+  const { cwd: _cwd, ...copy } = await copyOfFlow();
+  const live = path.join(knowledgeDir("dev", copy.dataDir), LIVE_FILE);
+  // A folder with a file in its place when its turn comes: unlink refuses it.
+  const block = (file) => {
+    if (file !== live) return;
+    rmSync(live);
+    mkdirSync(live);
+    writeFileSync(path.join(live, "x"), "x");
+  };
+  const receipt = sweepInstance("dev", { ...copy, reason: "forget", beforeRemove: block });
+  assert.equal(receipt.complete, false);
+  assert.ok(receipt.skipped.some(({ path: p, why }) => p.endsWith(`/${LIVE_FILE}`) && why.startsWith("cannot remove it")));
+  assert.deepEqual(
+    receipt.swept.find(({ store }) => store === "live"),
+    { store: "live", files: 0, bytes: 0 },
+  );
 });
 
 test("the registry is deeply frozen", () => {
@@ -818,5 +1110,5 @@ test("policy.js and stores.js are leaves: no command, network, session or runner
   visit(path.join(build, "policy.js"));
   visit(path.join(build, "stores.js"));
   const modules = [...seen].map((file) => path.relative(build, file).split(path.sep).join("/")).sort();
-  assert.deepEqual(modules, ["errors.js", "policy.js", "stores.js"]);
+  assert.deepEqual(modules, ["analyzer/attempts.js", "errors.js", "fs/errors.js", "fs/ops.js", "lock.js", "policy.js", "stores.js"]);
 });

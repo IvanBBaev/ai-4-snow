@@ -304,7 +304,9 @@ export function foldersCheck(env: Env, platform: NodeJS.Platform, cwd: string): 
   if (notDirs.length) return fail("folders", `${detail}; not a folder: ${notDirs.join(", ")}`, "move the file away; ai-4-snow creates its folders when needed");
   if (unusable.length) return fail("folders", `${detail}; ${unusable.map(({ dir, code }) => `${dir} cannot be read (${code})`).join(", ")}`, ACCESS_HINT);
   // Only a relocation counts, and not from the home folder or above, where the defaults live.
-  const homes = [env.HOME, env.USERPROFILE, homedir()].filter((dir): dir is string => Boolean(dir));
+  // A relative HOME names no home folder: from the working folder it would turn the check off.
+  const { isAbsolute } = platform === "win32" ? path.win32 : path.posix;
+  const homes = [env.HOME, env.USERPROFILE, homedir()].filter((dir): dir is string => dir !== undefined && isAbsolute(dir));
   const within = homes.some((home) => inside(home, cwd, platform, cwd)) ? [] : relocations(env, platform).filter(({ dir }) => inside(dir, cwd, platform, cwd));
   if (within.length) {
     return warn(

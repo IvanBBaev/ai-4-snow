@@ -584,6 +584,8 @@ test("folders: a move into the working folder through XDG_* or LOCALAPPDATA warn
   assert.match(posix({ AI4SNOW_HOME: "/work/repo/a", XDG_DATA_HOME: "/work/repo/b" }).detail, /through AI4SNOW_HOME$/, "the variable that decides");
   assert.equal(posix({ XDG_CONFIG_HOME: ".state" }).status, "warn", "a relative path counts from the working folder");
   assert.equal(posix({ XDG_DATA_HOME: "/work/repo/..state" }).status, "warn", "a folder whose name starts with two dots is inside");
+  for (const home of [".", "C:\\Users\\ann"])
+    assert.equal(posix({ HOME: home, XDG_CONFIG_HOME: "/work/repo/.state" }).status, "warn", `HOME=${home} is no folder the working folder is above`);
   assert.equal(posix({ XDG_CONFIG_HOME: "/work/other", XDG_DATA_HOME: "/srv/data" }).status, "ok");
   assert.equal(posix({ AI4SNOW_HOME: "/srv/a4s", XDG_CONFIG_HOME: "/work/repo/.state" }).status, "ok", "AI4SNOW_HOME decides, not XDG_CONFIG_HOME");
   for (const cwd of ["/home/ann", "/home"])

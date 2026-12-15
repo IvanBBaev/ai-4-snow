@@ -20974,6 +20974,73 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   certain; a bound update there stays uncertain, as it is today.
 - **Tests to add:** the three forms and the two neighbours.
 
+### FIX-135 — The analyzer's timing tests fail on slower code, not on a loaded runner
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-102, FIX-132 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** branch gates on 2026-12-15, with no defect in the analyzer. "the scan is linear on
+  adversarial input" (`test/analyzer/fallback.test.js`, `budgetMs(3000)` of wall clock per shape)
+  failed on Windows with Node 22.13.0 at 3,167 and 3,078 ms (runs 49541019313 and 49543012797,
+  attempt 1). Local gates on a busy machine also failed "the KB rules add at most 20 ms to a 500-line
+  script (KNW-19)" (`test/analyzer/kb.test.js`) at 22.3 ms, and FIX-102's `assertLinear`
+  (`test/analyzer/quality.test.js`, `n` against `2n`, wall clock) with linear code 3.6 to 4.3 times
+  as slow at `2n`: the 20,000 queries of PERF-HUGE-TABLE, and FIX-087's chain twice. B-129 records
+  that the same helper passes quadratic code. B-129 takes the other budgets out of the gate and is
+  not in the cut; FIX-132 did this for the masking. `test/analyzer/quality.test.js` as a whole also
+  comes near the 180 s that `--test-timeout` gives a test file: 49 to 164 s on CI's `check` leg, and
+  over it in two local gates of 128. About half of its time is its timing tests.
+- **Files:** `test/support/timing.mjs`, `test/analyzer/fallback.test.js`,
+  `test/analyzer/kb.test.js`, `test/analyzer/quality.test.js`; `src/` stays as it is.
+- **What to do:**
+  1. A linearity check of these files compares the cost per unit at two sizes on one runner, as
+     FIX-132 does: CPU time where the platform counts it finely, the fastest of several short runs, a
+     ratio over the bound measured again. The sizes lie far enough apart that quadratic work is well
+     over the bound and linear work well under it, and every factor of the guarded cost grows with
+     the size (B-129).
+  2. KNW-19's 20 ms stay as they are. The two runs whose difference is the rules' cost are measured
+     alternately, so that the runner's load falls on both, and what the test calls the cost is the
+     difference of the fastest ones.
+  3. Every shape and every other assertion of these tests stays, and the timing tests get cheaper, not
+     dearer: one run of the large size where the first try is clearly linear.
+- **Acceptance criteria:**
+  1. With the code each check guards made slower on purpose (a quadratic step, a guard removed, more
+     than 20 ms added to the KB rules), the test fails in every one of at least 10 runs. The Outcome
+     gives the numbers.
+  2. The unmodified code passes at least 20 runs with the machine kept busy, plain and under
+     coverage.
+- **Tests to add:** none beyond the change.
+
+### FIX-136 — The masking's timing tests fail on slower code, and stay clear of the 180 s a test file may take
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-118, FIX-132, FIX-135 · **Effort:** S · **Review:** standard ·
+  **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-135's survey of the time limits in the offline tests, on 2026-12-15:
+  - `--test-timeout=180000` counts for a whole test file, not only for each test in it. Under coverage
+    on CI's `check` leg the tests of `test/masking.test.js` add up to 76 to 164 s (median 101 s, 12
+    runs; 164 s in run 49546712907), and FIX-132's linearity test alone takes 58 to 128 s of that. A
+    runner a little slower fails the gate with no defect in the masking, as run 49471893318 did
+    before FIX-132, at 180 s.
+  - "the stricter reading is linear in the text's length (FIX-118)" (`test/mask-broken.test.js`)
+    gives each reading `budgetMs(3000)` of wall clock. A megabyte of `let` declarations takes 0.7 to
+    1.2 s of it on a busy developer machine, and up to 3.6 s of the 9 s under coverage.
+- **Files:** `test/masking.test.js`, `test/mask-linear.test.js` (new), `test/mask-broken.test.js`;
+  `src/` stays as it is.
+- **What to do:**
+  1. FIX-132's linearity test gets cheaper and keeps its proof: 2 KB against 64 KB in place of 4 KB
+     against 128 KB, with every shape, every masking and both bounds as they are. It moves to a file of
+     its own, as the limit counts for a file, one test per masking, and uses
+     `test/support/timing.mjs`'s helper in place of its own copy. The limit itself stays.
+  2. FIX-118's linearity test compares the cost per character at two sizes with the same helper, as
+     FIX-135 does for the analyzer, and runs on Windows too. Its sizes allow for the lengths past
+     which the masking no longer parses a text (`MAX_PARSED`, `src/mask-broken.ts`).
+- **Acceptance criteria:**
+  1. FIX-132's slowed builds (the literal's quotes read again for each term, the scan for a regular
+     expression's end without its limits, its shared budget removed) and a step of the stricter reading
+     made quadratic each fail their test in every one of at least 10 runs. The Outcome gives the numbers.
+  2. The unmodified code passes at least 20 runs with the machine kept busy, plain and under
+     coverage, and no test file of the masking takes more than half of the 180 s on CI's `check` leg.
+- **Tests to add:** none beyond the change.
+
 ### FIX-137 — Modules that came later join the review paths, and a test follows the imports of the listed ones
 - **Wave:** FIX · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 · **Depends on:** B-120 ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no

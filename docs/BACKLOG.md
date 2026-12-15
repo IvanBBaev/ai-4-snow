@@ -19933,6 +19933,34 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      how this was checked.
 - **Tests to add:** none beyond the change.
 
+### FIX-102 — The nested-ifs test of PERF-HUGE-TABLE compares two runs on one runner instead of an absolute budget
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** FIX-006 ·
+  **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
+- **Sources:** FIX-006 (ae7b167) and the branch gates after it. The test "PERF-HUGE-TABLE stays
+  linear with many conditions deep in nested ifs before 64 queries" in
+  `test/analyzer/quality.test.js` times one analysis of 3,000 conditions and 64 queries inside
+  600 nested `if`s against `budgetMs(1500)`. It takes about 0.6 s on a developer machine under
+  coverage and 1.5–2 s on CI legs that run the test files in parallel: it failed the Windows
+  Node 22 and ubuntu Node 26 legs and another session's `wp/fix-055`, and passed on re-run. The
+  quadratic form it guards, each query checking every arm of every condition (FIX-006 review
+  round 4), takes about 6 s on CI, but about 0.9 s on an idle developer machine (Node 22; 2.4 s
+  under coverage, against a budget of 4.5 s there): the budget fails a loaded runner and passes
+  the regression locally. B-129 keeps a complexity ratio in the gate and takes absolute budgets
+  out of it.
+- **Files:** `test/analyzer/quality.test.js`; `src/` stays as it is.
+- **What to do:**
+  1. The test times the same nested script with 64 queries and with one, on the same runner,
+     interleaved and best of three each. The quadratic form costs the queries times the
+     conditions times the depth, the linear one about the conditions times the depth whatever the
+     number of queries, so the ratio of the two times separates them. The bound leaves at least
+     twice the ratio measured for the linear code.
+  2. The findings assertion stays (64 findings with 64 queries).
+- **Acceptance criteria:**
+  1. The test fails against the quadratic arm check, reintroduced in a copy of the build, on
+     Node 22, 24 and 26, plain and under coverage. The Outcome shows how this was checked.
+  2. In 20 rounds of four runs of the file in parallel, the test passes all 80 runs.
+- **Tests to add:** none beyond the change.
+
 ### CHORE-001 — eslint 10; Dependabot skips the majors of `@types/node` and `typescript`
 - **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 · **Depends on:** — ·
   **Effort:** S · **Review:** standard · **Stability:** stable · **Needs owner / live instance:** no
